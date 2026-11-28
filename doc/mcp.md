@@ -169,7 +169,7 @@ objects separately, with angular separations and the alert survey and JD
 window. Its link opens the same cone and date window in the broker's **Alerts**
 tab. `crossmatch_skyportal_catalogs` searches visible galaxy catalogs and checks
 whether the position falls inside any visible Spatial Catalog region, such as
-4FGL-DR2. A region match describes containment, not an identification.
+4FGL-DR2.
 
 The assistant reads SIMBAD and other reference catalogs through BOOM. For
 SIMBAD, publish a refreshed snapshot in BOOM and enable its reference catalog
