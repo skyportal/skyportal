@@ -815,13 +815,15 @@ const SourceTable = ({
         field: "ra_sex",
         headerName: "RA (hh:mm:ss)",
         minWidth: 120,
-        valueGetter: (_value: any, row: any) => ra_to_hours(row.ra),
+        valueGetter: (_value: any, row: any) =>
+          row.ra == null ? null : ra_to_hours(row.ra),
       },
       {
         field: "dec_sex",
         headerName: "Dec (dd:mm:ss)",
         minWidth: 120,
-        valueGetter: (_value: any, row: any) => dec_to_dms(row.dec),
+        valueGetter: (_value: any, row: any) =>
+          row.dec == null ? null : dec_to_dms(row.dec),
       },
       {
         field: "l",
