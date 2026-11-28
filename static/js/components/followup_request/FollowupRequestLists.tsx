@@ -112,11 +112,17 @@ const FollowupRequestLists = ({
     .filter(Boolean);
 
   const defaultVisibility: Record<string, boolean> = { Transactions: false };
-  const actionsColumn = {
-    field: "actions",
-    headerName: "Actions",
+  const actionsColumn = (
+    field: string,
+    headerName: string,
+    actions: "delete" | "update",
+    withWatcher: boolean,
+    width: number,
+  ) => ({
+    field,
+    headerName,
     renderHeader: () => null,
-    width: 150,
+    width,
     hideable: false,
     sortable: false,
     filterable: false,
@@ -127,7 +133,7 @@ const FollowupRequestLists = ({
           ?.methodsImplemented ?? {};
       return (
         <Box sx={{ display: "flex", alignItems: "center", height: "100%" }}>
-          <WatcherButton followupRequest={row} />
+          {withWatcher && <WatcherButton followupRequest={row} />}
           <FollowupRequestActions
             request={row}
             methodsImplemented={methodsImplemented}
@@ -136,13 +142,15 @@ const FollowupRequestLists = ({
             }
             refresh={false}
             onEdit={setRequestIdToEdit}
+            actions={actions}
           />
         </Box>
       );
     },
-  };
+  });
 
   const columns: any[] = [
+    actionsColumn("update", "Edit", "update", false, 70),
     {
       field: "instrument",
       headerName: "Instrument",
@@ -204,7 +212,10 @@ const FollowupRequestLists = ({
     }
   });
 
-  columns.push(transactionsColumn, actionsColumn);
+  columns.push(
+    transactionsColumn,
+    actionsColumn("actions", "Follow and delete", "delete", true, 90),
+  );
 
   const requestToEdit = requests.find(
     (request: any) => request.id === requestIdToEdit,
@@ -230,31 +241,16 @@ const FollowupRequestLists = ({
         getRowHeight={() => "auto"}
         sx={[
           PLAIN_LINKS_SX,
-          (theme: any) => ({
-            "& .MuiDataGrid-cell[data-field='actions'], & .MuiDataGrid-columnHeader[data-field='actions']":
-              {
-                position: "sticky",
-                right: 0,
-                zIndex: 1,
-                borderLeft: `1px solid ${theme.palette.divider}`,
-              },
-            "& .MuiDataGrid-cell[data-field='actions']": {
-              backgroundColor: theme.palette.background.paper,
-            },
-            "& .MuiDataGrid-row:hover .MuiDataGrid-cell[data-field='actions']":
-              {
-                backgroundImage: `linear-gradient(${theme.palette.action.hover}, ${theme.palette.action.hover})`,
-              },
+          {
             "& .MuiDataGrid-row--dynamicHeight > .MuiDataGrid-cell": {
               whiteSpace: "nowrap",
               overflow: "hidden",
               textOverflow: "ellipsis",
             },
-          }),
+          },
         ]}
         rows={rows}
         columns={columns}
-        disableColumnVirtualization
         columnVisibilityModel={columnVisibilityModel ?? defaultVisibility}
         onColumnVisibilityModelChange={setColumnVisibilityModel}
         initialState={{ pagination: { paginationModel: { pageSize: 5 } } }}

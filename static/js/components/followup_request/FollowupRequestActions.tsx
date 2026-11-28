@@ -52,6 +52,7 @@ interface FollowupRequestActionsProps {
   editable: boolean;
   refresh: boolean;
   onEdit: (id: number) => void;
+  actions?: "all" | "delete" | "update";
 }
 
 const FollowupRequestActions = ({
@@ -60,6 +61,7 @@ const FollowupRequestActions = ({
   editable,
   refresh,
   onEdit,
+  actions = "all",
 }: FollowupRequestActionsProps) => {
   const dispatch = useAppDispatch();
   const [deleteFollowupRequest] = useDeleteFollowupRequestMutation();
@@ -99,7 +101,7 @@ const FollowupRequestActions = ({
 
   return (
     <Box sx={{ display: "flex", alignItems: "center" }}>
-      {methodsImplemented.delete && !isDeleted && (
+      {actions !== "update" && methodsImplemented.delete && !isDeleted && (
         <ActionButton
           title="Delete"
           color="error"
@@ -112,7 +114,7 @@ const FollowupRequestActions = ({
           <DeleteOutlinedIcon fontSize="small" />
         </ActionButton>
       )}
-      {canRetrieve && (
+      {actions !== "delete" && canRetrieve && (
         <ActionButton
           title="Retrieve"
           color="success"
@@ -122,29 +124,31 @@ const FollowupRequestActions = ({
           <CloudDownloadOutlinedIcon fontSize="small" />
         </ActionButton>
       )}
-      {methodsImplemented.submit && status.includes("failed to submit") && (
-        <ActionButton
-          title="Submit again"
-          color="success"
-          loading={loading === "submit"}
-          onClick={() =>
-            run("submit", () =>
-              editFollowupRequest({
-                params: {
-                  allocation_id: request.allocation.id,
-                  obj_id: request.obj_id,
-                  payload: request.payload,
-                  ...params,
-                },
-                requestID: id,
-              }),
-            )
-          }
-        >
-          <SendOutlinedIcon fontSize="small" />
-        </ActionButton>
-      )}
-      {editable && !isDeleted && (
+      {actions !== "delete" &&
+        methodsImplemented.submit &&
+        status.includes("failed to submit") && (
+          <ActionButton
+            title="Submit again"
+            color="success"
+            loading={loading === "submit"}
+            onClick={() =>
+              run("submit", () =>
+                editFollowupRequest({
+                  params: {
+                    allocation_id: request.allocation.id,
+                    obj_id: request.obj_id,
+                    payload: request.payload,
+                    ...params,
+                  },
+                  requestID: id,
+                }),
+              )
+            }
+          >
+            <SendOutlinedIcon fontSize="small" />
+          </ActionButton>
+        )}
+      {actions !== "delete" && editable && !isDeleted && (
         <ActionButton
           title="Edit"
           color="primary"
