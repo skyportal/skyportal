@@ -668,6 +668,7 @@ async def get_forced_photometry_request(handler, args):
                     Photometry.select(
                         session.user_or_token,
                         columns=[
+                            Photometry.id,
                             Photometry.mjd,
                             Photometry.filter,
                             Photometry.flux,
@@ -675,6 +676,7 @@ async def get_forced_photometry_request(handler, args):
                         ],
                     )
                     .where(Photometry.followup_request_id == request_id)
+                    .distinct()
                     .order_by(Photometry.mjd.desc(), Photometry.id.desc())
                     .limit(51)
                 )
@@ -683,8 +685,13 @@ async def get_forced_photometry_request(handler, args):
             "ab_flux_zero_point": PHOT_ZP,
             "truncated": len(rows) > 50,
             "points": [
-                {"mjd": mjd, "filter": filter_, "flux": flux, "fluxerr": fluxerr}
-                for mjd, filter_, flux, fluxerr in rows[:50]
+                {
+                    "mjd": mjd,
+                    "filter": filter_,
+                    "flux": flux if math.isfinite(flux) else None,
+                    "fluxerr": fluxerr if math.isfinite(fluxerr) else None,
+                }
+                for _, mjd, filter_, flux, fluxerr in rows[:50]
             ],
         }
     return result
