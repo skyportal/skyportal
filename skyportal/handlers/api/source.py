@@ -910,55 +910,100 @@ async def get_source(
                         "survey": survey_from_object_id(obj.id),
                     }
                 )
-        followup = {a["obj_id"]: [] for a in associated_objs}
-        if followup:
+        associated_ids = list({a["obj_id"] for a in associated_objs})
+        source_info["associated_followup_requests"] = []
+        source_info["associated_assignments"] = []
+        if associated_ids:
             requests_result = await session.scalars(
                 FollowupRequest.select(
                     user,
                     options=[
                         selectinload(FollowupRequest.allocation).selectinload(
                             Allocation.instrument
-                        )
+                        ),
+                        selectinload(FollowupRequest.allocation).selectinload(
+                            Allocation.group
+                        ),
+                        selectinload(FollowupRequest.requester),
                     ],
                 )
-                .where(FollowupRequest.obj_id.in_(list(followup)))
+                .where(FollowupRequest.obj_id.in_(associated_ids))
                 .where(FollowupRequest.status != "deleted")
             )
             for req in requests_result.unique().all():
+                allocation = req.allocation
                 if (
-                    "triggered" not in req.allocation.types
+                    "triggered" not in allocation.types
                     or req.payload.get("request_type") == "forced_photometry"
                     or re.search("fail|reject|error", req.status, re.IGNORECASE)
                 ):
                     continue
-                followup[req.obj_id].append(
+                source_info["associated_followup_requests"].append(
                     {
-                        "instrument_id": req.allocation.instrument_id,
-                        "instrument_name": req.allocation.instrument.name,
+                        "id": req.id,
+                        "obj_id": req.obj_id,
+                        "survey": survey_from_object_id(req.obj_id),
                         "status": req.status,
+                        "payload": req.payload,
+                        "created_at": req.created_at,
+                        "allocation": {
+                            "id": allocation.id,
+                            "pi": allocation.pi,
+                            "instrument_id": allocation.instrument_id,
+                            "instrument": {
+                                "id": allocation.instrument.id,
+                                "name": allocation.instrument.name,
+                            },
+                            "group": {
+                                "id": allocation.group.id,
+                                "name": allocation.group.name,
+                            }
+                            if allocation.group is not None
+                            else None,
+                        },
+                        "requester": {
+                            "id": req.requester.id,
+                            "username": req.requester.username,
+                        }
+                        if req.requester is not None
+                        else None,
                     }
                 )
             assignments_result = await session.scalars(
                 ClassicalAssignment.select(
                     user,
                     options=[
-                        selectinload(ClassicalAssignment.run).selectinload(
-                            ObservingRun.instrument
-                        )
+                        selectinload(ClassicalAssignment.run),
+                        selectinload(ClassicalAssignment.requester),
                     ],
-                ).where(ClassicalAssignment.obj_id.in_(list(followup)))
+                ).where(ClassicalAssignment.obj_id.in_(associated_ids))
             )
             for assignment in assignments_result.unique().all():
-                followup[assignment.obj_id].append(
+                run = assignment.run
+                source_info["associated_assignments"].append(
                     {
-                        "instrument_id": assignment.run.instrument_id,
-                        "instrument_name": assignment.run.instrument.name,
+                        "id": assignment.id,
+                        "obj_id": assignment.obj_id,
+                        "survey": survey_from_object_id(assignment.obj_id),
+                        "run_id": assignment.run_id,
                         "status": assignment.status,
-                        "run_date": assignment.run.calendar_date,
+                        "priority": assignment.priority,
+                        "purpose": assignment.purpose,
+                        "comment": assignment.comment,
+                        "run": {
+                            "id": run.id,
+                            "instrument_id": run.instrument_id,
+                            "calendar_date": run.calendar_date,
+                            "pi": run.pi,
+                        },
+                        "requester": {
+                            "id": assignment.requester.id,
+                            "username": assignment.requester.username,
+                        }
+                        if assignment.requester is not None
+                        else None,
                     }
                 )
-        for associated_obj in associated_objs:
-            associated_obj["followup"] = followup[associated_obj["obj_id"]]
         source_info["associated_objs"] = sorted(
             associated_objs, key=lambda x: x["separation"]
         )

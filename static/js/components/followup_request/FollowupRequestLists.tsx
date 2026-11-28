@@ -8,6 +8,7 @@ import JsonCell from "../JsonCell";
 import EditFollowupRequestDialog from "./EditFollowupRequestDialog";
 import FollowupRequestActions from "./FollowupRequestActions";
 import WatcherButton from "./WatcherButton";
+import { AssociatedObjChip } from "../source/AssociatedObjs";
 import {
   allocationColumn,
   groupColumn,
@@ -52,6 +53,7 @@ const FollowupRequestListToolbar = () => (
 
 interface FollowupRequestListsProps {
   followupRequests: any[];
+  associatedRequests?: any[];
   instrumentList: any[];
   instrumentFormParams: any;
   requestType?: string;
@@ -60,6 +62,7 @@ interface FollowupRequestListsProps {
 
 const FollowupRequestLists = ({
   followupRequests,
+  associatedRequests = [],
   instrumentList,
   instrumentFormParams,
   requestType = "triggered",
@@ -79,15 +82,16 @@ const FollowupRequestLists = ({
   const instruments = instrumentList.filter(
     (inst) => instrumentFormParams[inst.id]?.[schema] != null,
   );
-  const requests = followupRequests.filter(
-    (request) =>
-      request?.payload?.request_type === requestType ||
-      (request?.allocation?.instrument_id in instrumentFormParams &&
-        instrumentFormParams[request.allocation.instrument_id]?.[otherSchema] ==
-          null),
-  );
+  const ofType = (request: any) =>
+    request?.payload?.request_type === requestType ||
+    (request?.allocation?.instrument_id in instrumentFormParams &&
+      instrumentFormParams[request.allocation.instrument_id]?.[otherSchema] ==
+        null);
+  const requests = followupRequests.filter(ofType);
+  const associated = associatedRequests.filter(ofType);
+  const associatedIds = new Set(associated.map((request) => request.id));
 
-  if (!requests.length || !instruments.length) {
+  if (!(requests.length + associated.length) || !instruments.length) {
     return showEmptyMessage ? (
       <Typography variant="body2" sx={{ color: "text.secondary" }}>
         No follow-up requests found.
@@ -98,7 +102,7 @@ const FollowupRequestLists = ({
   const instLookUp = Object.fromEntries(
     instruments.map((inst: any) => [inst.id, inst]),
   );
-  const rows = [...requests].sort((a, b) =>
+  const rows = [...requests, ...associated].sort((a, b) =>
     a.created_at < b.created_at ? 1 : -1,
   );
   const instrumentIds = [
@@ -128,6 +132,7 @@ const FollowupRequestLists = ({
     filterable: false,
     disableColumnMenu: true,
     renderCell: ({ row }: any) => {
+      if (associatedIds.has(row.id)) return null;
       const methodsImplemented =
         instrumentFormParams[row.allocation.instrument_id]
           ?.methodsImplemented ?? {};
@@ -163,6 +168,20 @@ const FollowupRequestLists = ({
         <Link to={`/instrument/${row.allocation.instrument_id}`}>{value}</Link>
       ),
     },
+    ...(associated.length
+      ? [
+          {
+            field: "obj_id",
+            headerName: "Source",
+            minWidth: 180,
+            sortable: false,
+            renderCell: ({ row }: any) =>
+              associatedIds.has(row.id) && (
+                <AssociatedObjChip objId={row.obj_id} survey={row.survey} />
+              ),
+          },
+        ]
+      : []),
     statusColumn,
     requestedColumn,
     requesterColumn,
@@ -237,6 +256,9 @@ const FollowupRequestLists = ({
         height="auto"
         density="compact"
         getRowHeight={() => "auto"}
+        getRowClassName={({ row }: any) =>
+          associatedIds.has(row.id) ? "associated-request" : ""
+        }
         sx={[
           (theme: any) => ({
             "& .MuiDataGrid-cell a:not(.MuiLink-root):not(.MuiButtonBase-root)":
@@ -259,6 +281,7 @@ const FollowupRequestLists = ({
               },
           }),
           {
+            "& .associated-request": { color: "text.secondary" },
             "& .MuiDataGrid-row--dynamicHeight > .MuiDataGrid-cell": {
               whiteSpace: "nowrap",
               overflow: "hidden",

@@ -16,6 +16,7 @@ import ConfirmDeletionDialog from "../ConfirmDeletionDialog";
 import ModifyAssignment from "./ModifyAssignment";
 import { ASSIGNMENT_PURPOSES } from "./AssignmentForm";
 import StyledDataGrid from "../StyledDataGrid";
+import { AssociatedObjChip } from "../source/AssociatedObjs";
 import {
   useDeleteAssignmentMutation,
   useEditAssignmentMutation,
@@ -27,11 +28,13 @@ const ASSIGNMENT_STATUSES = ["pending", "complete", "not observed"];
 
 interface AssignmentListProps {
   assignments: any[];
+  associatedAssignments?: any[];
   showEmptyMessage?: boolean;
 }
 
 const AssignmentList = ({
   assignments,
+  associatedAssignments = [],
   showEmptyMessage = true,
 }: AssignmentListProps) => {
   const dispatch = useAppDispatch();
@@ -86,7 +89,9 @@ const AssignmentList = ({
       });
   };
 
-  if (assignments.length === 0) {
+  const associatedIds = new Set(associatedAssignments.map((a) => a.id));
+
+  if (assignments.length + associatedAssignments.length === 0) {
     return showEmptyMessage ? (
       <Typography variant="body2" sx={{ color: "text.secondary" }}>
         No assignments yet
@@ -95,7 +100,7 @@ const AssignmentList = ({
   }
 
   // `assignments` is frozen RTK Query data, so copy before sorting in place.
-  assignments = [...assignments].sort((a, b) =>
+  const rows = [...assignments, ...associatedAssignments].sort((a, b) =>
     a.run?.calendar_date && b.run?.calendar_date
       ? dayjs(a.run.calendar_date).unix() - dayjs(b.run.calendar_date).unix()
       : 0,
@@ -104,6 +109,20 @@ const AssignmentList = ({
   const runForRow = (row: any) => row.run;
 
   const columns: any[] = [
+    ...(associatedAssignments.length
+      ? [
+          {
+            field: "obj_id",
+            headerName: "Source",
+            minWidth: 180,
+            sortable: false,
+            renderCell: ({ row }: any) =>
+              associatedIds.has(row.id) && (
+                <AssociatedObjChip objId={row.obj_id} survey={row.survey} />
+              ),
+          },
+        ]
+      : []),
     {
       field: "run_id",
       headerName: "Run Id",
@@ -176,24 +195,29 @@ const AssignmentList = ({
       flex: 1,
       minWidth: 140,
       sortable: false,
-      renderCell: (params: any) => (
-        <Select
-          variant="standard"
-          disableUnderline
-          size="small"
-          value={params.value}
-          onChange={(event) => updateStatus(params.row.id, event.target.value)}
-          data-testid={`assignmentStatusSelect_${params.row.id}`}
-        >
-          {[...new Set([...ASSIGNMENT_STATUSES, params.value])].map(
-            (status) => (
-              <MenuItem key={status} value={status}>
-                {status}
-              </MenuItem>
-            ),
-          )}
-        </Select>
-      ),
+      renderCell: (params: any) =>
+        associatedIds.has(params.row.id) ? (
+          params.value
+        ) : (
+          <Select
+            variant="standard"
+            disableUnderline
+            size="small"
+            value={params.value}
+            onChange={(event) =>
+              updateStatus(params.row.id, event.target.value)
+            }
+            data-testid={`assignmentStatusSelect_${params.row.id}`}
+          >
+            {[...new Set([...ASSIGNMENT_STATUSES, params.value])].map(
+              (status) => (
+                <MenuItem key={status} value={status}>
+                  {status}
+                </MenuItem>
+              ),
+            )}
+          </Select>
+        ),
     },
     {
       field: "comment",
@@ -210,6 +234,7 @@ const AssignmentList = ({
       filterable: false,
       renderCell: (params: any) => {
         const assignment = params.row;
+        if (associatedIds.has(assignment.id)) return null;
         return (
           <Box
             sx={{
@@ -238,7 +263,7 @@ const AssignmentList = ({
     <div>
       <StyledDataGrid
         autoHeight
-        rows={assignments}
+        rows={rows}
         columns={columns}
         getRowId={(row: any) => row.id}
         showToolbar
