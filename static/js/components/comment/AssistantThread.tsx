@@ -5,8 +5,9 @@ import ArrowUpwardIcon from "@mui/icons-material/ArrowUpward";
 import Box from "@mui/material/Box";
 import IconButton from "@mui/material/IconButton";
 import InputBase from "@mui/material/InputBase";
-import NativeSelect from "@mui/material/NativeSelect";
+import MenuItem from "@mui/material/MenuItem";
 import Popover from "@mui/material/Popover";
+import Select from "@mui/material/Select";
 import Tooltip from "@mui/material/Tooltip";
 import { alpha, useTheme } from "@mui/material/styles";
 
@@ -103,11 +104,13 @@ const ModelBar = ({
       }}
     >
       {usage.fallback || selectedModel ? (
-        <NativeSelect
+        <Select
+          variant="standard"
           value={selectedModel}
           onChange={(event) => onSelectModel(event.target.value)}
-          inputProps={{ "aria-label": "Assistant model" }}
+          displayEmpty
           disableUnderline
+          inputProps={{ "aria-label": "Assistant model" }}
           sx={{
             ...pillSx,
             color: selectedModel ? FALLBACK_COLOR : MAIN_COLOR,
@@ -115,19 +118,24 @@ const ModelBar = ({
               selectedModel ? FALLBACK_COLOR : MAIN_COLOR,
               0.12,
             ),
-            "& .MuiNativeSelect-select": { paddingY: 0 },
+            "& .MuiSelect-select": { paddingY: 0 },
+            "& .MuiSelect-icon": { color: "inherit" },
           }}
         >
-          <option value="">Automatic ({usage.model})</option>
+          <MenuItem dense value="">
+            {usage.model}
+          </MenuItem>
           {usage.fallback && (
-            <option value={usage.fallback}>{usage.fallback}</option>
+            <MenuItem dense value={usage.fallback}>
+              {usage.fallback}
+            </MenuItem>
           )}
           {selectedModel && selectedModel !== usage.fallback && (
-            <option value={selectedModel} disabled>
+            <MenuItem dense value={selectedModel} disabled>
               {selectedModel} (unavailable)
-            </option>
+            </MenuItem>
           )}
-        </NativeSelect>
+        </Select>
       ) : (
         <Box
           component="span"
