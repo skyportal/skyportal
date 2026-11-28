@@ -173,11 +173,7 @@ whether the position falls inside any visible Spatial Catalog region, such as
 4FGL-DR2.
 
 The assistant queries the reference catalogs advertised by the configured
-broker and reports which ones answered. If a BOOM deployment publishes SIMBAD
-as a reference catalog, results can include its object identifiers and aliases.
-The [SIMBAD exporter](https://github.com/boom-astro/boom-catalogs/blob/main/downloaders/download_simbad.py)
-can prepare a snapshot for BOOM. Publishing and refreshing that snapshot are
-managed by the broker deployment.
+broker and reports which ones answered.
 
 ## Source actions and forced photometry
 

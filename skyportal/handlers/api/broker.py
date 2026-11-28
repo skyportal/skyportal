@@ -1,7 +1,6 @@
 import copy
 import datetime
 from typing import Annotated, Any
-from urllib.parse import urlencode
 
 import requests
 import sqlalchemy as sa
@@ -731,11 +730,6 @@ def catalog_cone_details(data, broker_id, ra, dec, radius_arcsec):
                     ra, dec, row.get("ra"), row.get("dec")
                 ),
             }
-            if catalog.casefold() == "simbad" and (identifier := row.get("main_id")):
-                entry["reference_url"] = (
-                    "https://simbad.cds.unistra.fr/simbad/sim-id?"
-                    + urlencode({"Ident": identifier})
-                )
             entries.append(entry)
         entries.sort(
             key=lambda row: (row["separation_arcsec"] is None, row["separation_arcsec"])

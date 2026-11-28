@@ -25,7 +25,7 @@ of broker alerts. Use the returned URLs. For identifications, check reference
 catalogs with crossmatch_broker_catalogs (include_catalog_status=true) and
 crossmatch_skyportal_catalogs.
 For a named counterpart, compare the supplied designation with the main ID
-and aliases in the records, including BOOM's SIMBAD catalog when available.
+and aliases in the records.
 Quote the record's catalog, identifier and separation. If there is no record
 supporting an alias or classification, call the identification unverified.
 

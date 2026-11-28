@@ -128,25 +128,26 @@ def test_position_alerts_keep_the_latest_detection_and_sort_by_separation():
     assert result["matches"][2]["separation_arcsec"] is None
 
 
-def test_broker_crossmatch_details_preserve_coverage_and_cite_simbad():
+def test_broker_crossmatch_details_preserve_coverage_and_rank_matches():
     from skyportal.handlers.api.broker import catalog_cone_details
 
     data = {
-        "catalogs_searched": ["SIMBAD", "Gaia_DR3"],
+        "catalogs_searched": ["Gaia_DR3", "AllWISE"],
         "catalogs_failed": ["PS1_PSC"],
         "matches": {
-            "SIMBAD": [
-                {"main_id": "V* Example", "identifiers": ["Example"], "ra": 1, "dec": 2}
+            "Gaia_DR3": [
+                {"_id": "farther", "ra": 1.001, "dec": 2},
+                {"_id": "center", "ra": 1, "dec": 2},
             ],
         },
     }
     result = catalog_cone_details(data, 7, 1, 2, 5)
     assert result["catalogs_failed"] == ["PS1_PSC"]
-    assert result["catalogs_searched"] == ["SIMBAD", "Gaia_DR3"]
-    entry = result["matches"]["SIMBAD"]["entries"][0]
-    assert entry["identifiers"] == ["Example"]
-    assert entry["separation_arcsec"] == 0
-    assert entry["reference_url"].endswith("Ident=V%2A+Example")
+    assert result["catalogs_searched"] == ["Gaia_DR3", "AllWISE"]
+    matches = result["matches"]["Gaia_DR3"]
+    assert matches["returned_count"] == 2
+    assert [entry["_id"] for entry in matches["entries"]] == ["center", "farther"]
+    assert matches["entries"][0]["separation_arcsec"] == 0
 
 
 def test_mcp_catalog_crossmatch_makes_one_api_call():
