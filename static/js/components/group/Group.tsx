@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { useNavigate, useParams } from "react-router-dom";
+import { Link, useNavigate, useParams } from "react-router-dom";
 import useTabParam from "../../hooks/useTabParam";
 
 import Box from "@mui/material/Box";
@@ -11,6 +11,7 @@ import Tooltip from "@mui/material/Tooltip";
 import DeleteIcon from "@mui/icons-material/Delete";
 import LogoutIcon from "@mui/icons-material/Logout";
 
+import Button from "../Button";
 import ConfirmDeletionDialog from "../ConfirmDeletionDialog";
 import Spinner from "../Spinner";
 import { FULL_PAGE_HEIGHT } from "../StyledDataGrid";
@@ -72,6 +73,7 @@ const Group = () => {
   const groupUsers: any[] = group["users"] ?? [];
   const membership = groupUsers.find((u) => u.id === currentUser.id);
   const canLeave = membership != null && !group["single_user_group"];
+  const canScan = canLeave;
   const isLastAdmin =
     membership?.admin && groupUsers.filter((u) => u.admin).length === 1;
 
@@ -116,8 +118,19 @@ const Group = () => {
             </Typography>
           )}
         </Box>
-        {(canManage || canLeave) && (
-          <Box sx={{ display: "flex", gap: 0.5, mr: 1 }}>
+        {(canScan || canManage) && (
+          <Box sx={{ display: "flex", alignItems: "center", gap: 0.5, mr: 1 }}>
+            {canScan && (
+              <Button
+                primary
+                size="small"
+                component={Link}
+                to={`/candidates?groupIDs=${groupID}`}
+                data-testid="scanGroupCandidatesButton"
+              >
+                Scan candidates
+              </Button>
+            )}
             {canManage && (
               <>
                 <GroupAddMembers groupID={groupID} />
