@@ -223,7 +223,10 @@ from .photometry import (
     PhotometryOriginHandler,
     PhotometryRangeHandler,
 )
-from .photometry_request import PhotometryRequestHandler
+from .photometry_request import (
+    FollowupRequestPhotometryHandler,
+    PhotometryRequestHandler,
+)
 from .photometry_validation import PhotometryValidationHandler
 from .public_group import PublicGroupHandler
 from .public_pages.public_release import PublicReleaseHandler
@@ -268,7 +271,13 @@ from .source_exists import SourceExistsHandler
 from .source_groups import SourceGroupsHandler
 from .source_interest import SourceInterestHandler, SourceInterestListHandler
 from .source_labels import SourceLabelsHandler
-from .spatial_catalog import SpatialCatalogASCIIFileHandler, SpatialCatalogHandler
+from .source_position_search import SourcePositionSearchHandler
+from .spatial_catalog import (
+    CatalogCrossmatchHandler,
+    SpatialCatalogASCIIFileHandler,
+    SpatialCatalogContainmentHandler,
+    SpatialCatalogHandler,
+)
 from .spectrum import (
     BulkSpectraHandler,
     ObjSpectraHandler,

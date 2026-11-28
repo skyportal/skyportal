@@ -45,6 +45,42 @@ class SpatialCatalogResponse(BaseModel):
     entries_count: int | None = None
 
 
+class SpatialCatalogContainmentQuery(BaseModel):
+    """ICRS position to check for containment in Spatial Catalog regions."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    ra: float = Field(ge=0, lt=360, description="ICRS RA in degrees.")
+    dec: float = Field(ge=-90, le=90, description="ICRS declination in degrees.")
+    limit: int = Field(
+        default=25, ge=1, le=100, description="Maximum number of matches."
+    )
+
+
+class SpatialCatalogContainmentMatch(BaseModel):
+    catalog: str
+    entry: str
+    region: dict[str, Any]
+
+
+class SpatialCatalogContainmentResponse(BaseModel):
+    catalogs_searched: list[str]
+    truncated: bool
+    matches: list[SpatialCatalogContainmentMatch]
+
+
+class CatalogCrossmatchQuery(SpatialCatalogContainmentQuery):
+    radius_arcsec: float = Field(
+        gt=0, le=3600, description="Galaxy cone radius in arcseconds."
+    )
+
+
+class CatalogCrossmatchResponse(BaseModel):
+    position: dict[str, float]
+    galaxy_catalogs: dict[str, Any]
+    spatial_catalogs: dict[str, Any]
+
+
 class SpatialCatalogGetQuery(BaseModel):
     """Query parameters for retrieving spatial catalogs."""
 

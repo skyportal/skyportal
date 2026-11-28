@@ -11,6 +11,7 @@ from skyportal_py_models.groups import (
     GroupUserPostBody,
     GroupUserPostResponse,
     GroupUsersFromGroupsPostBody,
+    ObjGroupsGetQuery,
 )
 from sqlalchemy import or_
 from sqlalchemy.orm import selectinload
@@ -157,6 +158,13 @@ class GroupHandler(BaseHandler):
                   schema: Error
         """
         query = self.parse_query(GroupGetQuery)
+        if query.canSaveOnly and not (
+            self.current_user.is_system_admin
+            or "Upload data" in self.current_user.permissions
+        ):
+            return self.error(
+                "Saving sources requires Upload data permission.", status=403
+            )
 
         if group_id is not None:
             try:
@@ -240,19 +248,34 @@ class GroupHandler(BaseHandler):
                 user_groups_result.unique().all(), key=lambda g: g.name.lower()
             )
 
-            # user_accessible_groups: all for sysadmin, member groups otherwise
-            is_sysadmin = await _user_is_system_admin(user_id, session)
-            if is_sysadmin:
-                accessible_stmt = sa.select(Group).where(
+            # Save options follow the caller's token permissions, including for admins.
+            is_sysadmin = (
+                self.current_user.is_system_admin
+                if query.canSaveOnly
+                else await _user_is_system_admin(user_id, session)
+            )
+            accessible_stmt = sa.select(Group)
+            if not is_sysadmin:
+                accessible_stmt = accessible_stmt.join(
+                    GroupUser, GroupUser.group_id == Group.id
+                ).where(GroupUser.user_id == user_id)
+                if query.canSaveOnly:
+                    accessible_stmt = accessible_stmt.where(
+                        GroupUser.can_save.is_(True)
+                    )
+            if not (query.canSaveOnly and query.includeSingleUserGroups):
+                accessible_stmt = accessible_stmt.where(
                     Group.single_user_group.is_(False)
                 )
-            else:
-                accessible_stmt = (
-                    sa.select(Group)
-                    .join(GroupUser, GroupUser.group_id == Group.id)
-                    .where(
-                        GroupUser.user_id == user_id,
+            elif is_sysadmin:
+                accessible_stmt = accessible_stmt.where(
+                    sa.or_(
                         Group.single_user_group.is_(False),
+                        Group.id.in_(
+                            sa.select(GroupUser.group_id).where(
+                                GroupUser.user_id == user_id
+                            )
+                        ),
                     )
                 )
             accessible_result = await session.scalars(accessible_stmt)
@@ -872,7 +895,7 @@ class GroupStreamHandler(BaseHandler):
 
 class ObjGroupsHandler(BaseHandler):
     @auth_or_token
-    async def get(self, obj_id: str):
+    async def get(self, obj_id: str, *, query: ObjGroupsGetQuery = None):
         """
         ---
         summary: Get an object's groups
@@ -891,20 +914,28 @@ class ObjGroupsHandler(BaseHandler):
                 schema: Error
         """
 
+        query = self.parse_query(ObjGroupsGetQuery)
         async with self.AsyncSession() as session:
-            s = await session.scalar(
-                Obj.select(session.user_or_token).where(Obj.id == obj_id)
+            accessor = session.user_or_token
+            source_id = await session.scalar(
+                Obj.select(accessor, columns=[Obj.id]).where(Obj.id == obj_id)
             )
-            if s is None:
+            if source_id is None:
                 return self.error("Source not found", status=404)
 
-            source_info = s.to_dict()
-            query = (
-                Group.select(session.user_or_token)
-                .join(Source)
-                .where(Source.obj_id == source_info["id"])
-                .where(or_(Source.requested.is_(True), Source.active.is_(True)))
+            stmt = Group.select(accessor)
+            if query.activeOnly:
+                active_saves = Source.select(accessor, columns=[Source.group_id]).where(
+                    Source.obj_id == source_id, Source.active.is_(True)
+                )
+                stmt = stmt.where(Group.id.in_(active_saves))
+            else:
+                stmt = (
+                    stmt.join(Source)
+                    .where(Source.obj_id == source_id)
+                    .where(or_(Source.requested.is_(True), Source.active.is_(True)))
+                )
+            result = await session.scalars(stmt)
+            return self.success(
+                data=[group.to_dict() for group in result.unique().all()]
             )
-            result = await session.scalars(query)
-            groups = [g.to_dict() for g in result.unique().all()]
-            return self.success(data=groups)

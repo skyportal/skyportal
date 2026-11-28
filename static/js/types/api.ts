@@ -2240,7 +2240,7 @@ export interface paths {
         };
         /**
          * Cross-match a position against a broker's archival catalogs
-         * @description Positional cone-search against a broker's reference catalogs (e.g. Gaia, PS1, AllWISE), dispatched to the broker's provider. Returns matched sources keyed by catalog name.
+         * @description Positional cone-search against a broker's reference catalogs (e.g. Gaia, PS1, AllWISE), dispatched to the broker's provider. Returns matched sources keyed by catalog name. With include_catalog_status it returns catalog coverage and up to five ranked entries per catalog.
          */
         get: {
             parameters: {
@@ -2253,6 +2253,8 @@ export interface paths {
                     radius: number;
                     /** @description Units of `radius`. Defaults to arcsec. */
                     radius_units?: "deg" | "arcmin" | "arcsec";
+                    /** @description Include catalog coverage and up to five ranked matches per reference catalog. */
+                    include_catalog_status?: boolean;
                 };
                 header?: never;
                 path: {
@@ -5535,6 +5537,51 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/followup_request/{request_id}/photometry": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read stored follow-up request photometry
+         * @description Return the forced photometry visible to the caller that is stored on a readable follow-up request's source from the request's instrument.
+         */
+        get: {
+            parameters: {
+                query?: {
+                    /** @description Maximum number of recent points. */
+                    limit?: number;
+                };
+                header?: never;
+                path: {
+                    request_id: number;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Success"] & {
+                            data?: components["schemas"]["FollowupRequestPhotometryResponse"];
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/followup_request/{followup_request_id}": {
         parameters: {
             query?: never;
@@ -6023,9 +6070,11 @@ export interface paths {
                     pageNumber?: number;
                     /** @description Boolean indicating whether to just return catalog names. Defaults to false. */
                     catalogNamesOnly?: boolean;
+                    /** @description With catalogNamesOnly, include the catalog IDs and reference URLs. */
+                    includeCatalogInfo?: boolean;
                     /** @description Boolean indicating whether to return probability density. Defaults to false. */
                     returnProbability?: boolean;
-                    /** @description Column to sort by. Can be one of the following: distmpc, redshift, name, mstar, prob, mstar_prob_weighted, sfr_fuv, magb, magk. Defaults to no sorting unless a localization and catalog are provided, then defaults to mstar_prob_weighted. */
+                    /** @description Column to sort by. Can be one of the following: distmpc, redshift, name, mstar, prob, mstar_prob_weighted, sfr_fuv, magb, magk, separation. Separation requires a cone search. Defaults to no sorting unless a localization and catalog are provided, then defaults to mstar_prob_weighted. */
                     sortBy?: string | null;
                     /** @description Sort order. Can be one of the following: asc, desc. Defaults to None unless a localization and catalog are provided, then defaults to desc. */
                     sortOrder?: string | null;
@@ -10950,6 +10999,8 @@ export interface paths {
                     includeGroupUsers?: boolean;
                     /** @description Bool indicating whether to include single user groups. Defaults to false. */
                     includeSingleUserGroups?: boolean;
+                    /** @description Restrict user_accessible_groups to groups the caller may save sources to. */
+                    canSaveOnly?: boolean;
                 };
                 header?: never;
                 path?: never;
@@ -16967,7 +17018,10 @@ export interface paths {
          */
         get: {
             parameters: {
-                query?: never;
+                query?: {
+                    /** @description Return only active source saves visible to the caller. */
+                    activeOnly?: boolean;
+                };
                 header?: never;
                 path: {
                     obj_id: string;
@@ -19190,6 +19244,112 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/source_position_search": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Find saved sources and broker objects around a position
+         * @description Search visible saved sources and time-bounded BOOM alerts. The omitted alert window defaults to the last 90 days. Each scope reports its own availability and results with angular separations in arcseconds.
+         */
+        get: {
+            parameters: {
+                query: {
+                    /** @description ICRS RA in degrees. */
+                    ra: number;
+                    /** @description ICRS declination in degrees. */
+                    dec: number;
+                    /** @description Cone radius in arcseconds. */
+                    radius_arcsec: number;
+                    /** @description Survey for the BOOM alert search. */
+                    survey?: string;
+                    /** @description Start of the alert window, in JD. */
+                    jd_start?: number | null;
+                    /** @description End of the alert window, in JD. */
+                    jd_end?: number | null;
+                    /** @description BOOM broker ID. Omit to use the configured broker. */
+                    broker_id?: number | null;
+                    /** @description Restrict saved sources to these groups. */
+                    group_ids?: number[] | null;
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Success"] & {
+                            data?: components["schemas"]["SourcePositionSearchResponse"];
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/catalog_crossmatch": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Crossmatch a position with SkyPortal's local catalogs
+         * @description Search visible galaxy catalogs in a cone and visible Spatial Catalog regions containing the position.
+         */
+        get: {
+            parameters: {
+                query: {
+                    /** @description ICRS RA in degrees. */
+                    ra: number;
+                    /** @description ICRS declination in degrees. */
+                    dec: number;
+                    /** @description Maximum number of matches. */
+                    limit?: number;
+                    /** @description Galaxy cone radius in arcseconds. */
+                    radius_arcsec: number;
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Success"] & {
+                            data?: components["schemas"]["CatalogCrossmatchResponse"];
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/source_groups": {
         parameters: {
             query?: never;
@@ -19378,6 +19538,53 @@ export interface paths {
                 };
             };
         };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/spatial_catalog/contains": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Find Spatial Catalog regions containing a position
+         * @description Look up an ICRS position in the Spatial Catalogs visible to the caller.
+         */
+        get: {
+            parameters: {
+                query: {
+                    /** @description ICRS RA in degrees. */
+                    ra: number;
+                    /** @description ICRS declination in degrees. */
+                    dec: number;
+                    /** @description Maximum number of matches. */
+                    limit?: number;
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Success"] & {
+                            data?: components["schemas"]["SpatialCatalogContainmentResponse"];
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -26555,7 +26762,7 @@ export interface components {
             proposal?: {
                 [key: string]: unknown;
             } | null;
-            /** @description Model that wrote the answer, if any. */
+            /** @description Model that wrote an answer, or the fallback model selected for a question. */
             model?: string | null;
             /** @description Unique object identifier. */
             id?: number;
@@ -26601,7 +26808,7 @@ export interface components {
             proposal?: {
                 [key: string]: unknown;
             } | null;
-            /** @description Model that wrote the answer, if any. */
+            /** @description Model that wrote an answer, or the fallback model selected for a question. */
             model?: string | null;
         };
         SingleAssistantMessageNoID: {
@@ -45172,6 +45379,26 @@ export interface components {
              */
             maximumPriority: number;
         };
+        /** FollowupRequestPhotometryPoint */
+        FollowupRequestPhotometryPoint: {
+            /** Mjd */
+            mjd: number;
+            /** Filter */
+            filter: string;
+            /** Flux */
+            flux: number | null;
+            /** Fluxerr */
+            fluxerr: number | null;
+        };
+        /** FollowupRequestPhotometryResponse */
+        FollowupRequestPhotometryResponse: {
+            /** Ab Flux Zero Point */
+            ab_flux_zero_point: number;
+            /** Points */
+            points: components["schemas"]["FollowupRequestPhotometryPoint"][];
+            /** Truncated */
+            truncated: boolean;
+        };
         /**
          * FollowupRequestPostBody
          * @description Request body for submitting a new follow-up request.
@@ -50565,6 +50792,36 @@ export interface components {
              */
             additionalNotes: string | null;
         };
+        /** SourcePositionSearchResponse */
+        SourcePositionSearchResponse: {
+            /** Position */
+            position: {
+                [key: string]: number;
+            };
+            /** Saved Sources */
+            saved_sources: {
+                [key: string]: unknown;
+            };
+            /** Broker Alerts */
+            broker_alerts: {
+                [key: string]: unknown;
+            };
+        };
+        /** CatalogCrossmatchResponse */
+        CatalogCrossmatchResponse: {
+            /** Position */
+            position: {
+                [key: string]: number;
+            };
+            /** Galaxy Catalogs */
+            galaxy_catalogs: {
+                [key: string]: unknown;
+            };
+            /** Spatial Catalogs */
+            spatial_catalogs: {
+                [key: string]: unknown;
+            };
+        };
         /**
          * SourceGroupsPostBody
          * @description Request body for saving/unsaving a source to/from groups.
@@ -50585,6 +50842,12 @@ export interface components {
              * @description List of group IDs from which specified source is to be unsaved.
              */
             unsaveGroupIds?: number[];
+            /**
+             * Saveonly
+             * @description Require a direct save to an accessible group instead of sending a group invitation.
+             * @default false
+             */
+            saveOnly: boolean;
         };
         /**
          * SourceGroupsPatchBody
@@ -50641,6 +50904,26 @@ export interface components {
              * @description New spatial catalog ID
              */
             id: number;
+        };
+        /** SpatialCatalogContainmentMatch */
+        SpatialCatalogContainmentMatch: {
+            /** Catalog */
+            catalog: string;
+            /** Entry */
+            entry: string;
+            /** Region */
+            region: {
+                [key: string]: unknown;
+            };
+        };
+        /** SpatialCatalogContainmentResponse */
+        SpatialCatalogContainmentResponse: {
+            /** Catalogs Searched */
+            catalogs_searched: string[];
+            /** Truncated */
+            truncated: boolean;
+            /** Matches */
+            matches: components["schemas"]["SpatialCatalogContainmentMatch"][];
         };
         /**
          * SpatialCatalogPostBody
@@ -52123,6 +52406,12 @@ export interface components {
              * @default null
              */
             context_id: string | null;
+            /**
+             * Model
+             * @description Name of a configured fallback model to use for this message. Omit for automatic routing.
+             * @default null
+             */
+            model: string | null;
             /**
              * Notify
              * @description Who to notify with the answer once it is ready, as {"users": [ids], "groups": [ids]}. The author is always notified; named recipients must share a group with the author.
