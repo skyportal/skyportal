@@ -13,12 +13,13 @@ the endpoint stays stateless either way, and it is removed once those clients
 catch up.
 """
 
+import asyncio
 import base64
 import json
 import math
 import re
 import statistics
-from urllib.parse import urlencode, urlsplit
+from urllib.parse import quote, urlencode, urlsplit
 
 import jsonschema
 from tornado.httpclient import AsyncHTTPClient, HTTPRequest
@@ -182,6 +183,511 @@ _GROUP_IDS = _prop(
     "Group IDs to share with. Defaults to all of the token's groups.",
     items={"type": "integer"},
 )
+
+
+_POSITION = {
+    "ra": _prop("number", "ICRS RA in degrees.", minimum=0, exclusiveMaximum=360),
+    "dec": _prop("number", "ICRS declination in degrees.", minimum=-90, maximum=90),
+}
+_CONE = {
+    **_POSITION,
+    "radius_arcsec": _prop(
+        "number", "Cone radius in arcseconds.", exclusiveMinimum=0, maximum=3600
+    ),
+}
+
+
+def _separation(ra, dec, match_ra, match_dec):
+    if match_ra is None or match_dec is None:
+        return None
+    from astropy.coordinates import angular_separation
+
+    try:
+        match_ra, match_dec = float(match_ra), float(match_dec)
+    except (TypeError, ValueError):
+        return None
+    if not 0 <= match_ra <= 360 or not -90 <= match_dec <= 90:
+        return None
+    radians = map(math.radians, (ra, dec, match_ra, match_dec))
+    return round(math.degrees(angular_separation(*radians)) * 3600, 4)
+
+
+def _source_link(obj_id):
+    return f"/source/{quote(str(obj_id), safe='')}"
+
+
+@tool(
+    "find_objects_at_position",
+    "Find astronomical objects by coordinates without knowing an ID. Searches "
+    "both accessible saved sources and time-bounded BOOM alerts. Returns each "
+    "scope separately, with links and angular separations. A requested date "
+    "range applies only to alerts. Defaults to the last 90 days for alerts.",
+    {
+        **_CONE,
+        "survey": _prop("string", "BOOM survey, e.g. ZTF (default), LSST."),
+        "jd_start": _prop("number", "Earliest alert JD. Supply both range endpoints."),
+        "jd_end": _prop("number", "Latest alert JD. Supply both range endpoints."),
+        "broker_id": _prop("integer", "Optional BOOM broker ID from list_brokers."),
+        "group_ids": _prop(
+            "array",
+            "Restrict saved sources to these groups.",
+            items={"type": "integer"},
+        ),
+    },
+    required=("ra", "dec", "radius_arcsec"),
+)
+async def find_objects_at_position(handler, args):
+    from astropy.time import Time
+
+    ra, dec, radius = (args[key] for key in _CONE)
+    jd_start, jd_end = args.get("jd_start"), args.get("jd_end")
+    if jd_start is None and jd_end is None:
+        jd_end = round(Time.now().jd, 6)
+        jd_start = jd_end - 90
+    if jd_start is None or jd_end is None or not jd_start < jd_end:
+        raise ToolError("Supply both JD endpoints, with jd_start earlier than jd_end.")
+
+    survey = args.get("survey", "ZTF").upper()
+    group_ids = args.get("group_ids")
+    saved_query = {"ra": ra, "dec": dec, "radius": radius / 3600, "numPerPage": 25}
+    if group_ids:
+        saved_query["group_ids"] = group_ids
+
+    async def search_saved():
+        data = await handler.api("GET", "/api/sources", query=saved_query)
+        matches = [
+            {
+                "id": row["id"],
+                "ra": row.get("ra"),
+                "dec": row.get("dec"),
+                "separation_arcsec": _separation(
+                    ra, dec, row.get("ra"), row.get("dec")
+                ),
+                "url": _source_link(row["id"]),
+            }
+            for row in data["sources"]
+        ]
+        return {"total_matches": data["totalMatches"], "matches": matches}
+
+    async def search_alerts():
+        brokers = await handler.api("GET", "/api/brokers")
+        brokers = sorted(brokers, key=lambda b: not b.get("default_alert_search"))
+        broker = next(
+            (
+                b
+                for b in brokers
+                if b.get("broker_classname") == "BOOMBROKER"
+                and b.get("active")
+                and not b.get("needs_own_token")
+                and b.get("capabilities", {}).get("query_alerts")
+                and survey in (b.get("surveys") or [])
+                and (args.get("broker_id") is None or args["broker_id"] == b["id"])
+            ),
+            None,
+        )
+        if broker is None:
+            return {"unavailable": f"No accessible active BOOM broker for {survey}."}
+
+        broker_id = broker["id"]
+        params = {
+            "ra": ra,
+            "dec": dec,
+            "radius": radius,
+            "radius_units": "arcsec",
+            "survey": survey,
+            "jd_start": jd_start,
+            "jd_end": jd_end,
+        }
+        url = f"/brokers/{broker_id}?" + urlencode({"tab": "alerts", **params})
+        try:
+            rows = await handler.api(
+                "GET", f"/api/brokers/{broker_id}/alerts", query=params
+            )
+        except APIError as exc:
+            return {"broker": broker["name"], "url": url, "error": str(exc)}
+        if not isinstance(rows, list):
+            return {
+                "broker": broker["name"],
+                "url": url,
+                "error": "Unexpected alert response.",
+            }
+        latest = {}
+        for row in _summarize_alerts(rows, False):
+            if not isinstance(row, dict) or row.get("objectId") is None:
+                continue
+            obj_id = str(row["objectId"])
+            jd = row.get("jd") or 0
+            if obj_id not in latest or jd > (latest[obj_id].get("jd") or 0):
+                latest[obj_id] = row
+        for obj_id, row in latest.items():
+            row["separation_arcsec"] = _separation(
+                ra, dec, row.get("ra"), row.get("dec")
+            )
+            row["url"] = f"/brokers/{broker_id}?" + urlencode(
+                {"tab": "alerts", "objectId": obj_id, "survey": survey}
+            )
+        matches = sorted(
+            latest.values(),
+            key=lambda row: (
+                row["separation_arcsec"] is None,
+                row["separation_arcsec"],
+                str(row["objectId"]),
+            ),
+        )
+        return {
+            "broker": broker["name"],
+            "broker_id": broker_id,
+            "url": url,
+            "returned_alert_count": len(rows),
+            "distinct_objects_in_returned_alerts": len(latest),
+            "matches": matches[:25],
+        }
+
+    async def with_error(search):
+        try:
+            return await search()
+        except APIError as exc:
+            return {"error": str(exc)}
+
+    saved, alerts = await asyncio.gather(
+        with_error(search_saved), with_error(search_alerts)
+    )
+    return {
+        "position": {key: args[key] for key in _CONE},
+        "saved_sources": {
+            "scope": "active saves visible to the current user",
+            "group_ids": group_ids,
+            **saved,
+        },
+        "broker_alerts": {
+            "survey": survey,
+            "jd_start": jd_start,
+            "jd_end": jd_end,
+            **alerts,
+        },
+    }
+
+
+@tool(
+    "crossmatch_skyportal_catalogs",
+    "Search local SkyPortal galaxy catalogs within a radius and Spatial Catalog "
+    "regions (e.g. 4FGL-DR2) that contain the exact position. Use alongside "
+    "crossmatch_broker_catalogs to check both local and BOOM catalog coverage.",
+    _CONE,
+    required=("ra", "dec", "radius_arcsec"),
+)
+async def crossmatch_skyportal_catalogs(handler, args):
+    import conesearch_alchemy as ca
+    import healpix_alchemy as ha
+    import sqlalchemy as sa
+    from astropy import units as u
+
+    from ..models import Galaxy, GalaxyCatalog, SpatialCatalog, SpatialCatalogEntry
+    from ..models import SpatialCatalogEntryTile as Tile
+
+    ra, dec, radius = (args[key] for key in _CONE)
+    pixel = int(ha.constants.HPX.lonlat_to_healpix(ra * u.deg, dec * u.deg))
+    center = ca.Point(ra=ra, dec=dec)
+    closeness = sum(a * b for a, b in zip(Galaxy.cartesian, center.cartesian))
+    async with handler.AsyncSession() as session:
+        spatial_names = (
+            await session.scalars(
+                SpatialCatalog.select(
+                    session.user_or_token, columns=[SpatialCatalog.catalog_name]
+                )
+            )
+        ).all()
+        galaxy_names = (
+            await session.scalars(
+                GalaxyCatalog.select(
+                    session.user_or_token, columns=[GalaxyCatalog.name]
+                )
+            )
+        ).all()
+        # Use the catalog and entry policies even when the query starts from tiles.
+        regions = (
+            await session.execute(
+                SpatialCatalogEntry.select(
+                    session.user_or_token,
+                    columns=[
+                        SpatialCatalog.catalog_name,
+                        SpatialCatalogEntry.entry_name,
+                        SpatialCatalogEntry.data,
+                    ],
+                )
+                .join_from(
+                    SpatialCatalogEntry,
+                    Tile,
+                    Tile.entry_name == SpatialCatalogEntry.entry_name,
+                )
+                .where(Tile.healpix.op("@>")(sa.literal(pixel, type_=sa.BigInteger)))
+                .order_by(SpatialCatalog.catalog_name, SpatialCatalogEntry.entry_name)
+                .distinct()
+                .limit(26)
+            )
+        ).all()
+        galaxies = (
+            await session.execute(
+                Galaxy.select(
+                    session.user_or_token,
+                    columns=[
+                        Galaxy.name,
+                        Galaxy.ra,
+                        Galaxy.dec,
+                        Galaxy.redshift,
+                        GalaxyCatalog.name,
+                        GalaxyCatalog.url,
+                    ],
+                )
+                .where(Galaxy.within(center, radius / 3600))
+                .order_by(closeness.desc(), Galaxy.id)
+                .limit(26)
+            )
+        ).all()
+    return {
+        "position": {key: args[key] for key in _CONE},
+        "galaxy_catalogs": {
+            "url": "/galaxies",
+            "catalogs_searched": sorted(galaxy_names),
+            "truncated": len(galaxies) > 25,
+            "matches": [
+                {
+                    "name": name,
+                    "ra": match_ra,
+                    "dec": match_dec,
+                    "redshift": redshift,
+                    "catalog": catalog,
+                    "catalog_url": url,
+                    "separation_arcsec": _separation(ra, dec, match_ra, match_dec),
+                }
+                for name, match_ra, match_dec, redshift, catalog, url in galaxies[:25]
+            ],
+        },
+        "spatial_catalogs": {
+            "url": "/spatial_catalogs",
+            "catalogs_searched": sorted(spatial_names),
+            "match_type": "position falls inside the catalog region",
+            "truncated": len(regions) > 25,
+            "matches": [
+                {"catalog": catalog, "entry": entry, "region": data}
+                for catalog, entry, data in regions[:25]
+            ],
+        },
+    }
+
+
+@tool(
+    "get_workflow_help",
+    "Get verified UI instructions and links for this deployment's coordinate "
+    "search, saving an existing source to a group, and forced photometry.",
+    {
+        "obj_id": _prop(
+            "string", "Optional existing source ID.", pattern="^[0-9A-Za-z_.+\\-]+$"
+        )
+    },
+)
+async def get_workflow_help(handler, args):
+    source = _source_link(args["obj_id"]) if args.get("obj_id") else None
+    return {
+        "deployment": handler.cfg["app.title"],
+        "base_url": get_app_base_url(),
+        "alerts": {
+            "url": "/brokers",
+            "steps": [
+                "Open a broker that supports Alerts.",
+                "Open Alerts and select Cone search.",
+                "Enter RA, Dec and Radius (arcsec), select a survey, and click Search.",
+                "In BOOM, Start JD and End JD narrow the cone search to an alert date range.",
+            ],
+        },
+        "save_existing_source": {
+            "url": f"{source}#source-groups" if source else None,
+            "steps": [
+                "Open the existing source.",
+                "Open Manage source groups.",
+                "Select the group to save to, confirm, and check the source's groups.",
+            ],
+        },
+        "forced_photometry": {
+            "url": f"{source}#forced-photometry-header"
+            if source
+            else "/forced_photometry",
+            "steps": [
+                "Choose a forced photometry allocation and dates, then submit the request.",
+                "Track the request and retrieve available results on its source page.",
+            ],
+        },
+    }
+
+
+@tool(
+    "prepare_source_group_save",
+    "Prepare a user-confirmed save of an existing source to one group. "
+    "Call only when asked to save. The resulting button shows the source and "
+    "group for confirmation. Omit group_id to list the groups you can save to.",
+    {
+        "obj_id": _prop(
+            "string", "Existing source ID.", pattern=r"^[0-9A-Za-z_.+\-]+$"
+        ),
+        "group_id": _prop("integer", "Destination group ID.", minimum=1),
+    },
+    required=("obj_id",),
+)
+async def prepare_source_group_save(handler, args):
+    import sqlalchemy as sa
+
+    from ..models import Group, GroupUser, Obj, Source
+
+    obj_id = args["obj_id"]
+    group_id = args.get("group_id")
+    user = handler.associated_user_object
+    async with handler.AsyncSession() as session:
+        obj = await session.scalar(
+            Obj.select(session.user_or_token, columns=[Obj.id]).where(Obj.id == obj_id)
+        )
+        if obj is None:
+            raise ToolError("Source not found.")
+
+        stmt = Group.select(session.user_or_token, columns=[Group.id, Group.name])
+        if not handler.current_user.is_system_admin:
+            stmt = stmt.where(
+                sa.exists().where(
+                    GroupUser.group_id == Group.id,
+                    GroupUser.user_id == user.id,
+                    GroupUser.can_save.is_(True),
+                )
+            )
+        if group_id is not None:
+            stmt = stmt.where(Group.id == group_id)
+        groups = (await session.execute(stmt.order_by(Group.name))).all()
+        if group_id is not None and not groups:
+            raise ToolError("You cannot save to the requested group.")
+        saved = set(
+            await session.scalars(
+                Source.select(session.user_or_token, columns=[Source.group_id]).where(
+                    Source.obj_id == obj_id, Source.active.is_(True)
+                )
+            )
+        )
+
+    return {
+        "obj_id": obj_id,
+        "url": f"{_source_link(obj_id)}#source-groups",
+        "groups": [
+            {"id": id_, "name": name, "already_saved": id_ in saved}
+            for id_, name in groups
+        ],
+        "action": "Confirm in the app" if group_id is not None else "Choose a group",
+    }
+
+
+@tool(
+    "list_forced_photometry_allocations",
+    "List this deployment's available forced photometry allocations, "
+    "with provider forms and validity ranges. Does not submit a request.",
+    {},
+)
+async def list_forced_photometry_allocations(handler, args):
+    allocations, forms, instruments = await asyncio.gather(
+        handler.api(
+            "GET",
+            "/api/allocation",
+            query={"apiType": "api_classname", "apiImplements": "submit"},
+        ),
+        handler.api("GET", "/api/internal/instrument_forms"),
+        handler.api("GET", "/api/instrument"),
+    )
+    names = {i["id"]: i["name"] for i in instruments}
+    return [
+        {
+            "id": allocation["id"],
+            "instrument": names.get(allocation["instrument_id"]),
+            "group_id": allocation.get("group_id"),
+            "validity_ranges": allocation.get("validity_ranges"),
+            "form": form,
+        }
+        for allocation in allocations
+        if "forced_photometry" in (allocation.get("types") or [])
+        and (
+            form := forms.get(str(allocation["instrument_id"]), {}).get(
+                "formSchemaForcedPhotometry"
+            )
+        )
+    ]
+
+
+@tool(
+    "prepare_forced_photometry",
+    "Prepare a forced photometry form link for arbitrary ICRS coordinates, "
+    "including positions with no saved source. This does not write or submit. "
+    "The user chooses the allocation, date range and sharing on the form.",
+    _POSITION,
+    required=("ra", "dec"),
+)
+async def prepare_forced_photometry(handler, args):
+    allocations = await list_forced_photometry_allocations(handler, {})
+    return {
+        "url": f"/forced_photometry?{urlencode(args)}",
+        "position": args,
+        "allocations": [
+            {"id": a["id"], "instrument": a["instrument"]} for a in allocations
+        ],
+    }
+
+
+@tool(
+    "get_forced_photometry_request",
+    "Read the status of a forced photometry request and optionally its stored "
+    "measurements. Open the source page to retrieve fresh results from the provider.",
+    {
+        "request_id": _prop("integer", "Follow-up request ID.", minimum=1),
+        "include_photometry": _prop(
+            "boolean", "Include up to 50 recent stored points."
+        ),
+    },
+    required=("request_id",),
+)
+async def get_forced_photometry_request(handler, args):
+    from ..models import Photometry
+    from ..models.photometry import PHOT_ZP
+
+    request_id = args["request_id"]
+    request = await handler.api("GET", f"/api/followup_request/{request_id}")
+    if (request.get("payload") or {}).get("request_type") != "forced_photometry":
+        raise ToolError("This request is not marked as forced photometry.")
+    result = {
+        "id": request_id,
+        "status": request["status"],
+        "obj_id": request["obj_id"],
+        "url": f"{_source_link(request['obj_id'])}#forced-photometry-header",
+    }
+    if args.get("include_photometry"):
+        async with handler.AsyncSession() as session:
+            rows = (
+                await session.execute(
+                    Photometry.select(
+                        session.user_or_token,
+                        columns=[
+                            Photometry.mjd,
+                            Photometry.filter,
+                            Photometry.flux,
+                            Photometry.fluxerr,
+                        ],
+                    )
+                    .where(Photometry.followup_request_id == request_id)
+                    .order_by(Photometry.mjd.desc(), Photometry.id.desc())
+                    .limit(51)
+                )
+            ).all()
+        result["photometry"] = {
+            "ab_flux_zero_point": PHOT_ZP,
+            "truncated": len(rows) > 50,
+            "points": [
+                {"mjd": mjd, "filter": filter_, "flux": flux, "fluxerr": fluxerr}
+                for mjd, filter_, flux, fluxerr in rows[:50]
+            ],
+        }
+    return result
 
 
 @tool(
@@ -1334,6 +1840,7 @@ async def list_brokers(handler, args):
             "id": b.get("id"),
             "name": b.get("name"),
             "active": b.get("active"),
+            "url": f"/brokers/{b['id']}",
             "surveys": b.get("surveys"),
             "supports": sorted(
                 name for name, ok in (b.get("capabilities") or {}).items() if ok is True
@@ -1423,17 +1930,15 @@ async def get_broker_alert_photometry(handler, args):
 
 @tool(
     "crossmatch_broker_catalogs",
-    "Cross-match a position against the broker's reference catalogs (Gaia, "
-    "PS1, AllWISE and the like), returning the matches keyed by catalog. What "
-    "to call to decide whether a candidate sits on a star or a known galaxy; "
-    "it searches catalogs rather than alerts.",
+    "Find nearby entries in a broker's reference catalogs, such as BOOM. "
+    "Report catalog, identifier, angular separation and any reference URL "
+    "returned by the catalog. A proximity match alone is tentative.",
     {
-        "broker_id": _prop("integer", "Broker ID, from list_brokers."),
-        "ra": _prop("number", "RA in degrees."),
-        "dec": _prop("number", "Declination in degrees."),
-        "radius": _prop("number", "Search radius, in radius_units."),
+        "broker_id": _prop("integer", "Broker ID supporting cross_match_catalogs."),
+        **_POSITION,
+        "radius": _prop("number", "Search radius in radius_units.", exclusiveMinimum=0),
         "radius_units": _prop(
-            "string", "Units of radius: deg, arcmin or arcsec (default arcsec)."
+            "string", "Radius units.", enum=["deg", "arcmin", "arcsec"]
         ),
     },
     required=("broker_id", "ra", "dec", "radius"),
@@ -1441,9 +1946,44 @@ async def get_broker_alert_photometry(handler, args):
 async def crossmatch_broker_catalogs(handler, args):
     args = dict(args)
     broker_id = args.pop("broker_id")
-    return await handler.api(
-        "GET", f"/api/brokers/{int(broker_id)}/cone_search", query=args
+    radius_arcsec = (
+        args["radius"]
+        * {"deg": 3600, "arcmin": 60, "arcsec": 1}[args.get("radius_units", "arcsec")]
     )
+    if radius_arcsec > 3600:
+        raise ToolError("Catalog search radius must be at most one degree.")
+    data = await handler.api(
+        "GET",
+        f"/api/brokers/{broker_id}/cone_search",
+        query={**args, "include_catalog_status": True},
+    )
+    for catalog, rows in data["matches"].items():
+        for row in rows:
+            if catalog.casefold() == "simbad" and (identifier := row.get("main_id")):
+                row["reference_url"] = (
+                    "https://simbad.cds.unistra.fr/simbad/sim-id?"
+                    + urlencode({"Ident": identifier})
+                )
+            row["separation_arcsec"] = _separation(
+                args["ra"], args["dec"], row.get("ra"), row.get("dec")
+            )
+        rows.sort(
+            key=lambda row: (row["separation_arcsec"] is None, row["separation_arcsec"])
+        )
+        data["matches"][catalog] = {
+            "returned_count": len(rows),
+            "entries": rows[:5],
+        }
+    return {
+        "broker_id": broker_id,
+        "broker_url": f"/brokers/{broker_id}",
+        "position": {
+            "ra": args["ra"],
+            "dec": args["dec"],
+            "radius_arcsec": radius_arcsec,
+        },
+        **data,
+    }
 
 
 @tool(

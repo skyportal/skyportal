@@ -2253,6 +2253,8 @@ export interface paths {
                     radius: number;
                     /** @description Units of `radius`. Defaults to arcsec. */
                     radius_units?: "deg" | "arcmin" | "arcsec";
+                    /** @description Include catalogs searched and failures for a reference-catalog broker. */
+                    include_catalog_status?: boolean;
                 };
                 header?: never;
                 path: {
@@ -45172,6 +45174,19 @@ export interface components {
              */
             maximumPriority: number;
         };
+        /** ForcedPhotometryPosition */
+        ForcedPhotometryPosition: {
+            /**
+             * Ra
+             * @description ICRS RA in degrees.
+             */
+            ra: number;
+            /**
+             * Dec
+             * @description ICRS declination in degrees.
+             */
+            dec: number;
+        };
         /**
          * FollowupRequestPostBody
          * @description Request body for submitting a new follow-up request.
@@ -45180,8 +45195,14 @@ export interface components {
             /**
              * Obj Id
              * @description ID of the target Obj.
+             * @default null
              */
-            obj_id: string;
+            obj_id: string | null;
+            /**
+             * @description Position for forced photometry without an existing Obj.
+             * @default null
+             */
+            position: components["schemas"]["ForcedPhotometryPosition"];
             /**
              * Payload
              * @description Content of the followup request.
@@ -45290,6 +45311,12 @@ export interface components {
              * @description New follow-up request ID, null when the request was ignored
              */
             id: number | null;
+            /**
+             * Obj Id
+             * @description Coordinate target source ID, if created.
+             * @default null
+             */
+            obj_id: string | null;
             /**
              * Request Status
              * @description Status of the new follow-up request
@@ -50585,6 +50612,12 @@ export interface components {
              * @description List of group IDs from which specified source is to be unsaved.
              */
             unsaveGroupIds?: number[];
+            /**
+             * Saveonly
+             * @description Require a direct save to an accessible group instead of sending a group invitation.
+             * @default false
+             */
+            saveOnly: boolean;
         };
         /**
          * SourceGroupsPatchBody

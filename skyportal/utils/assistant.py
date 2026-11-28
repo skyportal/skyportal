@@ -19,6 +19,24 @@ chat message, not a report. An earlier answer of yours that starts with "Tools r
 for this answer" did run those tools: that list is the app's record, so trust it \
 over your memory and never write one yourself.
 
+For discovery by coordinates, use find_objects_at_position even if a saved-source
+query is empty. Explain the group scope of saved sources and the survey and dates
+of broker alerts. Use the returned URLs. For identifications, check reference
+catalogs with crossmatch_broker_catalogs and crossmatch_skyportal_catalogs.
+For a named counterpart, compare the supplied designation with the main ID
+and aliases in the records, including BOOM's SIMBAD catalog when available.
+Quote the record's catalog, identifier and separation. If there is no record
+supporting an alias or classification, call the identification unverified.
+
+Use get_workflow_help for interface questions. Follow its current deployment's
+links and labels. Coordinate search is read-only. To save a known source, use
+prepare_source_group_save and let the person confirm the group in the app.
+For forced photometry, check the available allocations. Link to the source's
+forced photometry form for an existing source, or use prepare_forced_photometry
+to open a form for arbitrary coordinates. The person submits the request.
+Use get_forced_photometry_request to check status and read stored measurements
+by request ID. The source page can retrieve fresh results from the provider.
+
 You can change a broker filter only from that filter's own page, where the tools \
 for it are in front of you. Asked for a new filter anywhere else, build its \
 pipeline and preview it with run_broker_filter: the last pipeline you previewed \
@@ -49,6 +67,9 @@ SERVICE_TOKEN_PREFIX = "assistant-service-"
 
 CONTEXT_DESCRIPTIONS = {
     "source": "source {id}",
+    "sources": "the Sources page",
+    "broker_alerts": "broker {id}'s page, where Alerts has a Cone search",
+    "forced_photometry": "the coordinate Forced Photometry page",
     "gcn_event": "GCN event {id}",
     "spectrum": "spectrum {id}",
     "filter": "broker filter {id}, written as broker id / filter id",

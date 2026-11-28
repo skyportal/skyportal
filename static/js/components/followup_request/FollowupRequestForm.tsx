@@ -93,15 +93,19 @@ const defaultGroupIds = (allocation: any) =>
     : [allocation?.group_id];
 
 interface FollowupRequestFormProps {
-  obj_id: string;
+  obj_id?: string;
+  position?: { ra: number; dec: number };
   instrumentList: any[];
   instrumentFormParams: Record<string, any>;
   vlaRubinAlert?: VlaRubinAlert;
   requestType?: string;
+  onSubmitted?: (objId: string, requestId: number) => void;
 }
 
 const FollowupRequestForm = ({
   obj_id,
+  position,
+  onSubmitted,
   instrumentList,
   instrumentFormParams,
   vlaRubinAlert,
@@ -236,12 +240,15 @@ const FollowupRequestForm = ({
   const submitFollowupRequest = async (formData: any) => {
     setIsSubmitting(true);
     const { data, error }: any = await submitFollowupRequestMutation({
-      obj_id,
+      ...(position ? { position } : { obj_id }),
       allocation_id: allocation.id,
       target_group_ids: groupIds,
-      payload: formData,
+      payload: isForcedPhotometry
+        ? { ...formData, request_type: "forced_photometry" }
+        : formData,
     });
     if (!error) {
+      if (data?.obj_id && data.id) onSubmitted?.(data.obj_id, data.id);
       dispatch(
         data?.request_status?.startsWith("rejected")
           ? showNotification("Request has been rejected.", "warning")
@@ -313,6 +320,23 @@ const FollowupRequestForm = ({
           default: toDefault(start, start_date.format),
         },
         end_date: { ...end_date, default: toDefault(end, end_date.format) },
+      },
+    };
+  }
+
+  const targetPosition = schema?.properties?.position;
+  if (
+    position &&
+    targetPosition?.enum?.includes("Source (object's coordinates)")
+  ) {
+    schema = {
+      ...schema,
+      properties: {
+        ...schema.properties,
+        position: {
+          ...targetPosition,
+          enum: ["Source (object's coordinates)"],
+        },
       },
     };
   }

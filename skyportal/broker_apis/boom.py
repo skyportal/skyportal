@@ -788,7 +788,7 @@ def _cone_search_catalog(broker, catalog, ra, dec, radius, unit):
         )
     except Exception as e:
         log(f"cone_search against {catalog} failed: {e}")
-        return catalog, []
+        return catalog, None
     results = (data or {}).get("query", []) if isinstance(data, dict) else []
     for source in results:
         source["_id"] = str(source.get("_id", ""))
@@ -1279,13 +1279,24 @@ class BOOMBROKER(BrokerAPI):
             raise ValueError("radius_units must be one of 'deg', 'arcmin', 'arcsec'.")
         catalogs = _reference_catalogs(broker)
         results = {}
+        failed = []
         with ThreadPoolExecutor(max_workers=8) as pool:
             for catalog, sources in pool.map(
                 lambda c: _cone_search_catalog(broker, c, ra, dec, radius, unit),
                 catalogs,
             ):
-                if sources:
+                if sources is None:
+                    failed.append(catalog)
+                elif sources:
                     results[catalog] = sources
+        if kwargs.get("include_catalog_status"):
+            return {
+                "catalogs_searched": [
+                    catalog for catalog in catalogs if catalog not in failed
+                ],
+                "catalogs_failed": failed,
+                "matches": results,
+            }
         return results
 
     similarity_surveys = ("ZTF",)

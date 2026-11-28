@@ -1,4 +1,5 @@
 import { KeyboardEvent, useEffect, useRef, useState } from "react";
+import { useLocation } from "react-router-dom";
 
 import ArrowUpwardIcon from "@mui/icons-material/ArrowUpward";
 import Box from "@mui/material/Box";
@@ -19,6 +20,7 @@ import {
   useGetAssistantUsageQuery,
 } from "../../ducks/assistant";
 import AssistantFilterProposal from "./AssistantFilterProposal";
+import AssistantSourceSave from "./AssistantSourceSave";
 import AssistantToolTrace from "./AssistantToolTrace";
 import { bubbleSx, composerSx, markdownSx, sendButtonSx } from "./chatStyles";
 
@@ -173,6 +175,7 @@ interface AssistantThreadProps {
 
 const AssistantThread = ({ channel, target }: AssistantThreadProps) => {
   const theme = useTheme();
+  const { pathname } = useLocation();
   const { data: messages = [] } = useGetAssistantConversationQuery(channel);
   const { data: usage } = useGetAssistantUsageQuery();
   const [askAssistant] = useAskAssistantMutation();
@@ -191,6 +194,14 @@ const AssistantThread = ({ channel, target }: AssistantThreadProps) => {
     const text = (prompt ?? question).trim();
     if (!text) return;
     setQuestion("");
+    const brokerId = /^\/brokers\/(\d+)\/?$/.exec(pathname)?.[1];
+    const pageContext = brokerId
+      ? { context_type: "broker_alerts", context_id: brokerId }
+      : pathname === "/forced_photometry"
+        ? { context_type: "forced_photometry", context_id: pathname }
+        : pathname === "/sources"
+          ? { context_type: "sources", context_id: pathname }
+          : {};
     askAssistant({
       text,
       channel,
@@ -202,7 +213,7 @@ const AssistantThread = ({ channel, target }: AssistantThreadProps) => {
                 ? `${target.brokerId}/${target.id}`
                 : String(target.id),
           }
-        : {}),
+        : pageContext),
     })
       .unwrap()
       .catch(() => setQuestion(text));
@@ -316,6 +327,22 @@ const AssistantThread = ({ channel, target }: AssistantThreadProps) => {
                   {message.text}
                 </ReactMarkdown>
               </Box>
+              {(message.tool_calls ?? [])
+                .filter(
+                  (call) =>
+                    call.ok &&
+                    call.name === "prepare_source_group_save" &&
+                    typeof call.arguments["obj_id"] === "string" &&
+                    typeof call.arguments["group_id"] === "number",
+                )
+                .slice(-1)
+                .map(({ arguments: { obj_id: objId, group_id: groupId } }) => (
+                  <AssistantSourceSave
+                    key={`${objId}/${groupId}`}
+                    objId={objId}
+                    groupId={groupId}
+                  />
+                ))}
               {message.proposal && (
                 <AssistantFilterProposal proposal={message.proposal} />
               )}

@@ -598,6 +598,11 @@ class BrokerConeSearchGetQuery(BaseModel):
         description="Units of `radius`. Defaults to arcsec.",
     )
 
+    include_catalog_status: bool = Field(
+        default=False,
+        description="Include catalogs searched and failures for a reference-catalog broker.",
+    )
+
 
 class BrokerPhotometryGetQuery(BaseModel):
     """Query parameters for displaying an object's photometry via a broker."""

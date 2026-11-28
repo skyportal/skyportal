@@ -437,6 +437,8 @@ app:
     - path: "/spatial_catalogs"
       component: spatial_catalog/SpatialCatalogPage
       anonymous_ok: true
+    - path: "/forced_photometry"
+      component: followup_request/ForcedPhotometryPage
     - path: "/followup_requests"
       component: followup_request/FollowupRequestPage
     - path: "/user_management"

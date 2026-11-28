@@ -740,6 +740,13 @@ class BrokerConeSearchHandler(BaseHandler):
                 return self.error(f"Broker {broker.name} is not active")
             if not broker.broker_class.implements()["cone_search"]:
                 return self.error(f"Broker {broker.name} does not support cone_search.")
+            status_options = {}
+            if query.include_catalog_status:
+                if not broker.broker_class.cross_match_catalogs:
+                    return self.error(
+                        "Broker does not support reference-catalog searches."
+                    )
+                status_options["include_catalog_status"] = True
             try:
                 data = broker.broker_class.cone_search(
                     broker,
@@ -748,6 +755,7 @@ class BrokerConeSearchHandler(BaseHandler):
                     query.radius,
                     session,
                     radius_units=query.radius_units,
+                    **status_options,
                     **own_upstream_token(
                         session, broker, self.associated_user_object.id
                     ),

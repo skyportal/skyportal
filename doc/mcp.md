@@ -161,3 +161,38 @@ holds a filter pipeline the assistant arrived at, read back out of that trace.
 A pipeline it never previewed is not offered: the preview is the evidence that
 it matches anything, and offering one without it invites saving a filter that
 passes nothing. The filter page renders both under the answer.
+
+## Position searches and reference catalogs
+
+`find_objects_at_position` returns visible SkyPortal saves and BOOM alert
+objects separately, with angular separations and the alert survey and JD
+window. Its link opens the same cone and date window in the broker's **Alerts**
+tab. `crossmatch_skyportal_catalogs` searches visible galaxy catalogs and checks
+whether the position falls inside any visible Spatial Catalog region, such as
+4FGL-DR2. A region match describes containment, not an identification.
+
+The assistant reads SIMBAD and other reference catalogs through BOOM. For
+SIMBAD, publish a refreshed snapshot in BOOM and enable its reference catalog
+cross-match capability. The
+[BOOM SIMBAD downloader](https://github.com/boom-astro/boom-catalogs/blob/main/downloaders/download_simbad.py)
+exports object types, coordinates and aliases. Use a fresh export cache when
+rebuilding the snapshot so revised records and aliases for existing objects
+are refreshed too. The broker search reports which catalogs answered.
+
+[HEASARC's 3MAXI catalog](https://heasarc.gsfc.nasa.gov/W3Browse/maxi/maxigsc7yr.html)
+is a fixed archival dataset. If ingesting it into BOOM, preserve the catalog
+designation, coordinates, position uncertainty and counterpart fields. To
+cover later MAXI transients such as MAXI J1820+070, use the separate
+[MAXI monitoring index](https://maxi.riken.jp/pubdata/v6m/) as a reference
+catalog with its own provenance.
+
+## Source actions and forced photometry
+
+`prepare_source_group_save` checks the object and the caller's save permissions.
+The user chooses whether to apply the proposed save in chat. The save uses the
+existing group endpoint and verifies active membership on the source.
+
+The **Follow-up Requests** page links to **Forced Photometry**, where a user can
+submit a request at coordinates with a configured allocation. SkyPortal keeps
+the coordinate target in the requester's personal group. The existing source
+page shows its request status and available photometry retrieval controls.

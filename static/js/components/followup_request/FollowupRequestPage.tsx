@@ -1,5 +1,7 @@
 import { useState } from "react";
+import { Link } from "react-router-dom";
 import Box from "@mui/material/Box";
+import Button from "@mui/material/Button";
 import Tab from "@mui/material/Tab";
 import Tabs from "@mui/material/Tabs";
 
@@ -118,6 +120,13 @@ const FollowupRequestPage = () => {
       </Tabs>
       {tabIndex === 0 && (
         <>
+          <Button
+            component={Link}
+            to="/forced_photometry"
+            sx={{ alignSelf: "flex-start" }}
+          >
+            Request forced photometry by position
+          </Button>
           <FollowupRequestFilters
             filters={filters}
             onChange={(changes) => {
