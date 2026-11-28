@@ -70,9 +70,8 @@ interface CommentThreadProps {
   pinned?: boolean;
   compact?: boolean;
   sourceFilter?: string | undefined;
-  linkedObjIDs?: string[];
   mergeLinked?: boolean;
-  onMergeLinkedChange?: (merge: boolean) => void;
+  onMergeLinkedChange?: ((merge: boolean) => void) | undefined;
 }
 
 const CommentThread = ({
@@ -92,7 +91,6 @@ const CommentThread = ({
   pinned = false,
   compact = false,
   sourceFilter,
-  linkedObjIDs = [],
   mergeLinked = false,
   onMergeLinkedChange,
 }: CommentThreadProps) => {
@@ -449,16 +447,14 @@ const CommentThread = ({
             "& .MuiCheckbox-root": { padding: "0.125rem" },
           }}
         >
-          {onMergeLinkedChange && linkedObjIDs.length > 0 && (
+          {onMergeLinkedChange && (
             <FormControlLabel
               label={
                 <Box
                   component="span"
                   sx={{ fontSize: "0.75rem", color: "text.secondary" }}
                 >
-                  {linkedObjIDs.length === 1
-                    ? `Merge with ${linkedObjIDs[0]}`
-                    : `Merge with ${linkedObjIDs.length} linked sources`}
+                  Matching sources&apos; comments
                 </Box>
               }
               control={
