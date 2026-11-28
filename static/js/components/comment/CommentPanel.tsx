@@ -619,10 +619,9 @@ const CommentPanel = ({ inline = false }: CommentPanelProps) => {
                   ? target.id
                   : undefined)
               }
+              linkedObjIDs={linkedIDs}
               mergeLinked={mergeLinked}
-              onMergeLinkedChange={
-                linkedIDs.length > 0 ? setMergeLinked : undefined
-              }
+              onMergeLinkedChange={setMergeLinked}
               origin={target.origin}
               pinned={activeChannel === INTERESTED_CHANNEL}
             />
