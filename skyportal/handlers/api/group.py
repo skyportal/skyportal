@@ -248,21 +248,35 @@ class GroupHandler(BaseHandler):
                 user_groups_result.unique().all(), key=lambda g: g.name.lower()
             )
 
+            # Save options follow the caller's token permissions, including for admins.
             is_sysadmin = (
                 self.current_user.is_system_admin
                 if query.canSaveOnly
                 else await _user_is_system_admin(user_id, session)
             )
             accessible_stmt = sa.select(Group)
-            if query.canSaveOnly or not is_sysadmin:
+            if not is_sysadmin:
                 accessible_stmt = accessible_stmt.join(
                     GroupUser, GroupUser.group_id == Group.id
                 ).where(GroupUser.user_id == user_id)
-            if query.canSaveOnly and not is_sysadmin:
-                accessible_stmt = accessible_stmt.where(GroupUser.can_save.is_(True))
+                if query.canSaveOnly:
+                    accessible_stmt = accessible_stmt.where(
+                        GroupUser.can_save.is_(True)
+                    )
             if not (query.canSaveOnly and query.includeSingleUserGroups):
                 accessible_stmt = accessible_stmt.where(
                     Group.single_user_group.is_(False)
+                )
+            elif is_sysadmin:
+                accessible_stmt = accessible_stmt.where(
+                    sa.or_(
+                        Group.single_user_group.is_(False),
+                        Group.id.in_(
+                            sa.select(GroupUser.group_id).where(
+                                GroupUser.user_id == user_id
+                            )
+                        ),
+                    )
                 )
             accessible_result = await session.scalars(accessible_stmt)
             user_accessible_groups = sorted(

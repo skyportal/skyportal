@@ -181,10 +181,11 @@ def test_prepare_source_save_uses_api_save_permissions_and_active_membership():
             side_effect=[
                 [{"id": 4}],
                 {
+                    "user_groups": [{"id": 3}, {"id": 4}],
                     "user_accessible_groups": [
                         {"id": 3, "name": "Requested"},
                         {"id": 4, "name": "Saved"},
-                    ]
+                    ],
                 },
             ]
         )

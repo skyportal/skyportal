@@ -287,18 +287,23 @@ async def get_workflow_help(handler, args):
     "prepare_source_group_save",
     "Prepare a user-confirmed save of an existing source to one group. "
     "Call only when asked to save. The resulting button shows the source and "
-    "group for confirmation. Omit group_id to list the groups you can save to.",
+    "group for confirmation. Omit group_id to list your own groups you can save "
+    "to, or pass group_name to find another group you can save to.",
     {
         "obj_id": _prop(
             "string", "Existing source ID.", pattern=r"^[0-9A-Za-z_.+\-]+$"
         ),
         "group_id": _prop("integer", "Destination group ID.", minimum=1),
+        "group_name": _prop(
+            "string", "Part of a destination group's name, to find its ID."
+        ),
     },
     required=("obj_id",),
 )
 async def prepare_source_group_save(handler, args):
     obj_id = args["obj_id"]
     group_id = args.get("group_id")
+    name = (args.get("group_name") or "").strip().lower()
     active_groups, group_data = await asyncio.gather(
         handler.api(
             "GET",
@@ -311,12 +316,17 @@ async def prepare_source_group_save(handler, args):
             query={"canSaveOnly": True, "includeSingleUserGroups": True},
         ),
     )
-    groups = [
-        group
-        for group in group_data["user_accessible_groups"]
-        if group_id is None or group["id"] == group_id
-    ]
-    if group_id is not None and not groups:
+    member_ids = {group["id"] for group in group_data["user_groups"]}
+
+    def wanted(group):
+        if group_id is not None:
+            return group["id"] == group_id
+        if name:
+            return name in group["name"].lower()
+        return group["id"] in member_ids
+
+    groups = [group for group in group_data["user_accessible_groups"] if wanted(group)]
+    if (group_id is not None or name) and not groups:
         raise ToolError("You cannot save to the requested group.")
     saved = {group["id"] for group in active_groups}
     return {
