@@ -91,11 +91,7 @@ const SourceHost = ({
         <FieldLabel>Host</FieldLabel>
       ) : (
         <Tooltip title="No known host">
-          <FieldLabel
-            sx={{ color: "text.disabled", textDecoration: "line-through" }}
-          >
-            Host
-          </FieldLabel>
+          <FieldLabel sx={{ textDecoration: "line-through" }}>Host</FieldLabel>
         </Tooltip>
       )}
       <Box
