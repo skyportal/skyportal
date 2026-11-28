@@ -5546,7 +5546,7 @@ export interface paths {
         };
         /**
          * Read stored follow-up request photometry
-         * @description Return measurements visible to the caller for a readable follow-up request.
+         * @description Return the forced photometry visible to the caller that is stored on a readable follow-up request's source from the request's instrument.
          */
         get: {
             parameters: {

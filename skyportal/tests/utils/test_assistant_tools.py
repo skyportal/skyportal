@@ -212,10 +212,12 @@ def test_forced_photometry_reads_request_and_results_via_api():
         api=AsyncMock(
             side_effect=[
                 {
-                    "payload": {"request_type": "forced_photometry"},
+                    "payload": {},
                     "status": "complete",
                     "obj_id": "source",
+                    "allocation_id": 7,
                 },
+                {"allocation": {"types": ["forced_photometry"]}},
                 {
                     "points": [
                         {"mjd": 60000.1, "filter": "ztfg", "flux": -1.0, "fluxerr": 2.0}
@@ -231,6 +233,7 @@ def test_forced_photometry_reads_request_and_results_via_api():
     )
     assert handler.api.await_args_list == [
         call("GET", "/api/followup_request/1", query={"includeObjThumbnails": False}),
+        call("GET", "/api/allocation/7", query={"numPerPage": 1}),
         call("GET", "/api/followup_request/1/photometry", query={"limit": 50}),
     ]
     assert result["photometry"]["points"][0]["flux"] == -1.0

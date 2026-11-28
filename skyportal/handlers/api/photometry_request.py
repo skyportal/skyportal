@@ -1,5 +1,6 @@
 import math
 
+import sqlalchemy as sa
 from skyportal_py_models.followup_requests import (
     FollowupRequestPhotometryQuery,
     FollowupRequestPhotometryResponse,
@@ -91,7 +92,8 @@ class FollowupRequestPhotometryHandler(BaseHandler):
         """
         ---
         summary: Read stored follow-up request photometry
-        description: Return measurements visible to the caller for a readable follow-up request.
+        description: Return the forced photometry visible to the caller that is stored
+          on a readable follow-up request's source from the request's instrument.
         tags:
           - followup requests
           - photometry
@@ -99,13 +101,21 @@ class FollowupRequestPhotometryHandler(BaseHandler):
         query = self.parse_query(FollowupRequestPhotometryQuery)
         async with self.AsyncSession() as session:
             accessor = session.user_or_token
-            request = await session.scalar(
-                FollowupRequest.select(accessor, columns=[FollowupRequest.id]).where(
-                    FollowupRequest.id == request_id
+            request = (
+                await session.execute(
+                    FollowupRequest.select(
+                        accessor,
+                        columns=[FollowupRequest.obj_id, FollowupRequest.allocation_id],
+                    ).where(FollowupRequest.id == request_id)
                 )
-            )
+            ).first()
             if request is None:
                 return self.error("Could not retrieve followup request.", status=404)
+            instrument_id = await session.scalar(
+                sa.select(Allocation.instrument_id).where(
+                    Allocation.id == request.allocation_id
+                )
+            )
 
             rows = (
                 await session.execute(
@@ -119,7 +129,14 @@ class FollowupRequestPhotometryHandler(BaseHandler):
                             Photometry.fluxerr,
                         ],
                     )
-                    .where(Photometry.followup_request_id == request_id)
+                    .where(
+                        Photometry.obj_id == request.obj_id,
+                        Photometry.instrument_id == instrument_id,
+                        sa.or_(
+                            Photometry.followup_request_id == request_id,
+                            Photometry.origin == "fp",
+                        ),
+                    )
                     .distinct()
                     .order_by(Photometry.mjd.desc(), Photometry.id.desc())
                     .limit(query.limit + 1)

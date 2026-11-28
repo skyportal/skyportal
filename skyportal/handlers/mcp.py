@@ -385,8 +385,13 @@ async def get_forced_photometry_request(handler, args):
     request_id = args["request_id"]
     path = f"/api/followup_request/{request_id}"
     request = await handler.api("GET", path, query={"includeObjThumbnails": False})
-    if (request.get("payload") or {}).get("request_type") != "forced_photometry":
-        raise ToolError("This request is not marked as forced photometry.")
+    allocation = await handler.api(
+        "GET", f"/api/allocation/{request['allocation_id']}", query={"numPerPage": 1}
+    )
+    types = allocation["allocation"].get("types") or []
+    marked = (request.get("payload") or {}).get("request_type") == "forced_photometry"
+    if "forced_photometry" not in types or ("triggered" in types and not marked):
+        raise ToolError("This request is not a forced photometry request.")
     result = {
         "id": request_id,
         "status": request["status"],
@@ -1613,7 +1618,9 @@ async def get_broker_alert_photometry(handler, args):
 async def crossmatch_broker_catalogs(handler, args):
     args = dict(args)
     broker_id = args.pop("broker_id")
-    return await handler.api("GET", f"/api/brokers/{broker_id}/cone_search", query=args)
+    return await handler.api(
+        "GET", f"/api/brokers/{int(broker_id)}/cone_search", query=args
+    )
 
 
 @tool(

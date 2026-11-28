@@ -267,6 +267,17 @@ class GroupHandler(BaseHandler):
                 accessible_stmt = accessible_stmt.where(
                     Group.single_user_group.is_(False)
                 )
+            elif is_sysadmin:
+                accessible_stmt = accessible_stmt.where(
+                    sa.or_(
+                        Group.single_user_group.is_(False),
+                        Group.id.in_(
+                            sa.select(GroupUser.group_id).where(
+                                GroupUser.user_id == user_id
+                            )
+                        ),
+                    )
+                )
             accessible_result = await session.scalars(accessible_stmt)
             user_accessible_groups = sorted(
                 accessible_result.unique().all(), key=lambda g: g.name.lower()

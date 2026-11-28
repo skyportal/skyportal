@@ -1,6 +1,8 @@
 import asyncio
 from urllib.parse import quote, urlencode
 
+import conesearch_alchemy as ca
+import sqlalchemy as sa
 from astropy.time import Time
 from skyportal_py_models.sources import (
     SourcePositionSearchQuery,
@@ -10,12 +12,11 @@ from skyportal_py_models.sources import (
 from baselayer.app.access import auth_or_token
 from baselayer.log import make_log
 
-from ...models import Broker
+from ...models import Broker, Obj, Source
 from ...utils.broker_alerts import summarize_alert
 from ...utils.calculations import separation_arcsec
 from ..base import BaseHandler
 from .broker import query_broker_alerts
-from .sources import get_sources
 
 log = make_log("api/source_position_search")
 POSITION_SEARCH_LIMIT = 25
@@ -103,37 +104,43 @@ class SourcePositionSearchHandler(BaseHandler):
         )
 
     async def search_saved_sources(self, query):
+        center = ca.Point(ra=query.ra, dec=query.dec)
         try:
-            accessible_groups = [
-                group.id for group in self.current_user.accessible_groups
-            ]
             async with self.AsyncSession() as session:
-                data = await get_sources(
-                    self.associated_user_object.id,
-                    session,
-                    ra=str(query.ra),
-                    dec=str(query.dec),
-                    radius=str(query.radius_arcsec / 3600),
-                    group_ids=query.group_ids or [],
-                    user_accessible_group_ids=accessible_groups,
-                    num_per_page=POSITION_SEARCH_LIMIT,
+                accessor = session.user_or_token
+                saves = Source.select(accessor, columns=[Source.obj_id]).where(
+                    Source.active.is_(True)
                 )
+                if query.group_ids:
+                    saves = saves.where(Source.group_id.in_(query.group_ids))
+                in_cone = Obj.select(accessor, columns=[Obj.id, Obj.ra, Obj.dec]).where(
+                    Obj.within(center, query.radius_arcsec / 3600), Obj.id.in_(saves)
+                )
+                total = await session.scalar(
+                    sa.select(sa.func.count()).select_from(in_cone.subquery())
+                )
+                nearest = -sum(a * b for a, b in zip(Obj.cartesian, center.cartesian))
+                rows = (
+                    await session.execute(
+                        in_cone.order_by(nearest, Obj.id).limit(POSITION_SEARCH_LIMIT)
+                    )
+                ).all()
         except Exception as exc:
             log(f"Could not search saved sources by position: {exc}")
             return {"error": "Could not search saved sources."}
         return {
-            "total_matches": data["totalMatches"],
+            "total_matches": total,
             "matches": [
                 {
-                    "id": row["id"],
-                    "ra": row.get("ra"),
-                    "dec": row.get("dec"),
+                    "id": obj_id,
+                    "ra": ra,
+                    "dec": dec,
                     "separation_arcsec": separation_arcsec(
-                        query.ra, query.dec, row.get("ra"), row.get("dec")
+                        query.ra, query.dec, ra, dec
                     ),
-                    "url": f"/source/{quote(str(row['id']), safe='')}",
+                    "url": f"/source/{quote(str(obj_id), safe='')}",
                 }
-                for row in data["sources"]
+                for obj_id, ra, dec in rows
             ],
         }
 
