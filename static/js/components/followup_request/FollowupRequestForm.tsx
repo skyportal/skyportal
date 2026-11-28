@@ -226,7 +226,7 @@ const FollowupRequestForm = ({
   if (canRequestVla && externalForm?.type === "vla_rubin") {
     return (
       <Box
-        sx={{ display: "flex", flexDirection: "column", gap: 1, pt: 1, mb: 2 }}
+        sx={{ display: "flex", flexDirection: "column", gap: 1, pt: 2, mb: 2 }}
       >
         {requestSelect}
         {isSomeActiveRangeOrNoRange(allocation.validity_ranges) ? (
@@ -253,7 +253,9 @@ const FollowupRequestForm = ({
       obj_id,
       allocation_id: allocation.id,
       target_group_ids: groupIds,
-      payload: formData,
+      payload: isForcedPhotometry
+        ? { ...formData, request_type: "forced_photometry" }
+        : formData,
     });
     if (!error) {
       dispatch(
@@ -333,7 +335,7 @@ const FollowupRequestForm = ({
 
   return (
     <Box
-      sx={{ display: "flex", flexDirection: "column", gap: 1, pt: 1, mb: 2 }}
+      sx={{ display: "flex", flexDirection: "column", gap: 1, pt: 2, mb: 2 }}
     >
       {requestSelect}
       <Box

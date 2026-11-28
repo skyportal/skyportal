@@ -87,7 +87,9 @@ class AssistantMessage(Base):
     )
 
     model = sa.Column(
-        sa.String, nullable=True, doc="Model that wrote the answer, if any."
+        sa.String,
+        nullable=True,
+        doc="Model that wrote an answer, or the fallback model selected for a question.",
     )
 
 
