@@ -243,6 +243,9 @@ const FollowupRequestLists = ({
               {
                 color: "inherit",
                 fontWeight: "inherit",
+                transition: theme.transitions.create("color", {
+                  duration: theme.transitions.duration.short,
+                }),
                 "&:hover": {
                   color:
                     theme.palette.mode === "dark"
