@@ -32,6 +32,7 @@ from ..enum_types import WEBHOOK_STATUS_TYPES
 from ..models.photometry import PHOT_DETECTION_THRESHOLD
 from ..utils import sso
 from ..utils.app import get_app_base_url
+from ..utils.broker_alerts import summarize_alerts
 from .base import BaseHandler
 
 log = make_log("mcp")
@@ -197,21 +198,6 @@ _CONE = {
 }
 
 
-def _separation(ra, dec, match_ra, match_dec):
-    if match_ra is None or match_dec is None:
-        return None
-    from astropy.coordinates import angular_separation
-
-    try:
-        match_ra, match_dec = float(match_ra), float(match_dec)
-    except (TypeError, ValueError):
-        return None
-    if not 0 <= match_ra <= 360 or not -90 <= match_dec <= 90:
-        return None
-    radians = map(math.radians, (ra, dec, match_ra, match_dec))
-    return round(math.degrees(angular_separation(*radians)) * 3600, 4)
-
-
 def _source_link(obj_id):
     return f"/source/{quote(str(obj_id), safe='')}"
 
@@ -237,135 +223,7 @@ def _source_link(obj_id):
     required=("ra", "dec", "radius_arcsec"),
 )
 async def find_objects_at_position(handler, args):
-    from astropy.time import Time
-
-    ra, dec, radius = (args[key] for key in _CONE)
-    jd_start, jd_end = args.get("jd_start"), args.get("jd_end")
-    if jd_start is None and jd_end is None:
-        jd_end = round(Time.now().jd, 6)
-        jd_start = jd_end - 90
-    if jd_start is None or jd_end is None or not jd_start < jd_end:
-        raise ToolError("Supply both JD endpoints, with jd_start earlier than jd_end.")
-
-    survey = args.get("survey", "ZTF").upper()
-    group_ids = args.get("group_ids")
-    saved_query = {"ra": ra, "dec": dec, "radius": radius / 3600, "numPerPage": 25}
-    if group_ids:
-        saved_query["group_ids"] = group_ids
-
-    async def search_saved():
-        data = await handler.api("GET", "/api/sources", query=saved_query)
-        matches = [
-            {
-                "id": row["id"],
-                "ra": row.get("ra"),
-                "dec": row.get("dec"),
-                "separation_arcsec": _separation(
-                    ra, dec, row.get("ra"), row.get("dec")
-                ),
-                "url": _source_link(row["id"]),
-            }
-            for row in data["sources"]
-        ]
-        return {"total_matches": data["totalMatches"], "matches": matches}
-
-    async def search_alerts():
-        brokers = await handler.api("GET", "/api/brokers")
-        brokers = sorted(brokers, key=lambda b: not b.get("default_alert_search"))
-        broker = next(
-            (
-                b
-                for b in brokers
-                if b.get("broker_classname") == "BOOMBROKER"
-                and b.get("active")
-                and not b.get("needs_own_token")
-                and b.get("capabilities", {}).get("query_alerts")
-                and survey in (b.get("surveys") or [])
-                and (args.get("broker_id") is None or args["broker_id"] == b["id"])
-            ),
-            None,
-        )
-        if broker is None:
-            return {"unavailable": f"No accessible active BOOM broker for {survey}."}
-
-        broker_id = broker["id"]
-        params = {
-            "ra": ra,
-            "dec": dec,
-            "radius": radius,
-            "radius_units": "arcsec",
-            "survey": survey,
-            "jd_start": jd_start,
-            "jd_end": jd_end,
-        }
-        url = f"/brokers/{broker_id}?" + urlencode({"tab": "alerts", **params})
-        try:
-            rows = await handler.api(
-                "GET", f"/api/brokers/{broker_id}/alerts", query=params
-            )
-        except APIError as exc:
-            return {"broker": broker["name"], "url": url, "error": str(exc)}
-        if not isinstance(rows, list):
-            return {
-                "broker": broker["name"],
-                "url": url,
-                "error": "Unexpected alert response.",
-            }
-        latest = {}
-        for row in _summarize_alerts(rows, False):
-            if not isinstance(row, dict) or row.get("objectId") is None:
-                continue
-            obj_id = str(row["objectId"])
-            jd = row.get("jd") or 0
-            if obj_id not in latest or jd > (latest[obj_id].get("jd") or 0):
-                latest[obj_id] = row
-        for obj_id, row in latest.items():
-            row["separation_arcsec"] = _separation(
-                ra, dec, row.get("ra"), row.get("dec")
-            )
-            row["url"] = f"/brokers/{broker_id}?" + urlencode(
-                {"tab": "alerts", "objectId": obj_id, "survey": survey}
-            )
-        matches = sorted(
-            latest.values(),
-            key=lambda row: (
-                row["separation_arcsec"] is None,
-                row["separation_arcsec"],
-                str(row["objectId"]),
-            ),
-        )
-        return {
-            "broker": broker["name"],
-            "broker_id": broker_id,
-            "url": url,
-            "returned_alert_count": len(rows),
-            "distinct_objects_in_returned_alerts": len(latest),
-            "matches": matches[:25],
-        }
-
-    async def with_error(search):
-        try:
-            return await search()
-        except APIError as exc:
-            return {"error": str(exc)}
-
-    saved, alerts = await asyncio.gather(
-        with_error(search_saved), with_error(search_alerts)
-    )
-    return {
-        "position": {key: args[key] for key in _CONE},
-        "saved_sources": {
-            "scope": "active saves visible to the current user",
-            "group_ids": group_ids,
-            **saved,
-        },
-        "broker_alerts": {
-            "survey": survey,
-            "jd_start": jd_start,
-            "jd_end": jd_end,
-            **alerts,
-        },
-    }
+    return await handler.api("GET", "/api/source_position_search", query=args)
 
 
 @tool(
@@ -377,59 +235,7 @@ async def find_objects_at_position(handler, args):
     required=("ra", "dec", "radius_arcsec"),
 )
 async def crossmatch_skyportal_catalogs(handler, args):
-    ra, dec, radius = (args[key] for key in _CONE)
-    galaxies, catalogs, spatial = await asyncio.gather(
-        handler.api(
-            "GET",
-            "/api/galaxy_catalog",
-            query={
-                "ra": ra,
-                "dec": dec,
-                "radius": radius / 3600,
-                "numPerPage": 25,
-                "sortBy": "separation",
-                "sortOrder": "asc",
-            },
-        ),
-        handler.api(
-            "GET",
-            "/api/galaxy_catalog",
-            query={"catalogNamesOnly": True, "includeCatalogInfo": True},
-        ),
-        handler.api(
-            "GET", "/api/spatial_catalog/contains", query={"ra": ra, "dec": dec}
-        ),
-    )
-    catalog_by_id = {catalog["catalog_id"]: catalog for catalog in catalogs}
-    matches = []
-    for row in galaxies["galaxies"]:
-        catalog = catalog_by_id.get(row["catalog_id"], {})
-        matches.append(
-            {
-                "name": row["name"],
-                "ra": row["ra"],
-                "dec": row["dec"],
-                "redshift": row.get("redshift"),
-                "catalog": catalog.get("catalog_name"),
-                "catalog_url": catalog.get("catalog_url"),
-                "separation_arcsec": _separation(ra, dec, row["ra"], row["dec"]),
-            }
-        )
-
-    return {
-        "position": {key: args[key] for key in _CONE},
-        "galaxy_catalogs": {
-            "url": "/galaxies",
-            "catalogs_searched": sorted(c["catalog_name"] for c in catalogs),
-            "truncated": galaxies["totalMatches"] > len(matches),
-            "matches": matches,
-        },
-        "spatial_catalogs": {
-            "url": "/spatial_catalogs",
-            "match_type": "position falls inside the catalog region",
-            **spatial,
-        },
-    }
+    return await handler.api("GET", "/api/catalog_crossmatch", query=args)
 
 
 @tool(
@@ -1682,51 +1488,6 @@ async def get_alert_schema(handler, args):
 # The fields a light curve or an alert cut is judged on. A ZTF alert carries
 # its whole previous-detection history and three cutouts, which is far more
 # than a caller reading alerts needs and more than a model can hold.
-_ALERT_SUMMARY_FIELDS = (
-    "jd",
-    "fid",
-    "magpsf",
-    "sigmapsf",
-    "diffmaglim",
-    "ra",
-    "dec",
-    "rb",
-    "drb",
-    "isdiffpos",
-    "ndethist",
-    "jdstarthist",
-    "sgscore1",
-    "distpsnr1",
-    "ssdistnr",
-    "ssmagnr",
-    "programid",
-)
-
-
-def _summarize_alert(record):
-    """One alert trimmed to its identifiers and the candidate fields above."""
-    if not isinstance(record, dict):
-        return record
-    candidate = record.get("candidate") or {}
-    summary = {
-        "objectId": record.get("objectId"),
-        "candid": record.get("candid"),
-    }
-    summary.update({k: candidate[k] for k in _ALERT_SUMMARY_FIELDS if k in candidate})
-    history = record.get("prv_candidates")
-    if isinstance(history, list):
-        summary["n_prv_candidates"] = len(history)
-    return summary
-
-
-def _summarize_alerts(data, full):
-    if full:
-        return data
-    if isinstance(data, list):
-        return [_summarize_alert(record) for record in data]
-    return _summarize_alert(data)
-
-
 @tool(
     "list_brokers",
     "The brokers this token can query, with the ids the other broker tools "
@@ -1801,7 +1562,7 @@ async def get_broker_alerts(handler, args):
 
     path = f"/api/brokers/{int(broker_id)}/alerts"
     data = await handler.api("GET", path, query=args)
-    return _summarize_alerts(data, full)
+    return summarize_alerts(data, full)
 
 
 @tool(
@@ -1855,48 +1616,7 @@ async def get_broker_alert_photometry(handler, args):
 async def crossmatch_broker_catalogs(handler, args):
     args = dict(args)
     broker_id = args.pop("broker_id")
-    include_status = args.pop("include_catalog_status", False)
-    path = f"/api/brokers/{broker_id}/cone_search"
-    if not include_status:
-        return await handler.api("GET", path, query=args)
-    radius_arcsec = (
-        args["radius"]
-        * {"deg": 3600, "arcmin": 60, "arcsec": 1}[args.get("radius_units", "arcsec")]
-    )
-    if radius_arcsec > 3600:
-        raise ToolError("Catalog search radius must be at most one degree.")
-    data = await handler.api(
-        "GET",
-        path,
-        query={**args, "include_catalog_status": True},
-    )
-    for catalog, rows in data["matches"].items():
-        for row in rows:
-            if catalog.casefold() == "simbad" and (identifier := row.get("main_id")):
-                row["reference_url"] = (
-                    "https://simbad.cds.unistra.fr/simbad/sim-id?"
-                    + urlencode({"Ident": identifier})
-                )
-            row["separation_arcsec"] = _separation(
-                args["ra"], args["dec"], row.get("ra"), row.get("dec")
-            )
-        rows.sort(
-            key=lambda row: (row["separation_arcsec"] is None, row["separation_arcsec"])
-        )
-        data["matches"][catalog] = {
-            "returned_count": len(rows),
-            "entries": rows[:5],
-        }
-    return {
-        "broker_id": broker_id,
-        "broker_url": f"/brokers/{broker_id}",
-        "position": {
-            "ra": args["ra"],
-            "dec": args["dec"],
-            "radius_arcsec": radius_arcsec,
-        },
-        **data,
-    }
+    return await handler.api("GET", f"/api/brokers/{broker_id}/cone_search", query=args)
 
 
 @tool(

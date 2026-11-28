@@ -39,6 +39,7 @@ from ...models import (
     new_session,
 )
 from ...utils.asynchronous import run_async
+from ...utils.calculations import separation_arcsec
 from ...utils.catalog_groups import groups_for_ids, resolve_groups
 from ...utils.naive_datetime import utcnow_naive
 from ..base import BaseHandler, format_doc
@@ -465,6 +466,12 @@ def get_galaxies(
         ]
     else:
         galaxies = [galaxy.to_dict() for galaxy in galaxies]
+
+    if sort_by == "separation":
+        for galaxy in galaxies:
+            galaxy["separation_arcsec"] = separation_arcsec(
+                ra, dec, galaxy["ra"], galaxy["dec"]
+            )
 
     # query_results is a dictionary that contains the results of the query and some of the parameters
     # we remove the None values from the output (if pagination isn't used for example)

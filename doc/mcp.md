@@ -164,10 +164,11 @@ passes nothing. The filter page renders both under the answer.
 
 ## Position searches and reference catalogs
 
-`find_objects_at_position` returns visible SkyPortal saves and BOOM alert
-objects separately, with angular separations and the alert survey and JD
+`find_objects_at_position` calls `GET /api/source_position_search`, which
+returns visible SkyPortal saves and BOOM alert objects separately, with angular separations and the alert survey and JD
 window. Its link opens the same cone and date window in the broker's **Alerts**
-tab. `crossmatch_skyportal_catalogs` searches visible galaxy catalogs and checks
+tab. `crossmatch_skyportal_catalogs` calls `GET /api/catalog_crossmatch` to
+search visible galaxy catalogs and check
 whether the position falls inside any visible Spatial Catalog region, such as
 4FGL-DR2.
 
@@ -178,13 +179,6 @@ cross-match capability. The
 exports object types, coordinates and aliases. Use a fresh export cache when
 rebuilding the snapshot so revised records and aliases for existing objects
 are refreshed too. The broker search reports which catalogs answered.
-
-[HEASARC's 3MAXI catalog](https://heasarc.gsfc.nasa.gov/W3Browse/maxi/maxigsc7yr.html)
-is a fixed archival dataset. If ingesting it into BOOM, preserve the catalog
-designation, coordinates, position uncertainty and counterpart fields. To
-cover later MAXI transients such as MAXI J1820+070, use the separate
-[MAXI monitoring index](https://maxi.riken.jp/pubdata/v6m/) as a reference
-catalog with its own provenance.
 
 ## Source actions and forced photometry
 

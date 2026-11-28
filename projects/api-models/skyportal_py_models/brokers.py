@@ -600,7 +600,7 @@ class BrokerConeSearchGetQuery(BaseModel):
 
     include_catalog_status: bool = Field(
         default=False,
-        description="Include catalogs searched and failures for a reference-catalog broker.",
+        description="Include catalog coverage and up to five ranked matches per reference catalog.",
     )
 
 

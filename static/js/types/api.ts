@@ -2240,7 +2240,7 @@ export interface paths {
         };
         /**
          * Cross-match a position against a broker's archival catalogs
-         * @description Positional cone-search against a broker's reference catalogs (e.g. Gaia, PS1, AllWISE), dispatched to the broker's provider. Returns matched sources keyed by catalog name.
+         * @description Positional cone-search against a broker's reference catalogs (e.g. Gaia, PS1, AllWISE), dispatched to the broker's provider. Returns matched sources keyed by catalog name. With include_catalog_status it returns catalog coverage and up to five ranked entries per catalog.
          */
         get: {
             parameters: {
@@ -2253,7 +2253,7 @@ export interface paths {
                     radius: number;
                     /** @description Units of `radius`. Defaults to arcsec. */
                     radius_units?: "deg" | "arcmin" | "arcsec";
-                    /** @description Include catalogs searched and failures for a reference-catalog broker. */
+                    /** @description Include catalog coverage and up to five ranked matches per reference catalog. */
                     include_catalog_status?: boolean;
                 };
                 header?: never;
@@ -19238,6 +19238,112 @@ export interface paths {
                 };
             };
         };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/source_position_search": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Find saved sources and broker objects around a position
+         * @description Search visible saved sources and time-bounded BOOM alerts. The omitted alert window defaults to the last 90 days. Each scope reports its own availability and results with angular separations in arcseconds.
+         */
+        get: {
+            parameters: {
+                query: {
+                    /** @description ICRS RA in degrees. */
+                    ra: number;
+                    /** @description ICRS declination in degrees. */
+                    dec: number;
+                    /** @description Cone radius in arcseconds. */
+                    radius_arcsec: number;
+                    /** @description Survey for the BOOM alert search. */
+                    survey?: string;
+                    /** @description Start of the alert window, in JD. */
+                    jd_start?: number | null;
+                    /** @description End of the alert window, in JD. */
+                    jd_end?: number | null;
+                    /** @description BOOM broker ID. Omit to use the configured broker. */
+                    broker_id?: number | null;
+                    /** @description Restrict saved sources to these groups. */
+                    group_ids?: number[] | null;
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Success"] & {
+                            data?: components["schemas"]["SourcePositionSearchResponse"];
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/catalog_crossmatch": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Crossmatch a position with SkyPortal's local catalogs
+         * @description Search visible galaxy catalogs in a cone and visible Spatial Catalog regions containing the position.
+         */
+        get: {
+            parameters: {
+                query: {
+                    /** @description ICRS RA in degrees. */
+                    ra: number;
+                    /** @description ICRS declination in degrees. */
+                    dec: number;
+                    /** @description Maximum number of matches. */
+                    limit?: number;
+                    /** @description Galaxy cone radius in arcseconds. */
+                    radius_arcsec: number;
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Success"] & {
+                            data?: components["schemas"]["CatalogCrossmatchResponse"];
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -50685,6 +50791,36 @@ export interface components {
              * @default null
              */
             additionalNotes: string | null;
+        };
+        /** SourcePositionSearchResponse */
+        SourcePositionSearchResponse: {
+            /** Position */
+            position: {
+                [key: string]: number;
+            };
+            /** Saved Sources */
+            saved_sources: {
+                [key: string]: unknown;
+            };
+            /** Broker Alerts */
+            broker_alerts: {
+                [key: string]: unknown;
+            };
+        };
+        /** CatalogCrossmatchResponse */
+        CatalogCrossmatchResponse: {
+            /** Position */
+            position: {
+                [key: string]: number;
+            };
+            /** Galaxy Catalogs */
+            galaxy_catalogs: {
+                [key: string]: unknown;
+            };
+            /** Spatial Catalogs */
+            spatial_catalogs: {
+                [key: string]: unknown;
+            };
         };
         /**
          * SourceGroupsPostBody

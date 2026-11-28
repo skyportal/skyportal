@@ -19,6 +19,7 @@ class GalaxyResponse(BaseModel):
     catalog_id: int | None = None
     name: str | None = None
     alt_name: str | None = None
+    separation_arcsec: float | None = None
     ra: float | None = None
     dec: float | None = None
     healpix: int | None = None

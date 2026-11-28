@@ -79,178 +79,93 @@ def test_every_gated_tool_is_a_tool_that_exists():
     )
 
 
-def test_position_search_queries_alerts_when_saved_sources_are_empty():
+def test_mcp_position_search_makes_one_api_call():
     import asyncio
     from unittest.mock import AsyncMock
 
     from skyportal.handlers.mcp import find_objects_at_position
 
     handler = AsyncMock()
-    handler.api.side_effect = [
-        {"sources": [], "totalMatches": 0},
-        [
-            {
-                "id": 7,
-                "name": "BOOM",
-                "broker_classname": "BOOMBROKER",
-                "active": True,
-                "surveys": ["ZTF"],
-                "capabilities": {"query_alerts": True},
-            }
-        ],
-        [
-            {
-                "objectId": "ZTF18abjkrup",
-                "candidate": {"ra": 0.001, "dec": 0, "jd": 2461200},
-            },
-            {
-                "objectId": "ZTF18abjkrup",
-                "candidate": {"ra": 0.001, "dec": 0, "jd": 2461250},
-            },
-        ],
-    ]
-    result = asyncio.run(
-        find_objects_at_position(
-            handler,
-            {
-                "ra": 0,
-                "dec": 0,
-                "radius_arcsec": 5,
-                "jd_start": 2461190,
-                "jd_end": 2461260,
-            },
-        )
-    )
-    assert result["saved_sources"]["total_matches"] == 0
-    alerts = result["broker_alerts"]
-    assert alerts["returned_alert_count"] == 2
-    assert alerts["distinct_objects_in_returned_alerts"] == 1
-    assert alerts["matches"][0]["jd"] == 2461250
-    assert alerts["matches"][0]["separation_arcsec"] == 3.6
-    assert "jd_start=2461190" in alerts["url"]
-    assert handler.api.await_args_list[-1].kwargs["query"]["jd_end"] == 2461260
-
-
-def test_position_search_keeps_saved_matches_when_boom_fails():
-    import asyncio
-    from unittest.mock import AsyncMock
-
-    from skyportal.handlers.mcp import APIError, find_objects_at_position
-
-    handler = AsyncMock()
-    handler.api.side_effect = [
-        {"sources": [{"id": "saved", "ra": 44, "dec": -2}], "totalMatches": 1},
-        APIError(503, "Broker discovery unavailable"),
-    ]
-    result = asyncio.run(
-        find_objects_at_position(handler, {"ra": 44, "dec": -2, "radius_arcsec": 3})
-    )
-    assert result["saved_sources"]["matches"][0]["separation_arcsec"] == 0
-    assert result["broker_alerts"]["error"] == "Broker discovery unavailable"
-
-
-def test_broker_crossmatch_preserves_coverage_and_cites_simbad():
-    import asyncio
-    from unittest.mock import AsyncMock
-
-    from skyportal.handlers.mcp import crossmatch_broker_catalogs
-
-    handler = AsyncMock()
     handler.api.return_value = {
+        "saved_sources": {"matches": []},
+        "broker_alerts": {"matches": []},
+    }
+    args = {
+        "ra": 0,
+        "dec": 0,
+        "radius_arcsec": 5,
+        "jd_start": 2461190,
+        "jd_end": 2461260,
+    }
+    assert (
+        asyncio.run(find_objects_at_position(handler, args)) == handler.api.return_value
+    )
+    handler.api.assert_awaited_once_with(
+        "GET", "/api/source_position_search", query=args
+    )
+
+
+def test_position_alerts_keep_the_latest_detection_and_sort_by_separation():
+    from skyportal.handlers.api.source_position_search import summarize_position_alerts
+
+    rows = [
+        {"objectId": "first", "candidate": {"ra": 0.002, "dec": 0, "jd": 2461200}},
+        {"objectId": "first", "candidate": {"ra": 0.001, "dec": 0, "jd": 2461250}},
+        {"objectId": "second", "candidate": {"ra": 359.9999, "dec": 0, "jd": 2461240}},
+        {"objectId": "missing", "candidate": {"jd": 2461251, "ra": -999, "dec": 0}},
+    ]
+    result = summarize_position_alerts(rows, 7, "ZTF", 0, 0)
+    assert result["returned_alert_count"] == 4
+    assert result["distinct_objects_in_returned_alerts"] == 3
+    assert [row["objectId"] for row in result["matches"]] == [
+        "second",
+        "first",
+        "missing",
+    ]
+    assert result["matches"][1]["jd"] == 2461250
+    assert result["matches"][1]["separation_arcsec"] == 3.6
+    assert result["matches"][0]["separation_arcsec"] == 0.36
+    assert result["matches"][2]["separation_arcsec"] is None
+
+
+def test_broker_crossmatch_details_preserve_coverage_and_cite_simbad():
+    from skyportal.handlers.api.broker import catalog_cone_details
+
+    data = {
         "catalogs_searched": ["SIMBAD", "Gaia_DR3"],
         "catalogs_failed": ["PS1_PSC"],
         "matches": {
             "SIMBAD": [
-                {
-                    "main_id": "V* V3721 Oph",
-                    "identifiers": ["MAXI J1820+070"],
-                    "ra": 275.091417,
-                    "dec": 7.185333,
-                }
-            ]
+                {"main_id": "V* Example", "identifiers": ["Example"], "ra": 1, "dec": 2}
+            ],
         },
     }
-    result = asyncio.run(
-        crossmatch_broker_catalogs(
-            handler,
-            {
-                "broker_id": 7,
-                "ra": 275.091417,
-                "dec": 7.185333,
-                "radius": 5,
-                "include_catalog_status": True,
-            },
-        )
-    )
+    result = catalog_cone_details(data, 7, 1, 2, 5)
     assert result["catalogs_failed"] == ["PS1_PSC"]
     assert result["catalogs_searched"] == ["SIMBAD", "Gaia_DR3"]
     entry = result["matches"]["SIMBAD"]["entries"][0]
-    assert entry["identifiers"] == ["MAXI J1820+070"]
+    assert entry["identifiers"] == ["Example"]
     assert entry["separation_arcsec"] == 0
-    assert entry["reference_url"].endswith("Ident=V%2A+V3721+Oph")
+    assert entry["reference_url"].endswith("Ident=V%2A+Example")
 
 
-def test_crossmatch_skyportal_catalogs_uses_existing_galaxy_and_spatial_apis():
+def test_mcp_catalog_crossmatch_makes_one_api_call():
     import asyncio
-    from types import SimpleNamespace
-    from unittest.mock import AsyncMock, call
+    from unittest.mock import AsyncMock
 
     from skyportal.handlers.mcp import crossmatch_skyportal_catalogs
 
-    handler = SimpleNamespace(
-        api=AsyncMock(
-            side_effect=[
-                {
-                    "galaxies": [
-                        {"name": "Galaxy", "catalog_id": 5, "ra": 1, "dec": 2}
-                    ],
-                    "totalMatches": 1,
-                },
-                [
-                    {
-                        "catalog_id": 5,
-                        "catalog_name": "Local",
-                        "catalog_url": "https://example.org/catalog",
-                    }
-                ],
-                {
-                    "matches": [
-                        {"catalog": "4FGL-DR2", "entry": "Region", "region": {}}
-                    ],
-                    "truncated": False,
-                },
-            ]
-        )
+    handler = AsyncMock()
+    handler.api.return_value = {
+        "galaxy_catalogs": {"matches": []},
+        "spatial_catalogs": {"matches": []},
+    }
+    args = {"ra": 1, "dec": 2, "radius_arcsec": 36}
+    assert (
+        asyncio.run(crossmatch_skyportal_catalogs(handler, args))
+        == handler.api.return_value
     )
-    result = asyncio.run(
-        crossmatch_skyportal_catalogs(handler, {"ra": 1, "dec": 2, "radius_arcsec": 36})
-    )
-
-    assert handler.api.await_args_list == [
-        call(
-            "GET",
-            "/api/galaxy_catalog",
-            query={
-                "ra": 1,
-                "dec": 2,
-                "radius": 0.01,
-                "numPerPage": 25,
-                "sortBy": "separation",
-                "sortOrder": "asc",
-            },
-        ),
-        call(
-            "GET",
-            "/api/galaxy_catalog",
-            query={"catalogNamesOnly": True, "includeCatalogInfo": True},
-        ),
-        call("GET", "/api/spatial_catalog/contains", query={"ra": 1, "dec": 2}),
-    ]
-    galaxy = result["galaxy_catalogs"]["matches"][0]
-    assert galaxy["catalog"] == "Local"
-    assert galaxy["catalog_url"] == "https://example.org/catalog"
-    assert galaxy["separation_arcsec"] == 0
-    assert result["spatial_catalogs"]["matches"][0]["catalog"] == "4FGL-DR2"
+    handler.api.assert_awaited_once_with("GET", "/api/catalog_crossmatch", query=args)
 
 
 def test_prepare_source_save_uses_api_save_permissions_and_active_membership():

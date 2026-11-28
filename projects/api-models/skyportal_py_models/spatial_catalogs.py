@@ -69,6 +69,18 @@ class SpatialCatalogContainmentResponse(BaseModel):
     matches: list[SpatialCatalogContainmentMatch]
 
 
+class CatalogCrossmatchQuery(SpatialCatalogContainmentQuery):
+    radius_arcsec: float = Field(
+        gt=0, le=3600, description="Galaxy cone radius in arcseconds."
+    )
+
+
+class CatalogCrossmatchResponse(BaseModel):
+    position: dict[str, float]
+    galaxy_catalogs: dict[str, Any]
+    spatial_catalogs: dict[str, Any]
+
+
 class SpatialCatalogGetQuery(BaseModel):
     """Query parameters for retrieving spatial catalogs."""
 

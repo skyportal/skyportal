@@ -1,6 +1,7 @@
 import copy
 import datetime
 from typing import Annotated, Any
+from urllib.parse import urlencode
 
 import requests
 import sqlalchemy as sa
@@ -50,6 +51,7 @@ from ...models import (
     Stream,
 )
 from ...utils.broker_backfill import enqueue_backfill
+from ...utils.calculations import separation_arcsec
 from ...utils.gcn_crossmatch import (
     crossmatch_enabled,
     requeue_crossmatch_for_filter,
@@ -517,6 +519,16 @@ class BrokerObjectHandler(BaseHandler):
             return self.success(data=data)
 
 
+def query_broker_alerts(broker, session, accessor, user_id, params):
+    return broker.broker_class.query_alerts(
+        broker,
+        session,
+        **params,
+        permissions=alert_permissions(accessor, session),
+        **own_upstream_token(session, broker, user_id),
+    )
+
+
 class BrokerAlertsHandler(BaseHandler):
     @auth_or_token
     def get(self, broker_id: int, *, query: BrokerAlertsGetQuery = None):
@@ -554,13 +566,14 @@ class BrokerAlertsHandler(BaseHandler):
                     f"Broker {broker.name} does not support 'query_alerts'."
                 )
 
-            params["permissions"] = alert_permissions(self.current_user, session)
-
             try:
-                params.update(
-                    own_upstream_token(session, broker, self.associated_user_object.id)
+                data = query_broker_alerts(
+                    broker,
+                    session,
+                    self.current_user,
+                    self.associated_user_object.id,
+                    params,
                 )
-                data = broker.broker_class.query_alerts(broker, session, **params)
             except NotImplementedError:
                 return self.error(
                     f"Broker {broker.name} does not support 'query_alerts'."
@@ -707,6 +720,36 @@ class PhotometryAlertHandler(BaseHandler):
             )
 
 
+def catalog_cone_details(data, broker_id, ra, dec, radius_arcsec):
+    matches = {}
+    for catalog, results in data["matches"].items():
+        entries = []
+        for row in results:
+            entry = {
+                **row,
+                "separation_arcsec": separation_arcsec(
+                    ra, dec, row.get("ra"), row.get("dec")
+                ),
+            }
+            if catalog.casefold() == "simbad" and (identifier := row.get("main_id")):
+                entry["reference_url"] = (
+                    "https://simbad.cds.unistra.fr/simbad/sim-id?"
+                    + urlencode({"Ident": identifier})
+                )
+            entries.append(entry)
+        entries.sort(
+            key=lambda row: (row["separation_arcsec"] is None, row["separation_arcsec"])
+        )
+        matches[catalog] = {"returned_count": len(entries), "entries": entries[:5]}
+    return {
+        **data,
+        "broker_id": broker_id,
+        "broker_url": f"/brokers/{broker_id}",
+        "position": {"ra": ra, "dec": dec, "radius_arcsec": radius_arcsec},
+        "matches": matches,
+    }
+
+
 class BrokerConeSearchHandler(BaseHandler):
     @auth_or_token
     def get(self, broker_id: int, *, query: BrokerConeSearchGetQuery = None):
@@ -715,7 +758,8 @@ class BrokerConeSearchHandler(BaseHandler):
         summary: Cross-match a position against a broker's archival catalogs
         description: Positional cone-search against a broker's reference catalogs
           (e.g. Gaia, PS1, AllWISE), dispatched to the broker's provider. Returns
-          matched sources keyed by catalog name.
+          matched sources keyed by catalog name. With include_catalog_status it
+          returns catalog coverage and up to five ranked entries per catalog.
         tags:
           - brokers
         responses:
@@ -729,6 +773,13 @@ class BrokerConeSearchHandler(BaseHandler):
                 schema: Error
         """
         query = self.parse_query(BrokerConeSearchGetQuery)
+        radius_arcsec = (
+            query.radius * {"deg": 3600, "arcmin": 60, "arcsec": 1}[query.radius_units]
+        )
+        if query.include_catalog_status and not 0 < radius_arcsec <= 3600:
+            return self.error(
+                "Detailed catalog searches require a positive radius of at most one degree."
+            )
 
         with self.Session() as session:
             broker = session.scalars(
@@ -762,6 +813,10 @@ class BrokerConeSearchHandler(BaseHandler):
                 )
             except Exception as e:
                 return self.error(f"Error cross-matching with {broker.name}: {e}")
+            if query.include_catalog_status:
+                data = catalog_cone_details(
+                    data, broker_id, query.ra, query.dec, radius_arcsec
+                )
             return self.success(data=data)
 
 
