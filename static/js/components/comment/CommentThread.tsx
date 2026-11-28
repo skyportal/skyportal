@@ -69,6 +69,9 @@ interface CommentThreadProps {
   origin?: "scanning" | undefined;
   pinned?: boolean;
   compact?: boolean;
+  sourceFilter?: string | undefined;
+  mergeLinked?: boolean;
+  onMergeLinkedChange?: ((merge: boolean) => void) | undefined;
 }
 
 const CommentThread = ({
@@ -87,6 +90,9 @@ const CommentThread = ({
   origin,
   pinned = false,
   compact = false,
+  sourceFilter,
+  mergeLinked = false,
+  onMergeLinkedChange,
 }: CommentThreadProps) => {
   const [hoverID, setHoverID] = useState<any>(null);
 
@@ -142,7 +148,6 @@ const CommentThread = ({
 
   const [includeBots, setIncludeBots] = useState(false);
   const [publicShown, setPublicShown] = useState<number[]>([]);
-  const [sourceFilter, setSourceFilter] = useState("all");
 
   useEffect(() => {
     setIncludeBots(showBotComments);
@@ -243,23 +248,9 @@ const CommentThread = ({
   const loading = comments == null;
   comments = (comments || []).filter(Boolean);
 
-  const linkedIDs: string[] =
-    resourceType === "sources" && !channel && objID
-      ? [
-          ...new Set<string>(
-            comments
-              .map((comment: any) => comment.obj_id)
-              .filter((id: string) => id && id !== objID),
-          ),
-        ]
-      : [];
-  const activeSource =
-    sourceFilter === objID || linkedIDs.includes(sourceFilter)
-      ? sourceFilter
-      : "all";
-  if (activeSource !== "all") {
+  if (sourceFilter) {
     comments = comments.filter(
-      (comment: any) => (comment.obj_id ?? objID) === activeSource,
+      (comment: any) => (comment.obj_id ?? objID) === sourceFilter,
     );
   }
 
@@ -335,23 +326,6 @@ const CommentThread = ({
         minHeight: 0,
       }}
     >
-      {linkedIDs.length > 0 && (
-        <Box sx={{ padding: "0.5rem 0.75rem 0" }}>
-          <SegmentedControl
-            size="small"
-            value={activeSource}
-            options={[
-              { value: "all", label: "All" },
-              { value: objID as string, label: "This source" },
-              ...linkedIDs.map((id) => ({
-                value: id,
-                label: id.length > 12 ? `${id.slice(0, 8)}…` : id,
-              })),
-            ]}
-            onChange={setSourceFilter}
-          />
-        </Box>
-      )}
       <Box
         ref={listRef}
         sx={{
@@ -440,7 +414,9 @@ const CommentThread = ({
                   id={id}
                   objID={objID}
                   linkedObjID={
-                    obj_id && objID && obj_id !== objID ? obj_id : null
+                    !sourceFilter && obj_id && objID && obj_id !== objID
+                      ? obj_id
+                      : null
                   }
                   gcnEventID={gcnEventID}
                   earthquakeID={earthquakeID}
@@ -465,11 +441,34 @@ const CommentThread = ({
           sx={{
             display: "flex",
             justifyContent: "flex-end",
+            gap: "0.75rem",
             padding: "0 0.75rem",
             "& .MuiFormControlLabel-root": { margin: 0, gap: "0.25rem" },
             "& .MuiCheckbox-root": { padding: "0.125rem" },
           }}
         >
+          {onMergeLinkedChange && (
+            <FormControlLabel
+              label={
+                <Box
+                  component="span"
+                  sx={{ fontSize: "0.75rem", color: "text.secondary" }}
+                >
+                  Merge linked sources
+                </Box>
+              }
+              control={
+                <Checkbox
+                  color="primary"
+                  size="small"
+                  onChange={(event) =>
+                    onMergeLinkedChange(event.target.checked)
+                  }
+                  checked={mergeLinked}
+                />
+              }
+            />
+          )}
           <FormControlLabel
             label={
               <Box
@@ -491,12 +490,14 @@ const CommentThread = ({
           />
         </Box>
       )}
-      {permissions?.includes("Comment") && resourceID[resourceType] && (
-        <CommentForm
-          addComment={addComment}
-          streamAccess={resourceType === "sources"}
-        />
-      )}
+      {permissions?.includes("Comment") &&
+        resourceID[resourceType] &&
+        (!sourceFilter || sourceFilter === objID) && (
+          <CommentForm
+            addComment={addComment}
+            streamAccess={resourceType === "sources"}
+          />
+        )}
     </Box>
   );
 };
