@@ -1454,12 +1454,6 @@ const SourceContent = ({ source }: SourceContentProps) => {
                   overflow: "hidden",
                 }}
               >
-                <FollowupRequestLists
-                  followupRequests={source.followup_requests}
-                  instrumentList={instrumentList}
-                  instrumentFormParams={instrumentFormParams}
-                  showEmptyMessage={isReadOnly}
-                />
                 {!isReadOnly && (
                   <>
                     <Typography sx={{ fontWeight: 600 }}>
@@ -1474,6 +1468,12 @@ const SourceContent = ({ source }: SourceContentProps) => {
                     />
                   </>
                 )}
+                <FollowupRequestLists
+                  followupRequests={source.followup_requests}
+                  instrumentList={instrumentList}
+                  instrumentFormParams={instrumentFormParams}
+                  showEmptyMessage={isReadOnly}
+                />
               </Box>
             </AccordionDetails>
           </Accordion>
@@ -1503,13 +1503,6 @@ const SourceContent = ({ source }: SourceContentProps) => {
                   overflow: "hidden",
                 }}
               >
-                <FollowupRequestLists
-                  followupRequests={source.followup_requests}
-                  instrumentList={instrumentList}
-                  instrumentFormParams={instrumentFormParams}
-                  requestType="forced_photometry"
-                  showEmptyMessage={isReadOnly}
-                />
                 {!isReadOnly && (
                   <>
                     <Typography sx={{ fontWeight: 600 }}>
@@ -1524,6 +1517,13 @@ const SourceContent = ({ source }: SourceContentProps) => {
                     />
                   </>
                 )}
+                <FollowupRequestLists
+                  followupRequests={source.followup_requests}
+                  instrumentList={instrumentList}
+                  instrumentFormParams={instrumentFormParams}
+                  requestType="forced_photometry"
+                  showEmptyMessage={isReadOnly}
+                />
               </Box>
             </AccordionDetails>
           </Accordion>
