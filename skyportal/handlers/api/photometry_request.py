@@ -1,9 +1,16 @@
-from skyportal_py_models.followup_requests import PhotometryRequestGetQuery
+import math
+
+from skyportal_py_models.followup_requests import (
+    FollowupRequestPhotometryQuery,
+    FollowupRequestPhotometryResponse,
+    PhotometryRequestGetQuery,
+)
 from sqlalchemy.orm import selectinload
 
 from baselayer.app.access import auth_or_token
 
-from ...models import Allocation, FollowupRequest
+from ...models import Allocation, FollowupRequest, Photometry
+from ...models.photometry import PHOT_ZP
 from ..base import BaseHandler
 
 
@@ -74,3 +81,62 @@ class PhotometryRequestHandler(BaseHandler):
                 )
             except Exception as e:
                 return self.error(f"Error retrieving request: {e}")
+
+
+class FollowupRequestPhotometryHandler(BaseHandler):
+    @auth_or_token
+    async def get(
+        self, request_id: int, *, query: FollowupRequestPhotometryQuery = None
+    ) -> FollowupRequestPhotometryResponse:
+        """
+        ---
+        summary: Read stored follow-up request photometry
+        description: Return measurements visible to the caller for a readable follow-up request.
+        tags:
+          - followup requests
+          - photometry
+        """
+        query = self.parse_query(FollowupRequestPhotometryQuery)
+        async with self.AsyncSession() as session:
+            accessor = session.user_or_token
+            request = await session.scalar(
+                FollowupRequest.select(accessor, columns=[FollowupRequest.id]).where(
+                    FollowupRequest.id == request_id
+                )
+            )
+            if request is None:
+                return self.error("Could not retrieve followup request.", status=404)
+
+            rows = (
+                await session.execute(
+                    Photometry.select(
+                        accessor,
+                        columns=[
+                            Photometry.id,
+                            Photometry.mjd,
+                            Photometry.filter,
+                            Photometry.flux,
+                            Photometry.fluxerr,
+                        ],
+                    )
+                    .where(Photometry.followup_request_id == request_id)
+                    .distinct()
+                    .order_by(Photometry.mjd.desc(), Photometry.id.desc())
+                    .limit(query.limit + 1)
+                )
+            ).all()
+        return self.success(
+            data={
+                "ab_flux_zero_point": PHOT_ZP,
+                "truncated": len(rows) > query.limit,
+                "points": [
+                    {
+                        "mjd": mjd,
+                        "filter": filter_,
+                        "flux": flux if math.isfinite(flux) else None,
+                        "fluxerr": fluxerr if math.isfinite(fluxerr) else None,
+                    }
+                    for _, mjd, filter_, flux, fluxerr in rows[: query.limit]
+                ],
+            }
+        )

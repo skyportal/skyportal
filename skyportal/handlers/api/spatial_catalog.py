@@ -1,12 +1,16 @@
 import time
 from io import StringIO
 
+import healpix_alchemy as ha
 import numpy as np
 import pandas as pd
 import sqlalchemy as sa
+from astropy import units as u
 from skyportal_py_models.spatial_catalogs import (
     SpatialCatalogASCIIFilePostBody,
     SpatialCatalogASCIIFilePostResponse,
+    SpatialCatalogContainmentQuery,
+    SpatialCatalogContainmentResponse,
     SpatialCatalogGetQuery,
     SpatialCatalogPostBody,
     SpatialCatalogPostResponse,
@@ -348,6 +352,65 @@ class SpatialCatalogHandler(BaseHandler):
 
             self.push_all(action="skyportal/REFRESH_SPATIAL_CATALOGS")
             return self.success()
+
+
+class SpatialCatalogContainmentHandler(BaseHandler):
+    @auth_or_token
+    async def get(
+        self, *, query: SpatialCatalogContainmentQuery = None
+    ) -> SpatialCatalogContainmentResponse:
+        """
+        ---
+        summary: Find Spatial Catalog regions containing a position
+        description: Look up an ICRS position in the Spatial Catalogs visible to the caller.
+        tags:
+          - spatial catalogs
+        """
+        query = self.parse_query(SpatialCatalogContainmentQuery)
+        pixel = int(
+            ha.constants.HPX.lonlat_to_healpix(query.ra * u.deg, query.dec * u.deg)
+        )
+        tile = SpatialCatalogEntryTile
+        async with self.AsyncSession() as session:
+            accessor = session.user_or_token
+            catalogs = await session.scalars(
+                SpatialCatalog.select(accessor, columns=[SpatialCatalog.catalog_name])
+            )
+            regions = (
+                await session.execute(
+                    SpatialCatalogEntry.select(
+                        accessor,
+                        columns=[
+                            SpatialCatalog.catalog_name,
+                            SpatialCatalogEntry.entry_name,
+                            SpatialCatalogEntry.data,
+                        ],
+                    )
+                    .join_from(
+                        SpatialCatalogEntry,
+                        tile,
+                        tile.entry_name == SpatialCatalogEntry.entry_name,
+                    )
+                    .where(
+                        tile.healpix.op("@>")(sa.literal(pixel, type_=sa.BigInteger))
+                    )
+                    .order_by(
+                        SpatialCatalog.catalog_name, SpatialCatalogEntry.entry_name
+                    )
+                    .distinct()
+                    .limit(query.limit + 1)
+                )
+            ).all()
+            return self.success(
+                data={
+                    "catalogs_searched": sorted(catalogs.all()),
+                    "truncated": len(regions) > query.limit,
+                    "matches": [
+                        {"catalog": catalog, "entry": entry, "region": data}
+                        for catalog, entry, data in regions[: query.limit]
+                    ],
+                }
+            )
 
 
 class SpatialCatalogASCIIFileHandler(BaseHandler):

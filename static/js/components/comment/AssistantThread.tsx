@@ -5,6 +5,7 @@ import ArrowUpwardIcon from "@mui/icons-material/ArrowUpward";
 import Box from "@mui/material/Box";
 import IconButton from "@mui/material/IconButton";
 import InputBase from "@mui/material/InputBase";
+import NativeSelect from "@mui/material/NativeSelect";
 import Popover from "@mui/material/Popover";
 import Tooltip from "@mui/material/Tooltip";
 import { alpha, useTheme } from "@mui/material/styles";
@@ -78,7 +79,15 @@ const ModelDot = ({ model, main }: ModelDotProps) => (
   </Tooltip>
 );
 
-const ModelBar = ({ usage }: { usage: AssistantUsage }) => {
+const ModelBar = ({
+  usage,
+  selectedModel,
+  onSelectModel,
+}: {
+  usage: AssistantUsage;
+  selectedModel: string;
+  onSelectModel: (model: string) => void;
+}) => {
   const [anchor, setAnchor] = useState<HTMLElement | null>(null);
   const left = usage.left ?? 100;
   const level = left <= 10 ? "error" : left <= 25 ? "warning" : "success";
@@ -93,16 +102,44 @@ const ModelBar = ({ usage }: { usage: AssistantUsage }) => {
         paddingTop: "0.5rem",
       }}
     >
-      <Box
-        component="span"
-        sx={{
-          ...pillSx,
-          color: MAIN_COLOR,
-          backgroundColor: alpha(MAIN_COLOR, 0.12),
-        }}
-      >
-        {usage.model}
-      </Box>
+      {usage.fallback || selectedModel ? (
+        <NativeSelect
+          value={selectedModel}
+          onChange={(event) => onSelectModel(event.target.value)}
+          inputProps={{ "aria-label": "Assistant model" }}
+          disableUnderline
+          sx={{
+            ...pillSx,
+            color: selectedModel ? FALLBACK_COLOR : MAIN_COLOR,
+            backgroundColor: alpha(
+              selectedModel ? FALLBACK_COLOR : MAIN_COLOR,
+              0.12,
+            ),
+            "& .MuiNativeSelect-select": { paddingY: 0 },
+          }}
+        >
+          <option value="">Automatic ({usage.model})</option>
+          {usage.fallback && (
+            <option value={usage.fallback}>{usage.fallback}</option>
+          )}
+          {selectedModel && selectedModel !== usage.fallback && (
+            <option value={selectedModel} disabled>
+              {selectedModel} (unavailable)
+            </option>
+          )}
+        </NativeSelect>
+      ) : (
+        <Box
+          component="span"
+          sx={{
+            ...pillSx,
+            color: MAIN_COLOR,
+            backgroundColor: alpha(MAIN_COLOR, 0.12),
+          }}
+        >
+          {usage.model}
+        </Box>
+      )}
       {usage.limit ? (
         <>
           <Box
@@ -147,7 +184,7 @@ const ModelBar = ({ usage }: { usage: AssistantUsage }) => {
                     gap: "0.3rem",
                   }}
                 >
-                  Next model if down or out of budget:
+                  Next model in automatic mode
                   <Box
                     component="span"
                     sx={{
@@ -180,6 +217,7 @@ const AssistantThread = ({ channel, target }: AssistantThreadProps) => {
   const { data: usage } = useGetAssistantUsageQuery();
   const [askAssistant] = useAskAssistantMutation();
   const [question, setQuestion] = useState("");
+  const [selectedModel, setSelectedModel] = useState("");
   const listRef = useRef<HTMLDivElement | null>(null);
 
   const answered = messages[messages.length - 1]?.system ?? true;
@@ -197,14 +235,13 @@ const AssistantThread = ({ channel, target }: AssistantThreadProps) => {
     const brokerId = /^\/brokers\/(\d+)\/?$/.exec(pathname)?.[1];
     const pageContext = brokerId
       ? { context_type: "broker_alerts", context_id: brokerId }
-      : pathname === "/forced_photometry"
-        ? { context_type: "forced_photometry", context_id: pathname }
-        : pathname === "/sources"
-          ? { context_type: "sources", context_id: pathname }
-          : {};
+      : pathname === "/sources"
+        ? { context_type: "sources", context_id: pathname }
+        : {};
     askAssistant({
       text,
       channel,
+      ...(selectedModel ? { model: selectedModel } : {}),
       ...(target
         ? {
             context_type: target.type,
@@ -409,7 +446,13 @@ const AssistantThread = ({ channel, target }: AssistantThreadProps) => {
             <ArrowUpwardIcon sx={{ fontSize: "1.1rem" }} />
           </IconButton>
         </Box>
-        {usage?.model && <ModelBar usage={usage} />}
+        {usage?.model && (
+          <ModelBar
+            usage={usage}
+            selectedModel={selectedModel}
+            onSelectModel={setSelectedModel}
+          />
+        )}
       </Box>
     </Box>
   );

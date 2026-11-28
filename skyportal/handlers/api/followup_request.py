@@ -13,7 +13,6 @@ from datetime import timedelta
 
 import arrow
 import conesearch_alchemy as ca
-import healpix_alchemy as ha
 import healpy as hp
 import jsonschema
 import matplotlib
@@ -78,7 +77,6 @@ from ...models import (
     FollowupRequest,
     FollowupRequestUser,
     Group,
-    GroupUser,
     Instrument,
     Localization,
     Obj,
@@ -510,70 +508,8 @@ def compare_dicts(a, b, ignore_keys=()):
     return True
 
 
-async def coordinate_photometry_target(session, requester_id, position):
-    ra, dec = position.ra + 0.0, position.dec + 0.0
-    target_key = uuid.uuid5(
-        uuid.NAMESPACE_URL, f"skyportal:forced-photometry:{requester_id}:{ra}:{dec}"
-    )
-    obj_id = f"FP-{target_key.hex}"
-    group_id = await session.scalar(
-        sa.select(Group.id)
-        .join(GroupUser, GroupUser.group_id == Group.id)
-        .where(
-            Group.single_user_group.is_(True),
-            GroupUser.user_id == requester_id,
-            GroupUser.can_save.is_(True),
-        )
-    )
-    if group_id is None:
-        raise ValueError("A personal group is required to store the coordinate target.")
-
-    await session.execute(
-        sa.select(
-            func.pg_advisory_xact_lock(
-                int.from_bytes(target_key.bytes[:8], signed=True)
-            )
-        )
-    )
-    obj = await session.scalar(
-        Obj.select(session.user_or_token)
-        .options(selectinload(Obj.photstats))
-        .where(Obj.id == obj_id)
-    )
-    if obj is not None:
-        own_target = await session.scalar(
-            Source.select(session.user_or_token, columns=[Source.id]).where(
-                Source.obj_id == obj_id,
-                Source.group_id == group_id,
-                Source.active.is_(True),
-            )
-        )
-        if own_target is None or (obj.ra, obj.dec) != (ra, dec):
-            raise ValueError("The coordinate target ID is already in use.")
-        return obj
-
-    obj = Obj(
-        id=obj_id,
-        ra=ra,
-        dec=dec,
-        origin="Forced photometry",
-        healpix=int(ha.constants.HPX.lonlat_to_healpix(ra * u.deg, dec * u.deg)),
-        photstats=[],
-    )
-    session.add(obj)
-    session.add(
-        Source(obj=obj, group_id=group_id, saved_by_id=requester_id, active=True)
-    )
-    return obj
-
-
 async def post_followup_request_async(
-    data,
-    constraints,
-    session,
-    refresh_source=True,
-    refresh_requests=False,
-    position=None,
+    data, constraints, session, refresh_source=True, refresh_requests=False
 ):
     """Async equivalent of ``post_followup_request``.
 
@@ -807,41 +743,17 @@ async def post_followup_request_async(
     if not instrument.api_class.implements()["submit"]:
         raise ValueError("Cannot submit followup requests to this Instrument.")
 
-    if position is not None and (
-        "forced_photometry" not in (allocation.types or [])
-        or instrument.api_class.form_json_schema_forced_photometry is None
-    ):
-        raise ValueError("This allocation does not support forced photometry.")
-    if position is not None:
-        payload = data["payload"]
-        if (
-            payload.get("position", "Source (object's coordinates)")
-            != "Source (object's coordinates)"
-        ):
-            raise ValueError("A coordinate target cannot use a photometry centroid.")
-        start_date, end_date = payload.get("start_date"), payload.get("end_date")
-        if start_date and end_date and arrow.get(start_date) > arrow.get(end_date):
-            raise ValueError("Start date must precede end date.")
-    group_ids = data.pop("target_group_ids", []) or []
-
+    group_ids = data.pop("target_group_ids", [])
     stmt = Group.select(session.user_or_token).where(Group.id.in_(group_ids))
     result = await session.scalars(stmt)
     target_groups = result.all()
-    if position is not None:
-        if len(target_groups) != len(set(group_ids)):
-            raise ValueError("Some selected sharing groups are unavailable.")
-        obj = await coordinate_photometry_target(
-            session, data["requester_id"], position
-        )
-        data["obj_id"] = obj.id
-    else:
-        obj = await session.scalar(
-            Obj.select(session.user_or_token)
-            .where(Obj.id == data["obj_id"])
-            # A facility's submit() reads photstats from sync code, which an async
-            # session cannot lazy-load.
-            .options(selectinload(Obj.photstats))
-        )
+    obj = await session.scalar(
+        Obj.select(session.user_or_token)
+        .where(Obj.id == data["obj_id"])
+        # A facility's submit() reads photstats from sync code, which an async
+        # session cannot lazy-load.
+        .options(selectinload(Obj.photstats))
+    )
     requester = await session.scalar(
         User.select(session.user_or_token).where(User.id == data["requester_id"])
     )
@@ -1521,10 +1433,8 @@ class FollowupRequestHandler(BaseHandler):
         try:
             data = FollowupRequestPost.load(
                 body.model_dump(
-                    exclude_unset=True,
-                    exclude={"refreshSource", "refreshRequests", "position", "obj_id"},
+                    exclude_unset=True, exclude={"refreshSource", "refreshRequests"}
                 )
-                | {"obj_id": body.obj_id or ""}
             )
         except ValidationError as e:
             return self.error(
@@ -1560,9 +1470,6 @@ class FollowupRequestHandler(BaseHandler):
             except ValueError:
                 return self.error("Invalid specified radius for spatial constraints.")
 
-        if body.position is not None and constraints is not None:
-            return self.error("Follow-up constraints require an existing obj_id.")
-
         async with self.AsyncSession() as session:
             try:
                 data["requester_id"] = self.associated_user_object.id
@@ -1578,18 +1485,12 @@ class FollowupRequestHandler(BaseHandler):
                     session,
                     refresh_source=refresh_source,
                     refresh_requests=refresh_requests,
-                    position=body.position,
                 )
 
                 return self.success(
                     data={
                         "id": followup_request_id,
                         "request_status": followup_request_status,
-                        **(
-                            {"obj_id": data["obj_id"]}
-                            if body.position is not None
-                            else {}
-                        ),
                     }
                 )
             except Exception as e:

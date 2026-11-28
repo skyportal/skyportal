@@ -5,18 +5,11 @@ import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
 import Typography from "@mui/material/Typography";
 
-import { useGetGroupsQuery } from "../../ducks/groups";
+import { useGetSourceSaveGroupsQuery } from "../../ducks/groups";
 import {
-  useGetSourceQuery,
+  useGetObjGroupsQuery,
   useUpdateSourceGroupsMutation,
 } from "../../ducks/source";
-
-const isSaved = (source: unknown, groupId: number) =>
-  (
-    source as { groups?: { id: number; active?: boolean }[] } | undefined
-  )?.groups?.some(
-    (membership) => membership.id === groupId && membership.active,
-  );
 
 const AssistantSourceSave = ({
   objId,
@@ -26,13 +19,20 @@ const AssistantSourceSave = ({
   groupId: number;
 }) => {
   const [error, setError] = useState("");
-  const { data: groups } = useGetGroupsQuery();
-  const { data: source, isFetching, refetch } = useGetSourceQuery(objId);
+  const { data: groups } = useGetSourceSaveGroupsQuery();
+  const {
+    data: activeGroups,
+    isFetching,
+    refetch,
+  } = useGetObjGroupsQuery({
+    id: objId,
+    activeOnly: true,
+  });
   const [save, { isLoading }] = useUpdateSourceGroupsMutation();
-  const group = groups?.userAccessible.find(({ id }) => id === groupId);
-  if (!group || !source) return null;
+  const group = groups?.find(({ id }) => id === groupId);
+  if (!group || !activeGroups) return null;
 
-  const saved = isSaved(source, groupId);
+  const saved = activeGroups.some(({ id }) => id === groupId);
   const submit = async () => {
     setError("");
     try {
@@ -44,7 +44,7 @@ const AssistantSourceSave = ({
       return;
     }
     const refreshed = await refetch();
-    if (!isSaved(refreshed.data, groupId)) {
+    if (!refreshed.data?.some(({ id }) => id === groupId)) {
       setError(
         "The save was submitted, but active group membership could not be verified.",
       );

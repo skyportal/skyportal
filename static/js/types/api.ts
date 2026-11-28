@@ -5537,6 +5537,51 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/followup_request/{request_id}/photometry": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read stored follow-up request photometry
+         * @description Return measurements visible to the caller for a readable follow-up request.
+         */
+        get: {
+            parameters: {
+                query?: {
+                    /** @description Maximum number of recent points. */
+                    limit?: number;
+                };
+                header?: never;
+                path: {
+                    request_id: number;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Success"] & {
+                            data?: components["schemas"]["FollowupRequestPhotometryResponse"];
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/followup_request/{followup_request_id}": {
         parameters: {
             query?: never;
@@ -6025,9 +6070,11 @@ export interface paths {
                     pageNumber?: number;
                     /** @description Boolean indicating whether to just return catalog names. Defaults to false. */
                     catalogNamesOnly?: boolean;
+                    /** @description With catalogNamesOnly, include the catalog IDs and reference URLs. */
+                    includeCatalogInfo?: boolean;
                     /** @description Boolean indicating whether to return probability density. Defaults to false. */
                     returnProbability?: boolean;
-                    /** @description Column to sort by. Can be one of the following: distmpc, redshift, name, mstar, prob, mstar_prob_weighted, sfr_fuv, magb, magk. Defaults to no sorting unless a localization and catalog are provided, then defaults to mstar_prob_weighted. */
+                    /** @description Column to sort by. Can be one of the following: distmpc, redshift, name, mstar, prob, mstar_prob_weighted, sfr_fuv, magb, magk, separation. Separation requires a cone search. Defaults to no sorting unless a localization and catalog are provided, then defaults to mstar_prob_weighted. */
                     sortBy?: string | null;
                     /** @description Sort order. Can be one of the following: asc, desc. Defaults to None unless a localization and catalog are provided, then defaults to desc. */
                     sortOrder?: string | null;
@@ -10952,6 +10999,8 @@ export interface paths {
                     includeGroupUsers?: boolean;
                     /** @description Bool indicating whether to include single user groups. Defaults to false. */
                     includeSingleUserGroups?: boolean;
+                    /** @description Restrict user_accessible_groups to groups the caller may save sources to. */
+                    canSaveOnly?: boolean;
                 };
                 header?: never;
                 path?: never;
@@ -16969,7 +17018,10 @@ export interface paths {
          */
         get: {
             parameters: {
-                query?: never;
+                query?: {
+                    /** @description Return only active source saves visible to the caller. */
+                    activeOnly?: boolean;
+                };
                 header?: never;
                 path: {
                     obj_id: string;
@@ -19380,6 +19432,53 @@ export interface paths {
                 };
             };
         };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/spatial_catalog/contains": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Find Spatial Catalog regions containing a position
+         * @description Look up an ICRS position in the Spatial Catalogs visible to the caller.
+         */
+        get: {
+            parameters: {
+                query: {
+                    /** @description ICRS RA in degrees. */
+                    ra: number;
+                    /** @description ICRS declination in degrees. */
+                    dec: number;
+                    /** @description Maximum number of matches. */
+                    limit?: number;
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Success"] & {
+                            data?: components["schemas"]["SpatialCatalogContainmentResponse"];
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -26557,7 +26656,7 @@ export interface components {
             proposal?: {
                 [key: string]: unknown;
             } | null;
-            /** @description Model that wrote the answer, if any. */
+            /** @description Model that wrote an answer, or the fallback model selected for a question. */
             model?: string | null;
             /** @description Unique object identifier. */
             id?: number;
@@ -26603,7 +26702,7 @@ export interface components {
             proposal?: {
                 [key: string]: unknown;
             } | null;
-            /** @description Model that wrote the answer, if any. */
+            /** @description Model that wrote an answer, or the fallback model selected for a question. */
             model?: string | null;
         };
         SingleAssistantMessageNoID: {
@@ -45174,18 +45273,25 @@ export interface components {
              */
             maximumPriority: number;
         };
-        /** ForcedPhotometryPosition */
-        ForcedPhotometryPosition: {
-            /**
-             * Ra
-             * @description ICRS RA in degrees.
-             */
-            ra: number;
-            /**
-             * Dec
-             * @description ICRS declination in degrees.
-             */
-            dec: number;
+        /** FollowupRequestPhotometryPoint */
+        FollowupRequestPhotometryPoint: {
+            /** Mjd */
+            mjd: number;
+            /** Filter */
+            filter: string;
+            /** Flux */
+            flux: number | null;
+            /** Fluxerr */
+            fluxerr: number | null;
+        };
+        /** FollowupRequestPhotometryResponse */
+        FollowupRequestPhotometryResponse: {
+            /** Ab Flux Zero Point */
+            ab_flux_zero_point: number;
+            /** Points */
+            points: components["schemas"]["FollowupRequestPhotometryPoint"][];
+            /** Truncated */
+            truncated: boolean;
         };
         /**
          * FollowupRequestPostBody
@@ -45195,14 +45301,8 @@ export interface components {
             /**
              * Obj Id
              * @description ID of the target Obj.
-             * @default null
              */
-            obj_id: string | null;
-            /**
-             * @description Position for forced photometry without an existing Obj.
-             * @default null
-             */
-            position: components["schemas"]["ForcedPhotometryPosition"];
+            obj_id: string;
             /**
              * Payload
              * @description Content of the followup request.
@@ -45311,12 +45411,6 @@ export interface components {
              * @description New follow-up request ID, null when the request was ignored
              */
             id: number | null;
-            /**
-             * Obj Id
-             * @description Coordinate target source ID, if created.
-             * @default null
-             */
-            obj_id: string | null;
             /**
              * Request Status
              * @description Status of the new follow-up request
@@ -50675,6 +50769,26 @@ export interface components {
              */
             id: number;
         };
+        /** SpatialCatalogContainmentMatch */
+        SpatialCatalogContainmentMatch: {
+            /** Catalog */
+            catalog: string;
+            /** Entry */
+            entry: string;
+            /** Region */
+            region: {
+                [key: string]: unknown;
+            };
+        };
+        /** SpatialCatalogContainmentResponse */
+        SpatialCatalogContainmentResponse: {
+            /** Catalogs Searched */
+            catalogs_searched: string[];
+            /** Truncated */
+            truncated: boolean;
+            /** Matches */
+            matches: components["schemas"]["SpatialCatalogContainmentMatch"][];
+        };
         /**
          * SpatialCatalogPostBody
          * @description Request body for ingesting a spatial catalog.
@@ -52156,6 +52270,12 @@ export interface components {
              * @default null
              */
             context_id: string | null;
+            /**
+             * Model
+             * @description Name of a configured fallback model to use for this message. Omit for automatic routing.
+             * @default null
+             */
+            model: string | null;
             /**
              * Notify
              * @description Who to notify with the answer once it is ready, as {"users": [ids], "groups": [ids]}. The author is always notified; named recipients must share a group with the author.

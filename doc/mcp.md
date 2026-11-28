@@ -192,7 +192,13 @@ catalog with its own provenance.
 The user chooses whether to apply the proposed save in chat. The save uses the
 existing group endpoint and verifies active membership on the source.
 
-The **Follow-up Requests** page links to **Forced Photometry**, where a user can
-submit a request at coordinates with a configured allocation. SkyPortal keeps
-the coordinate target in the requester's personal group. The existing source
-page shows its request status and available photometry retrieval controls.
+To measure flux at a position, find the source or create it with **Add a
+Source** on the **Sources** page. Submit the request under **Forced Photometry**
+on that source's page. The assistant reads allocation availability, job status,
+and stored measurements through the API using the caller's token.
+
+## Chat model selection
+
+The chat composer offers the primary model's automatic routing and the first
+configured fallback model. Select the fallback to send each round of the
+question to that model. When it is unavailable, the chat reports the failure.

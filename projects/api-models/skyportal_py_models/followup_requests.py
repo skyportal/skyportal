@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import date, datetime
 from typing import Any, ClassVar, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field
 
 from skyportal_py_models._cyclic import (
     FacilityTransactionRequestResponse,
@@ -105,6 +105,29 @@ class PhotometryRequestStatusResponse(BaseModel):
 
     id: int
     request_status: str | None = None
+
+
+class FollowupRequestPhotometryQuery(BaseModel):
+    """Parameters for reading stored measurements associated with a request."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    limit: int = Field(
+        default=50, ge=1, le=1000, description="Maximum number of recent points."
+    )
+
+
+class FollowupRequestPhotometryPoint(BaseModel):
+    mjd: float
+    filter: str
+    flux: float | None
+    fluxerr: float | None
+
+
+class FollowupRequestPhotometryResponse(BaseModel):
+    ab_flux_zero_point: float
+    points: list[FollowupRequestPhotometryPoint]
+    truncated: bool
 
 
 class FollowupRequestPost(BaseModel):
@@ -281,23 +304,12 @@ class FollowupRequestGetQuery(BaseModel):
     )
 
 
-class ForcedPhotometryPosition(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    ra: float = Field(ge=0, lt=360, description="ICRS RA in degrees.")
-    dec: float = Field(ge=-90, le=90, description="ICRS declination in degrees.")
-
-
 class FollowupRequestPostBody(BaseModel):
     """Request body for submitting a new follow-up request."""
 
     model_config = ConfigDict(extra="forbid")
 
-    obj_id: str | None = Field(default=None, description="ID of the target Obj.")
-    position: ForcedPhotometryPosition | None = Field(
-        default=None,
-        description="Position for forced photometry without an existing Obj.",
-    )
+    obj_id: str = Field(description="ID of the target Obj.")
     payload: dict[str, Any] | None = Field(
         default=None, description="Content of the followup request."
     )
@@ -355,28 +367,12 @@ class FollowupRequestPostBody(BaseModel):
         description="Whether to refresh the follow-up requests list after posting the request.",
     )
 
-    @model_validator(mode="after")
-    def validate_target(self):
-        if (self.obj_id is None) == (self.position is None):
-            raise ValueError("Provide either obj_id or position.")
-        if (
-            self.position is not None
-            and (self.payload or {}).get("request_type") != "forced_photometry"
-        ):
-            raise ValueError(
-                "A coordinate target requires request_type=forced_photometry."
-            )
-        return self
-
 
 class FollowupRequestPostResponse(BaseModel):
     """Data payload returned when posting a follow-up request."""
 
     id: int | None = Field(
         description="New follow-up request ID, null when the request was ignored"
-    )
-    obj_id: str | None = Field(
-        default=None, description="Coordinate target source ID, if created."
     )
     request_status: str | None = Field(
         default=None, description="Status of the new follow-up request"

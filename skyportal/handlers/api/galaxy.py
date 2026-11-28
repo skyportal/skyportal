@@ -70,6 +70,7 @@ def get_galaxies(
     return_probability=False,
     sort_by=None,
     sort_order=None,
+    include_catalog_info=False,
 ):
     if catalog_names_only:
         stmt = GalaxyCatalog.select(session.user_or_token).distinct()
@@ -83,6 +84,11 @@ def get_galaxies(
                 {
                     "catalog_name": catalog.name,
                     "catalog_count": int(total_matches),
+                    **(
+                        {"catalog_id": catalog.id, "catalog_url": catalog.url}
+                        if include_catalog_info
+                        else {}
+                    ),
                 }
             )
 
@@ -314,6 +320,7 @@ def get_galaxies(
             func.lower(Galaxy.name).contains(func.lower(galaxy_name.strip()))
         )
 
+    cone_center = None
     if any([ra, dec, radius]):
         if not all([ra, dec, radius]):
             raise ValueError(
@@ -328,8 +335,8 @@ def get_galaxies(
             raise ValueError(
                 "Invalid values for ra, dec or radius - could not convert to float"
             )
-        other = ca.Point(ra=ra, dec=dec)
-        query = query.where(Galaxy.within(other, radius))
+        cone_center = ca.Point(ra=ra, dec=dec)
+        query = query.where(Galaxy.within(cone_center, radius))
 
     if min_redshift is not None:
         query = query.where(Galaxy.redshift >= min_redshift)
@@ -362,9 +369,10 @@ def get_galaxies(
             "sfr_fuv",
             "magb",
             "magk",
+            "separation",
         ]:
             raise ValueError(
-                "Invalid sort_by field, must be one of 'distmpc', 'redshift', 'name', 'mstar', 'prob', 'mstar_prob_weighted', 'sfr_fuv', 'magb', 'magk'"
+                "Invalid sort_by field, must be one of 'distmpc', 'redshift', 'name', 'mstar', 'prob', 'mstar_prob_weighted', 'sfr_fuv', 'magb', 'magk', 'separation'"
             )
         if sort_by in ["prob", "mstar_prob_weighted"] and (
             localization_dateobs is None or tiles_subquery is None
@@ -393,22 +401,33 @@ def get_galaxies(
             sort_by_field = Galaxy.magb
         elif sort_by == "magk":
             sort_by_field = Galaxy.magk
+        elif sort_by == "separation":
+            if cone_center is None:
+                raise ValueError("Sorting by separation requires ra, dec and radius.")
+            sort_by_field = -sum(
+                a * b for a, b in zip(Galaxy.cartesian, cone_center.cartesian)
+            )
 
         if sort_order == "asc":
             query = query.order_by(nulls_last(sort_by_field.asc()))
         else:
             query = query.order_by(nulls_last(sort_by_field.desc()))
+        if sort_by == "separation":
+            query = query.order_by(Galaxy.id)
 
-    # now that we have all of the ids (sorted), apply the pagination in python
-    # this might increase memory usage, but we avoid having a count query and then a limit query
-    # which is duplicated work
     if num_per_page is not None:
         page_number = page_number if page_number is not None else 1
-        galaxy_ids = session.scalars(query).all()
-        total_matches = len(galaxy_ids)
-        galaxy_ids = galaxy_ids[
-            (page_number - 1) * num_per_page : page_number * num_per_page
-        ]
+        start = (page_number - 1) * num_per_page
+        if sort_by == "separation":
+            total_matches = session.scalar(
+                sa.select(sa.func.count()).select_from(query.order_by(None).subquery())
+            )
+            galaxy_ids = session.scalars(query.offset(start).limit(num_per_page)).all()
+        else:
+            # Paginating the existing sort modes in Python avoids a second query.
+            galaxy_ids = session.scalars(query).all()
+            total_matches = len(galaxy_ids)
+            galaxy_ids = galaxy_ids[start : start + num_per_page]
         galaxies = (
             session.scalars(
                 Galaxy.select(session.user_or_token).where(Galaxy.id.in_(galaxy_ids))
@@ -626,6 +645,7 @@ class GalaxyCatalogHandler(BaseHandler):
                     localization_cumprob=query.localizationCumprob,
                     includeGeoJSON=query.includeGeoJSON,
                     catalog_names_only=query.catalogNamesOnly,
+                    include_catalog_info=query.includeCatalogInfo,
                     return_probability=query.returnProbability,
                     sort_by=sort_by,
                     sort_order=sort_order,

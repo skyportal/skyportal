@@ -377,101 +377,57 @@ async def find_objects_at_position(handler, args):
     required=("ra", "dec", "radius_arcsec"),
 )
 async def crossmatch_skyportal_catalogs(handler, args):
-    import conesearch_alchemy as ca
-    import healpix_alchemy as ha
-    import sqlalchemy as sa
-    from astropy import units as u
-
-    from ..models import Galaxy, GalaxyCatalog, SpatialCatalog, SpatialCatalogEntry
-    from ..models import SpatialCatalogEntryTile as Tile
-
     ra, dec, radius = (args[key] for key in _CONE)
-    pixel = int(ha.constants.HPX.lonlat_to_healpix(ra * u.deg, dec * u.deg))
-    center = ca.Point(ra=ra, dec=dec)
-    closeness = sum(a * b for a, b in zip(Galaxy.cartesian, center.cartesian))
-    async with handler.AsyncSession() as session:
-        spatial_names = (
-            await session.scalars(
-                SpatialCatalog.select(
-                    session.user_or_token, columns=[SpatialCatalog.catalog_name]
-                )
-            )
-        ).all()
-        galaxy_names = (
-            await session.scalars(
-                GalaxyCatalog.select(
-                    session.user_or_token, columns=[GalaxyCatalog.name]
-                )
-            )
-        ).all()
-        # Use the catalog and entry policies even when the query starts from tiles.
-        regions = (
-            await session.execute(
-                SpatialCatalogEntry.select(
-                    session.user_or_token,
-                    columns=[
-                        SpatialCatalog.catalog_name,
-                        SpatialCatalogEntry.entry_name,
-                        SpatialCatalogEntry.data,
-                    ],
-                )
-                .join_from(
-                    SpatialCatalogEntry,
-                    Tile,
-                    Tile.entry_name == SpatialCatalogEntry.entry_name,
-                )
-                .where(Tile.healpix.op("@>")(sa.literal(pixel, type_=sa.BigInteger)))
-                .order_by(SpatialCatalog.catalog_name, SpatialCatalogEntry.entry_name)
-                .distinct()
-                .limit(26)
-            )
-        ).all()
-        galaxies = (
-            await session.execute(
-                Galaxy.select(
-                    session.user_or_token,
-                    columns=[
-                        Galaxy.name,
-                        Galaxy.ra,
-                        Galaxy.dec,
-                        Galaxy.redshift,
-                        GalaxyCatalog.name,
-                        GalaxyCatalog.url,
-                    ],
-                )
-                .where(Galaxy.within(center, radius / 3600))
-                .order_by(closeness.desc(), Galaxy.id)
-                .limit(26)
-            )
-        ).all()
+    galaxies, catalogs, spatial = await asyncio.gather(
+        handler.api(
+            "GET",
+            "/api/galaxy_catalog",
+            query={
+                "ra": ra,
+                "dec": dec,
+                "radius": radius / 3600,
+                "numPerPage": 25,
+                "sortBy": "separation",
+                "sortOrder": "asc",
+            },
+        ),
+        handler.api(
+            "GET",
+            "/api/galaxy_catalog",
+            query={"catalogNamesOnly": True, "includeCatalogInfo": True},
+        ),
+        handler.api(
+            "GET", "/api/spatial_catalog/contains", query={"ra": ra, "dec": dec}
+        ),
+    )
+    catalog_by_id = {catalog["catalog_id"]: catalog for catalog in catalogs}
+    matches = []
+    for row in galaxies["galaxies"]:
+        catalog = catalog_by_id.get(row["catalog_id"], {})
+        matches.append(
+            {
+                "name": row["name"],
+                "ra": row["ra"],
+                "dec": row["dec"],
+                "redshift": row.get("redshift"),
+                "catalog": catalog.get("catalog_name"),
+                "catalog_url": catalog.get("catalog_url"),
+                "separation_arcsec": _separation(ra, dec, row["ra"], row["dec"]),
+            }
+        )
+
     return {
         "position": {key: args[key] for key in _CONE},
         "galaxy_catalogs": {
             "url": "/galaxies",
-            "catalogs_searched": sorted(galaxy_names),
-            "truncated": len(galaxies) > 25,
-            "matches": [
-                {
-                    "name": name,
-                    "ra": match_ra,
-                    "dec": match_dec,
-                    "redshift": redshift,
-                    "catalog": catalog,
-                    "catalog_url": url,
-                    "separation_arcsec": _separation(ra, dec, match_ra, match_dec),
-                }
-                for name, match_ra, match_dec, redshift, catalog, url in galaxies[:25]
-            ],
+            "catalogs_searched": sorted(c["catalog_name"] for c in catalogs),
+            "truncated": galaxies["totalMatches"] > len(matches),
+            "matches": matches,
         },
         "spatial_catalogs": {
             "url": "/spatial_catalogs",
-            "catalogs_searched": sorted(spatial_names),
             "match_type": "position falls inside the catalog region",
-            "truncated": len(regions) > 25,
-            "matches": [
-                {"catalog": catalog, "entry": entry, "region": data}
-                for catalog, entry, data in regions[:25]
-            ],
+            **spatial,
         },
     }
 
@@ -509,11 +465,12 @@ async def get_workflow_help(handler, args):
             ],
         },
         "forced_photometry": {
-            "url": f"{source}#forced-photometry-header"
-            if source
-            else "/forced_photometry",
+            "url": f"{source}#forced-photometry-header" if source else "/sources",
             "steps": [
-                "Choose a forced photometry allocation and dates, then submit the request.",
+                "Open the source page. For a new position, use Add a Source on Sources "
+                "to create a source with an Object ID, RA, Dec, and a sharing group.",
+                "Open Forced Photometry and choose an allocation and its date options.",
+                "Submit the request from the source page.",
                 "Track the request and retrieve available results on its source page.",
             ],
         },
@@ -534,48 +491,38 @@ async def get_workflow_help(handler, args):
     required=("obj_id",),
 )
 async def prepare_source_group_save(handler, args):
-    import sqlalchemy as sa
-
-    from ..models import Group, GroupUser, Obj, Source
-
     obj_id = args["obj_id"]
     group_id = args.get("group_id")
-    user = handler.associated_user_object
-    async with handler.AsyncSession() as session:
-        obj = await session.scalar(
-            Obj.select(session.user_or_token, columns=[Obj.id]).where(Obj.id == obj_id)
-        )
-        if obj is None:
-            raise ToolError("Source not found.")
-
-        stmt = Group.select(session.user_or_token, columns=[Group.id, Group.name])
-        if not handler.current_user.is_system_admin:
-            stmt = stmt.where(
-                sa.exists().where(
-                    GroupUser.group_id == Group.id,
-                    GroupUser.user_id == user.id,
-                    GroupUser.can_save.is_(True),
-                )
-            )
-        if group_id is not None:
-            stmt = stmt.where(Group.id == group_id)
-        groups = (await session.execute(stmt.order_by(Group.name))).all()
-        if group_id is not None and not groups:
-            raise ToolError("You cannot save to the requested group.")
-        saved = set(
-            await session.scalars(
-                Source.select(session.user_or_token, columns=[Source.group_id]).where(
-                    Source.obj_id == obj_id, Source.active.is_(True)
-                )
-            )
-        )
-
+    active_groups, group_data = await asyncio.gather(
+        handler.api(
+            "GET",
+            f"/api/sources/{quote(obj_id, safe='+')}/groups",
+            query={"activeOnly": True},
+        ),
+        handler.api(
+            "GET",
+            "/api/groups",
+            query={"canSaveOnly": True, "includeSingleUserGroups": True},
+        ),
+    )
+    groups = [
+        group
+        for group in group_data["user_accessible_groups"]
+        if group_id is None or group["id"] == group_id
+    ]
+    if group_id is not None and not groups:
+        raise ToolError("You cannot save to the requested group.")
+    saved = {group["id"] for group in active_groups}
     return {
         "obj_id": obj_id,
         "url": f"{_source_link(obj_id)}#source-groups",
         "groups": [
-            {"id": id_, "name": name, "already_saved": id_ in saved}
-            for id_, name in groups
+            {
+                "id": group["id"],
+                "name": group["name"],
+                "already_saved": group["id"] in saved,
+            }
+            for group in groups
         ],
         "action": "Confirm in the app" if group_id is not None else "Choose a group",
     }
@@ -617,25 +564,6 @@ async def list_forced_photometry_allocations(handler, args):
 
 
 @tool(
-    "prepare_forced_photometry",
-    "Prepare a forced photometry form link for arbitrary ICRS coordinates, "
-    "including positions with no saved source. This does not write or submit. "
-    "The user chooses the allocation, date range and sharing on the form.",
-    _POSITION,
-    required=("ra", "dec"),
-)
-async def prepare_forced_photometry(handler, args):
-    allocations = await list_forced_photometry_allocations(handler, {})
-    return {
-        "url": f"/forced_photometry?{urlencode(args)}",
-        "position": args,
-        "allocations": [
-            {"id": a["id"], "instrument": a["instrument"]} for a in allocations
-        ],
-    }
-
-
-@tool(
     "get_forced_photometry_request",
     "Read the status of a forced photometry request and optionally its stored "
     "measurements. Open the source page to retrieve fresh results from the provider.",
@@ -648,11 +576,9 @@ async def prepare_forced_photometry(handler, args):
     required=("request_id",),
 )
 async def get_forced_photometry_request(handler, args):
-    from ..models import Photometry
-    from ..models.photometry import PHOT_ZP
-
     request_id = args["request_id"]
-    request = await handler.api("GET", f"/api/followup_request/{request_id}")
+    path = f"/api/followup_request/{request_id}"
+    request = await handler.api("GET", path, query={"includeObjThumbnails": False})
     if (request.get("payload") or {}).get("request_type") != "forced_photometry":
         raise ToolError("This request is not marked as forced photometry.")
     result = {
@@ -662,38 +588,9 @@ async def get_forced_photometry_request(handler, args):
         "url": f"{_source_link(request['obj_id'])}#forced-photometry-header",
     }
     if args.get("include_photometry"):
-        async with handler.AsyncSession() as session:
-            rows = (
-                await session.execute(
-                    Photometry.select(
-                        session.user_or_token,
-                        columns=[
-                            Photometry.id,
-                            Photometry.mjd,
-                            Photometry.filter,
-                            Photometry.flux,
-                            Photometry.fluxerr,
-                        ],
-                    )
-                    .where(Photometry.followup_request_id == request_id)
-                    .distinct()
-                    .order_by(Photometry.mjd.desc(), Photometry.id.desc())
-                    .limit(51)
-                )
-            ).all()
-        result["photometry"] = {
-            "ab_flux_zero_point": PHOT_ZP,
-            "truncated": len(rows) > 50,
-            "points": [
-                {
-                    "mjd": mjd,
-                    "filter": filter_,
-                    "flux": flux if math.isfinite(flux) else None,
-                    "fluxerr": fluxerr if math.isfinite(fluxerr) else None,
-                }
-                for _, mjd, filter_, flux, fluxerr in rows[:50]
-            ],
-        }
+        result["photometry"] = await handler.api(
+            "GET", f"{path}/photometry", query={"limit": 50}
+        )
     return result
 
 
@@ -1939,7 +1836,8 @@ async def get_broker_alert_photometry(handler, args):
     "crossmatch_broker_catalogs",
     "Find nearby entries in a broker's reference catalogs, such as BOOM. "
     "Report catalog, identifier, angular separation and any reference URL "
-    "returned by the catalog. A proximity match alone is tentative.",
+    "returned by the catalog. Set include_catalog_status to get coverage, "
+    "missing catalogs, and ranked matches with separations and citations.",
     {
         "broker_id": _prop("integer", "Broker ID supporting cross_match_catalogs."),
         **_POSITION,
@@ -1947,12 +1845,20 @@ async def get_broker_alert_photometry(handler, args):
         "radius_units": _prop(
             "string", "Radius units.", enum=["deg", "arcmin", "arcsec"]
         ),
+        "include_catalog_status": _prop(
+            "boolean",
+            "Include which catalogs were searched and ranked results with provenance.",
+        ),
     },
     required=("broker_id", "ra", "dec", "radius"),
 )
 async def crossmatch_broker_catalogs(handler, args):
     args = dict(args)
     broker_id = args.pop("broker_id")
+    include_status = args.pop("include_catalog_status", False)
+    path = f"/api/brokers/{broker_id}/cone_search"
+    if not include_status:
+        return await handler.api("GET", path, query=args)
     radius_arcsec = (
         args["radius"]
         * {"deg": 3600, "arcmin": 60, "arcsec": 1}[args.get("radius_units", "arcsec")]
@@ -1961,7 +1867,7 @@ async def crossmatch_broker_catalogs(handler, args):
         raise ToolError("Catalog search radius must be at most one degree.")
     data = await handler.api(
         "GET",
-        f"/api/brokers/{broker_id}/cone_search",
+        path,
         query={**args, "include_catalog_status": True},
     )
     for catalog, rows in data["matches"].items():

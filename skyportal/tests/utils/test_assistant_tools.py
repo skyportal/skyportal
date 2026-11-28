@@ -149,29 +149,6 @@ def test_position_search_keeps_saved_matches_when_boom_fails():
     assert result["broker_alerts"]["error"] == "Broker discovery unavailable"
 
 
-def test_coordinate_followup_body_requires_forced_photometry_and_exclusive_target():
-    import pytest
-    from pydantic import ValidationError
-    from skyportal_py_models.followup_requests import FollowupRequestPostBody
-
-    position = {"ra": 0, "dec": -90}
-    payload = {"request_type": "forced_photometry"}
-    body = FollowupRequestPostBody(allocation_id=1, position=position, payload=payload)
-    assert body.position.ra == 0
-    assert body.position.dec == -90
-
-    with pytest.raises(ValidationError, match="Provide either"):
-        FollowupRequestPostBody(
-            allocation_id=1, obj_id="existing", position=position, payload=payload
-        )
-    with pytest.raises(ValidationError, match="requires request_type"):
-        FollowupRequestPostBody(allocation_id=1, position=position)
-    with pytest.raises(ValidationError):
-        FollowupRequestPostBody(
-            allocation_id=1, position={"ra": 360, "dec": 0}, payload=payload
-        )
-
-
 def test_broker_crossmatch_preserves_coverage_and_cites_simbad():
     import asyncio
     from unittest.mock import AsyncMock
@@ -195,7 +172,14 @@ def test_broker_crossmatch_preserves_coverage_and_cites_simbad():
     }
     result = asyncio.run(
         crossmatch_broker_catalogs(
-            handler, {"broker_id": 7, "ra": 275.091417, "dec": 7.185333, "radius": 5}
+            handler,
+            {
+                "broker_id": 7,
+                "ra": 275.091417,
+                "dec": 7.185333,
+                "radius": 5,
+                "include_catalog_status": True,
+            },
         )
     )
     assert result["catalogs_failed"] == ["PS1_PSC"]
@@ -204,3 +188,133 @@ def test_broker_crossmatch_preserves_coverage_and_cites_simbad():
     assert entry["identifiers"] == ["MAXI J1820+070"]
     assert entry["separation_arcsec"] == 0
     assert entry["reference_url"].endswith("Ident=V%2A+V3721+Oph")
+
+
+def test_crossmatch_skyportal_catalogs_uses_existing_galaxy_and_spatial_apis():
+    import asyncio
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock, call
+
+    from skyportal.handlers.mcp import crossmatch_skyportal_catalogs
+
+    handler = SimpleNamespace(
+        api=AsyncMock(
+            side_effect=[
+                {
+                    "galaxies": [
+                        {"name": "Galaxy", "catalog_id": 5, "ra": 1, "dec": 2}
+                    ],
+                    "totalMatches": 1,
+                },
+                [
+                    {
+                        "catalog_id": 5,
+                        "catalog_name": "Local",
+                        "catalog_url": "https://example.org/catalog",
+                    }
+                ],
+                {
+                    "matches": [
+                        {"catalog": "4FGL-DR2", "entry": "Region", "region": {}}
+                    ],
+                    "truncated": False,
+                },
+            ]
+        )
+    )
+    result = asyncio.run(
+        crossmatch_skyportal_catalogs(handler, {"ra": 1, "dec": 2, "radius_arcsec": 36})
+    )
+
+    assert handler.api.await_args_list == [
+        call(
+            "GET",
+            "/api/galaxy_catalog",
+            query={
+                "ra": 1,
+                "dec": 2,
+                "radius": 0.01,
+                "numPerPage": 25,
+                "sortBy": "separation",
+                "sortOrder": "asc",
+            },
+        ),
+        call(
+            "GET",
+            "/api/galaxy_catalog",
+            query={"catalogNamesOnly": True, "includeCatalogInfo": True},
+        ),
+        call("GET", "/api/spatial_catalog/contains", query={"ra": 1, "dec": 2}),
+    ]
+    galaxy = result["galaxy_catalogs"]["matches"][0]
+    assert galaxy["catalog"] == "Local"
+    assert galaxy["catalog_url"] == "https://example.org/catalog"
+    assert galaxy["separation_arcsec"] == 0
+    assert result["spatial_catalogs"]["matches"][0]["catalog"] == "4FGL-DR2"
+
+
+def test_prepare_source_save_uses_api_save_permissions_and_active_membership():
+    import asyncio
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock, call
+
+    from skyportal.handlers.mcp import prepare_source_group_save
+
+    handler = SimpleNamespace(
+        api=AsyncMock(
+            side_effect=[
+                [{"id": 4}],
+                {
+                    "user_accessible_groups": [
+                        {"id": 3, "name": "Requested"},
+                        {"id": 4, "name": "Saved"},
+                    ]
+                },
+            ]
+        )
+    )
+    result = asyncio.run(prepare_source_group_save(handler, {"obj_id": "ZTF18abjkrup"}))
+    assert handler.api.await_args_list == [
+        call("GET", "/api/sources/ZTF18abjkrup/groups", query={"activeOnly": True}),
+        call(
+            "GET",
+            "/api/groups",
+            query={"canSaveOnly": True, "includeSingleUserGroups": True},
+        ),
+    ]
+    assert [group["already_saved"] for group in result["groups"]] == [False, True]
+
+
+def test_forced_photometry_reads_request_and_results_via_api():
+    import asyncio
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock, call
+
+    from skyportal.handlers.mcp import get_forced_photometry_request
+
+    handler = SimpleNamespace(
+        api=AsyncMock(
+            side_effect=[
+                {
+                    "payload": {"request_type": "forced_photometry"},
+                    "status": "complete",
+                    "obj_id": "source",
+                },
+                {
+                    "points": [
+                        {"mjd": 60000.1, "filter": "ztfg", "flux": -1.0, "fluxerr": 2.0}
+                    ]
+                },
+            ]
+        )
+    )
+    result = asyncio.run(
+        get_forced_photometry_request(
+            handler, {"request_id": 1, "include_photometry": True}
+        )
+    )
+    assert handler.api.await_args_list == [
+        call("GET", "/api/followup_request/1", query={"includeObjThumbnails": False}),
+        call("GET", "/api/followup_request/1/photometry", query={"limit": 50}),
+    ]
+    assert result["photometry"]["points"][0]["flux"] == -1.0
