@@ -142,6 +142,7 @@ const CommentThread = ({
 
   const [includeBots, setIncludeBots] = useState(false);
   const [publicShown, setPublicShown] = useState<number[]>([]);
+  const [sourceFilter, setSourceFilter] = useState("all");
 
   useEffect(() => {
     setIncludeBots(showBotComments);
@@ -242,6 +243,26 @@ const CommentThread = ({
   const loading = comments == null;
   comments = (comments || []).filter(Boolean);
 
+  const linkedIDs: string[] =
+    resourceType === "sources" && !channel && objID
+      ? [
+          ...new Set<string>(
+            comments
+              .map((comment: any) => comment.obj_id)
+              .filter((id: string) => id && id !== objID),
+          ),
+        ]
+      : [];
+  const activeSource =
+    sourceFilter === objID || linkedIDs.includes(sourceFilter)
+      ? sourceFilter
+      : "all";
+  if (activeSource !== "all") {
+    comments = comments.filter(
+      (comment: any) => (comment.obj_id ?? objID) === activeSource,
+    );
+  }
+
   if (!includeBots && !channel) {
     comments = comments?.filter((comment: any) => comment.bot === false);
   }
@@ -314,6 +335,23 @@ const CommentThread = ({
         minHeight: 0,
       }}
     >
+      {linkedIDs.length > 0 && (
+        <Box sx={{ padding: "0.5rem 0.75rem 0" }}>
+          <SegmentedControl
+            size="small"
+            value={activeSource}
+            options={[
+              { value: "all", label: "All" },
+              { value: objID as string, label: "This source" },
+              ...linkedIDs.map((id) => ({
+                value: id,
+                label: id.length > 12 ? `${id.slice(0, 8)}…` : id,
+              })),
+            ]}
+            onChange={setSourceFilter}
+          />
+        </Box>
+      )}
       <Box
         ref={listRef}
         sx={{
