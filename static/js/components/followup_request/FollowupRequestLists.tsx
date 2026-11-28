@@ -241,13 +241,14 @@ const FollowupRequestLists = ({
           (theme: any) => ({
             "& .MuiDataGrid-cell a:not(.MuiLink-root):not(.MuiButtonBase-root)":
               {
-                color:
-                  theme.palette.mode === "dark"
-                    ? theme.palette.secondary.main
-                    : theme.palette.primary.main,
+                color: "inherit",
                 fontWeight: "inherit",
-                textDecoration: "none",
-                "&:hover": { textDecoration: "underline" },
+                "&:hover": {
+                  color:
+                    theme.palette.mode === "dark"
+                      ? theme.palette.secondary.main
+                      : theme.palette.primary.main,
+                },
               },
             "& .MuiDataGrid-cell[data-field='instrument'] a:not(.MuiLink-root):not(.MuiButtonBase-root)":
               {

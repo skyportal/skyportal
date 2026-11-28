@@ -118,7 +118,7 @@ const AssociatedObjs = ({
                     <MuiLink
                       component={Link}
                       to={`/instrument/${id}`}
-                      underline="hover"
+                      underline="none"
                       sx={{
                         color: ownInstrumentIds.has(id)
                           ? "warning.main"
