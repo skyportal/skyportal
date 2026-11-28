@@ -87,11 +87,17 @@ const SourceHost = ({
         py: 0.5,
       }}
     >
-      <FieldLabel
-        sx={!assigned && !broker ? { color: "text.secondary" } : undefined}
-      >
-        Host
-      </FieldLabel>
+      {assigned || broker ? (
+        <FieldLabel>Host</FieldLabel>
+      ) : (
+        <Tooltip title="No known host">
+          <FieldLabel
+            sx={{ color: "text.disabled", textDecoration: "line-through" }}
+          >
+            Host
+          </FieldLabel>
+        </Tooltip>
+      )}
       <Box
         sx={{
           display: "flex",
@@ -109,11 +115,6 @@ const SourceHost = ({
         )}
         {!assigned && broker && (
           <HostChip host={{ ...broker, primary: true }} />
-        )}
-        {!assigned && !broker && (
-          <Box component="span" sx={{ color: "text.secondary" }}>
-            None
-          </Box>
         )}
         {otherBroker && (
           <Group label={brokerName}>
