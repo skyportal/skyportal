@@ -340,7 +340,9 @@ async def prepare_source_group_save(handler, args):
             }
             for group in groups
         ],
-        "action": "Confirm in the app" if group_id is not None else "Choose a group",
+        "action": "Confirm in the app"
+        if (group_id is not None or name) and len(groups) == 1
+        else "Choose a group",
     }
 
 

@@ -14,9 +14,11 @@ import {
 const AssistantSourceSave = ({
   objId,
   groupId,
+  groupName,
 }: {
   objId: string;
-  groupId: number;
+  groupId?: number;
+  groupName?: string;
 }) => {
   const [error, setError] = useState("");
   const { data: groups } = useGetSourceSaveGroupsQuery();
@@ -29,14 +31,24 @@ const AssistantSourceSave = ({
     activeOnly: true,
   });
   const [save, { isLoading }] = useUpdateSourceGroupsMutation();
-  const group = groups?.find(({ id }) => id === groupId);
+  const search = groupName?.trim().toLowerCase();
+  const matches = (groups ?? []).filter(({ id, name }) =>
+    groupId !== undefined
+      ? id === groupId
+      : !!search && name.toLowerCase().includes(search),
+  );
+  const group = matches.length === 1 ? matches[0] : undefined;
   if (!group || !activeGroups) return null;
 
-  const saved = activeGroups.some(({ id }) => id === groupId);
+  const saved = activeGroups.some(({ id }) => id === group.id);
   const submit = async () => {
     setError("");
     try {
-      await save({ objId, inviteGroupIds: [groupId], saveOnly: true }).unwrap();
+      await save({
+        objId,
+        inviteGroupIds: [group.id],
+        saveOnly: true,
+      }).unwrap();
     } catch {
       setError(
         "Could not save the source. Check your group permissions or refresh the source.",
@@ -44,7 +56,7 @@ const AssistantSourceSave = ({
       return;
     }
     const refreshed = await refetch();
-    if (!refreshed.data?.some(({ id }) => id === groupId)) {
+    if (!refreshed.data?.some(({ id }) => id === group.id)) {
       setError(
         "The save was submitted, but active group membership could not be verified.",
       );
