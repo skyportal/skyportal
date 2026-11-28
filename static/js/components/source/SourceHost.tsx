@@ -87,7 +87,11 @@ const SourceHost = ({
         py: 0.5,
       }}
     >
-      <FieldLabel>Host</FieldLabel>
+      <FieldLabel
+        sx={!assigned && !broker ? { color: "text.secondary" } : undefined}
+      >
+        Host
+      </FieldLabel>
       <Box
         sx={{
           display: "flex",
