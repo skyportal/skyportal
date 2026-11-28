@@ -1455,18 +1455,13 @@ const SourceContent = ({ source }: SourceContentProps) => {
                 }}
               >
                 {!isReadOnly && (
-                  <>
-                    <Typography sx={{ fontWeight: 600 }}>
-                      New request
-                    </Typography>
-                    <FollowupRequestForm
-                      obj_id={source.id}
-                      instrumentList={instrumentList}
-                      instrumentFormParams={instrumentFormParams}
-                      vlaRubinAlert={source.vla_rubin_alert}
-                      {...({ action: "createNew" } as any)}
-                    />
-                  </>
+                  <FollowupRequestForm
+                    obj_id={source.id}
+                    instrumentList={instrumentList}
+                    instrumentFormParams={instrumentFormParams}
+                    vlaRubinAlert={source.vla_rubin_alert}
+                    {...({ action: "createNew" } as any)}
+                  />
                 )}
                 <FollowupRequestLists
                   followupRequests={source.followup_requests}
@@ -1504,18 +1499,13 @@ const SourceContent = ({ source }: SourceContentProps) => {
                 }}
               >
                 {!isReadOnly && (
-                  <>
-                    <Typography sx={{ fontWeight: 600 }}>
-                      New request
-                    </Typography>
-                    <FollowupRequestForm
-                      obj_id={source.id}
-                      instrumentList={instrumentList}
-                      instrumentFormParams={instrumentFormParams}
-                      requestType="forced_photometry"
-                      {...({ action: "createNew" } as any)}
-                    />
-                  </>
+                  <FollowupRequestForm
+                    obj_id={source.id}
+                    instrumentList={instrumentList}
+                    instrumentFormParams={instrumentFormParams}
+                    requestType="forced_photometry"
+                    {...({ action: "createNew" } as any)}
+                  />
                 )}
                 <FollowupRequestLists
                   followupRequests={source.followup_requests}
