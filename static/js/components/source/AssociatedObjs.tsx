@@ -2,6 +2,7 @@ import { Fragment } from "react";
 import { Link } from "react-router-dom";
 import Box from "@mui/material/Box";
 import Chip from "@mui/material/Chip";
+import MuiLink from "@mui/material/Link";
 import Tooltip from "@mui/material/Tooltip";
 
 interface AssociatedFollowup {
@@ -114,16 +115,19 @@ const AssociatedObjs = ({
                 {instruments.map(([id, name], i) => (
                   <Fragment key={id}>
                     {i > 0 && ", "}
-                    <Box
-                      component="span"
-                      sx={
-                        ownInstrumentIds.has(id)
-                          ? { color: "warning.main", fontWeight: 600 }
-                          : undefined
-                      }
+                    <MuiLink
+                      component={Link}
+                      to={`/instrument/${id}`}
+                      underline="hover"
+                      sx={{
+                        color: ownInstrumentIds.has(id)
+                          ? "warning.main"
+                          : "inherit",
+                        fontWeight: ownInstrumentIds.has(id) ? 600 : undefined,
+                      }}
                     >
                       {name}
-                    </Box>
+                    </MuiLink>
                   </Fragment>
                 ))}
               </Box>

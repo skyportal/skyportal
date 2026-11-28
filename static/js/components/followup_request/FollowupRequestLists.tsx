@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { Link } from "react-router-dom";
 import Box from "@mui/material/Box";
 import Typography from "@mui/material/Typography";
 
@@ -8,7 +9,6 @@ import EditFollowupRequestDialog from "./EditFollowupRequestDialog";
 import FollowupRequestActions from "./FollowupRequestActions";
 import WatcherButton from "./WatcherButton";
 import {
-  PLAIN_LINKS_SX,
   allocationColumn,
   groupColumn,
   requestedColumn,
@@ -159,10 +159,8 @@ const FollowupRequestLists = ({
       valueGetter: (_value: any, row: any) =>
         instLookUp[row.allocation.instrument_id]?.name ??
         row.allocation.instrument?.name,
-      renderCell: ({ value }: any) => (
-        <Box component="span" sx={{ fontWeight: 600 }}>
-          {value}
-        </Box>
+      renderCell: ({ row, value }: any) => (
+        <Link to={`/instrument/${row.allocation.instrument_id}`}>{value}</Link>
       ),
     },
     statusColumn,
@@ -240,7 +238,22 @@ const FollowupRequestLists = ({
         density="compact"
         getRowHeight={() => "auto"}
         sx={[
-          PLAIN_LINKS_SX,
+          (theme: any) => ({
+            "& .MuiDataGrid-cell a:not(.MuiLink-root):not(.MuiButtonBase-root)":
+              {
+                color:
+                  theme.palette.mode === "dark"
+                    ? theme.palette.secondary.main
+                    : theme.palette.primary.main,
+                fontWeight: "inherit",
+                textDecoration: "none",
+                "&:hover": { textDecoration: "underline" },
+              },
+            "& .MuiDataGrid-cell[data-field='instrument'] a:not(.MuiLink-root):not(.MuiButtonBase-root)":
+              {
+                fontWeight: 600,
+              },
+          }),
           {
             "& .MuiDataGrid-row--dynamicHeight > .MuiDataGrid-cell": {
               whiteSpace: "nowrap",
