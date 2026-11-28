@@ -1485,9 +1485,6 @@ async def get_alert_schema(handler, args):
     }
 
 
-# The fields a light curve or an alert cut is judged on. A ZTF alert carries
-# its whole previous-detection history and three cutouts, which is far more
-# than a caller reading alerts needs and more than a model can hold.
 @tool(
     "list_brokers",
     "The brokers this token can query, with the ids the other broker tools "

@@ -1,3 +1,6 @@
+# The fields a light curve or an alert cut is judged on. A ZTF alert carries
+# its whole previous-detection history and three cutouts, which is far more
+# than a caller reading alerts needs and more than a model can hold.
 _ALERT_SUMMARY_FIELDS = (
     "jd",
     "fid",
