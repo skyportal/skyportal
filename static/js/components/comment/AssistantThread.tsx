@@ -370,26 +370,16 @@ const AssistantThread = ({ channel, target }: AssistantThreadProps) => {
                     call.ok &&
                     call.name === "prepare_source_group_save" &&
                     typeof call.arguments["obj_id"] === "string" &&
-                    (typeof call.arguments["group_id"] === "number" ||
-                      typeof call.arguments["group_name"] === "string"),
+                    typeof call.arguments["group_id"] === "number",
                 )
                 .slice(-1)
-                .map(
-                  ({
-                    arguments: {
-                      obj_id: objId,
-                      group_id: groupId,
-                      group_name: groupName,
-                    },
-                  }) => (
-                    <AssistantSourceSave
-                      key={`${objId}/${groupId ?? groupName}`}
-                      objId={objId}
-                      groupId={groupId}
-                      groupName={groupName}
-                    />
-                  ),
-                )}
+                .map(({ arguments: { obj_id: objId, group_id: groupId } }) => (
+                  <AssistantSourceSave
+                    key={`${objId}/${groupId}`}
+                    objId={objId}
+                    groupId={groupId}
+                  />
+                ))}
               {message.proposal && (
                 <AssistantFilterProposal proposal={message.proposal} />
               )}

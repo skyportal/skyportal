@@ -287,8 +287,9 @@ async def get_workflow_help(handler, args):
     "prepare_source_group_save",
     "Prepare a user-confirmed save of an existing source to one group. "
     "Call only when asked to save. The resulting button shows the source and "
-    "group for confirmation. Omit group_id to list your own groups you can save "
-    "to, or pass group_name to find another group you can save to.",
+    "group for confirmation; only a call with group_id shows it. Omit group_id "
+    "to list your own groups you can save to, or pass group_name to find the ID "
+    "of another group you can save to.",
     {
         "obj_id": _prop(
             "string", "Existing source ID.", pattern=r"^[0-9A-Za-z_.+\-]+$"
@@ -341,8 +342,8 @@ async def prepare_source_group_save(handler, args):
             for group in groups
         ],
         "action": "Confirm in the app"
-        if (group_id is not None or name) and len(groups) == 1
-        else "Choose a group",
+        if group_id is not None
+        else "No save button yet: call again with the chosen group_id",
     }
 
 
