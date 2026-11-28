@@ -9,6 +9,7 @@ import {
   type HostSummary,
 } from "../broker/BrokerHostChip";
 import FieldLabel from "./FieldLabel";
+import { emptyChipSx } from "./EditDialog";
 import { useAddHostMutation, useRemoveHostMutation } from "../../ducks/source";
 import type { BrokerHost } from "../../ducks/brokers";
 
@@ -107,9 +108,7 @@ const SourceHost = ({
           <HostChip host={{ ...broker, primary: true }} />
         )}
         {!assigned && !broker && (
-          <Box component="span" sx={{ color: "text.secondary" }}>
-            None
-          </Box>
+          <Chip size="small" variant="outlined" label="None" sx={emptyChipSx} />
         )}
         {otherBroker && (
           <Group label={brokerName}>
