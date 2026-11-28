@@ -212,7 +212,7 @@ const FollowupRequestForm = ({
   if (canRequestVla && externalForm?.type === "vla_rubin") {
     return (
       <Box
-        sx={{ display: "flex", flexDirection: "column", gap: 1, pt: 1, mb: 2 }}
+        sx={{ display: "flex", flexDirection: "column", gap: 1, pt: 2, mb: 2 }}
       >
         {requestSelect}
         {isSomeActiveRangeOrNoRange(allocation.validity_ranges) ? (
@@ -321,7 +321,7 @@ const FollowupRequestForm = ({
 
   return (
     <Box
-      sx={{ display: "flex", flexDirection: "column", gap: 1, pt: 1, mb: 2 }}
+      sx={{ display: "flex", flexDirection: "column", gap: 1, pt: 2, mb: 2 }}
     >
       {requestSelect}
       <Box
