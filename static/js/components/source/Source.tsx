@@ -1428,9 +1428,13 @@ const SourceContent = ({ source }: SourceContentProps) => {
               </Typography>
             </AccordionSummary>
             <AccordionDetails>
-              <div
-                className={classes.flexColumn}
-                style={{ overflow: "hidden" }}
+              <Box
+                sx={{
+                  display: "flex",
+                  flexDirection: "column",
+                  gap: 2,
+                  overflow: "hidden",
+                }}
               >
                 {!isReadOnly && (
                   <FollowupRequestForm
@@ -1438,16 +1442,18 @@ const SourceContent = ({ source }: SourceContentProps) => {
                     instrumentList={instrumentList}
                     instrumentFormParams={instrumentFormParams}
                     vlaRubinAlert={source.vla_rubin_alert}
+                    associatedRequests={source.associated_followup_requests}
                     {...({ action: "createNew" } as any)}
                   />
                 )}
                 <FollowupRequestLists
                   followupRequests={source.followup_requests}
+                  associatedRequests={source.associated_followup_requests}
                   instrumentList={instrumentList}
                   instrumentFormParams={instrumentFormParams}
                   showEmptyMessage={isReadOnly}
                 />
-              </div>
+              </Box>
             </AccordionDetails>
           </Accordion>
         </Grid>
@@ -1468,9 +1474,13 @@ const SourceContent = ({ source }: SourceContentProps) => {
               </Typography>
             </AccordionSummary>
             <AccordionDetails>
-              <div
-                className={classes.flexColumn}
-                style={{ overflow: "hidden" }}
+              <Box
+                sx={{
+                  display: "flex",
+                  flexDirection: "column",
+                  gap: 2,
+                  overflow: "hidden",
+                }}
               >
                 {!isReadOnly && (
                   <FollowupRequestForm
@@ -1488,7 +1498,7 @@ const SourceContent = ({ source }: SourceContentProps) => {
                   requestType="forced_photometry"
                   showEmptyMessage={isReadOnly}
                 />
-              </div>
+              </Box>
             </AccordionDetails>
           </Accordion>
         </Grid>
@@ -1513,21 +1523,27 @@ const SourceContent = ({ source }: SourceContentProps) => {
               </Typography>
             </AccordionSummary>
             <AccordionDetails>
-              <div
-                className={classes.flexColumn}
-                style={{ overflow: "hidden" }}
+              <Box
+                sx={{
+                  display: "flex",
+                  flexDirection: "column",
+                  gap: 2,
+                  overflow: "hidden",
+                }}
               >
                 {!isReadOnly && (
                   <AssignmentForm
                     obj_id={source.id}
                     observingRunList={observingRunList}
+                    associatedAssignments={source.associated_assignments}
                   />
                 )}
                 <AssignmentList
                   assignments={source.assignments}
+                  associatedAssignments={source.associated_assignments}
                   showEmptyMessage={isReadOnly}
                 />
-              </div>
+              </Box>
             </AccordionDetails>
           </Accordion>
         </Grid>

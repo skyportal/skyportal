@@ -12,6 +12,9 @@ import HelpOutlineIcon from "@mui/icons-material/HelpOutlineOutlined";
 import Form, { Templates as MuiTemplates } from "@rjsf/mui";
 import validator from "@rjsf/validator-ajv8";
 import { getUiOptions } from "@rjsf/utils";
+import dayjs from "dayjs";
+import relativeTime from "dayjs/plugin/relativeTime";
+import utc from "dayjs/plugin/utc";
 
 import { showNotification } from "baselayer/components/Notifications";
 import { useAppDispatch } from "../../types/hooks";
@@ -30,6 +33,10 @@ import {
 import { localeSafeFields } from "./LocaleSafeNumberField";
 import { allocationLabel } from "../../utils/format";
 import VlaFollowupButton, { type VlaRubinAlert } from "./VlaFollowupButton";
+import { MatchingSourceWarning } from "../source/AssociatedObjs";
+
+dayjs.extend(relativeTime);
+dayjs.extend(utc);
 
 const DAY_MS = 24 * 3600 * 1000;
 
@@ -87,6 +94,20 @@ const followupTemplates = {
   FieldTemplate: FollowupFieldTemplate,
 };
 
+const FIELDS =
+  "& form.rjsf > .rjsf-field-object > .MuiFormControl-root > .MuiGrid-container";
+const formGridSx = {
+  [FIELDS]: {
+    display: "grid",
+    gridTemplateColumns: "repeat(auto-fill, minmax(16rem, 1fr))",
+    columnGap: 2,
+  },
+  [`${FIELDS} > .MuiGrid-root`]: { width: "auto", maxWidth: "none" },
+  [`${FIELDS} > .MuiGrid-root:has(.rjsf-field-array, textarea)`]: {
+    gridColumn: "1 / -1",
+  },
+};
+
 const defaultGroupIds = (allocation: any) =>
   allocation?.default_share_group_ids?.length
     ? allocation.default_share_group_ids
@@ -98,6 +119,7 @@ interface FollowupRequestFormProps {
   instrumentFormParams: Record<string, any>;
   vlaRubinAlert?: VlaRubinAlert;
   requestType?: string;
+  associatedRequests?: any[];
 }
 
 const FollowupRequestForm = ({
@@ -106,6 +128,7 @@ const FollowupRequestForm = ({
   instrumentFormParams,
   vlaRubinAlert,
   requestType = "triggered",
+  associatedRequests = [],
 }: FollowupRequestFormProps) => {
   const dispatch = useAppDispatch();
   const [submitFollowupRequestMutation] = useSubmitFollowupRequestMutation();
@@ -207,6 +230,23 @@ const FollowupRequestForm = ({
       fullWidth
     />
   );
+  const matchingWarning = (
+    <MatchingSourceWarning
+      matches={associatedRequests
+        .filter(
+          (request) =>
+            request.allocation?.instrument_id === allocation.instrument_id,
+        )
+        .map((request) => ({
+          ...request,
+          text: `already has a ${request.status} request on ${
+            request.allocation.instrument?.name
+          }, ${dayjs.utc(`${request.created_at}Z`).fromNow()}${
+            request.requester ? ` by ${request.requester.username}` : ""
+          }.`,
+        }))}
+    />
+  );
 
   const externalForm = instrumentParams.externalFollowupForm;
   if (canRequestVla && externalForm?.type === "vla_rubin") {
@@ -215,6 +255,7 @@ const FollowupRequestForm = ({
         sx={{ display: "flex", flexDirection: "column", gap: 1, pt: 2, mb: 2 }}
       >
         {requestSelect}
+        {matchingWarning}
         {isSomeActiveRangeOrNoRange(allocation.validity_ranges) ? (
           <VlaFollowupButton alert={vlaRubinAlert} formUrl={externalForm.url} />
         ) : (
@@ -324,6 +365,7 @@ const FollowupRequestForm = ({
       sx={{ display: "flex", flexDirection: "column", gap: 1, pt: 2, mb: 2 }}
     >
       {requestSelect}
+      {matchingWarning}
       <Box
         sx={{
           display: "flex",
@@ -358,12 +400,13 @@ const FollowupRequestForm = ({
           />
         </Tooltip>
       </Box>
-      <div
+      <Box
         data-testid={
           isForcedPhotometry
             ? "forced-photometry-form"
             : "followup-request-form"
         }
+        sx={formGridSx}
       >
         {/* Remount per allocation so formData doesn't leak across instruments. */}
         <Form
@@ -377,7 +420,7 @@ const FollowupRequestForm = ({
           onSubmit={handleSubmit}
           disabled={isSubmitting}
         />
-      </div>
+      </Box>
       {isSubmitting && <CircularProgress />}
       <Dialog
         open={requestToConfirm !== null}
