@@ -34,7 +34,7 @@ import {
   useReplayBrokerStreamMutation,
 } from "../../ducks/brokers";
 
-const AssistantHint = () => {
+const AssistantHint = ({ pipeline }: { pipeline: boolean }) => {
   const { setSpace, setOpen } = useCommentPanel();
   if (useGetConfigQuery().data?.["assistantEnabled"] !== true) return null;
 
@@ -57,8 +57,9 @@ const AssistantHint = () => {
       sx={{ border: 1, borderColor: "divider" }}
     >
       The assistant knows which filter you are on and can read it. Ask it to
-      explain, fix or extend this filter. We recommend using it when writing or
-      changing a filter.
+      explain, fix or extend this filter
+      {pipeline && ", or for an optimized version that runs faster"}. We
+      recommend using it when writing or changing a filter.
     </Alert>
   );
 };
@@ -247,7 +248,9 @@ const Filter = () => {
           )}
         </Box>
       )}
-      {brokerId && <AssistantHint />}
+      {brokerId && (
+        <AssistantHint pipeline={broker?.filter_kind === "pipeline"} />
+      )}
       {group && <FilterPlugins />}
     </Box>
   );
