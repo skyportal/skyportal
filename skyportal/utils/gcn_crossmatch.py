@@ -274,12 +274,25 @@ def valid_association_detection(detection):
     if not isinstance(detection, dict):
         return False
     field, number = detection.get("field"), detection.get("number")
+    window = detection.get("first_point_window_days")
     return (
         isinstance(field, str)
         and re.fullmatch(r"[A-Za-z_][A-Za-z_0-9]*(\.[A-Za-z_][A-Za-z_0-9]*)*", field)
         is not None
         and type(number) is int
         and 0 < number <= 2**31 - 1
+        and (
+            window is None
+            or (
+                isinstance(window, list)
+                and len(window) == 2
+                and all(
+                    isinstance(v, int | float) and not isinstance(v, bool)
+                    for v in window
+                )
+                and window[0] <= window[1]
+            )
+        )
     )
 
 
@@ -751,7 +764,15 @@ def alert_field(alert, path):
 
 
 async def find_alert_associations(
-    session, localization, state_id, detection, find_alerts, jd_start, jd_end, cumprob
+    session,
+    localization,
+    state_id,
+    detection,
+    find_alerts,
+    jd_start,
+    jd_end,
+    cumprob,
+    first_point=(),
 ):
     table = gcn_crossmatch_alert_associations
     field, number = detection["field"], detection["number"]
@@ -768,7 +789,7 @@ async def find_alert_associations(
         [{"$project": {"objectId": 1, "candidate": 1, "coordinates": 1}}], (field,)
     )
     candidates = {}
-    for alert in find_alerts([{"$match": match}, *projection]):
+    for alert in find_alerts([{"$match": match}, *first_point, *projection]):
         object_id = alert_object_id(alert)
         jd = alert_jd(alert)
         position = alert_position(alert)
@@ -979,6 +1000,9 @@ async def process_event_filter(
                 jd_start,
                 jd_end,
                 association_level,
+                first_point=first_point_window_stages(
+                    event_jd, detection.get("first_point_window_days")
+                ),
             )
             earliest = event_jd - float(conf(config, "delta_t_before"))
             associations = {
@@ -1615,7 +1639,7 @@ async def run_cycle(config=None, user_id=1):
                 )
             elif (detection := association_detection(f)) is not None:
                 if not valid_association_detection(detection):
-                    problem = "associate_on_detection needs a field path and a positive integer number"
+                    problem = "associate_on_detection needs a field path, a positive integer number and an optional [start, end] first_point_window_days"
                 elif (
                     f.broker.broker_class.implements().get("filter_pipeline") != "mongo"
                 ):
@@ -2018,6 +2042,30 @@ def history_window_stages(event_jd, max_days_to_first, max_span_days):
             }
         )
     return stages
+
+
+FIRST_POINT_FIELDS = (
+    "properties.multisurvey_detection_history.first_pos_jd",
+    "properties.detection_history.first_activity_jd",
+)
+
+
+def first_point_window_stages(event_jd, window):
+    if not window:
+        return []
+    first = {"$min": [f"${field}" for field in FIRST_POINT_FIELDS]}
+    return [
+        {
+            "$match": {
+                "$expr": {
+                    "$and": [
+                        {"$gte": [first, float(event_jd) + float(window[0])]},
+                        {"$lte": [first, float(event_jd) + float(window[1])]},
+                    ]
+                }
+            }
+        }
+    ]
 
 
 # The signal-to-noise at which a forced-photometry epoch counts as a

@@ -136,6 +136,13 @@ The cuts can use photometry from any instrument available in the broker's
 alert history. Passing alerts appear in scanning through the crossmatch
 service. This mode skips the separate archival candidate search.
 
+Add `first_point_window_days: [-0.5, 2]` to `associate_on_detection` to
+associate only objects whose first point falls between 0.5 day before and 2
+days after the event. The first point is the earliest of BOOM's
+`properties.multisurvey_detection_history.first_pos_jd` (detections from every
+survey) and `properties.detection_history.first_activity_jd` (forced
+photometry included). It is checked once, on the associating alert.
+
 ## Scanning the results
 
 Matches appear on the **candidates** page under the configured filter, like any
