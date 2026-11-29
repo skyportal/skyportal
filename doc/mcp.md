@@ -172,3 +172,33 @@ holds a filter pipeline the assistant arrived at, read back out of that trace.
 A pipeline it never previewed is not offered: the preview is the evidence that
 it matches anything, and offering one without it invites saving a filter that
 passes nothing. The filter page renders both under the answer.
+
+## Position searches and reference catalogs
+
+`find_objects_at_position` calls `GET /api/source_position_search`, which
+returns visible SkyPortal saves and BOOM alert objects separately, with angular separations and the alert survey and JD
+window. Its link opens the same cone and date window in the broker's **Alerts**
+tab. `crossmatch_skyportal_catalogs` calls `GET /api/catalog_crossmatch` to
+search visible galaxy catalogs and check
+whether the position falls inside any visible Spatial Catalog region, such as
+4FGL-DR2.
+
+The assistant queries the reference catalogs advertised by the configured
+broker and reports which ones answered.
+
+## Source actions and forced photometry
+
+`prepare_source_group_save` checks the object and the caller's save permissions.
+The user chooses whether to apply the proposed save in chat. The save uses the
+existing group endpoint and verifies active membership on the source.
+
+To measure flux at a position, find the source or create it with **Add a
+Source** on the **Sources** page. Submit the request under **Forced Photometry**
+on that source's page. The assistant reads allocation availability, job status,
+and stored measurements through the API using the caller's token.
+
+## Chat model selection
+
+The chat composer offers the primary model's automatic routing and the first
+configured fallback model. Select the fallback to send each round of the
+question to that model. When it is unavailable, the chat reports the failure.

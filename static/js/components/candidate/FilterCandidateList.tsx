@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Controller, useForm, useWatch } from "react-hook-form";
 import type { Control, FieldErrors } from "react-hook-form";
+import { useSearchParams } from "react-router-dom";
 import dayjs from "dayjs";
 import utc from "dayjs/plugin/utc";
 
@@ -111,6 +112,22 @@ const formValues = (profile: any) => ({
   sortingOrder: profile?.sortingOrder || null,
 });
 
+// A link like /candidates?groupIDs=1,2&filterIDs=3&timeRange=168 opens a search.
+const linkedProfile = (params: URLSearchParams) => {
+  const ids = (key: string) =>
+    (params.get(key) ?? "")
+      .split(",")
+      .map(Number)
+      .filter((id) => Number.isInteger(id) && id > 0);
+  const groupIDs = ids("groupIDs");
+  if (!groupIDs.length) return null;
+  return {
+    groupIDs,
+    filterIDs: ids("filterIDs"),
+    timeRange: params.get("timeRange") ?? undefined,
+  };
+};
+
 // "true"/"false" become booleans: the endpoint casts the stored value to boolean for those.
 const buildAnnotationFilter = (f: any) => {
   if (!f.filterOrigin || !f.filterKey) return null;
@@ -183,8 +200,10 @@ const FilterCandidateList = ({
     (profile: any) => profile.default,
   );
 
+  const [searchParams] = useSearchParams();
+  const [linkProfile] = useState(() => linkedProfile(searchParams));
   const [selectedScanningProfile, setSelectedScanningProfile] = useState<any>(
-    defaultScanningProfile,
+    linkProfile ?? defaultScanningProfile,
   );
   const [gcnEventsParams, setGcnEventsParams] = useState<Record<string, any>>(
     {},
@@ -428,9 +447,10 @@ const FilterCandidateList = ({
   useEffect(() => {
     if (autoSearched.current || !groups || !userProfile || filtersLoading)
       return;
-    if (selectedScanningProfile !== defaultScanningProfile) return;
+    const startProfile = linkProfile ?? defaultScanningProfile;
+    if (selectedScanningProfile !== startProfile) return;
     autoSearched.current = true;
-    if (defaultScanningProfile?.groupIDs?.length) submit();
+    if (startProfile?.groupIDs?.length) submit();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [groups, userProfile, filtersLoading, selectedScanningProfile]);
 

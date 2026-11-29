@@ -13,12 +13,13 @@ the endpoint stays stateless either way, and it is removed once those clients
 catch up.
 """
 
+import asyncio
 import base64
 import json
 import math
 import re
 import statistics
-from urllib.parse import urlencode, urlsplit
+from urllib.parse import quote, urlencode, urlsplit
 
 import jsonschema
 from tornado.httpclient import AsyncHTTPClient, HTTPRequest
@@ -31,6 +32,7 @@ from ..enum_types import WEBHOOK_STATUS_TYPES
 from ..models.photometry import PHOT_DETECTION_THRESHOLD
 from ..utils import sso
 from ..utils.app import get_app_base_url
+from ..utils.broker_alerts import summarize_alerts
 from .base import BaseHandler
 
 log = make_log("mcp")
@@ -182,6 +184,238 @@ _GROUP_IDS = _prop(
     "Group IDs to share with. Defaults to all of the token's groups.",
     items={"type": "integer"},
 )
+
+
+_POSITION = {
+    "ra": _prop("number", "ICRS RA in degrees.", minimum=0, exclusiveMaximum=360),
+    "dec": _prop("number", "ICRS declination in degrees.", minimum=-90, maximum=90),
+}
+_CONE = {
+    **_POSITION,
+    "radius_arcsec": _prop(
+        "number", "Cone radius in arcseconds.", exclusiveMinimum=0, maximum=3600
+    ),
+}
+
+
+def _source_link(obj_id):
+    return f"/source/{quote(str(obj_id), safe='')}"
+
+
+@tool(
+    "find_objects_at_position",
+    "Find astronomical objects by coordinates without knowing an ID. Searches "
+    "both accessible saved sources and time-bounded BOOM alerts. Returns each "
+    "scope separately, with links and angular separations. A requested date "
+    "range applies only to alerts. Defaults to the last 90 days for alerts.",
+    {
+        **_CONE,
+        "survey": _prop("string", "BOOM survey, e.g. ZTF (default), LSST."),
+        "jd_start": _prop("number", "Earliest alert JD. Supply both range endpoints."),
+        "jd_end": _prop("number", "Latest alert JD. Supply both range endpoints."),
+        "broker_id": _prop("integer", "Optional BOOM broker ID from list_brokers."),
+        "group_ids": _prop(
+            "array",
+            "Restrict saved sources to these groups.",
+            items={"type": "integer"},
+        ),
+    },
+    required=("ra", "dec", "radius_arcsec"),
+)
+async def find_objects_at_position(handler, args):
+    return await handler.api("GET", "/api/source_position_search", query=args)
+
+
+@tool(
+    "crossmatch_skyportal_catalogs",
+    "Search local SkyPortal galaxy catalogs within a radius and Spatial Catalog "
+    "regions (e.g. 4FGL-DR2) that contain the exact position. Use alongside "
+    "crossmatch_broker_catalogs to check both local and BOOM catalog coverage.",
+    _CONE,
+    required=("ra", "dec", "radius_arcsec"),
+)
+async def crossmatch_skyportal_catalogs(handler, args):
+    return await handler.api("GET", "/api/catalog_crossmatch", query=args)
+
+
+@tool(
+    "get_workflow_help",
+    "Get verified UI instructions and links for this deployment's coordinate "
+    "search, saving an existing source to a group, and forced photometry.",
+    {
+        "obj_id": _prop(
+            "string", "Optional existing source ID.", pattern="^[0-9A-Za-z_.+\\-]+$"
+        )
+    },
+)
+async def get_workflow_help(handler, args):
+    source = _source_link(args["obj_id"]) if args.get("obj_id") else None
+    return {
+        "deployment": handler.cfg["app.title"],
+        "base_url": get_app_base_url(),
+        "alerts": {
+            "url": "/brokers",
+            "steps": [
+                "Open a broker that supports Alerts.",
+                "Open Alerts and select Cone search.",
+                "Enter RA, Dec and Radius (arcsec), select a survey, and click Search.",
+                "In BOOM, Start JD and End JD narrow the cone search to an alert date range.",
+            ],
+        },
+        "save_existing_source": {
+            "url": f"{source}#source-groups" if source else None,
+            "steps": [
+                "Open the existing source.",
+                "Open Manage source groups.",
+                "Select the group to save to, confirm, and check the source's groups.",
+            ],
+        },
+        "forced_photometry": {
+            "url": f"{source}#forced-photometry-header" if source else "/sources",
+            "steps": [
+                "Open the source page. For a new position, use Add a Source on Sources "
+                "to create a source with an Object ID, RA, Dec, and a sharing group.",
+                "Open Forced Photometry and choose an allocation and its date options.",
+                "Submit the request from the source page.",
+                "Track the request and retrieve available results on its source page.",
+            ],
+        },
+    }
+
+
+@tool(
+    "prepare_source_group_save",
+    "Prepare a user-confirmed save of an existing source to one group. "
+    "Call only when asked to save. The resulting button shows the source and "
+    "group for confirmation; only a call with group_id shows it. Omit group_id "
+    "to list your own groups you can save to, or pass group_name to find the ID "
+    "of another group you can save to.",
+    {
+        "obj_id": _prop(
+            "string", "Existing source ID.", pattern=r"^[0-9A-Za-z_.+\-]+$"
+        ),
+        "group_id": _prop("integer", "Destination group ID.", minimum=1),
+        "group_name": _prop(
+            "string", "Part of a destination group's name, to find its ID."
+        ),
+    },
+    required=("obj_id",),
+)
+async def prepare_source_group_save(handler, args):
+    obj_id = args["obj_id"]
+    group_id = args.get("group_id")
+    name = (args.get("group_name") or "").strip().lower()
+    active_groups, group_data = await asyncio.gather(
+        handler.api(
+            "GET",
+            f"/api/sources/{quote(obj_id, safe='+')}/groups",
+            query={"activeOnly": True},
+        ),
+        handler.api(
+            "GET",
+            "/api/groups",
+            query={"canSaveOnly": True, "includeSingleUserGroups": True},
+        ),
+    )
+    member_ids = {group["id"] for group in group_data["user_groups"]}
+
+    def wanted(group):
+        if group_id is not None:
+            return group["id"] == group_id
+        if name:
+            return name in group["name"].lower()
+        return group["id"] in member_ids
+
+    groups = [group for group in group_data["user_accessible_groups"] if wanted(group)]
+    if (group_id is not None or name) and not groups:
+        raise ToolError("You cannot save to the requested group.")
+    saved = {group["id"] for group in active_groups}
+    return {
+        "obj_id": obj_id,
+        "url": f"{_source_link(obj_id)}#source-groups",
+        "groups": [
+            {
+                "id": group["id"],
+                "name": group["name"],
+                "already_saved": group["id"] in saved,
+            }
+            for group in groups
+        ],
+        "action": "Confirm in the app"
+        if group_id is not None
+        else "No save button yet: call again with the chosen group_id",
+    }
+
+
+@tool(
+    "list_forced_photometry_allocations",
+    "List this deployment's available forced photometry allocations, "
+    "with provider forms and validity ranges. Does not submit a request.",
+    {},
+)
+async def list_forced_photometry_allocations(handler, args):
+    allocations, forms, instruments = await asyncio.gather(
+        handler.api(
+            "GET",
+            "/api/allocation",
+            query={"apiType": "api_classname", "apiImplements": "submit"},
+        ),
+        handler.api("GET", "/api/internal/instrument_forms"),
+        handler.api("GET", "/api/instrument"),
+    )
+    names = {i["id"]: i["name"] for i in instruments}
+    return [
+        {
+            "id": allocation["id"],
+            "instrument": names.get(allocation["instrument_id"]),
+            "group_id": allocation.get("group_id"),
+            "validity_ranges": allocation.get("validity_ranges"),
+            "form": form,
+        }
+        for allocation in allocations
+        if "forced_photometry" in (allocation.get("types") or [])
+        and (
+            form := forms.get(str(allocation["instrument_id"]), {}).get(
+                "formSchemaForcedPhotometry"
+            )
+        )
+    ]
+
+
+@tool(
+    "get_forced_photometry_request",
+    "Read the status of a forced photometry request and optionally its stored "
+    "measurements. Open the source page to retrieve fresh results from the provider.",
+    {
+        "request_id": _prop("integer", "Follow-up request ID.", minimum=1),
+        "include_photometry": _prop(
+            "boolean", "Include up to 50 recent stored points."
+        ),
+    },
+    required=("request_id",),
+)
+async def get_forced_photometry_request(handler, args):
+    request_id = args["request_id"]
+    path = f"/api/followup_request/{request_id}"
+    request = await handler.api("GET", path, query={"includeObjThumbnails": False})
+    allocation = await handler.api(
+        "GET", f"/api/allocation/{request['allocation_id']}", query={"numPerPage": 1}
+    )
+    types = allocation["allocation"].get("types") or []
+    marked = (request.get("payload") or {}).get("request_type") == "forced_photometry"
+    if "forced_photometry" not in types or ("triggered" in types and not marked):
+        raise ToolError("This request is not a forced photometry request.")
+    result = {
+        "id": request_id,
+        "status": request["status"],
+        "obj_id": request["obj_id"],
+        "url": f"{_source_link(request['obj_id'])}#forced-photometry-header",
+    }
+    if args.get("include_photometry"):
+        result["photometry"] = await handler.api(
+            "GET", f"{path}/photometry", query={"limit": 50}
+        )
+    return result
 
 
 @tool(
@@ -1269,54 +1503,6 @@ async def get_alert_schema(handler, args):
     }
 
 
-# The fields a light curve or an alert cut is judged on. A ZTF alert carries
-# its whole previous-detection history and three cutouts, which is far more
-# than a caller reading alerts needs and more than a model can hold.
-_ALERT_SUMMARY_FIELDS = (
-    "jd",
-    "fid",
-    "magpsf",
-    "sigmapsf",
-    "diffmaglim",
-    "ra",
-    "dec",
-    "rb",
-    "drb",
-    "isdiffpos",
-    "ndethist",
-    "jdstarthist",
-    "sgscore1",
-    "distpsnr1",
-    "ssdistnr",
-    "ssmagnr",
-    "programid",
-)
-
-
-def _summarize_alert(record):
-    """One alert trimmed to its identifiers and the candidate fields above."""
-    if not isinstance(record, dict):
-        return record
-    candidate = record.get("candidate") or {}
-    summary = {
-        "objectId": record.get("objectId"),
-        "candid": record.get("candid"),
-    }
-    summary.update({k: candidate[k] for k in _ALERT_SUMMARY_FIELDS if k in candidate})
-    history = record.get("prv_candidates")
-    if isinstance(history, list):
-        summary["n_prv_candidates"] = len(history)
-    return summary
-
-
-def _summarize_alerts(data, full):
-    if full:
-        return data
-    if isinstance(data, list):
-        return [_summarize_alert(record) for record in data]
-    return _summarize_alert(data)
-
-
 @tool(
     "list_brokers",
     "The brokers this token can query, with the ids the other broker tools "
@@ -1334,6 +1520,7 @@ async def list_brokers(handler, args):
             "id": b.get("id"),
             "name": b.get("name"),
             "active": b.get("active"),
+            "url": f"/brokers/{b['id']}",
             "surveys": b.get("surveys"),
             "supports": sorted(
                 name for name, ok in (b.get("capabilities") or {}).items() if ok is True
@@ -1390,7 +1577,7 @@ async def get_broker_alerts(handler, args):
 
     path = f"/api/brokers/{int(broker_id)}/alerts"
     data = await handler.api("GET", path, query=args)
-    return _summarize_alerts(data, full)
+    return summarize_alerts(data, full)
 
 
 @tool(
@@ -1457,17 +1644,20 @@ async def crossmatch_catalogs(handler, args):
 
 @tool(
     "crossmatch_broker_catalogs",
-    "Cross-match a position against the broker's reference catalogs (Gaia, "
-    "PS1, AllWISE and the like), returning the matches keyed by catalog. What "
-    "to call to decide whether a candidate sits on a star or a known galaxy; "
-    "it searches catalogs rather than alerts.",
+    "Find nearby entries in a broker's reference catalogs, such as BOOM. "
+    "Report catalog, identifier, angular separation and any reference URL "
+    "returned by the catalog. Set include_catalog_status to get coverage, "
+    "missing catalogs, and ranked matches with separations and citations.",
     {
-        "broker_id": _prop("integer", "Broker ID, from list_brokers."),
-        "ra": _prop("number", "RA in degrees."),
-        "dec": _prop("number", "Declination in degrees."),
-        "radius": _prop("number", "Search radius, in radius_units."),
+        "broker_id": _prop("integer", "Broker ID supporting cross_match_catalogs."),
+        **_POSITION,
+        "radius": _prop("number", "Search radius in radius_units.", exclusiveMinimum=0),
         "radius_units": _prop(
-            "string", "Units of radius: deg, arcmin or arcsec (default arcsec)."
+            "string", "Radius units.", enum=["deg", "arcmin", "arcsec"]
+        ),
+        "include_catalog_status": _prop(
+            "boolean",
+            "Include which catalogs were searched and ranked results with provenance.",
         ),
     },
     required=("broker_id", "ra", "dec", "radius"),

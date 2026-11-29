@@ -195,6 +195,18 @@ const Filter = () => {
             />
           </Tooltip>
         ))}
+        {group && (
+          <Button
+            variant="contained"
+            size="small"
+            component={Link}
+            to={`/candidates?groupIDs=${group.id}&filterIDs=${filter.id}`}
+            data-testid="scanFilterCandidatesButton"
+            sx={{ ml: "auto" }}
+          >
+            Scan candidates
+          </Button>
+        )}
       </Box>
       {faulted.map(({ topic, status }) => (
         <Alert key={topic} severity="warning">

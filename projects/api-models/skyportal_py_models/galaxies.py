@@ -19,6 +19,7 @@ class GalaxyResponse(BaseModel):
     catalog_id: int | None = None
     name: str | None = None
     alt_name: str | None = None
+    separation_arcsec: float | None = None
     ra: float | None = None
     dec: float | None = None
     healpix: int | None = None
@@ -68,13 +69,12 @@ class GalaxiesPageResponse(BaseModel):
 class GalaxyCatalogCountResponse(BaseModel):
     """A galaxy catalog name with its galaxy count."""
 
-    # Hand-built by the handler from a ``GalaxyCatalog`` plus a count of its
-    # galaxies; the catalog's description and URL are not returned.
-
     model_config = ConfigDict(extra="forbid")
 
     catalog_name: str
     catalog_count: int | None = None
+    catalog_id: int | None = None
+    catalog_url: str | None = None
 
 
 class GalaxyCatalogPost(BaseModel):
@@ -248,6 +248,10 @@ class GalaxyCatalogGetQuery(BaseModel):
         default=False,
         description="Boolean indicating whether to just return catalog names. Defaults to false.",
     )
+    includeCatalogInfo: bool = Field(
+        default=False,
+        description="With catalogNamesOnly, include the catalog IDs and reference URLs.",
+    )
     returnProbability: bool = Field(
         default=False,
         description="Boolean indicating whether to return probability density. Defaults to false.",
@@ -256,7 +260,8 @@ class GalaxyCatalogGetQuery(BaseModel):
         default=None,
         description=(
             "Column to sort by. Can be one of the following: "
-            "distmpc, redshift, name, mstar, prob, mstar_prob_weighted, sfr_fuv, magb, magk. "
+            "distmpc, redshift, name, mstar, prob, mstar_prob_weighted, sfr_fuv, magb, magk, separation. "
+            "Separation requires a cone search. "
             "Defaults to no sorting unless a localization and catalog are provided, then defaults to mstar_prob_weighted."
         ),
     )

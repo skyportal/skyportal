@@ -1131,6 +1131,7 @@ const SourceContent = ({ source }: SourceContentProps) => {
               </Box>
             )}
             <Box
+              id="source-groups"
               sx={(theme) => ({
                 ...softButtonsSx(theme),
                 display: "flex",

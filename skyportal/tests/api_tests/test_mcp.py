@@ -165,6 +165,12 @@ def test_mcp_tools_list(view_only_token):
         "crossmatch_broker_catalogs",
         "crossmatch_catalogs",
         "resolve_catalog_object",
+        "crossmatch_skyportal_catalogs",
+        "find_objects_at_position",
+        "get_workflow_help",
+        "prepare_source_group_save",
+        "list_forced_photometry_allocations",
+        "get_forced_photometry_request",
     }
     tools = {t["name"]: t for t in result["tools"]}
     for t in tools.values():
@@ -1269,6 +1275,7 @@ def test_listing_brokers_never_returns_their_credentials():
             "id": 2,
             "name": "BOOM",
             "active": True,
+            "url": "/brokers/2",
             "surveys": ["ZTF"],
             "supports": ["query_alerts"],
         }

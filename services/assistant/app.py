@@ -41,6 +41,8 @@ from skyportal.utils.app import get_app_base_url
 from skyportal.utils.assistant import (
     FILTER_WRITE_TOOLS,
     SERVICE_TOKEN_PREFIX,
+    assistant_endpoint_order,
+    assistant_fallbacks,
     build_messages,
     chat_payload,
     condense,
@@ -91,10 +93,7 @@ MAIN = {
     "api_key": API_KEY,
     "temperature": CONFIG.get("temperature", 0),
 }
-FALLBACKS = CONFIG.get("fallback") or []
-if isinstance(FALLBACKS, dict):
-    FALLBACKS = [FALLBACKS]
-ENDPOINTS = [MAIN] + [endpoint for endpoint in FALLBACKS if endpoint.get("base_url")]
+ENDPOINTS = [MAIN, *assistant_fallbacks(CONFIG)]
 FALLBACK_PERIOD = float(CONFIG.get("fallback_period", 300))
 PRICES = CONFIG.get("prices") or {}
 SWITCH_ERRORS = (
@@ -183,12 +182,8 @@ def call_tool(token, name, arguments, offered, context_id=None):
     )
 
 
-def endpoints():
-    """Where to send one round, in the order to try them."""
-    if len(ENDPOINTS) == 1:
-        return [0, 0]
-    now = time.monotonic()
-    return sorted(range(len(ENDPOINTS)), key=lambda i: now < _skipped_until[i])
+class SelectedModelUnavailable(RuntimeError):
+    pass
 
 
 def stream_round(endpoint, messages, tools, budget):
@@ -276,12 +271,14 @@ def record_usage(model, usage):
         session.commit()
 
 
-def chat(messages, tools, timeout=None):
+def chat(messages, tools, timeout=None, *, preferred_model=None):
     """One chat-completions round, moved to the next endpoint if one fails."""
     deadline = time.monotonic() + (timeout or TIMEOUT)
 
     last: Exception | None = None
-    for index in endpoints():
+    for index in assistant_endpoint_order(
+        ENDPOINTS, _skipped_until, time.monotonic(), preferred_model
+    ):
         endpoint = ENDPOINTS[index]
         if (left := remaining(deadline, floor=1.0)) is None:
             break
@@ -302,6 +299,8 @@ def chat(messages, tools, timeout=None):
         if len(ENDPOINTS) > 1:
             _skipped_until[index] = time.monotonic() + FALLBACK_PERIOD
 
+    if preferred_model is not None:
+        raise SelectedModelUnavailable(preferred_model) from last
     raise last if last is not None else RuntimeError("no attempt was made")
 
 
@@ -320,6 +319,7 @@ def answer(
     detail=None,
     *,
     evidence_only=False,
+    preferred_model=None,
 ):
     """The answer, the tools it took, any filter it built and the model that wrote it."""
     tools = [] if evidence_only else list_tools(token, context_type)
@@ -337,7 +337,7 @@ def answer(
         if (left := remaining(deadline)) is None:
             log("out of time before the model finished; answering from what it has")
             break
-        message = chat(messages, tools, timeout=left)
+        message = chat(messages, tools, timeout=left, preferred_model=preferred_model)
         model = message.pop("model", None) or model
         calls = message.get("tool_calls") or []
         if not calls:
@@ -378,7 +378,7 @@ def answer(
         return OUT_OF_TIME, trace, proposal(trace), model
     # No tools on the last word, or the model asks for another instead of
     # answering and the reply comes back empty.
-    last = chat(messages, [], timeout=left)
+    last = chat(messages, [], timeout=left, preferred_model=preferred_model)
     text = (last.get("content") or "").strip()
     return text, trace, proposal(trace), last.get("model") or model
 
@@ -408,7 +408,9 @@ def readable_by_groups(join, key, ids, group_ids):
     }
 
 
-def answer_from_facts(obj_id, analysis_id, token, group_ids=None):
+def answer_from_facts(
+    obj_id, analysis_id, token, group_ids=None, *, preferred_model=None
+):
     """A FLARE triage the model only interprets, or None when the analysis is not one.
 
     With `group_ids`, the groups its comment goes to, it rests only on data every
@@ -472,7 +474,12 @@ def answer_from_facts(obj_id, analysis_id, token, group_ids=None):
     facts = triage_facts(flare, source, light_curve, catalogs, classifications)
     listed = "\n".join(f"- {fact}" for fact in facts)
     prompt = FACTS_PROMPT.format(obj_id=obj_id, facts=listed)
-    reading = chat([{"role": "user", "content": prompt}], [], timeout=ANSWER_TIMEOUT)
+    reading = chat(
+        [{"role": "user", "content": prompt}],
+        [],
+        timeout=ANSWER_TIMEOUT,
+        preferred_model=preferred_model,
+    )
     notify = "yes" if flare_notifies(flare) else "no"
     text = f"{(reading.get('content') or '').strip()}\n\n{listed}\n\nNOTIFY: {notify}"
     return text.strip(), trace, None, reading.get("model")
@@ -798,6 +805,7 @@ def respond(message_id):
             channel = message.channel
             context_type, context_id = message.context_type, message.context_id
             notify = message.notify
+            preferred_model = message.model
             task = message.run_status is not None
             if already_answered(session, message):
                 log(f"message {message_id} already has an answer; not answering twice")
@@ -847,6 +855,7 @@ def respond(message_id):
                     analysis_id,
                     token_id,
                     (notify or {}).get("comment_groups"),
+                    preferred_model=preferred_model,
                 )
             if reply is None:
                 reply = answer(
@@ -857,13 +866,16 @@ def respond(message_id):
                     token_id,
                     detail,
                     evidence_only=task,
+                    preferred_model=preferred_model,
                 )
             text, trace, built, model = reply
             failed = not text or text == OUT_OF_TIME
         except Exception as exc:
             failed = True
             log(f"assistant failed on message {message_id}: {exc}")
-            if misconfigured(exc):
+            if isinstance(exc, SelectedModelUnavailable):
+                text = "The selected model is unavailable. Try again or choose a different model."
+            elif misconfigured(exc):
                 text = "The assistant is not set up correctly; tell an administrator."
             elif isinstance(exc, SWITCH_ERRORS):
                 # Distinguishable from a fault in what was asked: a reader who

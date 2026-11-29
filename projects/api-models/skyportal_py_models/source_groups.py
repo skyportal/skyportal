@@ -30,6 +30,11 @@ class SourceGroupsPostBody(BaseModel):
         description="List of group IDs from which specified source is to be unsaved.",
     )
 
+    saveOnly: bool = Field(
+        default=False,
+        description="Require a direct save to an accessible group instead of sending a group invitation.",
+    )
+
 
 class SourceGroupsPatchBody(BaseModel):
     """Request body for updating a Source table row."""
