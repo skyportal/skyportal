@@ -425,10 +425,12 @@ def run_tool(name, args, data=None):
 
 def test_mcp_tool_request_mapping():
     calls, content = run_tool(
-        "get_sources", {"obj_id": "X", "includePhotometry": True}, data={"id": "X"}
+        "get_sources",
+        {"obj_id": "X", "includePhotometry": True},
+        data={"id": "X", "groups": [{"id": 1}]},
     )
     assert calls == [("GET", "/api/sources/X", {"includePhotometry": True}, None)]
-    assert content == {"id": "X"}
+    assert content == {"id": "X", "groups": [{"id": 1}]}
     calls, _ = run_tool("get_sources", {"ra": 1, "dec": 2, "radius": 0.1})
     assert calls[0][1] == "/api/sources"
 
