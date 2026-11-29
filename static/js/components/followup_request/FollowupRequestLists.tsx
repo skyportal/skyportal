@@ -9,7 +9,10 @@ import JsonCell from "../JsonCell";
 import EditFollowupRequestDialog from "./EditFollowupRequestDialog";
 import FollowupRequestActions from "./FollowupRequestActions";
 import WatcherButton from "./WatcherButton";
-import { AssociatedObjChip } from "../source/AssociatedObjs";
+import {
+  MatchingSourceHelp,
+  MatchingSourcesToggle,
+} from "../source/AssociatedObjs";
 import {
   allocationColumn,
   groupColumn,
@@ -48,8 +51,14 @@ const KEY_RANK: Record<string, number> = {
 const keyOrder = (a: string, b: string) =>
   (KEY_RANK[a] ?? 3) - (KEY_RANK[b] ?? 3) || (a < b ? -1 : Number(a > b));
 
-const FollowupRequestListToolbar = () => (
-  <DataGridToolbar showExport={false} showExpandAll />
+const FollowupRequestListToolbar = ({
+  matching,
+}: {
+  matching?: { shown: boolean; onChange: (shown: boolean) => void };
+}) => (
+  <DataGridToolbar showExport={false} showExpandAll>
+    {matching && <MatchingSourcesToggle {...matching} />}
+  </DataGridToolbar>
 );
 
 interface FollowupRequestListsProps {
@@ -71,6 +80,7 @@ const FollowupRequestLists = ({
 }: FollowupRequestListsProps) => {
   // Not in the cell: its DataGrid column is virtualized, a remount would close the dialog.
   const [requestIdToEdit, setRequestIdToEdit] = useState<number | null>(null);
+  const [showMatching, setShowMatching] = useState(true);
   const [columnVisibilityModel, setColumnVisibilityModel] = useState<Record<
     string,
     boolean
@@ -103,8 +113,8 @@ const FollowupRequestLists = ({
   const instLookUp = Object.fromEntries(
     instruments.map((inst: any) => [inst.id, inst]),
   );
-  const rows = [...requests, ...associated].sort((a, b) =>
-    a.created_at < b.created_at ? 1 : -1,
+  const rows = [...requests, ...(showMatching ? associated : [])].sort(
+    (a, b) => (a.created_at < b.created_at ? 1 : -1),
   );
   const instrumentIds = [
     ...new Set<number>(rows.map((row) => row.allocation.instrument_id)),
@@ -133,7 +143,13 @@ const FollowupRequestLists = ({
     filterable: false,
     disableColumnMenu: true,
     renderCell: ({ row }: any) => {
-      if (associatedIds.has(row.id)) return null;
+      if (associatedIds.has(row.id)) {
+        return actions === "delete" ? (
+          <Box sx={{ display: "flex", alignItems: "center", height: "100%" }}>
+            <MatchingSourceHelp objId={row.obj_id} survey={row.survey} />
+          </Box>
+        ) : null;
+      }
       const methodsImplemented =
         instrumentFormParams[row.allocation.instrument_id]
           ?.methodsImplemented ?? {};
@@ -169,27 +185,6 @@ const FollowupRequestLists = ({
         <Link to={`/instrument/${row.allocation.instrument_id}`}>{value}</Link>
       ),
     },
-    ...(associated.length
-      ? [
-          {
-            field: "obj_id",
-            headerName: "Source",
-            minWidth: 180,
-            sortable: false,
-            renderCell: ({ row }: any) =>
-              associatedIds.has(row.id) ? (
-                <AssociatedObjChip objId={row.obj_id} survey={row.survey} />
-              ) : (
-                <Box
-                  component="span"
-                  sx={{ fontSize: "0.8rem", color: "text.secondary" }}
-                >
-                  This source
-                </Box>
-              ),
-          },
-        ]
-      : []),
     statusColumn,
     requestedColumn,
     requesterColumn,
@@ -310,6 +305,11 @@ const FollowupRequestLists = ({
         pageSizeOptions={[5, 10, 25]}
         hideFooter={rows.length <= 5}
         slots={{ toolbar: FollowupRequestListToolbar }}
+        slotProps={{
+          toolbar: associated.length
+            ? { matching: { shown: showMatching, onChange: setShowMatching } }
+            : {},
+        }}
         showToolbar
       />
     </Box>

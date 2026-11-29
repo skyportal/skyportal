@@ -1,7 +1,12 @@
 import { Link } from "react-router-dom";
 import Box from "@mui/material/Box";
+import Checkbox from "@mui/material/Checkbox";
 import Chip from "@mui/material/Chip";
+import FormControlLabel from "@mui/material/FormControlLabel";
+import IconButton from "@mui/material/IconButton";
+import MuiLink from "@mui/material/Link";
 import Tooltip from "@mui/material/Tooltip";
+import HelpOutlineIcon from "@mui/icons-material/HelpOutlineOutlined";
 
 interface AssociatedObj {
   obj_id: string;
@@ -61,6 +66,65 @@ export const AssociatedObjChip = ({
       }
     />
   </Tooltip>
+);
+
+export const MatchingSourceHelp = ({
+  objId,
+  survey,
+}: {
+  objId: string;
+  survey?: string | null | undefined;
+}) => (
+  <Tooltip
+    title={
+      <>
+        <div>From a matching source</div>
+        <div>
+          {survey && <b>{survey} </b>}
+          <MuiLink
+            component={Link}
+            to={`/source/${objId}`}
+            color="inherit"
+            underline="none"
+            sx={{ fontWeight: 600 }}
+          >
+            {objId}
+          </MuiLink>
+        </div>
+      </>
+    }
+  >
+    <IconButton size="small" data-testid={`matchingSource_${objId}`}>
+      <HelpOutlineIcon fontSize="small" />
+    </IconButton>
+  </Tooltip>
+);
+
+export const MatchingSourcesToggle = ({
+  shown,
+  onChange,
+}: {
+  shown: boolean;
+  onChange: (shown: boolean) => void;
+}) => (
+  <FormControlLabel
+    label={
+      <Box
+        component="span"
+        sx={{ fontSize: "0.8rem", color: "text.secondary" }}
+      >
+        Matching sources
+      </Box>
+    }
+    control={
+      <Checkbox
+        size="small"
+        checked={shown}
+        onChange={(event) => onChange(event.target.checked)}
+      />
+    }
+    sx={{ m: 0, mr: 1 }}
+  />
 );
 
 const AssociatedObjs = ({ objs }: { objs: AssociatedObj[] }) => (

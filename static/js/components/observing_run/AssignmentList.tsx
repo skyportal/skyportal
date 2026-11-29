@@ -15,8 +15,11 @@ import { useAppDispatch } from "../../types/hooks";
 import ConfirmDeletionDialog from "../ConfirmDeletionDialog";
 import ModifyAssignment from "./ModifyAssignment";
 import { ASSIGNMENT_PURPOSES } from "./AssignmentForm";
-import StyledDataGrid from "../StyledDataGrid";
-import { AssociatedObjChip } from "../source/AssociatedObjs";
+import StyledDataGrid, { DataGridToolbar } from "../StyledDataGrid";
+import {
+  MatchingSourceHelp,
+  MatchingSourcesToggle,
+} from "../source/AssociatedObjs";
 import {
   useDeleteAssignmentMutation,
   useEditAssignmentMutation,
@@ -26,6 +29,16 @@ import Box from "@mui/material/Box";
 import { alpha } from "@mui/material/styles";
 
 const ASSIGNMENT_STATUSES = ["pending", "complete", "not observed"];
+
+const AssignmentListToolbar = ({
+  matching,
+}: {
+  matching?: { shown: boolean; onChange: (shown: boolean) => void };
+}) => (
+  <DataGridToolbar>
+    {matching && <MatchingSourcesToggle {...matching} />}
+  </DataGridToolbar>
+);
 
 interface AssignmentListProps {
   assignments: any[];
@@ -43,6 +56,7 @@ const AssignmentList = ({
   const [editAssignment] = useEditAssignmentMutation();
 
   const [editDialogOpen, setEditDialogOpen] = useState(false);
+  const [showMatching, setShowMatching] = useState(true);
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
   const [assignmentToEditDelete, setAssignmentToEditDelete] =
     useState<any>(null);
@@ -101,7 +115,10 @@ const AssignmentList = ({
   }
 
   // `assignments` is frozen RTK Query data, so copy before sorting in place.
-  const rows = [...assignments, ...associatedAssignments].sort((a, b) =>
+  const rows = [
+    ...assignments,
+    ...(showMatching ? associatedAssignments : []),
+  ].sort((a, b) =>
     a.run?.calendar_date && b.run?.calendar_date
       ? dayjs(a.run.calendar_date).unix() - dayjs(b.run.calendar_date).unix()
       : 0,
@@ -110,27 +127,6 @@ const AssignmentList = ({
   const runForRow = (row: any) => row.run;
 
   const columns: any[] = [
-    ...(associatedAssignments.length
-      ? [
-          {
-            field: "obj_id",
-            headerName: "Source",
-            minWidth: 180,
-            sortable: false,
-            renderCell: ({ row }: any) =>
-              associatedIds.has(row.id) ? (
-                <AssociatedObjChip objId={row.obj_id} survey={row.survey} />
-              ) : (
-                <Box
-                  component="span"
-                  sx={{ fontSize: "0.8rem", color: "text.secondary" }}
-                >
-                  This source
-                </Box>
-              ),
-          },
-        ]
-      : []),
     {
       field: "run_id",
       headerName: "Run Id",
@@ -242,7 +238,22 @@ const AssignmentList = ({
       filterable: false,
       renderCell: (params: any) => {
         const assignment = params.row;
-        if (associatedIds.has(assignment.id)) return null;
+        if (associatedIds.has(assignment.id)) {
+          return (
+            <Box
+              sx={{
+                display: "flex",
+                justifyContent: "flex-end",
+                width: "100%",
+              }}
+            >
+              <MatchingSourceHelp
+                objId={assignment.obj_id}
+                survey={assignment.survey}
+              />
+            </Box>
+          );
+        }
         return (
           <Box
             sx={{
@@ -285,6 +296,12 @@ const AssignmentList = ({
           },
         })}
         getRowId={(row: any) => row.id}
+        slots={{ toolbar: AssignmentListToolbar }}
+        slotProps={{
+          toolbar: associatedAssignments.length
+            ? { matching: { shown: showMatching, onChange: setShowMatching } }
+            : {},
+        }}
         showToolbar
       />
       <Dialog
