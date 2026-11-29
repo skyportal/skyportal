@@ -80,7 +80,7 @@ const CopyPhotometryDialog = ({
         <DialogTitle>Copy photometry from {duplicate.obj_id}</DialogTitle>
         <DialogContent>
           <form onSubmit={handleSubmit(onSubmit)}>
-            {(errors["inviteGroupIds"] || errors["unsaveGroupIds"]) && (
+            {errors["groupIds"] && (
               <FormValidationError message="Select at least one group." />
             )}
             {savedGroups.map((savedGroup: any, idx: number) => (
