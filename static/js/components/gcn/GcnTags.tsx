@@ -37,7 +37,7 @@ const GcnTags = ({ gcnEvent, addTags = true }: GcnTagsProps) => {
     userProfile?.permissions.includes("System admin") ||
     userProfile?.permissions.includes("Manage GCNs");
 
-  const graceid = aliasId(gcnEvent.aliases, "LVK");
+  const graceid = aliasId(gcnEvent.aliases, "IGWN");
   const fermiid = aliasId(gcnEvent.aliases, "FERMI");
   const links: Record<string, string | undefined> = {
     LVC: graceid && `https://gracedb.ligo.org/superevents/${graceid}/view/`,

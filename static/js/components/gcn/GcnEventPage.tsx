@@ -206,7 +206,7 @@ const GcnEventPage = ({ route }: GcnEventPageProps) => {
       );
 
   const isGW =
-    gcnEvent.aliases?.some((alias: string) => alias.startsWith("LVK#")) ||
+    gcnEvent.aliases?.some((alias: string) => alias.startsWith("IGWN#")) ||
     Object.keys(gcnEvent.gracedb_labels ?? {}).length > 0;
 
   const tabs = [

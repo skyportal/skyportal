@@ -1,10 +1,10 @@
-"""LVK GCN event aliases
+"""IGWN GCN event aliases
 
 Revision ID: 55e710a1d2bd
 Revises: 6ded63ba3f9e
 Create Date: 2026-11-29
 
-Renames the LVC# prefix of gravitational-wave event aliases to LVK#.
+Renames the LVC# prefix of gravitational-wave event aliases to IGWN#.
 """
 
 from alembic import op
@@ -34,8 +34,8 @@ def rename_alias_prefix(old, new):
 
 
 def upgrade():
-    rename_alias_prefix("LVC", "LVK")
+    rename_alias_prefix("LVC", "IGWN")
 
 
 def downgrade():
-    rename_alias_prefix("LVK", "LVC")
+    rename_alias_prefix("IGWN", "LVC")

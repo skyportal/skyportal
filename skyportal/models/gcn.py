@@ -937,7 +937,7 @@ class GcnEvent(Base):
                 (
                     a.split("#", 1)[1]
                     for a in self.aliases or []
-                    if a.startswith("LVK#")
+                    if a.startswith("IGWN#")
                 ),
                 None,
             )
