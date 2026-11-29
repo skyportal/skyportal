@@ -191,6 +191,8 @@ broker and reports which ones answered.
 `prepare_source_group_save` checks the object and the caller's save permissions.
 The user chooses whether to apply the proposed save in chat. The save uses the
 existing group endpoint and verifies active membership on the source.
+`get_groups` finds groups by name, joined or not, with their description,
+admins and streams.
 
 To measure flux at a position, find the source or create it with **Add a
 Source** on the **Sources** page. Submit the request under **Forced Photometry**

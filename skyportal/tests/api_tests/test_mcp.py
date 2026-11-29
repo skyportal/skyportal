@@ -169,6 +169,7 @@ def test_mcp_tools_list(view_only_token):
         "find_objects_at_position",
         "get_workflow_help",
         "prepare_source_group_save",
+        "get_groups",
         "list_forced_photometry_allocations",
         "get_forced_photometry_request",
     }

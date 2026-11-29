@@ -348,6 +348,49 @@ async def prepare_source_group_save(handler, args):
 
 
 @tool(
+    "get_groups",
+    "Find groups by part of their name or nickname, including groups the user "
+    "has not joined, with their description, privacy, streams, admins and "
+    "number of members.",
+    {"name": _prop("string", "Part of the group's name or nickname.")},
+    required=("name",),
+)
+async def get_groups(handler, args):
+    name = args["name"].strip().lower()
+    data = await handler.api("GET", "/api/groups")
+    member_ids = {group["id"] for group in data["user_groups"]}
+    matches = [
+        group
+        for group in data["all_groups"]
+        if name in group["name"].lower()
+        or name in (group.get("nickname") or "").lower()
+    ]
+    details = await asyncio.gather(
+        *(handler.api("GET", f"/api/groups/{group['id']}") for group in matches[:5])
+    )
+    return {
+        "matched": len(matches),
+        "groups": [
+            {
+                "id": group["id"],
+                "name": group["name"],
+                "nickname": group.get("nickname"),
+                "description": group.get("description"),
+                "private": group.get("private"),
+                "member": group["id"] in member_ids,
+                "streams": [stream["name"] for stream in group.get("streams", [])],
+                "admins": [
+                    u["username"] for u in detail.get("users", []) if u["admin"]
+                ],
+                "members": len(detail.get("users", [])),
+                "url": f"/group/{group['id']}",
+            }
+            for group, detail in zip(matches, details)
+        ],
+    }
+
+
+@tool(
     "list_forced_photometry_allocations",
     "List this deployment's available forced photometry allocations, "
     "with provider forms and validity ranges. Does not submit a request.",
