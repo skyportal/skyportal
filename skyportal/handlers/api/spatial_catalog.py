@@ -7,13 +7,6 @@ import numpy as np
 import pandas as pd
 import sqlalchemy as sa
 from astropy import units as u
-from sqlalchemy import func
-from sqlalchemy.orm import selectinload
-from tornado.ioloop import IOLoop
-
-from baselayer.app.access import auth_or_token, permissions
-from baselayer.app.flow import Flow
-from baselayer.log import make_log
 from skyportal_py_models.spatial_catalogs import (
     CatalogCrossmatchQuery,
     CatalogCrossmatchResponse,
@@ -25,6 +18,13 @@ from skyportal_py_models.spatial_catalogs import (
     SpatialCatalogPostBody,
     SpatialCatalogPostResponse,
 )
+from sqlalchemy import func
+from sqlalchemy.orm import selectinload
+from tornado.ioloop import IOLoop
+
+from baselayer.app.access import auth_or_token, permissions
+from baselayer.app.flow import Flow
+from baselayer.log import make_log
 
 from ...models import (
     SpatialCatalog,

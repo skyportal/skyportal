@@ -6,15 +6,15 @@ from concurrent.futures import ThreadPoolExecutor
 from uuid import uuid4
 
 import sqlalchemy as sa
+from skyportal_py_models.catalog_uploads import (
+    CatalogUploadManifest,
+    CatalogUploadStatus,
+)
 from sqlalchemy.dialects.postgresql import insert
 from tornado.ioloop import IOLoop
 
 from baselayer.app.access import permissions
 from baselayer.app.models import UserAccessControl
-from skyportal_py_models.catalog_uploads import (
-    CatalogUploadManifest,
-    CatalogUploadStatus,
-)
 
 from ...models.catalog_upload import catalog_upload_chunks as chunks
 from ...models.catalog_upload import catalog_uploads as uploads
