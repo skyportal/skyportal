@@ -126,11 +126,13 @@ def upgrade():
     op.create_index(
         "ix_catalog_point_releases_created_at", "catalog_point_releases", ["created_at"]
     )
+    op.create_index("ix_galaxys_catalog_id_name", "galaxys", ["catalog_id", "name"])
 
 
 def downgrade():
     entries = "spatial_catalog_entries"
     tiles = "spatial_catalog_entriess"
+    op.drop_index("ix_galaxys_catalog_id_name", table_name="galaxys")
     # Reinstating the unique index first fails safely if newer catalogs reuse a name.
     op.create_index(
         "ix_spatial_catalog_entries_entry_name", entries, ["entry_name"], unique=True

@@ -101,6 +101,4 @@ class Galaxy(Base, ca.Point):
     )
 
 
-Galaxy.__table_args__ = (
-    sa.Index("galaxy_name_catalog_id", "name", "catalog_id", unique=True),
-)
+sa.Index("ix_galaxys_catalog_id_name", Galaxy.catalog_id, Galaxy.name)

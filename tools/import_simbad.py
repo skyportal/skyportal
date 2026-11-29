@@ -17,7 +17,7 @@ def main():
     from skyportal.utils.catalog_import import import_simbad
 
     init_db(**cfg["database"])
-    with DBSession() as session, session.begin():
+    with DBSession() as session:
         release = import_simbad(
             session, args.basic, args.ident, args.release, group_ids=args.group_ids
         )

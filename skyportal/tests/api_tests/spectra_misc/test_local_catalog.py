@@ -21,7 +21,7 @@ def get(endpoint, token, **params):
 
 @pytest.fixture
 def simbad(public_group):
-    with DBSession.session_factory.begin() as session:
+    with DBSession.session_factory() as session:
         release = import_simbad(
             session,
             SIMBAD / "basic.csv",
@@ -102,12 +102,12 @@ def test_simbad_import_and_search(
     broken.write_text("oidref,id\n9999,Dangling alias\n")
     with (
         pytest.raises(ForeignKeyViolation),
-        DBSession.session_factory.begin() as session,
+        DBSession.session_factory() as session,
     ):
         import_simbad(session, SIMBAD / "basic.csv", broken, "fixture-v2")
     assert get("catalogs/crossmatch", view_only_token, **params)["matches"] == nearby
 
-    with DBSession.session_factory.begin() as session:
+    with DBSession.session_factory() as session:
         import_simbad(session, SIMBAD / "basic.csv", SIMBAD / "ident.csv", "fixture-v2")
     assert {
         row["release"]

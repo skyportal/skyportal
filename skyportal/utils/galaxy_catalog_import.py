@@ -116,4 +116,17 @@ def import_galaxies(session, path, catalog_name, *, group_ids=None):
                 )
     if not count:
         raise ValueError("No valid Galaxy rows to import")
+    duplicate = session.scalar(
+        sa.text("""
+            SELECT name FROM galaxys
+            WHERE catalog_id = :catalog_id AND name IN (
+                SELECT name FROM galaxys
+                WHERE catalog_id = :catalog_id AND created_at = :now
+            )
+            GROUP BY name HAVING count(*) > 1 LIMIT 1
+        """),
+        {"catalog_id": catalog.id, "now": now},
+    )
+    if duplicate is not None:
+        raise ValueError(f"Duplicate Galaxy name in {catalog_name}: {duplicate}")
     return count, blueshifted, skipped

@@ -6,15 +6,15 @@ from concurrent.futures import ThreadPoolExecutor
 from uuid import uuid4
 
 import sqlalchemy as sa
-from skyportal_py_models.catalog_uploads import (
-    CatalogUploadManifest,
-    CatalogUploadStatus,
-)
 from sqlalchemy.dialects.postgresql import insert
 from tornado.ioloop import IOLoop
 
 from baselayer.app.access import permissions
 from baselayer.app.models import UserAccessControl
+from skyportal_py_models.catalog_uploads import (
+    CatalogUploadManifest,
+    CatalogUploadStatus,
+)
 
 from ...models.catalog_upload import catalog_upload_chunks as chunks
 from ...models.catalog_upload import catalog_uploads as uploads
@@ -136,7 +136,8 @@ class CatalogUploadStatusHandler(BaseHandler):
     async def delete(self, upload_id: str):
         """
         ---
-        summary: Discard staged files for an uploading or failed catalog upload
+        summary: Discard a catalog upload that is not loading
+        description: A completed upload keeps its published catalog.
         tags:
           - catalogs
         responses:
@@ -151,10 +152,8 @@ class CatalogUploadStatusHandler(BaseHandler):
             ).one_or_none()
             if row is None:
                 return self.error("Catalog upload not found", status=404)
-            if row.status not in ("uploading", "failed"):
-                return self.error(
-                    "Only uploading or failed uploads can be discarded", status=409
-                )
+            if row.status == "loading":
+                return self.error("A loading upload cannot be discarded", status=409)
             await session.execute(uploads.delete().where(uploads.c.id == upload_id))
             await session.commit()
         return self.success()

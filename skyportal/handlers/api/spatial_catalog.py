@@ -7,6 +7,13 @@ import numpy as np
 import pandas as pd
 import sqlalchemy as sa
 from astropy import units as u
+from sqlalchemy import func
+from sqlalchemy.orm import selectinload
+from tornado.ioloop import IOLoop
+
+from baselayer.app.access import auth_or_token, permissions
+from baselayer.app.flow import Flow
+from baselayer.log import make_log
 from skyportal_py_models.spatial_catalogs import (
     CatalogCrossmatchQuery,
     CatalogCrossmatchResponse,
@@ -18,13 +25,6 @@ from skyportal_py_models.spatial_catalogs import (
     SpatialCatalogPostBody,
     SpatialCatalogPostResponse,
 )
-from sqlalchemy import func
-from sqlalchemy.orm import selectinload
-from tornado.ioloop import IOLoop
-
-from baselayer.app.access import auth_or_token, permissions
-from baselayer.app.flow import Flow
-from baselayer.log import make_log
 
 from ...models import (
     SpatialCatalog,
@@ -385,7 +385,9 @@ async def get_containing_regions(session, ra, dec, limit):
     tile = SpatialCatalogEntryTile
     accessor = session.user_or_token
     catalogs = await session.scalars(
-        SpatialCatalog.select(accessor, columns=[SpatialCatalog.catalog_name])
+        SpatialCatalog.select(accessor, columns=[SpatialCatalog.catalog_name]).where(
+            SpatialCatalog.kind == "footprint"
+        )
     )
     regions = (
         await session.execute(
@@ -400,7 +402,8 @@ async def get_containing_regions(session, ra, dec, limit):
             .join_from(
                 SpatialCatalogEntry,
                 tile,
-                tile.entry_name == SpatialCatalogEntry.entry_name,
+                (tile.catalog_id == SpatialCatalogEntry.catalog_id)
+                & (tile.entry_name == SpatialCatalogEntry.entry_name),
             )
             .where(tile.healpix.op("@>")(sa.literal(pixel, type_=sa.BigInteger)))
             .order_by(SpatialCatalog.catalog_name, SpatialCatalogEntry.entry_name)

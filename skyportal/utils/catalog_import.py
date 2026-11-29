@@ -3,7 +3,7 @@
 import csv
 import math
 from contextlib import nullcontext
-from itertools import batched
+from itertools import batched, islice
 
 import numpy as np
 import sqlalchemy as sa
@@ -20,6 +20,7 @@ from .catalog_groups import groups_for_ids
 from .naive_datetime import utcnow_naive
 
 SIMBAD_URL = "https://simbad.cds.unistra.fr/simbad/"
+COPY_BATCH_ROWS = 1_000_000
 
 
 def csv_rows(source, required):
@@ -98,34 +99,75 @@ def identifier_rows(path, release_id, now):
 
 
 def copy_rows(session, statement, rows):
+    """COPY and commit in batches to bound the transaction and its foreign key checks."""
+    rows = iter(rows)
     count = 0
-    with (
-        session.connection().connection.cursor() as cursor,
-        cursor.copy(statement) as copy,
-    ):
-        for row in rows:
-            copy.write_row(row)
+    for first in rows:
+        with (
+            session.connection().connection.cursor() as cursor,
+            cursor.copy(statement) as copy,
+        ):
+            copy.write_row(first)
             count += 1
+            for row in islice(rows, COPY_BATCH_ROWS - 1):
+                copy.write_row(row)
+                count += 1
+        session.commit()
     return count
 
 
-def import_simbad(
-    session, basic, ident, version, *, group_ids=None, allow_existing=True
-):
-    """Load and activate a release in the caller's transaction.
-
-    Releases are immutable. Reusing a version activates the previously loaded
-    release. The transaction lock serializes creation and refresh of the catalog.
-    """
-    if not version.strip():
-        raise ValueError("A SIMBAD release version is required")
+def lock_simbad(session):
     session.execute(
         sa.select(sa.func.pg_advisory_xact_lock(sa.func.hashtext("catalog:SIMBAD")))
     )
+
+
+def activate_release(session, catalog_id, release_id, **values):
+    lock_simbad(session)
+    session.execute(
+        sa.update(CatalogPointRelease)
+        .where(
+            CatalogPointRelease.catalog_id == catalog_id,
+            CatalogPointRelease.active,
+            CatalogPointRelease.id != release_id,
+        )
+        .values(active=False)
+    )
+    activated = session.execute(
+        sa.update(CatalogPointRelease)
+        .where(CatalogPointRelease.id == release_id)
+        .values(active=True, **values)
+    )
+    if activated.rowcount != 1:
+        raise ValueError("The SIMBAD release was deleted while loading")
+    session.commit()
+    return session.get(CatalogPointRelease, release_id)
+
+
+def import_simbad(
+    session,
+    basic,
+    ident,
+    version,
+    *,
+    group_ids=None,
+    allow_existing=True,
+    before_activation=None,
+):
+    """Load a release in committed batches, then activate it.
+
+    The release stays inactive until fully loaded and is deleted if loading fails.
+    Releases are immutable. Reusing a version activates the previously loaded
+    release. The session must not be inside a ``begin()`` block.
+    """
+    if not version.strip():
+        raise ValueError("A SIMBAD release version is required")
+    lock_simbad(session)
     catalog = session.scalar(
         sa.select(SpatialCatalog).where(SpatialCatalog.catalog_name == "SIMBAD")
     )
-    if catalog is None:
+    created = catalog is None
+    if created:
         catalog = SpatialCatalog(
             catalog_name="SIMBAD",
             kind="point",
@@ -140,34 +182,46 @@ def import_simbad(
         group.id for group in catalog.groups
     }:
         raise ValueError("SIMBAD refresh must preserve the catalog's groups")
+    catalog_id = catalog.id
 
     release = session.scalar(
         sa.select(CatalogPointRelease).where(
-            CatalogPointRelease.catalog_id == catalog.id,
+            CatalogPointRelease.catalog_id == catalog_id,
             CatalogPointRelease.version == version,
         )
     )
+    if release is not None and not release.active and not release.entries_count:
+        # Left behind by an interrupted load.
+        session.execute(
+            sa.delete(CatalogPointRelease).where(CatalogPointRelease.id == release.id)
+        )
+        release = None
     if release is not None and not allow_existing:
         raise ValueError(f"SIMBAD release {version} already exists")
-    if release is None:
-        release = CatalogPointRelease(catalog_id=catalog.id, version=version)
-        session.add(release)
-        session.flush()
+    if release is not None:
+        return activate_release(session, catalog_id, release.id)
+
+    release = CatalogPointRelease(catalog_id=catalog_id, version=version)
+    session.add(release)
+    session.flush()
+    release_id = release.id
+    session.commit()
+    try:
         now = utcnow_naive()
-        release.entries_count = copy_rows(
+        entries_count = copy_rows(
             session,
             """COPY catalog_points
             (release_id, external_id, name, ra, dec, object_type, redshift,
              coordinate_bibcode, created_at, modified, healpix) FROM STDIN""",
-            point_rows(basic, release.id, now),
+            point_rows(basic, release_id, now),
         )
         identifiers_count = copy_rows(
             session,
             """COPY catalog_identifiers
             (release_id, external_id, name, created_at, modified) FROM STDIN""",
-            identifier_rows(ident, release.id, now),
+            identifier_rows(ident, release_id, now),
         )
-        if not release.entries_count or not identifiers_count:
+        if not entries_count or not identifiers_count:
             raise ValueError("Both SIMBAD exports must contain data")
         # Canonical names resolve even when omitted from the identifier export.
         session.execute(
@@ -178,17 +232,25 @@ def import_simbad(
                 FROM catalog_points WHERE release_id = :release_id
                 ON CONFLICT (release_id, name, external_id) DO NOTHING
             """),
-            {"now": now, "release_id": release.id},
+            {"now": now, "release_id": release_id},
         )
-    session.execute(
-        sa.update(CatalogPointRelease)
-        .where(
-            CatalogPointRelease.catalog_id == catalog.id,
-            CatalogPointRelease.active,
-            CatalogPointRelease.id != release.id,
+        session.commit()
+        if before_activation is not None:
+            before_activation()
+        return activate_release(
+            session, catalog_id, release_id, entries_count=entries_count
         )
-        .values(active=False)
-    )
-    release.active = True
-    session.flush()
-    return release
+    except Exception:
+        session.rollback()
+        session.execute(
+            sa.delete(CatalogPointRelease).where(CatalogPointRelease.id == release_id)
+        )
+        if created:
+            session.execute(
+                sa.delete(SpatialCatalog).where(
+                    SpatialCatalog.id == catalog_id,
+                    ~sa.exists().where(CatalogPointRelease.catalog_id == catalog_id),
+                )
+            )
+        session.commit()
+        raise

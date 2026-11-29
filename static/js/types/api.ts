@@ -4123,8 +4123,8 @@ export interface paths {
         put?: never;
         post?: never;
         /**
-         * Discard staged files for an uploading or failed catalog upload
-         * @description <b>Permission(s) required:</b> <em>System admin (or System admin)</em><br><br>
+         * Discard a catalog upload that is not loading
+         * @description <b>Permission(s) required:</b> <em>System admin (or System admin)</em><br><br>A completed upload keeps its published catalog.
          */
         delete: {
             parameters: {
