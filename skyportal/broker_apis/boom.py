@@ -1372,6 +1372,7 @@ class BOOMBROKER(BrokerAPI):
         from baselayer.app.models import async_plain_session_factory
 
         from ..models import Filter
+        from ..utils.gcn_crossmatch import uses_lsst_alert_association
         from ..utils.sso_ingest import sso_filter_targets
 
         altdata = broker.altdata or {}
@@ -1402,7 +1403,14 @@ class BOOMBROKER(BrokerAPI):
                                 boom_map[boom["filter_id"]] = f.id
                         # Filters marked `altdata['sso']` route their alerts to the
                         # solar-system ingest instead of the sidereal one.
-                        cache["links"] = boom_map, sso_filter_targets(filters)
+                        association_filter_ids = {
+                            f.id for f in filters if uses_lsst_alert_association(f)
+                        }
+                        cache["links"] = (
+                            boom_map,
+                            sso_filter_targets(filters),
+                            association_filter_ids,
+                        )
                 except Exception as e:
                     if not cache:
                         raise
@@ -1487,14 +1495,19 @@ class BOOMBROKER(BrokerAPI):
 
                 survey = _record_survey(record)
                 data = _normalize_boom_alert(record)
-                boom_map, sso_targets = await filter_links()
+                boom_map, sso_targets, association_filter_ids = await filter_links()
                 # Route to the skyportal Filters mapped to the passing BOOM filters.
                 passed = [
                     boom_map[f["filter_id"]]
                     for f in (record.get("filters") or [])
                     if f.get("filter_id") in boom_map
                 ]
-                filter_ids = passed or default_filter_ids
+                # These filters need the event-specific association before scanning.
+                filter_ids = [
+                    fid
+                    for fid in (passed or default_filter_ids)
+                    if fid not in association_filter_ids
+                ]
 
                 # Carry each passing filter's annotations (a JSON string from BOOM)
                 # through to the ingest so it becomes a filter annotation on the obj.

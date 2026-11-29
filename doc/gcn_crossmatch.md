@@ -116,6 +116,31 @@ Set `min_lsst_alert_detections: 2` under a BOOM LSST filter's
 event. Forced photometry and detections by other surveys do not count toward
 this minimum. A subsequent alert that meets the minimum can still match.
 
+### Associate on the second LSST detection
+
+On a BOOM LSST filter, enable the two-stage workflow in the filter's settings:
+
+```yaml
+altdata:
+  gcn_crossmatch:
+    enabled: true
+    associate_on_second_lsst_alert: true
+```
+
+SkyPortal searches the localization for alerts with a per-alert LSST
+DiaSource count of exactly two (`candidate.ndethist`). It stores the
+association for the event, filter, and localization before applying the
+science cuts. An alert with missing detection history cannot establish an
+association.
+
+The service runs the active BOOM science cuts on that alert and later LSST
+alerts for the associated object through the configured event window. It
+uses the second detection's position for the association and the new alert
+and its history for the cuts. Passing alerts appear in scanning. This mode
+uses the exact-count association in place of `min_lsst_alert_detections` and
+routes scanning through the crossmatch service. It also skips the separate
+archival candidate search.
+
 ## Scanning the results
 
 Matches appear on the **candidates** page under the configured filter, like any
