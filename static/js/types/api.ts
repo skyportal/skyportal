@@ -3915,6 +3915,329 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/catalogs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List accessible local catalogs */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Success"] & {
+                            data?: components["schemas"]["LocalCatalogListResponse"];
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/catalogs/resolve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Resolve a name or alias in local catalogs */
+        get: {
+            parameters: {
+                query: {
+                    /** @description Optional catalog ID from GET /api/catalogs. */
+                    catalog?: string | null;
+                    limit?: number;
+                    /** @description Name or alias. */
+                    name: string;
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Success"] & {
+                            data?: components["schemas"]["CatalogSearchResponse"];
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/catalogs/crossmatch": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Crossmatch a position against local catalogs */
+        get: {
+            parameters: {
+                query: {
+                    /** @description Optional catalog ID from GET /api/catalogs. */
+                    catalog?: string | null;
+                    limit?: number;
+                    /** @description Right ascension in degrees. */
+                    ra: number;
+                    /** @description Declination in degrees. */
+                    dec: number;
+                    /** @description Point search radius in arcseconds. */
+                    radius_arcsec?: number;
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Success"] & {
+                            data?: components["schemas"]["CatalogSearchResponse"];
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/catalogs/uploads": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Create or resume a catalog upload
+         * @description <b>Permission(s) required:</b> <em>System admin (or System admin)</em><br><br>An identical manifest from the same owner resumes the upload.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["CatalogUploadManifest"];
+                };
+            };
+            responses: {
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Success"] & {
+                            data?: components["schemas"]["CatalogUploadStatus"];
+                        };
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/catalogs/uploads/{upload_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get catalog upload progress and publication result
+         * @description <b>Permission(s) required:</b> <em>System admin (or System admin)</em><br><br>
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    upload_id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Success"] & {
+                            data?: components["schemas"]["CatalogUploadStatus"];
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        /**
+         * Discard a catalog upload that is not loading
+         * @description <b>Permission(s) required:</b> <em>System admin (or System admin)</em><br><br>A completed upload keeps its published catalog.
+         */
+        delete: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    upload_id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description The upload was discarded. */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/catalogs/uploads/{upload_id}/finalize": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Start or resume publication of a complete catalog upload
+         * @description <b>Permission(s) required:</b> <em>System admin (or System admin)</em><br><br>
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    upload_id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Success"] & {
+                            data?: components["schemas"]["CatalogUploadStatus"];
+                        };
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/catalogs/uploads/{upload_id}/{file_name}/{chunk_index}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Upload one catalog file chunk
+         * @description <b>Permission(s) required:</b> <em>System admin (or System admin)</em><br><br>Send application/octet-stream. Repeating an identical chunk is safe.
+         */
+        put: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    upload_id: string;
+                    file_name: string;
+                    chunk_index: number;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/octet-stream": string;
+                };
+            };
+            responses: {
+                /** @description The chunk has been stored. */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/catalog_queries": {
         parameters: {
             query?: never;
@@ -5864,106 +6187,6 @@ export interface paths {
         };
         put?: never;
         post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/galaxy_catalog/regalade": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Upload galaxies from the REGALADE catalog
-         * @description <b>Permission(s) required:</b> <em>System Admin (or System admin)</em><br><br>Upload galaxies from the REGALADE catalog (FITS). If no file_name or file_url is provided, looks for regalade_v2.fits in the data directory.
-         */
-        post: {
-            parameters: {
-                query?: never;
-                header?: never;
-                path?: never;
-                cookie?: never;
-            };
-            requestBody: {
-                content: {
-                    "application/json": components["schemas"]["GalaxyCatalogFitsPostBody"];
-                };
-            };
-            responses: {
-                200: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": components["schemas"]["Success"];
-                    };
-                };
-                400: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": components["schemas"]["Error"];
-                    };
-                };
-            };
-        };
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/galaxy_catalog/ned": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Upload galaxies from the NEDLVS catalog
-         * @description <b>Permission(s) required:</b> <em>System Admin (or System admin)</em><br><br>Upload galaxies from the NEDLVS catalog (FITS). If no file_name or file_url is provided, looks for NEDLVS_20260424.fits in the data directory.
-         */
-        post: {
-            parameters: {
-                query?: never;
-                header?: never;
-                path?: never;
-                cookie?: never;
-            };
-            requestBody: {
-                content: {
-                    "application/json": components["schemas"]["GalaxyCatalogFitsPostBody"];
-                };
-            };
-            responses: {
-                200: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": components["schemas"]["Success"];
-                    };
-                };
-                400: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": components["schemas"]["Error"];
-                    };
-                };
-            };
-        };
         delete?: never;
         options?: never;
         head?: never;
@@ -27263,6 +27486,132 @@ export interface components {
             message?: string;
             data?: components["schemas"]["CandidateNoID"][];
         };
+        CatalogIdentifier: {
+            readonly point?: components["schemas"]["CatalogPoint"];
+            release_id: number;
+            external_id: string;
+            name: string;
+            /** @description Unique object identifier. */
+            id?: number;
+        };
+        SingleCatalogIdentifier: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["CatalogIdentifier"];
+        };
+        ArrayOfCatalogIdentifiers: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["CatalogIdentifier"][];
+        };
+        CatalogIdentifierNoID: {
+            readonly point?: components["schemas"]["CatalogPoint"];
+            release_id: number;
+            external_id: string;
+            name: string;
+        };
+        SingleCatalogIdentifierNoID: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["CatalogIdentifierNoID"];
+        };
+        ArrayOfCatalogIdentifierNoIDs: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["CatalogIdentifierNoID"][];
+        };
+        CatalogPoint: {
+            readonly release?: components["schemas"]["CatalogPointRelease"];
+            release_id: number;
+            external_id: string;
+            name: string;
+            object_type?: string | null;
+            redshift?: number | null;
+            coordinate_bibcode?: string | null;
+            /** @description Unique object identifier. */
+            id?: number;
+            ra?: number | null;
+            dec?: number | null;
+        };
+        SingleCatalogPoint: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["CatalogPoint"];
+        };
+        ArrayOfCatalogPoints: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["CatalogPoint"][];
+        };
+        CatalogPointNoID: {
+            readonly release?: components["schemas"]["CatalogPointRelease"];
+            release_id: number;
+            external_id: string;
+            name: string;
+            object_type?: string | null;
+            redshift?: number | null;
+            coordinate_bibcode?: string | null;
+            ra?: number | null;
+            dec?: number | null;
+        };
+        SingleCatalogPointNoID: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["CatalogPointNoID"];
+        };
+        ArrayOfCatalogPointNoIDs: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["CatalogPointNoID"][];
+        };
+        CatalogPointRelease: {
+            readonly catalog?: components["schemas"]["SpatialCatalog"];
+            catalog_id: number;
+            version: string;
+            active?: boolean;
+            entries_count?: number;
+            /** @description Unique object identifier. */
+            id?: number;
+        };
+        SingleCatalogPointRelease: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["CatalogPointRelease"];
+        };
+        ArrayOfCatalogPointReleases: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["CatalogPointRelease"][];
+        };
+        CatalogPointReleaseNoID: {
+            readonly catalog?: components["schemas"]["SpatialCatalog"];
+            catalog_id: number;
+            version: string;
+            active?: boolean;
+            entries_count?: number;
+        };
+        SingleCatalogPointReleaseNoID: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["CatalogPointReleaseNoID"];
+        };
+        ArrayOfCatalogPointReleaseNoIDs: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["CatalogPointReleaseNoID"][];
+        };
         CatalogQuery: {
             /** @description The User who requested the catalog query. */
             readonly requester?: components["schemas"]["User"];
@@ -40663,6 +41012,8 @@ export interface components {
             readonly entries?: components["schemas"]["SpatialCatalogEntry"][];
             /** @description Name of the catalog. */
             catalog_name: string;
+            kind?: string;
+            url?: string | null;
             /** @description Unique object identifier. */
             id?: number;
         };
@@ -40737,7 +41088,7 @@ export interface components {
             data?: components["schemas"]["SpatialCatalogEntryNoID"][];
         };
         SpatialCatalogEntryTile: {
-            /** @description Catalog entry name */
+            catalog_id: number;
             entry_name: string;
             /** @description Probability density for the tile */
             probdensity: number;
@@ -40757,7 +41108,7 @@ export interface components {
             data?: components["schemas"]["SpatialCatalogEntryTile"][];
         };
         SpatialCatalogEntryTileNoID: {
-            /** @description Catalog entry name */
+            catalog_id: number;
             entry_name: string;
             /** @description Probability density for the tile */
             probdensity: number;
@@ -40779,6 +41130,8 @@ export interface components {
             readonly entries?: components["schemas"]["SpatialCatalogEntry"][];
             /** @description Name of the catalog. */
             catalog_name: string;
+            kind?: string;
+            url?: string | null;
         };
         SingleSpatialCatalogNoID: {
             /** @enum {string} */
@@ -44593,6 +44946,162 @@ export interface components {
              */
             endDate: string | null;
         };
+        /** LocalCatalogResponse */
+        LocalCatalogResponse: {
+            /** Id */
+            id: string;
+            /** Legacy Id */
+            legacy_id: number;
+            /** Name */
+            name: string;
+            /**
+             * Geometry
+             * @enum {string}
+             */
+            geometry: "point" | "footprint";
+            /** Url */
+            url: string | null;
+            /** Release */
+            release: string | null;
+            /** Entries Count */
+            entries_count: number | null;
+        };
+        /** LocalCatalogListResponse */
+        LocalCatalogListResponse: components["schemas"]["LocalCatalogResponse"][];
+        /** CatalogMatchResponse */
+        CatalogMatchResponse: {
+            /** Catalog */
+            catalog: string;
+            /** Catalog Name */
+            catalog_name: string;
+            /** Release */
+            release: string | null;
+            /** External Id */
+            external_id: string;
+            /** Name */
+            name: string;
+            /** Ra */
+            ra: number | null;
+            /** Dec */
+            dec: number | null;
+            /**
+             * Matched Alias
+             * @default null
+             */
+            matched_alias: string | null;
+            /**
+             * Match Type
+             * @default null
+             * @enum {string|null}
+             */
+            match_type: "point" | "footprint" | null;
+            /**
+             * Separation Arcsec
+             * @default null
+             */
+            separation_arcsec: number | null;
+            /**
+             * Object Type
+             * @default null
+             */
+            object_type: string | null;
+            /**
+             * Redshift
+             * @default null
+             */
+            redshift: number | null;
+            /**
+             * Coordinate Bibcode
+             * @default null
+             */
+            coordinate_bibcode: string | null;
+            /**
+             * Url
+             * @default null
+             */
+            url: string | null;
+        };
+        /** CatalogSearchResponse */
+        CatalogSearchResponse: {
+            /** Matches */
+            matches: components["schemas"]["CatalogMatchResponse"][];
+            /** Truncated */
+            truncated: boolean;
+        };
+        /** CatalogUploadFile */
+        CatalogUploadFile: {
+            /** Size */
+            size: number;
+            /** Sha256 */
+            sha256: string;
+            /**
+             * Encoding
+             * @default identity
+             * @enum {string}
+             */
+            encoding: "identity" | "gzip";
+        };
+        /** CatalogUploadManifest */
+        CatalogUploadManifest: {
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "galaxy" | "simbad";
+            /**
+             * Catalog Name
+             * @default null
+             */
+            catalog_name: string | null;
+            /**
+             * Release
+             * @default null
+             */
+            release: string | null;
+            /**
+             * Group Ids
+             * @default null
+             */
+            group_ids: number[] | null;
+            /** Files */
+            files: {
+                [key: string]: components["schemas"]["CatalogUploadFile"];
+            };
+        };
+        /** CatalogUploadResult */
+        CatalogUploadResult: {
+            /** Rows Imported */
+            rows_imported: number;
+            /**
+             * Rows Skipped
+             * @default null
+             */
+            rows_skipped: number | null;
+            /**
+             * Negative Redshifts
+             * @default null
+             */
+            negative_redshifts: number | null;
+        };
+        /** CatalogUploadStatus */
+        CatalogUploadStatus: {
+            /** Id */
+            id: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "uploading" | "loading" | "complete" | "failed";
+            /** Chunk Size */
+            chunk_size: number;
+            /** Received */
+            received: {
+                [key: string]: number[];
+            };
+            result: components["schemas"]["CatalogUploadResult"];
+            /** Error */
+            error: string | null;
+        };
         /**
          * CatalogQueryPostBody
          * @description Request body for submitting a catalog query.
@@ -45667,24 +46176,6 @@ export interface components {
              * @default false
              */
             refreshRequests: boolean;
-        };
-        /**
-         * GalaxyCatalogFitsPostBody
-         * @description Request body for uploading galaxies from a FITS catalog.
-         */
-        GalaxyCatalogFitsPostBody: {
-            /**
-             * File Name
-             * @description Name of the .fits file containing the galaxies (in the data directory).
-             * @default null
-             */
-            file_name: string | null;
-            /**
-             * File Url
-             * @description URL of the .fits file containing the galaxies.
-             * @default null
-             */
-            file_url: string | null;
         };
         /**
          * GalaxyASCIIFilePostBody
