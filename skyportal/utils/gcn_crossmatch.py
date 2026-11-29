@@ -30,8 +30,10 @@ Configuration is passed in explicitly for the same reason.
 
 import json
 import math
+import re
 import traceback
 from datetime import datetime, timedelta
+from itertools import batched
 
 import arrow
 import healpy
@@ -39,6 +41,7 @@ import numpy as np
 import sqlalchemy as sa
 from astropy.time import Time
 from sqlalchemy.dialects.postgresql import JSONB, JSONPATH
+from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.orm import selectinload, undefer
 from sqlalchemy.orm.attributes import flag_modified
 
@@ -62,6 +65,7 @@ from skyportal.models import (
     Obj,
     User,
 )
+from skyportal.models.gcn import gcn_crossmatch_alert_associations
 from skyportal.utils.crossmatch import (
     DEFAULT_CUMPROB,
     cone_from_localization_name,
@@ -261,6 +265,37 @@ def crossmatch_enabled(filter_):
     )
 
 
+def association_detection(filter_):
+    settings = (filter_.altdata or {}).get(CROSSMATCH_ALTDATA_KEY) or {}
+    return settings.get("associate_on_detection") if settings.get("enabled") else None
+
+
+def valid_association_detection(detection):
+    if not isinstance(detection, dict):
+        return False
+    field, number = detection.get("field"), detection.get("number")
+    window = detection.get("first_point_window_days")
+    return (
+        isinstance(field, str)
+        and re.fullmatch(r"[A-Za-z_][A-Za-z_0-9]*(\.[A-Za-z_][A-Za-z_0-9]*)*", field)
+        is not None
+        and type(number) is int
+        and 0 < number <= 2**31 - 1
+        and (
+            window is None
+            or (
+                isinstance(window, list)
+                and len(window) == 2
+                and all(
+                    isinstance(v, int | float) and not isinstance(v, bool)
+                    for v in window
+                )
+                and window[0] <= window[1]
+            )
+        )
+    )
+
+
 def event_matches(filter_, event, localization):
     """Whether this filter should be run against this event.
 
@@ -429,6 +464,7 @@ def build_annotation_data(
     archival=False,
     distance_at=None,
     credible_level=None,
+    association_position=None,
 ):
     """Event-relative and alert-quality values for one matched alert.
 
@@ -443,7 +479,7 @@ def build_annotation_data(
     if credible_level is not None:
         data["credible_level"] = credible_level
 
-    position = alert_position(alert)
+    position = association_position or alert_position(alert)
     if position is not None:
         # A region search has no centre to measure from, so the distance fields
         # are omitted rather than filled with a number that means nothing. Key
@@ -590,7 +626,9 @@ async def annotate_match(
         return later
 
 
-async def ensure_candidate(session, user, alert, obj_id, filter_id, survey=None):
+async def ensure_candidate(
+    session, user, alert, obj_id, filter_id, survey=None, association_position=None
+):
     """Create the Obj (if new) and a Candidate for it, without saving a Source.
 
     A match is something for a human to scan, not something already accepted:
@@ -602,7 +640,7 @@ async def ensure_candidate(session, user, alert, obj_id, filter_id, survey=None)
     Returns True if a candidate now exists for this (obj, filter, epoch).
     """
     candidate = _candidate(alert)
-    position = alert_position(alert)
+    position = association_position or alert_position(alert)
 
     obj = await session.scalar(sa.select(Obj).where(Obj.id == obj_id))
     if obj is None:
@@ -716,6 +754,88 @@ async def load_skymap(session, localization):
         await session.refresh(localization, SKYMAP_COLUMNS)
 
 
+def alert_field(alert, path):
+    value = alert
+    for part in path.split("."):
+        if not isinstance(value, dict):
+            return None
+        value = value.get(part)
+    return value
+
+
+async def find_alert_associations(
+    session,
+    localization,
+    state_id,
+    detection,
+    find_alerts,
+    jd_start,
+    jd_end,
+    cumprob,
+    first_point=(),
+):
+    table = gcn_crossmatch_alert_associations
+    field, number = detection["field"], detection["number"]
+    query = sa.select(table).where(
+        table.c.state_id == state_id,
+        table.c.count_field == field,
+        table.c.detection_number == number,
+    )
+    existing = {row.object_id: row for row in (await session.execute(query)).all()}
+    match = {field: number}
+    if existing:
+        match = {"$and": [match, {"objectId": {"$nin": list(existing)}}]}
+    projection = with_fields_projected(
+        [{"$project": {"objectId": 1, "candidate": 1, "coordinates": 1}}], (field,)
+    )
+    candidates = {}
+    for alert in find_alerts([{"$match": match}, *first_point, *projection]):
+        object_id = alert_object_id(alert)
+        jd = alert_jd(alert)
+        position = alert_position(alert)
+        earlier = candidates.get(object_id)
+        if (
+            object_id is not None
+            and object_id not in existing
+            and jd is not None
+            and jd_start <= jd <= jd_end
+            and position is not None
+            and alert_field(alert, field) == number
+            and (earlier is None or jd < earlier[0])
+        ):
+            candidates[object_id] = (jd, position)
+    ids = list(candidates)
+    levels = await credible_levels_in_localization(
+        session,
+        localization,
+        [candidates[obj_id][1] for obj_id in ids],
+        cumprob=cumprob,
+    )
+    if levels:
+        rows = []
+        for index, level in levels.items():
+            object_id = ids[index]
+            jd, (ra, dec) = candidates[object_id]
+            rows.append(
+                {
+                    "state_id": state_id,
+                    "count_field": field,
+                    "detection_number": number,
+                    "object_id": object_id,
+                    "alert_jd": jd,
+                    "ra": ra,
+                    "dec": dec,
+                    "credible_level": level,
+                }
+            )
+        await session.execute(pg_insert(table).on_conflict_do_nothing(), rows)
+        # A failed science pass must leave the association available for retry.
+        await session.commit()
+        # Use the stored winner when another worker admitted the same object.
+        existing = {row.object_id: row for row in (await session.execute(query)).all()}
+    return existing
+
+
 async def process_event_filter(
     session, user, event, localization, filter_, state, config=None, archival=False
 ):
@@ -808,6 +928,9 @@ async def process_event_filter(
     permissions = survey_permissions([filter_.stream] if filter_.stream else [])
 
     implements = broker.broker_class.implements()
+    detection = None if archival else association_detection(filter_)
+    reuse_associations = detection is not None
+    associations = {}
 
     if implements.get("filter_pipeline") == "mongo":
         # Preferred path: run the quality cuts as a broker-side filter pipeline,
@@ -839,29 +962,78 @@ async def process_event_filter(
         # Last: it reads the joined alert history, which the earlier stages
         # have already shrunk.
         detections = detection_count_stages(event_jd, min_detections)
-        result = broker.broker_class.test_filter(
-            broker,
-            session,
-            pipeline=(
-                [cone_match_stage(ra0, dec0, radius), *history, *cuts, *detections]
-                if cone is not None
-                else [*history, *cuts, *detections]
-            ),
-            # BOOM prepends the region match itself, so the cuts reach it
-            # unchanged and a skymap event runs the same versioned filter a
-            # cone event does.
-            moc_ascii=(moc_ascii(moc) if moc is not None else None),
-            survey=survey,
-            permissions=permissions,
-            start_jd=jd_start,
-            end_jd=jd_end,
-            sort_by="candidate.jd",
-            sort_order=str(conf(config, "sort_order")),
-            limit=int(conf(config, "max_alerts")),
-        )
-        alerts = (
-            result.get("results", []) if isinstance(result, dict) else (result or [])
-        )
+        region = [cone_match_stage(ra0, dec0, radius)] if cone is not None else []
+        region_moc = moc_ascii(moc) if moc is not None else None
+
+        def query_broker(pipeline, search_moc, start_jd=jd_start):
+            result = broker.broker_class.test_filter(
+                broker,
+                session,
+                pipeline=pipeline,
+                moc_ascii=search_moc,
+                survey=survey,
+                permissions=permissions,
+                start_jd=start_jd,
+                end_jd=jd_end,
+                sort_by="candidate.jd",
+                sort_order=str(conf(config, "sort_order")),
+                limit=int(conf(config, "max_alerts")),
+            )
+            return (
+                result.get("results", [])
+                if isinstance(result, dict)
+                else (result or [])
+            )
+
+        science = [*history, *cuts, *detections]
+        if reuse_associations:
+            max_cl = conf(config, "max_credible_level")
+            association_level = (
+                cumprob if max_cl is None else min(cumprob, float(max_cl))
+            )
+            associations = await find_alert_associations(
+                session,
+                localization,
+                state.id,
+                detection,
+                lambda stages: query_broker([*region, *stages], region_moc),
+                jd_start,
+                jd_end,
+                association_level,
+                first_point=first_point_window_stages(
+                    event_jd, detection.get("first_point_window_days")
+                ),
+            )
+            earliest = event_jd - float(conf(config, "delta_t_before"))
+            associations = {
+                obj_id: row
+                for obj_id, row in associations.items()
+                if earliest <= row.alert_jd <= jd_end
+                and row.credible_level <= association_level
+            }
+            alerts = []
+            if associations and not cuts_source.startswith("broker filter "):
+                raise ValueError(
+                    f"Cannot evaluate crossmatch science cuts: {cuts_source}"
+                )
+            for object_ids in batched(associations, 250):
+                start = max(
+                    jd_start,
+                    min(associations[obj_id].alert_jd for obj_id in object_ids),
+                )
+                if start < jd_end:
+                    alerts.extend(
+                        query_broker(
+                            [
+                                {"$match": {"objectId": {"$in": list(object_ids)}}},
+                                *science,
+                            ],
+                            None,
+                            start_jd=start,
+                        )
+                    )
+        else:
+            alerts = query_broker([*region, *science], region_moc)
         log(
             f"{filter_.name} via {broker.name}: {len(alerts)} alert(s) for "
             f"{event.dateobs} using {cuts_source}"
@@ -889,7 +1061,7 @@ async def process_event_filter(
     # may ignore it), so the window is re-checked here. Skipping this check would
     # let an unbounded provider match alerts years from the event and annotate
     # them with a delta_t to match -- a failure that reads as data, not as a bug.
-    positions, keep = [], []
+    positions, keep, levels = [], [], {}
     undated = 0
     for alert in alerts:
         position = alert_position(alert)
@@ -904,6 +1076,11 @@ async def process_event_filter(
             continue
         if not (jd_start <= jd <= jd_end):
             continue
+        if reuse_associations:
+            association = associations.get(object_id)
+            if association is None or jd < association.alert_jd:
+                continue
+            levels[len(keep)] = association.credible_level
         positions.append(position)
         keep.append(alert)
 
@@ -915,12 +1092,10 @@ async def process_event_filter(
 
     # Geometry once, at the widest region this filter accepts; the cuts below
     # are arithmetic on the credible level it returns.
-    levels = await credible_levels_in_localization(
-        session,
-        localization,
-        positions,
-        cumprob=cumprob,
-    )
+    if not reuse_associations:
+        levels = await credible_levels_in_localization(
+            session, localization, positions, cumprob=cumprob
+        )
 
     max_cl = conf(config, "max_credible_level")
     if max_cl is not None:
@@ -956,6 +1131,10 @@ async def process_event_filter(
     for index in sorted(levels):
         alert = keep[index]
         object_id = alert_object_id(alert)
+        association = associations.get(object_id)
+        association_position = (
+            (association.ra, association.dec) if association is not None else None
+        )
         try:
             if not archival and await already_matched(
                 session,
@@ -984,6 +1163,7 @@ async def process_event_filter(
                 object_id,
                 filter_.id,
                 survey=survey,
+                association_position=association_position,
             )
             await ingest_match_photometry(
                 session, user, broker, object_id, survey, permissions
@@ -1004,6 +1184,7 @@ async def process_event_filter(
                     archival=archival,
                     distance_at=distance_at,
                     credible_level=levels[index],
+                    association_position=association_position,
                 ),
             )
             proposed = await propose_association(
@@ -1218,6 +1399,25 @@ async def retract_superseded_matches(
         )
     ).all()
 
+    anchors = {}
+    detection = association_detection(filter_)
+    if rows and detection is not None:
+        table = gcn_crossmatch_alert_associations
+        state = GcnEventCrossmatchState
+        anchor_rows = await session.execute(
+            sa.select(table.c.object_id, state.localization_id, table.c.credible_level)
+            .join(state, state.id == table.c.state_id)
+            .where(
+                state.gcnevent_id == event.id,
+                state.filter_id == filter_.id,
+                table.c.count_field == detection["field"],
+                table.c.detection_number == detection["number"],
+            )
+        )
+        for object_id, localization_id, level in anchor_rows:
+            anchors.setdefault(object_id, []).append((localization_id, level))
+    searchable_ids = {loc.id for loc in localizations}
+
     retracted = 0
     for annotation, ra, dec in rows:
         data = dict(annotation.data or {})
@@ -1230,18 +1430,23 @@ async def retract_superseded_matches(
             continue
 
         # Inside any one of the regions still searched is enough to keep it.
-        still_matches = False
-        for localization in localizations:
-            levels = await credible_levels_in_localization(
-                session, localization, [(ra, dec)], cumprob=cumprob
+        if annotation.obj_id in anchors:
+            threshold = cumprob if max_cl is None else min(cumprob, float(max_cl))
+            still_matches = any(
+                loc_id in searchable_ids and level <= threshold
+                for loc_id, level in anchors[annotation.obj_id]
             )
-            level = levels.get(0)
-            if level is None:
-                continue
-            if max_cl is not None and level > float(max_cl):
-                continue
-            still_matches = True
-            break
+        else:
+            still_matches = False
+            for localization in localizations:
+                levels = await credible_levels_in_localization(
+                    session, localization, [(ra, dec)], cumprob=cumprob
+                )
+                level = levels.get(0)
+                if level is None or (max_cl is not None and level > float(max_cl)):
+                    continue
+                still_matches = True
+                break
         if still_matches:
             continue
 
@@ -1432,6 +1637,13 @@ async def run_cycle(config=None, user_id=1):
                     "its stream names no survey "
                     "(needs altdata.collection, e.g. ZTF_alerts)"
                 )
+            elif (detection := association_detection(f)) is not None:
+                if not valid_association_detection(detection):
+                    problem = "associate_on_detection needs a field path, a positive integer number and an optional [start, end] first_point_window_days"
+                elif (
+                    f.broker.broker_class.implements().get("filter_pipeline") != "mongo"
+                ):
+                    problem = "associate_on_detection requires a Mongo broker"
             if problem:
                 report_once(
                     f"filter:{f.id}",
@@ -1593,6 +1805,7 @@ async def run_cycle(config=None, user_id=1):
                         # flagged as such the first time anyone looks at it.
                         if (
                             conf(settings, "archival")
+                            and association_detection(filter_) is None
                             and conf(settings, "max_days_to_first_detection") is None
                             and not state.archival_done
                         ):
@@ -1829,6 +2042,30 @@ def history_window_stages(event_jd, max_days_to_first, max_span_days):
             }
         )
     return stages
+
+
+FIRST_POINT_FIELDS = (
+    "properties.multisurvey_detection_history.first_pos_jd",
+    "properties.detection_history.first_activity_jd",
+)
+
+
+def first_point_window_stages(event_jd, window):
+    if not window:
+        return []
+    first = {"$min": [f"${field}" for field in FIRST_POINT_FIELDS]}
+    return [
+        {
+            "$match": {
+                "$expr": {
+                    "$and": [
+                        {"$gte": [first, float(event_jd) + float(window[0])]},
+                        {"$lte": [first, float(event_jd) + float(window[1])]},
+                    ]
+                }
+            }
+        }
+    ]
 
 
 # The signal-to-noise at which a forced-photometry epoch counts as a
