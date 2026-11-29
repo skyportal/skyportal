@@ -26,7 +26,7 @@ import ExpandMoreIcon from "@mui/icons-material/ExpandMore";
 import Typography from "@mui/material/Typography";
 
 import CircularProgress from "@mui/material/CircularProgress";
-import AddIcon from "@mui/icons-material/Add";
+import ContentCopyIcon from "@mui/icons-material/ContentCopy";
 import Menu from "@mui/material/Menu";
 import Divider from "@mui/material/Divider";
 import ListItemIcon from "@mui/material/ListItemIcon";
@@ -74,7 +74,7 @@ import UpdateSourceSummary from "./UpdateSourceSummary";
 import UpdateSourceT0 from "./UpdateSourceT0";
 import UpdateSourceTNS from "./UpdateSourceTNS";
 import WithholdFromTNS from "./WithholdFromTNS";
-import AssociatedObjs from "./AssociatedObjs";
+import AssociatedObjs, { LinkedObjChip } from "./AssociatedObjs";
 import StartBotSummary from "../StartBotSummary";
 import SourceGCNCrossmatchList from "./SourceGCNCrossmatchList";
 import SourceRedshift from "./SourceRedshift";
@@ -807,32 +807,27 @@ const SourceContent = ({ source }: SourceContentProps) => {
                     (duplicate: any) => (
                       <Box
                         key={duplicate.obj_id}
-                        sx={{ display: "inline-flex", alignItems: "center" }}
+                        sx={{
+                          position: "relative",
+                          display: "flex",
+                          mr: isReadOnly ? 0 : 1.5,
+                        }}
                       >
-                        <Tooltip
-                          title={`${duplicate.separation.toFixed(2)}″ away`}
-                        >
-                          <Chip
-                            size="small"
-                            variant="outlined"
-                            clickable
-                            component={Link}
-                            to={`/source/${duplicate.obj_id}`}
-                            label={duplicate.obj_id}
-                          />
-                        </Tooltip>
+                        <LinkedObjChip obj={duplicate} testId="duplicate-obj" />
                         {!isReadOnly && (
-                          <Tooltip title="Copy its photometry here">
-                            <IconButton
-                              size="small"
-                              name={`copySourceButton${duplicate.obj_id}`}
-                              onClick={() =>
-                                setCopyPhotometryDuplicate(duplicate)
-                              }
-                            >
-                              <AddIcon sx={{ fontSize: "1rem" }} />
-                            </IconButton>
-                          </Tooltip>
+                          <HoverAction>
+                            <Tooltip title="Copy its photometry here">
+                              <IconButton
+                                size="small"
+                                name={`copySourceButton${duplicate.obj_id}`}
+                                onClick={() =>
+                                  setCopyPhotometryDuplicate(duplicate)
+                                }
+                              >
+                                <ContentCopyIcon />
+                              </IconButton>
+                            </Tooltip>
+                          </HoverAction>
                         )}
                       </Box>
                     ),
