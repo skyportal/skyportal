@@ -308,8 +308,8 @@ const SourceContent = ({ source }: SourceContentProps) => {
   });
   const { data: taxonomyList = [] } = useGetTaxonomiesQuery();
 
-  const [copyPhotometryDialogOpen, setCopyPhotometryDialogOpen] =
-    useState(false);
+  const [copyPhotometryDuplicate, setCopyPhotometryDuplicate] =
+    useState<any>(null);
   const [sendToDialogOpen, setSendToDialogOpen] = useState(false);
 
   // Needed for buttons that open popover menus, indicates where the popover should be anchored
@@ -822,33 +822,31 @@ const SourceContent = ({ source }: SourceContentProps) => {
                           />
                         </Tooltip>
                         {!isReadOnly && (
-                          <>
-                            <Tooltip title="Copy its photometry here">
-                              <IconButton
-                                size="small"
-                                name={`copySourceButton${duplicate.obj_id}`}
-                                onClick={() =>
-                                  setCopyPhotometryDialogOpen(true)
-                                }
-                              >
-                                <AddIcon sx={{ fontSize: "1rem" }} />
-                              </IconButton>
-                            </Tooltip>
-                            <CopyPhotometryDialog
-                              source={source}
-                              duplicate={duplicate}
-                              dialogOpen={copyPhotometryDialogOpen}
-                              closeDialog={() =>
-                                setCopyPhotometryDialogOpen(false)
+                          <Tooltip title="Copy its photometry here">
+                            <IconButton
+                              size="small"
+                              name={`copySourceButton${duplicate.obj_id}`}
+                              onClick={() =>
+                                setCopyPhotometryDuplicate(duplicate)
                               }
-                            />
-                          </>
+                            >
+                              <AddIcon sx={{ fontSize: "1rem" }} />
+                            </IconButton>
+                          </Tooltip>
                         )}
                       </Box>
                     ),
                   )}
                 </Box>
               </Box>
+            )}
+            {copyPhotometryDuplicate && (
+              <CopyPhotometryDialog
+                source={source}
+                duplicate={copyPhotometryDuplicate}
+                dialogOpen
+                closeDialog={() => setCopyPhotometryDuplicate(null)}
+              />
             )}
             {source?.associated_objs?.length > 0 && (
               <Box className={classes.linkedObjs}>

@@ -77,7 +77,7 @@ const CopyPhotometryDialog = ({
   return (
     <>
       <Dialog open={dialogOpen} onClose={() => closeDialog()}>
-        <DialogTitle>Copy photometry to selected groups:</DialogTitle>
+        <DialogTitle>Copy photometry from {duplicate.obj_id}</DialogTitle>
         <DialogContent>
           <form onSubmit={handleSubmit(onSubmit)}>
             {(errors["inviteGroupIds"] || errors["unsaveGroupIds"]) && (
