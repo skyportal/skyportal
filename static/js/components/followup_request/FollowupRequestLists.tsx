@@ -144,7 +144,7 @@ const FollowupRequestLists = ({
     disableColumnMenu: true,
     renderCell: ({ row }: any) => {
       if (associatedIds.has(row.id)) {
-        return actions === "delete" ? (
+        return actions === "update" ? (
           <Box sx={{ display: "flex", alignItems: "center", height: "100%" }}>
             <MatchingSourceHelp objId={row.obj_id} survey={row.survey} />
           </Box>
