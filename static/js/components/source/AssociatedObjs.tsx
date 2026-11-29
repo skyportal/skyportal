@@ -78,19 +78,16 @@ export const MatchingSourceHelp = ({
   <Tooltip
     title={
       <>
-        <div>From a matching source</div>
-        <div>
-          {survey && <b>{survey} </b>}
-          <MuiLink
-            component={Link}
-            to={`/source/${objId}`}
-            color="inherit"
-            underline="none"
-            sx={{ fontWeight: 600 }}
-          >
-            {objId}
-          </MuiLink>
-        </div>
+        <div>{`From a ${survey ? `${survey} ` : ""}matching source`}</div>
+        <MuiLink
+          component={Link}
+          to={`/source/${objId}`}
+          color="inherit"
+          underline="none"
+          sx={{ fontWeight: 600 }}
+        >
+          {objId}
+        </MuiLink>
       </>
     }
   >
