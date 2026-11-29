@@ -61,6 +61,12 @@ from .catalog_services import (
     GaiaPhotometricAlertsQueryHandler,
     SwiftLSXPSQueryHandler,
 )
+from .catalog_upload import (
+    CatalogUploadChunkHandler,
+    CatalogUploadFinalizeHandler,
+    CatalogUploadHandler,
+    CatalogUploadStatusHandler,
+)
 from .classification import (
     ClassificationHandler,
     ClassificationVotesHandler,
@@ -111,8 +117,6 @@ from .followup_request import (
 from .galaxy import (
     GalaxyASCIIFileHandler,
     GalaxyCatalogHandler,
-    GalaxyNEDHandler,
-    GalaxyRegaladeHandler,
     ObjHostHandler,
 )
 from .gcn import (
@@ -166,6 +170,11 @@ from .instrument_log import (
 )
 from .invalid import InvalidEndpointHandler
 from .invitations import InvitationHandler
+from .local_catalog import (
+    LocalCatalogCrossmatchHandler,
+    LocalCatalogHandler,
+    LocalCatalogResolveHandler,
+)
 from .metrics import MetricsHandler
 from .mmadetector import (
     MMADetectorHandler,
