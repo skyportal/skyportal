@@ -26,7 +26,6 @@ import ExpandMoreIcon from "@mui/icons-material/ExpandMore";
 import Typography from "@mui/material/Typography";
 
 import CircularProgress from "@mui/material/CircularProgress";
-import ContentCopyIcon from "@mui/icons-material/ContentCopy";
 import Menu from "@mui/material/Menu";
 import Divider from "@mui/material/Divider";
 import ListItemIcon from "@mui/material/ListItemIcon";
@@ -819,31 +818,25 @@ const SourceContent = ({ source }: SourceContentProps) => {
             {sourceDuplicatesWithoutAssociatedObjs.length > 0 && (
               <LinkedObjsRow label="Possible duplicate of">
                 {sourceDuplicatesWithoutAssociatedObjs.map((duplicate: any) => (
-                  <Box
+                  <LinkedObjChip
                     key={duplicate.obj_id}
-                    sx={{
-                      position: "relative",
-                      display: "flex",
-                      mr: isReadOnly ? 0 : 1.5,
-                    }}
-                  >
-                    <LinkedObjChip obj={duplicate} testId="duplicate-obj" />
-                    {!isReadOnly && (
-                      <HoverAction>
-                        <Tooltip title="Copy its photometry here">
-                          <IconButton
-                            size="small"
-                            name={`copySourceButton${duplicate.obj_id}`}
-                            onClick={() =>
-                              setCopyPhotometryDuplicate(duplicate)
-                            }
-                          >
-                            <ContentCopyIcon />
-                          </IconButton>
-                        </Tooltip>
-                      </HoverAction>
-                    )}
-                  </Box>
+                    obj={duplicate}
+                    testId="duplicate-obj"
+                    action={
+                      !isReadOnly && (
+                        <Button
+                          size="small"
+                          variant="outlined"
+                          color="inherit"
+                          name={`copySourceButton${duplicate.obj_id}`}
+                          onClick={() => setCopyPhotometryDuplicate(duplicate)}
+                          sx={{ textTransform: "none", py: 0 }}
+                        >
+                          Copy photometry here
+                        </Button>
+                      )
+                    }
+                  />
                 ))}
               </LinkedObjsRow>
             )}

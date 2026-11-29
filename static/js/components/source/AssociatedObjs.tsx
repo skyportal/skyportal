@@ -12,11 +12,27 @@ interface LinkedObj {
 export const LinkedObjChip = ({
   obj,
   testId,
+  action,
 }: {
   obj: LinkedObj;
   testId: string;
+  action?: React.ReactNode;
 }) => (
-  <Tooltip title={`${obj.obj_id}, ${obj.separation.toFixed(2)}″ away`}>
+  <Tooltip
+    title={
+      <Box
+        sx={{
+          display: "flex",
+          flexDirection: "column",
+          alignItems: "flex-start",
+          gap: 0.5,
+        }}
+      >
+        {`${obj.obj_id}, ${obj.separation.toFixed(2)}″ away`}
+        {action}
+      </Box>
+    }
+  >
     <Chip
       size="small"
       variant="outlined"
