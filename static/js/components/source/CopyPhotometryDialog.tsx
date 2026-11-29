@@ -1,6 +1,7 @@
 import { useGetGroupsQuery } from "../../ducks/groups";
 import { Controller, useForm } from "react-hook-form";
 
+import Box from "@mui/material/Box";
 import Dialog from "@mui/material/Dialog";
 import DialogContent from "@mui/material/DialogContent";
 import DialogTitle from "@mui/material/DialogTitle";
@@ -75,47 +76,45 @@ const CopyPhotometryDialog = ({
   };
 
   return (
-    <>
-      <Dialog open={dialogOpen} onClose={() => closeDialog()}>
-        <DialogTitle>Copy photometry from {duplicate.obj_id}</DialogTitle>
-        <DialogContent>
-          <form onSubmit={handleSubmit(onSubmit)}>
-            {errors["groupIds"] && (
-              <FormValidationError message="Select at least one group." />
-            )}
-            {savedGroups.map((savedGroup: any, idx: number) => (
-              <FormControlLabel
-                key={savedGroup.id}
-                control={
-                  <Controller
-                    render={({ field: { onChange, value } }) => (
-                      <Checkbox
-                        onChange={(event) => onChange(event.target.checked)}
-                        checked={value}
-                      />
-                    )}
-                    name={`groupIds[${idx}]`}
-                    control={control}
-                    rules={{ validate: validateGroups }}
-                    defaultValue={false}
-                  />
-                }
-                label={savedGroup.name}
-              />
-            ))}
-            <div style={{ textAlign: "center" }}>
-              <Button
-                secondary
-                type="submit"
-                name={`copyPhotometryButton_${source.id}`}
-              >
-                Save
-              </Button>
-            </div>
-          </form>
-        </DialogContent>
-      </Dialog>
-    </>
+    <Dialog open={dialogOpen} onClose={() => closeDialog()}>
+      <DialogTitle>Copy photometry from {duplicate.obj_id}</DialogTitle>
+      <DialogContent>
+        <form onSubmit={handleSubmit(onSubmit)}>
+          {errors["groupIds"] && (
+            <FormValidationError message="Select at least one group." />
+          )}
+          {savedGroups.map((savedGroup: any, idx: number) => (
+            <FormControlLabel
+              key={savedGroup.id}
+              control={
+                <Controller
+                  render={({ field: { onChange, value } }) => (
+                    <Checkbox
+                      onChange={(event) => onChange(event.target.checked)}
+                      checked={value}
+                    />
+                  )}
+                  name={`groupIds[${idx}]`}
+                  control={control}
+                  rules={{ validate: validateGroups }}
+                  defaultValue={false}
+                />
+              }
+              label={savedGroup.name}
+            />
+          ))}
+          <Box sx={{ textAlign: "center" }}>
+            <Button
+              secondary
+              type="submit"
+              name={`copyPhotometryButton_${source.id}`}
+            >
+              Save
+            </Button>
+          </Box>
+        </form>
+      </DialogContent>
+    </Dialog>
   );
 };
 

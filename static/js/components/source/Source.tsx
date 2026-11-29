@@ -218,18 +218,6 @@ export const useSourceStyles = makeStyles()((theme) => ({
     minHeight: theme.spacing(4),
     "& > .MuiChip-root + *": { marginLeft: theme.spacing(0.5) },
   },
-  linkedObjs: {
-    flexBasis: "100%",
-    display: "flex",
-    alignItems: "center",
-    minHeight: theme.spacing(4),
-  },
-  linkedObjList: {
-    display: "flex",
-    flexWrap: "wrap",
-    alignItems: "center",
-    gap: "0.25rem 0.5rem",
-  },
   dmdlInfo: {
     flexWrap: "wrap",
     columnGap: "0.5rem",
@@ -246,6 +234,35 @@ export const useSourceStyles = makeStyles()((theme) => ({
     justifyContent: "center",
   },
 }));
+
+const LinkedObjsRow = ({
+  label,
+  children,
+}: {
+  label: string;
+  children: React.ReactNode;
+}) => (
+  <Box
+    sx={{
+      flexBasis: "100%",
+      display: "flex",
+      alignItems: "center",
+      minHeight: 32,
+    }}
+  >
+    <FieldLabel>{label}</FieldLabel>
+    <Box
+      sx={{
+        display: "flex",
+        flexWrap: "wrap",
+        alignItems: "center",
+        gap: "0.25rem 0.5rem",
+      }}
+    >
+      {children}
+    </Box>
+  </Box>
+);
 
 const HoverAction = ({ children }: { children: React.ReactNode }) => (
   <Box
@@ -800,40 +817,35 @@ const SourceContent = ({ source }: SourceContentProps) => {
               isReadOnly={isReadOnly}
             />
             {sourceDuplicatesWithoutAssociatedObjs.length > 0 && (
-              <Box className={classes.linkedObjs}>
-                <FieldLabel>Possible duplicate of</FieldLabel>
-                <Box className={classes.linkedObjList}>
-                  {sourceDuplicatesWithoutAssociatedObjs.map(
-                    (duplicate: any) => (
-                      <Box
-                        key={duplicate.obj_id}
-                        sx={{
-                          position: "relative",
-                          display: "flex",
-                          mr: isReadOnly ? 0 : 1.5,
-                        }}
-                      >
-                        <LinkedObjChip obj={duplicate} testId="duplicate-obj" />
-                        {!isReadOnly && (
-                          <HoverAction>
-                            <Tooltip title="Copy its photometry here">
-                              <IconButton
-                                size="small"
-                                name={`copySourceButton${duplicate.obj_id}`}
-                                onClick={() =>
-                                  setCopyPhotometryDuplicate(duplicate)
-                                }
-                              >
-                                <ContentCopyIcon />
-                              </IconButton>
-                            </Tooltip>
-                          </HoverAction>
-                        )}
-                      </Box>
-                    ),
-                  )}
-                </Box>
-              </Box>
+              <LinkedObjsRow label="Possible duplicate of">
+                {sourceDuplicatesWithoutAssociatedObjs.map((duplicate: any) => (
+                  <Box
+                    key={duplicate.obj_id}
+                    sx={{
+                      position: "relative",
+                      display: "flex",
+                      mr: isReadOnly ? 0 : 1.5,
+                    }}
+                  >
+                    <LinkedObjChip obj={duplicate} testId="duplicate-obj" />
+                    {!isReadOnly && (
+                      <HoverAction>
+                        <Tooltip title="Copy its photometry here">
+                          <IconButton
+                            size="small"
+                            name={`copySourceButton${duplicate.obj_id}`}
+                            onClick={() =>
+                              setCopyPhotometryDuplicate(duplicate)
+                            }
+                          >
+                            <ContentCopyIcon />
+                          </IconButton>
+                        </Tooltip>
+                      </HoverAction>
+                    )}
+                  </Box>
+                ))}
+              </LinkedObjsRow>
             )}
             {copyPhotometryDuplicate && (
               <CopyPhotometryDialog
@@ -844,12 +856,9 @@ const SourceContent = ({ source }: SourceContentProps) => {
               />
             )}
             {source?.associated_objs?.length > 0 && (
-              <Box className={classes.linkedObjs}>
-                <FieldLabel>Associated</FieldLabel>
-                <Box className={classes.linkedObjList}>
-                  <AssociatedObjs objs={source.associated_objs} />
-                </Box>
-              </Box>
+              <LinkedObjsRow label="Associated">
+                <AssociatedObjs objs={source.associated_objs} />
+              </LinkedObjsRow>
             )}
             {source.summary_history?.length > 0 &&
             currentUser?.preferences?.["showSimilarSources"] === true ? (
