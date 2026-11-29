@@ -109,6 +109,12 @@ in `config.yaml`. Any of them can be overridden per filter.
 | `credible_level`                   | `90`            | Contour used to bound non-cone localizations  |
 | `cumprob`                          | `0.95`          | Cumulative probability defining "inside"      |
 | `max_alerts`                       | `500`           | Cap per event, per broker, per pass           |
+| `min_lsst_alert_detections`        | Unset           | Minimum LSST DiaSource count for forward matches on Mongo-capable brokers |
+
+Set `min_lsst_alert_detections: 2` under a BOOM LSST filter's
+`altdata.gcn_crossmatch` to require two LSST DiaSources before matching a GCN
+event. Forced photometry and detections by other surveys do not count toward
+this minimum. A subsequent alert that meets the minimum can still match.
 
 ## Scanning the results
 

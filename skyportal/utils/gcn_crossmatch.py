@@ -111,6 +111,7 @@ DEFAULTS = {
     # photometry can supply them, so this is not ndethist alone. None leaves the
     # count to the broker-side filter.
     "min_detections": None,
+    "min_lsst_alert_detections": None,
     # Notice types whose localizations this filter ignores. Fermi reports a
     # flight position within seconds and a ground position later, and the ground
     # position supersedes it: the flight one is tens of degrees across, so a
@@ -839,14 +840,12 @@ async def process_event_filter(
         # Last: it reads the joined alert history, which the earlier stages
         # have already shrunk.
         detections = detection_count_stages(event_jd, min_detections)
+        region = [cone_match_stage(ra0, dec0, radius)] if cone is not None else []
+        alert_count = lsst_alert_count_stages(config, survey, archival)
         result = broker.broker_class.test_filter(
             broker,
             session,
-            pipeline=(
-                [cone_match_stage(ra0, dec0, radius), *history, *cuts, *detections]
-                if cone is not None
-                else [*history, *cuts, *detections]
-            ),
+            pipeline=[*region, *alert_count, *history, *cuts, *detections],
             # BOOM prepends the region match itself, so the cuts reach it
             # unchanged and a skymap event runs the same versioned filter a
             # cone event does.
@@ -1836,6 +1835,14 @@ def history_window_stages(event_jd, max_days_to_first, max_span_days):
 # so this is presently redundant -- it is stated to pin the meaning of "a
 # detection" here rather than inherit whatever the broker currently uses.
 FORCED_PHOT_SNR = 3.0
+
+
+def lsst_alert_count_stages(config, survey, archival):
+    minimum = conf(config, "min_lsst_alert_detections")
+    if survey != "LSST" or archival or minimum is None:
+        return []
+    # BOOM sets ndethist from diaObject.nDiaSources for the alert epoch.
+    return [{"$match": {"candidate.ndethist": {"$gte": int(minimum)}}}]
 
 
 def detection_count_stages(event_jd, min_detections):
