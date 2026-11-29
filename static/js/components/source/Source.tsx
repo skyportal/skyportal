@@ -1521,9 +1521,13 @@ const SourceContent = ({ source }: SourceContentProps) => {
               </Typography>
             </AccordionSummary>
             <AccordionDetails>
-              <div
-                className={classes.flexColumn}
-                style={{ overflow: "hidden" }}
+              <Box
+                sx={{
+                  display: "flex",
+                  flexDirection: "column",
+                  gap: 2,
+                  overflow: "hidden",
+                }}
               >
                 {!isReadOnly && (
                   <AssignmentForm
@@ -1536,7 +1540,7 @@ const SourceContent = ({ source }: SourceContentProps) => {
                   associatedAssignments={source.associated_assignments}
                   showEmptyMessage={isReadOnly}
                 />
-              </div>
+              </Box>
             </AccordionDetails>
           </Accordion>
         </Grid>

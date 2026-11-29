@@ -1,7 +1,8 @@
 import { useState } from "react";
 import IconButton from "@mui/material/IconButton";
-import DeleteIcon from "@mui/icons-material/Delete";
-import EditIcon from "@mui/icons-material/Edit";
+import Tooltip from "@mui/material/Tooltip";
+import DeleteOutlinedIcon from "@mui/icons-material/DeleteOutlined";
+import EditOutlinedIcon from "@mui/icons-material/EditOutlined";
 import Dialog from "@mui/material/Dialog";
 import DialogTitle from "@mui/material/DialogTitle";
 import DialogContent from "@mui/material/DialogContent";
@@ -207,6 +208,7 @@ const AssignmentList = ({
             variant="standard"
             disableUnderline
             size="small"
+            sx={{ fontSize: "0.875rem" }}
             value={params.value}
             onChange={(event) =>
               updateStatus(params.row.id, event.target.value)
@@ -263,15 +265,25 @@ const AssignmentList = ({
               alignItems: "center",
             }}
           >
-            <IconButton onClick={() => openEditDialog(assignment.id)}>
-              <EditIcon />
-            </IconButton>
-            <IconButton
-              id={`delete_button_assignment_${assignment.id}`}
-              onClick={() => openDeleteDialog(assignment.id)}
-            >
-              <DeleteIcon />
-            </IconButton>
+            <Tooltip title="Edit">
+              <IconButton
+                size="small"
+                color="primary"
+                onClick={() => openEditDialog(assignment.id)}
+              >
+                <EditOutlinedIcon fontSize="small" />
+              </IconButton>
+            </Tooltip>
+            <Tooltip title="Delete">
+              <IconButton
+                size="small"
+                color="error"
+                id={`delete_button_assignment_${assignment.id}`}
+                onClick={() => openDeleteDialog(assignment.id)}
+              >
+                <DeleteOutlinedIcon fontSize="small" />
+              </IconButton>
+            </Tooltip>
           </Box>
         );
       },
