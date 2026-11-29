@@ -175,11 +175,14 @@ def call_tool(token, name, arguments, offered, context_id=None):
         120,
         tool_name=name,
     )
-    return "\n".join(
+    text = "\n".join(
         block.get("text", "")
         for block in result.get("content", [])
         if block.get("type", "text") == "text"
     )
+    if result.get("isError"):
+        raise RuntimeError(text)
+    return text
 
 
 class SelectedModelUnavailable(RuntimeError):
