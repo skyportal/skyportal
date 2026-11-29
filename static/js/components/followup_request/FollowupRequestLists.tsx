@@ -2,6 +2,7 @@ import { useState } from "react";
 import { Link } from "react-router-dom";
 import Box from "@mui/material/Box";
 import Typography from "@mui/material/Typography";
+import { alpha } from "@mui/material/styles";
 
 import StyledDataGrid, { DataGridToolbar } from "../StyledDataGrid";
 import JsonCell from "../JsonCell";
@@ -176,8 +177,15 @@ const FollowupRequestLists = ({
             minWidth: 180,
             sortable: false,
             renderCell: ({ row }: any) =>
-              associatedIds.has(row.id) && (
+              associatedIds.has(row.id) ? (
                 <AssociatedObjChip objId={row.obj_id} survey={row.survey} />
+              ) : (
+                <Box
+                  component="span"
+                  sx={{ fontSize: "0.8rem", color: "text.secondary" }}
+                >
+                  This source
+                </Box>
               ),
           },
         ]
@@ -279,9 +287,14 @@ const FollowupRequestLists = ({
               {
                 fontWeight: 600,
               },
+            "& .associated-request": {
+              backgroundColor: alpha(theme.palette.warning.main, 0.08),
+              "&:hover": {
+                backgroundColor: alpha(theme.palette.warning.main, 0.14),
+              },
+            },
           }),
           {
-            "& .associated-request": { color: "text.secondary" },
             "& .MuiDataGrid-row--dynamicHeight > .MuiDataGrid-cell": {
               whiteSpace: "nowrap",
               overflow: "hidden",

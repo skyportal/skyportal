@@ -23,6 +23,7 @@ import {
 } from "../../ducks/source";
 import { useGetInstrumentsQuery } from "../../ducks/instruments";
 import Box from "@mui/material/Box";
+import { alpha } from "@mui/material/styles";
 
 const ASSIGNMENT_STATUSES = ["pending", "complete", "not observed"];
 
@@ -117,8 +118,15 @@ const AssignmentList = ({
             minWidth: 180,
             sortable: false,
             renderCell: ({ row }: any) =>
-              associatedIds.has(row.id) && (
+              associatedIds.has(row.id) ? (
                 <AssociatedObjChip objId={row.obj_id} survey={row.survey} />
+              ) : (
+                <Box
+                  component="span"
+                  sx={{ fontSize: "0.8rem", color: "text.secondary" }}
+                >
+                  This source
+                </Box>
               ),
           },
         ]
@@ -265,6 +273,17 @@ const AssignmentList = ({
         autoHeight
         rows={rows}
         columns={columns}
+        getRowClassName={({ row }: any) =>
+          associatedIds.has(row.id) ? "associated-assignment" : ""
+        }
+        sx={(theme: any) => ({
+          "& .associated-assignment": {
+            backgroundColor: alpha(theme.palette.warning.main, 0.08),
+            "&:hover": {
+              backgroundColor: alpha(theme.palette.warning.main, 0.14),
+            },
+          },
+        })}
         getRowId={(row: any) => row.id}
         showToolbar
       />
