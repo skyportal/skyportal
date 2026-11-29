@@ -115,8 +115,19 @@ def now_line():
     )
 
 
+def instance_line():
+    from skyportal.utils.app import cfg, get_app_base_url
+
+    return (
+        f"This SkyPortal instance is {cfg['app.title']}, at {get_app_base_url()}. "
+        "Your tools read with the asking person's own access, so what they return "
+        "is what that person can see: say what they can see, never what a token "
+        "of yours can."
+    )
+
+
 def system_prompt(context_type=None, context_id=None, user=None, detail=None):
-    lines = [SYSTEM_PROMPT, now_line()]
+    lines = [SYSTEM_PROMPT, instance_line(), now_line()]
     person = describe_user(user)
     if person:
         lines.append(f"The person asking is {person}, from their SkyPortal profile.")
