@@ -464,7 +464,11 @@ async def get_forced_photometry_request(handler, args):
 @tool(
     "get_sources",
     "Retrieve one source by ID, or search sources with filters. Results are "
-    "paginated (numPerPage, pageNumber).",
+    "paginated (numPerPage, pageNumber). A search lists only sources saved to "
+    "the user's groups, and a source's groups are only those of the user's "
+    "groups that saved it: an empty list does not mean nobody saved it. Every "
+    "user sees an object's position, aliases and TNS name; its photometry, "
+    "spectra, classifications and comments follow group sharing.",
     {
         "obj_id": _prop("string", "Source ID. If given, returns just that source."),
         "ra": _prop("number", "RA for cone search (decimal degrees)."),
@@ -519,7 +523,12 @@ async def get_forced_photometry_request(handler, args):
 async def get_sources(handler, args):
     obj_id = args.pop("obj_id", None)
     path = f"/api/sources/{obj_id}" if obj_id else "/api/sources"
-    return await handler.api("GET", path, query=args)
+    data = await handler.api("GET", path, query=args)
+    if obj_id and isinstance(data, dict) and not data.get("groups"):
+        data["groups_note"] = (
+            "None of the user's groups saved it; other groups may have."
+        )
+    return data
 
 
 @tool(
