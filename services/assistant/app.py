@@ -46,6 +46,7 @@ from skyportal.utils.assistant import (
     build_messages,
     chat_payload,
     condense,
+    decode_json_arguments,
     lift_active_pipeline,
     merge_deltas,
     offered_tools,
@@ -175,11 +176,14 @@ def call_tool(token, name, arguments, offered, context_id=None):
         120,
         tool_name=name,
     )
-    return "\n".join(
+    text = "\n".join(
         block.get("text", "")
         for block in result.get("content", [])
         if block.get("type", "text") == "text"
     )
+    if result.get("isError"):
+        raise RuntimeError(text)
+    return text
 
 
 class SelectedModelUnavailable(RuntimeError):
@@ -324,6 +328,9 @@ def answer(
     """The answer, the tools it took, any filter it built and the model that wrote it."""
     tools = [] if evidence_only else list_tools(token, context_type)
     offered = {tool["function"]["name"] for tool in tools}
+    parameters = {
+        tool["function"]["name"]: tool["function"]["parameters"] for tool in tools
+    }
     messages = build_messages(
         conversation, MAX_CONTEXT, context_type, context_id, user, detail
     )
@@ -349,7 +356,10 @@ def answer(
             name = call["function"]["name"]
             arguments, ok = {}, True
             try:
-                arguments = json.loads(call["function"]["arguments"] or "{}")
+                arguments = decode_json_arguments(
+                    json.loads(call["function"]["arguments"] or "{}"),
+                    parameters.get(name),
+                )
                 result = call_tool(token, name, arguments, offered, context_id)
             except Exception as exc:
                 ok = False

@@ -10,35 +10,49 @@ import Tooltip from "@mui/material/Tooltip";
 import LinkIcon from "@mui/icons-material/Link";
 import { alpha, Theme } from "@mui/material/styles";
 
-interface AssociatedObj {
+interface LinkedObj {
   obj_id: string;
   separation: number;
   survey?: string | null;
 }
 
-export const AssociatedObjChip = ({
-  objId,
-  survey,
-  title,
+export const LinkedObjChip = ({
+  obj,
+  testId,
+  action,
 }: {
-  objId: string;
-  survey?: string | null | undefined;
-  title?: string;
+  obj: LinkedObj;
+  testId: string;
+  action?: React.ReactNode;
 }) => (
-  <Tooltip title={title ?? objId}>
+  <Tooltip
+    title={
+      <Box
+        sx={{
+          display: "flex",
+          flexDirection: "column",
+          alignItems: "flex-start",
+          gap: 0.5,
+        }}
+      >
+        {`${obj.obj_id}, ${obj.separation.toFixed(2)}″ away`}
+        {action}
+      </Box>
+    }
+  >
     <Chip
       size="small"
       variant="outlined"
       clickable
       component={Link}
-      to={`/source/${objId}`}
-      data-testid="associated-obj"
+      to={`/source/${obj.obj_id}`}
+      data-testid={testId}
       label={
         <Box
           component="span"
           sx={{ display: "inline-flex", alignItems: "baseline", gap: 0.75 }}
         >
-          {survey && (
+          {obj.survey && (
             <Box
               component="span"
               sx={{
@@ -49,7 +63,7 @@ export const AssociatedObjChip = ({
                 color: "text.secondary",
               }}
             >
-              {survey}
+              {obj.survey}
             </Box>
           )}
           <Box
@@ -62,7 +76,7 @@ export const AssociatedObjChip = ({
                   : theme.palette.primary.main,
             }}
           >
-            {objId.length > 12 ? `${objId.slice(0, 8)}…` : objId}
+            {obj.obj_id.length > 12 ? `${obj.obj_id.slice(0, 8)}…` : obj.obj_id}
           </Box>
         </Box>
       }
@@ -185,15 +199,10 @@ export const MatchingSourcesToggle = ({
   />
 );
 
-const AssociatedObjs = ({ objs }: { objs: AssociatedObj[] }) => (
+const AssociatedObjs = ({ objs }: { objs: LinkedObj[] }) => (
   <>
     {objs.map((obj) => (
-      <AssociatedObjChip
-        key={obj.obj_id}
-        objId={obj.obj_id}
-        survey={obj.survey}
-        title={`${obj.obj_id}, ${obj.separation.toFixed(2)}″ away`}
-      />
+      <LinkedObjChip key={obj.obj_id} obj={obj} testId="associated-obj" />
     ))}
   </>
 );

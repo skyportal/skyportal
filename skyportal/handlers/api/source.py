@@ -506,6 +506,7 @@ async def get_source(
                         "obj_id": dup.obj_id,
                         "ra": dup.obj.ra,
                         "dec": dup.obj.dec,
+                        "survey": survey_from_object_id(dup.obj_id),
                     }
                     for dup in result.unique().all()
                 }.values()

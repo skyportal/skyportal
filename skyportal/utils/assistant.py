@@ -115,8 +115,19 @@ def now_line():
     )
 
 
+def instance_line():
+    from skyportal.utils.app import cfg, get_app_base_url
+
+    return (
+        f"This SkyPortal instance is {cfg['app.title']}, at {get_app_base_url()}. "
+        "Your tools read with the asking person's own access, so what they return "
+        "is what that person can see: say what they can see, never what a token "
+        "of yours can."
+    )
+
+
 def system_prompt(context_type=None, context_id=None, user=None, detail=None):
-    lines = [SYSTEM_PROMPT, now_line()]
+    lines = [SYSTEM_PROMPT, instance_line(), now_line()]
     person = describe_user(user)
     if person:
         lines.append(f"The person asking is {person}, from their SkyPortal profile.")
@@ -347,6 +358,27 @@ def record_call(name, arguments, result, ok):
         "ok": ok,
         "summary": condense(str(result), TRACE_SUMMARY_BUDGET),
     }
+
+
+JSON_TYPES = {"array": list, "object": dict}
+
+
+def decode_json_arguments(arguments, parameters):
+    """Arguments sent as a JSON string where the tool takes a list or an object, decoded."""
+    properties = (parameters or {}).get("properties", {})
+    out = dict(arguments)
+    for key, value in arguments.items():
+        type_ = properties.get(key, {}).get("type")
+        expected = JSON_TYPES.get(type_) if isinstance(type_, str) else None
+        if expected is None or not isinstance(value, str):
+            continue
+        try:
+            decoded = json.loads(value)
+        except ValueError:
+            continue
+        if isinstance(decoded, expected):
+            out[key] = decoded
+    return out
 
 
 def trim(arguments, budget):
