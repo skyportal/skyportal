@@ -4,9 +4,9 @@ import Checkbox from "@mui/material/Checkbox";
 import Chip from "@mui/material/Chip";
 import FormControlLabel from "@mui/material/FormControlLabel";
 import IconButton from "@mui/material/IconButton";
-import MuiLink from "@mui/material/Link";
 import Tooltip from "@mui/material/Tooltip";
-import HelpOutlineIcon from "@mui/icons-material/HelpOutlineOutlined";
+import LinkIcon from "@mui/icons-material/Link";
+import { alpha, Theme } from "@mui/material/styles";
 
 interface AssociatedObj {
   obj_id: string;
@@ -68,7 +68,7 @@ export const AssociatedObjChip = ({
   </Tooltip>
 );
 
-export const MatchingSourceHelp = ({
+export const MatchingSourceLink = ({
   objId,
   survey,
 }: {
@@ -79,23 +79,52 @@ export const MatchingSourceHelp = ({
     title={
       <>
         <div>{`From a ${survey ? `${survey} ` : ""}matching source`}</div>
-        <MuiLink
-          component={Link}
-          to={`/source/${objId}`}
-          color="inherit"
-          underline="none"
-          sx={{ fontWeight: 600 }}
-        >
+        <Box component="span" sx={{ fontWeight: 600 }}>
           {objId}
-        </MuiLink>
+        </Box>
       </>
     }
   >
-    <IconButton size="small" data-testid={`matchingSource_${objId}`}>
-      <HelpOutlineIcon fontSize="small" />
+    <IconButton
+      size="small"
+      color="warning"
+      component={Link}
+      to={`/source/${objId}`}
+      data-testid={`matchingSource_${objId}`}
+    >
+      <LinkIcon fontSize="small" />
     </IconButton>
   </Tooltip>
 );
+
+export const MATCHING_ROW_CLASS = "matching-source-row";
+
+export const matchingTableSx = (theme: Theme) => ({
+  "& .MuiDataGrid-cell a:not(.MuiLink-root):not(.MuiButtonBase-root)": {
+    color: "inherit",
+    fontWeight: "inherit",
+    transition: theme.transitions.create("color", {
+      duration: theme.transitions.duration.short,
+    }),
+    "&:hover": {
+      color:
+        theme.palette.mode === "dark"
+          ? theme.palette.secondary.main
+          : theme.palette.primary.main,
+    },
+  },
+  "& .MuiDataGrid-cell[data-field='instrument'] a:not(.MuiLink-root):not(.MuiButtonBase-root)":
+    { fontWeight: 600 },
+  [`& .${MATCHING_ROW_CLASS}`]: {
+    backgroundColor: alpha(theme.palette.warning.main, 0.08),
+    "&:hover": { backgroundColor: alpha(theme.palette.warning.main, 0.14) },
+  },
+  "& .MuiDataGrid-row--dynamicHeight > .MuiDataGrid-cell": {
+    whiteSpace: "nowrap",
+    overflow: "hidden",
+    textOverflow: "ellipsis",
+  },
+});
 
 export const MatchingSourcesToggle = ({
   shown,

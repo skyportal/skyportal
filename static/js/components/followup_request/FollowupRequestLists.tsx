@@ -2,7 +2,6 @@ import { useState } from "react";
 import { Link } from "react-router-dom";
 import Box from "@mui/material/Box";
 import Typography from "@mui/material/Typography";
-import { alpha } from "@mui/material/styles";
 
 import StyledDataGrid, { DataGridToolbar } from "../StyledDataGrid";
 import JsonCell from "../JsonCell";
@@ -10,8 +9,10 @@ import EditFollowupRequestDialog from "./EditFollowupRequestDialog";
 import FollowupRequestActions from "./FollowupRequestActions";
 import WatcherButton from "./WatcherButton";
 import {
-  MatchingSourceHelp,
+  MATCHING_ROW_CLASS,
+  MatchingSourceLink,
   MatchingSourcesToggle,
+  matchingTableSx,
 } from "../source/AssociatedObjs";
 import {
   allocationColumn,
@@ -146,7 +147,7 @@ const FollowupRequestLists = ({
       if (associatedIds.has(row.id)) {
         return actions === "update" ? (
           <Box sx={{ display: "flex", alignItems: "center", height: "100%" }}>
-            <MatchingSourceHelp objId={row.obj_id} survey={row.survey} />
+            <MatchingSourceLink objId={row.obj_id} survey={row.survey} />
           </Box>
         ) : null;
       }
@@ -260,43 +261,9 @@ const FollowupRequestLists = ({
         density="compact"
         getRowHeight={() => "auto"}
         getRowClassName={({ row }: any) =>
-          associatedIds.has(row.id) ? "associated-request" : ""
+          associatedIds.has(row.id) ? MATCHING_ROW_CLASS : ""
         }
-        sx={[
-          (theme: any) => ({
-            "& .MuiDataGrid-cell a:not(.MuiLink-root):not(.MuiButtonBase-root)":
-              {
-                color: "inherit",
-                fontWeight: "inherit",
-                transition: theme.transitions.create("color", {
-                  duration: theme.transitions.duration.short,
-                }),
-                "&:hover": {
-                  color:
-                    theme.palette.mode === "dark"
-                      ? theme.palette.secondary.main
-                      : theme.palette.primary.main,
-                },
-              },
-            "& .MuiDataGrid-cell[data-field='instrument'] a:not(.MuiLink-root):not(.MuiButtonBase-root)":
-              {
-                fontWeight: 600,
-              },
-            "& .associated-request": {
-              backgroundColor: alpha(theme.palette.warning.main, 0.08),
-              "&:hover": {
-                backgroundColor: alpha(theme.palette.warning.main, 0.14),
-              },
-            },
-          }),
-          {
-            "& .MuiDataGrid-row--dynamicHeight > .MuiDataGrid-cell": {
-              whiteSpace: "nowrap",
-              overflow: "hidden",
-              textOverflow: "ellipsis",
-            },
-          },
-        ]}
+        sx={matchingTableSx}
         rows={rows}
         columns={columns}
         columnVisibilityModel={columnVisibilityModel ?? defaultVisibility}
