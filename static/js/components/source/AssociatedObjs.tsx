@@ -1,9 +1,11 @@
 import { Link } from "react-router-dom";
+import Alert from "@mui/material/Alert";
 import Box from "@mui/material/Box";
 import Checkbox from "@mui/material/Checkbox";
 import Chip from "@mui/material/Chip";
 import FormControlLabel from "@mui/material/FormControlLabel";
 import IconButton from "@mui/material/IconButton";
+import MuiLink from "@mui/material/Link";
 import Tooltip from "@mui/material/Tooltip";
 import LinkIcon from "@mui/icons-material/Link";
 import { alpha, Theme } from "@mui/material/styles";
@@ -97,6 +99,35 @@ export const MatchingSourceLink = ({
     </IconButton>
   </Tooltip>
 );
+
+export const MatchingSourceWarning = ({
+  matches,
+}: {
+  matches: {
+    id: number;
+    obj_id: string;
+    survey?: string | null;
+    text: string;
+  }[];
+}) =>
+  matches.length ? (
+    <Alert severity="warning" data-testid="matchingSourceWarning">
+      {matches.map((match) => (
+        <div key={match.id}>
+          <MuiLink
+            component={Link}
+            to={`/source/${match.obj_id}`}
+            color="inherit"
+            underline="none"
+            sx={{ fontWeight: 600 }}
+          >
+            {match.obj_id}
+          </MuiLink>
+          {` (${match.survey ? `${match.survey} ` : ""}matching source) ${match.text}`}
+        </div>
+      ))}
+    </Alert>
+  ) : null;
 
 export const MATCHING_ROW_CLASS = "matching-source-row";
 

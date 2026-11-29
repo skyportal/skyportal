@@ -1,6 +1,6 @@
 import { useGetGroupsQuery } from "../../ducks/groups";
 import { useGetTelescopesQuery } from "../../ducks/telescopes";
-import { Controller, useForm } from "react-hook-form";
+import { Controller, useForm, useWatch } from "react-hook-form";
 import Select from "@mui/material/Select";
 import InputLabel from "@mui/material/InputLabel";
 import TextField from "@mui/material/TextField";
@@ -16,6 +16,7 @@ import { useSubmitAssignmentMutation } from "../../ducks/source";
 
 import Button from "../Button";
 import { observingRunTitle } from "./ObservingRunTitle";
+import { MatchingSourceWarning } from "../source/AssociatedObjs";
 import { useGetInstrumentsQuery } from "../../ducks/instruments";
 
 dayjs.extend(utc);
@@ -28,9 +29,14 @@ export const ASSIGNMENT_PURPOSES = [
 interface AssignmentFormProps {
   obj_id: string;
   observingRunList: any[];
+  associatedAssignments?: any[];
 }
 
-const AssignmentForm = ({ obj_id, observingRunList }: AssignmentFormProps) => {
+const AssignmentForm = ({
+  obj_id,
+  observingRunList,
+  associatedAssignments = [],
+}: AssignmentFormProps) => {
   const [submitAssignment] = useSubmitAssignmentMutation();
 
   const { data: instrumentList = [] } = useGetInstrumentsQuery();
@@ -38,6 +44,7 @@ const AssignmentForm = ({ obj_id, observingRunList }: AssignmentFormProps) => {
   const groups = useGetGroupsQuery().data?.all ?? [];
 
   const { handleSubmit, getValues, reset, register, control } = useForm();
+  const watchedRunId = useWatch({ control, name: "run_id" });
 
   // the use of integer dates leads to some upcoming runs being
   // left out depending on the timezone
@@ -94,6 +101,8 @@ const AssignmentForm = ({ obj_id, observingRunList }: AssignmentFormProps) => {
     submitAssignment({ ...formData, purpose: formData.purpose || null });
     reset(initialFormState);
   };
+
+  const runId = watchedRunId ?? initialFormState.run_id;
 
   return (
     <form onSubmit={handleSubmit(onSubmit)}>
@@ -225,6 +234,20 @@ const AssignmentForm = ({ obj_id, observingRunList }: AssignmentFormProps) => {
         >
           Submit
         </Button>
+      </Box>
+      <Box sx={{ pt: 1.5, "&:empty": { display: "none" } }}>
+        <MatchingSourceWarning
+          matches={associatedAssignments
+            .filter((assignment) => assignment.run_id === runId)
+            .map((assignment) => ({
+              ...assignment,
+              text: `is already assigned to this run (${assignment.status}${
+                assignment.requester
+                  ? `, by ${assignment.requester.username}`
+                  : ""
+              }).`,
+            }))}
+        />
       </Box>
     </form>
   );

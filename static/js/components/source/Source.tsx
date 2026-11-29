@@ -1447,6 +1447,7 @@ const SourceContent = ({ source }: SourceContentProps) => {
                     instrumentList={instrumentList}
                     instrumentFormParams={instrumentFormParams}
                     vlaRubinAlert={source.vla_rubin_alert}
+                    associatedRequests={source.associated_followup_requests}
                     {...({ action: "createNew" } as any)}
                   />
                 )}
@@ -1539,6 +1540,7 @@ const SourceContent = ({ source }: SourceContentProps) => {
                   <AssignmentForm
                     obj_id={source.id}
                     observingRunList={observingRunList}
+                    associatedAssignments={source.associated_assignments}
                   />
                 )}
                 <AssignmentList
