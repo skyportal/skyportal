@@ -694,7 +694,7 @@ def test_mcp_get_gcn_event(gcn_GW190814, view_only_token):
     assert status == 200, data
     event = data["result"]["structuredContent"]
     assert event["dateobs"].startswith("2019-08-14")
-    assert "LVC#S190814bv" in event["aliases"]
+    assert "LVK#S190814bv" in event["aliases"]
 
 
 def test_mcp_get_gcn_events_by_alias(gcn_GW190814, view_only_token):

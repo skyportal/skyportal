@@ -2102,7 +2102,7 @@ def gcn_GW190814(user_no_groups):
 
     gcnevent = GcnEventFactory(
         dateobs=dateobs,
-        aliases=["LVC#S190814bv"],
+        aliases=["LVK#S190814bv"],
         gcn_notices=[notice_dict],
         properties={"test": "test"},
         localizations=[localization_dict],
@@ -2135,7 +2135,7 @@ def gcn_GW190425(user_no_groups):
 
     gcnevent = GcnEventFactory(
         dateobs=dateobs,
-        aliases=["LVC#S190425z"],
+        aliases=["LVK#S190425z"],
         gcn_notices=[notice_dict],
         properties={"test": "test"},
         localizations=[localization_dict],

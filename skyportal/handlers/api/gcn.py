@@ -584,7 +584,7 @@ async def post_gcn_circular(circular, session, window_hours=12):
 
 
 def _alias_present(event, event_id):
-    """Aliases are stored in several spellings (GRB 260604C, GRB260604C, LVC#S...)."""
+    """Aliases are stored in several spellings (GRB 260604C, GRB260604C, LVK#S...)."""
     needle = event_id.replace(" ", "").lower()
     return any(
         needle in str(alias).replace(" ", "").lower() for alias in (event.aliases or [])
@@ -778,7 +778,7 @@ async def post_gcnevent_from_xml(
     gracedb_id = None
     aliases = event.aliases
     for alias in aliases:
-        if "LVC" in alias:
+        if alias.startswith("LVK#"):
             gracedb_id = alias.split("#")[-1]
             break
 
@@ -964,7 +964,7 @@ async def post_gcnevent_from_json(
     if ref_ID is not None:
         # exact match: superevent ids are often prefixes of others (S240422e/ed)
         event = await session.scalar(
-            GcnEvent.select(user).where(GcnEvent.aliases.any(f"LVC#{ref_ID}"))
+            GcnEvent.select(user).where(GcnEvent.aliases.any(f"LVK#{ref_ID}"))
         )
 
     if event is None and trigger_id is not None:
@@ -1012,7 +1012,7 @@ async def post_gcnevent_from_json(
             raise ValueError(
                 "Insufficient permissions: GCN event can only be updated by original poster"
             )
-        # add any new aliases (e.g. LVC#superevent) not already present
+        # add any new aliases (e.g. LVK#superevent) not already present
         new_aliases = [a for a in aliases if a not in (event.aliases or [])]
         if new_aliases or (trigger_id is not None and event.trigger_id is None):
             if new_aliases:
@@ -1712,7 +1712,7 @@ class GcnEventAliasesHandler(BaseHandler):
         if alias is None:
             return self.error("alias must be present in data to remove")
 
-        forbidden_substrings = ["LVC#", "FERMI#"]
+        forbidden_substrings = ["LVK#", "FERMI#"]
         for forbidden_substring in forbidden_substrings:
             if forbidden_substring in alias:
                 return self.error(
@@ -5142,7 +5142,7 @@ def add_gcn_report(
 
             name = None
             for alias in aliases:
-                if alias.startswith(("LVC#", "FERMI#")):
+                if alias.startswith(("LVK#", "FERMI#")):
                     name = alias.split("#")[1]
                     break
 

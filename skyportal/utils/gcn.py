@@ -264,7 +264,7 @@ def from_igwn_gwalert(payload):
     out["type"] = "LVC"
 
     if superevent_id is not None:
-        out["aliases"] = [f"LVC#{superevent_id}"]
+        out["aliases"] = [f"LVK#{superevent_id}"]
         out["ref_ID"] = superevent_id
 
     # Notice datetime = when this alert was issued, so successive alerts for the
@@ -461,10 +461,10 @@ def get_notice_aliases(root, notice_type):
             alias = url.split("/triggers/")[1].split("/")[1].split("/")[0]
             aliases.append(f"FERMI#{alias}")
 
-        # we try the LVC convention
+        # we try the LVK convention
         graceid = root.find("./What/Param[@name='GraceID']")
         if graceid is not None:
-            aliases.append(f"LVC#{graceid.attrib['value']}")
+            aliases.append(f"LVK#{graceid.attrib['value']}")
 
         # we try the svom convention
         burst_id = root.find(

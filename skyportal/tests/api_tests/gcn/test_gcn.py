@@ -286,7 +286,7 @@ def test_gcn_from_igwn_json(super_admin_token):
     assert data["dateobs"] == dateobs
     for tag in ("GW", "BNS", "Significant"):
         assert tag in data["tags"]
-    assert "LVC#MS260605l" in data["aliases"]
+    assert "LVK#MS260605l" in data["aliases"]
 
     skymap = "MS260605l-PRELIMINARY-c3986815.multiorder.fits"
     params = {"include2DMap": True}
@@ -354,7 +354,7 @@ def test_gcn_igwn_json_superevent_id_prefix_of_another(super_admin_token):
     for sid, when in events.items():
         status, data = api("GET", f"gcn_event/{when}", token=super_admin_token)
         assert status == 200, data
-        assert data["data"]["aliases"] == [f"LVC#{sid}"]
+        assert data["data"]["aliases"] == [f"LVK#{sid}"]
         assert len(data["data"]["gcn_notices"]) == 1
 
     for when in events.values():

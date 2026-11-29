@@ -89,7 +89,7 @@ class SkymapTriggerAPIHandler(BaseHandler):
             gracedb_id = None
             aliases = gcn_event.aliases
             for alias in aliases:
-                if "LVC" in alias:
+                if alias.startswith("LVK#"):
                     gracedb_id = alias.split("#")[-1]
                     break
 
