@@ -349,6 +349,27 @@ def record_call(name, arguments, result, ok):
     }
 
 
+JSON_TYPES = {"array": list, "object": dict}
+
+
+def decode_json_arguments(arguments, parameters):
+    """Arguments sent as a JSON string where the tool takes a list or an object, decoded."""
+    properties = (parameters or {}).get("properties", {})
+    out = dict(arguments)
+    for key, value in arguments.items():
+        type_ = properties.get(key, {}).get("type")
+        expected = JSON_TYPES.get(type_) if isinstance(type_, str) else None
+        if expected is None or not isinstance(value, str):
+            continue
+        try:
+            decoded = json.loads(value)
+        except ValueError:
+            continue
+        if isinstance(decoded, expected):
+            out[key] = decoded
+    return out
+
+
 def trim(arguments, budget):
     """Tool arguments small enough to render, the pipeline left whole.
 
