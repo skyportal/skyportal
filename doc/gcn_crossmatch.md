@@ -109,37 +109,32 @@ in `config.yaml`. Any of them can be overridden per filter.
 | `credible_level`                   | `90`            | Contour used to bound non-cone localizations  |
 | `cumprob`                          | `0.95`          | Cumulative probability defining "inside"      |
 | `max_alerts`                       | `500`           | Cap per event, per broker, per pass           |
-| `min_lsst_alert_detections`        | Unset           | Minimum LSST DiaSources for forward matches   |
 
-Set `min_lsst_alert_detections: 2` under a BOOM LSST filter's
-`altdata.gcn_crossmatch` to require two LSST DiaSources before matching a GCN
-event. Forced photometry and detections by other surveys do not count toward
-this minimum. A subsequent alert that meets the minimum can still match.
+### Associate on a specific detection
 
-### Associate on the second LSST detection
-
-On a BOOM LSST filter, enable the two-stage workflow in the filter's settings:
+On a filter backed by a Mongo-capable broker, set the alert field containing
+the detection count and the detection number that should establish the match:
 
 ```yaml
 altdata:
   gcn_crossmatch:
     enabled: true
-    associate_on_second_lsst_alert: true
+    associate_on_detection:
+      field: candidate.ndethist
+      number: 2
 ```
 
-SkyPortal searches the localization for alerts with a per-alert LSST
-DiaSource count of exactly two (`candidate.ndethist`). It stores the
-association for the event, filter, and localization before applying the
-science cuts. An alert with missing detection history cannot establish an
-association.
+SkyPortal searches the filter's alert stream for the configured count and
+checks the matching alerts against the localization before applying the
+science cuts. The count field must be present on the broker's alert record
+and describe the detection count at that alert's epoch. SkyPortal stores each
+match for the event, filter, localization, and configured detection rule.
 
-The service runs the active BOOM science cuts on that alert and later LSST
-alerts for the associated object through the configured event window. It
-uses the second detection's position for the association and the new alert
-and its history for the cuts. Passing alerts appear in scanning. This mode
-uses the exact-count association in place of `min_lsst_alert_detections` and
-routes scanning through the crossmatch service. It also skips the separate
-archival candidate search.
+The service reruns the configured science cuts on the associated alert and
+later alerts from the filter's stream through the configured event window.
+The cuts can use photometry from any instrument available in the broker's
+alert history. Passing alerts appear in scanning through the crossmatch
+service. This mode skips the separate archival candidate search.
 
 ## Scanning the results
 

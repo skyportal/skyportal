@@ -30,6 +30,7 @@ Configuration is passed in explicitly for the same reason.
 
 import json
 import math
+import re
 import traceback
 from datetime import datetime, timedelta
 from itertools import batched
@@ -114,7 +115,6 @@ DEFAULTS = {
     # photometry can supply them, so this is not ndethist alone. None leaves the
     # count to the broker-side filter.
     "min_detections": None,
-    "min_lsst_alert_detections": None,
     # Notice types whose localizations this filter ignores. Fermi reports a
     # flight position within seconds and a ground position later, and the ground
     # position supersedes it: the flight one is tens of degrees across, so a
@@ -265,10 +265,21 @@ def crossmatch_enabled(filter_):
     )
 
 
-def uses_lsst_alert_association(filter_):
+def association_detection(filter_):
     settings = (filter_.altdata or {}).get(CROSSMATCH_ALTDATA_KEY) or {}
-    return bool(
-        settings.get("enabled") and settings.get("associate_on_second_lsst_alert")
+    return settings.get("associate_on_detection") if settings.get("enabled") else None
+
+
+def valid_association_detection(detection):
+    if not isinstance(detection, dict):
+        return False
+    field, number = detection.get("field"), detection.get("number")
+    return (
+        isinstance(field, str)
+        and re.fullmatch(r"[A-Za-z_][A-Za-z_0-9]*(\.[A-Za-z_][A-Za-z_0-9]*)*", field)
+        is not None
+        and type(number) is int
+        and 0 < number <= 2**31 - 1
     )
 
 
@@ -730,17 +741,34 @@ async def load_skymap(session, localization):
         await session.refresh(localization, SKYMAP_COLUMNS)
 
 
-async def second_alert_associations(
-    session, localization, state_id, find_alerts, jd_start, jd_end, cumprob
+def alert_field(alert, path):
+    value = alert
+    for part in path.split("."):
+        if not isinstance(value, dict):
+            return None
+        value = value.get(part)
+    return value
+
+
+async def find_alert_associations(
+    session, localization, state_id, detection, find_alerts, jd_start, jd_end, cumprob
 ):
     table = gcn_crossmatch_alert_associations
-    query = sa.select(table).where(table.c.state_id == state_id)
+    field, number = detection["field"], detection["number"]
+    query = sa.select(table).where(
+        table.c.state_id == state_id,
+        table.c.count_field == field,
+        table.c.detection_number == number,
+    )
     existing = {row.object_id: row for row in (await session.execute(query)).all()}
-    match = {"candidate.ndethist": 2}
+    match = {field: number}
     if existing:
-        match["objectId"] = {"$nin": list(existing)}
+        match = {"$and": [match, {"objectId": {"$nin": list(existing)}}]}
+    projection = with_fields_projected(
+        [{"$project": {"objectId": 1, "candidate": 1, "coordinates": 1}}], (field,)
+    )
     candidates = {}
-    for alert in find_alerts(match):
+    for alert in find_alerts([{"$match": match}, *projection]):
         object_id = alert_object_id(alert)
         jd = alert_jd(alert)
         position = alert_position(alert)
@@ -751,7 +779,7 @@ async def second_alert_associations(
             and jd is not None
             and jd_start <= jd <= jd_end
             and position is not None
-            and _candidate(alert).get("ndethist") == 2
+            and alert_field(alert, field) == number
             and (earlier is None or jd < earlier[0])
         ):
             candidates[object_id] = (jd, position)
@@ -770,6 +798,8 @@ async def second_alert_associations(
             rows.append(
                 {
                     "state_id": state_id,
+                    "count_field": field,
+                    "detection_number": number,
                     "object_id": object_id,
                     "alert_jd": jd,
                     "ra": ra,
@@ -877,7 +907,8 @@ async def process_event_filter(
     permissions = survey_permissions([filter_.stream] if filter_.stream else [])
 
     implements = broker.broker_class.implements()
-    reuse_associations = not archival and uses_lsst_alert_association(filter_)
+    detection = None if archival else association_detection(filter_)
+    reuse_associations = detection is not None
     associations = {}
 
     if implements.get("filter_pipeline") == "mongo":
@@ -939,11 +970,12 @@ async def process_event_filter(
             association_level = (
                 cumprob if max_cl is None else min(cumprob, float(max_cl))
             )
-            associations = await second_alert_associations(
+            associations = await find_alert_associations(
                 session,
                 localization,
                 state.id,
-                lambda match: query_broker([*region, {"$match": match}], region_moc),
+                detection,
+                lambda stages: query_broker([*region, *stages], region_moc),
                 jd_start,
                 jd_end,
                 association_level,
@@ -957,7 +989,9 @@ async def process_event_filter(
             }
             alerts = []
             if associations and not cuts_source.startswith("broker filter "):
-                raise ValueError(f"Cannot evaluate LSST science cuts: {cuts_source}")
+                raise ValueError(
+                    f"Cannot evaluate crossmatch science cuts: {cuts_source}"
+                )
             for object_ids in batched(associations, 250):
                 start = max(
                     jd_start,
@@ -975,8 +1009,7 @@ async def process_event_filter(
                         )
                     )
         else:
-            alert_count = lsst_alert_count_stages(config, survey, archival)
-            alerts = query_broker([*region, *alert_count, *science], region_moc)
+            alerts = query_broker([*region, *science], region_moc)
         log(
             f"{filter_.name} via {broker.name}: {len(alerts)} alert(s) for "
             f"{event.dateobs} using {cuts_source}"
@@ -1343,13 +1376,19 @@ async def retract_superseded_matches(
     ).all()
 
     anchors = {}
-    if rows and uses_lsst_alert_association(filter_):
+    detection = association_detection(filter_)
+    if rows and detection is not None:
         table = gcn_crossmatch_alert_associations
         state = GcnEventCrossmatchState
         anchor_rows = await session.execute(
             sa.select(table.c.object_id, state.localization_id, table.c.credible_level)
             .join(state, state.id == table.c.state_id)
-            .where(state.gcnevent_id == event.id, state.filter_id == filter_.id)
+            .where(
+                state.gcnevent_id == event.id,
+                state.filter_id == filter_.id,
+                table.c.count_field == detection["field"],
+                table.c.detection_number == detection["number"],
+            )
         )
         for object_id, localization_id, level in anchor_rows:
             anchors.setdefault(object_id, []).append((localization_id, level))
@@ -1574,11 +1613,13 @@ async def run_cycle(config=None, user_id=1):
                     "its stream names no survey "
                     "(needs altdata.collection, e.g. ZTF_alerts)"
                 )
-            elif uses_lsst_alert_association(f) and (
-                filter_survey(f) != "LSST"
-                or f.broker.broker_class.implements().get("filter_pipeline") != "mongo"
-            ):
-                problem = "second-alert association requires an LSST Mongo broker"
+            elif (detection := association_detection(f)) is not None:
+                if not valid_association_detection(detection):
+                    problem = "associate_on_detection needs a field path and a positive integer number"
+                elif (
+                    f.broker.broker_class.implements().get("filter_pipeline") != "mongo"
+                ):
+                    problem = "associate_on_detection requires a Mongo broker"
             if problem:
                 report_once(
                     f"filter:{f.id}",
@@ -1740,7 +1781,7 @@ async def run_cycle(config=None, user_id=1):
                         # flagged as such the first time anyone looks at it.
                         if (
                             conf(settings, "archival")
-                            and not uses_lsst_alert_association(filter_)
+                            and association_detection(filter_) is None
                             and conf(settings, "max_days_to_first_detection") is None
                             and not state.archival_done
                         ):
@@ -1984,14 +2025,6 @@ def history_window_stages(event_jd, max_days_to_first, max_span_days):
 # so this is presently redundant -- it is stated to pin the meaning of "a
 # detection" here rather than inherit whatever the broker currently uses.
 FORCED_PHOT_SNR = 3.0
-
-
-def lsst_alert_count_stages(config, survey, archival):
-    minimum = conf(config, "min_lsst_alert_detections")
-    if survey != "LSST" or archival or minimum is None:
-        return []
-    # BOOM sets ndethist from diaObject.nDiaSources for the alert epoch.
-    return [{"$match": {"candidate.ndethist": {"$gte": int(minimum)}}}]
 
 
 def detection_count_stages(event_jd, min_detections):

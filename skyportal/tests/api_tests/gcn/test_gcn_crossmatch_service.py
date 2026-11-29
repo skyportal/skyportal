@@ -412,25 +412,35 @@ def test_crossmatch_runs_quality_cuts_as_a_broker_filter(
     assert obj_id in _objs_created([obj_id]), recorded
 
 
-def test_second_lsst_detection_establishes_association_before_science_cuts(
-    broker, crossmatch_filter, public_group2, monkeypatch
+@pytest.mark.parametrize(
+    ("survey", "field", "detection_number"),
+    [("LSST", "candidate.ndethist", 2), ("DECAM", "history.detections", 3)],
+)
+def test_configured_detection_establishes_association_before_science_cuts(
+    broker,
+    crossmatch_filter,
+    public_group2,
+    monkeypatch,
+    survey,
+    field,
+    detection_number,
 ):
     dateobs = utcnow_naive() - timedelta(hours=6)
     event_jd = float(Time(dateobs).jd)
-    event_key = _unique_id("XM_lsst_event")
-    obj_id = _unique_id("XM_lsst")
+    event_key = _unique_id("XM_event")
+    obj_id = _unique_id("XM_associated")
     unassociated = _unique_id("XM_unassociated")
     ra, dec = _unique_position()
     other_ra = (ra + 10) % 360
     filter_id = crossmatch_filter.id
     with models.DBSession() as session:
         f = session.get(Filter, filter_id)
-        f.stream.altdata = {"collection": "LSST_alerts", "selector": [1]}
+        f.stream.altdata = {"collection": f"{survey}_alerts", "selector": [1]}
         f.altdata = {
-            "boom": {"filter_id": "lsst-test-filter"},
+            "boom": {"filter_id": "crossmatch-test-filter"},
             "gcn_crossmatch": {
                 "enabled": True,
-                "associate_on_second_lsst_alert": True,
+                "associate_on_detection": {"field": field, "number": detection_number},
                 "filters": {"gcn_tags": [event_key]},
             },
         }
@@ -456,11 +466,14 @@ def test_second_lsst_detection_establishes_association_before_science_cuts(
     def alert(obj, count, position):
         jd = event_jd + count / 100
         result = _alert(obj, *position, jd, candid=count)
-        result["candidate"]["ndethist"] = count
-        result["candidate"]["drb"] = 0.9 if count in (1, 3, 5) else 0.1
+        parent, key = field.split(".")
+        result.setdefault(parent, {})[key] = count
+        result["candidate"]["drb"] = (
+            0.9 if count - detection_number in (-1, 1, 3) else 0.1
+        )
         return result
 
-    packets = [alert(obj_id, 1, (ra, dec))]
+    packets = [alert(obj_id, detection_number - 1, (ra, dec))]
     calls = []
     quality_cut = {"$match": {"candidate.drb": {"$gte": 0.5}}}
 
@@ -472,10 +485,17 @@ def test_second_lsst_detection_establishes_association_before_science_cuts(
             if "coordinates.radec_geojson" not in stage.get("$match", {})
         )
         calls.append(match)
-        if "candidate.ndethist" in match:
-            assert match["candidate.ndethist"] == 2
+        count_match, exclusion = match.get("$and", [match, {}])
+        if field in count_match:
+            assert count_match == {field: detection_number}
             assert quality_cut not in pipeline
-            excluded = match.get("objectId", {}).get("$nin", [])
+            assert (
+                pipeline[-1]["$project"].get(
+                    field if field.startswith("history.") else "candidate"
+                )
+                == 1
+            )
+            excluded = exclusion.get("objectId", {}).get("$nin", [])
             return {"results": [p for p in packets if p["objectId"] not in excluded]}
         assert kwargs["moc_ascii"] is None
         assert pipeline == [pipeline[0], quality_cut]
@@ -510,21 +530,28 @@ def test_second_lsst_detection_establishes_association_before_science_cuts(
             assert not stored_associations(session)
 
         packets.extend(
-            [alert(obj_id, 2, (ra, dec)), alert(unassociated, 2, (other_ra, dec))]
+            [
+                alert(obj_id, detection_number, (ra, dec)),
+                alert(unassociated, detection_number, (other_ra, dec)),
+            ]
         )
         asyncio.run(run_cycle(settings))
         with models.DBSession() as session:
             (anchor,) = stored_associations(session)
             assert anchor.object_id == obj_id
-            assert anchor.alert_jd == event_jd + 0.02
+            assert anchor.alert_jd == event_jd + detection_number / 100
+            assert (anchor.count_field, anchor.detection_number) == (
+                field,
+                detection_number,
+            )
             assert session.get(Obj, obj_id) is None
 
         packets.extend(
             [
-                alert(obj_id, 3, (other_ra, dec)),
-                alert(obj_id, 4, (other_ra, dec)),
-                alert(obj_id, 5, (other_ra, dec)),
-                alert(unassociated, 3, (ra, dec)),
+                alert(obj_id, detection_number + 1, (other_ra, dec)),
+                alert(obj_id, detection_number + 2, (other_ra, dec)),
+                alert(obj_id, detection_number + 3, (other_ra, dec)),
+                alert(unassociated, detection_number + 1, (ra, dec)),
             ]
         )
         asyncio.run(run_cycle(settings))
@@ -537,7 +564,7 @@ def test_second_lsst_detection_establishes_association_before_science_cuts(
                 sa.select(Candidate.passing_alert_id)
                 .where(Candidate.filter_id == filter_id)
                 .order_by(Candidate.passed_at)
-            ).all() == [3, 5]
+            ).all() == [detection_number + 1, detection_number + 3]
             assert (
                 len(
                     session.scalars(
@@ -546,7 +573,9 @@ def test_second_lsst_detection_establishes_association_before_science_cuts(
                 )
                 == 1
             )
-        assert {"candidate.ndethist": 2, "objectId": {"$nin": [obj_id]}} in calls
+        assert {
+            "$and": [{field: detection_number}, {"objectId": {"$nin": [obj_id]}}]
+        } in calls
     finally:
         with models.DBSession() as session:
             session.execute(sa.delete(Obj).where(Obj.id.in_([obj_id, unassociated])))

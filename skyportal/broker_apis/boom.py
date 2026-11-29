@@ -1372,7 +1372,7 @@ class BOOMBROKER(BrokerAPI):
         from baselayer.app.models import async_plain_session_factory
 
         from ..models import Filter
-        from ..utils.gcn_crossmatch import uses_lsst_alert_association
+        from ..utils.gcn_crossmatch import association_detection
         from ..utils.sso_ingest import sso_filter_targets
 
         altdata = broker.altdata or {}
@@ -1404,7 +1404,9 @@ class BOOMBROKER(BrokerAPI):
                         # Filters marked `altdata['sso']` route their alerts to the
                         # solar-system ingest instead of the sidereal one.
                         association_filter_ids = {
-                            f.id for f in filters if uses_lsst_alert_association(f)
+                            f.id
+                            for f in filters
+                            if association_detection(f) is not None
                         }
                         cache["links"] = (
                             boom_map,

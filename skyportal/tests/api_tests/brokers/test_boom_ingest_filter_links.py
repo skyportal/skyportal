@@ -75,7 +75,10 @@ def test_filter_linked_while_ingesting_gets_its_alerts(
             if require_gcn_association:
                 public_filter.altdata["gcn_crossmatch"] = {
                     "enabled": True,
-                    "associate_on_second_lsst_alert": True,
+                    "associate_on_detection": {
+                        "field": "candidate.ndethist",
+                        "number": 2,
+                    },
                 }
             DBSession().add(public_filter)
             DBSession().commit()

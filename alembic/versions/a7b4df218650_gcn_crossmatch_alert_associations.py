@@ -1,4 +1,4 @@
-"""Persist the LSST alert that establishes a GCN crossmatch."""
+"""Persist the alert that establishes a GCN crossmatch."""
 
 import sqlalchemy as sa
 
@@ -19,6 +19,8 @@ def upgrade():
             sa.ForeignKey("gcnevent_crossmatch_states.id", ondelete="CASCADE"),
             primary_key=True,
         ),
+        sa.Column("count_field", sa.String, primary_key=True),
+        sa.Column("detection_number", sa.Integer, primary_key=True),
         sa.Column("object_id", sa.String, primary_key=True),
         sa.Column("alert_jd", sa.Float, nullable=False),
         sa.Column("ra", sa.Float, nullable=False),
