@@ -76,6 +76,7 @@ export const MatchingSourceLink = ({
   survey?: string | null | undefined;
 }) => (
   <Tooltip
+    placement="right"
     title={
       <>
         <div>{`From a ${survey ? `${survey} ` : ""}matching source`}</div>
