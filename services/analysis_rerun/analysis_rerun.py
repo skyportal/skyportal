@@ -46,8 +46,9 @@ LOOKBACK_DAYS = int(_RR.get("lookback_days", 14))
 
 
 def _sweep_default_analysis(session, default_analysis, cutoff):
-    group_id = (default_analysis.source_filter or {}).get("group_id")
-    if group_id is None:
+    source_filter = default_analysis.source_filter or {}
+    group_id = source_filter.get("group_id")
+    if group_id is None or source_filter.get("spectrum"):
         return
 
     # Sources saved to the group with recent photometry (so we only look at ones

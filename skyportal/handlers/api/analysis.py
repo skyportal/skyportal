@@ -145,6 +145,11 @@ def valid_spectrum_group_exclusions(source_filter):
     )
 
 
+async def missing_group_ids(session, group_ids):
+    found = await session.scalars(sa.select(Group.id).where(Group.id.in_(group_ids)))
+    return sorted(set(group_ids) - set(found.all()))
+
+
 def valid_url(trial_url):
     """
     determine if the URL is valid
@@ -2575,6 +2580,11 @@ class DefaultAnalysisHandler(BaseHandler):
                                 "Invalid source_filter. Key excluded_group_ids needs a "
                                 "list of positive integer group IDs and spectrum set to any."
                             )
+                        missing = await missing_group_ids(session, value)
+                        if missing:
+                            return self.error(
+                                f"Cannot find excluded groups with IDs: {missing}."
+                            )
                     elif key == "wavelength_range":
                         if not valid_wavelength_range(value):
                             return self.error(
@@ -2738,6 +2748,11 @@ class DefaultAnalysisHandler(BaseHandler):
                                 return self.error(
                                     "Invalid source_filter. Key excluded_group_ids needs a "
                                     "list of positive integer group IDs and spectrum set to any."
+                                )
+                            missing = await missing_group_ids(session, value)
+                            if missing:
+                                return self.error(
+                                    f"Cannot find excluded groups with IDs: {missing}."
                                 )
                         elif key == "wavelength_range":
                             if not valid_wavelength_range(value):
