@@ -154,19 +154,13 @@ def test_mcp_catalog_crossmatch_makes_one_api_call():
     import asyncio
     from unittest.mock import AsyncMock
 
-    from skyportal.handlers.mcp import crossmatch_skyportal_catalogs
+    from skyportal.handlers.mcp import crossmatch_catalogs
 
     handler = AsyncMock()
-    handler.api.return_value = {
-        "galaxy_catalogs": {"matches": []},
-        "spatial_catalogs": {"matches": []},
-    }
+    handler.api.return_value = {"matches": [], "truncated": False}
     args = {"ra": 1, "dec": 2, "radius_arcsec": 36}
-    assert (
-        asyncio.run(crossmatch_skyportal_catalogs(handler, args))
-        == handler.api.return_value
-    )
-    handler.api.assert_awaited_once_with("GET", "/api/catalog_crossmatch", query=args)
+    assert asyncio.run(crossmatch_catalogs(handler, args)) == handler.api.return_value
+    handler.api.assert_awaited_once_with("GET", "/api/catalogs/crossmatch", query=args)
 
 
 def test_prepare_source_save_uses_api_save_permissions_and_active_membership():

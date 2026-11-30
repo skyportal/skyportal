@@ -165,7 +165,6 @@ def test_mcp_tools_list(view_only_token):
         "crossmatch_broker_catalogs",
         "crossmatch_catalogs",
         "resolve_catalog_object",
-        "crossmatch_skyportal_catalogs",
         "find_objects_at_position",
         "get_workflow_help",
         "prepare_source_group_save",

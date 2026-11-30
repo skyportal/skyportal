@@ -282,7 +282,6 @@ from .source_interest import SourceInterestHandler, SourceInterestListHandler
 from .source_labels import SourceLabelsHandler
 from .source_position_search import SourcePositionSearchHandler
 from .spatial_catalog import (
-    CatalogCrossmatchHandler,
     SpatialCatalogASCIIFileHandler,
     SpatialCatalogContainmentHandler,
     SpatialCatalogHandler,

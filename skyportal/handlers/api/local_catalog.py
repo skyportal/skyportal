@@ -29,6 +29,8 @@ from ...models import (
 from ...models.spatial_catalog import catalog_lookup_name
 from ..base import BaseHandler
 
+CATALOGS_PAGE = "/spatial_catalogs"
+
 
 async def visible_catalogs(session, catalog=None):
     """Adapt the Galaxy registry so the legacy and shared APIs see the same ACL."""
@@ -146,6 +148,7 @@ def footprint_entry(catalog, footprint, **fields):
         footprint.entry_name,
         footprint.data.get("ra"),
         footprint.data.get("dec"),
+        region=footprint.data,
         **fields,
     )
 
@@ -221,9 +224,12 @@ def separation_arcsec(model, ra, dec):
 
 
 async def crossmatch_entries(session, catalogs, ra, dec, radius_arcsec, limit):
+    # The limit is per catalog, so many SIMBAD matches cannot displace a
+    # footprint or galaxy match.
     point = ca.Point(ra=ra, dec=dec)
     pixel = int(HPX.lonlat_to_healpix(ra * u.deg, dec * u.deg))
     matches = []
+    truncated = False
     for catalog in catalogs:
         if catalog["geometry"] == "footprint":
             tile = SpatialCatalogEntryTile
@@ -239,11 +245,13 @@ async def crossmatch_entries(session, catalogs, ra, dec, radius_arcsec, limit):
                     ),
                 )
                 .order_by(footprint.entry_name, footprint.id)
-                .limit(limit)
+                .limit(limit + 1)
             )
+            rows = (await session.scalars(query)).all()
+            truncated |= len(rows) > limit
             matches.extend(
                 footprint_entry(catalog, row, match_type="footprint")
-                for row in await session.scalars(query)
+                for row in rows[:limit]
             )
             continue
 
@@ -257,11 +265,13 @@ async def crossmatch_entries(session, catalogs, ra, dec, radius_arcsec, limit):
                 distance <= radius_arcsec,
             )
             .order_by(distance, model.id)
-            .limit(limit)
+            .limit(limit + 1)
         )
+        rows = (await session.execute(query)).all()
+        truncated |= len(rows) > limit
         matches.extend(
             point_entry(catalog, row, match_type="point", separation_arcsec=sep)
-            for row, sep in await session.execute(query)
+            for row, sep in rows[:limit]
         )
 
     matches.sort(
@@ -272,7 +282,16 @@ async def crossmatch_entries(session, catalogs, ra, dec, radius_arcsec, limit):
             match["external_id"],
         )
     )
-    return matches[:limit]
+    return matches, truncated
+
+
+def search_response(catalogs, matches, truncated):
+    return {
+        "url": CATALOGS_PAGE,
+        "catalogs_searched": [public_catalog(catalog) for catalog in catalogs],
+        "matches": matches,
+        "truncated": truncated,
+    }
 
 
 class LocalCatalogHandler(BaseHandler):
@@ -308,10 +327,9 @@ class LocalCatalogResolveHandler(BaseHandler):
         except ValueError as exc:
             return self.error(str(exc))
         return self.success(
-            data={
-                "matches": matches[: query.limit],
-                "truncated": len(matches) > query.limit,
-            }
+            data=search_response(
+                catalogs, matches[: query.limit], len(matches) > query.limit
+            )
         )
 
 
@@ -323,6 +341,8 @@ class LocalCatalogCrossmatchHandler(BaseHandler):
         """
         ---
         summary: Crossmatch a position against local catalogs
+        description: Search visible Galaxy and point catalogs, such as SIMBAD, in a
+          cone, and visible footprint catalogs for regions containing the position.
         tags:
           - catalogs
         """
@@ -330,19 +350,14 @@ class LocalCatalogCrossmatchHandler(BaseHandler):
         try:
             async with self.AsyncSession() as session:
                 catalogs = await visible_catalogs(session, query.catalog)
-                matches = await crossmatch_entries(
+                matches, truncated = await crossmatch_entries(
                     session,
                     catalogs,
                     query.ra,
                     query.dec,
                     query.radius_arcsec,
-                    query.limit + 1,
+                    query.limit,
                 )
         except ValueError as exc:
             return self.error(str(exc))
-        return self.success(
-            data={
-                "matches": matches[: query.limit],
-                "truncated": len(matches) > query.limit,
-            }
-        )
+        return self.success(data=search_response(catalogs, matches, truncated))
