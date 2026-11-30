@@ -45080,6 +45080,11 @@ export interface components {
             result: components["schemas"]["CatalogUploadResult"];
             /** Error */
             error: string | null;
+            /**
+             * Rows Loaded
+             * @default null
+             */
+            rows_loaded: number | null;
         };
         /**
          * CatalogQueryPostBody

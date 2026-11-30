@@ -41,7 +41,8 @@ prepared Galaxy CSVs and a matched pair of SIMBAD CSV exports.
   zero-based indexes. Only the last chunk can be shorter. Repeating the
   same bytes at the same index succeeds while the upload is open.
 - `GET /api/catalogs/uploads/<id>` reports progress and staged chunk
-  indexes while uploading. `POST /api/catalogs/uploads/<id>/finalize`
+  indexes while uploading, and `rows_loaded` while loading.
+  `POST /api/catalogs/uploads/<id>/finalize`
   starts publication once all chunks are present. Poll the status for
   `complete` or `failed`. Repeating finalization is safe.
 - `DELETE /api/catalogs/uploads/<id>` discards an upload that is not
@@ -51,9 +52,10 @@ prepared Galaxy CSVs and a matched pair of SIMBAD CSV exports.
 Use a whole-file gzip stream to reduce transfer and staging size. Chunks
 are stored in PostgreSQL so requests can resume across server workers and
 restarts. SkyPortal streams those bytes into the catalog loader, checks the
-manifest, and publishes a Galaxy import as one transaction. SIMBAD loads
-in committed batches into an inactive release that is activated only once
-every file checks out. The staging space contributes to database disk usage
+manifest, and loads in committed batches. A Galaxy import fills a hidden
+catalog that takes its name only once every file checks out, and SIMBAD
+fills an inactive release that is activated at the same point. A load
+interrupted by a restart resumes from its last committed batch. The staging space contributes to database disk usage
 during a large load.
 
 ## Importing SIMBAD
