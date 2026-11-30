@@ -286,7 +286,7 @@ def poll_events(*args, **kwargs):
                             if existing_event is None and ref_id is not None:
                                 existing_event = await session.scalar(
                                     sa.select(GcnEvent).where(
-                                        GcnEvent.aliases.any(f"LVC#{ref_id}")
+                                        GcnEvent.aliases.any(f"IGWN#{ref_id}")
                                     )
                                 )
                             if existing_event is None:
