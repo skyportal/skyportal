@@ -35,8 +35,9 @@ def obj_ids():
     DBSession().commit()
 
 
+@pytest.mark.parametrize("require_gcn_association", [False, True])
 def test_filter_linked_while_ingesting_gets_its_alerts(
-    public_filter, ztf_instrument, obj_ids, monkeypatch
+    public_filter, ztf_instrument, obj_ids, monkeypatch, require_gcn_association
 ):
     """A Filter linked to a BOOM filter once the ingestion is running gets that
     BOOM filter's alerts without a restart."""
@@ -71,6 +72,14 @@ def test_filter_linked_while_ingesting_gets_its_alerts(
     def read_avro(record):
         if record["objectId"] == obj_ids[1]:
             public_filter.altdata = {"boom": {"filter_id": boom_filter_id}}
+            if require_gcn_association:
+                public_filter.altdata["gcn_crossmatch"] = {
+                    "enabled": True,
+                    "associate_on_detection": {
+                        "field": "candidate.ndethist",
+                        "number": 2,
+                    },
+                }
             DBSession().add(public_filter)
             DBSession().commit()
         return record
@@ -86,4 +95,4 @@ def test_filter_linked_while_ingesting_gets_its_alerts(
     ingested = DBSession().scalars(
         sa.select(Candidate.obj_id).where(Candidate.filter_id == public_filter.id)
     )
-    assert ingested.all() == [obj_ids[1]]
+    assert ingested.all() == ([] if require_gcn_association else [obj_ids[1]])

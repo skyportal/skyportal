@@ -227,3 +227,22 @@ def test_streamed_tool_calls_are_put_back_together():
         "role": "assistant",
         "content": "Hello",
     }
+
+
+def test_selected_fallback_excludes_the_primary_and_other_models():
+    from skyportal.utils.assistant import assistant_endpoint_order
+
+    endpoints = [
+        {"model": "primary"},
+        {"model": "chosen"},
+        {"model": "other"},
+        {"model": "chosen"},
+        {"model": "primary"},
+    ]
+    cooldowns = [0, 60, 0, 0, 0]
+    assert assistant_endpoint_order(endpoints, cooldowns, 30) == [0, 2, 3, 4, 1]
+    assert assistant_endpoint_order(endpoints, cooldowns, 30, "chosen") == [3, 1]
+    assert assistant_endpoint_order(endpoints, cooldowns, 30, "unknown") == []
+    assert assistant_endpoint_order(endpoints, cooldowns, 30, "primary") == []
+    assert assistant_endpoint_order(endpoints[:1], cooldowns[:1], 30) == [0, 0]
+    assert assistant_endpoint_order(endpoints[:1], cooldowns[:1], 30, "chosen") == []

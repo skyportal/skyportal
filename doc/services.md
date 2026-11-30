@@ -55,6 +55,7 @@ worth listing are those that poll for something you do not use.
 | `pgbouncer`                        | Bundled connection pooler                                                               | Already inert without `database.pooler.enabled`   |
 | `notification_queue`               | Delivers user notifications (email, SMS, Slack, push)                                   | Never, notifications stop being delivered         |
 | `facility_queue`                   | Submits and polls follow-up requests to observing facilities                            | No follow-up                                      |
+| `followup_status_refresh`          | Refreshes the status of pending LCO follow-up requests every hour                       | No LCO allocation                                 |
 | `observation_plan_queue`           | Builds and submits the observation plans of the [MMA](mma) workflow                     | No MMA                                            |
 | `recurring_apis`                   | Calls the `RecurringAPI` records users created                                          | Feature unused                                    |
 | `reminders`                        | Delivers the reminders users set on sources, GCN events and shifts                      | Feature unused                                    |
@@ -67,6 +68,7 @@ worth listing are those that poll for something you do not use.
 | `ep_service`                       | Ingests candidates from the proprietary Einstein Probe feed                             | Idles without `einstein_probe.enabled`            |
 | `scout_service`                    | Consumes the JPL Scout NEO ToO Kafka stream                                             | Idles without `scout.*`                           |
 | `neofixer_service`                 | Polls NEOFixer target lists and annotates solar system objects                          | Idles without `neofixer.enabled`                  |
+| `paper_corner`                     | Refreshes ADS paper matches for sources ingested from TNS                               | No ADS token configured                           |
 | `tess_sector`                      | Loads TESS sector footprints and annotates coverage                                     | Idles without `tess.enabled`                      |
 | `mast_retrieval`                   | Adds new JWST and HST spectra from MAST to the saved sources they target                | Idles without `mast.enabled`                      |
 | `broker_ingest`                    | Runs the ingestion loop of each active broker, see [broker ingestion](broker_ingestion) | Idles without `brokers.ingest_enabled`            |
@@ -78,3 +80,49 @@ worth listing are those that poll for something you do not use.
 | `sn_analysis_service`              | [Analysis](analysis) backend: supernova light curve fitting                             | No `AnalysisService` record points at it          |
 | `ngsf_analysis_service`            | [Analysis](analysis) backend: NGSF spectral fitting                                     | No `AnalysisService` record points at it          |
 | `spectral_cube_analysis_service`   | [Analysis](analysis) backend: spectral cube extraction                                  | No `AnalysisService` record points at it          |
+
+## Scheduled Assistant Queries
+
+With the assistant and `recurring_apis` services enabled, a query owner can set
+an interval on **Assistant Queries**. **Run now** checks the saved query without
+changing its next scheduled check. **History** shows the latest jobs, including
+results produced in dry run. The `skybot` account and query owner need to belong
+to the query's group.
+
+For a GRANDMA GRB review, choose **Recent GRBs**, select the GRANDMA group, set
+an interval of five minutes, and start with **Dry run**. An example prompt:
+
+> Summarize the reported localization, T90, and optical evidence. Compare a
+> reported localization radius with the working cut of less than 12 arcmin.
+> Include its confidence level when available. Attribute measurements to their
+> Notice or Circular. Distinguish optical detections from upper limits.
+> Report missing T90 as unknown and leave the follow-up decision with the
+> shifter.
+
+Each check considers GRB-tagged events from the previous two days that the group
+can see, including sitewide events. Under the same prompt and dry-run setting,
+an event is reviewed again only when its localizations or circular extractions
+change. Live results appear as group-visible bot comments on the GCN event.
+The review uses the evidence already linked in SkyPortal.
+
+## Paper Corner
+
+Set `paper_corner.ads_token` in the deployment's private config. Paper Corner
+automatically includes sources ingested from the Transient Name Server (TNS)
+that are actively saved to the deployment's public group.
+
+```yaml
+app:
+  homepage_widgets:
+    PaperCorner:
+      show: true
+```
+
+The service checks ADS titles and abstracts for TNS designations, including both
+the AT and SN forms when applicable. Each search combines up to 20 designations
+and fetches additional pages as needed. By default, a refresh runs hourly,
+considers up to 1,000 sources, and makes at most 100 requests including pagination.
+ADS quota headers can stop a refresh sooner. Recently saved sources get priority,
+and each designation is rechecked after at least seven days. The Front Page
+shows five papers, and each eligible source has a Papers section with its cached
+matches.

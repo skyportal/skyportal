@@ -38,6 +38,7 @@ export interface AssistantUsage {
 export interface AssistantQuestion {
   text: string;
   channel: string;
+  model?: string;
   context_type?: string | undefined;
   context_id?: string | undefined;
 }
