@@ -172,6 +172,8 @@ class FollowUpAPI(_Base):
     # A form completed on the facility's website instead of through submit().
     external_followup_form = None
 
+    manual_status = False
+
     # jsonschema outlining the schema of the frontend form for forced photometry.
     # See https://github.com/rjsf-team/react-jsonschema-form
     # for examples.
