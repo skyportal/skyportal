@@ -373,6 +373,7 @@ async def _ingest_object(
     passing_alert_id=None,
     cutouts=None,
     annotations_by_filter_id=None,
+    share_group_ids=None,
 ):
     """Create/refresh an Obj for ``data`` (a standard alert object), attach it to
     groups (as a Source) and/or filters (as a Candidate), and ingest its
@@ -394,6 +395,9 @@ async def _ingest_object(
     annotations_by_filter_id : dict, optional
         Maps a skyportal Filter id to the annotation data its pipeline produced,
         written as a filter annotation (origin ``"{group}:{filter}"``) on the obj.
+    share_group_ids : list of int, optional
+        Groups that can read the ingested photometry, without saving the obj to
+        them as a Source.
     """
     import conesearch_alchemy as ca
     import sqlalchemy as sa
@@ -613,7 +617,7 @@ async def _ingest_object(
     # single-user group, so a scanner opens a new candidate to an empty plot --
     # invisible for objects ZTF has seen before, whose points come from
     # elsewhere too.
-    photometry_group_ids = set(saved_group_ids)
+    photometry_group_ids = set(saved_group_ids) | set(share_group_ids or [])
     if filter_ids:
         photometry_group_ids.update(
             (
@@ -751,11 +755,24 @@ async def save_object_as_candidate(
     )
 
 
-async def save_object_photometry(data, survey, session, user, cutouts=None):
+async def save_object_photometry(
+    data, survey, session, user, cutouts=None, share_group_ids=None
+):
     """Ingest an Obj and its photometry only — no Candidate/Source. Used for a
     cross-survey match's counterpart obj, which is linked via a SuperObj rather
-    than scanned as a candidate (no filter_ids/group_ids skips both gates)."""
-    return await _ingest_object(data, survey, session, user, cutouts=cutouts)
+    than scanned as a candidate (no filter_ids/group_ids skips both gates), and
+    for a GCN crossmatch match, which raises its own Candidate.
+
+    ``share_group_ids`` are the groups that can read the photometry; without
+    them only the stream's members and the ingesting user can."""
+    return await _ingest_object(
+        data,
+        survey,
+        session,
+        user,
+        cutouts=cutouts,
+        share_group_ids=share_group_ids,
+    )
 
 
 async def associate_super_obj(session, obj_id, associated_obj_ids):

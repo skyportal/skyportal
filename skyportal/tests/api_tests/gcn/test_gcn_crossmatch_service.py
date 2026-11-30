@@ -22,12 +22,17 @@ from astropy.time import Time
 
 from baselayer.app import models
 from skyportal.broker_apis import GENERICBROKER
+from skyportal.broker_apis._save import save_object_photometry
 from skyportal.models import (
     Annotation,
     Candidate,
     Filter,
+    GcnEvent,
     GcnEventCrossmatchState,
+    GcnEventObj,
+    GcnTag,
     Group,
+    GroupPhotometry,
     Instrument,
     Localization,
     Obj,
@@ -36,6 +41,7 @@ from skyportal.models import (
     Thumbnail,
     User,
 )
+from skyportal.models.gcn import gcn_crossmatch_alert_associations
 from skyportal.tests import api
 from skyportal.tests.fixtures import (
     FilterFactory,
@@ -408,6 +414,177 @@ def test_crossmatch_runs_quality_cuts_as_a_broker_filter(
     assert obj_id in _objs_created([obj_id]), recorded
 
 
+@pytest.mark.parametrize(
+    ("survey", "field", "detection_number"),
+    [("LSST", "candidate.ndethist", 2), ("DECAM", "history.detections", 3)],
+)
+def test_configured_detection_establishes_association_before_science_cuts(
+    broker,
+    crossmatch_filter,
+    public_group2,
+    monkeypatch,
+    survey,
+    field,
+    detection_number,
+):
+    dateobs = utcnow_naive() - timedelta(hours=6)
+    event_jd = float(Time(dateobs).jd)
+    event_key = _unique_id("XM_event")
+    obj_id = _unique_id("XM_associated")
+    unassociated = _unique_id("XM_unassociated")
+    ra, dec = _unique_position()
+    other_ra = (ra + 10) % 360
+    filter_id = crossmatch_filter.id
+    with models.DBSession() as session:
+        f = session.get(Filter, filter_id)
+        f.stream.altdata = {"collection": f"{survey}_alerts", "selector": [1]}
+        f.altdata = {
+            "boom": {"filter_id": "crossmatch-test-filter"},
+            "gcn_crossmatch": {
+                "enabled": True,
+                "associate_on_detection": {"field": field, "number": detection_number},
+                "filters": {"gcn_tags": [event_key]},
+            },
+        }
+        event = GcnEvent(
+            dateobs=dateobs,
+            trigger_id=event_key,
+            sent_by_id=1,
+            groups=[session.get(Group, public_group2.id)],
+        )
+        event._tags = [GcnTag(text=event_key, sent_by_id=1)]
+        event.localizations = [
+            Localization(
+                localization_name=f"{ra:.5f}_{dec:.5f}_{ERROR:.5f}",
+                sent_by_id=1,
+                uniq=[],
+                probdensity=[],
+            )
+        ]
+        session.add(event)
+        session.commit()
+        event_id = event.id
+
+    def alert(obj, count, position):
+        jd = event_jd + count / 100
+        result = _alert(obj, *position, jd, candid=count)
+        parent, key = field.split(".")
+        result.setdefault(parent, {})[key] = count
+        result["candidate"]["drb"] = (
+            0.9 if count - detection_number in (-1, 1, 3) else 0.1
+        )
+        return result
+
+    packets = [alert(obj_id, detection_number - 1, (ra, dec))]
+    calls = []
+    quality_cut = {"$match": {"candidate.drb": {"$gte": 0.5}}}
+
+    def test_filter(broker, session, **kwargs):
+        pipeline = kwargs["pipeline"]
+        match = next(
+            stage["$match"]
+            for stage in pipeline
+            if "coordinates.radec_geojson" not in stage.get("$match", {})
+        )
+        calls.append(match)
+        count_match, exclusion = match.get("$and", [match, {}])
+        if field in count_match:
+            assert count_match == {field: detection_number}
+            assert quality_cut not in pipeline
+            assert (
+                pipeline[-1]["$project"].get(
+                    field if field.startswith("history.") else "candidate"
+                )
+                == 1
+            )
+            excluded = exclusion.get("objectId", {}).get("$nin", [])
+            return {"results": [p for p in packets if p["objectId"] not in excluded]}
+        assert kwargs["moc_ascii"] is None
+        assert pipeline == [pipeline[0], quality_cut]
+        assert match == {"objectId": {"$in": [obj_id]}}
+        return {"results": [p for p in packets if p["candidate"]["drb"] >= 0.5]}
+
+    _stub_filter_provider(monkeypatch, [], {})
+    monkeypatch.setattr(GENERICBROKER, "test_filter", staticmethod(test_filter))
+    monkeypatch.setattr(
+        GENERICBROKER,
+        "get_filters",
+        staticmethod(
+            lambda *args, **kwargs: {
+                "active_fid": "v1",
+                "fv": [{"fid": "v1", "pipeline": [quality_cut]}],
+            }
+        ),
+    )
+    settings = {"recheck_interval_minutes": 0}
+
+    def stored_associations(session):
+        table = gcn_crossmatch_alert_associations
+        return session.execute(
+            sa.select(table)
+            .join(GcnEventCrossmatchState)
+            .where(GcnEventCrossmatchState.filter_id == filter_id)
+        ).all()
+
+    try:
+        asyncio.run(run_cycle(settings))
+        with models.DBSession() as session:
+            assert not stored_associations(session)
+
+        packets.extend(
+            [
+                alert(obj_id, detection_number, (ra, dec)),
+                alert(unassociated, detection_number, (other_ra, dec)),
+            ]
+        )
+        asyncio.run(run_cycle(settings))
+        with models.DBSession() as session:
+            (anchor,) = stored_associations(session)
+            assert anchor.object_id == obj_id
+            assert anchor.alert_jd == event_jd + detection_number / 100
+            assert (anchor.count_field, anchor.detection_number) == (
+                field,
+                detection_number,
+            )
+            assert session.get(Obj, obj_id) is None
+
+        packets.extend(
+            [
+                alert(obj_id, detection_number + 1, (other_ra, dec)),
+                alert(obj_id, detection_number + 2, (other_ra, dec)),
+                alert(obj_id, detection_number + 3, (other_ra, dec)),
+                alert(unassociated, detection_number + 1, (ra, dec)),
+            ]
+        )
+        asyncio.run(run_cycle(settings))
+        asyncio.run(run_cycle(settings))
+        with models.DBSession() as session:
+            assert stored_associations(session) == [anchor]
+            assert session.get(Obj, obj_id).ra == ra
+            assert session.get(Obj, unassociated) is None
+            assert session.scalars(
+                sa.select(Candidate.passing_alert_id)
+                .where(Candidate.filter_id == filter_id)
+                .order_by(Candidate.passed_at)
+            ).all() == [detection_number + 1, detection_number + 3]
+            assert (
+                len(
+                    session.scalars(
+                        sa.select(GcnEventObj).where(GcnEventObj.obj_id == obj_id)
+                    ).all()
+                )
+                == 1
+            )
+        assert {
+            "$and": [{field: detection_number}, {"objectId": {"$nin": [obj_id]}}]
+        } in calls
+    finally:
+        with models.DBSession() as session:
+            session.execute(sa.delete(Obj).where(Obj.id.in_([obj_id, unassociated])))
+            session.execute(sa.delete(GcnEvent).where(GcnEvent.id == event_id))
+            session.commit()
+
+
 def test_annotation_carries_alert_quality_fields(
     broker,
     crossmatch_filter,
@@ -778,6 +955,64 @@ def test_crossmatch_ingests_photometry_for_a_match(
             sa.select(Photometry).where(Photometry.obj_id == obj_id)
         ).all()
     assert len(points) > 0, "the match was saved without any photometry"
+
+
+def test_crossmatch_shares_photometry_with_the_filter_group(
+    broker,
+    crossmatch_filter,
+    crossmatch_event,
+    ztf_instrument,
+    monkeypatch,
+):
+    """The filter's group scans the candidate, so it must be able to read every
+    point of its light curve, including points another ingest stored first."""
+    dateobs, _, ra, dec = crossmatch_event
+    event_jd = float(Time(dateobs).jd)
+    filter_group_id = crossmatch_filter.group_id
+
+    obj_id = _unique_id("XM_share")
+    history = [
+        {
+            "magpsf": mag,
+            "sigmapsf": 0.1,
+            "jd": event_jd + dt,
+            "band": "ztfg",
+            "ra": ra,
+            "dec": dec,
+            "programid": 2,
+        }
+        for mag, dt in ((19.4, -1.0), (19.1, 0.1))
+    ]
+    alert = _alert(obj_id, ra, dec, event_jd + 0.2)
+
+    async def ingest_earlier_point():
+        async with models.async_plain_session_factory() as session:
+            user = await session.get(User, 1)
+            await save_object_photometry(
+                {**alert, "prv_candidates": history[:1]}, "ZTF", session, user
+            )
+
+    asyncio.run(ingest_earlier_point())
+
+    _stub_provider_with_photometry(monkeypatch, [alert], {}, ra, dec, history)
+    asyncio.run(run_cycle({"archival": False}))
+
+    with models.DBSession() as session:
+        point_ids = set(
+            session.scalars(
+                sa.select(Photometry.id).where(Photometry.obj_id == obj_id)
+            ).all()
+        )
+        shared_ids = set(
+            session.scalars(
+                sa.select(GroupPhotometry.photometr_id).where(
+                    GroupPhotometry.group_id == filter_group_id,
+                    GroupPhotometry.photometr_id.in_(point_ids),
+                )
+            ).all()
+        )
+    assert len(point_ids) == len(history), point_ids
+    assert shared_ids == point_ids, "the filter's group cannot read every point"
 
 
 def test_annotation_records_how_deep_in_the_localization_a_match_is(

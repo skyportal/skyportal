@@ -1138,6 +1138,24 @@ GcnEvent.crossmatch_states = relationship(
 )
 
 
+gcn_crossmatch_alert_associations = sa.Table(
+    "gcn_crossmatch_alert_associations",
+    Base.metadata,
+    sa.Column(
+        "state_id",
+        sa.ForeignKey("gcnevent_crossmatch_states.id", ondelete="CASCADE"),
+        primary_key=True,
+    ),
+    sa.Column("count_field", sa.String, primary_key=True),
+    sa.Column("detection_number", sa.Integer, primary_key=True),
+    sa.Column("object_id", sa.String, primary_key=True),
+    sa.Column("alert_jd", sa.Float, nullable=False),
+    sa.Column("ra", sa.Float, nullable=False),
+    sa.Column("dec", sa.Float, nullable=False),
+    sa.Column("credible_level", sa.Float, nullable=False),
+)
+
+
 # Auto-run gcn_event default analyses when an incoming event is tagged (e.g. a
 # GRB trigger). Registered here because models.analysis imports before models.gcn.
 from sqlalchemy import event as sa_event  # noqa: E402

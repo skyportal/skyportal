@@ -63,7 +63,10 @@ def test_simbad_import_and_search(
         "dec": 41.26875,
         "radius_arcsec": 5,
     }
-    nearby = get("catalogs/crossmatch", view_only_token, **params)["matches"]
+    data = get("catalogs/crossmatch", view_only_token, **params)
+    assert data["url"] == "/spatial_catalogs"
+    assert [row["id"] for row in data["catalogs_searched"]] == [simbad]
+    nearby = data["matches"]
     assert [row["external_id"] for row in nearby] == ["101", "102"]
     assert all(row["match_type"] == "point" for row in nearby)
     assert nearby[0]["separation_arcsec"] == pytest.approx(0)
@@ -160,10 +163,10 @@ def test_shared_catalogs_include_galaxies_and_legacy_footprints(
             assert_api(status, data)
             footprint_ids.append(data["data"]["id"])
 
+        # One match per catalog still reaches the galaxy and both footprints.
         def check():
-            matches = get("catalogs/crossmatch", view_only_token, ra=35, dec=50)[
-                "matches"
-            ]
+            data = get("catalogs/crossmatch", view_only_token, ra=35, dec=50, limit=1)
+            matches = data["matches"]
             assert any(
                 match["catalog"] == f"galaxy:{galaxy_catalog_id}"
                 and match["external_id"] == str(galaxy_id)
@@ -172,14 +175,19 @@ def test_shared_catalogs_include_galaxies_and_legacy_footprints(
                 for match in matches
             )
             footprints = {
-                match["catalog"]
+                match["catalog"]: match["region"]
                 for match in matches
                 if match["match_type"] == "footprint"
                 and match["name"] == "Same-footprint-name"
             }
             assert footprints == {
-                f"spatial:{catalog_id}" for catalog_id in footprint_ids
+                f"spatial:{catalog_id}": {"ra": 35, "dec": 50, "radius": 0.1}
+                for catalog_id in footprint_ids
             }
+            assert {
+                f"galaxy:{galaxy_catalog_id}",
+                *footprints,
+            } <= {catalog["id"] for catalog in data["catalogs_searched"]}
 
         retry_until(check, timeout=30)
     finally:

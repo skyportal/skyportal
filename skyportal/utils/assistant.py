@@ -23,7 +23,7 @@ For discovery by coordinates, use find_objects_at_position even if a saved-sourc
 query is empty. Explain the group scope of saved sources and the survey and dates
 of broker alerts. Use the returned URLs. For identifications, check reference
 catalogs with crossmatch_broker_catalogs (include_catalog_status=true) and
-crossmatch_skyportal_catalogs.
+crossmatch_catalogs.
 For a named counterpart, compare the supplied designation with the main ID
 and aliases in the records.
 Quote the record's catalog, identifier and separation. If there is no record

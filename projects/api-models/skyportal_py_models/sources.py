@@ -152,6 +152,7 @@ class SourceDuplicateResponse(BaseModel):
     ra: float | None = None
     dec: float | None = None
     separation: float | None = None
+    survey: str | None = None
 
 
 class SourceAssociatedObjResponse(BaseModel):
@@ -165,6 +166,7 @@ class SourceAssociatedObjResponse(BaseModel):
     separation: float | None = None
     super_obj_id: int | None = None
     super_obj_name: str | None = None
+    survey: str | None = None
 
 
 GcnNoteStatus = Literal["highlighted", "rejected", "ambiguous", "pending", "not vetted"]

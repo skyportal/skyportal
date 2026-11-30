@@ -111,11 +111,14 @@ credentials, and none of that reaches the model.
 | Tool                     | Purpose                                                                                  |
 | ------------------------ | ---------------------------------------------------------------------------------------- |
 | `resolve_catalog_object` | Find a canonical name and coordinates by name or alias, including SIMBAD where installed |
-| `crossmatch_catalogs`    | Search local point catalogs and footprints at a position                                 |
+| `crossmatch_catalogs`    | Search Galaxy, SIMBAD and footprint catalogs at a position                               |
 
-Both tools use the local catalog API with the caller’s permissions. A point
-match returns its angular separation. A footprint match contains the requested
-position. A nearby point does not establish an identification.
+Both tools use the local catalog API with the caller’s permissions and return
+the catalogs searched. A point match returns its angular separation. A
+footprint match contains the requested position and returns its region. The
+crossmatch limit applies per catalog, so many SIMBAD matches do not displace
+a Galaxy or footprint match. A nearby point does not establish an
+identification.
 
 ## Broker data
 
@@ -178,10 +181,9 @@ passes nothing. The filter page renders both under the answer.
 `find_objects_at_position` calls `GET /api/source_position_search`, which
 returns visible SkyPortal saves and BOOM alert objects separately, with angular separations and the alert survey and JD
 window. Its link opens the same cone and date window in the broker's **Alerts**
-tab. `crossmatch_skyportal_catalogs` calls `GET /api/catalog_crossmatch` to
-search visible galaxy catalogs and check
-whether the position falls inside any visible Spatial Catalog region, such as
-4FGL-DR2.
+tab. `crossmatch_catalogs` calls `GET /api/catalogs/crossmatch` to search
+visible Galaxy and SIMBAD catalogs in a cone and check whether the position
+falls inside any visible footprint, such as 4FGL-DR2.
 
 The assistant queries the reference catalogs advertised by the configured
 broker and reports which ones answered.

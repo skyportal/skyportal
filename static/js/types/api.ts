@@ -4002,12 +4002,16 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Crossmatch a position against local catalogs */
+        /**
+         * Crossmatch a position against local catalogs
+         * @description Search visible Galaxy and point catalogs, such as SIMBAD, in a cone, and visible footprint catalogs for regions containing the position.
+         */
         get: {
             parameters: {
                 query: {
                     /** @description Optional catalog ID from GET /api/catalogs. */
                     catalog?: string | null;
+                    /** @description Maximum matches per catalog. */
                     limit?: number;
                     /** @description Right ascension in degrees. */
                     ra: number;
@@ -19511,55 +19515,6 @@ export interface paths {
                     content: {
                         "application/json": components["schemas"]["Success"] & {
                             data?: components["schemas"]["SourcePositionSearchResponse"];
-                        };
-                    };
-                };
-            };
-        };
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/catalog_crossmatch": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Crossmatch a position with SkyPortal's local catalogs
-         * @description Search visible galaxy catalogs in a cone and visible Spatial Catalog regions containing the position.
-         */
-        get: {
-            parameters: {
-                query: {
-                    /** @description ICRS RA in degrees. */
-                    ra: number;
-                    /** @description ICRS declination in degrees. */
-                    dec: number;
-                    /** @description Maximum number of matches. */
-                    limit?: number;
-                    /** @description Galaxy cone radius in arcseconds. */
-                    radius_arcsec: number;
-                };
-                header?: never;
-                path?: never;
-                cookie?: never;
-            };
-            requestBody?: never;
-            responses: {
-                200: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": components["schemas"]["Success"] & {
-                            data?: components["schemas"]["CatalogCrossmatchResponse"];
                         };
                     };
                 };
@@ -45020,9 +44975,24 @@ export interface components {
              * @default null
              */
             url: string | null;
+            /**
+             * Region
+             * @description Footprint shape in degrees: ra, dec, and radius or amaj, amin and phi.
+             * @default null
+             */
+            region: {
+                [key: string]: unknown;
+            } | null;
         };
         /** CatalogSearchResponse */
         CatalogSearchResponse: {
+            /**
+             * Url
+             * @description Catalogs page, which runs the same searches.
+             */
+            url: string;
+            /** Catalogs Searched */
+            catalogs_searched: components["schemas"]["LocalCatalogResponse"][];
             /** Matches */
             matches: components["schemas"]["CatalogMatchResponse"][];
             /** Truncated */
@@ -51295,21 +51265,6 @@ export interface components {
             };
             /** Broker Alerts */
             broker_alerts: {
-                [key: string]: unknown;
-            };
-        };
-        /** CatalogCrossmatchResponse */
-        CatalogCrossmatchResponse: {
-            /** Position */
-            position: {
-                [key: string]: number;
-            };
-            /** Galaxy Catalogs */
-            galaxy_catalogs: {
-                [key: string]: unknown;
-            };
-            /** Spatial Catalogs */
-            spatial_catalogs: {
                 [key: string]: unknown;
             };
         };
