@@ -1,7 +1,7 @@
 """default follow-up request active flag
 
 Revision ID: b3e9c1d7a5f2
-Revises: 55e710a1d2bd
+Revises: b7e2d4c91a05
 Create Date: 2026-11-30
 
 """
@@ -12,7 +12,7 @@ from alembic import op
 
 # revision identifiers, used by Alembic.
 revision = "b3e9c1d7a5f2"
-down_revision = "55e710a1d2bd"
+down_revision = "b7e2d4c91a05"
 branch_labels = None
 depends_on = None
 
