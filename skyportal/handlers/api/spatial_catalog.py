@@ -169,6 +169,13 @@ async def _validate_and_ingest_spatial_catalog(
             return handler.error(f"{key} must be a list of finite numbers.")
         catalog_data[key] = values.tolist()
 
+    names = catalog_data["name"]
+    if not isinstance(names, list) or not all(
+        isinstance(name, str | int) and str(name).strip() for name in names
+    ):
+        return handler.error("name must be a list of non-empty names.")
+    catalog_data["name"] = [str(name) for name in names]
+
     # check RA bounds
     if any((x < 0) or (x >= 360) for x in catalog_data["ra"]):
         return handler.error("ra should span 0=<ra<360.")
