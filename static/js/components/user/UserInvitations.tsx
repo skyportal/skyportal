@@ -32,10 +32,7 @@ import utc from "dayjs/plugin/utc";
 import { showNotification } from "baselayer/components/Notifications";
 import Button from "../Button";
 import ExpandableCell from "../ExpandableCell";
-import StyledDataGrid, {
-  DataGridToolbar,
-  FULL_PAGE_HEIGHT_WITH_TABS,
-} from "../StyledDataGrid";
+import StyledDataGrid, { DataGridToolbar } from "../StyledDataGrid";
 import FormValidationError from "../FormValidationError";
 import ConfirmDeletionDialog from "../ConfirmDeletionDialog";
 import { useGetConfigQuery } from "../../ducks/config";
@@ -553,7 +550,7 @@ const UserInvitations = ({
     <>
       <Box data-testid="pendingInvitations">
         <StyledDataGrid
-          height={FULL_PAGE_HEIGHT_WITH_TABS}
+          autoHeight
           columns={columns}
           rows={rows}
           getRowHeight={() => "auto"}

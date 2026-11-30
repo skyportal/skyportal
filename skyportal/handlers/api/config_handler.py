@@ -94,6 +94,11 @@ class ConfigHandler(BaseHandler):
                               description: |
                                 Boolean indicating whether the requesting user may
                                 endorse or decline account applications.
+                            canManageInvitations:
+                              type: boolean
+                              description: |
+                                Boolean indicating whether the requesting user may
+                                invite users and manage invitations.
                             slackPreamble:
                               type: string
                               description: |
@@ -137,6 +142,11 @@ class ConfigHandler(BaseHandler):
                 "invitationsDaysUntilExpiry": cfg["invitations.days_until_expiry"],
                 "userApplicationsEnabled": user_applications_enabled(),
                 "canDecideUserApplications": may_decide(self.current_user),
+                "canManageInvitations": bool(cfg["invitations.enabled"])
+                and bool(
+                    {"Manage users", "System admin"}
+                    & set(self.current_user.permissions)
+                ),
                 "assistantEnabled": assistant_enabled(cfg),
                 "paperCornerEnabled": paper_corner_enabled(cfg),
                 "cosmology": str(cosmo),

@@ -22753,6 +22753,11 @@ export interface paths {
                                  */
                                 canDecideUserApplications?: boolean;
                                 /**
+                                 * @description Boolean indicating whether the requesting user may
+                                 *     invite users and manage invitations.
+                                 */
+                                canManageInvitations?: boolean;
+                                /**
                                  * @description URL preamble used for forwarding slack notifications.
                                  *     The default is "https://hooks.slack.com/".
                                  */
