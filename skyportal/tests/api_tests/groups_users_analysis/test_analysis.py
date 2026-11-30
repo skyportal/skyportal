@@ -250,6 +250,48 @@ def test_update_default_analysis(super_admin_token, public_group, public_group2)
     assert status == 200
 
 
+def test_get_default_analyses_of_all_services(super_admin_token, public_group):
+    default_analysis_ids = []
+    for _ in range(2):
+        name = str(uuid.uuid4())
+        status, data = api(
+            "POST",
+            "analysis_service",
+            data={
+                "name": name,
+                "display_name": "test default analysis list",
+                "url": f"http://localhost:5000/analysis/{name}",
+                "authentication_type": "none",
+                "analysis_type": "lightcurve_fitting",
+                "input_data_types": ["photometry"],
+                "group_ids": [public_group.id],
+            },
+            token=super_admin_token,
+        )
+        assert status == 200
+        analysis_service_id = data["data"]["id"]
+
+        status, data = api(
+            "POST",
+            f"analysis_service/{analysis_service_id}/default_analysis",
+            data={
+                "source_filter": {"group_id": public_group.id},
+                "daily_limit": 1,
+                "group_ids": [public_group.id],
+            },
+            token=super_admin_token,
+        )
+        assert status == 200
+        default_analysis_ids.append(data["data"]["id"])
+
+    status, data = api("GET", "default_analysis", token=super_admin_token)
+    assert status == 200
+    listed = {d["id"]: d for d in data["data"]}
+    for default_analysis_id in default_analysis_ids:
+        assert default_analysis_id in listed
+        assert listed[default_analysis_id]["groups"][0]["id"] == public_group.id
+
+
 def test_get_two_analysis_services(analysis_service_token, public_group):
     name = str(uuid.uuid4())
     post_data = {

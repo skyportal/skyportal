@@ -1,26 +1,28 @@
 import { useState } from "react";
 import { Link } from "react-router-dom";
+import dayjs from "dayjs";
+import utc from "dayjs/plugin/utc";
 import Paper from "@mui/material/Paper";
-import Typography from "@mui/material/Typography";
 import Chip from "@mui/material/Chip";
 import Box from "@mui/material/Box";
 import Tabs from "@mui/material/Tabs";
 import Tab from "@mui/material/Tab";
-import Plotly from "plotly.js-basic-dist";
-import createPlotlyComponent from "react-plotly.js/factory";
 
 import StyledDataGrid, { DataGridToolbar } from "../StyledDataGrid";
-import SegmentedControl from "../SegmentedControl";
-import DefaultAnalysisList from "./DefaultAnalysisList";
+import {
+  type DateRange,
+  reasonOf,
+  StatusHeader,
+  StatusTiles,
+  TimeWindowControl,
+  windowMs,
+} from "../StatusSummary";
+import DefaultAnalysesTable from "./DefaultAnalysesTable";
 import { useGetAnalysesQuery } from "../../ducks/source";
-import { useGetAnalysisServicesQuery } from "../../ducks/analysis_services";
-import { useGetProfileQuery } from "../../ducks/profile";
 import { statusMessageSummary } from "../../utils/format";
 
-const Plot: any = createPlotlyComponent(Plotly);
+dayjs.extend(utc);
 
-const HOUR_MS = 3600 * 1000;
-const DAY_MS = 24 * HOUR_MS;
 const COMPLETED_COLOR = "#2e7d32";
 const ACTIVE_COLOR = "#ed6c02";
 const FAILED_COLOR = "#d32f2f";
@@ -40,143 +42,119 @@ const parseUTC = (ts?: string): number => {
   return new Date(s).getTime();
 };
 
-const HealthTile = ({
-  label,
-  value,
-  color,
-}: {
-  label: string;
-  value: number;
-  color?: string;
-}) => (
-  <Paper
-    variant="outlined"
-    sx={{ px: 2, py: 1, textAlign: "center", minWidth: "6.5rem" }}
-  >
-    <Typography variant="h5" sx={{ color }}>
-      {value}
-    </Typography>
-    <Typography variant="caption">{label}</Typography>
-  </Paper>
-);
-
-const HEALTH_WINDOWS = [
-  { key: "1h", label: "1 hour", ms: HOUR_MS },
-  { key: "24h", label: "24 hours", ms: DAY_MS },
-  { key: "1w", label: "1 week", ms: 7 * DAY_MS },
-  { key: "30d", label: "30 days", ms: 30 * DAY_MS },
-  { key: "all", label: "Lifetime", ms: Infinity },
-];
-
 const STATUS_BUCKETS: { status: string; label: string; color: string }[] = [
   { status: "completed", label: "Completed", color: COMPLETED_COLOR },
   { status: "queued", label: "Queued", color: "#0288d1" },
   { status: "pending", label: "Pending", color: ACTIVE_COLOR },
-  { status: "running", label: "Running", color: "#7e57c2" },
   { status: "failure", label: "Failed", color: FAILED_COLOR },
   { status: "cancelled", label: "Cancelled", color: "#757575" },
   { status: "timed_out", label: "Timed out", color: "#9e6f00" },
 ];
 const OTHER_COLOR = "#bdbdbd";
 
-const AnalysisHealth = ({ analyses }: { analyses: any[] }) => {
-  const [now] = useState(() => Date.now());
-  const [windowKey, setWindowKey] = useState("24h");
-  const win =
-    HEALTH_WINDOWS.find((w) => w.key === windowKey) ??
-    HEALTH_WINDOWS[HEALTH_WINDOWS.length - 1]!;
+const bucketOf = (status: string) =>
+  STATUS_BUCKETS.some((b) => b.status === status) ? status : "other";
 
+// Statuses whose messages are always listed when selected; others only when
+// their analyses carry more than one distinct message.
+const DETAILED_STATUSES = ["failure", "timed_out", "cancelled", "other"];
+
+const messageOf = (analysis: any) =>
+  statusMessageSummary(analysis.status_message) || "No message";
+
+interface AnalysisHealthProps {
+  analyses: any[];
+  loading: boolean;
+  windowKey: string;
+  onWindowChange: (windowKey: string) => void;
+  range: DateRange;
+  onRangeChange: (changes: DateRange) => void;
+  status: string;
+  onStatusChange: (status: string) => void;
+  reason: string;
+  onReasonChange: (reason: string) => void;
+}
+
+const AnalysisHealth = ({
+  analyses,
+  loading,
+  windowKey,
+  onWindowChange,
+  range,
+  onRangeChange,
+  status,
+  onStatusChange,
+  reason,
+  onReasonChange,
+}: AnalysisHealthProps) => {
   const counts: Record<string, number> = {};
-  let total = 0;
-  let other = 0;
   analyses.forEach((a: any) => {
-    const t = parseUTC(a.last_activity || a.created_at);
-    if (win.ms !== Infinity && now - t > win.ms) return;
-    total += 1;
-    const bucket = STATUS_BUCKETS.find((b) => b.status === a.status);
-    if (bucket) counts[bucket.status] = (counts[bucket.status] || 0) + 1;
-    else other += 1;
+    const bucket = bucketOf(a.status);
+    counts[bucket] = (counts[bucket] || 0) + 1;
   });
+  const total = analyses.length;
 
   const slices = STATUS_BUCKETS.map((b) => ({
     label: b.label,
-    value: counts[b.status] || 0,
+    value: b.status,
+    count: counts[b.status] || 0,
     color: b.color,
   }));
-  if (other > 0) {
-    slices.push({ label: "Other", value: other, color: OTHER_COLOR });
+  if (counts["other"]) {
+    slices.push({
+      label: "Other",
+      value: "other",
+      count: counts["other"],
+      color: OTHER_COLOR,
+    });
   }
-  const nonZero = slices.filter((s) => s.value > 0);
+
+  const messages: Record<string, number> = {};
+  analyses
+    .filter((a: any) => bucketOf(a.status) === status)
+    .forEach((a: any) => {
+      const message = messageOf(a);
+      messages[message] = (messages[message] || 0) + 1;
+    });
+  const breakdown = Object.entries(messages).map(([label, count]) => ({
+    label,
+    count,
+  }));
 
   return (
     <Paper sx={{ p: 2 }}>
-      <Box
-        sx={{
-          display: "flex",
-          justifyContent: "space-between",
-          alignItems: "center",
-          flexWrap: "wrap",
-          gap: 1,
-        }}
-      >
-        <Typography variant="h6">Analysis health</Typography>
-        <SegmentedControl
+      <StatusHeader title="Analysis health">
+        <TimeWindowControl
           value={windowKey}
-          onChange={setWindowKey}
-          options={HEALTH_WINDOWS.map((w) => ({
-            value: w.key,
-            label: w.label,
+          onChange={onWindowChange}
+          customRange={{
+            ...range,
+            label: "Last activity",
+            onChange: onRangeChange,
+          }}
+        />
+      </StatusHeader>
+      <Box sx={{ mt: 2 }}>
+        <StatusTiles
+          selected={status}
+          onSelect={onStatusChange}
+          failed={["failure", "timed_out"]}
+          emptyLabel="No analyses in this window."
+          breakdown={
+            DETAILED_STATUSES.includes(status) || breakdown.length > 1
+              ? breakdown
+              : undefined
+          }
+          reason={reason}
+          onReasonSelect={onReasonChange}
+          tiles={[
+            { label: "All", value: "", color: "text.primary", count: total },
+            ...slices,
+          ].map((tile) => ({
+            ...tile,
+            count: loading ? undefined : tile.count,
           }))}
         />
-      </Box>
-      <Box
-        sx={{
-          display: "flex",
-          flexWrap: "wrap",
-          gap: 2,
-          alignItems: "center",
-          mt: 1,
-        }}
-      >
-        <Box sx={{ display: "flex", gap: 1.5, flexWrap: "wrap" }}>
-          <HealthTile label="Total" value={total} />
-          {nonZero.map((s) => (
-            <HealthTile
-              key={s.label}
-              label={s.label}
-              value={s.value}
-              color={s.color}
-            />
-          ))}
-        </Box>
-        <Box sx={{ flex: "1 1 260px", minWidth: 240 }}>
-          {total === 0 ? (
-            <Typography variant="body2" color="text.secondary">
-              No analyses in this window
-            </Typography>
-          ) : (
-            <Plot
-              data={[
-                {
-                  type: "pie",
-                  hole: 0.4,
-                  labels: nonZero.map((s) => s.label),
-                  values: nonZero.map((s) => s.value),
-                  marker: { colors: nonZero.map((s) => s.color) },
-                  textinfo: "label+value",
-                  sort: false,
-                },
-              ]}
-              layout={{
-                height: 230,
-                margin: { t: 10, b: 10, l: 10, r: 10 },
-                showlegend: false,
-              }}
-              config={{ displayModeBar: false }}
-              style={{ width: "100%" }}
-            />
-          )}
-        </Box>
       </Box>
     </Paper>
   );
@@ -187,10 +165,37 @@ const AnalysisRequestsToolbar = () => (
 );
 
 const AnalysisRequestList = () => {
-  const { data: analyses } = useGetAnalysesQuery({
+  const { data: analyses, isLoading } = useGetAnalysesQuery({
     analysis_resource_type: "obj",
     params: {},
   });
+  const [now] = useState(() => Date.now());
+  const [windowKey, setWindowKey] = useState("24h");
+  const [range, setRange] = useState<DateRange>({});
+  const [status, setStatus] = useState("");
+  const [reason, setReason] = useState("");
+
+  const ms = windowMs(windowKey);
+  const inWindow = ((analyses as any[]) || []).filter((a: any) => {
+    const t = parseUTC(a.last_activity || a.created_at);
+    if (windowKey !== "custom") return !(now - t > ms);
+    return (
+      !(range.startDate && t < Date.parse(range.startDate)) &&
+      !(range.endDate && t > Date.parse(range.endDate))
+    );
+  });
+  const inStatus = status
+    ? inWindow.filter((a: any) => bucketOf(a.status) === status)
+    : inWindow;
+  // Ignore a reason the window no longer holds.
+  const activeReason = inStatus.some(
+    (a: any) => reasonOf(messageOf(a)) === reason,
+  )
+    ? reason
+    : "";
+  const rows = activeReason
+    ? inStatus.filter((a: any) => reasonOf(messageOf(a)) === activeReason)
+    : inStatus;
 
   const renderObj = (params: any) => (
     <Link to={`/source/${params.row.obj_id}`} role="link">
@@ -250,7 +255,9 @@ const AnalysisRequestList = () => {
       field: "created_at",
       headerName: "Created",
       flex: 1,
-      minWidth: 170,
+      minWidth: 150,
+      valueFormatter: (value: string) =>
+        dayjs.utc(value).format("YYYY-MM-DD HH:mm"),
     },
     {
       field: "link",
@@ -264,10 +271,28 @@ const AnalysisRequestList = () => {
 
   return (
     <>
-      <AnalysisHealth analyses={(analyses as any[]) || []} />
+      <AnalysisHealth
+        analyses={inWindow}
+        loading={isLoading}
+        windowKey={windowKey}
+        onWindowChange={setWindowKey}
+        range={range}
+        onRangeChange={(changes) => setRange({ ...range, ...changes })}
+        status={status}
+        onStatusChange={(value) => {
+          setStatus(value);
+          setReason("");
+        }}
+        reason={activeReason}
+        onReasonChange={setReason}
+      />
       <StyledDataGrid
         autoHeight
-        rows={(analyses as any[]) || []}
+        loading={isLoading}
+        rows={rows}
+        localeText={{
+          noRowsLabel: "No analyses match this window and status.",
+        }}
         columns={columns}
         showToolbar
         slots={{ toolbar: AnalysisRequestsToolbar }}
@@ -275,32 +300,6 @@ const AnalysisRequestList = () => {
           sorting: { sortModel: [{ field: "created_at", sort: "desc" }] },
         }}
       />
-    </>
-  );
-};
-
-const DefaultAnalysesOverview = () => {
-  const { data: analysisServices } = useGetAnalysisServicesQuery();
-  const { data: currentUser } = useGetProfileQuery();
-  const deletePermission =
-    currentUser?.permissions?.includes("System admin") ||
-    currentUser?.permissions?.includes("Manage Analysis Services") ||
-    false;
-
-  return (
-    <>
-      {((analysisServices as any[]) || []).map((service: any) => (
-        <Paper key={service.id} sx={{ p: 1 }}>
-          <Typography variant="subtitle1">
-            {service.display_name || service.name}
-          </Typography>
-          <DefaultAnalysisList
-            analysisService={service}
-            deletePermission={deletePermission}
-            showForm={false}
-          />
-        </Paper>
-      ))}
     </>
   );
 };
@@ -318,7 +317,7 @@ const AnalysisRequestPage = () => {
         <Tab label="Analysis Requests" />
         <Tab label="Default Analyses" />
       </Tabs>
-      {tabIndex === 0 ? <AnalysisRequestList /> : <DefaultAnalysesOverview />}
+      {tabIndex === 0 ? <AnalysisRequestList /> : <DefaultAnalysesTable />}
     </Box>
   );
 };

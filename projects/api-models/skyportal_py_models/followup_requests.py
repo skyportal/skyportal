@@ -279,7 +279,24 @@ class FollowupRequestGetQuery(BaseModel):
     )
     status: str | None = Field(
         default=None,
-        description="String to match status of request against",
+        description=(
+            "Status category to filter by (complete, submitted, pending, failed, "
+            "deleted or other), or any other string to match the status against."
+        ),
+    )
+    statusReason: str | None = Field(
+        default=None,
+        description=(
+            "Keep requests whose status is this reason, or starts with it "
+            'followed by ": " (e.g. "rejected" matches "rejected: invalid token").'
+        ),
+    )
+    statusCounts: bool = Field(
+        default=False,
+        description=(
+            "Return the number of matching requests for each status, with the "
+            "status's category, instead of the requests."
+        ),
     )
     includeObjThumbnails: bool = Field(
         default=True,

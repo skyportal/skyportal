@@ -2326,6 +2326,34 @@ class AnalysisUploadOnlyHandler(BaseHandler):
             return self.success(data={"id": analysis.id, "message": message})
 
 
+class DefaultAnalysisListHandler(BaseHandler):
+    @auth_or_token
+    async def get(self):
+        """
+        ---
+        summary: Get the default analyses of all analysis services
+        description: Retrieve the default analyses of every analysis service
+        tags:
+          - default analyses
+        responses:
+          200:
+            content:
+              application/json:
+                schema: ArrayOfDefaultAnalysiss
+          400:
+            content:
+              application/json:
+                schema: Error
+        """
+        async with self.AsyncSession() as session:
+            stmt = DefaultAnalysis.select(self.current_user).options(
+                selectinload(DefaultAnalysis.groups),
+                joinedload(DefaultAnalysis.author),
+            )
+            result = await session.scalars(stmt)
+            return self.success(data=result.unique().all())
+
+
 class DefaultAnalysisHandler(BaseHandler):
     # this handler is a handler to post and get default analyses
     # a DefaultAnalysis is a reference to an analysis service, and a set of parameters, and a set of source_filter, that are criteria
