@@ -41,7 +41,6 @@ COPY_COLUMNS = (*DATA_COLUMNS, "catalog_id", "healpix", "created_at", "modified"
 
 
 def galaxy_chunks(source):
-    """Yield the number of input rows and the valid rows of each chunk."""
     dtypes = {key: "string" if key in TEXT_COLUMNS else float for key in DATA_COLUMNS}
     with pd.read_csv(
         source,

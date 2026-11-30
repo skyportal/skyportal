@@ -123,10 +123,7 @@ def copy_rows(session, statement, rows, progress, key, save_progress):
 
 
 def copy_main_names(session, release_id, now, progress, save_progress):
-    """Add canonical names as identifiers, one committed batch at a time.
-
-    Canonical names resolve even when omitted from the identifier export.
-    """
+    """Canonical names resolve even when omitted from the identifier export."""
     statement = sa.text("""
         WITH batch AS (
             SELECT release_id, external_id, name FROM catalog_points
