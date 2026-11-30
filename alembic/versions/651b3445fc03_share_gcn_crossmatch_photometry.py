@@ -48,6 +48,11 @@ def upgrade():
             SELECT DISTINCT c.obj_id, cf.id AS filter_id, cf.group_id
             FROM candidates c
             JOIN crossmatch_filters cf ON cf.id = c.filter_id
+            WHERE c.passed_at > now() - interval '7 days'
+            OR EXISTS (
+                SELECT 1 FROM sources s
+                WHERE s.obj_id = c.obj_id AND s.group_id = cf.group_id AND s.active
+            )
         )
         INSERT INTO group_photometry (group_id, photometr_id, created_at, modified)
         SELECT DISTINCT co.group_id, p.id, now(), now()
