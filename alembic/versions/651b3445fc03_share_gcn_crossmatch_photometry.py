@@ -37,7 +37,7 @@ def upgrade():
             FROM filters f
             WHERE f.altdata -> 'gcn_crossmatch' ->> 'enabled' = 'true'
         ),
-        allowed_streams AS (
+        allowed_streams AS MATERIALIZED (
             SELECT cf.id AS filter_id, sp.id AS stream_id
             FROM crossmatch_filters cf
             JOIN stream_programs fsp ON fsp.id = cf.stream_id
@@ -48,24 +48,35 @@ def upgrade():
             SELECT DISTINCT c.obj_id, cf.id AS filter_id, cf.group_id
             FROM candidates c
             JOIN crossmatch_filters cf ON cf.id = c.filter_id
+            WHERE c.passed_at > now() - interval '7 days'
+            OR EXISTS (
+                SELECT 1 FROM sources s
+                WHERE s.obj_id = c.obj_id AND s.group_id = cf.group_id AND s.active
+            )
         )
         INSERT INTO group_photometry (group_id, photometr_id, created_at, modified)
         SELECT DISTINCT co.group_id, p.id, now(), now()
         FROM candidate_objs co
-        JOIN photometry p ON p.obj_id = co.obj_id
-        WHERE EXISTS (
-            SELECT 1 FROM stream_photometry spm WHERE spm.photometr_id = p.id
-        )
-        AND NOT EXISTS (
-            SELECT 1
-            FROM stream_photometry spm
-            WHERE spm.photometr_id = p.id
+        CROSS JOIN LATERAL (
+            SELECT p.id
+            FROM photometry p
+            WHERE p.obj_id = co.obj_id
+            AND EXISTS (
+                SELECT 1 FROM stream_photometry spm WHERE spm.photometr_id = p.id
+            )
             AND NOT EXISTS (
                 SELECT 1
-                FROM allowed_streams a
-                WHERE a.filter_id = co.filter_id AND a.stream_id = spm.stream_id
+                FROM stream_photometry spm
+                WHERE spm.photometr_id = p.id
+                AND NOT EXISTS (
+                    SELECT 1
+                    FROM allowed_streams a
+                    WHERE a.filter_id = co.filter_id AND a.stream_id = spm.stream_id
+                )
             )
-        )
+            -- keeps the planner on the photometry indexes instead of a full scan
+            OFFSET 0
+        ) p
         ON CONFLICT (group_id, photometr_id) DO NOTHING
         """
     )
