@@ -14,7 +14,6 @@ from astropy.coordinates import SkyCoord
 from lxml import etree
 from sqlalchemy.orm import selectinload
 
-from baselayer.app.env import load_env
 from baselayer.log import make_log
 
 from ..utils import http
@@ -23,8 +22,6 @@ from ..utils.naive_datetime import utcnow_naive
 from ..utils.offset import get_finding_chart
 from . import FollowUpAPI
 from .interface import push_followup_refresh
-
-env, cfg = load_env()
 
 log = make_log("facility_apis/salt")
 
