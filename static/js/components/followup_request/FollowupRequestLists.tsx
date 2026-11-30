@@ -151,9 +151,9 @@ const FollowupRequestLists = ({
           </Box>
         ) : null;
       }
-      const methodsImplemented =
-        instrumentFormParams[row.allocation.instrument_id]
-          ?.methodsImplemented ?? {};
+      const instrumentParams =
+        instrumentFormParams[row.allocation.instrument_id];
+      const methodsImplemented = instrumentParams?.methodsImplemented ?? {};
       return (
         <Box sx={{ display: "flex", alignItems: "center", height: "100%" }}>
           {withWatcher && <WatcherButton followupRequest={row} />}
@@ -163,6 +163,7 @@ const FollowupRequestLists = ({
             editable={
               !!methodsImplemented.update && requestType === "triggered"
             }
+            manualStatus={!!instrumentParams?.manualStatus}
             refresh={false}
             onEdit={setRequestIdToEdit}
             actions={actions}
@@ -173,7 +174,7 @@ const FollowupRequestLists = ({
   });
 
   const columns: any[] = [
-    actionsColumn("update", "Edit", "update", false, 70),
+    actionsColumn("update", "Edit", "update", false, 100),
     {
       field: "instrument",
       headerName: "Instrument",

@@ -518,7 +518,7 @@ export const sourceApi = skyportalApi.injectEndpoints({
           body: paramsToSubmit,
         };
       },
-      invalidatesTags: ["Source"],
+      invalidatesTags: ["Source", "FollowupRequest"],
     }),
     deleteFollowupRequest: build.mutation<
       any,
