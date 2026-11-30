@@ -116,6 +116,39 @@ def copy_rows(session, statement, rows):
     return count
 
 
+def copy_main_names(session, release_id, now, after=""):
+    """Add canonical names as identifiers, one committed batch at a time.
+
+    Canonical names resolve even when omitted from the identifier export.
+    """
+    statement = sa.text("""
+        WITH batch AS (
+            SELECT release_id, external_id, name FROM catalog_points
+            WHERE release_id = :release_id AND external_id > :after
+            ORDER BY external_id LIMIT :size
+        ), inserted AS (
+            INSERT INTO catalog_identifiers
+                (release_id, external_id, name, created_at, modified)
+            SELECT release_id, external_id, name, :now, :now FROM batch
+            ON CONFLICT (release_id, name, external_id) DO NOTHING
+        )
+        SELECT max(external_id) FROM batch
+    """)
+    while True:
+        after = session.scalar(
+            statement,
+            {
+                "release_id": release_id,
+                "after": after,
+                "size": COPY_BATCH_ROWS,
+                "now": now,
+            },
+        )
+        session.commit()
+        if after is None:
+            return
+
+
 def lock_simbad(session):
     session.execute(
         sa.select(sa.func.pg_advisory_xact_lock(sa.func.hashtext("catalog:SIMBAD")))
@@ -223,18 +256,7 @@ def import_simbad(
         )
         if not entries_count or not identifiers_count:
             raise ValueError("Both SIMBAD exports must contain data")
-        # Canonical names resolve even when omitted from the identifier export.
-        session.execute(
-            sa.text("""
-                INSERT INTO catalog_identifiers
-                    (release_id, external_id, name, created_at, modified)
-                SELECT release_id, external_id, name, :now, :now
-                FROM catalog_points WHERE release_id = :release_id
-                ON CONFLICT (release_id, name, external_id) DO NOTHING
-            """),
-            {"now": now, "release_id": release_id},
-        )
-        session.commit()
+        copy_main_names(session, release_id, now)
         if before_activation is not None:
             before_activation()
         return activate_release(
