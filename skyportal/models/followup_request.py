@@ -396,7 +396,9 @@ def add_followup(mapper, connection, target):
         if target is None:
             return
 
-        requests_query = sa.select(DefaultFollowupRequest)
+        requests_query = sa.select(DefaultFollowupRequest).where(
+            DefaultFollowupRequest.active.is_(True)
+        )
         target_class_name = target.__class__.__name__
 
         # GroupObj is the classname for the Source table,
