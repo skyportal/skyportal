@@ -231,7 +231,7 @@ class Obj(Base, conesearch_alchemy.Point):
         foreign_keys="Obj.host_id",
     )
     host_id = sa.Column(
-        sa.ForeignKey("galaxys.id", ondelete="CASCADE"),
+        sa.ForeignKey("galaxys.id", ondelete="SET NULL"),
         nullable=True,
         doc="The ID of the Galaxy to which this Obj is associated.",
     )
