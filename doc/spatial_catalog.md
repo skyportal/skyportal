@@ -13,9 +13,11 @@ their original pages and API endpoints.
 - `GET /api/catalogs/crossmatch?ra=10.6847&dec=41.26875&radius_arcsec=30`
   finds nearby points and footprints containing the supplied position. Coordinates
   are in degrees. The radius applies to point matches. Results report the match
-  type and give angular separations in arcseconds for point matches.
+  type and give angular separations in arcseconds for point matches and the
+  region for footprint matches.
 
-Searches accept `limit` from 1 to 100 and return a `truncated` flag. The source
+Searches accept `limit` from 1 to 100 and return a `truncated` flag and the
+catalogs searched. The crossmatch limit applies per catalog. The source
 page uses the local crossmatch endpoint alongside its broker results. Assistant
 calls use the same access checks through the `resolve_catalog_object` and
 `crossmatch_catalogs` MCP tools.

@@ -227,18 +227,6 @@ async def find_objects_at_position(handler, args):
 
 
 @tool(
-    "crossmatch_skyportal_catalogs",
-    "Search local SkyPortal galaxy catalogs within a radius and Spatial Catalog "
-    "regions (e.g. 4FGL-DR2) that contain the exact position. Use alongside "
-    "crossmatch_broker_catalogs to check both local and BOOM catalog coverage.",
-    _CONE,
-    required=("ra", "dec", "radius_arcsec"),
-)
-async def crossmatch_skyportal_catalogs(handler, args):
-    return await handler.api("GET", "/api/catalog_crossmatch", query=args)
-
-
-@tool(
     "get_workflow_help",
     "Get verified UI instructions and links for this deployment's coordinate "
     "search, saving an existing source to a group, and forced photometry.",
@@ -1677,16 +1665,21 @@ async def resolve_catalog_object(handler, args):
 
 @tool(
     "crossmatch_catalogs",
-    "Search SkyPortal's local catalogs at a position. Point matches include the "
-    "angular separation and footprint matches contain the requested position. "
-    "Proximity alone does not establish an identification.",
+    "Search SkyPortal's local catalogs at a position: galaxy catalogs and SIMBAD "
+    "where installed within a radius, and footprint catalogs (e.g. 4FGL-DR2) "
+    "whose regions contain the position. Point matches include the angular "
+    "separation; footprint matches include the region. Returns the catalogs "
+    "searched. Proximity alone does not establish an identification. Use "
+    "alongside crossmatch_broker_catalogs to check BOOM's catalogs too.",
     {
-        "ra": _prop("number", "RA in degrees."),
-        "dec": _prop("number", "Declination in degrees."),
+        **_POSITION,
         "radius_arcsec": _prop(
-            "number", "Point search radius in arcseconds (default 30)."
+            "number",
+            "Point search radius in arcseconds (default 30).",
+            exclusiveMinimum=0,
+            maximum=3600,
         ),
-        "limit": _prop("integer", "Maximum results, from 1 to 100."),
+        "limit": _prop("integer", "Maximum results per catalog, from 1 to 100."),
     },
     required=("ra", "dec"),
 )

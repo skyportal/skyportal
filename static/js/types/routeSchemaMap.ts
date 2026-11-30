@@ -37,7 +37,6 @@ export const ROUTE_SCHEMA_MAP = {
   "GET /api/candidates/scan_reports": { schema: "ScanReport" as const, list: true, wrapper: "reports" as const },
   "GET /api/candidates/scan_reports/{report_id}/items/{_}": { schema: "ScanReportItem" as const, list: true },
   "GET /api/candidates/{obj_id}": { schema: "Obj" as const, list: false },
-  "GET /api/catalog_crossmatch": { schema: "CatalogCrossmatchResponse" as const, list: false },
   "GET /api/catalogs": { schema: "LocalCatalogListResponse" as const, list: false },
   "GET /api/catalogs/crossmatch": { schema: "CatalogSearchResponse" as const, list: false },
   "GET /api/catalogs/resolve": { schema: "CatalogSearchResponse" as const, list: false },

@@ -1,6 +1,6 @@
 """Request and response schemas for SkyPortal's local catalog API."""
 
-from typing import Literal
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, RootModel
 
@@ -40,6 +40,9 @@ class CatalogCrossmatchQuery(CatalogSearchQuery):
     radius_arcsec: float = Field(
         default=30, gt=0, le=3600, description="Point search radius in arcseconds."
     )
+    limit: int = Field(
+        default=20, ge=1, le=100, description="Maximum matches per catalog."
+    )
 
 
 class CatalogMatchResponse(BaseModel):
@@ -57,8 +60,15 @@ class CatalogMatchResponse(BaseModel):
     redshift: float | None = None
     coordinate_bibcode: str | None = None
     url: str | None = None
+    region: dict[str, Any] | None = Field(
+        default=None,
+        description="Footprint shape in degrees: ra, dec, and radius or amaj, amin "
+        "and phi.",
+    )
 
 
 class CatalogSearchResponse(BaseModel):
+    url: str = Field(description="Catalogs page, which runs the same searches.")
+    catalogs_searched: list[LocalCatalogResponse]
     matches: list[CatalogMatchResponse]
     truncated: bool
