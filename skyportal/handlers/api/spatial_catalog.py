@@ -159,6 +159,16 @@ async def _validate_and_ingest_spatial_catalog(
     if not {"name", "ra", "dec"}.issubset(set(catalog_data.keys())):
         return handler.error("name, ra, and dec required in field_data.")
 
+    # JSON clients may send numbers as strings
+    for key in {"ra", "dec", "radius", "amaj", "amin", "phi"} & catalog_data.keys():
+        try:
+            values = np.asarray(catalog_data[key], dtype=float)
+        except (TypeError, ValueError):
+            values = None
+        if values is None or values.ndim != 1 or not np.isfinite(values).all():
+            return handler.error(f"{key} must be a list of finite numbers.")
+        catalog_data[key] = values.tolist()
+
     # check RA bounds
     if any((x < 0) or (x >= 360) for x in catalog_data["ra"]):
         return handler.error("ra should span 0=<ra<360.")
