@@ -41,6 +41,7 @@ class Galaxy(Base, ca.Point):
     """A record of a galaxy and its metadata, such as position,
     distance, name, and magnitude."""
 
+    index_created_at = False
     read = AccessibleIfRelatedRowsAreAccessible(catalog="read")
 
     catalog_id = sa.Column(
@@ -60,24 +61,20 @@ class Galaxy(Base, ca.Point):
     alt_name = sa.Column(
         sa.String, nullable=True, doc="Alternative Name of the object."
     )
-    distmpc = sa.Column(sa.Float, nullable=True, doc="Distance [Mpc]", index=True)
+    distmpc = sa.Column(sa.Float, nullable=True, doc="Distance [Mpc]")
     distmpc_unc = sa.Column(sa.Float, nullable=True, doc="Distance [Mpc] uncertainty")
 
     healpix = sa.Column(healpix_alchemy.Point, index=True)
 
-    redshift = sa.Column(sa.Float, nullable=True, doc="Redshift.", index=True)
+    redshift = sa.Column(sa.Float, nullable=True, doc="Redshift.")
     redshift_error = sa.Column(sa.Float, nullable=True, doc="Redshift error.")
 
-    sfr_fuv = sa.Column(
-        sa.Float, nullable=True, doc="SFR based on FUV [Msol/yr]", index=True
-    )
+    sfr_fuv = sa.Column(sa.Float, nullable=True, doc="SFR based on FUV [Msol/yr]")
     sfr_w4 = sa.Column(sa.Float, nullable=True, doc="SFR based on W4 [Msol/yr]")
 
-    mstar = sa.Column(
-        sa.Float, nullable=True, doc="Stellar mass [log(Msol)]", index=True
-    )
-    magb = sa.Column(sa.Float, nullable=True, doc="B band magnitude [mag]", index=True)
-    magk = sa.Column(sa.Float, nullable=True, doc="K band magnitude", index=True)
+    mstar = sa.Column(sa.Float, nullable=True, doc="Stellar mass [log(Msol)]")
+    magb = sa.Column(sa.Float, nullable=True, doc="B band magnitude [mag]")
+    magk = sa.Column(sa.Float, nullable=True, doc="K band magnitude")
 
     mag_fuv = sa.Column(sa.Float, nullable=True, doc="FUV band magnitude")
     mag_nuv = sa.Column(sa.Float, nullable=True, doc="NUV band magnitude")
