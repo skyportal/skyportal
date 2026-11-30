@@ -6,6 +6,7 @@ import io
 import logging
 import zlib
 from contextlib import ExitStack
+from datetime import datetime
 
 import sqlalchemy as sa
 
@@ -16,6 +17,7 @@ from ..models.catalog_upload import catalog_upload_chunks as chunks
 from ..models.catalog_upload import catalog_uploads as uploads
 from .catalog_import import import_simbad
 from .galaxy_catalog_import import import_galaxies
+from .naive_datetime import utcnow_naive
 
 log = logging.getLogger(__name__)
 CHUNK_SIZE = 4 * 1024**2
@@ -71,8 +73,11 @@ class UploadedBytes(io.RawIOBase):
             raise ValueError(f"Uploaded {self.name} file does not match its manifest")
 
 
-def load_upload(session, upload_id, manifest):
-    """Load a Galaxy upload in the caller's transaction, SIMBAD in committed batches."""
+def load_upload(session, upload_id, manifest, started_at):
+    """Load an upload in committed batches, verifying its bytes before it finishes.
+
+    Galaxy rows carry ``started_at``, so a retried load replaces an interrupted one.
+    """
     with new_session() as reader, ExitStack() as stack:
         sources = {}
         raw_files = []
@@ -93,9 +98,13 @@ def load_upload(session, upload_id, manifest):
         groups = manifest.get("group_ids")
         if manifest["kind"] == "galaxy":
             count, blueshifted, skipped = import_galaxies(
-                session, sources["galaxies"], manifest["catalog_name"], group_ids=groups
+                session,
+                sources["galaxies"],
+                manifest["catalog_name"],
+                group_ids=groups,
+                created_at=started_at,
+                before_finish=verify,
             )
-            verify()
             return {
                 "rows_imported": count,
                 "rows_skipped": skipped,
@@ -128,14 +137,27 @@ def process_upload(upload_id):
 def publish_upload(upload_id):
     with new_session() as session:
         record = session.execute(
-            sa.select(uploads.c.manifest).where(
+            sa.select(uploads.c.manifest, uploads.c.result).where(
                 uploads.c.id == upload_id, uploads.c.status == "loading"
             )
-        ).scalar_one_or_none()
+        ).one_or_none()
         if record is None:
             return
+        manifest, state = record
+        # Kept across retries so a retry can find an interrupted attempt's rows.
+        started_at = (state or {}).get("started_at")
+        if started_at is None:
+            started_at = utcnow_naive().isoformat()
+            session.execute(
+                uploads.update()
+                .where(uploads.c.id == upload_id)
+                .values(result={"started_at": started_at})
+            )
+            session.commit()
         try:
-            result = load_upload(session, upload_id, record)
+            result = load_upload(
+                session, upload_id, manifest, datetime.fromisoformat(started_at)
+            )
             published = session.execute(
                 uploads.update()
                 .where(uploads.c.id == upload_id, uploads.c.status == "loading")

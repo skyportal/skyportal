@@ -86,10 +86,12 @@ python -m tools.import_galaxies --config config.yaml --catalog-name REGALADE \
 ```
 
 The bulk loader streams the file in chunks, preserves negative redshifts,
-and commits the import as a unit. A new catalog defaults to the site's public
-group. Repeat `--group-id` to restrict access. When using an existing catalog
-name, the loader appends new entries and rejects duplicate names. Use a new
-catalog name to publish a replacement without disrupting existing host links.
+and commits every 500,000 rows. If the load fails, it removes the rows it
+added and unlinks any sources that were given one of them as a host. A new
+catalog defaults to the site's public group. Repeat `--group-id` to restrict
+access. When using an existing catalog name, the loader appends new entries
+and rejects duplicate names. Use a new catalog name to publish a replacement
+without disrupting existing host links.
 
 ## Earthquake Ingestion
 

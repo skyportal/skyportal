@@ -16,7 +16,7 @@ def main():
     from skyportal.utils.galaxy_catalog_import import import_galaxies
 
     init_db(**cfg["database"])
-    with DBSession() as session, session.begin():
+    with DBSession() as session:
         count, blueshifted, skipped = import_galaxies(
             session, args.input, args.catalog_name, group_ids=args.group_ids
         )

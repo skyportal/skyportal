@@ -50,8 +50,10 @@ prepared Galaxy CSVs and a matched pair of SIMBAD CSV exports.
 
 Use a whole-file gzip stream to reduce transfer and staging size. Chunks
 are stored in PostgreSQL so requests can resume across server workers and
-restarts. SkyPortal streams those bytes into the catalog loader, checks the
-manifest, and publishes a Galaxy import as one transaction. SIMBAD loads
+restarts. SkyPortal streams those bytes into the catalog loader and checks
+them against the manifest. Galaxy rows are committed in batches and become
+searchable as each batch commits. A failed Galaxy load removes the rows it
+added, and a load interrupted by a restart is replaced on retry. SIMBAD loads
 in committed batches into an inactive release that is activated only once
 every file checks out. The staging space contributes to database disk usage
 during a large load.

@@ -4,11 +4,13 @@ import pytest
 import sqlalchemy as sa
 from psycopg.errors import ForeignKeyViolation
 
-from skyportal.models import DBSession, Galaxy, GalaxyCatalog, SpatialCatalog
+from skyportal.models import DBSession, Galaxy, GalaxyCatalog, Obj, SpatialCatalog
 from skyportal.tests import api, assert_api, retry_until
 from skyportal.tests.api_tests.test_mcp import call_tool
+from skyportal.utils import galaxy_catalog_import
 from skyportal.utils.catalog_import import import_simbad
 from skyportal.utils.galaxy_catalog_import import import_galaxies
+from skyportal.utils.naive_datetime import utcnow_naive
 
 SIMBAD = Path(__file__).resolve().parents[2] / "data" / "simbad"
 
@@ -132,7 +134,7 @@ def test_shared_catalogs_include_galaxies_and_legacy_footprints(
         'name,ra,dec,redshift\n"Fixture, galaxy",35,50,-0.001\nInvalid,35,91,\n'
     )
     catalog_name = "Shared API galaxy fixture"
-    with DBSession.session_factory.begin() as session:
+    with DBSession.session_factory() as session:
         assert import_galaxies(
             session, prepared, catalog_name, group_ids=[public_group.id]
         ) == (1, 1, 1)
@@ -198,3 +200,93 @@ def test_shared_catalogs_include_galaxies_and_legacy_footprints(
             session.execute(
                 sa.delete(GalaxyCatalog).where(GalaxyCatalog.id == galaxy_catalog_id)
             )
+
+
+def test_galaxy_import_commits_batches_and_cleans_up(
+    public_group, public_source, monkeypatch, tmp_path
+):
+    monkeypatch.setattr(galaxy_catalog_import, "READ_ROWS", 2)
+    monkeypatch.setattr(galaxy_catalog_import, "COPY_BATCH_ROWS", 2)
+    catalog_name = "Batched galaxy fixture"
+    prepared = tmp_path / "galaxies.csv"
+
+    def catalog_rows(session):
+        return session.scalars(
+            sa.select(Galaxy.name)
+            .join(GalaxyCatalog)
+            .where(GalaxyCatalog.name == catalog_name)
+        ).all()
+
+    # A duplicate in the second batch removes the first batch and the new catalog.
+    prepared.write_text("name,ra,dec\nA,10,10\nB,11,11\nA,12,12\n")
+    with (
+        pytest.raises(ValueError, match="Duplicate Galaxy name"),
+        DBSession.session_factory() as session,
+    ):
+        import_galaxies(session, prepared, catalog_name)
+    with DBSession.session_factory() as session:
+        assert not session.scalar(
+            sa.select(GalaxyCatalog).where(GalaxyCatalog.name == catalog_name)
+        )
+
+    # A source linked to a galaxy from a failed load keeps existing, unlinked.
+    prepared.write_text("name,ra,dec\nA,10,10\nB,11,11\nC,12,12\n")
+
+    def link_then_fail():
+        with DBSession.session_factory.begin() as other:
+            galaxy_id = other.scalar(
+                sa.select(Galaxy.id)
+                .join(GalaxyCatalog)
+                .where(GalaxyCatalog.name == catalog_name, Galaxy.name == "A")
+            )
+            other.execute(
+                sa.update(Obj)
+                .where(Obj.id == public_source.id)
+                .values(host_id=galaxy_id)
+            )
+        raise ValueError("Uploaded galaxies file does not match its manifest")
+
+    with (
+        pytest.raises(ValueError, match="does not match"),
+        DBSession.session_factory() as session,
+    ):
+        import_galaxies(session, prepared, catalog_name, before_finish=link_then_fail)
+    with DBSession.session_factory() as session:
+        source = session.execute(
+            sa.select(Obj.id, Obj.host_id).where(Obj.id == public_source.id)
+        ).one()
+        assert source.host_id is None
+        assert not catalog_rows(session)
+
+    # An interrupted load leaves committed rows that a retry replaces.
+    started_at = utcnow_naive()
+
+    def interrupt():
+        raise KeyboardInterrupt
+
+    with (
+        pytest.raises(KeyboardInterrupt),
+        DBSession.session_factory() as session,
+    ):
+        import_galaxies(
+            session,
+            prepared,
+            catalog_name,
+            group_ids=[public_group.id],
+            created_at=started_at,
+            before_finish=interrupt,
+        )
+    with DBSession.session_factory() as session:
+        assert sorted(catalog_rows(session)) == ["A", "B", "C"]
+        assert import_galaxies(
+            session,
+            prepared,
+            catalog_name,
+            group_ids=[public_group.id],
+            created_at=started_at,
+        ) == (3, 0, 0)
+        assert sorted(catalog_rows(session)) == ["A", "B", "C"]
+        session.execute(
+            sa.delete(GalaxyCatalog).where(GalaxyCatalog.name == catalog_name)
+        )
+        session.commit()

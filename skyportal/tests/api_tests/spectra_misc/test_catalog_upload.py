@@ -3,11 +3,15 @@ import hashlib
 from pathlib import Path
 from uuid import uuid4
 
+import pytest
 import sqlalchemy as sa
 
-from skyportal.models import DBSession, GalaxyCatalog, SpatialCatalog
+from skyportal.models import DBSession, Galaxy, GalaxyCatalog, SpatialCatalog
+from skyportal.models.catalog_upload import catalog_upload_chunks, catalog_uploads
 from skyportal.tests import api, assert_api, cfg, retry_until, session
-from skyportal.utils.catalog_upload import CHUNK_SIZE
+from skyportal.utils.catalog_upload import CHUNK_SIZE, publish_upload
+from skyportal.utils.galaxy_catalog_import import import_galaxies
+from skyportal.utils.naive_datetime import utcnow_naive
 
 UPLOADS = "catalogs/uploads"
 SIMBAD = Path(__file__).resolve().parents[2] / "data" / "simbad"
@@ -155,3 +159,78 @@ def test_publish_simbad_only_after_both_files_validate(
             db.execute(
                 sa.delete(SpatialCatalog).where(SpatialCatalog.catalog_name == "SIMBAD")
             )
+
+
+def test_galaxy_upload_retry_replaces_interrupted_rows(
+    super_admin_user, public_group, tmp_path
+):
+    name = f"Retried Galaxy {uuid4()}"
+    data = b"name,ra,dec\nRetried A,10,10\nRetried B,11,11\n"
+    prepared = tmp_path / "galaxies.csv"
+    prepared.write_bytes(data)
+    upload_id = str(uuid4())
+    started_at = utcnow_naive()
+
+    def interrupt():
+        raise KeyboardInterrupt
+
+    try:
+        # The interrupted attempt committed its rows under the upload's start time.
+        with pytest.raises(KeyboardInterrupt), DBSession.session_factory() as db:
+            import_galaxies(
+                db,
+                prepared,
+                name,
+                group_ids=[public_group.id],
+                created_at=started_at,
+                before_finish=interrupt,
+            )
+        with DBSession.session_factory.begin() as db:
+            db.execute(
+                catalog_uploads.insert().values(
+                    id=upload_id,
+                    owner_id=super_admin_user.id,
+                    fingerprint=hashlib.sha256(upload_id.encode()).hexdigest(),
+                    manifest={
+                        "kind": "galaxy",
+                        "catalog_name": name,
+                        "group_ids": [public_group.id],
+                        "files": {"galaxies": manifest_file(data)},
+                    },
+                    status="loading",
+                    result={"started_at": started_at.isoformat()},
+                )
+            )
+            db.execute(
+                catalog_upload_chunks.insert().values(
+                    upload_id=upload_id,
+                    file_name="galaxies",
+                    chunk_index=0,
+                    sha256=hashlib.sha256(data).hexdigest(),
+                    data=data,
+                )
+            )
+
+        publish_upload(upload_id)
+
+        with DBSession.session_factory() as db:
+            status, result = db.execute(
+                sa.select(catalog_uploads.c.status, catalog_uploads.c.result).where(
+                    catalog_uploads.c.id == upload_id
+                )
+            ).one()
+            assert status == "complete"
+            assert result["rows_imported"] == 2
+            assert sorted(
+                db.scalars(
+                    sa.select(Galaxy.name)
+                    .join(GalaxyCatalog)
+                    .where(GalaxyCatalog.name == name)
+                )
+            ) == ["Retried A", "Retried B"]
+    finally:
+        with DBSession.session_factory.begin() as db:
+            db.execute(
+                catalog_uploads.delete().where(catalog_uploads.c.id == upload_id)
+            )
+            db.execute(sa.delete(GalaxyCatalog).where(GalaxyCatalog.name == name))
