@@ -12,6 +12,7 @@ import TrackCandidateSummary from "../moving_object/TrackCandidateSummary";
 import RejectButton from "../RejectButton";
 import SaveCandidateButton from "./SaveCandidateButton";
 import { flattenAnnotationData } from "./annotationValue";
+import { surveyOf } from "./candidateSurvey";
 
 const ALERT_CUTOUTS = ["new", "ref", "sub"];
 const HIDDEN_KEYS = new Set(["designation"]);
@@ -60,8 +61,7 @@ const MovingObjectCandidate = ({
     list.filter((g) => !savedGroupIds.includes(g.id));
   const unsavedUserGroups = unsaved(groups?.userAccessible ?? []);
   const track = candidate.broker_id != null ? trackId : null;
-  const name =
-    track ?? candidate.alias?.[0] ?? candidate.mpc_name ?? candidate.id;
+  const name = track ?? candidate.mpc_name ?? candidate.id;
   const lastDetected = candidate.last_detected_at
     ? String(candidate.last_detected_at).slice(0, 16).replace("T", " ")
     : null;
@@ -144,6 +144,7 @@ const MovingObjectCandidate = ({
             trackId={track}
             brokerId={candidate.broker_id}
             objId={candidate.id}
+            survey={surveyOf(candidate)}
             showId={false}
           />
         )}

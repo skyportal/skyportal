@@ -96,7 +96,12 @@ DEFAULT_ANALYSES_DAILY_LIMIT = 1000
 # through to a service's own schema. They are allowed for any service, so
 # they're excluded from the optional_analysis_parameters subset check.
 RESERVED_ANALYSIS_PARAMETERS = frozenset(
-    {"correct_extinction", "min_detections", "min_detections_per_filter"}
+    {
+        "correct_extinction",
+        "min_detections",
+        "min_detections_per_filter",
+        "require_redshift",
+    }
 )
 
 
@@ -129,6 +134,20 @@ def valid_wavelength_range(value):
         and all(isinstance(v, int | float) for v in value)
         and value[0] < value[1]
     )
+
+
+def valid_spectrum_group_exclusions(source_filter):
+    group_ids = source_filter["excluded_group_ids"]
+    return (
+        source_filter.get("spectrum") == "any"
+        and isinstance(group_ids, list)
+        and all(type(group_id) is int and group_id > 0 for group_id in group_ids)
+    )
+
+
+async def missing_group_ids(session, group_ids):
+    found = await session.scalars(sa.select(Group.id).where(Group.id.in_(group_ids)))
+    return sorted(set(group_ids) - set(found.all()))
 
 
 def valid_url(trial_url):
@@ -2550,12 +2569,23 @@ class DefaultAnalysisHandler(BaseHandler):
                     set(DEFAULT_ANALYSIS_FILTER_TYPES.keys())
                     | set(DEFAULT_ANALYSIS_SCALAR_FILTERS.keys())
                     | set(DEFAULT_ANALYSIS_LIST_FILTERS.keys())
-                    | {"wavelength_range"}
+                    | {"wavelength_range", "excluded_group_ids"}
                 ):
                     return self.error(f"Invalid source_filter: {source_filter}.")
 
                 for key, value in source_filter.items():
-                    if key == "wavelength_range":
+                    if key == "excluded_group_ids":
+                        if not valid_spectrum_group_exclusions(source_filter):
+                            return self.error(
+                                "Invalid source_filter. Key excluded_group_ids needs a "
+                                "list of positive integer group IDs and spectrum set to any."
+                            )
+                        missing = await missing_group_ids(session, value)
+                        if missing:
+                            return self.error(
+                                f"Cannot find excluded groups with IDs: {missing}."
+                            )
+                    elif key == "wavelength_range":
                         if not valid_wavelength_range(value):
                             return self.error(
                                 "Invalid source_filter. Key wavelength_range must be [min, max]."
@@ -2709,11 +2739,22 @@ class DefaultAnalysisHandler(BaseHandler):
                     if not set(source_filter.keys()).issubset(
                         set(DEFAULT_ANALYSIS_FILTER_TYPES.keys())
                         | set(DEFAULT_ANALYSIS_SCALAR_FILTERS.keys())
-                        | {"wavelength_range"}
+                        | {"wavelength_range", "excluded_group_ids"}
                     ):
                         return self.error(f"Invalid source_filter: {source_filter}.")
                     for key, value in source_filter.items():
-                        if key == "wavelength_range":
+                        if key == "excluded_group_ids":
+                            if not valid_spectrum_group_exclusions(source_filter):
+                                return self.error(
+                                    "Invalid source_filter. Key excluded_group_ids needs a "
+                                    "list of positive integer group IDs and spectrum set to any."
+                                )
+                            missing = await missing_group_ids(session, value)
+                            if missing:
+                                return self.error(
+                                    f"Cannot find excluded groups with IDs: {missing}."
+                                )
+                        elif key == "wavelength_range":
                             if not valid_wavelength_range(value):
                                 return self.error(
                                     "Invalid source_filter. Key wavelength_range must be [min, max]."

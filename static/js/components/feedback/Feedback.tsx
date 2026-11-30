@@ -561,7 +561,7 @@ const MessageList = ({
   messages: Feedback[];
   isAdmin: boolean;
 }) => {
-  const [filter, setFilter] = useState<Status | "all">("all");
+  const [filter, setFilter] = useState<Status | "all">("open");
   const count = (status: Status) =>
     messages.filter((message) => statusOf(message) === status).length;
   const shown = messages

@@ -58,8 +58,6 @@ const SourceHost = ({
         (name: string) => !sameName(name, host?.name),
       );
 
-  if (!host && !brokerHosts && nearby.length === 0) return null;
-
   const assigned: HostSummary | null = host && {
     name: host.name,
     heading: "Assigned",
@@ -78,13 +76,15 @@ const SourceHost = ({
   const otherBroker =
     assigned && broker && !sameName(broker.name, assigned.name);
 
+  if (!assigned && !broker && nearby.length === 0) return null;
+
   return (
     <Box
       sx={{
         flexBasis: "100%",
         display: "flex",
         alignItems: "baseline",
-        gap: 1,
+        py: 0.5,
       }}
     >
       <FieldLabel>Host</FieldLabel>
@@ -105,11 +105,6 @@ const SourceHost = ({
         )}
         {!assigned && broker && (
           <HostChip host={{ ...broker, primary: true }} />
-        )}
-        {!assigned && !broker && (
-          <Box component="span" sx={{ color: "text.secondary" }}>
-            None
-          </Box>
         )}
         {otherBroker && (
           <Group label={brokerName}>

@@ -8,7 +8,12 @@ from baselayer.app.access import auth_or_token
 from baselayer.app.env import load_env
 
 from ...models import AssistantMessage, AssistantUsage
-from ...utils.assistant import CONTEXT_DESCRIPTIONS, is_enabled, post_to_assistant
+from ...utils.assistant import (
+    CONTEXT_DESCRIPTIONS,
+    assistant_fallbacks,
+    is_enabled,
+    post_to_assistant,
+)
 from ..base import BaseHandler
 
 _, cfg = load_env()
@@ -30,6 +35,11 @@ class AssistantMessagePostBody(BaseModel):
     )
     context_id: str | None = Field(
         default=None, description="ID of the resource the user is looking at."
+    )
+    model: str | None = Field(
+        default=None,
+        min_length=1,
+        description="Name of a configured fallback model to use for this message. Omit for automatic routing.",
     )
     notify: dict[str, list[int]] | None = Field(
         default=None,
@@ -117,6 +127,15 @@ class AssistantMessageHandler(BaseHandler):
 
         if not is_enabled(cfg):
             return self.error("No assistant is configured on this instance.")
+        options = cfg["app.assistant"] or {}
+        if body.model is not None and (
+            body.model == options.get("model")
+            or not any(
+                endpoint.get("model") == body.model
+                for endpoint in assistant_fallbacks(options)
+            )
+        ):
+            return self.error("The selected fallback model is not configured.")
         if not body.text.strip():
             return self.error("`text` must not be empty")
         if body.context_type not in (None, *CONTEXT_DESCRIPTIONS):
@@ -130,6 +149,7 @@ class AssistantMessageHandler(BaseHandler):
                 context_type=body.context_type,
                 context_id=body.context_id,
                 notify=body.notify,
+                model=body.model,
             )
             session.add(message)
             await session.commit()
@@ -270,13 +290,16 @@ class AssistantUsageHandler(BaseHandler):
                 schema: Success
         """
         options = cfg["app.assistant"] or {}
-        fallbacks = options.get("fallback") or []
-        if isinstance(fallbacks, dict):
-            fallbacks = [fallbacks]
+        model = options.get("model") or None
         data = {
-            "model": options.get("model") or None,
+            "model": model,
             "fallback": next(
-                (f.get("model") for f in fallbacks if f.get("base_url")), None
+                (
+                    endpoint["model"]
+                    for endpoint in assistant_fallbacks(options)
+                    if endpoint.get("model") and endpoint["model"] != model
+                ),
+                None,
             ),
         }
         limit = options.get("monthly_limit")

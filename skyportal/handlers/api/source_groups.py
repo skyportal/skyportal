@@ -38,15 +38,20 @@ class SourceGroupsHandler(BaseHandler):
         # Source.group_id comparison against an integer column.
         save_or_invite_group_ids = body.inviteGroupIds
         unsave_group_ids = body.unsaveGroupIds
+        if body.saveOnly:
+            save_or_invite_group_ids = list(dict.fromkeys(save_or_invite_group_ids))
+        if body.saveOnly and unsave_group_ids:
+            return self.error("saveOnly cannot be combined with unsaveGroupIds.")
         if not save_or_invite_group_ids and not unsave_group_ids:
             return self.error(
                 "Missing required parameter: one of either unsaveGroupIds or inviteGroupIds must be provided"
             )
 
         async with self.AsyncSession() as session:
-            obj = await session.scalar(
-                Obj.select(session.user_or_token).where(Obj.id == obj_id)
-            )
+            obj_stmt = Obj.select(session.user_or_token).where(Obj.id == obj_id)
+            if body.saveOnly:
+                obj_stmt = obj_stmt.with_for_update()
+            obj = await session.scalar(obj_stmt)
             if not obj:
                 return self.error(f"Obj {obj_id} not found", status=404)
 
@@ -63,6 +68,10 @@ class SourceGroupsHandler(BaseHandler):
                     requested = False
                     saved_to_group_ids.append(save_or_invite_group_id)
                 else:
+                    if body.saveOnly:
+                        return self.error(
+                            "You cannot save directly to this group.", status=403
+                        )
                     if not await session.scalar(
                         sa.select(Group.id).where(Group.id == save_or_invite_group_id)
                     ):
@@ -120,6 +129,8 @@ class SourceGroupsHandler(BaseHandler):
                     source.saved_at = utcnow_naive()
                     source.unsaved_by_id = None
                     source.unsaved_at = None
+                elif body.saveOnly:
+                    saved_to_group_ids.remove(save_or_invite_group_id)
                 else:
                     return self.error(
                         f"Source already saved to group w/ ID {save_or_invite_group_id}"
