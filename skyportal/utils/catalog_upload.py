@@ -72,7 +72,7 @@ class UploadedBytes(io.RawIOBase):
 
 
 def load_upload(session, upload_id, manifest):
-    """Load a Galaxy upload in the caller's transaction, SIMBAD in committed batches."""
+    """Load in committed batches and leave a Galaxy publication to the caller."""
     with new_session() as reader, ExitStack() as stack:
         sources = {}
         raw_files = []
@@ -93,9 +93,12 @@ def load_upload(session, upload_id, manifest):
         groups = manifest.get("group_ids")
         if manifest["kind"] == "galaxy":
             count, blueshifted, skipped = import_galaxies(
-                session, sources["galaxies"], manifest["catalog_name"], group_ids=groups
+                session,
+                sources["galaxies"],
+                manifest["catalog_name"],
+                group_ids=groups,
+                before_publish=verify,
             )
-            verify()
             return {
                 "rows_imported": count,
                 "rows_skipped": skipped,

@@ -132,10 +132,11 @@ def test_shared_catalogs_include_galaxies_and_legacy_footprints(
         'name,ra,dec,redshift\n"Fixture, galaxy",35,50,-0.001\nInvalid,35,91,\n'
     )
     catalog_name = "Shared API galaxy fixture"
-    with DBSession.session_factory.begin() as session:
+    with DBSession.session_factory() as session:
         assert import_galaxies(
             session, prepared, catalog_name, group_ids=[public_group.id]
         ) == (1, 1, 1)
+        session.commit()
         galaxy = session.scalar(
             sa.select(Galaxy).where(Galaxy.name == "Fixture, galaxy")
         )
