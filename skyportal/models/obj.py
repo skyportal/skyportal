@@ -981,6 +981,8 @@ class Obj(Base, conesearch_alchemy.Point):
             return None
 
 
+sa.Index("ix_objs_host_id", Obj.host_id, postgresql_where=Obj.host_id.isnot(None))
+
 Obj.candidates = relationship(
     Candidate,
     back_populates="obj",
