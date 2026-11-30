@@ -9,7 +9,7 @@ from healpix_alchemy.constants import HPX
 
 from ..models import GalaxyCatalog
 from .catalog_groups import groups_for_ids
-from .catalog_import import COPY_BATCH_ROWS
+from .catalog_import import COPY_BATCH_ROWS, LeaseLost
 from .naive_datetime import utcnow_naive
 
 REQUIRED_COLUMNS = ("name", "ra", "dec")
@@ -73,11 +73,12 @@ def galaxy_chunks(source):
             yield len(chunk), rows
 
 
-def copy_galaxies(session, source, catalog_id, counts):
+def copy_galaxies(session, source, progress, save_progress):
     """COPY and commit in batches so no transaction spans the whole catalog."""
     quoted = ", ".join(f'"{column}"' for column in COPY_COLUMNS)
     statement = f"COPY galaxys ({quoted}) FROM STDIN WITH (FORMAT csv)"
     now = utcnow_naive()
+    skip = progress["rows_read"]
     chunks = galaxy_chunks(source)
     finished = False
     while not finished:
@@ -87,13 +88,17 @@ def copy_galaxies(session, source, catalog_id, counts):
             cursor.copy(statement) as copy,
         ):
             for read, rows in chunks:
-                counts["rows_skipped"] += read - len(rows)
+                if skip > 0:
+                    skip -= read
+                    continue
+                progress["rows_read"] += read
+                progress["rows_skipped"] += read - len(rows)
                 if rows.empty:
                     continue
                 written += len(rows)
-                counts["rows_imported"] += len(rows)
-                counts["negative_redshifts"] += int(rows["redshift"].lt(0).sum())
-                rows["catalog_id"] = catalog_id
+                progress["rows_loaded"] += len(rows)
+                progress["negative_redshifts"] += int(rows["redshift"].lt(0).sum())
+                rows["catalog_id"] = progress["catalog_id"]
                 rows["created_at"] = now
                 rows["modified"] = now
                 rows["healpix"] = HPX.lonlat_to_healpix(
@@ -108,31 +113,56 @@ def copy_galaxies(session, source, catalog_id, counts):
                     break
             else:
                 finished = True
+        save_progress(progress)
         session.commit()
 
 
-def import_galaxies(
-    session, source, catalog_name, *, group_ids=None, before_publish=None
-):
-    """Load into a hidden catalog in committed batches, then rename it to catalog_name.
-
-    The caller commits the publication. The session must not be inside a
-    ``begin()`` block.
-    """
-    if not catalog_name.strip():
-        raise ValueError("A Galaxy catalog name is required")
+def check_new_name(session, catalog_name):
     if session.scalar(
         sa.select(GalaxyCatalog.id).where(GalaxyCatalog.name == catalog_name)
     ):
         raise ValueError(f"Galaxy catalog {catalog_name} already exists")
-    catalog = GalaxyCatalog(name=f"{catalog_name} (loading {uuid4()})")
-    session.add(catalog)
-    session.commit()
-    catalog_id = catalog.id
-    counts = {"rows_imported": 0, "rows_skipped": 0, "negative_redshifts": 0}
+
+
+def import_galaxies(
+    session,
+    source,
+    catalog_name,
+    *,
+    group_ids=None,
+    before_publish=None,
+    progress=None,
+    save_progress=None,
+):
+    """Load into a hidden catalog in committed batches, then rename it to catalog_name.
+
+    ``progress`` resumes from what ``save_progress`` recorded with each committed
+    batch. The caller commits the publication. The session must not be inside a
+    ``begin()`` block.
+    """
+    if not catalog_name.strip():
+        raise ValueError("A Galaxy catalog name is required")
+    progress = dict(progress or {})
+    save_progress = save_progress or (lambda progress: None)
+    catalog_id = progress.get("catalog_id")
+    if catalog_id is None or session.get(GalaxyCatalog, catalog_id) is None:
+        check_new_name(session, catalog_name)
+        catalog = GalaxyCatalog(name=f"{catalog_name} (loading {uuid4()})")
+        session.add(catalog)
+        session.flush()
+        catalog_id = catalog.id
+        progress = {
+            "catalog_id": catalog_id,
+            "rows_read": 0,
+            "rows_loaded": 0,
+            "rows_skipped": 0,
+            "negative_redshifts": 0,
+        }
+        save_progress(progress)
+        session.commit()
     try:
-        copy_galaxies(session, source, catalog_id, counts)
-        if not counts["rows_imported"]:
+        copy_galaxies(session, source, progress, save_progress)
+        if not progress["rows_loaded"]:
             raise ValueError("No valid Galaxy rows to import")
         duplicate = session.scalar(
             sa.text("""
@@ -145,13 +175,20 @@ def import_galaxies(
             raise ValueError(f"Duplicate Galaxy name in {catalog_name}: {duplicate}")
         if before_publish is not None:
             before_publish()
+        check_new_name(session, catalog_name)
         catalog = session.get(GalaxyCatalog, catalog_id)
         catalog.name = catalog_name
         catalog.groups = groups_for_ids(session, group_ids)
         session.flush()
+    except LeaseLost:
+        raise
     except Exception:
         session.rollback()
         session.execute(sa.delete(GalaxyCatalog).where(GalaxyCatalog.id == catalog_id))
         session.commit()
         raise
-    return counts["rows_imported"], counts["negative_redshifts"], counts["rows_skipped"]
+    return (
+        progress["rows_loaded"],
+        progress["negative_redshifts"],
+        progress["rows_skipped"],
+    )

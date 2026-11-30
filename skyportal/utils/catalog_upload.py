@@ -6,19 +6,20 @@ import io
 import logging
 import zlib
 from contextlib import ExitStack
+from datetime import timedelta
+from uuid import uuid4
 
 import sqlalchemy as sa
-
-from baselayer.app.models import db_engine
 
 from ..models import new_session
 from ..models.catalog_upload import catalog_upload_chunks as chunks
 from ..models.catalog_upload import catalog_uploads as uploads
-from .catalog_import import import_simbad
+from .catalog_import import LeaseLost, import_simbad
 from .galaxy_catalog_import import import_galaxies
 
 log = logging.getLogger(__name__)
 CHUNK_SIZE = 4 * 1024**2
+LEASE = timedelta(minutes=30)
 
 
 class UploadedBytes(io.RawIOBase):
@@ -71,7 +72,7 @@ class UploadedBytes(io.RawIOBase):
             raise ValueError(f"Uploaded {self.name} file does not match its manifest")
 
 
-def load_upload(session, upload_id, manifest):
+def load_upload(session, upload_id, manifest, progress, save_progress):
     """Load in committed batches and leave a Galaxy publication to the caller."""
     with new_session() as reader, ExitStack() as stack:
         sources = {}
@@ -98,6 +99,8 @@ def load_upload(session, upload_id, manifest):
                 manifest["catalog_name"],
                 group_ids=groups,
                 before_publish=verify,
+                progress=progress,
+                save_progress=save_progress,
             )
             return {
                 "rows_imported": count,
@@ -112,42 +115,75 @@ def load_upload(session, upload_id, manifest):
             group_ids=groups,
             allow_existing=False,
             before_activation=verify,
+            progress=progress,
+            save_progress=save_progress,
         )
         return {"rows_imported": release.entries_count}
 
 
-def process_upload(upload_id):
-    """Publish staged data once, including after an interrupted worker is retried."""
-    key = sa.func.hashtextextended(upload_id, 0)
-    with db_engine().connect().execution_options(isolation_level="AUTOCOMMIT") as lock:
-        if not lock.scalar(sa.select(sa.func.pg_try_advisory_lock(key))):
-            return
-        try:
-            publish_upload(upload_id)
-        finally:
-            lock.execute(sa.select(sa.func.pg_advisory_unlock(key)))
-
-
-def publish_upload(upload_id):
+def claim_upload(upload_id):
+    token = str(uuid4())
     with new_session() as session:
-        record = session.execute(
-            sa.select(uploads.c.manifest).where(
-                uploads.c.id == upload_id, uploads.c.status == "loading"
+        claimed = session.execute(
+            uploads.update()
+            .where(
+                uploads.c.id == upload_id,
+                uploads.c.status == "loading",
+                sa.or_(
+                    uploads.c.lease_until.is_(None),
+                    uploads.c.lease_until < sa.func.now(),
+                ),
             )
-        ).scalar_one_or_none()
+            .values(lease_token=token, lease_until=sa.func.now() + LEASE)
+        ).rowcount
+        session.commit()
+    return token if claimed else None
+
+
+def process_upload(upload_id):
+    """Publish staged data once, resuming after an interrupted worker."""
+    token = claim_upload(upload_id)
+    if token is not None:
+        publish_upload(upload_id, token)
+
+
+def publish_upload(upload_id, token):
+    released = {"lease_token": None, "lease_until": None, "progress": None}
+    with new_session() as session:
+        owned = sa.and_(uploads.c.id == upload_id, uploads.c.lease_token == token)
+
+        def save_progress(progress):
+            renewed = session.execute(
+                uploads.update()
+                .where(owned)
+                .values(progress=progress, lease_until=sa.func.now() + LEASE)
+            )
+            if renewed.rowcount != 1:
+                raise LeaseLost(upload_id)
+
+        record = session.execute(
+            sa.select(uploads.c.manifest, uploads.c.progress).where(
+                owned, uploads.c.status == "loading"
+            )
+        ).one_or_none()
         if record is None:
             return
         try:
-            result = load_upload(session, upload_id, record)
+            result = load_upload(
+                session, upload_id, record.manifest, record.progress, save_progress
+            )
             published = session.execute(
                 uploads.update()
-                .where(uploads.c.id == upload_id, uploads.c.status == "loading")
-                .values(status="complete", result=result)
+                .where(owned)
+                .values(status="complete", result=result, **released)
             )
             if published.rowcount != 1:
-                raise ValueError("Upload was removed during publication")
+                raise LeaseLost(upload_id)
             session.execute(chunks.delete().where(chunks.c.upload_id == upload_id))
             session.commit()
+        except LeaseLost:
+            session.rollback()
+            log.warning("Catalog upload %s continues in another worker", upload_id)
         except Exception as exc:
             session.rollback()
             log.exception("Catalog upload %s failed", upload_id)
@@ -158,7 +194,7 @@ def publish_upload(upload_id):
             )
             session.execute(
                 uploads.update()
-                .where(uploads.c.id == upload_id)
-                .values(status="failed", error=error)
+                .where(owned)
+                .values(status="failed", error=error, **released)
             )
             session.commit()

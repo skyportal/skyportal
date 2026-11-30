@@ -58,6 +58,7 @@ async def describe_upload(session, row):
         "received": received,
         "result": row.result,
         "error": row.error,
+        "rows_loaded": (row.progress or {}).get("rows_loaded"),
     }
 
 

@@ -23,6 +23,10 @@ SIMBAD_URL = "https://simbad.cds.unistra.fr/simbad/"
 COPY_BATCH_ROWS = 1_000_000
 
 
+class LeaseLost(Exception):
+    pass
+
+
 def csv_rows(source, required):
     path = (
         getattr(source, "name", "uploaded CSV") if hasattr(source, "read") else source
@@ -43,8 +47,9 @@ def csv_rows(source, required):
             yield {key: value.strip() for key, value in row.items()}
 
 
-def point_rows(path, release_id, now):
-    for batch in batched(csv_rows(path, ("oid", "main_id", "ra", "dec")), 10_000):
+def point_rows(path, release_id, now, skip=0):
+    rows = islice(csv_rows(path, ("oid", "main_id", "ra", "dec")), skip, None)
+    for batch in batched(rows, 10_000):
         positions = []
         pixels = {}
         records = []
@@ -91,32 +96,33 @@ def point_rows(path, release_id, now):
             yield (*record, int(pixel) if pixel is not None else None)
 
 
-def identifier_rows(path, release_id, now):
-    for row in csv_rows(path, ("oidref", "id")):
+def identifier_rows(path, release_id, now, skip=0):
+    for row in islice(csv_rows(path, ("oidref", "id")), skip, None):
         if not row["id"]:
             raise ValueError("Empty SIMBAD identifier")
         yield release_id, str(int(row["oidref"])), row["id"], now, now
 
 
-def copy_rows(session, statement, rows):
+def copy_rows(session, statement, rows, progress, key, save_progress):
     """COPY and commit in batches to bound the transaction and its foreign key checks."""
     rows = iter(rows)
-    count = 0
     for first in rows:
+        count = 1
         with (
             session.connection().connection.cursor() as cursor,
             cursor.copy(statement) as copy,
         ):
             copy.write_row(first)
-            count += 1
             for row in islice(rows, COPY_BATCH_ROWS - 1):
                 copy.write_row(row)
                 count += 1
+        progress[key] += count
+        progress["rows_loaded"] += count
+        save_progress(progress)
         session.commit()
-    return count
 
 
-def copy_main_names(session, release_id, now, after=""):
+def copy_main_names(session, release_id, now, progress, save_progress):
     """Add canonical names as identifiers, one committed batch at a time.
 
     Canonical names resolve even when omitted from the identifier export.
@@ -139,14 +145,17 @@ def copy_main_names(session, release_id, now, after=""):
             statement,
             {
                 "release_id": release_id,
-                "after": after,
+                "after": progress["names_after"],
                 "size": COPY_BATCH_ROWS,
                 "now": now,
             },
         )
-        session.commit()
         if after is None:
+            session.commit()
             return
+        progress["names_after"] = after
+        save_progress(progress)
+        session.commit()
 
 
 def lock_simbad(session):
@@ -186,15 +195,20 @@ def import_simbad(
     group_ids=None,
     allow_existing=True,
     before_activation=None,
+    progress=None,
+    save_progress=None,
 ):
     """Load a release in committed batches, then activate it.
 
     The release stays inactive until fully loaded and is deleted if loading fails.
     Releases are immutable. Reusing a version activates the previously loaded
-    release. The session must not be inside a ``begin()`` block.
+    release. ``progress`` resumes from what ``save_progress`` recorded with each
+    committed batch. The session must not be inside a ``begin()`` block.
     """
     if not version.strip():
         raise ValueError("A SIMBAD release version is required")
+    progress = dict(progress or {})
+    save_progress = save_progress or (lambda progress: None)
     lock_simbad(session)
     catalog = session.scalar(
         sa.select(SpatialCatalog).where(SpatialCatalog.catalog_name == "SIMBAD")
@@ -223,45 +237,67 @@ def import_simbad(
             CatalogPointRelease.version == version,
         )
     )
-    if release is not None and not release.active and not release.entries_count:
-        # Left behind by an interrupted load.
-        session.execute(
-            sa.delete(CatalogPointRelease).where(CatalogPointRelease.id == release.id)
-        )
-        release = None
-    if release is not None and not allow_existing:
-        raise ValueError(f"SIMBAD release {version} already exists")
-    if release is not None:
-        return activate_release(session, catalog_id, release.id)
-
-    release = CatalogPointRelease(catalog_id=catalog_id, version=version)
-    session.add(release)
-    session.flush()
+    resumed = release is not None and release.id == progress.get("release_id")
+    if resumed and release.active:
+        session.commit()
+        return release
+    if not resumed:
+        if release is not None and not release.active and not release.entries_count:
+            # Left behind by an interrupted load.
+            session.execute(
+                sa.delete(CatalogPointRelease).where(
+                    CatalogPointRelease.id == release.id
+                )
+            )
+            release = None
+        if release is not None and not allow_existing:
+            raise ValueError(f"SIMBAD release {version} already exists")
+        if release is not None:
+            return activate_release(session, catalog_id, release.id)
+        release = CatalogPointRelease(catalog_id=catalog_id, version=version)
+        session.add(release)
+        session.flush()
+        progress = {
+            "release_id": release.id,
+            "points": 0,
+            "identifiers": 0,
+            "names_after": "",
+            "rows_loaded": 0,
+        }
     release_id = release.id
+    save_progress(progress)
     session.commit()
     try:
         now = utcnow_naive()
-        entries_count = copy_rows(
+        copy_rows(
             session,
             """COPY catalog_points
             (release_id, external_id, name, ra, dec, object_type, redshift,
              coordinate_bibcode, created_at, modified, healpix) FROM STDIN""",
-            point_rows(basic, release_id, now),
+            point_rows(basic, release_id, now, progress["points"]),
+            progress,
+            "points",
+            save_progress,
         )
-        identifiers_count = copy_rows(
+        copy_rows(
             session,
             """COPY catalog_identifiers
             (release_id, external_id, name, created_at, modified) FROM STDIN""",
-            identifier_rows(ident, release_id, now),
+            identifier_rows(ident, release_id, now, progress["identifiers"]),
+            progress,
+            "identifiers",
+            save_progress,
         )
-        if not entries_count or not identifiers_count:
+        if not progress["points"] or not progress["identifiers"]:
             raise ValueError("Both SIMBAD exports must contain data")
-        copy_main_names(session, release_id, now)
+        copy_main_names(session, release_id, now, progress, save_progress)
         if before_activation is not None:
             before_activation()
         return activate_release(
-            session, catalog_id, release_id, entries_count=entries_count
+            session, catalog_id, release_id, entries_count=progress["points"]
         )
+    except LeaseLost:
+        raise
     except Exception:
         session.rollback()
         session.execute(
