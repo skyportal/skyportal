@@ -163,6 +163,15 @@ def test_mcp_tools_list(view_only_token):
         "get_broker_alerts",
         "get_broker_alert_photometry",
         "crossmatch_broker_catalogs",
+        "crossmatch_catalogs",
+        "resolve_catalog_object",
+        "crossmatch_skyportal_catalogs",
+        "find_objects_at_position",
+        "get_workflow_help",
+        "prepare_source_group_save",
+        "get_groups",
+        "list_forced_photometry_allocations",
+        "get_forced_photometry_request",
     }
     tools = {t["name"]: t for t in result["tools"]}
     for t in tools.values():
@@ -417,10 +426,12 @@ def run_tool(name, args, data=None):
 
 def test_mcp_tool_request_mapping():
     calls, content = run_tool(
-        "get_sources", {"obj_id": "X", "includePhotometry": True}, data={"id": "X"}
+        "get_sources",
+        {"obj_id": "X", "includePhotometry": True},
+        data={"id": "X", "groups": [{"id": 1}]},
     )
     assert calls == [("GET", "/api/sources/X", {"includePhotometry": True}, None)]
-    assert content == {"id": "X"}
+    assert content == {"id": "X", "groups": [{"id": 1}]}
     calls, _ = run_tool("get_sources", {"ra": 1, "dec": 2, "radius": 0.1})
     assert calls[0][1] == "/api/sources"
 
@@ -1267,6 +1278,7 @@ def test_listing_brokers_never_returns_their_credentials():
             "id": 2,
             "name": "BOOM",
             "active": True,
+            "url": "/brokers/2",
             "surveys": ["ZTF"],
             "supports": ["query_alerts"],
         }

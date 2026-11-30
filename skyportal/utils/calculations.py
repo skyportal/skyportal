@@ -84,6 +84,17 @@ def great_circle_distance(ra1_deg, dec1_deg, ra2_deg, dec2_deg):
     return distance * 180.0 / np.pi
 
 
+def separation_arcsec(ra, dec, match_ra, match_dec):
+    """Great-circle separation in arcseconds, with missing catalog positions omitted."""
+    try:
+        match_ra, match_dec = float(match_ra), float(match_dec)
+    except (TypeError, ValueError):
+        return None
+    if not 0 <= match_ra <= 360 or not -90 <= match_dec <= 90:
+        return None
+    return round(float(great_circle_distance(ra, dec, match_ra, match_dec)) * 3600, 4)
+
+
 # Vectorize the function
 great_circle_distance_vec = np.vectorize(great_circle_distance)
 

@@ -107,6 +107,29 @@ class PhotometryRequestStatusResponse(BaseModel):
     request_status: str | None = None
 
 
+class FollowupRequestPhotometryQuery(BaseModel):
+    """Parameters for reading stored measurements associated with a request."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    limit: int = Field(
+        default=50, ge=1, le=1000, description="Maximum number of recent points."
+    )
+
+
+class FollowupRequestPhotometryPoint(BaseModel):
+    mjd: float
+    filter: str
+    flux: float | None
+    fluxerr: float | None
+
+
+class FollowupRequestPhotometryResponse(BaseModel):
+    ab_flux_zero_point: float
+    points: list[FollowupRequestPhotometryPoint]
+    truncated: bool
+
+
 class FollowupRequestPost(BaseModel):
     """Payload for submitting a follow-up request."""
 

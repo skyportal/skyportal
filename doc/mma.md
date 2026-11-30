@@ -69,39 +69,27 @@ where notice types are also available from the GCN quickstart guide linked above
 
 ## Galaxy Catalog Ingestion
 
-For galaxy-targeted follow-up (e.g. of poorly localized gravitational-wave events), SkyPortal ingests large galaxy catalogs into the `Galaxy` table. Two catalogs are supported out of the box, each read from a FITS table:
+Galaxy-targeted follow-up uses catalogs stored in the `Galaxy` table.
+Use [skyportal-catalogs](https://github.com/skyportal/skyportal-catalogs) for
+upstream catalog preparation recipes. Prepared CSV files require `name`, `ra`,
+and `dec`. They may also include Galaxy columns such as `distmpc`, `redshift`,
+`mstar`, and `magb`. Coordinates are in degrees and missing values are blank.
 
-- **REGALADE** — `regalade_v2.fits` (~8 GB), available from the authors' Google Drive: https://drive.google.com/file/d/1vVdR_KphBTL9E17xl4cadF1HYW_A6Zis/view
-- **NEDLVS** (NED Local Volume Sample) — `NEDLVS_<date>.fits` (~1 GB), available from https://ned.ipac.caltech.edu/NED::LVS/
+Use the generic Galaxy upload API for small catalogs. The
+[resumable upload API](spatial_catalog.md#uploading-catalogs-over-https)
+accepts large prepared catalogs over HTTPS. Operators with database access
+can also run the bulk loader from the SkyPortal checkout.
 
-Because these files are large, they are **not** uploaded through the API. Download them and place them in the `data/` directory at the root of your SkyPortal checkout, keeping the default filenames:
-
-```
-data/regalade_v2.fits
-data/NEDLVS_20260424.fits
-```
-
-For example:
-
-```
-# REGALADE (Google Drive; large files need gdown's confirm-token handling)
-pip install gdown
-gdown 1vVdR_KphBTL9E17xl4cadF1HYW_A6Zis -O data/regalade_v2.fits
-
-# NEDLVS (direct download of the current release)
-curl -L "https://ned.ipac.caltech.edu/NED::LVS/fits/Current/" -o data/NEDLVS_20260424.fits
+```sh
+python -m tools.import_galaxies --config config.yaml --catalog-name REGALADE \
+  --input /path/to/prepared-galaxies.csv
 ```
 
-Then trigger ingestion (System Admin only) with a POST to the matching endpoint. With no request body, the server reads the default file shown above from `data/`:
-
-```
-POST /api/galaxy_catalog/regalade
-POST /api/galaxy_catalog/ned
-```
-
-To ingest a differently named file already in `data/`, pass `{"file_name": "<name>.fits"}`; to have the server download it, pass `{"file_url": "https://.../<name>.fits"}` (the URL must be a direct link ending in `.fits`).
-
-Ingestion runs in the background and streams the file in chunks, so it neither blocks the request nor loads the whole catalog into memory; a notification is pushed when it finishes. Re-running **appends** to the existing catalog, so to re-ingest, first delete the catalog (via the **galaxies** page or the `galaxy_catalog` API) to avoid duplicate rows.
+The bulk loader streams the file in chunks, preserves negative redshifts,
+and commits the import as a unit. A new catalog defaults to the site's public
+group. Repeat `--group-id` to restrict access. When using an existing catalog
+name, the loader appends new entries and rejects duplicate names. Use a new
+catalog name to publish a replacement without disrupting existing host links.
 
 ## Earthquake Ingestion
 

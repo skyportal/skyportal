@@ -55,6 +55,22 @@ class GroupGetQuery(BaseModel):
         description="Bool indicating whether to include single user groups. Defaults to false.",
     )
 
+    canSaveOnly: bool = Field(
+        default=False,
+        description="Restrict user_accessible_groups to groups the caller may save sources to.",
+    )
+
+
+class ObjGroupsGetQuery(BaseModel):
+    """Options for listing a source's groups."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    activeOnly: bool = Field(
+        default=False,
+        description="Return only active source saves visible to the caller.",
+    )
+
 
 class GroupPostBody(BaseModel):
     """Request body for creating a group."""

@@ -20,6 +20,8 @@ export interface AlertSearch {
   dec: string;
   radius: string;
   survey: string;
+  jdStart?: string;
+  jdEnd?: string;
 }
 
 export const DEFAULT_SEARCH: AlertSearch = {
@@ -70,6 +72,11 @@ const fieldErrors = (search: AlertSearch) => ({
     search.dec.trim() !== "" &&
     !inRange(dec_to_deg(search.dec.trim()), -90, 90),
   radius: search.radius.trim() !== "" && !(Number(search.radius) > 0),
+  jdStart: !!search.jdStart && !Number.isFinite(Number(search.jdStart)),
+  jdEnd:
+    !!search.jdEnd &&
+    (!Number.isFinite(Number(search.jdEnd)) ||
+      (!!search.jdStart && Number(search.jdStart) >= Number(search.jdEnd))),
 });
 
 export const isComplete = (search: AlertSearch) => {
@@ -80,7 +87,9 @@ export const isComplete = (search: AlertSearch) => {
     [search.ra, search.dec, search.radius].every((v) => v.trim() !== "") &&
     !errors.ra &&
     !errors.dec &&
-    !errors.radius
+    !errors.radius &&
+    !errors.jdStart &&
+    !errors.jdEnd
   );
 };
 
@@ -90,6 +99,7 @@ interface BrokerAlertSearchProps {
   onSearch: () => void;
   surveys: string[];
   designationSearch: boolean;
+  supportsDateFilter: boolean;
   searching: boolean;
 }
 
@@ -99,6 +109,7 @@ const BrokerAlertSearch = ({
   onSearch,
   surveys,
   designationSearch,
+  supportsDateFilter,
   searching,
 }: BrokerAlertSearchProps) => {
   const set = (patch: Partial<AlertSearch>) => onChange({ ...value, ...patch });
@@ -227,6 +238,28 @@ const BrokerAlertSearch = ({
                 },
               }}
               sx={{ flex: "0 1 9rem" }}
+            />
+          </>
+        )}
+        {supportsDateFilter && value.mode === "position" && (
+          <>
+            <TextField
+              type="number"
+              size="small"
+              label="Start JD"
+              value={value.jdStart ?? ""}
+              error={errors.jdStart}
+              slotProps={{ ...shrink, htmlInput: { step: "any" } }}
+              onChange={(e) => set({ jdStart: e.target.value })}
+            />
+            <TextField
+              type="number"
+              size="small"
+              label="End JD"
+              value={value.jdEnd ?? ""}
+              error={errors.jdEnd}
+              slotProps={{ ...shrink, htmlInput: { step: "any" } }}
+              onChange={(e) => set({ jdEnd: e.target.value })}
             />
           </>
         )}

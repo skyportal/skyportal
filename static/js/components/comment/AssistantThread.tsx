@@ -1,10 +1,13 @@
 import { KeyboardEvent, useEffect, useRef, useState } from "react";
+import { useLocation } from "react-router-dom";
 
 import ArrowUpwardIcon from "@mui/icons-material/ArrowUpward";
 import Box from "@mui/material/Box";
 import IconButton from "@mui/material/IconButton";
 import InputBase from "@mui/material/InputBase";
+import MenuItem from "@mui/material/MenuItem";
 import Popover from "@mui/material/Popover";
+import Select from "@mui/material/Select";
 import Tooltip from "@mui/material/Tooltip";
 import { alpha, useTheme } from "@mui/material/styles";
 
@@ -19,6 +22,7 @@ import {
   useGetAssistantUsageQuery,
 } from "../../ducks/assistant";
 import AssistantFilterProposal from "./AssistantFilterProposal";
+import AssistantSourceSave from "./AssistantSourceSave";
 import AssistantToolTrace from "./AssistantToolTrace";
 import { bubbleSx, composerSx, markdownSx, sendButtonSx } from "./chatStyles";
 
@@ -76,7 +80,15 @@ const ModelDot = ({ model, main }: ModelDotProps) => (
   </Tooltip>
 );
 
-const ModelBar = ({ usage }: { usage: AssistantUsage }) => {
+const ModelBar = ({
+  usage,
+  selectedModel,
+  onSelectModel,
+}: {
+  usage: AssistantUsage;
+  selectedModel: string;
+  onSelectModel: (model: string) => void;
+}) => {
   const [anchor, setAnchor] = useState<HTMLElement | null>(null);
   const left = usage.left ?? 100;
   const level = left <= 10 ? "error" : left <= 25 ? "warning" : "success";
@@ -91,16 +103,51 @@ const ModelBar = ({ usage }: { usage: AssistantUsage }) => {
         paddingTop: "0.5rem",
       }}
     >
-      <Box
-        component="span"
-        sx={{
-          ...pillSx,
-          color: MAIN_COLOR,
-          backgroundColor: alpha(MAIN_COLOR, 0.12),
-        }}
-      >
-        {usage.model}
-      </Box>
+      {usage.fallback || selectedModel ? (
+        <Select
+          variant="standard"
+          value={selectedModel}
+          onChange={(event) => onSelectModel(event.target.value)}
+          displayEmpty
+          disableUnderline
+          inputProps={{ "aria-label": "Assistant model" }}
+          sx={{
+            ...pillSx,
+            color: selectedModel ? FALLBACK_COLOR : MAIN_COLOR,
+            backgroundColor: alpha(
+              selectedModel ? FALLBACK_COLOR : MAIN_COLOR,
+              0.12,
+            ),
+            "& .MuiSelect-select": { paddingY: 0 },
+            "& .MuiSelect-icon": { color: "inherit" },
+          }}
+        >
+          <MenuItem dense value="">
+            {usage.model}
+          </MenuItem>
+          {usage.fallback && (
+            <MenuItem dense value={usage.fallback}>
+              {usage.fallback}
+            </MenuItem>
+          )}
+          {selectedModel && selectedModel !== usage.fallback && (
+            <MenuItem dense value={selectedModel} disabled>
+              {selectedModel} (unavailable)
+            </MenuItem>
+          )}
+        </Select>
+      ) : (
+        <Box
+          component="span"
+          sx={{
+            ...pillSx,
+            color: MAIN_COLOR,
+            backgroundColor: alpha(MAIN_COLOR, 0.12),
+          }}
+        >
+          {usage.model}
+        </Box>
+      )}
       {usage.limit ? (
         <>
           <Box
@@ -145,7 +192,7 @@ const ModelBar = ({ usage }: { usage: AssistantUsage }) => {
                     gap: "0.3rem",
                   }}
                 >
-                  Next model if down or out of budget:
+                  Next model in automatic mode
                   <Box
                     component="span"
                     sx={{
@@ -173,10 +220,12 @@ interface AssistantThreadProps {
 
 const AssistantThread = ({ channel, target }: AssistantThreadProps) => {
   const theme = useTheme();
+  const { pathname } = useLocation();
   const { data: messages = [] } = useGetAssistantConversationQuery(channel);
   const { data: usage } = useGetAssistantUsageQuery();
   const [askAssistant] = useAskAssistantMutation();
   const [question, setQuestion] = useState("");
+  const [selectedModel, setSelectedModel] = useState("");
   const listRef = useRef<HTMLDivElement | null>(null);
 
   const answered = messages[messages.length - 1]?.system ?? true;
@@ -191,9 +240,16 @@ const AssistantThread = ({ channel, target }: AssistantThreadProps) => {
     const text = (prompt ?? question).trim();
     if (!text) return;
     setQuestion("");
+    const brokerId = /^\/brokers\/(\d+)\/?$/.exec(pathname)?.[1];
+    const pageContext = brokerId
+      ? { context_type: "broker_alerts", context_id: brokerId }
+      : pathname === "/sources"
+        ? { context_type: "sources", context_id: pathname }
+        : {};
     askAssistant({
       text,
       channel,
+      ...(selectedModel ? { model: selectedModel } : {}),
       ...(target
         ? {
             context_type: target.type,
@@ -202,7 +258,7 @@ const AssistantThread = ({ channel, target }: AssistantThreadProps) => {
                 ? `${target.brokerId}/${target.id}`
                 : String(target.id),
           }
-        : {}),
+        : pageContext),
     })
       .unwrap()
       .catch(() => setQuestion(text));
@@ -316,6 +372,22 @@ const AssistantThread = ({ channel, target }: AssistantThreadProps) => {
                   {message.text}
                 </ReactMarkdown>
               </Box>
+              {(message.tool_calls ?? [])
+                .filter(
+                  (call) =>
+                    call.ok &&
+                    call.name === "prepare_source_group_save" &&
+                    typeof call.arguments["obj_id"] === "string" &&
+                    typeof call.arguments["group_id"] === "number",
+                )
+                .slice(-1)
+                .map(({ arguments: { obj_id: objId, group_id: groupId } }) => (
+                  <AssistantSourceSave
+                    key={`${objId}/${groupId}`}
+                    objId={objId}
+                    groupId={groupId}
+                  />
+                ))}
               {message.proposal && (
                 <AssistantFilterProposal proposal={message.proposal} />
               )}
@@ -382,7 +454,13 @@ const AssistantThread = ({ channel, target }: AssistantThreadProps) => {
             <ArrowUpwardIcon sx={{ fontSize: "1.1rem" }} />
           </IconButton>
         </Box>
-        {usage?.model && <ModelBar usage={usage} />}
+        {usage?.model && (
+          <ModelBar
+            usage={usage}
+            selectedModel={selectedModel}
+            onSelectModel={setSelectedModel}
+          />
+        )}
       </Box>
     </Box>
   );

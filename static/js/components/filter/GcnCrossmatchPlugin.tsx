@@ -4,6 +4,7 @@ import { useParams } from "react-router-dom";
 import Box from "@mui/material/Box";
 import Chip from "@mui/material/Chip";
 import FormControlLabel from "@mui/material/FormControlLabel";
+import MenuItem from "@mui/material/MenuItem";
 import Paper from "@mui/material/Paper";
 import Stack from "@mui/material/Stack";
 import Switch from "@mui/material/Switch";
@@ -12,6 +13,7 @@ import Tooltip from "@mui/material/Tooltip";
 import Typography from "@mui/material/Typography";
 
 import Button from "../Button";
+import GcnNoticeTypesSelect from "../gcn/GcnNoticeTypesSelect";
 import { useGetFilterQuery, useUpdateFilterMutation } from "../../ducks/filter";
 
 const KEY = "gcn_crossmatch";
@@ -42,6 +44,26 @@ const SETTINGS = [
     label: "Max radius (deg)",
     help: "Skip localizations bounding larger than this",
   },
+  {
+    key: "min_detections",
+    label: "Min detections",
+    help: "Detections an object needs, e.g. 2 from its second alert",
+  },
+  {
+    key: "max_days_to_first_detection",
+    label: "Max days to first detection",
+    help: "First detected after the event and within this many days",
+  },
+  {
+    key: "max_detection_span_days",
+    label: "Max detection span (days)",
+    help: "Drop objects detected over a longer time than this",
+  },
+];
+
+const SORT_ORDERS = [
+  { value: "Descending", label: "Newest first" },
+  { value: "Ascending", label: "Oldest first" },
 ];
 
 const GcnCrossmatchPlugin = () => {
@@ -53,7 +75,9 @@ const GcnCrossmatchPlugin = () => {
 
   const [enabled, setEnabled] = useState(false);
   const [tags, setTags] = useState("");
+  const [excludedNoticeTypes, setExcludedNoticeTypes] = useState<string[]>([]);
   const [values, setValues] = useState<Record<string, string>>({});
+  const [sortOrder, setSortOrder] = useState("");
   const [saved, setSaved] = useState(false);
 
   const stored = filter?.altdata?.[KEY];
@@ -62,6 +86,8 @@ const GcnCrossmatchPlugin = () => {
     const config = stored ?? {};
     setEnabled(Boolean(config.enabled));
     setTags((config.filters?.gcn_tags ?? []).join(", "));
+    setExcludedNoticeTypes(config.exclude_notice_types ?? []);
+    setSortOrder(config.sort_order ?? "");
     setValues(
       Object.fromEntries(
         SETTINGS.map(({ key }) => [key, String(config[key] ?? "")]),
@@ -72,19 +98,33 @@ const GcnCrossmatchPlugin = () => {
   if (!filter) return null;
 
   const handleSave = async () => {
-    const config: Record<string, any> = { enabled };
+    const { data: current } = await refetch();
+    if (!current) return;
+
+    const config: Record<string, any> = {
+      ...(current.altdata?.[KEY] ?? {}),
+      enabled,
+    };
     SETTINGS.forEach(({ key }) => {
       const parsed = Number(values[key]);
       if (values[key] && !Number.isNaN(parsed)) config[key] = parsed;
+      else delete config[key];
     });
     const gcnTags = tags
       .split(",")
       .map((tag) => tag.trim())
       .filter(Boolean);
-    if (gcnTags.length) config["filters"] = { gcn_tags: gcnTags };
+    const filters = { ...(config["filters"] ?? {}) };
+    if (gcnTags.length) filters["gcn_tags"] = gcnTags;
+    else delete filters["gcn_tags"];
+    if (Object.keys(filters).length) config["filters"] = filters;
+    else delete config["filters"];
+    if (excludedNoticeTypes.length)
+      config["exclude_notice_types"] = excludedNoticeTypes;
+    else delete config["exclude_notice_types"];
+    if (sortOrder) config["sort_order"] = sortOrder;
+    else delete config["sort_order"];
 
-    const { data: current } = await refetch();
-    if (!current) return;
     const result = await updateFilter({
       filter_id: filter.id,
       altdata: { ...(current.altdata ?? {}), [KEY]: config },
@@ -129,19 +169,57 @@ const GcnCrossmatchPlugin = () => {
             setSaved(false);
           }}
         />
-        {SETTINGS.map(({ key, label, help }) => (
+        <GcnNoticeTypesSelect
+          label="Ignore notice types"
+          id="selectCrossmatchIgnoredNoticeTypes"
+          selectedGcnNoticeTypes={excludedNoticeTypes}
+          setSelectedGcnNoticeTypes={(value: string[]) => {
+            setExcludedNoticeTypes(value);
+            setSaved(false);
+          }}
+        />
+        <Typography variant="body2" sx={{ color: "text.secondary" }}>
+          Leave a setting blank to use the default.
+        </Typography>
+        <Box
+          sx={{
+            display: "grid",
+            gridTemplateColumns: { xs: "1fr", sm: "repeat(2, 1fr)" },
+            gap: 2,
+          }}
+        >
+          {SETTINGS.map(({ key, label, help }) => (
+            <TextField
+              key={key}
+              size="small"
+              label={label}
+              helperText={help}
+              value={values[key] ?? ""}
+              onChange={(event) => {
+                setValues({ ...values, [key]: event.target.value });
+                setSaved(false);
+              }}
+            />
+          ))}
           <TextField
-            key={key}
+            select
             size="small"
-            label={label}
-            helperText={`${help} (blank inherits the default)`}
-            value={values[key] ?? ""}
+            label="Sort order"
+            helperText="Which alerts are kept when a search hits its limit"
+            value={sortOrder}
             onChange={(event) => {
-              setValues({ ...values, [key]: event.target.value });
+              setSortOrder(event.target.value);
               setSaved(false);
             }}
-          />
-        ))}
+          >
+            <MenuItem value="">Default</MenuItem>
+            {SORT_ORDERS.map(({ value, label }) => (
+              <MenuItem key={value} value={value}>
+                {label}
+              </MenuItem>
+            ))}
+          </TextField>
+        </Box>
         <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
           <Tooltip
             describeChild
