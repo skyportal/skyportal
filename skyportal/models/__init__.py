@@ -1,6 +1,8 @@
 # Baselayer models
 from baselayer.app.models import *
 
+from . import catalog_upload
+
 # SkyPortal models
 from .allocation import *
 from .analysis import *
@@ -37,6 +39,7 @@ from .obj import *
 from .observation import *
 from .observation_plan import *
 from .observing_run import *
+from .paper_corner import *
 from .phot_stat import *
 from .photometric_series import *
 from .photometry import *

@@ -76,9 +76,21 @@ export const sourceApi = skyportalApi.injectEndpoints({
       },
       providesTags: (_result, _error, id) => ["Source", { type: "Source", id }],
     }),
-    getObjGroups: build.query<any[], number | string>({
-      query: (id) => `api/sources/${id}/groups`,
-      providesTags: (_result, _error, id) => ["Source", { type: "Source", id }],
+    getObjGroups: build.query<
+      { id: number }[],
+      number | string | { id: number | string; activeOnly: boolean }
+    >({
+      query: (arg) => {
+        const id = typeof arg === "object" ? arg.id : arg;
+        const url = `api/sources/${id}/groups`;
+        return typeof arg === "object"
+          ? { url, params: { activeOnly: arg.activeOnly } }
+          : url;
+      },
+      providesTags: (_result, _error, arg) => [
+        "Source",
+        { type: "Source", id: typeof arg === "object" ? arg.id : arg },
+      ],
     }),
     getObjClassifications: build.query<
       (RouteData<"GET /api/sources/{obj_id}/classifications">[number] & {

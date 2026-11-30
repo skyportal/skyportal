@@ -24,6 +24,7 @@ import BrokerAlertFilters from "./BrokerAlertFilters";
 import BrokerAlertSearch, {
   AlertSearch,
   DEFAULT_SEARCH,
+  isComplete,
   SearchMode,
   searchSurvey,
 } from "./BrokerAlertSearch";
@@ -68,8 +69,8 @@ const Broker = () => {
 
   const broker = brokers?.find((b) => b.id === brokerId);
   const surveys = broker?.surveys ?? [];
-  const designationSearch =
-    broker?.broker_classname === "BOOMBROKER" && surveys.includes("ZTF");
+  const supportsDateFilter = broker?.broker_classname === "BOOMBROKER";
+  const designationSearch = supportsDateFilter && surveys.includes("ZTF");
   const hasFilters = Boolean(broker && broker.filter_kind !== "none");
   const tabs = [
     {
@@ -114,6 +115,10 @@ const Broker = () => {
         dec: cone ? dec_to_deg(query.dec.trim()) : undefined,
         radius: cone ? query.radius.trim() : undefined,
         radius_units: cone ? "arcsec" : undefined,
+        jd_start:
+          cone && supportsDateFilter ? query.jdStart || undefined : undefined,
+        jd_end:
+          cone && supportsDateFilter ? query.jdEnd || undefined : undefined,
         survey,
       },
     });
@@ -141,9 +146,11 @@ const Broker = () => {
       dec: searchParams.get("dec") || "",
       radius: searchParams.get("radius") || DEFAULT_SEARCH.radius,
       survey: searchParams.get("survey") || "",
+      jdStart: searchParams.get("jd_start") || "",
+      jdEnd: searchParams.get("jd_end") || "",
     };
     setForm(query);
-    search(query);
+    if (isComplete(query)) search(query);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [broker]);
 
@@ -243,6 +250,7 @@ const Broker = () => {
               onSearch={() => search(form)}
               surveys={surveys}
               designationSearch={designationSearch}
+              supportsDateFilter={supportsDateFilter}
               searching={isFetching}
             />
           )}
