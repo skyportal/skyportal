@@ -27,7 +27,7 @@ from astroplan import (
     Observer,
     is_event_observable,
 )
-from astropy.coordinates import EarthLocation
+from astropy.coordinates import Angle, EarthLocation
 from astropy.time import Time
 from dateutil.parser import isoparse
 from marshmallow import Schema
@@ -63,12 +63,14 @@ from baselayer.log import make_log
 from ...models import (
     Allocation,
     Annotation,
+    Broker,
     Candidate,
     ClassicalAssignment,
     Classification,
     Comment,
     DBSession,
     FacilityTransaction,
+    Filter,
     FollowupRequest,
     Galaxy,
     GcnEvent,
@@ -87,8 +89,10 @@ from ...models import (
     SourceNotification,
     SourceView,
     Spectrum,
+    Stream,
     Telescope,
     Thumbnail,
+    TNSRetrievalRequest,
     Token,
     User,
 )
@@ -121,6 +125,7 @@ from ...utils.scout_ephemeris import (
 )
 from ...utils.scout_ingest import ANNOTATION_ORIGIN as SCOUT_ANNOTATION_ORIGIN
 from ...utils.sizeof import SIZE_WARNING_THRESHOLD, sizeof
+from ...utils.survey import instrument_name, survey_from_object_id
 from ...utils.thumbnail import latest_thumbnails
 from ..base import BaseHandler
 from .broker import get_gaia_broker
@@ -216,6 +221,92 @@ async def check_if_obj_has_photometry(obj_id, user, session):
         phot_series = None
 
     return phot is not None or phot_series is not None
+
+
+async def _get_vla_rubin_alert(obj, user, session):
+    if (
+        obj.ra is None
+        or obj.dec is None
+        or not (0 <= obj.ra <= 360 and -46 < obj.dec <= 90)
+        or (
+            (obj.origin or "").upper() != "LSST"
+            and survey_from_object_id(obj.id) != "LSST"
+        )
+    ):
+        return None
+
+    candid = Photometry.altdata["candid"].astext
+    # Older Lasair light curves can carry an epoch-derived placeholder ID.
+    valid_candid = sa.and_(
+        candid.op("~")(r"^[1-9][0-9]{0,18}$"),
+        candid
+        != sa.cast(
+            sa.cast(sa.func.round(Photometry.mjd * 1_000_000), sa.BigInteger),
+            sa.String,
+        ),
+    )
+    # Use the earliest available Rubin detection for the date, even when a
+    # later detection is the first one with a stored native alert ID.
+    result = await session.execute(
+        Photometry.select(
+            user,
+            columns=[
+                sa.func.min(Photometry.mjd).over(),
+                sa.case((valid_candid, candid)),
+            ],
+        )
+        .join(Instrument, Photometry.instrument_id == Instrument.id)
+        .where(
+            Photometry.obj_id == obj.id,
+            Instrument.name == instrument_name("LSST"),
+            Photometry.origin != "fp",
+            Photometry.flux > -float("inf"),
+            Photometry.flux < float("inf"),
+            Photometry.mjd > -float("inf"),
+            Photometry.mjd < float("inf"),
+        )
+        .order_by(valid_candid.desc().nulls_last(), Photometry.mjd, Photometry.id)
+        .limit(1)
+    )
+    detection = result.one_or_none()
+    if detection is None:
+        return None
+    first_mjd, alert_id = detection
+
+    if alert_id is None:
+        # Older ingest paths retained the ID on the passing candidate only.
+        alert_filter = sa.orm.aliased(Filter)
+        alert_id = await session.scalar(
+            Candidate.select(user, columns=[Candidate.passing_alert_id])
+            .join(alert_filter, Candidate.filter_id == alert_filter.id)
+            .join(Stream, alert_filter.stream_id == Stream.id)
+            .join(Broker, alert_filter.broker_id == Broker.id)
+            .where(
+                Candidate.obj_id == obj.id,
+                Candidate.passing_alert_id > 0,
+                Stream.altdata["collection"].astext == "LSST_alerts",
+                Broker.broker_classname.in_(
+                    ["BABAMULBROKER", "BOOMBROKER", "FINKBROKER"]
+                ),
+            )
+            .order_by(Candidate.passed_at, Candidate.id)
+            .limit(1)
+        )
+    if alert_id is None:
+        return None
+
+    # Round before wrapping so a coordinate near 360 degrees starts at 00h.
+    ra = Angle((round(obj.ra * 240, 1) % 86400) / 3600, unit=u.hourangle)
+    first_alert = Time(first_mjd, format="mjd")
+    return {
+        "id": str(alert_id),
+        "ra": ra.to_string(sep=":", precision=1, pad=True),
+        "dec": Angle(obj.dec, unit=u.deg).to_string(
+            sep=":", precision=1, pad=True, alwayssign=True
+        ),
+        "first_alert_date": first_alert.to_value("iso", subfmt="date"),
+        "first_alert_at": f"{first_alert.isot}Z",
+    }
 
 
 async def get_source(
@@ -415,6 +506,7 @@ async def get_source(
                         "obj_id": dup.obj_id,
                         "ra": dup.obj.ra,
                         "dec": dup.obj.dec,
+                        "survey": survey_from_object_id(dup.obj_id),
                     }
                     for dup in result.unique().all()
                 }.values()
@@ -574,6 +666,17 @@ async def get_source(
             setter.to_dict() if setter is not None else None
         )
 
+    if not source_info.get("tns_name"):
+        tns_request = await session.scalar(
+            TNSRetrievalRequest.select(session.user_or_token)
+            .where(TNSRetrievalRequest.obj_id == s.id)
+            .order_by(TNSRetrievalRequest.created_at.desc())
+            .limit(1)
+        )
+        source_info["tns_request"] = (
+            tns_request.to_dict() if tns_request is not None else None
+        )
+
     annotations_result = await session.scalars(
         Annotation.select(user)
         .options(selectinload(Annotation.author))
@@ -662,11 +765,20 @@ async def get_source(
         # keep/reject control off this list, so filtering rejections out removed
         # the only way to revisit one -- a mis-click could not be undone.
         gcn_event_obj_result = await session.scalars(
-            GcnEventObj.select(user).where(GcnEventObj.obj_id == obj_id)
+            GcnEventObj.select(user)
+            .options(selectinload(GcnEventObj.localization))
+            .where(GcnEventObj.obj_id == obj_id)
         )
-        crossmatch_dateobs = list({row.dateobs for row in gcn_event_obj_result.all()})
+        matched_localizations = {
+            row.dateobs: row.localization.localization_name
+            if row.localization
+            else None
+            for row in gcn_event_obj_result.all()
+        }
         gcn_crossmatch_result = await session.scalars(
-            GcnEvent.select(user).where(GcnEvent.dateobs.in_(crossmatch_dateobs))
+            GcnEvent.select(user).where(
+                GcnEvent.dateobs.in_(list(matched_localizations))
+            )
         )
         source_info["gcn_crossmatch"] = gcn_crossmatch_result.unique().all()
 
@@ -675,6 +787,7 @@ async def get_source(
             {
                 **gcn.to_dict(),
                 "dateobs_mjd": Time(gcn.dateobs).mjd,
+                "matched_localization_name": matched_localizations.get(gcn.dateobs),
             }
             for gcn in source_info["gcn_crossmatch"]
         ]
@@ -764,6 +877,9 @@ async def get_source(
             key=lambda x: x["passed_at"],
             reverse=True,
         )
+        vla_rubin_alert = await _get_vla_rubin_alert(s, user, session)
+        if vla_rubin_alert is not None:
+            source_info["vla_rubin_alert"] = vla_rubin_alert
 
     if include_associated_objs:
         from ...models import SuperObj  # local import to avoid cycles
@@ -792,6 +908,101 @@ async def get_source(
                         * 3600,
                         "super_obj_id": super_obj_id,
                         "super_obj_name": super_obj_name,
+                        "survey": survey_from_object_id(obj.id),
+                    }
+                )
+        associated_ids = list({a["obj_id"] for a in associated_objs})
+        source_info["associated_followup_requests"] = []
+        source_info["associated_assignments"] = []
+        if associated_ids:
+            requests_result = await session.scalars(
+                FollowupRequest.select(
+                    user,
+                    options=[
+                        selectinload(FollowupRequest.allocation).selectinload(
+                            Allocation.instrument
+                        ),
+                        selectinload(FollowupRequest.allocation).selectinload(
+                            Allocation.group
+                        ),
+                        selectinload(FollowupRequest.requester),
+                    ],
+                )
+                .where(FollowupRequest.obj_id.in_(associated_ids))
+                .where(FollowupRequest.status != "deleted")
+            )
+            for req in requests_result.unique().all():
+                allocation = req.allocation
+                if (
+                    "triggered" not in allocation.types
+                    or req.payload.get("request_type") == "forced_photometry"
+                    or re.search("fail|reject|error", req.status, re.IGNORECASE)
+                ):
+                    continue
+                source_info["associated_followup_requests"].append(
+                    {
+                        "id": req.id,
+                        "obj_id": req.obj_id,
+                        "survey": survey_from_object_id(req.obj_id),
+                        "status": req.status,
+                        "payload": req.payload,
+                        "created_at": req.created_at,
+                        "allocation": {
+                            "id": allocation.id,
+                            "pi": allocation.pi,
+                            "instrument_id": allocation.instrument_id,
+                            "instrument": {
+                                "id": allocation.instrument.id,
+                                "name": allocation.instrument.name,
+                            },
+                            "group": {
+                                "id": allocation.group.id,
+                                "name": allocation.group.name,
+                            }
+                            if allocation.group is not None
+                            else None,
+                        },
+                        "requester": {
+                            "id": req.requester.id,
+                            "username": req.requester.username,
+                        }
+                        if req.requester is not None
+                        else None,
+                    }
+                )
+            assignments_result = await session.scalars(
+                ClassicalAssignment.select(
+                    user,
+                    options=[
+                        selectinload(ClassicalAssignment.run),
+                        selectinload(ClassicalAssignment.requester),
+                    ],
+                ).where(ClassicalAssignment.obj_id.in_(associated_ids))
+            )
+            for assignment in assignments_result.unique().all():
+                run = assignment.run
+                source_info["associated_assignments"].append(
+                    {
+                        "id": assignment.id,
+                        "obj_id": assignment.obj_id,
+                        "survey": survey_from_object_id(assignment.obj_id),
+                        "run_id": assignment.run_id,
+                        "status": assignment.status,
+                        "priority": assignment.priority,
+                        "purpose": assignment.purpose,
+                        "comment": assignment.comment,
+                        "run": {
+                            "id": run.id,
+                            "instrument_id": run.instrument_id,
+                            "calendar_date": run.calendar_date,
+                            "pi": run.pi,
+                        },
+                        "requester": {
+                            "id": assignment.requester.id,
+                            "username": assignment.requester.username,
+                        }
+                        if assignment.requester is not None
+                        else None,
                     }
                 )
         source_info["associated_objs"] = sorted(

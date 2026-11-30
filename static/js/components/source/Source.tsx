@@ -13,22 +13,27 @@ import { Link } from "react-router-dom";
 
 import { makeStyles } from "tss-react/mui";
 import Box from "@mui/material/Box";
+import { alpha } from "@mui/material/styles";
+import { deepPurple, teal } from "@mui/material/colors";
+import SendOutlinedIcon from "@mui/icons-material/SendOutlined";
 import Chip from "@mui/material/Chip";
 import Grid from "@mui/material/Grid";
 import Tooltip from "@mui/material/Tooltip";
-import Checkbox from "@mui/material/Checkbox";
-import FormControlLabel from "@mui/material/FormControlLabel";
 import Accordion from "@mui/material/Accordion";
 import AccordionSummary from "@mui/material/AccordionSummary";
 import AccordionDetails from "@mui/material/AccordionDetails";
 import ExpandMoreIcon from "@mui/icons-material/ExpandMore";
 import Typography from "@mui/material/Typography";
-import { log10, abs, ceil } from "mathjs";
 
 import CircularProgress from "@mui/material/CircularProgress";
-import AddIcon from "@mui/icons-material/Add";
-import RemoveIcon from "@mui/icons-material/Remove";
 import Menu from "@mui/material/Menu";
+import Divider from "@mui/material/Divider";
+import ListItemIcon from "@mui/material/ListItemIcon";
+import SearchIcon from "@mui/icons-material/Search";
+import ImageOutlinedIcon from "@mui/icons-material/ImageOutlined";
+import PictureAsPdfOutlinedIcon from "@mui/icons-material/PictureAsPdfOutlined";
+import ShowChartOutlinedIcon from "@mui/icons-material/ShowChartOutlined";
+import FormatListBulletedOutlinedIcon from "@mui/icons-material/FormatListBulletedOutlined";
 import MenuItem from "@mui/material/MenuItem";
 import IconButton from "@mui/material/IconButton";
 import Paper from "@mui/material/Paper";
@@ -45,8 +50,9 @@ import CopyPhotometryDialog from "./CopyPhotometryDialog";
 import ClassificationList from "../classification/ClassificationList";
 import ClassificationForm from "../classification/ClassificationForm";
 import ShowClassification from "../classification/ShowClassification";
-import ShowSummaries from "../summary/ShowSummaries";
+import ShowSummaries, { latestSummary } from "../summary/ShowSummaries";
 import SurveyLinkList from "./SurveyLinkList";
+import SourcePapers from "./SourcePapers";
 import StarList from "../StarList";
 import FollowupRequestForm from "../followup_request/FollowupRequestForm";
 import FollowupRequestLists from "../followup_request/FollowupRequestLists";
@@ -66,6 +72,8 @@ import UpdateSourceMPC from "./UpdateSourceMPC";
 import UpdateSourceSummary from "./UpdateSourceSummary";
 import UpdateSourceT0 from "./UpdateSourceT0";
 import UpdateSourceTNS from "./UpdateSourceTNS";
+import WithholdFromTNS from "./WithholdFromTNS";
+import AssociatedObjs, { LinkedObjChip } from "./AssociatedObjs";
 import StartBotSummary from "../StartBotSummary";
 import SourceGCNCrossmatchList from "./SourceGCNCrossmatchList";
 import SourceRedshift from "./SourceRedshift";
@@ -100,10 +108,7 @@ import {
   useGetSourceQuery,
   useGetAssociatedGcnsQuery,
   useGetSourcePositionQuery,
-  useAddHostMutation,
-  useRemoveHostMutation,
   useAddSourceViewMutation,
-  useUpdateSourceMutation,
 } from "../../ducks/source";
 
 import PhotometryPlot from "../plot/PhotometryPlot";
@@ -121,11 +126,10 @@ import {
   useGetBrokerHostsQuery,
   useGetBrokersQuery,
 } from "../../ducks/brokers";
-import BrokerHostChip from "../broker/BrokerHostChip";
-
-// The legacy <font> element isn't in React's JSX intrinsic types; alias it
-// through `any` so the existing markup keeps rendering unchanged.
-const Font: any = "font";
+import SourceHost from "./SourceHost";
+import FieldLabel from "./FieldLabel";
+import { SourceCatalogMatches } from "../spatial_catalog/CatalogSearch";
+import softButtonsSx from "../softButtons";
 
 const VegaHR = React.lazy(() => import("../plot/VegaHR"));
 
@@ -136,7 +140,7 @@ const CentroidPlot = React.lazy(
 export const useSourceStyles = makeStyles()((theme) => ({
   header: {
     display: "flex",
-    justifyContent: "space-between",
+    flexWrap: "wrap",
     alignItems: "center",
     columnGap: "0.25rem",
     marginBottom: "0.25rem",
@@ -152,14 +156,6 @@ export const useSourceStyles = makeStyles()((theme) => ({
     display: "inline-block",
     padding: 0,
     margin: 0,
-  },
-  noSpace: { padding: 0, margin: 0 },
-  // `inherit`, not a fixed colour: these sit on menu paper, which is dark in
-  // dark mode.
-  dropdownText: { textDecoration: "none", color: "inherit" },
-  noWrapMargin: {
-    marginRight: "0.5rem",
-    textWrap: "nowrap",
   },
   flexRow: {
     display: "flex",
@@ -214,28 +210,20 @@ export const useSourceStyles = makeStyles()((theme) => ({
     alignItems: "center",
     gap: "0.25rem",
   },
-  sourceInfo: {
-    display: "flex",
-    flexFlow: "row wrap",
-    alignItems: "center",
-  },
-  infoLine: {
-    // Get its own line
-    flexBasis: "100%",
-    display: "flex",
-    flexFlow: "row wrap",
-    gap: "0.5rem",
-  },
   rowInfo: {
     display: "flex",
     flexDirection: "row",
     alignItems: "center",
+    minHeight: theme.spacing(4),
+    "& > .MuiChip-root + *": { marginLeft: theme.spacing(0.5) },
   },
   dmdlInfo: {
-    alignSelf: "center",
-    "&>div": {
-      display: "inline",
-      padding: "0.25rem 0.5rem 0.25rem 0",
+    flexWrap: "wrap",
+    columnGap: "0.5rem",
+    "& > div": {
+      display: "flex",
+      alignItems: "center",
+      minHeight: theme.spacing(4),
     },
   },
   sourceCandidates: {
@@ -245,6 +233,35 @@ export const useSourceStyles = makeStyles()((theme) => ({
     justifyContent: "center",
   },
 }));
+
+const LinkedObjsRow = ({
+  label,
+  children,
+}: {
+  label: string;
+  children: React.ReactNode;
+}) => (
+  <Box
+    sx={{
+      flexBasis: "100%",
+      display: "flex",
+      alignItems: "center",
+      minHeight: 32,
+    }}
+  >
+    <FieldLabel>{label}</FieldLabel>
+    <Box
+      sx={{
+        display: "flex",
+        flexWrap: "wrap",
+        alignItems: "center",
+        gap: "0.25rem 0.5rem",
+      }}
+    >
+      {children}
+    </Box>
+  </Box>
+);
 
 const HoverAction = ({ children }: { children: React.ReactNode }) => (
   <Box
@@ -293,9 +310,6 @@ const SourceContent = ({ source }: SourceContentProps) => {
   const unsharedSpectraCount = dataAvailability?.spectra?.length ?? 0;
   const { data: associatedGcnsData } = useGetAssociatedGcnsQuery(source.id);
   const associatedGCNs = associatedGcnsData?.["gcns"];
-  const [addHost] = useAddHostMutation();
-  const [removeHostMutation] = useRemoveHostMutation();
-  const [updateSource] = useUpdateSourceMutation();
 
   const { data: brokers = [] } = useGetBrokersQuery();
   const { data: brokerHosts } = useGetBrokerHostsQuery([source.id], {
@@ -310,16 +324,14 @@ const SourceContent = ({ source }: SourceContentProps) => {
   });
   const { data: taxonomyList = [] } = useGetTaxonomiesQuery();
 
-  const [copyPhotometryDialogOpen, setCopyPhotometryDialogOpen] =
-    useState(false);
+  const [copyPhotometryDuplicate, setCopyPhotometryDuplicate] =
+    useState<any>(null);
   const [sendToDialogOpen, setSendToDialogOpen] = useState(false);
 
   // Needed for buttons that open popover menus, indicates where the popover should be anchored
   // (where it will appear on the screen)
-  const [anchorElFindingChart, setAnchorElFindingChart] = useState<any>(null);
-  const [anchorElObservability, setAnchorElObservability] = useState<any>(null);
-  const openFindingChart = Boolean(anchorElFindingChart);
-  const openObservability = Boolean(anchorElObservability);
+  const [anchorElObserving, setAnchorElObserving] =
+    useState<HTMLElement | null>(null);
 
   const [showStarList, setShowStarList] = useState(false);
   const [showPhotometry, setShowPhotometry] = useState(false);
@@ -340,6 +352,7 @@ const SourceContent = ({ source }: SourceContentProps) => {
     (b) =>
       b.active && b.capabilities?.["query_alerts"] && b.default_alert_search,
   );
+  const hostBroker = brokers.find((b) => b.active && b.default_crossmatch);
   const hasSimilarityBroker = brokers.some(
     (b) => b.active && b.capabilities?.["similar_objects"],
   );
@@ -369,25 +382,25 @@ const SourceContent = ({ source }: SourceContentProps) => {
     });
   }
 
-  const noSummary =
-    source.summary_history?.length < 1 ||
-    !source.summary_history ||
-    source.summary_history.filter(
-      (summary: any) =>
-        summary.summary !== null && summary.summary.trim() !== "",
-    )?.length < 1;
-
-  const noHumanSummary =
-    source.summary_history?.length < 1 ||
-    !source.summary_history ||
-    source.summary_history[0].summary === null ||
-    source.summary_history[0].summary === "" ||
-    source.summary_history.filter(
-      (summary: any) =>
-        summary.summary !== null &&
-        summary.summary.trim() !== "" &&
-        summary.is_bot === false,
-    )?.length < 1;
+  const showSummary =
+    currentUser?.id && !currentUser?.preferences?.["hideSourceSummary"];
+  const showAISummaries = (currentUser?.preferences?.["showAISourceSummary"] ||
+    false) as any;
+  const noSummary = !latestSummary(source.summary_history, showAISummaries);
+  const summaryActions = (chip = false) => (
+    <>
+      <UpdateSourceSummary
+        source={source}
+        showAISummaries={showAISummaries}
+        chip={chip}
+        readOnly={isReadOnly}
+      />
+      {!isReadOnly &&
+        (source.comments?.length > 0 || source.classifications?.length > 0) && (
+          <StartBotSummary obj_id={source.id} />
+        )}
+    </>
+  );
 
   // associatedGCNs is an array of dateobs
   // source.gcn_crossmatch is an array of objects with dateobs
@@ -405,17 +418,6 @@ const SourceContent = ({ source }: SourceContentProps) => {
     () => ({ ...source, adjusted_position: adjustedPosition }),
     [source, adjustedPosition],
   );
-
-  const getZRound = (redshift_error: any) =>
-    redshift_error ? ceil(abs(log10(redshift_error))) : 4;
-
-  const setHost = (galaxyName: any) => {
-    addHost({ id: source.id, formData: { galaxyName } });
-  };
-
-  const removeHost = () => {
-    removeHostMutation(source.id);
-  };
 
   const rightPanelContent = (
     downLarge: boolean,
@@ -547,6 +549,11 @@ const SourceContent = ({ source }: SourceContentProps) => {
                 sourceId={source.id}
                 plotStyle={{ height: "50vh" }}
               />
+              <SourceCatalogMatches
+                ra={source.ra ?? null}
+                dec={source.dec ?? null}
+                enabled={Boolean(currentUser?.id)}
+              />
             </Suspense>
           </AccordionDetails>
         </Accordion>
@@ -655,6 +662,11 @@ const SourceContent = ({ source }: SourceContentProps) => {
                     candidates={source?.candidates || []}
                   />
                 </div>
+                {!isReadOnly && (
+                  <Box sx={{ ml: 1 }}>
+                    <ObjectTags source={source} />
+                  </Box>
+                )}
               </div>
               {!downLg && (
                 <div className={classes.container}>
@@ -672,108 +684,73 @@ const SourceContent = ({ source }: SourceContentProps) => {
                 </div>
               )}
             </div>
-            <div style={{ marginBottom: "0.25rem" }}>
-              <ShowClassification
-                classifications={source.classifications}
-                taxonomyList={taxonomyList}
-                shortened
-              />
-            </div>
-            {!isReadOnly && (
-              <div style={{ marginBottom: "0.25rem" }}>
-                <ObjectTags source={source} />
-              </div>
+            {source.classifications?.length > 0 && (
+              <Box sx={{ mb: 0.5 }}>
+                <ShowClassification
+                  classifications={source.classifications}
+                  taxonomyList={taxonomyList}
+                  shortened
+                />
+              </Box>
             )}
-            <SourceCoordinates classes={classes} source={sourceWithPosition} />
-            <div
-              className={classes.flexRow}
-              style={{
-                flexBasis: "100%",
-                flexFlow: "wrap",
-                alignItems: "baseline",
+            <SourceCoordinates source={sourceWithPosition} />
+            <Box
+              sx={{
+                display: "flex",
+                flexWrap: "wrap",
+                alignItems: "center",
+                columnGap: 1,
+                "& > div": {
+                  display: "flex",
+                  alignItems: "center",
+                  minHeight: 32,
+                },
               }}
             >
               {/* Meaningless for a solar-system object. DM and luminosity
                   distance derive from it, so they drop out on their own. */}
               {!source.is_roid && (
-                <div style={{ marginRight: "0.5rem" }}>
-                  <b>Redshift: &nbsp;</b>
+                <div>
+                  <FieldLabel>Redshift</FieldLabel>
                   <SourceRedshift source={source} readOnly={isReadOnly} />
                 </div>
               )}
               <div className={classes.dmdlInfo}>
                 {source.dm && (
                   <div>
-                    <b>DM: &nbsp;</b>
-                    {source.dm.toFixed(3)}
-                    &nbsp; mag
+                    <FieldLabel>DM</FieldLabel>
+                    {source.dm.toFixed(3)} mag
                   </div>
                 )}
                 {source.luminosity_distance && (
                   <div>
-                    <b>
+                    <FieldLabel>
                       <i>D</i>
-                      <sub>L</sub>: &nbsp;
-                    </b>
-                    {source.luminosity_distance.toFixed(2)}
-                    &nbsp; Mpc
+                      <sub>L</sub>
+                    </FieldLabel>
+                    {source.luminosity_distance.toFixed(2)} Mpc
                   </div>
                 )}
                 <div>
-                  <b>T0: &nbsp;</b>
-                  {source.t0}
-                  {!isReadOnly && <UpdateSourceT0 source={source} />}
+                  <FieldLabel>T0</FieldLabel>
+                  <UpdateSourceT0 source={source} readOnly={isReadOnly} />
                 </div>
-                {!isReadOnly && (
-                  <div>
-                    <Tooltip
-                      title={`Never send this source to TNS, automatically or manually.${
-                        source.withhold_from_tns_set_at
-                          ? ` Last changed by ${
-                              source.withhold_from_tns_set_by?.username ??
-                              "a deleted user"
-                            } on ${source.withhold_from_tns_set_at.slice(0, 10)}.`
-                          : ""
-                      }`}
-                    >
-                      <FormControlLabel
-                        sx={{ m: 0 }}
-                        control={
-                          <Checkbox
-                            size="small"
-                            sx={{ p: 0, mr: 0.5 }}
-                            checked={Boolean(source.withhold_from_tns)}
-                            onChange={(event) =>
-                              updateSource({
-                                id: source.id,
-                                payload: {
-                                  withhold_from_tns: event.target.checked,
-                                },
-                              })
-                            }
-                          />
-                        }
-                        label="Don't report to TNS"
-                        slotProps={{ typography: { variant: "body2" } }}
-                      />
-                    </Tooltip>
-                  </div>
-                )}
               </div>
-            </div>
-            <div
-              className={classes.flexRow}
-              style={{
-                justifyContent: "flex-start",
+              <div>
+                <FieldLabel>Aliases</FieldLabel>
+                <SourceAlias source={source} readOnly={isReadOnly} />
+              </div>
+            </Box>
+            <Box
+              sx={{
+                display: "flex",
+                flexWrap: "wrap",
                 alignItems: "center",
-                flexFlow: "wrap",
-                columnGap: "1rem",
+                columnGap: 2,
               }}
             >
-              <div className={classes.rowInfo} data-testid="tour-source-tns">
-                <Tooltip title="Transient reported at this position, from the Transient Name Server">
-                  <b>TNS: &nbsp;</b>
-                </Tooltip>
+              <Box className={classes.rowInfo} data-testid="tour-source-tns">
+                <FieldLabel>TNS</FieldLabel>
                 {source.tns_name && (
                   <Chip
                     size="small"
@@ -796,33 +773,33 @@ const SourceContent = ({ source }: SourceContentProps) => {
                   />
                 )}
                 {!source.tns_name && !isReadOnly && (
-                  <UpdateSourceTNS sourceId={source.id} />
+                  <UpdateSourceTNS
+                    sourceId={source.id}
+                    tnsRequest={source.tns_request}
+                  />
                 )}
-              </div>
+              </Box>
               <Box className={classes.rowInfo} sx={{ position: "relative" }}>
-                <Tooltip title="Known solar system object at this position, from the Minor Planet Center">
-                  <b>MPC: &nbsp;</b>
-                </Tooltip>
+                <FieldLabel>MPC</FieldLabel>
                 {source.mpc_name && (
                   <Chip size="small" label={source.mpc_name} />
                 )}
-                {!isReadOnly &&
-                  (source.mpc_name ? (
-                    <HoverAction>
-                      <UpdateSourceMPC source={source} />
-                    </HoverAction>
-                  ) : (
-                    <UpdateSourceMPC source={source} button />
-                  ))}
+                {!isReadOnly && <UpdateSourceMPC source={source} button />}
               </Box>
               <Box className={classes.rowInfo} sx={{ position: "relative" }}>
-                <Tooltip title="GCN events whose localization contains this source">
-                  <b>GCN: &nbsp;</b>
+                <Tooltip title="Events this object was matched to by the GCN crossmatch or by hand">
+                  <FieldLabel>GCN matches</FieldLabel>
                 </Tooltip>
                 {source.gcn_crossmatch?.length > 0 && (
                   <SourceGCNCrossmatchList
                     gcn_crossmatches={gcn_crossmatches}
                     source={source}
+                    matchedLocalizations={Object.fromEntries(
+                      (source.gcn_crossmatch || []).map((gcn: any) => [
+                        gcn.dateobs.replace(" ", "T"),
+                        gcn.matched_localization_name,
+                      ]),
+                    )}
                   />
                 )}
                 {!isReadOnly && (
@@ -831,319 +808,177 @@ const SourceContent = ({ source }: SourceContentProps) => {
                   </HoverAction>
                 )}
               </Box>
-              <div className={classes.rowInfo}>
-                <SourceAlias source={source} />
-              </div>
-            </div>
-            {source.host && (
-              <div className={classes.infoLine}>
-                <div className={classes.sourceInfo}>
-                  <b className={classes.noWrapMargin}>
-                    {`Host galaxy: ${source.host.name}`}
-                  </b>
-                  <b className={classes.noWrapMargin}>
-                    {`Offset: ${source.host_offset.toFixed(3)} [arcsec]`}
-                  </b>
-                  {source.host_distance != null && (
-                    <b className={classes.noWrapMargin}>
-                      {`Distance: ${source.host_distance.toFixed(1)} [kpc]`}
-                    </b>
-                  )}
-                  {source.host.redshift != null && (
-                    <b className={classes.noWrapMargin}>
-                      {`z: ${source.host.redshift.toFixed(
-                        getZRound(source.host.redshift_error),
-                      )}`}
-                    </b>
-                  )}
-                  {!isReadOnly && (
-                    <IconButton
-                      size="small"
-                      name="removeHostGalaxyButton"
-                      onClick={() => removeHost()}
-                      className={classes.noSpace}
-                    >
-                      <RemoveIcon style={{ fontSize: "1rem" }} />
-                    </IconButton>
-                  )}
-                </div>
-              </div>
-            )}
-            {brokerHosts && (
-              <div className={classes.infoLine}>
-                <div className={classes.sourceInfo}>
-                  <b className={classes.noWrapMargin}>Host:</b>
-                  <BrokerHostChip host={brokerHosts[source.id]} />
-                </div>
-              </div>
-            )}
-            {!isReadOnly &&
-              source?.galaxies?.length > 0 &&
-              !(
-                source.galaxies?.length === 1 &&
-                source.host?.name &&
-                (source?.galaxies || []).includes(source.host?.name)
-              ) && (
-                <div className={classes.sourceInfo}>
-                  <b className={classes.noWrapMargin}>
-                    <Font color="#457b9d">Possible host galaxies:</Font>
-                  </b>
-                  <div
-                    className={classes.flexRow}
-                    style={{
-                      width: "auto",
-                      alignItems: "center",
-                      flexFlow: "wrap",
-                      columnGap: "0.25rem",
-                    }}
-                  >
-                    {source.galaxies.map(
-                      (galaxyName: any) =>
-                        galaxyName !== source.host?.name && (
-                          <div key={galaxyName}>
-                            <Button
-                              size="small"
-                              className={classes.noSpace}
-                              onClick={() => setHost(galaxyName)}
-                            >
-                              {galaxyName}
-                            </Button>
-                          </div>
-                        ),
-                    )}
-                  </div>
-                </div>
-              )}
+            </Box>
+            <SourceHost
+              source={source}
+              brokerHosts={brokerHosts}
+              brokerName={hostBroker?.name}
+              isReadOnly={isReadOnly}
+            />
             {sourceDuplicatesWithoutAssociatedObjs.length > 0 && (
-              <div className={classes.sourceInfo}>
-                <b className={classes.noWrapMargin}>
-                  <Font color="#457b9d">Possible duplicate of:</Font>
-                </b>
-                <div
-                  className={classes.flexRow}
-                  style={{
-                    width: "auto",
-                    alignItems: "center",
-                    flexFlow: "wrap",
-                    columnGap: "0.25rem",
-                  }}
-                >
-                  {sourceDuplicatesWithoutAssociatedObjs.map(
-                    (duplicate: any) => (
-                      <div key={duplicate.obj_id}>
-                        <Tooltip
-                          title={`${duplicate.separation.toFixed(2)} arcsec`}
+              <LinkedObjsRow label="Possible duplicate of">
+                {sourceDuplicatesWithoutAssociatedObjs.map((duplicate: any) => (
+                  <LinkedObjChip
+                    key={duplicate.obj_id}
+                    obj={duplicate}
+                    testId="duplicate-obj"
+                    action={
+                      !isReadOnly && (
+                        <Button
+                          size="small"
+                          variant="outlined"
+                          color="inherit"
+                          name={`copySourceButton${duplicate.obj_id}`}
+                          onClick={() => setCopyPhotometryDuplicate(duplicate)}
+                          sx={{ textTransform: "none", py: 0 }}
                         >
-                          <Link
-                            to={`/source/${duplicate.obj_id}`}
-                            role="link"
-                            key={duplicate.obj_id}
-                            className={classes.noSpace}
-                          >
-                            <Button size="small" className={classes.noSpace}>
-                              {duplicate.obj_id}
-                            </Button>
-                          </Link>
-                        </Tooltip>
-                        {!isReadOnly && (
-                          <>
-                            <IconButton
-                              size="small"
-                              name={`copySourceButton${duplicate.obj_id}`}
-                              onClick={() => setCopyPhotometryDialogOpen(true)}
-                              className={classes.noSpace}
-                            >
-                              <AddIcon style={{ fontSize: "1rem" }} />
-                            </IconButton>
-                            <CopyPhotometryDialog
-                              source={source}
-                              duplicate={duplicate}
-                              dialogOpen={copyPhotometryDialogOpen}
-                              closeDialog={() =>
-                                setCopyPhotometryDialogOpen(false)
-                              }
-                            />
-                          </>
-                        )}
-                      </div>
-                    ),
-                  )}
-                </div>
-              </div>
+                          Copy photometry here
+                        </Button>
+                      )
+                    }
+                  />
+                ))}
+              </LinkedObjsRow>
+            )}
+            {copyPhotometryDuplicate && (
+              <CopyPhotometryDialog
+                source={source}
+                duplicate={copyPhotometryDuplicate}
+                dialogOpen
+                closeDialog={() => setCopyPhotometryDuplicate(null)}
+              />
             )}
             {source?.associated_objs?.length > 0 && (
-              <div className={classes.sourceInfo}>
-                <b className={classes.noWrapMargin}>
-                  <Font color="#457b9d">Associated with:</Font>
-                </b>
-                <div
-                  className={classes.flexRow}
-                  style={{
-                    width: "auto",
-                    alignItems: "center",
-                    flexFlow: "wrap",
-                    columnGap: "0.25rem",
-                  }}
-                >
-                  {source.associated_objs.map((associatedObj: any) => (
-                    <div key={associatedObj.obj_id}>
-                      <Tooltip
-                        title={`${associatedObj.separation.toFixed(2)} arcsec`}
-                      >
-                        <Link
-                          to={`/source/${associatedObj.obj_id}`}
-                          role="link"
-                          key={associatedObj.obj_id}
-                          className={classes.noSpace}
-                        >
-                          <Button size="small" className={classes.noSpace}>
-                            {associatedObj.obj_id}
-                          </Button>
-                        </Link>
-                      </Tooltip>
-                    </div>
-                  ))}
-                </div>
-              </div>
+              <LinkedObjsRow label="Associated">
+                <AssociatedObjs objs={source.associated_objs} />
+              </LinkedObjsRow>
             )}
             {source.summary_history?.length > 0 &&
             currentUser?.preferences?.["showSimilarSources"] === true ? (
               <SimilarSources source={source} k={3} />
             ) : null}
-            <div className={classes.infoLine} style={{ marginTop: "0.25rem" }}>
-              {alertBroker ? (
-                <Link
-                  to={`/brokers/${alertBroker.id}?${new URLSearchParams({
-                    objectId: source.id,
-                    ...(source.ra != null && source.dec != null
-                      ? {
-                          ra: String(source.ra),
-                          dec: String(source.dec),
-                          radius: "3",
-                        }
-                      : {}),
-                  })}`}
+            <Box
+              sx={(theme) => {
+                const { success, primary, secondary } = theme.palette;
+                const dark = theme.palette.mode === "dark";
+                const tint = (color: string) => ({
+                  bgcolor: alpha(color, 0.14),
+                  color: "text.primary",
+                  "& .MuiButton-endIcon": { color },
+                  "&:hover": { bgcolor: alpha(color, 0.22) },
+                });
+                return {
+                  ...softButtonsSx(theme),
+                  flexBasis: "100%",
+                  display: "flex",
+                  flexWrap: "wrap",
+                  alignItems: "center",
+                  gap: 0.75,
+                  mt: 0.75,
+                  "& [data-testid=interested-button].MuiButton-colorSuccess": {
+                    bgcolor: alpha(success.main, 0.16),
+                    color: "text.primary",
+                    "&:hover": { bgcolor: alpha(success.main, 0.24) },
+                  },
+                  "& [data-testid=observing-button]": tint(
+                    dark ? secondary.main : primary.main,
+                  ),
+                  "& [data-testid=send-to-button]": tint(
+                    dark ? deepPurple[200] : deepPurple[500],
+                  ),
+                  "& [data-testid=search-alerts-button]": tint(
+                    dark ? teal[200] : teal[700],
+                  ),
+                };
+              }}
+            >
+              <Button
+                secondary
+                color="primary"
+                size="small"
+                endIcon={<ExpandMoreIcon />}
+                data-testid="observing-button"
+                aria-haspopup="true"
+                aria-expanded={Boolean(anchorElObserving)}
+                onClick={(e: any) => setAnchorElObserving(e.currentTarget)}
+              >
+                Observing
+              </Button>
+              <Menu
+                transitionDuration={50}
+                anchorEl={anchorElObserving}
+                open={Boolean(anchorElObserving)}
+                onClose={() => setAnchorElObserving(null)}
+                slotProps={{ list: { dense: true } }}
+              >
+                <MenuItem
+                  component={Link}
+                  to={`/source/${source.id}/finder`}
                   target="_blank"
+                  onClick={() => setAnchorElObserving(null)}
                 >
-                  <Button primary size="small">
-                    Search alerts
-                  </Button>
-                </Link>
-              ) : (
-                <Tooltip title="No broker is set as the default for alert search">
-                  <span>
-                    <Button primary size="small" disabled>
-                      Search alerts
-                    </Button>
-                  </span>
-                </Tooltip>
-              )}
-              <div>
-                <Button
-                  aria-controls={openFindingChart ? "basic-menu" : undefined}
-                  aria-haspopup="true"
-                  aria-expanded={openFindingChart ? "true" : undefined}
-                  onClick={(e: any) => setAnchorElFindingChart(e.currentTarget)}
-                  secondary
-                  size="small"
+                  <ListItemIcon>
+                    <ImageOutlinedIcon fontSize="small" />
+                  </ListItemIcon>
+                  Finding chart
+                </MenuItem>
+                <MenuItem
+                  component="a"
+                  href={`/api/sources/${source.id}/finder`}
+                  download="finder-chart"
+                  onClick={() => setAnchorElObserving(null)}
                 >
-                  Finding Chart
-                </Button>
-                <Menu
-                  transitionDuration={50}
-                  id="finding-chart-menu"
-                  anchorEl={anchorElFindingChart}
-                  open={openFindingChart}
-                  onClose={() => setAnchorElFindingChart(null)}
-                  slotProps={{
-                    list: {
-                      "aria-labelledby": "basic-button",
-                    },
-                  }}
+                  <ListItemIcon>
+                    <PictureAsPdfOutlinedIcon fontSize="small" />
+                  </ListItemIcon>
+                  Finding chart PDF
+                </MenuItem>
+                <Divider />
+                <MenuItem
+                  component={Link}
+                  to={`/observability/${source.id}`}
+                  target="_blank"
+                  onClick={() => setAnchorElObserving(null)}
                 >
-                  <MenuItem
-                    component="a"
-                    href={`/api/sources/${source.id}/finder`}
-                    download="finder-chart"
-                    className={classes.dropdownText}
-                    onClick={() => setAnchorElFindingChart(null)}
-                  >
-                    PDF
-                  </MenuItem>
-                  <MenuItem onClick={() => setAnchorElFindingChart(null)}>
-                    <Link
-                      to={`/source/${source.id}/finder`}
-                      role="link"
-                      className={classes.dropdownText}
-                      target="_blank"
-                    >
-                      Interactive
-                    </Link>
-                  </MenuItem>
-                </Menu>
-              </div>
-              <div>
-                <Button
-                  secondary
-                  size="small"
-                  onClick={() => setShowStarList(!showStarList)}
-                >
-                  {showStarList ? "Hide Starlist" : "Show Starlist"}
-                </Button>
-              </div>
-              <div>
-                <Button
-                  aria-controls={openObservability ? "basic-menu" : undefined}
-                  aria-haspopup="true"
-                  aria-expanded={openObservability ? "true" : undefined}
-                  onClick={(e: any) =>
-                    setAnchorElObservability(e.currentTarget)
-                  }
-                  secondary
-                  size="small"
-                >
+                  <ListItemIcon>
+                    <ShowChartOutlinedIcon fontSize="small" />
+                  </ListItemIcon>
                   Observability
-                </Button>
-                <Menu
-                  transitionDuration={50}
-                  id="observability-chart-menu"
-                  anchorEl={anchorElObservability}
-                  open={openObservability}
-                  onClose={() => setAnchorElObservability(null)}
-                  slotProps={{
-                    list: {
-                      "aria-labelledby": "basic-button",
-                    },
+                </MenuItem>
+                <MenuItem
+                  component="a"
+                  href={`/api/sources/${source.id}/observability`}
+                  download={`observabilityChartRequest-${source.id}`}
+                  data-testid={`observabilityChartRequest_${source.id}`}
+                  onClick={() => setAnchorElObserving(null)}
+                >
+                  <ListItemIcon>
+                    <PictureAsPdfOutlinedIcon fontSize="small" />
+                  </ListItemIcon>
+                  Observability PDF
+                </MenuItem>
+                <Divider />
+                <MenuItem
+                  onClick={() => {
+                    setShowStarList(!showStarList);
+                    setAnchorElObserving(null);
                   }}
                 >
-                  <MenuItem
-                    component="a"
-                    href={`/api/sources/${source.id}/observability`}
-                    download={`observabilityChartRequest-${source.id}`}
-                    data-testid={`observabilityChartRequest_${source.id}`}
-                    className={classes.dropdownText}
-                    onClick={() => setAnchorElObservability(null)}
-                  >
-                    PDF
-                  </MenuItem>
-                  <MenuItem onClick={() => setAnchorElObservability(null)}>
-                    <Link
-                      to={`/observability/${source.id}`}
-                      role="link"
-                      className={classes.dropdownText}
-                      target="_blank"
-                    >
-                      Interactive
-                    </Link>
-                  </MenuItem>
-                </Menu>
-              </div>
+                  <ListItemIcon>
+                    <FormatListBulletedOutlinedIcon fontSize="small" />
+                  </ListItemIcon>
+                  {showStarList ? "Hide starlist" : "Show starlist"}
+                </MenuItem>
+              </Menu>
               {!isReadOnly && (
                 <>
                   <Button
-                    onClick={() => setSendToDialogOpen(true)}
                     secondary
+                    color="primary"
                     size="small"
+                    endIcon={<SendOutlinedIcon />}
+                    data-testid="send-to-button"
+                    onClick={() => setSendToDialogOpen(true)}
                   >
                     Send to
                   </Button>
@@ -1151,8 +986,61 @@ const SourceContent = ({ source }: SourceContentProps) => {
                     obj_id={source.id}
                     dialogOpen={sendToDialogOpen}
                     setDialogOpen={setSendToDialogOpen}
+                    publicPage={
+                      <SourcePublish
+                        sourceId={source.id}
+                        isElements={{
+                          summary: source.summary_history?.length > 0,
+                          photometry: source.photometry_exists,
+                          spectroscopy: source.spectrum_exists,
+                          classifications: source.classifications?.length > 0,
+                        }}
+                      />
+                    }
                   />
                 </>
+              )}
+              {alertBroker ? (
+                <Tooltip
+                  title={`Alerts for this object in ${alertBroker.name}`}
+                >
+                  <Link
+                    to={`/brokers/${alertBroker.id}?${new URLSearchParams({
+                      objectId: source.id,
+                      ...(source.ra != null && source.dec != null
+                        ? {
+                            ra: String(source.ra),
+                            dec: String(source.dec),
+                            radius: "3",
+                          }
+                        : {}),
+                    })}`}
+                    target="_blank"
+                  >
+                    <Button
+                      secondary
+                      color="primary"
+                      size="small"
+                      endIcon={<SearchIcon />}
+                      data-testid="search-alerts-button"
+                    >
+                      Search alerts
+                    </Button>
+                  </Link>
+                </Tooltip>
+              ) : (
+                <Tooltip title="No broker is set as the default for alert search">
+                  <span>
+                    <Button
+                      secondary
+                      size="small"
+                      disabled
+                      endIcon={<SearchIcon />}
+                    >
+                      Search alerts
+                    </Button>
+                  </span>
+                </Tooltip>
               )}
               {currentUser?.preferences?.["hideSourceSummary"] === true && (
                 <ShowSummaryHistory
@@ -1162,151 +1050,111 @@ const SourceContent = ({ source }: SourceContentProps) => {
                 />
               )}
               {!isReadOnly && (
-                <SourcePublish
-                  sourceId={source.id}
-                  isElements={{
-                    summary: source.summary_history?.length > 0,
-                    photometry: source.photometry_exists,
-                    spectroscopy: source.spectrum_exists,
-                    classifications: source.classifications?.length > 0,
-                  }}
-                />
-              )}
-              {!isReadOnly && (
                 <SourceInterests
                   sourceID={source.id}
                   onDiscuss={() => commentPanel.openChannel(INTERESTED_CHANNEL)}
                 />
               )}
               {!isReadOnly && <RequestDataAccess sourceID={source.id} />}
-            </div>
+              {(!source.tns_name || source.withhold_from_tns) && (
+                <WithholdFromTNS source={source} readOnly={isReadOnly} />
+              )}
+            </Box>
             {showStarList && <StarList sourceId={source.id} />}
-            {/* checking if the id exists is a way to know if the user profile is loaded or not */}
-            {currentUser?.id &&
-              !currentUser?.preferences?.["hideSourceSummary"] && (
-                <Paper
-                  className={classes.flexColumn}
-                  style={{
-                    marginTop: "0.5rem",
-                    padding: noSummary
-                      ? "0.5rem 0 0.5rem 0.5rem"
-                      : "0.25rem 0.25rem 0 0.25rem",
+            {showSummary &&
+              noSummary &&
+              (!isReadOnly || source.summary_history?.length > 0) && (
+                <Box
+                  sx={{
+                    mt: 0.75,
+                    display: "flex",
+                    alignItems: "center",
+                    gap: 0.5,
                   }}
-                  variant={(noSummary ? "contained" : "outlined") as any}
-                  elevation={noSummary ? 1 : 0}
                 >
-                  <ShowSummaries
-                    summaries={source.summary_history || []}
-                    showAISummaries={
-                      (currentUser?.preferences?.["showAISourceSummary"] ||
-                        false) as any
-                    }
-                  />
-                  <div
-                    className={classes.flexRow}
-                    style={{
-                      justifyContent: noSummary ? "space-between" : "flex-end",
-                      alignItems: "center",
-                      maxHeight: "1rem",
-                      width: "100%",
+                  {summaryActions(true)}
+                </Box>
+              )}
+            {showSummary && !noSummary && (
+              <Box
+                sx={(theme) => ({
+                  display: "flex",
+                  alignItems: "flex-start",
+                  gap: 1,
+                  mt: 0.75,
+                  py: 1,
+                  pl: 1.5,
+                  pr: 0.5,
+                  borderRadius: "8px",
+                  bgcolor: alpha(theme.palette.text.primary, 0.035),
+                })}
+              >
+                <Box sx={{ flex: 1, minWidth: 0 }}>
+                  <Box
+                    sx={{
+                      fontSize: "0.65rem",
+                      fontWeight: 600,
+                      letterSpacing: "0.06em",
+                      textTransform: "uppercase",
+                      color: "text.secondary",
+                      mb: 0.25,
                     }}
                   >
-                    {noSummary ? (
-                      <p
-                        className={classes.noSpace}
-                        style={{
-                          fontSize: "0.75rem",
-                          color: "grey",
-                          marginRight: "0.25rem",
-                        }}
-                      >
-                        {`No${noHumanSummary ? " (human) " : " "}summary yet.`}
-                      </p>
-                    ) : null}
-                    <div
-                      className={classes.flexRow}
-                      style={{
-                        alignItems: "center",
-                        width: "auto",
-                        marginTop: noSummary ? "0.25rem" : 0,
-                      }}
-                    >
-                      {!isReadOnly && (
-                        <UpdateSourceSummary
-                          source={source}
-                          showAISummaries={
-                            (currentUser?.preferences?.[
-                              "showAISourceSummary"
-                            ] || false) as any
-                          }
-                        />
-                      )}
-                      {!isReadOnly &&
-                        (source.comments?.length > 0 ||
-                          source.classifications?.length > 0) && (
-                          <StartBotSummary obj_id={source.id} />
-                        )}
-                      {source.summary_history?.length > 0 && (
-                        <ShowSummaryHistory
-                          summaries={source.summary_history}
-                          obj_id={source.id}
-                        />
-                      )}
-                    </div>
-                  </div>
-                </Paper>
-              )}
-            <div
-              className={classes.flexRow}
-              style={{
-                justifyContent: "flex-start",
-                alignItems: "center",
-                flexFlow: "wrap",
-                gap: "0.5rem",
-                padding: "0.25rem 0",
-              }}
-            >
-              <div
-                className={classes.flexRow}
-                style={{
-                  alignItems: "center",
-                  flexFlow: "wrap",
-                  gap: "0.25rem",
-                  width: "auto",
-                }}
-              >
-                <SavedGroupChips groups={source.groups ?? []} max={5} />
-              </div>
-              <div
-                className={classes.flexRow}
-                style={{
-                  alignItems: "center",
-                  flexFlow: "wrap",
-                  gap: "0.5rem",
-                  flex: "1 1 auto",
-                  width: "auto",
-                }}
-              >
-                {!isReadOnly && (
-                  <EditSourceGroups
-                    source={{
-                      id: source.id,
-                      currentGroupIds: source.groups?.map((g: any) => g.id),
+                    Summary
+                  </Box>
+                  <Box
+                    sx={{
+                      "& p": { fontSize: "0.9rem", lineHeight: 1.5 },
+                      "& > div > div": { p: 0 },
                     }}
-                    groups={groups}
-                  />
-                )}
-                {!isReadOnly && (
-                  <QuickSaveButtons
-                    sourceId={source.id}
-                    alreadySavedGroups={source.groups?.map((g: any) => g.id)}
-                  />
-                )}
-                <div style={{ marginLeft: "auto" }}>
-                  <SourceSaveHistory groups={source.groups} />
-                </div>
-              </div>
-            </div>
+                  >
+                    <ShowSummaries
+                      summaries={source.summary_history || []}
+                      showAISummaries={showAISummaries}
+                    />
+                  </Box>
+                </Box>
+                <Box
+                  sx={{
+                    display: "flex",
+                    alignItems: "center",
+                    flexShrink: 0,
+                  }}
+                >
+                  {summaryActions()}
+                </Box>
+              </Box>
+            )}
+            <Box
+              id="source-groups"
+              sx={(theme) => ({
+                ...softButtonsSx(theme),
+                display: "flex",
+                flexWrap: "wrap",
+                alignItems: "center",
+                gap: 0.75,
+                py: 0.5,
+                mt: 1,
+              })}
+            >
+              <SavedGroupChips groups={source.groups ?? []} max={5} />
+              {!isReadOnly && (
+                <EditSourceGroups
+                  source={{
+                    id: source.id,
+                    currentGroupIds: source.groups?.map((g: any) => g.id),
+                  }}
+                  groups={groups}
+                />
+              )}
+              {!isReadOnly && (
+                <QuickSaveButtons
+                  sourceId={source.id}
+                  alreadySavedGroups={source.groups?.map((g: any) => g.id)}
+                />
+              )}
+              <SourceSaveHistory groups={source.groups} />
+            </Box>
             <ThumbnailList
               ra={source.ra}
               dec={source.dec}
@@ -1341,6 +1189,7 @@ const SourceContent = ({ source }: SourceContentProps) => {
               <SurveyLinkList id={source.id} ra={source.ra} dec={source.dec} />
             </div>
           </Paper>
+          <SourcePapers objID={source.id} />
         </Grid>
         <Grid
           size={12}
@@ -1579,25 +1428,32 @@ const SourceContent = ({ source }: SourceContentProps) => {
               </Typography>
             </AccordionSummary>
             <AccordionDetails>
-              <div
-                className={classes.flexColumn}
-                style={{ overflow: "hidden" }}
+              <Box
+                sx={{
+                  display: "flex",
+                  flexDirection: "column",
+                  gap: 2,
+                  overflow: "hidden",
+                }}
               >
                 {!isReadOnly && (
                   <FollowupRequestForm
                     obj_id={source.id}
                     instrumentList={instrumentList}
                     instrumentFormParams={instrumentFormParams}
+                    vlaRubinAlert={source.vla_rubin_alert}
+                    associatedRequests={source.associated_followup_requests}
                     {...({ action: "createNew" } as any)}
                   />
                 )}
                 <FollowupRequestLists
                   followupRequests={source.followup_requests}
+                  associatedRequests={source.associated_followup_requests}
                   instrumentList={instrumentList}
                   instrumentFormParams={instrumentFormParams}
                   showEmptyMessage={isReadOnly}
                 />
-              </div>
+              </Box>
             </AccordionDetails>
           </Accordion>
         </Grid>
@@ -1618,9 +1474,13 @@ const SourceContent = ({ source }: SourceContentProps) => {
               </Typography>
             </AccordionSummary>
             <AccordionDetails>
-              <div
-                className={classes.flexColumn}
-                style={{ overflow: "hidden" }}
+              <Box
+                sx={{
+                  display: "flex",
+                  flexDirection: "column",
+                  gap: 2,
+                  overflow: "hidden",
+                }}
               >
                 {!isReadOnly && (
                   <FollowupRequestForm
@@ -1638,7 +1498,7 @@ const SourceContent = ({ source }: SourceContentProps) => {
                   requestType="forced_photometry"
                   showEmptyMessage={isReadOnly}
                 />
-              </div>
+              </Box>
             </AccordionDetails>
           </Accordion>
         </Grid>
@@ -1663,21 +1523,27 @@ const SourceContent = ({ source }: SourceContentProps) => {
               </Typography>
             </AccordionSummary>
             <AccordionDetails>
-              <div
-                className={classes.flexColumn}
-                style={{ overflow: "hidden" }}
+              <Box
+                sx={{
+                  display: "flex",
+                  flexDirection: "column",
+                  gap: 2,
+                  overflow: "hidden",
+                }}
               >
                 {!isReadOnly && (
                   <AssignmentForm
                     obj_id={source.id}
                     observingRunList={observingRunList}
+                    associatedAssignments={source.associated_assignments}
                   />
                 )}
                 <AssignmentList
                   assignments={source.assignments}
+                  associatedAssignments={source.associated_assignments}
                   showEmptyMessage={isReadOnly}
                 />
-              </div>
+              </Box>
             </AccordionDetails>
           </Accordion>
         </Grid>

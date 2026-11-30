@@ -11,6 +11,7 @@ from .log import LogHandler
 from .memory import MemoryHandler
 from .notifications import BulkNotificationHandler, NotificationHandler
 from .notifications_test import NotificationTestHandler
+from .paper_corner import PaperCornerHandler
 from .plot import (
     FilterWavelengthHandler,
     PlotAssignmentAirmassHandler,
@@ -26,4 +27,5 @@ from .source_counts import SourceCountHandler
 from .source_savers import SourceSaverHandler
 from .source_views import SourceViewsHandler
 from .standards import StandardsHandler
+from .telegram import TelegramLinkHandler
 from .token import TokenHandler

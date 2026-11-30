@@ -24,10 +24,12 @@ import BrokerAlertFilters from "./BrokerAlertFilters";
 import BrokerAlertSearch, {
   AlertSearch,
   DEFAULT_SEARCH,
+  isComplete,
   SearchMode,
   searchSurvey,
 } from "./BrokerAlertSearch";
 import BrokerCredentialsForm from "./BrokerCredentialsForm";
+import BrokerSchema from "./BrokerSchema";
 import FilterCatalog from "./FilterCatalog";
 import { AlertFilter, fieldsOf, flatten, matchesFilters } from "./alertFields";
 import NewFilterDialog from "../filter/NewFilterDialog";
@@ -53,7 +55,12 @@ const Broker = () => {
   const [queriedDesignation, setQueriedDesignation] = useState("");
   const [queriedSurvey, setQueriedSurvey] = useState("");
   const [page, setPage] = useState(1);
-  const [tab, setTab] = useTabParam(["alerts", "filters", "credentials"]);
+  const [tab, setTab] = useTabParam([
+    "alerts",
+    "filters",
+    "schema",
+    "credentials",
+  ]);
   const [newFilterOpen, setNewFilterOpen] = useState(false);
   const [filters, setFilters] = useState<AlertFilter[]>([]);
 
@@ -62,8 +69,8 @@ const Broker = () => {
 
   const broker = brokers?.find((b) => b.id === brokerId);
   const surveys = broker?.surveys ?? [];
-  const designationSearch =
-    broker?.broker_classname === "BOOMBROKER" && surveys.includes("ZTF");
+  const supportsDateFilter = broker?.broker_classname === "BOOMBROKER";
+  const designationSearch = supportsDateFilter && surveys.includes("ZTF");
   const hasFilters = Boolean(broker && broker.filter_kind !== "none");
   const tabs = [
     {
@@ -77,6 +84,12 @@ const Broker = () => {
       disabledReason: hasFilters
         ? ""
         : `${broker?.name} does not support filters.`,
+    },
+    {
+      label: "Schema",
+      disabledReason: broker?.capabilities?.["filter_modules"]
+        ? ""
+        : `${broker?.name} does not publish an alert schema.`,
     },
     { label: "Credentials", disabledReason: "" },
   ];
@@ -102,6 +115,10 @@ const Broker = () => {
         dec: cone ? dec_to_deg(query.dec.trim()) : undefined,
         radius: cone ? query.radius.trim() : undefined,
         radius_units: cone ? "arcsec" : undefined,
+        jd_start:
+          cone && supportsDateFilter ? query.jdStart || undefined : undefined,
+        jd_end:
+          cone && supportsDateFilter ? query.jdEnd || undefined : undefined,
         survey,
       },
     });
@@ -129,9 +146,11 @@ const Broker = () => {
       dec: searchParams.get("dec") || "",
       radius: searchParams.get("radius") || DEFAULT_SEARCH.radius,
       survey: searchParams.get("survey") || "",
+      jdStart: searchParams.get("jd_start") || "",
+      jdEnd: searchParams.get("jd_end") || "",
     };
     setForm(query);
-    search(query);
+    if (isComplete(query)) search(query);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [broker]);
 
@@ -231,18 +250,22 @@ const Broker = () => {
               onSearch={() => search(form)}
               surveys={surveys}
               designationSearch={designationSearch}
+              supportsDateFilter={supportsDateFilter}
               searching={isFetching}
             />
           )}
 
           {activeTab === 1 && <FilterCatalog brokerId={brokerId} />}
+          {activeTab === 2 && (
+            <BrokerSchema brokerId={brokerId} surveys={surveys} />
+          )}
 
           <NewFilterDialog
             open={newFilterOpen}
             onClose={() => setNewFilterOpen(false)}
             brokerId={brokerId}
           />
-          {activeTab === 2 && (
+          {activeTab === 3 && (
             <BrokerCredentialsForm
               brokerId={brokerId}
               brokerClassname={broker.broker_classname}

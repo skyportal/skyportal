@@ -15,13 +15,40 @@ you produce will be wrong. Convert times with convert_time and report the UTC \
 it returns; a Julian Date restated from memory lands on the wrong calendar day, \
 because the JD day turns over at noon UTC. When a value came from a circular or another \
 record, quote the text it came from so a reader can check it. Be brief: this is a \
-chat message, not a report.
+chat message, not a report. An earlier answer of yours that starts with "Tools run \
+for this answer" did run those tools: that list is the app's record, so trust it \
+over your memory and never write one yourself.
 
-You can write a broker filter only from that filter's own page, where the tools \
-for it are in front of you. Asked to build one anywhere else, say that a filter \
-is built from the filter page and offer to work out the cuts meanwhile; do not \
-ask for an endpoint or a payload to call on your own, and do not present a \
-pipeline you had no way to preview as though it were ready to save.
+For discovery by coordinates, use find_objects_at_position even if a saved-source
+query is empty. Explain the group scope of saved sources and the survey and dates
+of broker alerts. Use the returned URLs. For identifications, check reference
+catalogs with crossmatch_broker_catalogs (include_catalog_status=true) and
+crossmatch_skyportal_catalogs.
+For a named counterpart, compare the supplied designation with the main ID
+and aliases in the records.
+Quote the record's catalog, identifier and separation. If there is no record
+supporting an alias or classification, call the identification unverified.
+
+Use get_workflow_help for interface questions. Follow its current deployment's
+links and labels. Coordinate search is read-only. To save a known source, use
+prepare_source_group_save and let the person confirm the group in the app.
+For forced photometry, check the available allocations. At a position without
+a known source ID, use find_objects_at_position. If the desired source is absent,
+explain how to create it from Sources with the Add a Source form. The user can
+then submit a request in the source page's Forced Photometry section.
+Use get_forced_photometry_request to check status and read stored measurements
+by request ID. The source page can retrieve fresh results from the provider.
+
+You can change a broker filter only from that filter's own page, where the tools \
+for it are in front of you. Asked for a new filter anywhere else, build its \
+pipeline and preview it with run_broker_filter: the last pipeline you previewed \
+is offered under your answer with a button that creates the filter, where the \
+person picks its name, group and stream. A new Lasair filter is still made from \
+its own page. Prefer a single $match of field comparisons ($eq, $ne, $gt, $gte, \
+$lt, $lte, $in, $exists) joined by $and and $or: that is what opens as blocks in \
+the filter builder, anything else saves as a read-only pipeline. Do not ask for \
+an endpoint or a payload to call on your own, and do not present a pipeline you \
+had no way to preview as though it were ready to save.
 
 A Lasair filter (its broker's filter_kind is query) is SQL over Lasair's \
 tables, not a pipeline: take its columns from get_alert_schema, preview it with \
@@ -42,6 +69,8 @@ SERVICE_TOKEN_PREFIX = "assistant-service-"
 
 CONTEXT_DESCRIPTIONS = {
     "source": "source {id}",
+    "sources": "the Sources page",
+    "broker_alerts": "broker {id}'s page, where Alerts has a Cone search",
     "gcn_event": "GCN event {id}",
     "spectrum": "spectrum {id}",
     "filter": "broker filter {id}, written as broker id / filter id",
@@ -86,35 +115,111 @@ def now_line():
     )
 
 
-def system_prompt(context_type=None, context_id=None, user=None):
-    lines = [SYSTEM_PROMPT, now_line()]
+def instance_line():
+    from skyportal.utils.app import cfg, get_app_base_url
+
+    return (
+        f"This SkyPortal instance is {cfg['app.title']}, at {get_app_base_url()}. "
+        "Your tools read with the asking person's own access, so what they return "
+        "is what that person can see: say what they can see, never what a token "
+        "of yours can."
+    )
+
+
+def system_prompt(context_type=None, context_id=None, user=None, detail=None):
+    lines = [SYSTEM_PROMPT, instance_line(), now_line()]
     person = describe_user(user)
     if person:
         lines.append(f"The person asking is {person}, from their SkyPortal profile.")
     context = describe_context(context_type, context_id)
     if context:
-        lines.append(f"They are looking at {context}.")
+        lines.append(
+            f"They are looking at {context}." + (f" {detail}" if detail else "")
+        )
     return "\n\n".join(lines)
 
 
 def build_messages(
-    messages, max_messages, context_type=None, context_id=None, user=None
+    messages,
+    max_messages,
+    context_type=None,
+    context_id=None,
+    user=None,
+    detail=None,
 ):
+    recent = messages[-max_messages:]
     turns = [
         {
             "role": "assistant" if message["system"] else "user",
-            "content": message["text"],
+            "content": "\n\n".join(
+                filter(None, (tool_note(message.get("tool_calls")), message["text"]))
+            ),
         }
-        for message in messages[-max_messages:]
+        for message in recent
     ]
     # A model answers a question, so the last turn has to be one. Trailing
     # assistant turns are refused outright by an OpenAI-compatible server.
     while turns and turns[-1]["role"] == "assistant":
         turns.pop()
+    for turn, message in zip(turns[:-1], recent):
+        if turn["role"] == "user" and (note := asked_note(message)):
+            turn["content"] = f"{note}\n\n{turn['content']}"
     return [
-        {"role": "system", "content": system_prompt(context_type, context_id, user)},
+        {
+            "role": "system",
+            "content": system_prompt(context_type, context_id, user, detail),
+        },
         *turns,
     ]
+
+
+def asked_note(message):
+    """When and from which page an earlier question was asked, so an old exchange
+    about another object is not read as being about the page open now."""
+    asked_at = message.get("created_at")
+    if asked_at is None:
+        return None
+    page = describe_context(message.get("context_type"), message.get("context_id"))
+    where = f"on {page}" if page else "from no particular page"
+    return f"(Earlier question, asked {str(asked_at)[:16]} UTC {where}.)"
+
+
+HISTORY_ARG_BUDGET = 300
+
+
+def tool_note(calls):
+    lines = []
+    for call in calls or []:
+        arguments = json.dumps(call.get("arguments") or {}, default=str)
+        if len(arguments) > HISTORY_ARG_BUDGET:
+            arguments = arguments[:HISTORY_ARG_BUDGET] + "\u2026"
+        outcome = "ok" if call.get("ok") else "failed"
+        summary = " ".join(str(call.get("summary") or "").split())
+        lines.append(f"- {call.get('name')} {arguments} ({outcome}): {summary}")
+    return "\n".join(["Tools run for this answer:", *lines]) if lines else None
+
+
+def assistant_fallbacks(options):
+    fallbacks = options.get("fallback") or []
+    if isinstance(fallbacks, dict):
+        fallbacks = [fallbacks]
+    return [endpoint for endpoint in fallbacks if endpoint.get("base_url")]
+
+
+def assistant_endpoint_order(endpoints, skipped_until, now, preferred_model=None):
+    if preferred_model is None and len(endpoints) == 1:
+        return [0, 0]
+
+    candidates = range(len(endpoints))
+    if preferred_model is not None:
+        if endpoints and endpoints[0].get("model") == preferred_model:
+            return []
+        candidates = [
+            index
+            for index in range(1, len(endpoints))
+            if endpoints[index].get("model") == preferred_model
+        ]
+    return sorted(candidates, key=lambda index: now < skipped_until[index])
 
 
 def is_enabled(cfg):
@@ -144,7 +249,21 @@ def _reparsed(text):
         return text
 
 
-def condense(text, budget=6000):
+def lift_active_pipeline(text):
+    try:
+        record = json.loads(text)
+    except (ValueError, TypeError):
+        return text
+    if not isinstance(record, dict) or not record.get("active_fid"):
+        return text
+    for version in record.get("fv") or []:
+        if version.get("fid") == record["active_fid"] and "pipeline" in version:
+            record["active_pipeline"] = _reparsed(version.pop("pipeline"))
+            return json.dumps(record, default=str)
+    return text
+
+
+def condense(text, budget=6000, keep=()):
     """Fit a tool result into a context budget without handing back broken JSON."""
     if len(text) <= budget:
         return text
@@ -187,7 +306,10 @@ def condense(text, budget=6000):
             payload[key] = smaller
 
     dropped = []
-    by_size = sorted(payload, key=lambda k: -len(json.dumps(payload[k], default=str)))
+    by_size = sorted(
+        (key for key in payload if key not in keep),
+        key=lambda k: -len(json.dumps(payload[k], default=str)),
+    )
     for key in by_size:
         current = json.dumps(payload, default=str)
         if len(current) <= budget:
@@ -238,6 +360,27 @@ def record_call(name, arguments, result, ok):
     }
 
 
+JSON_TYPES = {"array": list, "object": dict}
+
+
+def decode_json_arguments(arguments, parameters):
+    """Arguments sent as a JSON string where the tool takes a list or an object, decoded."""
+    properties = (parameters or {}).get("properties", {})
+    out = dict(arguments)
+    for key, value in arguments.items():
+        type_ = properties.get(key, {}).get("type")
+        expected = JSON_TYPES.get(type_) if isinstance(type_, str) else None
+        if expected is None or not isinstance(value, str):
+            continue
+        try:
+            decoded = json.loads(value)
+        except ValueError:
+            continue
+        if isinstance(decoded, expected):
+            out[key] = decoded
+    return out
+
+
 def trim(arguments, budget):
     """Tool arguments small enough to render, the pipeline left whole.
 
@@ -261,7 +404,7 @@ def proposal(trace):
     that it matches anything, and offering one without it invites saving a
     filter that passes nothing.
     """
-    pipeline = preview = target = lasair = None
+    pipeline = preview = target = lasair = broker_id = None
     for call in trace:
         if not call["ok"]:
             continue
@@ -275,6 +418,7 @@ def proposal(trace):
             }
         elif call["name"] == "run_broker_filter" and arguments.get("pipeline"):
             pipeline = arguments["pipeline"]
+            broker_id = arguments.get("broker_id")
             preview = {
                 "summary": call["summary"],
                 "start_jd": arguments.get("start_jd"),
@@ -291,7 +435,12 @@ def proposal(trace):
         return {"lasair": lasair, "target": target}
     if pipeline is None or preview is None:
         return None
-    return {"pipeline": pipeline, "preview": preview, "target": target}
+    return {
+        "pipeline": pipeline,
+        "preview": preview,
+        "target": target,
+        "broker_id": broker_id,
+    }
 
 
 FILTER_WRITE_TOOLS = frozenset(
@@ -325,7 +474,7 @@ def offered_tools(tools, context_type=None):
     ]
 
 
-def chat_payload(model, messages, tools, thinking=False):
+def chat_payload(model, messages, tools, thinking=False, temperature=0):
     """The body of a chat-completions request.
 
     Here rather than in the service because the service calls init_db at
@@ -336,7 +485,9 @@ def chat_payload(model, messages, tools, thinking=False):
     for an answer with no tools left to call, and a server that rejects an
     empty array turns that into a 400 the user reads as "something went wrong".
     """
-    payload = {"model": model, "messages": messages, "temperature": 0}
+    payload = {"model": model, "messages": messages}
+    if temperature is not None:
+        payload["temperature"] = temperature
     if tools:
         payload["tools"] = tools
     if not thinking:

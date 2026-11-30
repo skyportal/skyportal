@@ -12,6 +12,9 @@ import HelpOutlineIcon from "@mui/icons-material/HelpOutlineOutlined";
 import Form, { Templates as MuiTemplates } from "@rjsf/mui";
 import validator from "@rjsf/validator-ajv8";
 import { getUiOptions } from "@rjsf/utils";
+import dayjs from "dayjs";
+import relativeTime from "dayjs/plugin/relativeTime";
+import utc from "dayjs/plugin/utc";
 
 import { showNotification } from "baselayer/components/Notifications";
 import { useAppDispatch } from "../../types/hooks";
@@ -29,6 +32,11 @@ import {
 } from "../allocation/AllocationTable";
 import { localeSafeFields } from "./LocaleSafeNumberField";
 import { allocationLabel } from "../../utils/format";
+import VlaFollowupButton, { type VlaRubinAlert } from "./VlaFollowupButton";
+import { MatchingSourceWarning } from "../source/AssociatedObjs";
+
+dayjs.extend(relativeTime);
+dayjs.extend(utc);
 
 const DAY_MS = 24 * 3600 * 1000;
 
@@ -86,6 +94,20 @@ const followupTemplates = {
   FieldTemplate: FollowupFieldTemplate,
 };
 
+const FIELDS =
+  "& form.rjsf > .rjsf-field-object > .MuiFormControl-root > .MuiGrid-container";
+const formGridSx = {
+  [FIELDS]: {
+    display: "grid",
+    gridTemplateColumns: "repeat(auto-fill, minmax(16rem, 1fr))",
+    columnGap: 2,
+  },
+  [`${FIELDS} > .MuiGrid-root`]: { width: "auto", maxWidth: "none" },
+  [`${FIELDS} > .MuiGrid-root:has(.rjsf-field-array, textarea)`]: {
+    gridColumn: "1 / -1",
+  },
+};
+
 const defaultGroupIds = (allocation: any) =>
   allocation?.default_share_group_ids?.length
     ? allocation.default_share_group_ids
@@ -95,21 +117,25 @@ interface FollowupRequestFormProps {
   obj_id: string;
   instrumentList: any[];
   instrumentFormParams: Record<string, any>;
+  vlaRubinAlert?: VlaRubinAlert;
   requestType?: string;
+  associatedRequests?: any[];
 }
 
 const FollowupRequestForm = ({
   obj_id,
   instrumentList,
   instrumentFormParams,
+  vlaRubinAlert,
   requestType = "triggered",
+  associatedRequests = [],
 }: FollowupRequestFormProps) => {
   const dispatch = useAppDispatch();
   const [submitFollowupRequestMutation] = useSubmitFollowupRequestMutation();
   const { data: telescopeList = [] } = useGetTelescopesQuery();
   const { data: allocationListApiClassname = [] } =
     useGetAllocationsApiClassnameQuery();
-  const allGroups = useGetGroupsQuery().data?.all;
+  const allGroups = useGetGroupsQuery().data?.all ?? [];
   const defaultAllocationId = (useGetProfileQuery().data?.preferences as any)
     ?.followupDefault;
   const [selectedAllocationId, setSelectedAllocationId] =
@@ -122,15 +148,26 @@ const FollowupRequestForm = ({
   const schemaKey = isForcedPhotometry
     ? "formSchemaForcedPhotometry"
     : "formSchema";
+  const canRequestVla = requestType === "triggered" && vlaRubinAlert != null;
 
   const allocations = useMemo<any[]>(
     () =>
-      allocationListApiClassname.filter(
-        (allocation: any) =>
-          instrumentFormParams[allocation.instrument_id]?.[schemaKey] != null &&
-          allocation.types.includes(requestType),
-      ),
-    [allocationListApiClassname, instrumentFormParams, schemaKey, requestType],
+      allocationListApiClassname.filter((allocation) => {
+        const params = instrumentFormParams[allocation.instrument_id];
+        return (
+          allocation.types?.includes(requestType) &&
+          (params?.[schemaKey] != null ||
+            (canRequestVla &&
+              params?.externalFollowupForm?.type === "vla_rubin"))
+        );
+      }),
+    [
+      allocationListApiClassname,
+      instrumentFormParams,
+      requestType,
+      schemaKey,
+      canRequestVla,
+    ],
   );
   const allocation =
     allocations.find(({ id }) => id === selectedAllocationId) ?? allocations[0];
@@ -144,8 +181,90 @@ const FollowupRequestForm = ({
       </Typography>
     );
   }
-  if (!allGroups?.length || !telescopeList.length || !instrumentList.length) {
+  if (!allGroups.length || !telescopeList.length || !instrumentList.length) {
     return <CircularProgress color="secondary" />;
+  }
+
+  const instrumentParams = instrumentFormParams[allocation.instrument_id];
+  const getRequestOptionLabel = (option: any) =>
+    allocationLabel(option, instrumentList, telescopeList, allGroups);
+
+  const requestSelect = (
+    <SearchableValueSelect
+      id={
+        isForcedPhotometry
+          ? "forcedPhotometryAllocationSelect"
+          : "followupRequestAllocationSelect"
+      }
+      label="Allocation"
+      options={allocations}
+      getOptionLabel={getRequestOptionLabel}
+      value={allocation.id}
+      onChange={(value) => {
+        setSelectedAllocationId(value);
+        setSelectedGroupIds(null);
+      }}
+      renderOptionContent={(option) => (
+        <>
+          {getRequestOptionLabel(option)}
+          {!isSomeActiveRangeOrNoRange(option.validity_ranges) && (
+            <Tooltip
+              title={
+                instrumentFormParams[option.instrument_id]?.externalFollowupForm
+                  ? "This allocation is currently inactive."
+                  : "This allocation is currently inactive. You can still submit requests for valid future dates."
+              }
+              arrow
+            >
+              <Typography
+                component="span"
+                sx={{ fontStyle: "italic", color: "grey" }}
+              >
+                {" (inactive)"}
+              </Typography>
+            </Tooltip>
+          )}
+        </>
+      )}
+      disableClearable
+      fullWidth
+    />
+  );
+  const matchingWarning = (
+    <MatchingSourceWarning
+      matches={associatedRequests
+        .filter(
+          (request) =>
+            request.allocation?.instrument_id === allocation.instrument_id,
+        )
+        .map((request) => ({
+          ...request,
+          text: `already has a ${request.status} request on ${
+            request.allocation.instrument?.name
+          }, ${dayjs.utc(`${request.created_at}Z`).fromNow()}${
+            request.requester ? ` by ${request.requester.username}` : ""
+          }.`,
+        }))}
+    />
+  );
+
+  const externalForm = instrumentParams.externalFollowupForm;
+  if (canRequestVla && externalForm?.type === "vla_rubin") {
+    return (
+      <Box
+        sx={{ display: "flex", flexDirection: "column", gap: 1, pt: 2, mb: 2 }}
+      >
+        {requestSelect}
+        {matchingWarning}
+        {isSomeActiveRangeOrNoRange(allocation.validity_ranges) ? (
+          <VlaFollowupButton alert={vlaRubinAlert} formUrl={externalForm.url} />
+        ) : (
+          <Typography variant="body2" color="text.secondary">
+            This allocation is currently inactive.
+          </Typography>
+        )}
+      </Box>
+    );
   }
 
   const groupIds = selectedGroupIds ?? defaultGroupIds(allocation);
@@ -153,7 +272,7 @@ const FollowupRequestForm = ({
     uiSchema,
     methodsImplemented,
     [schemaKey]: baseSchema,
-  } = instrumentFormParams[allocation.instrument_id];
+  } = instrumentParams;
 
   const submitFollowupRequest = async (formData: any) => {
     setIsSubmitting(true);
@@ -161,7 +280,9 @@ const FollowupRequestForm = ({
       obj_id,
       allocation_id: allocation.id,
       target_group_ids: groupIds,
-      payload: formData,
+      payload: isForcedPhotometry
+        ? { ...formData, request_type: "forced_photometry" }
+        : formData,
     });
     if (!error) {
       dispatch(
@@ -240,51 +361,11 @@ const FollowupRequestForm = ({
   }
 
   return (
-    <Box sx={{ display: "flex", flexDirection: "column", gap: 1, mb: 2 }}>
-      <Box>
-        <SearchableValueSelect
-          id={
-            isForcedPhotometry
-              ? "forcedPhotometryAllocationSelect"
-              : "followupRequestAllocationSelect"
-          }
-          label="Allocation"
-          options={allocations}
-          getOptionLabel={(option) =>
-            allocationLabel(option, instrumentList, telescopeList, allGroups)
-          }
-          value={allocation.id}
-          onChange={(value) => {
-            setSelectedAllocationId(value);
-            setSelectedGroupIds(null);
-          }}
-          renderOptionContent={(option) => (
-            <>
-              {allocationLabel(
-                option,
-                instrumentList,
-                telescopeList,
-                allGroups,
-              )}
-              {!isSomeActiveRangeOrNoRange(option.validity_ranges) && (
-                <Tooltip
-                  title="This allocation is currently inactive. You can still submit requests for valid future dates."
-                  arrow
-                >
-                  <Typography
-                    component="span"
-                    sx={{ fontStyle: "italic", color: "grey" }}
-                  >
-                    {" (inactive)"}
-                  </Typography>
-                </Tooltip>
-              )}
-            </>
-          )}
-          disableClearable
-          fullWidth
-        />
-      </Box>
+    <Box
+      sx={{ display: "flex", flexDirection: "column", gap: 1, pt: 2, mb: 2 }}
+    >
+      {requestSelect}
+      {matchingWarning}
       <Box
         sx={{
           display: "flex",
@@ -319,12 +400,13 @@ const FollowupRequestForm = ({
           />
         </Tooltip>
       </Box>
-      <div
+      <Box
         data-testid={
           isForcedPhotometry
             ? "forced-photometry-form"
             : "followup-request-form"
         }
+        sx={formGridSx}
       >
         {/* Remount per allocation so formData doesn't leak across instruments. */}
         <Form
@@ -338,7 +420,7 @@ const FollowupRequestForm = ({
           onSubmit={handleSubmit}
           disabled={isSubmitting}
         />
-      </div>
+      </Box>
       {isSubmitting && <CircularProgress />}
       <Dialog
         open={requestToConfirm !== null}

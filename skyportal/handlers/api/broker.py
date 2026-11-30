@@ -50,6 +50,7 @@ from ...models import (
     Stream,
 )
 from ...utils.broker_backfill import enqueue_backfill
+from ...utils.calculations import separation_arcsec
 from ...utils.gcn_crossmatch import (
     crossmatch_enabled,
     requeue_crossmatch_for_filter,
@@ -326,6 +327,24 @@ class BrokerHandler(BaseHandler):
         include_altdata = self.current_user.is_system_admin
 
         async with self.AsyncSession() as session:
+            own_tokens = {
+                row.broker_id
+                for row in await session.scalars(
+                    sa.select(BrokerCredential).where(
+                        BrokerCredential.user_id == self.associated_user_object.id
+                    )
+                )
+                if (row.altdata or {}).get("token")
+            }
+
+            def serialize(broker):
+                data = broker_to_dict(broker, include_altdata)
+                data["needs_own_token"] = (
+                    broker.broker_class.user_credential_schema is not None
+                    and broker.id not in own_tokens
+                )
+                return data
+
             if broker_id is not None:
                 broker = (
                     await session.scalars(
@@ -336,12 +355,10 @@ class BrokerHandler(BaseHandler):
                 ).first()
                 if broker is None:
                     return self.error(f"No broker with id {broker_id}")
-                return self.success(data=broker_to_dict(broker, include_altdata))
+                return self.success(data=serialize(broker))
 
             brokers = (await session.scalars(Broker.select(self.current_user))).all()
-            return self.success(
-                data=[broker_to_dict(b, include_altdata) for b in brokers]
-            )
+            return self.success(data=[serialize(b) for b in brokers])
 
     @permissions(["System admin"])
     async def patch(self, broker_id: int, *, body: BrokerPatchBody = None):
@@ -501,6 +518,16 @@ class BrokerObjectHandler(BaseHandler):
             return self.success(data=data)
 
 
+def query_broker_alerts(broker, session, accessor, user_id, params):
+    return broker.broker_class.query_alerts(
+        broker,
+        session,
+        **params,
+        permissions=alert_permissions(accessor, session),
+        **own_upstream_token(session, broker, user_id),
+    )
+
+
 class BrokerAlertsHandler(BaseHandler):
     @auth_or_token
     def get(self, broker_id: int, *, query: BrokerAlertsGetQuery = None):
@@ -538,13 +565,14 @@ class BrokerAlertsHandler(BaseHandler):
                     f"Broker {broker.name} does not support 'query_alerts'."
                 )
 
-            params["permissions"] = alert_permissions(self.current_user, session)
-
             try:
-                params.update(
-                    own_upstream_token(session, broker, self.associated_user_object.id)
+                data = query_broker_alerts(
+                    broker,
+                    session,
+                    self.current_user,
+                    self.associated_user_object.id,
+                    params,
                 )
-                data = broker.broker_class.query_alerts(broker, session, **params)
             except NotImplementedError:
                 return self.error(
                     f"Broker {broker.name} does not support 'query_alerts'."
@@ -691,6 +719,31 @@ class PhotometryAlertHandler(BaseHandler):
             )
 
 
+def catalog_cone_details(data, broker_id, ra, dec, radius_arcsec):
+    matches = {}
+    for catalog, results in data["matches"].items():
+        entries = []
+        for row in results:
+            entry = {
+                **row,
+                "separation_arcsec": separation_arcsec(
+                    ra, dec, row.get("ra"), row.get("dec")
+                ),
+            }
+            entries.append(entry)
+        entries.sort(
+            key=lambda row: (row["separation_arcsec"] is None, row["separation_arcsec"])
+        )
+        matches[catalog] = {"returned_count": len(entries), "entries": entries[:5]}
+    return {
+        **data,
+        "broker_id": broker_id,
+        "broker_url": f"/brokers/{broker_id}",
+        "position": {"ra": ra, "dec": dec, "radius_arcsec": radius_arcsec},
+        "matches": matches,
+    }
+
+
 class BrokerConeSearchHandler(BaseHandler):
     @auth_or_token
     def get(self, broker_id: int, *, query: BrokerConeSearchGetQuery = None):
@@ -699,7 +752,8 @@ class BrokerConeSearchHandler(BaseHandler):
         summary: Cross-match a position against a broker's archival catalogs
         description: Positional cone-search against a broker's reference catalogs
           (e.g. Gaia, PS1, AllWISE), dispatched to the broker's provider. Returns
-          matched sources keyed by catalog name.
+          matched sources keyed by catalog name. With include_catalog_status it
+          returns catalog coverage and up to five ranked entries per catalog.
         tags:
           - brokers
         responses:
@@ -713,6 +767,13 @@ class BrokerConeSearchHandler(BaseHandler):
                 schema: Error
         """
         query = self.parse_query(BrokerConeSearchGetQuery)
+        radius_arcsec = (
+            query.radius * {"deg": 3600, "arcmin": 60, "arcsec": 1}[query.radius_units]
+        )
+        if query.include_catalog_status and not 0 < radius_arcsec <= 3600:
+            return self.error(
+                "Detailed catalog searches require a positive radius of at most one degree."
+            )
 
         with self.Session() as session:
             broker = session.scalars(
@@ -724,6 +785,13 @@ class BrokerConeSearchHandler(BaseHandler):
                 return self.error(f"Broker {broker.name} is not active")
             if not broker.broker_class.implements()["cone_search"]:
                 return self.error(f"Broker {broker.name} does not support cone_search.")
+            status_options = {}
+            if query.include_catalog_status:
+                if not broker.broker_class.cross_match_catalogs:
+                    return self.error(
+                        "Broker does not support reference-catalog searches."
+                    )
+                status_options["include_catalog_status"] = True
             try:
                 data = broker.broker_class.cone_search(
                     broker,
@@ -732,12 +800,17 @@ class BrokerConeSearchHandler(BaseHandler):
                     query.radius,
                     session,
                     radius_units=query.radius_units,
+                    **status_options,
                     **own_upstream_token(
                         session, broker, self.associated_user_object.id
                     ),
                 )
             except Exception as e:
                 return self.error(f"Error cross-matching with {broker.name}: {e}")
+            if query.include_catalog_status:
+                data = catalog_cone_details(
+                    data, broker_id, query.ra, query.dec, radius_arcsec
+                )
             return self.success(data=data)
 
 
@@ -1275,7 +1348,9 @@ def _validate_version(broker_id, filter_id, fid):
         except Exception as e:
             log(f"Validation of filter {filter_id} version {fid}: {e}")
             verdict = {"fid": fid, "passed": False, "message": f"Error: {e}"}
-        session.refresh(f)
+        f = session.get(Filter, filter_id, populate_existing=True)
+        if f is None:
+            return
         _store_version_validation(f.altdata, verdict)
         _apply_pending_switch(broker, session, f, fid, bool(verdict.get("passed")))
         flag_modified(f, "altdata")
@@ -1877,7 +1952,7 @@ class BrokerFiltersHandler(BaseHandler):
                         if switching:
                             _requeue_crossmatch(session, f)
                     flag_modified(f, "altdata")
-                for flag in ("autoAnnotate", "autoFollowup"):
+                for flag in ("autoAnnotate", "autoFollowup", "movingObjects"):
                     if flag in body.model_fields_set:
                         f.altdata[flag] = getattr(body, flag)
                         flag_modified(f, "altdata")

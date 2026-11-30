@@ -1,3 +1,5 @@
+from datetime import datetime
+
 import sqlalchemy as sa
 from pydantic import BaseModel, ConfigDict, Field
 from tornado.ioloop import IOLoop
@@ -5,8 +7,13 @@ from tornado.ioloop import IOLoop
 from baselayer.app.access import auth_or_token
 from baselayer.app.env import load_env
 
-from ...models import AssistantMessage
-from ...utils.assistant import CONTEXT_DESCRIPTIONS, is_enabled, post_to_assistant
+from ...models import AssistantMessage, AssistantUsage
+from ...utils.assistant import (
+    CONTEXT_DESCRIPTIONS,
+    assistant_fallbacks,
+    is_enabled,
+    post_to_assistant,
+)
 from ..base import BaseHandler
 
 _, cfg = load_env()
@@ -28,6 +35,11 @@ class AssistantMessagePostBody(BaseModel):
     )
     context_id: str | None = Field(
         default=None, description="ID of the resource the user is looking at."
+    )
+    model: str | None = Field(
+        default=None,
+        min_length=1,
+        description="Name of a configured fallback model to use for this message. Omit for automatic routing.",
     )
     notify: dict[str, list[int]] | None = Field(
         default=None,
@@ -115,6 +127,15 @@ class AssistantMessageHandler(BaseHandler):
 
         if not is_enabled(cfg):
             return self.error("No assistant is configured on this instance.")
+        options = cfg["app.assistant"] or {}
+        if body.model is not None and (
+            body.model == options.get("model")
+            or not any(
+                endpoint.get("model") == body.model
+                for endpoint in assistant_fallbacks(options)
+            )
+        ):
+            return self.error("The selected fallback model is not configured.")
         if not body.text.strip():
             return self.error("`text` must not be empty")
         if body.context_type not in (None, *CONTEXT_DESCRIPTIONS):
@@ -128,6 +149,7 @@ class AssistantMessageHandler(BaseHandler):
                 context_type=body.context_type,
                 context_id=body.context_id,
                 notify=body.notify,
+                model=body.model,
             )
             session.add(message)
             await session.commit()
@@ -249,3 +271,51 @@ class AssistantConversationHandler(BaseHandler):
                 return self.error("Invalid channel")
             await session.commit()
             return self.success()
+
+
+class AssistantUsageHandler(BaseHandler):
+    @auth_or_token
+    async def get(self):
+        """
+        ---
+        summary: Read the assistant's models and monthly budget
+        description: The main model, the next one when it is down or out of
+          budget, and how much of the monthly budget is left.
+        tags:
+          - assistant
+        responses:
+          200:
+            content:
+              application/json:
+                schema: Success
+        """
+        options = cfg["app.assistant"] or {}
+        model = options.get("model") or None
+        data = {
+            "model": model,
+            "fallback": next(
+                (
+                    endpoint["model"]
+                    for endpoint in assistant_fallbacks(options)
+                    if endpoint.get("model") and endpoint["model"] != model
+                ),
+                None,
+            ),
+        }
+        limit = options.get("monthly_limit")
+        if limit:
+            start = datetime.utcnow().replace(
+                day=1, hour=0, minute=0, second=0, microsecond=0
+            )
+            async with self.AsyncSession() as session:
+                spent = await session.scalar(
+                    sa.select(
+                        sa.func.coalesce(sa.func.sum(AssistantUsage.cost), 0.0)
+                    ).where(AssistantUsage.created_at >= start)
+                )
+            data |= {
+                "spent": round(spent, 2),
+                "limit": limit,
+                "left": max(0, round(100 * (1 - spent / limit))),
+            }
+        return self.success(data=data)

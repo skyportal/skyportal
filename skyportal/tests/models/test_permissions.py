@@ -19,6 +19,7 @@ cell). Access expectations below are ported verbatim from that file.
 
 import os
 import re
+import uuid
 
 import pytest
 
@@ -90,6 +91,46 @@ def _recover_session_after_test():
         pass
 
 
+@pytest.fixture
+def catalog_permission_release(public_group):
+    catalog = models.SpatialCatalog(
+        catalog_name=f"Permission catalog {uuid.uuid4()}",
+        kind="point",
+        groups=[public_group],
+    )
+    models.DBSession.add(catalog)
+    models.DBSession.flush()
+    release = models.CatalogPointRelease(
+        catalog_id=catalog.id, version="fixture", active=True
+    )
+    models.DBSession.add(release)
+    models.DBSession.commit()
+    yield release
+    models.DBSession.delete(catalog)
+    models.DBSession.commit()
+
+
+@pytest.fixture
+def catalog_permission_point(catalog_permission_release):
+    point = models.CatalogPoint(
+        release_id=catalog_permission_release.id, external_id="1", name="Fixture point"
+    )
+    models.DBSession.add(point)
+    models.DBSession.commit()
+    return point
+
+
+@pytest.fixture
+def catalog_permission_identifier(catalog_permission_point):
+    point = catalog_permission_point
+    identifier = models.CatalogIdentifier(
+        release_id=point.release_id, external_id=point.external_id, name="Fixture alias"
+    )
+    models.DBSession.add(identifier)
+    models.DBSession.commit()
+    return identifier
+
+
 # Object fixture -> the model class it instantiates, verified at runtime rather
 # than guessed (e.g. ``public_source_object`` is a GroupObj and
 # ``public_candidate_object`` is a Candidate). Drives the coverage ratchet.
@@ -115,6 +156,7 @@ FIXTURE_MODEL = {
     "public_assistant_message": "AssistantMessage",
     "public_assistant_query": "AssistantQuery",
     "public_assistant_query_subscription": "AssistantQuerySubscription",
+    "assistant_usage": "AssistantUsage",
     "public_terms_of_service_acceptance": "TermsOfServiceAcceptance",
     "public_candidate_object": "Candidate",
     "public_classification": "Classification",
@@ -222,10 +264,14 @@ FIXTURE_MODEL = {
     "public_source_interest": "SourceInterest",
     "public_source_label": "SourceLabel",
     "public_source_view": "SourceView",
+    "public_tns_retrieval_request": "TNSRetrievalRequest",
     "public_gcn_event_obj": "GcnEventObj",
     "public_gcn_event_association": "GcnEventAssociation",
     "public_gcn_association_rule": "GcnAssociationRule",
     "public_spatial_catalog": "SpatialCatalog",
+    "catalog_permission_release": "CatalogPointRelease",
+    "catalog_permission_point": "CatalogPoint",
+    "catalog_permission_identifier": "CatalogIdentifier",
     "public_stream_invitation": "StreamInvitation",
     "public_stream_sharing_service": "StreamSharingService",
     "public_survey_efficiency_for_observation_plan": "SurveyEfficiencyForObservationPlan",
@@ -1933,6 +1979,23 @@ CASES = [
     ("super_admin_user", "public_assistant_message", "read", True),
     ("super_admin_user", "public_assistant_message", "update", True),
     ("super_admin_user", "public_assistant_message", "delete", True),
+    # --- AssistantUsage  (assistant_usage) ---
+    ("user", "assistant_usage", "create", False),
+    ("user", "assistant_usage", "read", False),
+    ("user", "assistant_usage", "update", False),
+    ("user", "assistant_usage", "delete", False),
+    ("user_group2", "assistant_usage", "create", False),
+    ("user_group2", "assistant_usage", "read", False),
+    ("user_group2", "assistant_usage", "update", False),
+    ("user_group2", "assistant_usage", "delete", False),
+    ("group_admin_user", "assistant_usage", "create", False),
+    ("group_admin_user", "assistant_usage", "read", False),
+    ("group_admin_user", "assistant_usage", "update", False),
+    ("group_admin_user", "assistant_usage", "delete", False),
+    ("super_admin_user", "assistant_usage", "create", True),
+    ("super_admin_user", "assistant_usage", "read", True),
+    ("super_admin_user", "assistant_usage", "update", True),
+    ("super_admin_user", "assistant_usage", "delete", True),
     # --- AssistantQuery  (public_assistant_query) ---
     # Read/create for members of the tied group; update/delete for the owner only.
     ("user", "public_assistant_query", "create", True),
@@ -2577,6 +2640,23 @@ CASES = [
     ("super_admin_user", "public_source_view", "read", True),
     ("super_admin_user", "public_source_view", "update", True),
     ("super_admin_user", "public_source_view", "delete", True),
+    # --- TNSRetrievalRequest  (public_tns_retrieval_request) ---
+    ("user", "public_tns_retrieval_request", "create", True),
+    ("user", "public_tns_retrieval_request", "read", True),
+    ("user", "public_tns_retrieval_request", "update", False),
+    ("user", "public_tns_retrieval_request", "delete", False),
+    ("user_group2", "public_tns_retrieval_request", "create", True),
+    ("user_group2", "public_tns_retrieval_request", "read", True),
+    ("user_group2", "public_tns_retrieval_request", "update", False),
+    ("user_group2", "public_tns_retrieval_request", "delete", False),
+    ("group_admin_user", "public_tns_retrieval_request", "create", True),
+    ("group_admin_user", "public_tns_retrieval_request", "read", True),
+    ("group_admin_user", "public_tns_retrieval_request", "update", False),
+    ("group_admin_user", "public_tns_retrieval_request", "delete", False),
+    ("super_admin_user", "public_tns_retrieval_request", "create", True),
+    ("super_admin_user", "public_tns_retrieval_request", "read", True),
+    ("super_admin_user", "public_tns_retrieval_request", "update", True),
+    ("super_admin_user", "public_tns_retrieval_request", "delete", True),
     # --- GcnEventAssociation  (public_gcn_event_association) ---
     # Follows read access to the earlier event, like GcnEventObj: anyone who can
     # see the events is in a position to judge whether they are one event.
@@ -2641,6 +2721,16 @@ CASES = [
     ("super_admin_user", "public_spatial_catalog", "read", True),
     ("super_admin_user", "public_spatial_catalog", "update", True),
     ("super_admin_user", "public_spatial_catalog", "delete", True),
+    # --- Point catalog releases, entries, and aliases inherit catalog access ---
+    ("user", "catalog_permission_release", "read", True),
+    ("user_group2", "catalog_permission_release", "read", False),
+    ("super_admin_user", "catalog_permission_release", "read", True),
+    ("user", "catalog_permission_point", "read", True),
+    ("user_group2", "catalog_permission_point", "read", False),
+    ("super_admin_user", "catalog_permission_point", "read", True),
+    ("user", "catalog_permission_identifier", "read", True),
+    ("user_group2", "catalog_permission_identifier", "read", False),
+    ("super_admin_user", "catalog_permission_identifier", "read", True),
     # --- StreamInvitation  (public_stream_invitation)  [PREDICTED - verify in CI] ---
     ("user", "public_stream_invitation", "create", True),
     ("user", "public_stream_invitation", "read", True),

@@ -13,7 +13,6 @@ from baselayer.log import make_log
 from ..utils.cache import Cache, cache_folder, dict_to_bytes
 from ..utils.moving_object_track import activity, fwhm_ratio, sky_rate_arcsec_per_hour
 from ..utils.survey import survey_from_object_id
-from ._enrichment import annotate_schema, supplement_schema
 from .interface import BrokerAPI, normalize_module_streams
 
 log = make_log("broker/boom")
@@ -40,6 +39,7 @@ HOST_FIELDS = (
     "dec",
     "z",
     "z_err",
+    "z_type",
     "dist_mpc",
     "sep_arcsec",
     "sep_kpc",
@@ -207,7 +207,7 @@ def _programids(kwargs, survey):
     return list(permissions.get(survey) or [])
 
 
-NO_PROGRAMID_SURVEYS = {"LSST", "DECAM", "ARGUS"}
+NO_PROGRAMID_SURVEYS = {"LSST", "DECAM", "ARGUS", "ASKAP"}
 ALL_ZTF_PROGRAMIDS = [1, 2, 3]
 DENY_ALL = {"_id": {"$in": []}}
 
@@ -317,8 +317,7 @@ def _passing_alerts(broker, survey, results):
         return {}
     by_candid = {}
     for alert in alerts if isinstance(alerts, list) else []:
-        if survey == "DECAM":
-            alert = _decam_to_standard(alert)
+        alert = _to_standard(survey, alert)
         candid = str(alert.get("_id"))
         alert["_id"] = candid
         if isinstance(alert.get("candidate"), dict):
@@ -376,8 +375,36 @@ def _argus_to_standard(record):
     return record
 
 
-_TO_STANDARD = {"DECAM": _decam_to_standard, "ARGUS": _argus_to_standard}
-_MAG_FIELD = {"DECAM": "candidate.magap", "ARGUS": "candidate.psfMagnitudeDif"}
+def _askap_to_standard(record):
+    """VAST peak flux (mJy) as nJy ``psfFlux`` and its AB mag as ``magpsf``."""
+    if not isinstance(record, dict):
+        return record
+    points = [record.get("candidate") or {}]
+    for key in ("prv_candidates", "fp_hists"):
+        points += record.get(key) or []
+    for p in points:
+        if p.get("frequency") is not None:
+            p.setdefault("band", f"askap-{p['frequency']:.0f}MHz")
+        flux, flux_err = p.get("flux_peak"), p.get("flux_peak_err")
+        if flux is None or flux_err is None:
+            continue
+        p["psfFlux"], p["psfFluxErr"] = flux * 1e6, flux_err * 1e6
+        if flux > 0:
+            p.setdefault("magpsf", _AB_NJY_ZEROPOINT - 2.5 * math.log10(flux * 1e6))
+            p.setdefault("sigmapsf", 1.0857 * flux_err / flux)
+    return record
+
+
+_TO_STANDARD = {
+    "DECAM": _decam_to_standard,
+    "ARGUS": _argus_to_standard,
+    "ASKAP": _askap_to_standard,
+}
+_BRIGHTEST_FIRST = {
+    "DECAM": {"candidate.magap": 1},
+    "ARGUS": {"candidate.psfMagnitudeDif": 1},
+    "ASKAP": {"candidate.flux_peak": -1},
+}
 
 
 def _to_standard(survey, record):
@@ -761,7 +788,7 @@ def _cone_search_catalog(broker, catalog, ra, dec, radius, unit):
         )
     except Exception as e:
         log(f"cone_search against {catalog} failed: {e}")
-        return catalog, []
+        return catalog, None
     results = (data or {}).get("query", []) if isinstance(data, dict) else []
     for source in results:
         source["_id"] = str(source.get("_id", ""))
@@ -789,7 +816,7 @@ class BOOMBROKER(BrokerAPI):
 
     parallel_ingestion = True  # shared Kafka consumer group
 
-    surveys = ["ZTF", "LSST", "DECAM", "ARGUS"]
+    surveys = ["ZTF", "LSST", "DECAM", "ARGUS", "ASKAP"]
     filter_kind = "pipeline"
     # cone_search returns BOOM's reference catalogs (Gaia/PS1/AllWISE, ...).
     cross_match_catalogs = True
@@ -978,7 +1005,7 @@ class BOOMBROKER(BrokerAPI):
                     **_scope_filter(kwargs, survey),
                 }
             },
-            {"$sort": {_MAG_FIELD.get(survey, "candidate.magpsf"): 1}},
+            {"$sort": _BRIGHTEST_FIRST.get(survey, {"candidate.magpsf": 1})},
             {"$group": {"_id": "$objectId", "data": {"$first": "$$ROOT"}}},
             {"$replaceRoot": {"newRoot": "$data"}},
             {
@@ -1252,18 +1279,31 @@ class BOOMBROKER(BrokerAPI):
             raise ValueError("radius_units must be one of 'deg', 'arcmin', 'arcsec'.")
         catalogs = _reference_catalogs(broker)
         results = {}
+        failed = []
         with ThreadPoolExecutor(max_workers=8) as pool:
             for catalog, sources in pool.map(
                 lambda c: _cone_search_catalog(broker, c, ra, dec, radius, unit),
                 catalogs,
             ):
-                if sources:
+                if sources is None:
+                    failed.append(catalog)
+                elif sources:
                     results[catalog] = sources
+        if kwargs.get("include_catalog_status"):
+            return {
+                "catalogs_searched": [
+                    catalog for catalog in catalogs if catalog not in failed
+                ],
+                "catalogs_failed": failed,
+                "matches": results,
+            }
         return results
+
+    similarity_surveys = ("ZTF",)
 
     @staticmethod
     def similar_objects(broker, object_id, session, top_k=10, **kwargs):
-        if survey_from_object_id(object_id, ["ZTF"]) != "ZTF":
+        if survey_from_object_id(object_id, BOOMBROKER.similarity_surveys) != "ZTF":
             return []
         programids = _programids(kwargs, "ZTF")
         if programids is None:
@@ -1284,7 +1324,7 @@ class BOOMBROKER(BrokerAPI):
             )
         except requests.HTTPError as e:
             if e.response is not None and e.response.status_code == 404:
-                return []
+                return None
             raise
         if isinstance(neighbors, dict):
             neighbors = neighbors.get("neighbors")
@@ -1332,6 +1372,7 @@ class BOOMBROKER(BrokerAPI):
         from baselayer.app.models import async_plain_session_factory
 
         from ..models import Filter
+        from ..utils.gcn_crossmatch import association_detection
         from ..utils.sso_ingest import sso_filter_targets
 
         altdata = broker.altdata or {}
@@ -1362,7 +1403,16 @@ class BOOMBROKER(BrokerAPI):
                                 boom_map[boom["filter_id"]] = f.id
                         # Filters marked `altdata['sso']` route their alerts to the
                         # solar-system ingest instead of the sidereal one.
-                        cache["links"] = boom_map, sso_filter_targets(filters)
+                        association_filter_ids = {
+                            f.id
+                            for f in filters
+                            if association_detection(f) is not None
+                        }
+                        cache["links"] = (
+                            boom_map,
+                            sso_filter_targets(filters),
+                            association_filter_ids,
+                        )
                 except Exception as e:
                     if not cache:
                         raise
@@ -1447,14 +1497,19 @@ class BOOMBROKER(BrokerAPI):
 
                 survey = _record_survey(record)
                 data = _normalize_boom_alert(record)
-                boom_map, sso_targets = await filter_links()
+                boom_map, sso_targets, association_filter_ids = await filter_links()
                 # Route to the skyportal Filters mapped to the passing BOOM filters.
                 passed = [
                     boom_map[f["filter_id"]]
                     for f in (record.get("filters") or [])
                     if f.get("filter_id") in boom_map
                 ]
-                filter_ids = passed or default_filter_ids
+                # These filters need the event-specific association before scanning.
+                filter_ids = [
+                    fid
+                    for fid in (passed or default_filter_ids)
+                    if fid not in association_filter_ids
+                ]
 
                 # Carry each passing filter's annotations (a JSON string from BOOM)
                 # through to the ingest so it becomes a filter annotation on the obj.
@@ -1506,6 +1561,7 @@ class BOOMBROKER(BrokerAPI):
                                 fetch_history=lambda s, d: asyncio.to_thread(
                                     _fetch_sso_history, broker, s, d
                                 ),
+                                cutouts=cutouts,
                             )
                         elif sidereal_ids:
                             await save_object_as_candidate(
@@ -1557,11 +1613,7 @@ class BOOMBROKER(BrokerAPI):
         elements = kwargs.get("elements", "schema")
         if elements == "schema":
             survey = _survey(kwargs)
-            # BOOM's schema describes the packet; a pipeline runs against
-            # the document BOOM enriched. Fill in what it writes and does
-            # not yet declare.
-            schema = _request(broker, "GET", f"filters/schemas/{survey}")
-            return {"schema": annotate_schema(supplement_schema(schema))}
+            return {"schema": _request(broker, "GET", f"filters/schemas/{survey}")}
         name = kwargs.get("name")
         db = _modules_db(broker)
         if db is None:
@@ -1682,9 +1734,8 @@ class BOOMBROKER(BrokerAPI):
         survey = kwargs.get("survey")
         if survey is None and kwargs.get("selectedCollection"):
             survey = str(kwargs["selectedCollection"]).split("_")[0]
-        survey = survey or _survey(kwargs)
 
-        programids = _programids(kwargs, survey)
+        stream_altdata = None
         if kwargs.get("filter_id") is not None:
             import sqlalchemy as sa
             from sqlalchemy.orm import joinedload
@@ -1697,12 +1748,19 @@ class BOOMBROKER(BrokerAPI):
                 .where(Filter.id == int(kwargs["filter_id"]))
             )
             if f is not None and f.stream and isinstance(f.stream.altdata, dict):
-                selector = f.stream.altdata.get("selector") or []
-                programids = (
-                    list(selector)
-                    if programids is None
-                    else sorted(set(selector) & set(programids))
-                )
+                stream_altdata = f.stream.altdata
+        if survey is None and stream_altdata and stream_altdata.get("collection"):
+            survey = str(stream_altdata["collection"]).split("_")[0].upper()
+        survey = survey or _survey(kwargs)
+
+        programids = _programids(kwargs, survey)
+        if stream_altdata is not None:
+            selector = stream_altdata.get("selector") or []
+            programids = (
+                list(selector)
+                if programids is None
+                else sorted(set(selector) & set(programids))
+            )
 
         if programids is None:
             # BOOM rejects an empty permissions map, so an unrestricted user

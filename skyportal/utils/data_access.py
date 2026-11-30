@@ -26,6 +26,7 @@ from ..models import (
     Stream,
     StreamPhotometry,
     StreamSharingService,
+    Taxonomy,
     Team,
     Thumbnail,
     Token,
@@ -629,6 +630,22 @@ def classification_is_reportable(classification):
     return bool(classification.groups)
 
 
+def tns_report_group_ids(classification, saved_group_ids):
+    """A public classification counts for every group its source is saved to."""
+    if cfg["misc.public_group_name"] in {group.name for group in classification.groups}:
+        return saved_group_ids
+    return [group.id for group in classification.groups]
+
+
+def classes_under(hierarchy, parent, inside=False):
+    """``parent`` and every class below it in a taxonomy hierarchy."""
+    inside = inside or hierarchy.get("class") == parent
+    if inside and "class" in hierarchy:
+        yield hierarchy["class"]
+    for item in hierarchy.get("subclasses") or []:
+        yield from classes_under(item, parent, inside)
+
+
 async def classification_report_error(session, obj):
     """Why a TNS classification report for ``obj`` would fail in the queue, or
     None. Checked before queuing one, manually or automatically.
@@ -694,7 +711,10 @@ async def auto_classification_publishing_async(session, classification_id):
         sa.select(User).where(User.id == classification.author_id)
     )
     obj = classification.obj
-    group_ids = [group.id for group in classification.groups]
+    saved_group_ids = sa.select(Source.group_id).where(
+        Source.obj_id == obj.id, Source.active.is_(True)
+    )
+    group_ids = tns_report_group_ids(classification, saved_group_ids)
 
     stmt = (
         SharingServiceGroup.select(author)
@@ -708,11 +728,7 @@ async def auto_classification_publishing_async(session, classification_id):
             SharingServiceGroup.group_id.in_(group_ids),
             SharingServiceGroup.auto_share_classifications_to_tns.is_(True),
             # the queue only reports a source saved to one of these groups
-            SharingServiceGroup.group_id.in_(
-                sa.select(Source.group_id).where(
-                    Source.obj_id == obj.id, Source.active.is_(True)
-                )
-            ),
+            SharingServiceGroup.group_id.in_(saved_group_ids),
             SharingServiceGroupAutoPublisher.group_user_id.in_(
                 sa.select(GroupUser.id).where(
                     GroupUser.user_id == author.id,
@@ -758,9 +774,48 @@ async def auto_classification_publishing_async(session, classification_id):
         (s for s in existing if s.tns_status == "pending" and s.auto_submission),
         None,
     )
+    reported_ids = [s.tns_report_classification_id for s in existing]
+    reported = {
+        row.id: row
+        for row in await session.execute(
+            sa.select(
+                Classification.id,
+                Classification.classification,
+                User.is_bot,
+                Taxonomy.hierarchy,
+            )
+            .join(User, User.id == Classification.author_id)
+            .join(Taxonomy, Taxonomy.id == Classification.taxonomy_id)
+            .where(Classification.id.in_(reported_ids))
+        )
+    }
+    tns_type = tns_classification_id(classification.classification)
+    if author.is_bot:
+        for submission in existing:
+            reported_classification = reported.get(
+                submission.tns_report_classification_id
+            )
+            if reported_classification is None or reported_classification.is_bot:
+                continue
+            if (
+                submission is not pending
+                or tns_classification_id(reported_classification.classification)
+                == tns_type
+                or reported_classification.classification
+                in classes_under(
+                    reported_classification.hierarchy, classification.classification
+                )
+            ):
+                return
     if pending is not None:
         # Repoint rather than skip: MultipleClassificationsForm posts a
         # parent class before its child, and the child is the one to report.
+        repoint = {
+            "tns_report_classification_id": classification.id,
+            "user_id": author.id,
+        }
+        if author.is_bot:
+            repoint["tns_send_after"] = utcnow_naive()
         repointed = await session.execute(
             sa.update(SharingServiceSubmission)
             .where(
@@ -768,10 +823,7 @@ async def auto_classification_publishing_async(session, classification_id):
                 SharingServiceSubmission.tns_status == "pending",
                 SharingServiceSubmission.tns_payload.is_(None),
             )
-            .values(
-                tns_report_classification_id=classification.id,
-                user_id=author.id,
-            )
+            .values(**repoint)
         )
         await session.commit()
         if repointed.rowcount:
@@ -782,18 +834,9 @@ async def auto_classification_publishing_async(session, classification_id):
             return
     # A sent report blocks another of the same TNS type. One with no pinned
     # classification reported whichever was newest, so it blocks any.
-    reported_ids = [s.tns_report_classification_id for s in existing]
     if None in reported_ids:
         return
-    reported_types = {
-        tns_classification_id(reported)
-        for reported in await session.scalars(
-            sa.select(Classification.classification).where(
-                Classification.id.in_(reported_ids)
-            )
-        )
-    }
-    if tns_classification_id(classification.classification) in reported_types:
+    if tns_type in {tns_classification_id(r.classification) for r in reported.values()}:
         return
     spectrum = await session.scalar(
         Spectrum.select(author)
@@ -823,7 +866,9 @@ async def auto_classification_publishing_async(session, classification_id):
             tns_report_spectrum_id=spectrum.id,
             tns_send_after=utcnow_naive()
             + timedelta(
-                hours=sharing_service_group.auto_share_classifications_delay_hours
+                hours=0
+                if author.is_bot
+                else sharing_service_group.auto_share_classifications_delay_hours
             ),
             tns_status="pending",
         )
