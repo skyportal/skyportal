@@ -144,7 +144,7 @@ const FollowupRequestPage = () => {
       {tabIndex === 1 && (
         <DefaultFollowupRequestList
           default_followup_requests={defaultFollowupRequestList}
-          deletePermission={
+          managePermission={
             currentUser?.permissions?.includes("System admin") ||
             currentUser?.permissions?.includes("Manage allocations") ||
             false
