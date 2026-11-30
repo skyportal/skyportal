@@ -745,6 +745,9 @@ def _default_analysis_rerun_blocked(analysis_service_id, obj_id):
         Photometry.obj_id == ObjAnalysis.obj_id,
         Photometry.created_at > ObjAnalysis.created_at,
         Photometry.snr > cfg["misc.photometry_detection_threshold_nsigma"],
+        func.coalesce(Photometry.origin, "").not_in(
+            ["fp", "forced phot", "forced photometry", "forcedphot", "alert_fp"]
+        ),
     )
     return or_(
         sa.exists().where(
