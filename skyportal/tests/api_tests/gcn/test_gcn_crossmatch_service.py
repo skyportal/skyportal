@@ -22,6 +22,7 @@ from astropy.time import Time
 
 from baselayer.app import models
 from skyportal.broker_apis import GENERICBROKER
+from skyportal.broker_apis._save import save_object_photometry
 from skyportal.models import (
     Annotation,
     Candidate,
@@ -31,6 +32,7 @@ from skyportal.models import (
     GcnEventObj,
     GcnTag,
     Group,
+    GroupPhotometry,
     Instrument,
     Localization,
     Obj,
@@ -953,6 +955,64 @@ def test_crossmatch_ingests_photometry_for_a_match(
             sa.select(Photometry).where(Photometry.obj_id == obj_id)
         ).all()
     assert len(points) > 0, "the match was saved without any photometry"
+
+
+def test_crossmatch_shares_photometry_with_the_filter_group(
+    broker,
+    crossmatch_filter,
+    crossmatch_event,
+    ztf_instrument,
+    monkeypatch,
+):
+    """The filter's group scans the candidate, so it must be able to read every
+    point of its light curve, including points another ingest stored first."""
+    dateobs, _, ra, dec = crossmatch_event
+    event_jd = float(Time(dateobs).jd)
+    filter_group_id = crossmatch_filter.group_id
+
+    obj_id = _unique_id("XM_share")
+    history = [
+        {
+            "magpsf": mag,
+            "sigmapsf": 0.1,
+            "jd": event_jd + dt,
+            "band": "ztfg",
+            "ra": ra,
+            "dec": dec,
+            "programid": 2,
+        }
+        for mag, dt in ((19.4, -1.0), (19.1, 0.1))
+    ]
+    alert = _alert(obj_id, ra, dec, event_jd + 0.2)
+
+    async def ingest_earlier_point():
+        async with models.async_plain_session_factory() as session:
+            user = await session.get(User, 1)
+            await save_object_photometry(
+                {**alert, "prv_candidates": history[:1]}, "ZTF", session, user
+            )
+
+    asyncio.run(ingest_earlier_point())
+
+    _stub_provider_with_photometry(monkeypatch, [alert], {}, ra, dec, history)
+    asyncio.run(run_cycle({"archival": False}))
+
+    with models.DBSession() as session:
+        point_ids = set(
+            session.scalars(
+                sa.select(Photometry.id).where(Photometry.obj_id == obj_id)
+            ).all()
+        )
+        shared_ids = set(
+            session.scalars(
+                sa.select(GroupPhotometry.photometr_id).where(
+                    GroupPhotometry.group_id == filter_group_id,
+                    GroupPhotometry.photometr_id.in_(point_ids),
+                )
+            ).all()
+        )
+    assert len(point_ids) == len(history), point_ids
+    assert shared_ids == point_ids, "the filter's group cannot read every point"
 
 
 def test_annotation_records_how_deep_in_the_localization_a_match_is(
