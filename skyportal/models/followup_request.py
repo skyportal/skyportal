@@ -126,6 +126,13 @@ class DefaultFollowupRequest(Base):
         sa.String, unique=True, nullable=False, doc="Default followup name"
     )
 
+    active = sa.Column(
+        sa.Boolean,
+        nullable=False,
+        server_default="true",
+        doc="Whether this default follow-up request is triggered.",
+    )
+
     source_filter = sa.Column(
         psql.JSONB,
         nullable=False,
