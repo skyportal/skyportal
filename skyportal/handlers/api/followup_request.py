@@ -2790,6 +2790,7 @@ class DefaultFollowupRequestHandler(BaseHandler):
                 validity_days=validity_days,
                 comment=data.get("comment", None),
                 implements_update=data.get("implements_update", True),
+                active=data.get("active", True),
             )
             default_followup_request.target_groups = target_groups
 
@@ -2972,6 +2973,9 @@ class DefaultFollowupRequestHandler(BaseHandler):
 
             if "implements_update" in data:
                 default_followup_request.implements_update = data["implements_update"]
+
+            if data.get("active") is not None:
+                default_followup_request.active = data["active"]
 
             if "target_group_ids" in data:
                 target_groups = (

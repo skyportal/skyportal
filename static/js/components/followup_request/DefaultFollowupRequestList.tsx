@@ -6,13 +6,17 @@ import Dialog from "@mui/material/Dialog";
 import DialogContent from "@mui/material/DialogContent";
 import DialogTitle from "@mui/material/DialogTitle";
 import IconButton from "@mui/material/IconButton";
+import Switch from "@mui/material/Switch";
 import Tooltip from "@mui/material/Tooltip";
 import AddIcon from "@mui/icons-material/Add";
 import DeleteIcon from "@mui/icons-material/Delete";
 
 import { showNotification } from "baselayer/components/Notifications";
 import { useAppDispatch } from "../../types/hooks";
-import { useDeleteDefaultFollowupRequestMutation } from "../../ducks/default_followup_requests";
+import {
+  useDeleteDefaultFollowupRequestMutation,
+  useUpdateDefaultFollowupRequestMutation,
+} from "../../ducks/default_followup_requests";
 import { useGetGroupsQuery } from "../../ducks/groups";
 import { useGetTelescopesQuery } from "../../ducks/telescopes";
 import { useGetInstrumentsQuery } from "../../ducks/instruments";
@@ -42,12 +46,14 @@ const DefaultFollowupRequestToolbar = ({ onAdd }: { onAdd?: () => void }) => (
 
 interface DefaultFollowupRequestListProps {
   default_followup_requests: any[];
-  deletePermission: boolean;
+  managePermission: boolean;
 }
+
+const INACTIVE_ROW_CLASS = "inactive-default-followup";
 
 const DefaultFollowupRequestList = ({
   default_followup_requests,
-  deletePermission,
+  managePermission,
 }: DefaultFollowupRequestListProps) => {
   const dispatch = useAppDispatch();
   const isReadOnly = useIsReadOnly();
@@ -56,6 +62,8 @@ const DefaultFollowupRequestList = ({
   const groups = useGetGroupsQuery().data?.all;
   const [deleteDefaultFollowupRequestMutation] =
     useDeleteDefaultFollowupRequestMutation();
+  const [updateDefaultFollowupRequest] =
+    useUpdateDefaultFollowupRequestMutation();
   const [newDialogOpen, setNewDialogOpen] = useState(false);
   const [idToDelete, setIdToDelete] = useState<number | null>(null);
 
@@ -68,10 +76,38 @@ const DefaultFollowupRequestList = ({
       })
       .catch(() => {});
 
+  const setActive = (id: number, active: boolean) =>
+    updateDefaultFollowupRequest({ id, active })
+      .unwrap()
+      .then(() =>
+        dispatch(
+          showNotification(
+            `Default follow-up request ${active ? "enabled" : "disabled"}`,
+          ),
+        ),
+      )
+      .catch(() => {});
+
   const instrumentOf = (allocation: any) =>
     instrumentList.find(({ id }) => id === allocation.instrument_id);
 
   const columns: any[] = [
+    {
+      field: "active",
+      headerName: "Active",
+      width: 80,
+      renderCell: ({ row }: any) => (
+        <Switch
+          size="small"
+          checked={row.active}
+          disabled={!managePermission || isReadOnly}
+          onChange={(event) => setActive(row.id, event.target.checked)}
+          slotProps={{
+            input: { "aria-label": `Active ${row.default_followup_name}` },
+          }}
+        />
+      ),
+    },
     {
       field: "allocation",
       headerName: "Allocation",
@@ -158,7 +194,7 @@ const DefaultFollowupRequestList = ({
       sortable: false,
       renderCell: ({ row }: any) => <JsonCell data={row.source_filter} />,
     },
-    deletePermission && {
+    managePermission && {
       field: "manage",
       headerName: " ",
       minWidth: 60,
@@ -177,7 +213,14 @@ const DefaultFollowupRequestList = ({
       <StyledDataGrid
         height={FULL_PAGE_HEIGHT_WITH_TABS}
         getRowHeight={() => "auto"}
-        sx={PLAIN_LINKS_SX}
+        getRowClassName={({ row }: any) =>
+          row.active ? "" : INACTIVE_ROW_CLASS
+        }
+        sx={{
+          ...PLAIN_LINKS_SX,
+          [`& .${INACTIVE_ROW_CLASS} .MuiDataGrid-cell:not([data-field="active"])`]:
+            { opacity: 0.5 },
+        }}
         rows={default_followup_requests}
         columns={columns}
         slots={{ toolbar: DefaultFollowupRequestToolbar }}

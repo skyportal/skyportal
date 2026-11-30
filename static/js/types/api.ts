@@ -28684,6 +28684,8 @@ export interface components {
             allocation_id: number;
             /** @description Default followup name */
             default_followup_name: string;
+            /** @description Whether this default follow-up request is triggered. */
+            active?: boolean;
             /** @description Source filter for default follow-up request. */
             source_filter: {
                 [key: string]: unknown;
@@ -28729,6 +28731,8 @@ export interface components {
             allocation_id: number;
             /** @description Default followup name */
             default_followup_name: string;
+            /** @description Whether this default follow-up request is triggered. */
+            active?: boolean;
             /** @description Source filter for default follow-up request. */
             source_filter: {
                 [key: string]: unknown;
@@ -45427,6 +45431,12 @@ export interface components {
              * @default null
              */
             implements_update: boolean | null;
+            /**
+             * Active
+             * @description Whether this default follow-up request is triggered.
+             * @default true
+             */
+            active: boolean;
         };
         /**
          * DefaultFollowupRequestPostResponse
@@ -45553,6 +45563,12 @@ export interface components {
              * @default null
              */
             implements_update: boolean | null;
+            /**
+             * Active
+             * @description Whether this default follow-up request is triggered.
+             * @default null
+             */
+            active: boolean | null;
         };
         /** DefaultGcnTagPostBody */
         DefaultGcnTagPostBody: {
