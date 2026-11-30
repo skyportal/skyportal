@@ -1,7 +1,7 @@
 """IGWN GCN event aliases
 
 Revision ID: 55e710a1d2bd
-Revises: 6ded63ba3f9e
+Revises: 651b3445fc03
 Create Date: 2026-11-29
 
 Renames the LVC# prefix of gravitational-wave event aliases to IGWN#.
@@ -11,7 +11,7 @@ from alembic import op
 
 # revision identifiers, used by Alembic.
 revision = "55e710a1d2bd"
-down_revision = "6ded63ba3f9e"
+down_revision = "651b3445fc03"
 branch_labels = None
 depends_on = None
 
