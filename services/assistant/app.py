@@ -138,7 +138,12 @@ def _rpc(token, method, params, timeout, tool_name=None):
         except requests.exceptions.ConnectionError:
             if url == urls[-1]:
                 raise
-    payload = response.json()
+    try:
+        payload = response.json()
+    except ValueError:
+        raise RuntimeError(
+            f"MCP call failed with HTTP {response.status_code}"
+        ) from None
     if "error" in payload:
         raise RuntimeError(payload["error"].get("message", "MCP call failed"))
     if "result" not in payload:
