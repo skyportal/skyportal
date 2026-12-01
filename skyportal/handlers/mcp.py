@@ -2000,6 +2000,33 @@ async def convert_time(handler, args):
     }
 
 
+SORTED_PREVIEW_FIELDS = (
+    "objectId",
+    "candid",
+    "candidate.jd",
+    "candidate.ra",
+    "candidate.dec",
+    "candidate.magpsf",
+    "candidate.sigmapsf",
+    "candidate.band",
+    "candidate.drb",
+    "candidate.reliability",
+    "candidate.ndethist",
+)
+
+
+def _with_sorted_preview_fields(pipeline, sort_by):
+    """End a sorted preview on a few fields per alert, so a full page fits."""
+    if (
+        not isinstance(pipeline, list)
+        or sort_by == "candidate"
+        or (pipeline and "$project" in pipeline[-1])
+    ):
+        return pipeline
+    fields = dict.fromkeys((*SORTED_PREVIEW_FIELDS, sort_by), 1)
+    return [*pipeline, {"$project": fields}]
+
+
 @tool(
     "run_broker_filter",
     "Preview which alerts a pipeline passes, without saving anything. The way "
@@ -2008,10 +2035,11 @@ async def convert_time(handler, args):
     "is what to tune a threshold against; a count of 0 comes with "
     "window_has_alerts, false when the stream has no alerts at all in the "
     "window, which no cut explains. Pass sort_by to get the alerts "
-    "themselves. A pipeline broker needs both start_jd and end_jd. Pass dateobs "
-    "to bound the search by a GCN event's credible region, as the crossmatch "
-    "service does; a counterpart filter previewed without it runs against the "
-    "whole sky and passes far more than it would in production.",
+    "themselves, each with its main candidate fields unless the pipeline ends "
+    "in its own $project. A pipeline broker needs both start_jd and end_jd. "
+    "Pass dateobs to bound the search by a GCN event's credible region, as the "
+    "crossmatch service does; a counterpart filter previewed without it runs "
+    "against the whole sky and passes far more than it would in production.",
     {
         "broker_id": _prop("integer", "Broker ID."),
         "pipeline": _prop(
@@ -2055,6 +2083,10 @@ async def convert_time(handler, args):
 async def run_broker_filter(handler, args):
     broker_id = args.pop("broker_id")
     _reject_expr_comparisons(args.get("pipeline"))
+    if args.get("sort_by"):
+        args["pipeline"] = _with_sorted_preview_fields(
+            args.get("pipeline"), args["sort_by"]
+        )
     # A window nobody chose is the last day, rather than one guessed from
     # memory: a stale JD is rejected by the broker as an opaque 400, and the
     # caller cannot tell that from a pipeline that matches nothing.
