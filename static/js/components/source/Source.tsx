@@ -1056,9 +1056,7 @@ const SourceContent = ({ source }: SourceContentProps) => {
                 />
               )}
               {!isReadOnly && <RequestDataAccess sourceID={source.id} />}
-              {(!source.tns_name || source.withhold_from_tns) && (
-                <WithholdFromTNS source={source} readOnly={isReadOnly} />
-              )}
+              <WithholdFromTNS source={source} readOnly={isReadOnly} />
             </Box>
             {showStarList && <StarList sourceId={source.id} />}
             {showSummary &&
