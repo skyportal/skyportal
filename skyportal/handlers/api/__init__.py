@@ -73,6 +73,7 @@ from .classification import (
     ObjClassificationHandler,
     ObjClassificationQueryHandler,
 )
+from .classification_queue import ClassificationQueueHandler
 from .color_mag import ObjColorMagHandler
 from .comment import CommentAttachmentHandler, CommentChannelHandler, CommentHandler
 from .comment_attachment import CommentAttachmentUpdateHandler

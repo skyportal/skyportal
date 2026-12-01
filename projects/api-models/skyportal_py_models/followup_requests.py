@@ -796,11 +796,54 @@ class PhotometryRequestGetQuery(BaseModel):
     )
 
 
+class ClassificationQueueGetQuery(BaseModel):
+    """Query parameters for the sources awaiting classification."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    days: int = Field(
+        default=30,
+        ge=1,
+        le=365,
+        description="Only include follow-up requests created in the last `days` days. Defaults to 30.",
+    )
+    completedDays: int = Field(
+        default=14,
+        ge=0,
+        le=365,
+        description="Keep completed requests and assignments changed in the last `completedDays` days. Defaults to 14.",
+    )
+    sourceID: str | None = Field(
+        default=None, description="Portion of the source ID to filter on"
+    )
+    instrumentIDs: list[int] = Field(
+        default_factory=list,
+        description="Comma-separated list of instrument IDs to filter on",
+    )
+    groupIDs: list[int] = Field(
+        default_factory=list,
+        description="Comma-separated list of group IDs the source must be saved to",
+    )
+    purpose: AssignmentPurpose | None = Field(
+        default=None,
+        description="Only keep observing run assignments with this purpose",
+    )
+    multipleOnly: bool = Field(
+        default=False,
+        description="Only include sources awaiting on more than one instrument",
+    )
+    pageNumber: int = Field(default=1, ge=1, description="Page number")
+    numPerPage: int = Field(
+        default=25, ge=1, le=500, description="Number of sources per page"
+    )
+
+
 __all__ = [
     "MAX_FOLLOWUP_REQUESTS",
     "AssignmentPostBody",
     "AssignmentPostResponse",
     "AssignmentPutBody",
+    "ClassificationQueueGetQuery",
     "FollowupRequestGetQuery",
     "FollowupRequestPostBody",
     "FollowupRequestPostResponse",
