@@ -1873,7 +1873,7 @@ class BOOMBROKER(BrokerAPI):
         # bare 400: the caller sees a filter that will not preview and cannot
         # tell that from a pipeline it dislikes. Walk it in slices and add them
         # up, as the sorted branch above already does.
-        total, res = 0, None
+        total, capped, res = 0, False, None
         windows = _jd_windows(
             payload["start_jd"], payload["end_jd"], MAX_TEST_WINDOW_DAYS
         )
@@ -1887,6 +1887,10 @@ class BOOMBROKER(BrokerAPI):
             )
             if isinstance(res, dict):
                 total += res.get("count") or 0
+                capped = capped or bool(res.get("capped"))
         if not isinstance(res, dict):
             return res
-        return {**_whole_window(res, windows), "count": total}
+        res = {**_whole_window(res, windows), "count": total}
+        if capped:
+            res["capped"] = True
+        return res
