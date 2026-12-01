@@ -171,6 +171,7 @@ def test_mcp_tools_list(view_only_token):
         "get_groups",
         "list_forced_photometry_allocations",
         "get_forced_photometry_request",
+        "search_literature",
     }
     tools = {t["name"]: t for t in result["tools"]}
     for t in tools.values():
