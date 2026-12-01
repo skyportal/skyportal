@@ -194,6 +194,17 @@ def _jd_windows(start_jd, end_jd, max_days):
     return windows
 
 
+def _whole_window(res, windows):
+    """A sliced test's response, without the last slice's pipeline: its JD cut
+    reads as the whole window having been narrowed."""
+    if len(windows) < 2:
+        return res
+    return {
+        **{key: value for key, value in res.items() if key != "pipeline"},
+        "slices": len(windows),
+    }
+
+
 def _programids(kwargs, survey):
     """The programids the requester may see for ``survey``.
 
@@ -1791,11 +1802,10 @@ class BOOMBROKER(BrokerAPI):
             # makes even a capped preview scan everything; this stops early.
             limit = int(kwargs.get("limit") or 50)
             results, res = [], None
-            for start_jd, end_jd in reversed(
-                _jd_windows(
-                    payload["start_jd"], payload["end_jd"], MAX_TEST_WINDOW_DAYS
-                )
-            ):
+            windows = _jd_windows(
+                payload["start_jd"], payload["end_jd"], MAX_TEST_WINDOW_DAYS
+            )
+            for start_jd, end_jd in reversed(windows):
                 res = _request(
                     broker,
                     "POST",
@@ -1818,7 +1828,7 @@ class BOOMBROKER(BrokerAPI):
                 return res
             results = results[:limit]
             return {
-                **res,
+                **_whole_window(res, windows),
                 "results": results,
                 "alerts": _passing_alerts(broker, survey, results),
             }
@@ -1836,12 +1846,10 @@ class BOOMBROKER(BrokerAPI):
             res = None
             sort_order = kwargs.get("sort_order", "Descending")
             limit = kwargs.get("limit", 50)
-            window_args = (
-                payload["start_jd"],
-                payload["end_jd"],
-                MAX_TEST_WINDOW_DAYS,
+            windows = _jd_windows(
+                payload["start_jd"], payload["end_jd"], MAX_TEST_WINDOW_DAYS
             )
-            for start_jd, end_jd in _jd_windows(*window_args):
+            for start_jd, end_jd in windows:
                 res = _request(
                     broker,
                     "POST",
@@ -1857,18 +1865,19 @@ class BOOMBROKER(BrokerAPI):
             if isinstance(res, dict):
                 # limit is per request, so a sliced window would otherwise return
                 # slices x limit rows: re-sort the union and honour it once.
-                if len(_jd_windows(*window_args)) > 1:
+                if len(windows) > 1:
                     results = _top_n(results, payload["sort_by"], sort_order, limit)
-                return {**res, "results": results}
+                return {**_whole_window(res, windows), "results": results}
             return res
         # The same cap applies to a count, and BOOM rejects a wider window as a
         # bare 400: the caller sees a filter that will not preview and cannot
         # tell that from a pipeline it dislikes. Walk it in slices and add them
         # up, as the sorted branch above already does.
         total, res = 0, None
-        for start_jd, end_jd in _jd_windows(
+        windows = _jd_windows(
             payload["start_jd"], payload["end_jd"], MAX_TEST_WINDOW_DAYS
-        ):
+        )
+        for start_jd, end_jd in windows:
             res = _request(
                 broker,
                 "POST",
@@ -1878,4 +1887,6 @@ class BOOMBROKER(BrokerAPI):
             )
             if isinstance(res, dict):
                 total += res.get("count") or 0
-        return {**res, "count": total} if isinstance(res, dict) else res
+        if not isinstance(res, dict):
+            return res
+        return {**_whole_window(res, windows), "count": total}
