@@ -12,9 +12,11 @@ default analysis -- which now passes the gate and submits. Once a good run lands
 the source is skipped.
 """
 
+import socket
 import time
 import traceback
 from datetime import timedelta
+from urllib.parse import urlparse
 
 import sqlalchemy as sa
 from sqlalchemy.orm import selectinload
@@ -43,6 +45,16 @@ log = make_log("analysis_rerun")
 _RR = cfg.get("analysis_rerun", {}) or {}
 INTERVAL = int(_RR.get("interval_seconds", 3600))
 LOOKBACK_DAYS = int(_RR.get("lookback_days", 14))
+
+
+def _listening(url):
+    parsed = urlparse(url)
+    port = parsed.port or (443 if parsed.scheme == "https" else 80)
+    try:
+        socket.create_connection((parsed.hostname, port), timeout=5).close()
+    except OSError:
+        return False
+    return True
 
 
 def _sweep_default_analysis(session, default_analysis, cutoff):
@@ -126,7 +138,14 @@ def sweep():
             )
         ).all()
         log(f"{len(default_analyses)} gated default analysis(es) to sweep")
+        listening = {}
         for default_analysis in default_analyses:
+            analysis_service = default_analysis.analysis_service
+            if analysis_service.id not in listening:
+                listening[analysis_service.id] = _listening(analysis_service.url)
+            if not listening[analysis_service.id]:
+                log(f"{analysis_service.name}: {analysis_service.url} not listening")
+                continue
             try:
                 _sweep_default_analysis(session, default_analysis, cutoff)
             except Exception as e:

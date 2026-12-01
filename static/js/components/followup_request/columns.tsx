@@ -1,4 +1,6 @@
+import type { ReactNode } from "react";
 import { Link } from "react-router-dom";
+import Box from "@mui/material/Box";
 import Chip from "@mui/material/Chip";
 import Tooltip from "@mui/material/Tooltip";
 import dayjs from "dayjs";
@@ -6,7 +8,6 @@ import relativeTime from "dayjs/plugin/relativeTime";
 import utc from "dayjs/plugin/utc";
 
 import JsonCell from "../JsonCell";
-import WatcherButton from "./WatcherButton";
 import { statusColor } from "./status";
 
 dayjs.extend(relativeTime);
@@ -55,12 +56,15 @@ export const allocationColumn = linkColumn(
   (row) => `/allocation/${row.allocation?.id}`,
 );
 
-export const objectColumn = linkColumn(
-  "obj",
-  "Object",
-  (row) => row.obj_id,
-  (row) => `/source/${row.obj_id}`,
-);
+export const objectColumn = {
+  ...linkColumn(
+    "obj",
+    "Object",
+    (row) => row.obj_id,
+    (row) => `/source/${row.obj_id}`,
+  ),
+  minWidth: 140,
+};
 
 export const statusColumn = {
   field: "status",
@@ -105,13 +109,23 @@ export const transactionsColumn = {
   renderCell: ({ row }: any) => <JsonCell data={row.transactions} />,
 };
 
-export const watcherColumn = (refresh: boolean) => ({
-  field: "watcher",
-  headerName: "Watch?",
-  minWidth: 80,
+export const actionsColumn = (
+  field: string,
+  headerName: string,
+  width: number,
+  render: (row: any) => ReactNode,
+) => ({
+  field,
+  headerName,
+  renderHeader: () => null,
+  width,
+  hideable: false,
   sortable: false,
   filterable: false,
+  disableColumnMenu: true,
   renderCell: ({ row }: any) => (
-    <WatcherButton followupRequest={row} refresh={refresh} />
+    <Box sx={{ display: "flex", alignItems: "center", height: "100%" }}>
+      {render(row)}
+    </Box>
   ),
 });

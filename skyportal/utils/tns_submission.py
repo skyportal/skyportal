@@ -336,6 +336,13 @@ def _credited(external, people, default=None):
     return ", ".join(name for name in names if name) or (default or "")
 
 
+def _robotic_observer(spectrum):
+    robot = getattr(spectrum.instrument, "default_observer", None)
+    request = getattr(spectrum, "followup_request", None)
+    requester = _credited(None, [request.requester]) if robot and request else ""
+    return ", ".join(name for name in (requester, robot) if name)
+
+
 def build_tns_classification_report(
     iau_name,
     classification,
@@ -399,9 +406,7 @@ def build_tns_classification_report(
         # instrument's spectra name none, so the instrument's own default is
         # the last word before the field would go out empty.
         "observer": _credited(
-            external_observer,
-            spectrum.observers,
-            getattr(spectrum.instrument, "default_observer", None),
+            external_observer, spectrum.observers, _robotic_observer(spectrum)
         ),
         "reducer": _credited(external_reducer, spectrum.reducers),
         "spectypeid": tns_spectrum_type_id(spectrum.type),

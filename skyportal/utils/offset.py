@@ -1446,6 +1446,7 @@ def get_finding_chart(
     zscale_krej=2.5,
     extra_display_string="",
     use_cache=True,
+    link_starlist=True,
     **offset_star_kwargs,
 ):
     """Create a finder chart suitable for spectroscopic observations of
@@ -1481,6 +1482,8 @@ def get_finding_chart(
         What else to show for the source itself in the chart (e.g. proper motion)
     use_cache : bool, optional
         Cache finding charts to disk. Also provides a public URL to the cached finding chart
+    link_starlist : bool, optional
+        Show the URL of the source's starlist endpoint under the chart
     **offset_star_kwargs : dict, optional
         Other parameters passed to `get_nearby_offset_stars`
 
@@ -1512,6 +1515,7 @@ def get_finding_chart(
             zscale_contrast=zscale_contrast,
             zscale_krej=zscale_krej,
             extra_display_string=extra_display_string,
+            link_starlist=link_starlist,
             **offset_star_kwargs,
         )
         value = finding_charts_cache[cache_key]
@@ -1635,6 +1639,7 @@ def get_finding_chart(
                     tick_offset=tick_offset,
                     tick_length=tick_length,
                     fallback_image_source=None,
+                    link_starlist=link_starlist,
                     **offset_star_kwargs,
                 )
 
@@ -1686,8 +1691,11 @@ def get_finding_chart(
     starlist_str = (
         f"# Note: {origin} used for offset star positions\n"
         "# Note: spacing in starlist many not copy/paste correctly in PDF\n"
-        + "#       you can get starlist directly from"
-        + f" {starlist_url}\n"
+        + (
+            f"#       you can get starlist directly from {starlist_url}\n"
+            if link_starlist
+            else ""
+        )
         + (f"{first_line}\n" if first_line else "")
         + "\n".join([x["str"] for x in star_list])
     )
