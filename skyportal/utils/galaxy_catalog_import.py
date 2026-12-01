@@ -83,6 +83,21 @@ def delete_load(session, catalog_id, created_at):
             return
 
 
+def refresh_statistics(session):
+    """Re-sample the columns the batch duplicate check filters on.
+
+    Without fresh statistics the planner takes a growing catalog for an empty
+    one and scans all of its rows for every batch. A busy table only delays this,
+    so a lock wait longer than a few seconds skips it.
+    """
+    try:
+        session.execute(sa.text("SET LOCAL lock_timeout = '5s'"))
+        session.execute(sa.text("ANALYZE galaxys (catalog_id, name)"))
+        session.commit()
+    except sa.exc.OperationalError:
+        session.rollback()
+
+
 def valid_rows(chunk):
     missing = set(REQUIRED_COLUMNS) - set(chunk.columns)
     if missing:
@@ -221,6 +236,7 @@ def copy_galaxies(session, path, catalog_name, catalog_id, created_at):
                         f"Duplicate Galaxy name in {catalog_name}: {duplicate}"
                     )
             session.commit()
+            refresh_statistics(session)
     if not count:
         raise ValueError("No valid Galaxy rows to import")
     return count, blueshifted, skipped
