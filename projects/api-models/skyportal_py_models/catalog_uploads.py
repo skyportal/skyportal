@@ -60,3 +60,4 @@ class CatalogUploadStatus(BaseModel):
     received: dict[str, list[int]]
     result: CatalogUploadResult | None
     error: str | None
+    rows_loaded: int | None = None

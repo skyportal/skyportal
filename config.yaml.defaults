@@ -667,7 +667,7 @@ app:
 
         - name: Account applications
           icon: HowToReg
-          enabled_if: canDecideUserApplications # a /api/config flag
+          enabled_if: [canDecideUserApplications, canManageInvitations] # /api/config flags, any of them
           url: /user_applications
 
         - name: Deployments

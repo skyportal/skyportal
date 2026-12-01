@@ -15,6 +15,7 @@ import { showNotification } from "baselayer/components/Notifications";
 import { useAppDispatch } from "../../types/hooks";
 import ConfirmDeletionDialog from "../ConfirmDeletionDialog";
 import NewDefaultAnalysis from "./NewDefaultAnalysis";
+import { useGetGroupsQuery } from "../../ducks/groups";
 import {
   useGetDefaultAnalysesQuery,
   useDeleteDefaultAnalysisMutation,
@@ -26,17 +27,39 @@ const useStyles = makeStyles()(() => ({
   formHeader: { marginTop: "1.5rem" },
 }));
 
-// Human-readable trigger summary from a DefaultAnalysis source_filter.
-const describeTrigger = (sourceFilter: any): string => {
-  if (sourceFilter?.classifications?.length) {
-    return sourceFilter.classifications
-      .map((c: any) => `classified ${c.name} (p ≥ ${c.probability ?? 0})`)
-      .join(", ");
+// Human-readable conditions of a DefaultAnalysis source_filter.
+export const triggerLabels = (
+  sourceFilter: any,
+  groupName: (id: number) => string = (id) => `group ${id}`,
+): string[] => {
+  const filter = sourceFilter ?? {};
+  const labels: string[] = (filter.classifications ?? []).map(
+    (c: any) => `Classified ${c.name} (p ≥ ${c.probability ?? 0})`,
+  );
+  if (filter.spectrum) {
+    labels.push("New spectrum");
+    if (filter.group_id !== undefined) {
+      labels.push(`Shared with ${groupName(filter.group_id)}`);
+    }
+  } else if (filter.group_id !== undefined) {
+    labels.push(`Saved to ${groupName(filter.group_id)}`);
   }
-  if (sourceFilter?.group_id !== undefined) {
-    return `saved to group ${sourceFilter.group_id}`;
+  if (filter.wavelength_range) {
+    const [min, max] = filter.wavelength_range;
+    labels.push(`Covers ${min}–${max} Å`);
   }
-  return JSON.stringify(sourceFilter ?? {});
+  if (filter.excluded_group_ids?.length) {
+    labels.push(
+      `Not from ${filter.excluded_group_ids.map(groupName).join(", ")}`,
+    );
+  }
+  if (filter.gcn_tags?.length) {
+    labels.push(`GCN tag ${filter.gcn_tags.join(" or ")}`);
+  }
+  if (filter.notice_types?.length) {
+    labels.push(`Notice ${filter.notice_types.join(" or ")}`);
+  }
+  return labels.length ? labels : [JSON.stringify(filter)];
 };
 
 interface DefaultAnalysisListProps {
@@ -56,6 +79,9 @@ const DefaultAnalysisList = ({
     analysisService.id,
   );
   const [deleteDefaultAnalysis] = useDeleteDefaultAnalysisMutation();
+  const groups = useGetGroupsQuery().data?.all ?? [];
+  const groupName = (id: number) =>
+    groups.find((g: any) => g.id === id)?.name ?? `group ${id}`;
 
   const [toDelete, setToDelete] = useState<number | null>(null);
 
@@ -93,7 +119,9 @@ const DefaultAnalysisList = ({
           <TableBody>
             {(defaultAnalyses || []).map((da: any) => (
               <TableRow key={da.id}>
-                <TableCell>{describeTrigger(da.source_filter)}</TableCell>
+                <TableCell>
+                  {triggerLabels(da.source_filter, groupName).join(", ")}
+                </TableCell>
                 <TableCell>{da.stats?.daily_limit ?? ""}</TableCell>
                 <TableCell>
                   {(da.groups || []).map((g: any) => g.name).join(", ")}

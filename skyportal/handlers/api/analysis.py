@@ -2326,13 +2326,21 @@ class AnalysisUploadOnlyHandler(BaseHandler):
             return self.success(data={"id": analysis.id, "message": message})
 
 
+# The service ID is optional in the route only so GET can list every service's.
+SERVICE_ID_REQUIRED = "An analysis service ID is required."
+
+
 class DefaultAnalysisHandler(BaseHandler):
     # this handler is a handler to post and get default analyses
     # a DefaultAnalysis is a reference to an analysis service, and a set of parameters, and a set of source_filter, that are criteria
     # for a default analysis to be run on an object
 
     @auth_or_token
-    async def get(self, analysis_service_id: int, default_analysis_id: int):
+    async def get(
+        self,
+        analysis_service_id: int | None = None,
+        default_analysis_id: int | None = None,
+    ):
         """
         ---
         single:
@@ -2351,7 +2359,9 @@ class DefaultAnalysisHandler(BaseHandler):
                   schema: Error
         multiple:
           summary: Get all default analyses
-          description: Retrieve all default analyses
+          description: |
+            Retrieve the default analyses of an analysis service, or of every
+            service at /api/analysis_service/default_analysis.
           tags:
             - default analyses
           responses:
@@ -2364,6 +2374,9 @@ class DefaultAnalysisHandler(BaseHandler):
                 application/json:
                   schema: Error
         """
+
+        if analysis_service_id is None and default_analysis_id is not None:
+            return self.error(SERVICE_ID_REQUIRED)
 
         async with self.AsyncSession() as session:
             try:
@@ -2456,6 +2469,9 @@ class DefaultAnalysisHandler(BaseHandler):
                     application/json:
                         schema: Error
         """
+        if analysis_service_id is None:
+            return self.error(SERVICE_ID_REQUIRED)
+
         body = self.parse_body(DefaultAnalysisPostBody)
         try:
             analysis_service_id = int(analysis_service_id)
@@ -2673,6 +2689,9 @@ class DefaultAnalysisHandler(BaseHandler):
               application/json:
                 schema: Error
         """
+        if analysis_service_id is None:
+            return self.error(SERVICE_ID_REQUIRED)
+
         body = self.parse_body(DefaultAnalysisPatchBody)
         if default_analysis_id is None:
             return self.error("Missing required parameter: default_analysis_id")
@@ -2841,6 +2860,9 @@ class DefaultAnalysisHandler(BaseHandler):
               application/json:
                 schema: Error
         """
+        if analysis_service_id is None:
+            return self.error(SERVICE_ID_REQUIRED)
+
         if default_analysis_id is None:
             return self.error("Missing required parameter: default_analysis_id")
 

@@ -92,6 +92,15 @@ GCN_EVENT_OBJ_STATUSES = ("pending", "confirmed", "ambiguous", "rejected")
 INSTRUMENT_TYPES = ("imager", "spectrograph", "imaging spectrograph")
 MMA_DETECTOR_TYPES = ("gravitational-wave", "neutrino", "gamma-ray-burst", "x-ray")
 FOLLOWUP_PRIORITIES = ("1", "2", "3", "4", "5")
+# Follow-up statuses are free text set by each facility. A status belongs to the
+# first category with a word it contains (case-insensitive), else to "other".
+FOLLOWUP_STATUS_CATEGORIES = {
+    "failed": ("fail", "reject", "error", "throttl"),
+    "deleted": ("deleted",),
+    "complete": ("complete", "committed"),
+    "submitted": ("submitted",),
+    "pending": ("pending",),
+}
 ASSIGNMENT_PURPOSES = ("classification", "follow-up")
 
 ANALYSIS_TYPES = (

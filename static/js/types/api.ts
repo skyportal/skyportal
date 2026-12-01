@@ -453,7 +453,8 @@ export interface paths {
         };
         /**
          * Get all default analyses
-         * @description Retrieve all default analyses
+         * @description Retrieve the default analyses of an analysis service, or of every
+         *     service at /api/analysis_service/default_analysis.
          */
         get: {
             parameters: {
@@ -5992,8 +5993,12 @@ export interface paths {
                     requesters?: number[];
                     /** @description Threshold on request priority to include. If provided, filter by payload.priority >= priorityThreshold */
                     priorityThreshold?: number | null;
-                    /** @description String to match status of request against */
+                    /** @description Status category to filter by (complete, submitted, pending, failed, deleted or other), or any other string to match the status against. */
                     status?: string | null;
+                    /** @description Keep requests whose status is this reason, or starts with it followed by ": " (e.g. "rejected" matches "rejected: invalid token"). */
+                    statusReason?: string | null;
+                    /** @description Return the number of matching requests for each status, with the status's category, instead of the requests. */
+                    statusCounts?: boolean;
                     /** @description Boolean indicating whether to include associated thumbnails. Defaults to True. */
                     includeObjThumbnails?: boolean;
                     /** @description Field to sort by. Defaults to created_at. */
@@ -6346,7 +6351,8 @@ export interface paths {
         post?: never;
         /**
          * Delete a galaxy catalog
-         * @description <b>Permission(s) required:</b> <em>System admin (or System admin)</em><br><br>Delete a galaxy catalog
+         * @description <b>Permission(s) required:</b> <em>System admin (or System admin)</em><br><br>Delete a galaxy catalog. Sources hosted by its galaxies are kept
+         *     and their host link is cleared.
          */
         delete: {
             parameters: {
@@ -22753,6 +22759,11 @@ export interface paths {
                                  */
                                 canDecideUserApplications?: boolean;
                                 /**
+                                 * @description Boolean indicating whether the requesting user may
+                                 *     invite users and manage invitations.
+                                 */
+                                canManageInvitations?: boolean;
+                                /**
                                  * @description URL preamble used for forwarding slack notifications.
                                  *     The default is "https://hooks.slack.com/".
                                  */
@@ -28679,6 +28690,8 @@ export interface components {
             allocation_id: number;
             /** @description Default followup name */
             default_followup_name: string;
+            /** @description Whether this default follow-up request is triggered. */
+            active?: boolean;
             /** @description Source filter for default follow-up request. */
             source_filter: {
                 [key: string]: unknown;
@@ -28724,6 +28737,8 @@ export interface components {
             allocation_id: number;
             /** @description Default followup name */
             default_followup_name: string;
+            /** @description Whether this default follow-up request is triggered. */
+            active?: boolean;
             /** @description Source filter for default follow-up request. */
             source_filter: {
                 [key: string]: unknown;
@@ -45071,6 +45086,11 @@ export interface components {
             result: components["schemas"]["CatalogUploadResult"];
             /** Error */
             error: string | null;
+            /**
+             * Rows Loaded
+             * @default null
+             */
+            rows_loaded: number | null;
         };
         /**
          * CatalogQueryPostBody
@@ -45422,6 +45442,12 @@ export interface components {
              * @default null
              */
             implements_update: boolean | null;
+            /**
+             * Active
+             * @description Whether this default follow-up request is triggered.
+             * @default true
+             */
+            active: boolean;
         };
         /**
          * DefaultFollowupRequestPostResponse
@@ -45548,6 +45574,12 @@ export interface components {
              * @default null
              */
             implements_update: boolean | null;
+            /**
+             * Active
+             * @description Whether this default follow-up request is triggered.
+             * @default null
+             */
+            active: boolean | null;
         };
         /** DefaultGcnTagPostBody */
         DefaultGcnTagPostBody: {

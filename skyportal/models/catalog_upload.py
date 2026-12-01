@@ -20,6 +20,9 @@ catalog_uploads = sa.Table(
     sa.Column("status", sa.String(12), nullable=False, server_default="uploading"),
     sa.Column("result", JSONB),
     sa.Column("error", sa.String),
+    sa.Column("progress", JSONB),
+    sa.Column("lease_token", sa.String(36)),
+    sa.Column("lease_until", sa.DateTime(timezone=True)),
     sa.UniqueConstraint("owner_id", "fingerprint"),
 )
 
