@@ -72,7 +72,6 @@ from skyportal.handlers.api import (
     DataAvailabilityHandler,
     DatalabQueryHandler,
     DefaultAnalysisHandler,
-    DefaultAnalysisListHandler,
     DefaultFollowupRequestHandler,
     DefaultGcnTagHandler,
     DefaultObservationPlanRequestHandler,
@@ -356,8 +355,7 @@ skyportal_handlers = [
     (r"/api/allocation/report(/[0-9]+)", AllocationReportHandler),
     (r"/api/allocation/observation_plans/([0-9]+)", AllocationObservationPlanHandler),
     (r"/api/allocation(/.*)?", AllocationHandler),
-    (r"/api/analysis_service/([0-9]+)/default_analysis(/.*)?", DefaultAnalysisHandler),
-    (r"/api/default_analysis", DefaultAnalysisListHandler),
+    (r"/api/analysis_service(/[0-9]+)?/default_analysis(/.*)?", DefaultAnalysisHandler),
     (r"/api/analysis_service(/.*)?", AnalysisServiceHandler),
     (
         r"/api/(obj)/([0-9A-Za-z-_]+)/analysis_upload(/[0-9]+)?",

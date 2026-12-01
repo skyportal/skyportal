@@ -10,7 +10,6 @@ from .analysis import (
     AnalysisServiceHandler,
     AnalysisUploadOnlyHandler,
     DefaultAnalysisHandler,
-    DefaultAnalysisListHandler,
 )
 from .annotation import AnnotationHandler
 from .annotation_services import (

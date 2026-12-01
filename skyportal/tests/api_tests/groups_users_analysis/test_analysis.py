@@ -284,12 +284,24 @@ def test_get_default_analyses_of_all_services(super_admin_token, public_group):
         assert status == 200
         default_analysis_ids.append(data["data"]["id"])
 
-    status, data = api("GET", "default_analysis", token=super_admin_token)
+    status, data = api(
+        "GET", "analysis_service/default_analysis", token=super_admin_token
+    )
     assert status == 200
     listed = {d["id"]: d for d in data["data"]}
     for default_analysis_id in default_analysis_ids:
         assert default_analysis_id in listed
         assert listed[default_analysis_id]["groups"][0]["id"] == public_group.id
+
+    # Writes still need a service ID.
+    status, data = api(
+        "POST",
+        "analysis_service/default_analysis",
+        data={"source_filter": {"group_id": public_group.id}, "daily_limit": 1},
+        token=super_admin_token,
+    )
+    assert status == 400
+    assert "analysis service ID is required" in data["message"]
 
 
 def test_get_two_analysis_services(analysis_service_token, public_group):
