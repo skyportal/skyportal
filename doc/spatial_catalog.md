@@ -56,7 +56,9 @@ searchable as each batch commits. A failed Galaxy load removes the rows it
 added, and a load interrupted by a restart is replaced on retry. SIMBAD loads
 in committed batches into an inactive release that is activated only once
 every file checks out. The staging space contributes to database disk usage
-during a large load.
+during a large load. One server worker publishes each upload while holding a
+lock on a direct PostgreSQL connection, so app servers configured with a
+connection pooler must also be able to reach the database directly.
 
 ## Importing SIMBAD
 

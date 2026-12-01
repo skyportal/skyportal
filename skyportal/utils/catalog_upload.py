@@ -7,10 +7,11 @@ import logging
 import zlib
 from contextlib import ExitStack
 from datetime import datetime
+from functools import cache
 
 import sqlalchemy as sa
 
-from baselayer.app.models import db_engine
+from baselayer.app.env import load_env
 
 from ..models import new_session
 from ..models.catalog_upload import catalog_upload_chunks as chunks
@@ -19,8 +20,29 @@ from .catalog_import import import_simbad
 from .galaxy_catalog_import import import_galaxies
 from .naive_datetime import utcnow_naive
 
+_, cfg = load_env()
 log = logging.getLogger(__name__)
 CHUNK_SIZE = 4 * 1024**2
+
+
+@cache
+def lock_engine():
+    """Connect to PostgreSQL directly, bypassing any configured pooler.
+
+    A session-level advisory lock belongs to one server connection. Through a
+    transaction pooler, other clients share that connection and the pooler may
+    reset it, so the lock neither excludes them nor stays held.
+    """
+    database = cfg["database"]
+    url = sa.engine.URL.create(
+        "postgresql+psycopg",
+        username=database["user"],
+        password=database.get("password") or None,
+        host=database.get("host"),
+        port=database.get("port"),
+        database=database["database"],
+    )
+    return sa.create_engine(url, poolclass=sa.pool.NullPool)
 
 
 class UploadedBytes(io.RawIOBase):
@@ -125,7 +147,9 @@ def load_upload(session, upload_id, manifest, started_at):
 def process_upload(upload_id):
     """Publish staged data once, including after an interrupted worker is retried."""
     key = sa.func.hashtextextended(upload_id, 0)
-    with db_engine().connect().execution_options(isolation_level="AUTOCOMMIT") as lock:
+    with (
+        lock_engine().connect().execution_options(isolation_level="AUTOCOMMIT") as lock
+    ):
         if not lock.scalar(sa.select(sa.func.pg_try_advisory_lock(key))):
             return
         try:
