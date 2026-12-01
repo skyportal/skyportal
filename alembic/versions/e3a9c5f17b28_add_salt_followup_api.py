@@ -1,13 +1,13 @@
 """Add the SALT follow-up API
 
 Revision ID: e3a9c5f17b28
-Revises: b7e2d4c91a05
+Revises: 71217adc4ed0
 """
 
 from alembic import op
 
 revision = "e3a9c5f17b28"
-down_revision = "b7e2d4c91a05"
+down_revision = "71217adc4ed0"
 branch_labels = None
 depends_on = None
 
