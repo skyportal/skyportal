@@ -337,11 +337,12 @@ def answer(
     trace, model = [], None
 
     deadline = time.monotonic() + ANSWER_TIMEOUT
+    tools_deadline = deadline - min(30.0, ANSWER_TIMEOUT / 4)
     # One round-trip can ask for several tools at once, so count the calls
     # themselves. Counting round-trips lets a paging model run four times over.
     calls_made = 0
     while calls_made < MAX_TOOL_CALLS:
-        if (left := remaining(deadline)) is None:
+        if (left := remaining(tools_deadline)) is None:
             log("out of time before the model finished; answering from what it has")
             break
         message = chat(messages, tools, timeout=left, preferred_model=preferred_model)
@@ -353,7 +354,7 @@ def answer(
         messages.append(message)
         for call in calls:
             name = call["function"]["name"]
-            left = remaining(deadline)
+            left = remaining(tools_deadline)
             if left is None or calls_made >= MAX_TOOL_CALLS:
                 messages.append(
                     {
