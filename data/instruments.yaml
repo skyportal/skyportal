@@ -382,6 +382,7 @@
   telescope_id: =SALT
   type: spectrograph
   tns_id: 117
+  api_classname: SALTAPI
 - band: optical
   name: Sinistro
   telescope_id: =LCOGT1m
