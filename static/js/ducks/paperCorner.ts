@@ -1,11 +1,13 @@
 import { skyportalApi } from "../api/skyportalApi";
 
 export interface PaperMatch {
-  bibcode: string;
+  bibcode: string | null;
   title: string;
   first_author: string | null;
   date: string | null;
   arxiv_id: string | null;
+  valency_id?: string | null;
+  valency_url?: string | null;
   sources: { id: string; designations: string[] }[];
 }
 

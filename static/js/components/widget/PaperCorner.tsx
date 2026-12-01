@@ -10,7 +10,8 @@ const PaperCorner = () => {
   let message = "No matching papers.";
   if (isError) message = "Paper Corner is temporarily unavailable.";
   else if (!data?.enabled) message = "Paper Corner is disabled.";
-  else if (data.pending) message = "Waiting for the first ADS refresh.";
+  else if (data.pending)
+    message = "Waiting for the first Paper Corner refresh.";
 
   return (
     <WidgetCard title="Paper Corner">

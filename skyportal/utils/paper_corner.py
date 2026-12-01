@@ -1,4 +1,6 @@
+import json
 import re
+import time
 
 import requests
 
@@ -7,10 +9,19 @@ ADS_DESIGNATIONS_PER_QUERY = 20
 ADS_PAGE_SIZE = 500
 ADS_MATCHES_PER_SOURCE = 30
 ARXIV_ID = re.compile(r"arxiv:((?:\d{4}\.\d{4,5}|[a-z.-]+/\d{7}))(?:v\d+)?", re.I)
+BARE_ARXIV_ID = re.compile(r"((?:\d{4}\.\d{4,5}|[a-z.-]+/\d{7}))(?:v\d+)?$", re.I)
+VALENCY_WORK_ID = re.compile(r"(?:vlnc:)?(W_[2-9a-hjkmnp-z]{8})(?:_v\d+)?$")
+
+VALENCY_MCP_URL = "https://mcp.valency.io/"
+VALENCY_PROTOCOL_VERSION = "2025-11-25"
+VALENCY_WORK_URL_BASE = "https://hub.valency.io/works"
+VALENCY_BATCH_SIZE = 10
 
 
 def paper_corner_enabled(cfg):
-    return bool(cfg.get("paper_corner.ads_token"))
+    return bool(
+        cfg.get("paper_corner.ads_token") or cfg.get("paper_corner.valency_token")
+    )
 
 
 def designation_patterns(designation):
@@ -32,6 +43,21 @@ def designation_patterns(designation):
     return phrases, patterns
 
 
+def _earliest_arxiv_month(arxiv_id, date):
+    # The identifier encodes the first submission month even if an index has
+    # replaced the preprint record with the journal version.
+    if not arxiv_id:
+        return date
+    year_month = arxiv_id.rsplit("/", 1)[-1][:4]
+    if not year_month.isdecimal():
+        return date
+    year = int(year_month[:2])
+    month = f"{(1900 if year >= 91 else 2000) + year:04d}-{year_month[2:4]}"
+    if date is None or month < date[:7] or date == month[:4]:
+        return month
+    return date
+
+
 def paper_metadata(record):
     bibcode = record["bibcode"]
     arxiv_id = next(
@@ -49,14 +75,7 @@ def paper_metadata(record):
     date = record.get("pubdate") or None
     if date:
         date = date.removesuffix("-00").removesuffix("-00")
-    # The identifier encodes the first submission month even if ADS has
-    # replaced the preprint record with the journal version.
-    if arxiv_id:
-        year_month = arxiv_id.rsplit("/", 1)[-1][:4]
-        year = int(year_month[:2])
-        month = f"{(1900 if year >= 91 else 2000) + year:04d}-{year_month[2:4]}"
-        if date is None or month < date[:7] or date == month[:4]:
-            date = month
+    date = _earliest_arxiv_month(arxiv_id, date)
     return {
         "bibcode": bibcode,
         "keys": keys,
@@ -67,7 +86,133 @@ def paper_metadata(record):
     }
 
 
-class ADSRequestLimit(Exception):
+def _extract_arxiv_id(value):
+    if not value or not isinstance(value, str):
+        return None
+    cleaned = value.strip()
+    if match := ARXIV_ID.fullmatch(cleaned):
+        return match[1]
+    if match := BARE_ARXIV_ID.fullmatch(cleaned):
+        return match[1]
+    return None
+
+
+def _extract_valency_id(record):
+    for key in ("valency_id", "work_id", "paper_id", "id"):
+        value = record.get(key)
+        if isinstance(value, str):
+            if match := VALENCY_WORK_ID.fullmatch(value.strip()):
+                return match[1]
+    url = record.get("url")
+    if isinstance(url, str) and "hub.valency.io/works/" in url:
+        tail = url.rstrip("/").rsplit("/", 1)[-1]
+        if match := VALENCY_WORK_ID.fullmatch(tail):
+            return match[1]
+    return None
+
+
+def _first_author(record):
+    if isinstance(record.get("first_author"), str) and record["first_author"].strip():
+        return record["first_author"].strip()
+    authors = record.get("authors")
+    if isinstance(authors, list) and authors:
+        first = authors[0]
+        if isinstance(first, str) and first.strip():
+            return first.strip()
+        if isinstance(first, dict):
+            name = first.get("name") or first.get("full_name")
+            if isinstance(name, str) and name.strip():
+                return name.strip()
+    return None
+
+
+def valency_paper_metadata(record):
+    """Normalize a Valency Bond MCP paper record to the PaperCornerCache match shape."""
+    raw_title = record.get("title")
+    title = (
+        raw_title[0]
+        if isinstance(raw_title, list) and raw_title
+        else (raw_title if isinstance(raw_title, str) else "")
+    ).strip()
+
+    bibcode = record.get("bibcode") if isinstance(record.get("bibcode"), str) else None
+    valency_id = _extract_valency_id(record)
+    raw_url = record.get("url") if isinstance(record.get("url"), str) else None
+    valency_url = (
+        raw_url
+        if raw_url and "hub.valency.io/works/" in raw_url
+        else (f"{VALENCY_WORK_URL_BASE}/{valency_id}" if valency_id else None)
+    )
+
+    arxiv_id = (
+        _extract_arxiv_id(record.get("arxiv_id"))
+        or _extract_arxiv_id(record.get("paper_id"))
+        or _extract_arxiv_id(record.get("id"))
+    )
+    if not arxiv_id:
+        for ident in record.get("identifiers") or record.get("identifier") or []:
+            if found := _extract_arxiv_id(ident):
+                arxiv_id = found
+                break
+
+    raw_doi = record.get("doi")
+    dois = (
+        [d for d in raw_doi if isinstance(d, str) and d.strip()]
+        if isinstance(raw_doi, list)
+        else ([raw_doi.strip()] if isinstance(raw_doi, str) and raw_doi.strip() else [])
+    )
+
+    keys = []
+    if bibcode:
+        keys.append(f"ads:{bibcode}")
+    if valency_id:
+        keys.append(f"valency:{valency_id}")
+    keys.extend(f"doi:{d.lower()}" for d in dois)
+    if arxiv_id:
+        keys.append(f"arxiv:{arxiv_id.lower()}")
+    if not keys:
+        fallback_id = record.get("id") or record.get("paper_id") or title.lower()
+        keys.append(f"valency-doc:{fallback_id}")
+
+    raw_date = (
+        ((record.get("dates") or {}).get("first_available") or {}).get("value")
+        or record.get("first_submitted")
+        or record.get("published_date")
+        or record.get("publication_date")
+        or record.get("pubdate")
+        or record.get("date")
+        or record.get("datestamp")
+        or record.get("updated_date")
+    )
+    date = None
+    if isinstance(raw_date, str) and raw_date.strip():
+        date = raw_date.strip()[:10].removesuffix("-00").removesuffix("-00")
+    date = _earliest_arxiv_month(arxiv_id, date)
+
+    meta = {
+        "bibcode": bibcode,
+        "keys": keys,
+        "arxiv_id": arxiv_id,
+        "title": title,
+        "first_author": _first_author(record),
+        "date": date,
+    }
+    if valency_id:
+        meta["valency_id"] = valency_id
+    if valency_url:
+        meta["valency_url"] = valency_url
+    return meta
+
+
+class ProviderRequestLimit(Exception):
+    pass
+
+
+class ADSRequestLimit(ProviderRequestLimit):
+    pass
+
+
+class ValencyRequestLimit(ProviderRequestLimit):
     pass
 
 
@@ -153,6 +298,334 @@ class ADSClient:
         return matches
 
 
+def _parse_mcp_response(response):
+    """Parse an MCP Streamable HTTP response (either JSON or text/event-stream)."""
+    content_type = (response.headers.get("Content-Type") or "").lower()
+    if "text/event-stream" in content_type:
+        payload = None
+        for line in response.text.splitlines():
+            if not line.startswith("data:"):
+                continue
+            chunk = line[len("data:") :].strip()
+            if not chunk or chunk == "[DONE]":
+                continue
+            parsed = json.loads(chunk)
+            if isinstance(parsed, dict) and ("result" in parsed or "error" in parsed):
+                payload = parsed
+        if payload is None:
+            raise ValueError("Valency MCP SSE stream contained no JSON-RPC payload")
+        return payload
+    return response.json()
+
+
+def _extract_records_from_tool_result(result):
+    """Pull paper dicts out of an MCP tools/call result payload."""
+    candidates = []
+    if isinstance(result, dict) and result.get("structuredContent") is not None:
+        candidates.append(result["structuredContent"])
+    for block in (result or {}).get("content", []):
+        if block.get("type", "text") != "text":
+            continue
+        text = (block.get("text") or "").strip()
+        if not text:
+            continue
+        try:
+            candidates.append(json.loads(text))
+        except ValueError:
+            continue
+
+    records = []
+
+    def walk(node):
+        if isinstance(node, list):
+            for item in node:
+                walk(item)
+        elif isinstance(node, dict):
+            if "title" in node and isinstance(node.get("title"), (str, list)):
+                records.append(node)
+                return
+            for key in ("papers", "results", "items", "works", "docs", "data"):
+                if key in node:
+                    walk(node[key])
+
+    for candidate in candidates:
+        if isinstance(candidate, dict) and isinstance(candidate.get("error"), dict):
+            err = candidate["error"]
+            raise RuntimeError(
+                f"{err.get('code', 'VALENCY_ERROR')}: {err.get('message', 'tool error')}"
+            )
+        walk(candidate)
+    return records
+
+
+def _valency_query_terms(designation):
+    """Single-token FTS query terms for a designation.
+
+    Spaced TNS names like "AT 2026xyz" contain the English stop-word "AT" or
+    the broad token "SN", which can trigger FTS statement timeouts across
+    millions of abstracts. Searching by the unique stem + unspaced forms hits
+    the exact same papers in milliseconds while `designation_patterns` still
+    enforces strict boundary matching client-side.
+    """
+    if tns := re.fullmatch(r"(AT|SN)[\s-]*(\d{4}[a-z]+)", designation, re.I):
+        _, stem = tns.groups()
+        return [stem, f"SN{stem}", f"AT{stem}"]
+    words = re.findall(r"[^\W_]+", designation)
+    joined = "".join(words)
+    return [joined] if joined else [designation]
+
+
+class ValencyBondClient:
+    """Streamable HTTP MCP JSON-RPC client for Valency Bond (mcp.valency.io)."""
+
+    def __init__(self, token, max_requests, mcp_url=VALENCY_MCP_URL):
+        self.token = token
+        self.remaining = max_requests
+        self.resume_at = 0
+        self.mcp_url = mcp_url.rstrip("/") + "/"
+        self.protocol_version = VALENCY_PROTOCOL_VERSION
+        self.session_id = None
+        self._initialized = False
+        self._rpc_id = 0
+        self._tool_schemas = None
+        self._enabled_sources = None
+
+    def _headers(self, include_protocol=True):
+        headers = {
+            "Authorization": f"Bearer {self.token}",
+            "Content-Type": "application/json",
+            "Accept": "application/json, text/event-stream",
+        }
+        if include_protocol and self.protocol_version:
+            headers["MCP-Protocol-Version"] = self.protocol_version
+        if self.session_id:
+            headers["Mcp-Session-Id"] = self.session_id
+        return headers
+
+    def _apply_rate_headers(self, response):
+        quota = response.headers.get("X-RateLimit-Remaining", "")
+        if quota.isdecimal():
+            self.remaining = min(self.remaining, int(quota))
+        if quota == "0" or response.status_code == 429:
+            self.remaining = 0
+            reset = response.headers.get("X-RateLimit-Reset", "")
+            retry_after = response.headers.get("Retry-After", "")
+            if reset.isdecimal():
+                self.resume_at = int(reset)
+            elif retry_after.isdecimal():
+                self.resume_at = int(time.time()) + int(retry_after)
+        if response.status_code == 429:
+            raise ValencyRequestLimit
+
+    def _rpc(self, method, params=None, *, is_notification=False, count_quota=True):
+        if count_quota:
+            if self.remaining <= 0:
+                raise ValencyRequestLimit
+            self.remaining -= 1
+
+        body = {"jsonrpc": "2.0", "method": method}
+        if not is_notification:
+            self._rpc_id += 1
+            body["id"] = self._rpc_id
+        if params is not None:
+            body["params"] = params
+
+        response = requests.post(
+            self.mcp_url,
+            headers=self._headers(include_protocol=method != "initialize"),
+            json=body,
+            timeout=(5, 60),
+        )
+        self._apply_rate_headers(response)
+        response.raise_for_status()
+        if session_id := response.headers.get("Mcp-Session-Id"):
+            self.session_id = session_id
+        if is_notification or response.status_code == 202 or not response.text.strip():
+            return {}
+        payload = _parse_mcp_response(response)
+        if "error" in payload:
+            msg = payload["error"].get("message", "Valency MCP error")
+            raise RuntimeError(msg)
+        return payload.get("result") or {}
+
+    def _ensure_initialized(self):
+        if self._initialized:
+            return
+        init_res = self._rpc(
+            "initialize",
+            {
+                "protocolVersion": VALENCY_PROTOCOL_VERSION,
+                "capabilities": {},
+                "clientInfo": {"name": "skyportal-paper-corner", "version": "1.0.0"},
+            },
+            count_quota=False,
+        )
+        if negotiated := init_res.get("protocolVersion"):
+            self.protocol_version = negotiated
+        self._rpc("notifications/initialized", is_notification=True, count_quota=False)
+        tools_res = self._rpc("tools/list", {}, count_quota=False)
+        self._tool_schemas = {
+            t["name"]: (t.get("inputSchema") or {}).get("properties") or {}
+            for t in tools_res.get("tools") or []
+            if isinstance(t, dict) and t.get("name")
+        }
+        if "list_sources" in self._tool_schemas:
+            src_res = self._rpc(
+                "tools/call",
+                {"name": "list_sources", "arguments": {}},
+                count_quota=False,
+            )
+            enabled = set()
+            for blk in src_res.get("content", []):
+                try:
+                    data = json.loads(blk.get("text") or "")
+                except ValueError:
+                    continue
+                for s in data.get("sources") or []:
+                    if s.get("enabled") and s.get("source"):
+                        enabled.add(s["source"])
+            self._enabled_sources = enabled
+        self._initialized = True
+
+    def _call_search(
+        self, tool_name, phrases, *, sources=None, category=None, limit=None
+    ):
+        props = (self._tool_schemas or {}).get(tool_name) or {}
+        if tool_name == "search_by_abstract_batch":
+            arg_key = next(
+                (
+                    k
+                    for k in ("queries", "terms", "keywords", "abstracts", "searches")
+                    if k in props
+                ),
+                "queries",
+            )
+            args = {arg_key: list(phrases)}
+        else:
+            arg_key = next(
+                (
+                    k
+                    for k in ("query", "keyword", "keywords", "text", "term", "q")
+                    if k in props
+                ),
+                "query",
+            )
+            args = {arg_key: phrases}
+        limit_key = next(
+            (
+                k
+                for k in ("limit", "max_results", "per_query_limit", "top_k", "size")
+                if k in props
+            ),
+            None,
+        )
+        if limit_key is not None:
+            args[limit_key] = limit or ADS_MATCHES_PER_SOURCE
+        if sources and "sources" in props:
+            args["sources"] = list(sources)
+        if category and "category" in props:
+            args["category"] = category
+        if "enrich_citations" in props:
+            args["enrich_citations"] = False
+        if "max_authors" in props:
+            args["max_authors"] = 1
+        if "semantic_fallback" in props:
+            args["semantic_fallback"] = False
+        result = self._rpc("tools/call", {"name": tool_name, "arguments": args})
+        return _extract_records_from_tool_result(result)
+
+    def _source_scopes(self):
+        """Return fast astronomy-scoped (sources, category) pairs enabled on this account."""
+        if self._enabled_sources is None:
+            return [(None, None)]
+        scopes = []
+        if "arxiv" in self._enabled_sources:
+            scopes.append((["arxiv"], "astro-ph"))
+        if "hub" in self._enabled_sources:
+            # Hub uses "physics-and-astronomy" rather than arXiv's "astro-ph".
+            scopes.append((["hub"], None))
+        return scopes or [(None, None)]
+
+    def search(self, designations):
+        matches = {designation: [] for designation in designations}
+        if not matches:
+            return matches
+
+        self._ensure_initialized()
+        available = self._tool_schemas or {}
+
+        phrases = []
+        seen_phrases = set()
+        patterns = {}
+        for designation in matches:
+            _, patterns[designation] = designation_patterns(designation)
+            for term in _valency_query_terms(designation):
+                if term not in seen_phrases:
+                    seen_phrases.add(term)
+                    phrases.append(term)
+
+        records = []
+        limit = min(200, ADS_MATCHES_PER_SOURCE * max(1, len(matches)))
+        for sources, category in self._source_scopes():
+            if "search_by_abstract_batch" in available:
+                for start in range(0, len(phrases), VALENCY_BATCH_SIZE):
+                    chunk = phrases[start : start + VALENCY_BATCH_SIZE]
+                    records.extend(
+                        self._call_search(
+                            "search_by_abstract_batch",
+                            chunk,
+                            sources=sources,
+                            category=category,
+                            limit=limit,
+                        )
+                    )
+            else:
+                tool_name = (
+                    "search_by_abstract"
+                    if "search_by_abstract" in available
+                    else "search_by_title"
+                )
+                for phrase in phrases:
+                    records.extend(
+                        self._call_search(
+                            tool_name,
+                            phrase,
+                            sources=sources,
+                            category=category,
+                            limit=ADS_MATCHES_PER_SOURCE,
+                        )
+                    )
+
+        seen_keys = set()
+        for record in records:
+            meta = valency_paper_metadata(record)
+            if not meta["title"]:
+                continue
+            dedup_key = tuple(meta["keys"])
+            if dedup_key in seen_keys:
+                continue
+            seen_keys.add(dedup_key)
+            fields = [meta["title"], str(record.get("abstract") or "")]
+            for designation, aliases in list(patterns.items()):
+                labels = [
+                    label
+                    for label, pattern in aliases
+                    if any(pattern.search(field) for field in fields)
+                ]
+                if labels:
+                    matches[designation].append({**meta, "designations": labels})
+                    if len(matches[designation]) == ADS_MATCHES_PER_SOURCE:
+                        del patterns[designation]
+        return matches
+
+
+def _record_priority(record):
+    bibcode = record.get("bibcode")
+    if bibcode:
+        return (0 if "arXiv" not in bibcode else 1, bibcode)
+    return (2, record.get("valency_id") or record["keys"][0])
+
+
 def collect_papers(matches, limit):
     groups = {}
     for obj_id, match in matches:
@@ -162,17 +635,15 @@ def collect_papers(matches, limit):
             group = groups.get(key)
             if group is not None:
                 merged.update(group)
-        merged[obj_id, match["bibcode"]] = match
+        record_id = match.get("bibcode") or match.get("valency_id") or keys[0]
+        merged[obj_id, record_id] = match
         for record in merged.values():
             for key in record["keys"]:
                 groups[key] = merged
 
     papers = []
     for group in {id(group): group for group in groups.values()}.values():
-        records = sorted(
-            group.values(),
-            key=lambda record: ("arXiv" in record["bibcode"], record["bibcode"]),
-        )
+        records = sorted(group.values(), key=_record_priority)
         preferred = records[0]
         dates = [record["date"] for record in records if record["date"]]
         date = min(dates, default=None)
@@ -183,21 +654,45 @@ def collect_papers(matches, limit):
         sources = {}
         for (obj_id, _), record in group.items():
             sources.setdefault(obj_id, set()).update(record["designations"])
-        papers.append(
-            {
-                "bibcode": preferred["bibcode"],
-                "title": preferred["title"],
-                "first_author": preferred["first_author"],
-                "date": date,
-                "arxiv_id": next(
-                    (record["arxiv_id"] for record in records if record["arxiv_id"]),
-                    None,
+        paper = {
+            "bibcode": preferred.get("bibcode"),
+            "title": preferred["title"],
+            "first_author": next(
+                (
+                    record["first_author"]
+                    for record in records
+                    if record.get("first_author")
                 ),
-                "sources": [
-                    {"id": obj_id, "designations": sorted(designations)}
-                    for obj_id, designations in sorted(sources.items())
-                ],
-            }
+                None,
+            ),
+            "date": date,
+            "arxiv_id": next(
+                (record["arxiv_id"] for record in records if record.get("arxiv_id")),
+                None,
+            ),
+            "sources": [
+                {"id": obj_id, "designations": sorted(designations)}
+                for obj_id, designations in sorted(sources.items())
+            ],
+        }
+        valency_id = next(
+            (record["valency_id"] for record in records if record.get("valency_id")),
+            None,
         )
-    papers.sort(key=lambda paper: (paper["date"] or "", paper["bibcode"]), reverse=True)
+        valency_url = next(
+            (record["valency_url"] for record in records if record.get("valency_url")),
+            None,
+        )
+        if valency_id:
+            paper["valency_id"] = valency_id
+        if valency_url:
+            paper["valency_url"] = valency_url
+        papers.append(paper)
+    papers.sort(
+        key=lambda paper: (
+            paper["date"] or "",
+            paper.get("bibcode") or paper.get("valency_id") or "",
+        ),
+        reverse=True,
+    )
     return papers[:limit]
