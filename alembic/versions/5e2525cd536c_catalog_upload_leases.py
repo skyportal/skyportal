@@ -1,7 +1,7 @@
 """Lease catalog uploads and record their progress
 
 Revision ID: 5e2525cd536c
-Revises: b7e2d4c91a05
+Revises: b3e9c1d7a5f2
 """
 
 import sqlalchemy as sa
@@ -10,7 +10,7 @@ from sqlalchemy.dialects.postgresql import JSONB
 from alembic import op
 
 revision = "5e2525cd536c"
-down_revision = "b7e2d4c91a05"
+down_revision = "b3e9c1d7a5f2"
 branch_labels = None
 depends_on = None
 
