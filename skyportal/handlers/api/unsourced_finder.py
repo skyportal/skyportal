@@ -221,6 +221,7 @@ class UnsourcedFinderHandler(BaseHandler):
             queries_issued=0,
             use_ztfref=use_ztfref,
             extra_display_string=extra_display_string,
+            link_starlist=False,
         )
 
         self.push_notification(
