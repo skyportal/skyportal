@@ -2276,6 +2276,50 @@ async def post_filter(handler, args):
     return await handler.api("POST", "/api/filters", body=args)
 
 
+@tool(
+    "search_literature",
+    "Search astronomy preprints (arXiv astro-ph) and Valency Hub papers via "
+    "Valency Bond MCP. Use semantic mode for topic or physics questions and "
+    "keyword mode for specific object names or designations. Requires "
+    "paper_corner.valency_token on the SkyPortal instance.",
+    {
+        "query": _prop(
+            "string",
+            "Natural-language topic or object designation to search for.",
+        ),
+        "mode": _prop(
+            "string",
+            "Search mode: 'semantic' (default) or 'keyword'.",
+            enum=["semantic", "keyword"],
+        ),
+        "limit": _prop(
+            "integer",
+            "Maximum number of papers to return (1-25, default 5).",
+            minimum=1,
+            maximum=25,
+        ),
+        "hub_works_only": _prop(
+            "boolean",
+            "If true, restrict results to Valency Hub works.",
+        ),
+        "include_abstract": _prop(
+            "boolean",
+            "Include paper abstracts in the results (default true).",
+        ),
+    },
+    required=("query",),
+)
+async def search_literature(handler, args):
+    query = {
+        "q": args["query"],
+        "mode": args.get("mode", "semantic"),
+        "limit": args.get("limit", 5),
+        "hubOnly": bool(args.get("hub_works_only", False)),
+        "includeAbstract": bool(args.get("include_abstract", True)),
+    }
+    return await handler.api("GET", "/api/internal/paper_corner", query=query)
+
+
 def _encode_query(query):
     """Encode tool arguments the way the REST handlers parse them."""
     out = {}

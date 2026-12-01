@@ -123,7 +123,10 @@ The service checks ADS and/or Valency Bond MCP (`paper_corner.valency_mcp_url`,
 defaulting to `https://mcp.valency.io/`) titles and abstracts for TNS
 designations, including both the AT and SN forms when applicable, and merges
 duplicate records across providers by ADS bibcode, arXiv ID, DOI, and Valency
-work ID. Each ADS search combines up to 20 designations
+work ID. When `paper_corner.valency_token` is set, the Paper Corner dashboard
+widget also exposes an interactive semantic/keyword search bar, and SkyPortal's
+`/mcp` endpoint (and built-in Assistant) gains the read-only `search_literature`
+tool. Each ADS search combines up to 20 designations
 and fetches additional pages as needed. By default, a refresh runs hourly,
 considers up to 1,000 sources, and makes at most 100 requests including pagination.
 ADS quota headers can stop a refresh sooner. Recently saved sources get priority,

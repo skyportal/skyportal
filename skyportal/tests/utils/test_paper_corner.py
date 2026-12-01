@@ -11,6 +11,8 @@ from skyportal.utils.paper_corner import (
     ValencyRequestLimit,
     collect_papers,
     paper_corner_enabled,
+    search_valency_papers,
+    valency_search_enabled,
 )
 
 
@@ -468,3 +470,164 @@ def test_valency_bond_tool_error_raises_instead_of_caching_empty(monkeypatch):
     )
     with pytest.raises(RuntimeError, match="REQUEST_TIMEOUT"):
         ValencyBondClient("val-token", max_requests=5).search(["SN2023ixf"])
+
+
+def test_valency_interactive_semantic_and_keyword_search(monkeypatch):
+    assert valency_search_enabled({}) is False
+    assert valency_search_enabled({"paper_corner.valency_token": "tok"}) is True
+
+    init_resp = _mcp_json_response(
+        {"jsonrpc": "2.0", "id": 1, "result": {"protocolVersion": "2025-11-25"}}
+    )
+    notif_resp = Mock(status_code=202, headers={}, text="")
+    tools_resp = _mcp_json_response(
+        {
+            "jsonrpc": "2.0",
+            "id": 2,
+            "result": {
+                "tools": [
+                    {"name": "list_sources", "inputSchema": {"properties": {}}},
+                    {
+                        "name": "semantic_search_papers",
+                        "inputSchema": {
+                            "properties": {
+                                "query": {"type": "string"},
+                                "limit": {"type": "integer"},
+                                "sources": {"type": "array"},
+                                "max_authors": {"type": "integer"},
+                                "enrich_citations": {"type": "boolean"},
+                                "include_abstract": {"type": "boolean"},
+                                "hub_works_only": {"type": "boolean"},
+                            }
+                        },
+                    },
+                    {
+                        "name": "search_by_abstract",
+                        "inputSchema": {
+                            "properties": {
+                                "query": {"type": "string"},
+                                "limit": {"type": "integer"},
+                                "sources": {"type": "array"},
+                                "category": {"type": "string"},
+                                "max_authors": {"type": "integer"},
+                                "enrich_citations": {"type": "boolean"},
+                                "include_abstract": {"type": "boolean"},
+                            }
+                        },
+                    },
+                ]
+            },
+        }
+    )
+    sources_resp = _mcp_json_response(
+        {
+            "jsonrpc": "2.0",
+            "id": 3,
+            "result": {
+                "content": [
+                    {
+                        "type": "text",
+                        "text": json.dumps(
+                            {
+                                "sources": [
+                                    {"source": "arxiv", "enabled": True},
+                                    {"source": "hub", "enabled": True},
+                                ]
+                            }
+                        ),
+                    }
+                ]
+            },
+        }
+    )
+    semantic_resp = _mcp_json_response(
+        {
+            "jsonrpc": "2.0",
+            "id": 4,
+            "result": {
+                "content": [
+                    {
+                        "type": "text",
+                        "text": json.dumps(
+                            {
+                                "papers": [
+                                    {
+                                        "id": "1710.05843v1",
+                                        "title": "Optical emission from a kilonova",
+                                        "abstract": "Kilonova ejecta analysis.",
+                                        "authors": ["D. Kasen"],
+                                        "dates": {
+                                            "first_available": {"value": "2017-10-16"}
+                                        },
+                                    }
+                                ]
+                            }
+                        ),
+                    }
+                ]
+            },
+        }
+    )
+    kw_hub_resp = _mcp_json_response(
+        {
+            "jsonrpc": "2.0",
+            "id": 5,
+            "result": {
+                "content": [
+                    {
+                        "type": "text",
+                        "text": json.dumps(
+                            {
+                                "papers": [
+                                    {
+                                        "id": "W_9cqwebmd_v1",
+                                        "title": "GRB Redshift Clustering",
+                                        "abstract": "Long-duration GRBs.",
+                                        "authors": ["J. S. Bloom"],
+                                        "dates": {
+                                            "first_available": {"value": "2026-10-02"}
+                                        },
+                                        "url": "https://hub.valency.io/works/W_9cqwebmd",
+                                    }
+                                ]
+                            }
+                        ),
+                    }
+                ]
+            },
+        }
+    )
+
+    post = Mock(
+        side_effect=[
+            init_resp,
+            notif_resp,
+            tools_resp,
+            sources_resp,
+            semantic_resp,
+            kw_hub_resp,
+        ]
+    )
+    monkeypatch.setattr(requests, "post", post)
+
+    cfg = {"paper_corner.valency_token": "tok-interactive"}
+    sem_papers = search_valency_papers(
+        cfg,
+        "kilonova optical emission",
+        mode="semantic",
+        limit=5,
+        include_abstract=True,
+    )
+    assert len(sem_papers) == 1
+    assert sem_papers[0]["arxiv_id"] == "1710.05843"
+    assert sem_papers[0]["date"] == "2017-10-16"
+    assert sem_papers[0]["abstract"] == "Kilonova ejecta analysis."
+
+    # Second call reuses the cached session (no second initialize handshake)
+    hub_papers = search_valency_papers(
+        cfg, "GRB", mode="keyword", limit=5, hub_works_only=True
+    )
+    assert len(hub_papers) == 1
+    assert hub_papers[0]["valency_id"] == "W_9cqwebmd"
+    assert hub_papers[0]["valency_url"] == "https://hub.valency.io/works/W_9cqwebmd"
+    assert post.call_count == 6
