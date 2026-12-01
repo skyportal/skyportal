@@ -90,7 +90,8 @@ and commits every million rows into a hidden catalog that takes its name only
 once the whole file has loaded. A new catalog defaults to the site's public
 group. Repeat `--group-id` to restrict access. The catalog name must be new and
 duplicate names are rejected. Use a new catalog name to publish a replacement
-without disrupting existing host links.
+without disrupting existing host links. Deleting a catalog clears the host link
+of every source hosted by one of its galaxies; the sources themselves are kept.
 
 ## Earthquake Ingestion
 

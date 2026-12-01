@@ -665,7 +665,9 @@ class GalaxyCatalogHandler(BaseHandler):
         """
         ---
         summary: Delete a galaxy catalog
-        description: Delete a galaxy catalog
+        description: |
+          Delete a galaxy catalog. Sources hosted by its galaxies are kept
+          and their host link is cleared.
         tags:
           - galaxies
         responses:

@@ -6351,7 +6351,8 @@ export interface paths {
         post?: never;
         /**
          * Delete a galaxy catalog
-         * @description <b>Permission(s) required:</b> <em>System admin (or System admin)</em><br><br>Delete a galaxy catalog
+         * @description <b>Permission(s) required:</b> <em>System admin (or System admin)</em><br><br>Delete a galaxy catalog. Sources hosted by its galaxies are kept
+         *     and their host link is cleared.
          */
         delete: {
             parameters: {
