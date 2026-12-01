@@ -124,7 +124,7 @@ brokers-all = ["skyportal[pittgoogle]"]
 # bindings directly; local deployments may still provide a different solver
 # environment through the configured executable and solver setting.
 m4opt = [
-    "m4opt==3.0.0",
+    "m4opt==4.0.1",
 ]
 
 [dependency-groups]
