@@ -87,7 +87,7 @@ import CornerPlot from "./CornerPlot";
 import RemovableChip from "../RemovableChip";
 import SearchableSelectWidget from "../SearchableSelectWidget";
 
-const BAND_GROUP_ORDER = ["u", "g", "r", "i", "z", "y", "other"];
+const BAND_GROUP_ORDER = ["u", "g", "r", "i", "z", "y", "other", "radio"];
 
 const isRadioFilter = (filter: string): boolean =>
   /\d[MG]Hz$/i.test(filter || "");
@@ -99,7 +99,9 @@ const SLOAN_LIKE =
   /^(?:sdss|ztf|ztf::|lsst|des|skymapper|goto|csp|ps1::|hsc::|megacam6::|keplercam::)([ugrizy])\d?$/;
 
 const bandGroup = (filter: string): string =>
-  (filter || "").toLowerCase().match(SLOAN_LIKE)?.[1] ?? "other";
+  isRadioFilter(filter)
+    ? "radio"
+    : ((filter || "").toLowerCase().match(SLOAN_LIKE)?.[1] ?? "other");
 
 const OPTICAL_PANEL_DOMAIN = [0.34, 1];
 const RADIO_PANEL_DOMAIN = [0, 0.28];
