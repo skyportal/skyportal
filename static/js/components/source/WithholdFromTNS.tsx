@@ -48,7 +48,7 @@ const WithholdFromTNS = ({
       title={
         withheld
           ? `Click to allow this source to be sent to TNS again${setBy}`
-          : "Click to block this source from being sent to TNS, automatically or manually"
+          : "Click to block this source and its classifications from being sent to TNS, automatically or manually"
       }
     >
       <span>
