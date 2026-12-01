@@ -7,7 +7,7 @@ export const STATUS_FILTERS = [
 ];
 
 export const statusColor = (status: string) => {
-  if (/fail|reject|error/i.test(status)) return "error";
+  if (/fail|reject|error|throttl/i.test(status)) return "error";
   if (/complete|committed/i.test(status)) return "success";
   if (/submitted/i.test(status)) return "primary";
   if (/pending/i.test(status)) return "warning";

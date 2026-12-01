@@ -18,6 +18,14 @@ export const defaultAnalysesApi = skyportalApi.injectEndpoints({
         `api/analysis_service/${analysisServiceId}/default_analysis`,
       providesTags: ["DefaultAnalysis"],
     }),
+    // Leaving the service out lists every service's default analyses.
+    getAllDefaultAnalyses: build.query<
+      RouteData<"GET /api/analysis_service/{analysis_service_id}/default_analysis">,
+      void
+    >({
+      query: () => "api/analysis_service/default_analysis",
+      providesTags: ["DefaultAnalysis"],
+    }),
     submitDefaultAnalysis: build.mutation<
       any,
       { analysisServiceId: number | string; body: any }
@@ -44,6 +52,7 @@ export const defaultAnalysesApi = skyportalApi.injectEndpoints({
 
 export const {
   useGetDefaultAnalysesQuery,
+  useGetAllDefaultAnalysesQuery,
   useSubmitDefaultAnalysisMutation,
   useDeleteDefaultAnalysisMutation,
 } = defaultAnalysesApi;

@@ -47,6 +47,7 @@ const DefaultFollowupRequestToolbar = ({ onAdd }: { onAdd?: () => void }) => (
 interface DefaultFollowupRequestListProps {
   default_followup_requests: any[];
   managePermission: boolean;
+  loading?: boolean;
 }
 
 const INACTIVE_ROW_CLASS = "inactive-default-followup";
@@ -54,6 +55,7 @@ const INACTIVE_ROW_CLASS = "inactive-default-followup";
 const DefaultFollowupRequestList = ({
   default_followup_requests,
   managePermission,
+  loading = false,
 }: DefaultFollowupRequestListProps) => {
   const dispatch = useAppDispatch();
   const isReadOnly = useIsReadOnly();
@@ -223,6 +225,7 @@ const DefaultFollowupRequestList = ({
         }}
         rows={default_followup_requests}
         columns={columns}
+        loading={loading}
         slots={{ toolbar: DefaultFollowupRequestToolbar }}
         slotProps={{
           toolbar: {

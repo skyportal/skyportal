@@ -453,7 +453,8 @@ export interface paths {
         };
         /**
          * Get all default analyses
-         * @description Retrieve all default analyses
+         * @description Retrieve the default analyses of an analysis service, or of every
+         *     service at /api/analysis_service/default_analysis.
          */
         get: {
             parameters: {
@@ -5992,8 +5993,12 @@ export interface paths {
                     requesters?: number[];
                     /** @description Threshold on request priority to include. If provided, filter by payload.priority >= priorityThreshold */
                     priorityThreshold?: number | null;
-                    /** @description String to match status of request against */
+                    /** @description Status category to filter by (complete, submitted, pending, failed, deleted or other), or any other string to match the status against. */
                     status?: string | null;
+                    /** @description Keep requests whose status is this reason, or starts with it followed by ": " (e.g. "rejected" matches "rejected: invalid token"). */
+                    statusReason?: string | null;
+                    /** @description Return the number of matching requests for each status, with the status's category, instead of the requests. */
+                    statusCounts?: boolean;
                     /** @description Boolean indicating whether to include associated thumbnails. Defaults to True. */
                     includeObjThumbnails?: boolean;
                     /** @description Field to sort by. Defaults to created_at. */
