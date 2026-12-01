@@ -212,7 +212,7 @@ def missing_spectrum_credits(spectrum):
     Needs ``pis``, ``observers``, ``reducers`` and ``instrument`` loaded.
     """
     missing = []
-    if not spectrum.pis:
+    if not spectrum.pis and not spectrum.instrument.default_observer:
         missing.append("PI")
     if not spectrum.observers and not spectrum.instrument.default_observer:
         missing.append("observers")
