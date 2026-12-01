@@ -63,7 +63,7 @@ dependencies = [
     # 2.5.4 is the floor m4opt needs; the extra is unresolvable below it.
     "ligo.skymap==2.5.4",
     "lalsuite<7.27",
-    "healpy==1.20.0",
+    "healpy==1.20.1",
     "pygcn==1.1.3",
     "pysedm==0.41.0",
     "xmlschema==4.3.2",
