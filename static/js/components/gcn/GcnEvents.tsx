@@ -38,6 +38,7 @@ import NewGcnEvent from "./NewGcnEvent";
 import DefaultGcnTagPage from "./DefaultGcnTagPage";
 import Crossmatch from "./CrossmatchGcnEvents";
 import GcnEventAllocationTriggers from "./GcnEventAllocationTriggers";
+import { localizationTagTexts } from "./GcnTags";
 
 const DEFAULT_NUM_PER_PAGE = 25;
 const FILTER_KEYS = [
@@ -238,13 +239,7 @@ const GcnEvents = () => {
       headerName: "Localization Tags",
       renderCell: ({ row }: any) => (
         <ExpandableCell
-          items={[
-            ...new Set<string>(
-              row.localizations?.flatMap((loc: any) =>
-                (loc.tags ?? []).map((tag: any) => tag.text),
-              ),
-            ),
-          ].map((tag) => (
+          items={localizationTagTexts(row.localizations).map((tag) => (
             <Chip size="small" key={tag} label={tag} />
           ))}
         />

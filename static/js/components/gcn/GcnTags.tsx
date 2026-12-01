@@ -15,6 +15,27 @@ import RemovableChip from "../RemovableChip";
 const aliasId = (aliases: string[] | undefined, prefix: string) =>
   aliases?.find((alias) => alias.startsWith(`${prefix}#`))?.split("#")[1];
 
+const AREA_TAG = /^< (\d+) sq\. deg\.$/;
+
+// Area tags are cumulative ("< 200" implies "< 500"); show only the tightest.
+export const localizationTagTexts = (
+  localizations: { tags?: any[] }[] | undefined,
+): string[] => {
+  const tags = [
+    ...new Set(
+      localizations?.flatMap(
+        (loc) => loc.tags?.map((tag: any) => tag.text as string) ?? [],
+      ),
+    ),
+  ];
+  const areas = tags.map((tag) => AREA_TAG.exec(tag)?.[1]).filter(Boolean);
+  const tightest = Math.min(...areas.map(Number));
+  return tags.filter((tag) => {
+    const area = AREA_TAG.exec(tag)?.[1];
+    return !area || Number(area) === tightest;
+  });
+};
+
 interface GcnTagsProps {
   gcnEvent: {
     dateobs: string;
@@ -45,13 +66,7 @@ const GcnTags = ({ gcnEvent, addTags = true }: GcnTagsProps) => {
       fermiid &&
       `http://heasarc.gsfc.nasa.gov/FTP/fermi/data/gbm/triggers/${gcnEvent.dateobs.slice(0, 4)}/${fermiid}/quicklook/`,
   };
-  const localizationTags = [
-    ...new Set(
-      gcnEvent.localizations?.flatMap(
-        (loc) => loc.tags?.map((tag: any) => tag.text) ?? [],
-      ),
-    ),
-  ];
+  const localizationTags = localizationTagTexts(gcnEvent.localizations);
 
   const deleteTag = () =>
     deleteGcnTag({ gcnEventID: gcnEvent.dateobs, tag: tagToDelete! })
