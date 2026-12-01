@@ -4,6 +4,7 @@ import json
 import re
 import time
 import uuid
+from datetime import datetime
 
 import requests
 import sqlalchemy as sa
@@ -21,10 +22,16 @@ from skyportal.models import (
     AssistantQuery,
     AssistantUsage,
     Comment,
+    CommentOnGCN,
     DBSession,
     Filter,
+    GcnEvent,
+    Group,
+    GroupClassification,
+    GroupSpectrum,
     GroupUser,
     ObjAnalysis,
+    Spectrum,
     Stream,
     Token,
     User,
@@ -34,9 +41,12 @@ from skyportal.utils.app import get_app_base_url
 from skyportal.utils.assistant import (
     FILTER_WRITE_TOOLS,
     SERVICE_TOKEN_PREFIX,
+    assistant_endpoint_order,
+    assistant_fallbacks,
     build_messages,
     chat_payload,
     condense,
+    decode_json_arguments,
     lift_active_pipeline,
     merge_deltas,
     offered_tools,
@@ -44,6 +54,7 @@ from skyportal.utils.assistant import (
     record_call,
     targets_page_filter,
 )
+from skyportal.utils.assistant_schedule import saved_source, visible_events
 from skyportal.utils.assistant_triage import (
     CROSSMATCH_RADIUS_ARCSEC,
     FACTS_PROMPT,
@@ -83,10 +94,7 @@ MAIN = {
     "api_key": API_KEY,
     "temperature": CONFIG.get("temperature", 0),
 }
-FALLBACKS = CONFIG.get("fallback") or []
-if isinstance(FALLBACKS, dict):
-    FALLBACKS = [FALLBACKS]
-ENDPOINTS = [MAIN] + [endpoint for endpoint in FALLBACKS if endpoint.get("base_url")]
+ENDPOINTS = [MAIN, *assistant_fallbacks(CONFIG)]
 FALLBACK_PERIOD = float(CONFIG.get("fallback_period", 300))
 PRICES = CONFIG.get("prices") or {}
 SWITCH_ERRORS = (
@@ -168,19 +176,18 @@ def call_tool(token, name, arguments, offered, context_id=None):
         120,
         tool_name=name,
     )
-    return "\n".join(
+    text = "\n".join(
         block.get("text", "")
         for block in result.get("content", [])
         if block.get("type", "text") == "text"
     )
+    if result.get("isError"):
+        raise RuntimeError(text)
+    return text
 
 
-def endpoints():
-    """Where to send one round, in the order to try them."""
-    if len(ENDPOINTS) == 1:
-        return [0, 0]
-    now = time.monotonic()
-    return sorted(range(len(ENDPOINTS)), key=lambda i: now < _skipped_until[i])
+class SelectedModelUnavailable(RuntimeError):
+    pass
 
 
 def stream_round(endpoint, messages, tools, budget):
@@ -268,12 +275,14 @@ def record_usage(model, usage):
         session.commit()
 
 
-def chat(messages, tools, timeout=None):
+def chat(messages, tools, timeout=None, *, preferred_model=None):
     """One chat-completions round, moved to the next endpoint if one fails."""
     deadline = time.monotonic() + (timeout or TIMEOUT)
 
     last: Exception | None = None
-    for index in endpoints():
+    for index in assistant_endpoint_order(
+        ENDPOINTS, _skipped_until, time.monotonic(), preferred_model
+    ):
         endpoint = ENDPOINTS[index]
         if (left := remaining(deadline, floor=1.0)) is None:
             break
@@ -294,6 +303,8 @@ def chat(messages, tools, timeout=None):
         if len(ENDPOINTS) > 1:
             _skipped_until[index] = time.monotonic() + FALLBACK_PERIOD
 
+    if preferred_model is not None:
+        raise SelectedModelUnavailable(preferred_model) from last
     raise last if last is not None else RuntimeError("no attempt was made")
 
 
@@ -303,10 +314,23 @@ def remaining(deadline, floor=5.0):
     return left if left >= floor else None
 
 
-def answer(conversation, context_type, context_id, user, token, detail=None):
+def answer(
+    conversation,
+    context_type,
+    context_id,
+    user,
+    token,
+    detail=None,
+    *,
+    evidence_only=False,
+    preferred_model=None,
+):
     """The answer, the tools it took, any filter it built and the model that wrote it."""
-    tools = list_tools(token, context_type)
+    tools = [] if evidence_only else list_tools(token, context_type)
     offered = {tool["function"]["name"] for tool in tools}
+    parameters = {
+        tool["function"]["name"]: tool["function"]["parameters"] for tool in tools
+    }
     messages = build_messages(
         conversation, MAX_CONTEXT, context_type, context_id, user, detail
     )
@@ -320,7 +344,7 @@ def answer(conversation, context_type, context_id, user, token, detail=None):
         if (left := remaining(deadline)) is None:
             log("out of time before the model finished; answering from what it has")
             break
-        message = chat(messages, tools, timeout=left)
+        message = chat(messages, tools, timeout=left, preferred_model=preferred_model)
         model = message.pop("model", None) or model
         calls = message.get("tool_calls") or []
         if not calls:
@@ -332,7 +356,10 @@ def answer(conversation, context_type, context_id, user, token, detail=None):
             name = call["function"]["name"]
             arguments, ok = {}, True
             try:
-                arguments = json.loads(call["function"]["arguments"] or "{}")
+                arguments = decode_json_arguments(
+                    json.loads(call["function"]["arguments"] or "{}"),
+                    parameters.get(name),
+                )
                 result = call_tool(token, name, arguments, offered, context_id)
             except Exception as exc:
                 ok = False
@@ -361,13 +388,44 @@ def answer(conversation, context_type, context_id, user, token, detail=None):
         return OUT_OF_TIME, trace, proposal(trace), model
     # No tools on the last word, or the model asks for another instead of
     # answering and the reply comes back empty.
-    last = chat(messages, [], timeout=left)
+    last = chat(messages, [], timeout=left, preferred_model=preferred_model)
     text = (last.get("content") or "").strip()
     return text, trace, proposal(trace), last.get("model") or model
 
 
-def answer_from_facts(obj_id, analysis_id, token):
-    """A FLARE triage the model only interprets, or None when the analysis is not one."""
+def readable_by_groups(join, key, ids, group_ids):
+    """Of `ids`, those every member of `group_ids` can read: shared with each of
+    these groups, or with the public group."""
+    if not ids:
+        return set()
+    column = getattr(join, key)
+    with DBSession() as session:
+        public_id = session.scalar(
+            sa.select(Group.id).where(Group.name == cfg["misc.public_group_name"])
+        )
+        rows = session.execute(
+            sa.select(column, join.group_id).where(
+                column.in_(ids), join.group_id.in_([*group_ids, public_id])
+            )
+        ).all()
+    shared = {}
+    for item_id, group_id in rows:
+        shared.setdefault(item_id, set()).add(group_id)
+    return {
+        item_id
+        for item_id, groups in shared.items()
+        if public_id in groups or set(group_ids) <= groups
+    }
+
+
+def answer_from_facts(
+    obj_id, analysis_id, token, group_ids=None, *, preferred_model=None
+):
+    """A FLARE triage the model only interprets, or None when the analysis is not one.
+
+    With `group_ids`, the groups its comment goes to, it rests only on data every
+    member of those groups can read, whatever the token reading it can see.
+    """
     trace = []
 
     def read(name, **arguments):
@@ -382,13 +440,23 @@ def answer_from_facts(obj_id, analysis_id, token):
     flare = flare_result(read("get_analysis", analysis_id=analysis_id))
     if flare is None:
         return None
-    source = read("get_sources", obj_id=obj_id) or {}
+    source = read("get_sources", obj_id=obj_id, includeSpectrumExists=True) or {}
+    if group_ids and source.get("spectrum_exists"):
+        with DBSession() as session:
+            spectra = session.scalars(
+                sa.select(Spectrum.id).where(Spectrum.obj_id == obj_id)
+            ).all()
+        source["spectrum_exists"] = bool(
+            readable_by_groups(GroupSpectrum, "spectr_id", spectra, group_ids)
+        )
     catalogs = None
     if source.get("ra") is not None and source.get("dec") is not None:
         brokers = read("list_brokers") or []
         for broker in sorted(brokers, key=lambda b: b.get("name") != "BOOM"):
-            if not broker.get("active") or "cone_search" not in (
-                broker.get("supports") or []
+            if (
+                not broker.get("active")
+                or broker.get("needs_own_token")
+                or "cone_search" not in (broker.get("supports") or [])
             ):
                 continue
             found = read(
@@ -402,16 +470,26 @@ def answer_from_facts(obj_id, analysis_id, token):
             if isinstance(found, dict) and any(k in found for k in HOST_CATALOGS):
                 catalogs = found
                 break
-    facts = triage_facts(
-        flare,
-        source,
-        read("analyze_light_curve", obj_id=obj_id),
-        catalogs,
-        read("get_classifications", obj_id=obj_id),
-    )
+    visible = {"visible_to_groups": group_ids} if group_ids else {}
+    light_curve = read("analyze_light_curve", obj_id=obj_id, **visible)
+    classifications = read("get_classifications", obj_id=obj_id) or []
+    if group_ids:
+        readable = readable_by_groups(
+            GroupClassification,
+            "classification_id",
+            [c["id"] for c in classifications],
+            group_ids,
+        )
+        classifications = [c for c in classifications if c["id"] in readable]
+    facts = triage_facts(flare, source, light_curve, catalogs, classifications)
     listed = "\n".join(f"- {fact}" for fact in facts)
     prompt = FACTS_PROMPT.format(obj_id=obj_id, facts=listed)
-    reading = chat([{"role": "user", "content": prompt}], [], timeout=ANSWER_TIMEOUT)
+    reading = chat(
+        [{"role": "user", "content": prompt}],
+        [],
+        timeout=ANSWER_TIMEOUT,
+        preferred_model=preferred_model,
+    )
     notify = "yes" if flare_notifies(flare) else "no"
     text = f"{(reading.get('content') or '').strip()}\n\n{listed}\n\nNOTIFY: {notify}"
     return text.strip(), trace, None, reading.get("model")
@@ -581,6 +659,9 @@ def conversation_of(session, user_id, channel, up_to_id=None):
             "text": message.text,
             "system": bool(message.system),
             "tool_calls": message.tool_calls,
+            "created_at": message.created_at,
+            "context_type": message.context_type,
+            "context_id": message.context_id,
         }
         for message in messages
     ]
@@ -603,30 +684,36 @@ def _parse_urgency(answer):
 
 
 def post_triage_comment(session, author_id, notify, context_type, context_id, answer):
-    """Post the full triage as a bot comment on the source, visible to the query's
-    group(s). Only for source-scoped query runs, whose notify carries
-    ``comment_groups``; interactive chats (no comment_groups) never post.
-    """
+    """Post a triage comment with the visibility of the saved query."""
     if not isinstance(notify, dict):
         return
     group_ids = notify.get("comment_groups") or []
     text = (answer or "").strip()
-    if not (group_ids and context_type == "source" and context_id and text):
+    if not (
+        group_ids and context_type in {"source", "gcn_event"} and context_id and text
+    ):
         return
     author = session.scalar(sa.select(User).where(User.id == author_id))
     groups = [group for group in author.accessible_groups if group.id in group_ids]
     if not groups:
         return
-    session.add(
-        Comment(
-            text=text,
-            obj_id=context_id,
-            author_id=author_id,
-            groups=list(groups),
-            bot=True,
-            origin="skybot",
+    fields = {
+        "text": text,
+        "author_id": author_id,
+        "groups": groups,
+        "bot": True,
+        "origin": "skybot",
+    }
+    if context_type == "source":
+        session.add(Comment(obj_id=context_id, **fields))
+    else:
+        gcn_id = session.scalar(
+            sa.select(GcnEvent.id).where(
+                GcnEvent.dateobs == datetime.fromisoformat(context_id)
+            )
         )
-    )
+        if gcn_id is not None:
+            session.add(CommentOnGCN(gcn_id=gcn_id, **fields))
 
 
 def deliver_notifications(session, author_id, notify, context_type, context_id, answer):
@@ -678,13 +765,40 @@ def deliver_notifications(session, author_id, notify, context_type, context_id, 
         if snippet
         else f"An assistant run{where} produced no answer."
     )
-    url = f"/source/{context_id}" if context_type == "source" and context_id else None
+    resource_paths = {"source": "source", "gcn_event": "gcn_events"}
+    path = resource_paths.get(context_type)
+    url = f"/{path}/{context_id}" if path and context_id else None
     for uid in allowed:
         session.add(
             UserNotification(
                 user_id=uid, text=text, notification_type="assistant", url=url
             )
         )
+
+
+def permitted_task_query(session, query_id, bot_id, context_type, context_id):
+    query = session.get(AssistantQuery, query_id) if query_id is not None else None
+    if query is None or query.context_type != context_type:
+        return None
+    if context_type == "source" and query.source_id != context_id:
+        return None
+    members = set(
+        session.scalars(
+            sa.select(GroupUser.user_id).where(
+                GroupUser.group_id == query.group_id,
+                GroupUser.user_id.in_((query.owner_id, bot_id)),
+            )
+        )
+    )
+    if not {query.owner_id, bot_id} <= members:
+        return None
+    if context_type == "source":
+        target = saved_source(query.group_id, context_id)
+    else:
+        target = visible_events(query.group_id, cfg["misc.public_group_name"]).where(
+            GcnEvent.dateobs == datetime.fromisoformat(context_id)
+        )
+    return query if session.scalar(target.limit(1)) is not None else None
 
 
 def respond(message_id):
@@ -701,6 +815,8 @@ def respond(message_id):
             channel = message.channel
             context_type, context_id = message.context_type, message.context_id
             notify = message.notify
+            preferred_model = message.model
+            task = message.run_status is not None
             if already_answered(session, message):
                 log(f"message {message_id} already has an answer; not answering twice")
                 return
@@ -708,6 +824,15 @@ def respond(message_id):
                 session, user_id, channel, up_to_id=message.id
             )
             user = session.scalar(sa.select(User).where(User.id == user_id))
+            query_id = query_id_of(message, user)
+            if task and not permitted_task_query(
+                session, query_id, user_id, context_type, context_id
+            ):
+                message.run_status = "failed"
+                session.commit()
+                return
+            if task:
+                conversation = [{"text": message.text, "system": False}]
             profile = {
                 "username": user.username,
                 "first_name": user.first_name,
@@ -726,8 +851,8 @@ def respond(message_id):
                 if context_type == "filter"
                 else None
             )
-            token_id = service_token(session, requester_id).id
-            analysis_id = triggering_analysis(session, message, user)
+            token_id = None if task else service_token(session, requester_id).id
+            analysis_id = None if task else triggering_analysis(session, message, user)
 
         # Answering takes minutes, so no connection is held while it runs.
         trace, built, model = [], None, None
@@ -735,17 +860,32 @@ def respond(message_id):
         try:
             reply = None
             if analysis_id is not None:
-                reply = answer_from_facts(context_id, analysis_id, token_id)
+                reply = answer_from_facts(
+                    context_id,
+                    analysis_id,
+                    token_id,
+                    (notify or {}).get("comment_groups"),
+                    preferred_model=preferred_model,
+                )
             if reply is None:
                 reply = answer(
-                    conversation, context_type, context_id, profile, token_id, detail
+                    conversation,
+                    context_type,
+                    context_id,
+                    profile,
+                    token_id,
+                    detail,
+                    evidence_only=task,
+                    preferred_model=preferred_model,
                 )
             text, trace, built, model = reply
-            failed = text == OUT_OF_TIME
+            failed = not text or text == OUT_OF_TIME
         except Exception as exc:
             failed = True
             log(f"assistant failed on message {message_id}: {exc}")
-            if misconfigured(exc):
+            if isinstance(exc, SelectedModelUnavailable):
+                text = "The selected model is unavailable. Try again or choose a different model."
+            elif misconfigured(exc):
                 text = "The assistant is not set up correctly; tell an administrator."
             elif isinstance(exc, SWITCH_ERRORS):
                 # Distinguishable from a fault in what was asked: a reader who
@@ -762,17 +902,54 @@ def respond(message_id):
         is_urgent, text = _parse_urgency(text)
 
         with DBSession() as session:
-            session.execute(sa.delete(Token).where(Token.id == token_id))
-            asked = session.execute(
-                sa.select(AssistantMessage.channel).where(
-                    AssistantMessage.id == message_id
-                )
-            ).one_or_none()
-            if asked is not None:
+            if token_id is not None:
+                session.execute(sa.delete(Token).where(Token.id == token_id))
+            asked = session.scalar(
+                sa.select(AssistantMessage)
+                .where(AssistantMessage.id == message_id)
+                .with_for_update()
+            )
+            if asked is not None and not (task and already_answered(session, asked)):
+                if task:
+                    newer_attempt = session.scalar(
+                        sa.select(AssistantMessage.id)
+                        .where(
+                            AssistantMessage.channel == asked.channel,
+                            AssistantMessage.id > asked.id,
+                            AssistantMessage.system.is_(False),
+                        )
+                        .limit(1)
+                    )
+                    if newer_attempt is not None:
+                        asked.run_status = "failed"
+                        session.commit()
+                        return
+                    query = permitted_task_query(
+                        session, query_id, user_id, context_type, context_id
+                    )
+                    if query is None:
+                        asked.run_status = "failed"
+                        session.commit()
+                        return
+                    asked.run_status = "failed" if failed else "completed"
+                    if query.dry_run:
+                        notify = None
+                    elif notify:
+                        notify = {
+                            **notify,
+                            "users": list(
+                                session.scalars(
+                                    sa.select(GroupUser.user_id).where(
+                                        GroupUser.group_id == query.group_id,
+                                        GroupUser.user_id.in_(notify.get("users", [])),
+                                    )
+                                )
+                            ),
+                        }
                 session.add(
                     AssistantMessage(
                         user_id=user_id,
-                        channel=asked[0],
+                        channel=asked.channel,
                         text=text or "I could not find an answer to that.",
                         system=True,
                         tool_calls=trace or None,

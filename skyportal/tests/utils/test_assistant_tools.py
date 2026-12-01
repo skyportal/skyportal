@@ -77,3 +77,158 @@ def test_every_gated_tool_is_a_tool_that_exists():
     assert all(
         not TOOLS[name]["annotations"]["readOnlyHint"] for name in FILTER_WRITE_TOOLS
     )
+
+
+def test_mcp_position_search_makes_one_api_call():
+    import asyncio
+    from unittest.mock import AsyncMock
+
+    from skyportal.handlers.mcp import find_objects_at_position
+
+    handler = AsyncMock()
+    handler.api.return_value = {
+        "saved_sources": {"matches": []},
+        "broker_alerts": {"matches": []},
+    }
+    args = {
+        "ra": 0,
+        "dec": 0,
+        "radius_arcsec": 5,
+        "jd_start": 2461190,
+        "jd_end": 2461260,
+    }
+    assert (
+        asyncio.run(find_objects_at_position(handler, args)) == handler.api.return_value
+    )
+    handler.api.assert_awaited_once_with(
+        "GET", "/api/source_position_search", query=args
+    )
+
+
+def test_position_alerts_keep_the_latest_detection_and_sort_by_separation():
+    from skyportal.handlers.api.source_position_search import summarize_position_alerts
+
+    rows = [
+        {"objectId": "first", "candidate": {"ra": 0.002, "dec": 0, "jd": 2461200}},
+        {"objectId": "first", "candidate": {"ra": 0.001, "dec": 0, "jd": 2461250}},
+        {"objectId": "second", "candidate": {"ra": 359.9999, "dec": 0, "jd": 2461240}},
+        {"objectId": "missing", "candidate": {"jd": 2461251, "ra": -999, "dec": 0}},
+    ]
+    result = summarize_position_alerts(rows, 7, "ZTF", 0, 0)
+    assert result["returned_alert_count"] == 4
+    assert result["distinct_objects_in_returned_alerts"] == 3
+    assert [row["objectId"] for row in result["matches"]] == [
+        "second",
+        "first",
+        "missing",
+    ]
+    assert result["matches"][1]["jd"] == 2461250
+    assert result["matches"][1]["separation_arcsec"] == 3.6
+    assert result["matches"][0]["separation_arcsec"] == 0.36
+    assert result["matches"][2]["separation_arcsec"] is None
+
+
+def test_broker_crossmatch_details_preserve_coverage_and_rank_matches():
+    from skyportal.handlers.api.broker import catalog_cone_details
+
+    data = {
+        "catalogs_searched": ["Gaia_DR3", "AllWISE"],
+        "catalogs_failed": ["PS1_PSC"],
+        "matches": {
+            "Gaia_DR3": [
+                {"_id": "farther", "ra": 1.001, "dec": 2},
+                {"_id": "center", "ra": 1, "dec": 2},
+            ],
+        },
+    }
+    result = catalog_cone_details(data, 7, 1, 2, 5)
+    assert result["catalogs_failed"] == ["PS1_PSC"]
+    assert result["catalogs_searched"] == ["Gaia_DR3", "AllWISE"]
+    matches = result["matches"]["Gaia_DR3"]
+    assert matches["returned_count"] == 2
+    assert [entry["_id"] for entry in matches["entries"]] == ["center", "farther"]
+    assert matches["entries"][0]["separation_arcsec"] == 0
+
+
+def test_mcp_catalog_crossmatch_makes_one_api_call():
+    import asyncio
+    from unittest.mock import AsyncMock
+
+    from skyportal.handlers.mcp import crossmatch_catalogs
+
+    handler = AsyncMock()
+    handler.api.return_value = {"matches": [], "truncated": False}
+    args = {"ra": 1, "dec": 2, "radius_arcsec": 36}
+    assert asyncio.run(crossmatch_catalogs(handler, args)) == handler.api.return_value
+    handler.api.assert_awaited_once_with("GET", "/api/catalogs/crossmatch", query=args)
+
+
+def test_prepare_source_save_uses_api_save_permissions_and_active_membership():
+    import asyncio
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock, call
+
+    from skyportal.handlers.mcp import prepare_source_group_save
+
+    handler = SimpleNamespace(
+        api=AsyncMock(
+            side_effect=[
+                [{"id": 4}],
+                {
+                    "user_groups": [{"id": 3}, {"id": 4}],
+                    "user_accessible_groups": [
+                        {"id": 3, "name": "Requested"},
+                        {"id": 4, "name": "Saved"},
+                    ],
+                },
+            ]
+        )
+    )
+    result = asyncio.run(prepare_source_group_save(handler, {"obj_id": "ZTF18abjkrup"}))
+    assert handler.api.await_args_list == [
+        call("GET", "/api/sources/ZTF18abjkrup/groups", query={"activeOnly": True}),
+        call(
+            "GET",
+            "/api/groups",
+            query={"canSaveOnly": True, "includeSingleUserGroups": True},
+        ),
+    ]
+    assert [group["already_saved"] for group in result["groups"]] == [False, True]
+
+
+def test_forced_photometry_reads_request_and_results_via_api():
+    import asyncio
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock, call
+
+    from skyportal.handlers.mcp import get_forced_photometry_request
+
+    handler = SimpleNamespace(
+        api=AsyncMock(
+            side_effect=[
+                {
+                    "payload": {},
+                    "status": "complete",
+                    "obj_id": "source",
+                    "allocation_id": 7,
+                },
+                {"allocation": {"types": ["forced_photometry"]}},
+                {
+                    "points": [
+                        {"mjd": 60000.1, "filter": "ztfg", "flux": -1.0, "fluxerr": 2.0}
+                    ]
+                },
+            ]
+        )
+    )
+    result = asyncio.run(
+        get_forced_photometry_request(
+            handler, {"request_id": 1, "include_photometry": True}
+        )
+    )
+    assert handler.api.await_args_list == [
+        call("GET", "/api/followup_request/1", query={"includeObjThumbnails": False}),
+        call("GET", "/api/allocation/7", query={"numPerPage": 1}),
+        call("GET", "/api/followup_request/1/photometry", query={"limit": 50}),
+    ]
+    assert result["photometry"]["points"][0]["flux"] == -1.0

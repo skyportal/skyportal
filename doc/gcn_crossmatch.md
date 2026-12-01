@@ -61,7 +61,9 @@ without a filter no `Candidate` can be created, so nothing reaches the scanning
 page.
 
 > **Choose the filter's group deliberately.** A candidate is visible to the
-> filter's group. Annotations inherit the _event's_ groups, so the link between
+> filter's group, and so is the photometry the crossmatch ingests for it,
+> whether or not the group's members belong to the alert stream. Annotations
+> inherit the _event's_ groups, so the link between
 > an object and a restricted event stays restricted, but the candidate itself
 > does not. For a proprietary stream, use a filter whose group matches that
 > stream's audience.
@@ -109,6 +111,39 @@ in `config.yaml`. Any of them can be overridden per filter.
 | `credible_level`                   | `90`            | Contour used to bound non-cone localizations  |
 | `cumprob`                          | `0.95`          | Cumulative probability defining "inside"      |
 | `max_alerts`                       | `500`           | Cap per event, per broker, per pass           |
+
+### Associate on a specific detection
+
+On a filter backed by a Mongo-capable broker, set the alert field containing
+the detection count and the detection number that should establish the match:
+
+```yaml
+altdata:
+  gcn_crossmatch:
+    enabled: true
+    associate_on_detection:
+      field: candidate.ndethist
+      number: 2
+```
+
+SkyPortal searches the filter's alert stream for the configured count and
+checks the matching alerts against the localization before applying the
+science cuts. The count field must be present on the broker's alert record
+and describe the detection count at that alert's epoch. SkyPortal stores each
+match for the event, filter, localization, and configured detection rule.
+
+The service reruns the configured science cuts on the associated alert and
+later alerts from the filter's stream through the configured event window.
+The cuts can use photometry from any instrument available in the broker's
+alert history. Passing alerts appear in scanning through the crossmatch
+service. This mode skips the separate archival candidate search.
+
+Add `first_point_window_days: [-0.5, 2]` to `associate_on_detection` to
+associate only objects whose first point falls between 0.5 day before and 2
+days after the event. The first point is the earliest of BOOM's
+`properties.multisurvey_detection_history.first_pos_jd` (detections from every
+survey) and `properties.detection_history.first_activity_jd` (forced
+photometry included). It is checked once, on the associating alert.
 
 ## Scanning the results
 

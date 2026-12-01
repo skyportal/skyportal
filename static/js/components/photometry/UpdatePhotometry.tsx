@@ -59,10 +59,10 @@ const UpdatePhotometry = ({ phot, magsys }: UpdatePhotometryProps) => {
   };
 
   const [state, setState] = useState<any>({
-    mjd: phot.mjd,
-    mag: phot.mag,
-    magerr: phot.magerr,
-    limiting_mag: phot.limiting_mag,
+    mjd: phot.mjd ?? "",
+    mag: phot.mag ?? "",
+    magerr: phot.magerr ?? "",
+    limiting_mag: phot.limiting_mag ?? "",
     filter: phot.filter,
     instrument_id: phot.instrument_id,
     origin: phot.origin ?? "",
@@ -80,10 +80,10 @@ const UpdatePhotometry = ({ phot, magsys }: UpdatePhotometryProps) => {
   useEffect(() => {
     setInvalid(!phot.mjd || isNaN(phot.mjd));
     setState({
-      mjd: phot.mjd,
-      mag: phot.mag,
-      magerr: phot.magerr,
-      limiting_mag: phot.limiting_mag,
+      mjd: phot.mjd ?? "",
+      mag: phot.mag ?? "",
+      magerr: phot.magerr ?? "",
+      limiting_mag: phot.limiting_mag ?? "",
       filter: phot.filter,
       instrument_id: phot.instrument_id,
       origin: phot.origin ?? "",
@@ -113,16 +113,16 @@ const UpdatePhotometry = ({ phot, magsys }: UpdatePhotometryProps) => {
     ) {
       newState[e.target.name] = e.target.value;
     } else {
-      // Accept both "." and "," as the decimal separator so values copy-pasted
-      // from the table (which always uses ".") work regardless of locale.
-      const normalized =
+      // Keep the raw string while editing so partial inputs like "58849."
+      // survive re-renders; parseFloat happens at submit. Also accept "," as
+      // decimal separator for non-dot locales.
+      const raw =
         typeof e.target.value === "string"
           ? e.target.value.replace(",", ".")
-          : e.target.value;
-      if (Number.isNaN(parseFloat(normalized))) {
-        newState[e.target.name] = e.target.value;
-      } else {
-        newState[e.target.name] = parseFloat(normalized);
+          : String(e.target.value ?? "");
+      newState[e.target.name] = raw;
+      if (e.target.name === "mjd") {
+        setInvalid(raw === "" || !Number.isFinite(Number(raw)));
       }
     }
 
@@ -134,11 +134,30 @@ const UpdatePhotometry = ({ phot, magsys }: UpdatePhotometryProps) => {
 
   const handleSubmit = async (subState: any) => {
     setIsSubmitting(true);
+    const toFloat = (v: any) => {
+      if (v === "" || v === null || v === undefined) return undefined;
+      const n = Number(v);
+      return Number.isFinite(n) ? n : undefined;
+    };
+    const numericFields = ["mjd", "mag", "magerr", "limiting_mag"] as const;
+    for (const key of numericFields) {
+      const v = subState[key];
+      if (
+        v !== "" &&
+        v !== null &&
+        v !== undefined &&
+        toFloat(v) === undefined
+      ) {
+        dispatch(showNotification(`${key} is not a valid number`, "error"));
+        setIsSubmitting(false);
+        return;
+      }
+    }
     const newState: any = {
-      mjd: subState.mjd,
-      mag: subState.mag,
-      magerr: subState.magerr,
-      limiting_mag: subState.limiting_mag,
+      mjd: toFloat(subState.mjd),
+      mag: toFloat(subState.mag),
+      magerr: toFloat(subState.magerr),
+      limiting_mag: toFloat(subState.limiting_mag),
       filter: subState.filter,
       instrument_id: subState.instrument_id,
       magsys,

@@ -21,7 +21,7 @@ def bulk_invite(page, csv):
 
 def test_bulk_invite_users(page, super_admin_user, public_group, public_stream):
     page.goto(f"/become_user/{super_admin_user.id}")
-    page.goto("/user_management")
+    page.goto("/user_applications")
     page.get_by_role("tab", name="Invitations").click()
 
     user1_email = str(uuid.uuid4().hex)[:8] + "@skyportal.com"
@@ -68,7 +68,7 @@ def test_invite_single_user(page, super_admin_user, public_group, public_stream)
 @pytest.mark.flaky(reruns=3)
 def test_delete_invitation(page, super_admin_user, public_group, public_stream):
     page.goto(f"/become_user/{super_admin_user.id}")
-    page.goto("/user_management")
+    page.goto("/user_applications")
     page.get_by_role("tab", name="Invitations").click()
 
     user_email = str(uuid.uuid4().hex)[:8] + "@skyportal.com"
@@ -96,7 +96,7 @@ def test_add_invitation_stream(
     page, super_admin_user, public_group, public_stream, public_stream2
 ):
     page.goto(f"/become_user/{super_admin_user.id}")
-    page.goto("/user_management")
+    page.goto("/user_applications")
     page.get_by_role("tab", name="Invitations").click()
 
     user_email = str(uuid.uuid4().hex)[:8] + "@skyportal.com"
@@ -125,7 +125,7 @@ def test_edit_invitation_role(
     page, super_admin_user, public_group, public_stream, public_stream2
 ):
     page.goto(f"/become_user/{super_admin_user.id}")
-    page.goto("/user_management")
+    page.goto("/user_applications")
     page.get_by_role("tab", name="Invitations").click()
 
     user_email = str(uuid.uuid4().hex)[:8] + "@skyportal.com"

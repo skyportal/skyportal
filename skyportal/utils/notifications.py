@@ -124,9 +124,9 @@ def gcn_notification_content(target, session):
 
     aliases = gcn_event.aliases
     links = {}
-    # look if there are aliases with LVC prefix, or Fermi prefix
+    # look if there are aliases with IGWN prefix, or Fermi prefix
     for alias in aliases:
-        if alias.startswith("LVC"):
+        if alias.startswith("IGWN#"):
             name = alias.split("#")[1]
             links["LVC"] = f"https://gracedb.ligo.org/superevents/{name}/view/"
         if alias.startswith("Fermi"):

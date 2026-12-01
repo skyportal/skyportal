@@ -1,11 +1,35 @@
 import asyncio
 import uuid
+from unittest.mock import Mock
 
+import pytest
 import sqlalchemy as sa
+from astropy.time import Time
 
+from skyportal.models import FollowupRequest
 from skyportal.tests import api
 
 from ....utils.naive_datetime import utcnow_naive
+
+
+@pytest.mark.parametrize(
+    ("method", "missing_event"),
+    [
+        ("rise_time", "next_sunset"),
+        ("rise_time", "next_sunrise"),
+        ("set_time", "next_sunset"),
+    ],
+)
+def test_followup_request_time_without_solar_event(method, missing_event):
+    request = Mock()
+    telescope = request.allocation.instrument.telescope
+    telescope.next_sunset.return_value = Time("2026-01-01T01:00:00")
+    telescope.next_sunrise.return_value = Time("2026-01-01T13:00:00")
+    getattr(telescope, missing_event).return_value = None
+
+    assert getattr(FollowupRequest, method)(request) is None
+    telescope.observer.target_rise_time.assert_not_called()
+    telescope.observer.target_set_time.assert_not_called()
 
 
 def test_token_user_post_robotic_followup_request(
@@ -718,3 +742,65 @@ def test_default_followup_request_patch_validates_payload(
     )
     assert status == 400
     assert "Nothing to update" in data["message"]
+
+
+def test_followup_status_categories(
+    public_group_sedm_allocation, public_source, upload_data_token, view_only_token
+):
+    from skyportal.models import DBSession
+
+    status, data = api(
+        "POST",
+        "followup_request",
+        data={
+            "allocation_id": public_group_sedm_allocation.id,
+            "obj_id": public_source.id,
+            "payload": {
+                "priority": 5,
+                "start_date": "3010-09-01",
+                "end_date": "3012-09-01",
+                "observation_type": "IFU",
+                "exposure_time": 300,
+                "maximum_airmass": 2,
+                "maximum_fwhm": 1.2,
+            },
+        },
+        token=upload_data_token,
+    )
+    assert status == 200
+    request_id = data["data"]["id"]
+    DBSession().execute(
+        sa.update(FollowupRequest)
+        .where(FollowupRequest.id == request_id)
+        .values(status="rejected: invalid token")
+    )
+    DBSession().commit()
+
+    def matching_ids(**params):
+        status, data = api(
+            "GET",
+            "followup_request",
+            params={"sourceID": public_source.id, **params},
+            token=view_only_token,
+        )
+        assert status == 200
+        return {r["id"] for r in data["data"]["followup_requests"]}
+
+    assert request_id in matching_ids(status="failed")
+    assert request_id not in matching_ids(status="other")
+    assert request_id in matching_ids(status="rejected")
+    assert request_id in matching_ids(status="failed", statusReason="rejected")
+    assert request_id not in matching_ids(status="failed", statusReason="error")
+
+    status, data = api(
+        "GET",
+        "followup_request",
+        params={"sourceID": public_source.id, "statusCounts": True},
+        token=view_only_token,
+    )
+    assert status == 200
+    assert {
+        "status": "rejected: invalid token",
+        "category": "failed",
+        "count": 1,
+    } in data["data"]["statusCounts"]

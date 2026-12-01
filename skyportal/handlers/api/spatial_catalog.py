@@ -1,12 +1,16 @@
 import time
 from io import StringIO
 
+import healpix_alchemy as ha
 import numpy as np
 import pandas as pd
 import sqlalchemy as sa
+from astropy import units as u
 from skyportal_py_models.spatial_catalogs import (
     SpatialCatalogASCIIFilePostBody,
     SpatialCatalogASCIIFilePostResponse,
+    SpatialCatalogContainmentQuery,
+    SpatialCatalogContainmentResponse,
     SpatialCatalogGetQuery,
     SpatialCatalogPostBody,
     SpatialCatalogPostResponse,
@@ -90,12 +94,15 @@ def add_catalog(catalog_id, catalog_data):
             return ValueError("Could not disambiguate keys")
 
         session.add_all(entries)
-        session.commit()
+        session.flush()
 
         for entry in entries:
             tiles = [
                 SpatialCatalogEntryTile(
-                    entry_name=entry.entry_name, healpix=uniq, probdensity=probdensity
+                    catalog_id=entry.catalog_id,
+                    entry_name=entry.entry_name,
+                    healpix=uniq,
+                    probdensity=probdensity,
                 )
                 for uniq, probdensity in zip(entry.uniq, entry.probdensity)
             ]
@@ -152,6 +159,23 @@ async def _validate_and_ingest_spatial_catalog(
     if not {"name", "ra", "dec"}.issubset(set(catalog_data.keys())):
         return handler.error("name, ra, and dec required in field_data.")
 
+    # JSON clients may send numbers as strings
+    for key in {"ra", "dec", "radius", "amaj", "amin", "phi"} & catalog_data.keys():
+        try:
+            values = np.asarray(catalog_data[key], dtype=float)
+        except (TypeError, ValueError):
+            values = None
+        if values is None or values.ndim != 1 or not np.isfinite(values).all():
+            return handler.error(f"{key} must be a list of finite numbers.")
+        catalog_data[key] = values.tolist()
+
+    names = catalog_data["name"]
+    if not isinstance(names, list) or not all(
+        isinstance(name, str | int) and str(name).strip() for name in names
+    ):
+        return handler.error("name must be a list of non-empty names.")
+    catalog_data["name"] = [str(name) for name in names]
+
     # check RA bounds
     if any((x < 0) or (x >= 360) for x in catalog_data["ra"]):
         return handler.error("ra should span 0=<ra<360.")
@@ -178,6 +202,10 @@ async def _validate_and_ingest_spatial_catalog(
             catalog = SpatialCatalog(catalog_name=catalog_name, groups=groups)
             session.add(catalog)
             await session.commit()
+        elif catalog.kind != "footprint":
+            return handler.error(
+                f"Catalog {catalog_name} is managed by the point importer"
+            )
         elif group_ids:
             return handler.error(
                 f"Catalog {catalog_name} already exists, its groups cannot be changed"
@@ -199,6 +227,13 @@ async def _validate_and_ingest_spatial_catalog(
         )
 
         return handler.success(data={"id": catalog.id})
+
+
+def legacy_catalog_data(catalog):
+    data = catalog.to_dict()
+    data.pop("kind", None)
+    data.pop("url", None)
+    return data
 
 
 class SpatialCatalogHandler(BaseHandler):
@@ -295,17 +330,22 @@ class SpatialCatalogHandler(BaseHandler):
                 stmt = (
                     SpatialCatalog.select(self.current_user)
                     .options(selectinload(SpatialCatalog.entries))
-                    .where(SpatialCatalog.id == catalog_id)
+                    .where(
+                        SpatialCatalog.id == catalog_id,
+                        SpatialCatalog.kind == "footprint",
+                    )
                 )
                 catalog = await session.scalar(stmt)
                 if catalog is None:
                     return self.error(f"No catalog with name: {query.catalog_name}")
 
-                data = catalog.to_dict()
+                data = legacy_catalog_data(catalog)
                 data["entries"] = [entry.to_dict() for entry in catalog.entries]
                 return self.success(data=data)
 
-            stmt = SpatialCatalog.select(self.current_user)
+            stmt = SpatialCatalog.select(self.current_user).where(
+                SpatialCatalog.kind == "footprint"
+            )
             result = await session.scalars(stmt)
             catalogs = result.all()
             data = []
@@ -315,7 +355,9 @@ class SpatialCatalogHandler(BaseHandler):
                         SpatialCatalogEntry.catalog_id == catalog.id
                     )
                 )
-                data.append({**catalog.to_dict(), "entries_count": entries_count})
+                data.append(
+                    {**legacy_catalog_data(catalog), "entries_count": entries_count}
+                )
             return self.success(data=data)
 
     @auth_or_token
@@ -338,7 +380,8 @@ class SpatialCatalogHandler(BaseHandler):
         """
         async with self.AsyncSession() as session:
             stmt = SpatialCatalog.select(session.user_or_token, mode="delete").where(
-                SpatialCatalog.id == catalog_id
+                SpatialCatalog.id == catalog_id,
+                SpatialCatalog.kind == "footprint",
             )
             catalog = await session.scalar(stmt)
             if catalog is None:
@@ -348,6 +391,67 @@ class SpatialCatalogHandler(BaseHandler):
 
             self.push_all(action="skyportal/REFRESH_SPATIAL_CATALOGS")
             return self.success()
+
+
+async def get_containing_regions(session, ra, dec, limit):
+    pixel = int(ha.constants.HPX.lonlat_to_healpix(ra * u.deg, dec * u.deg))
+    tile = SpatialCatalogEntryTile
+    accessor = session.user_or_token
+    catalogs = await session.scalars(
+        SpatialCatalog.select(accessor, columns=[SpatialCatalog.catalog_name]).where(
+            SpatialCatalog.kind == "footprint"
+        )
+    )
+    regions = (
+        await session.execute(
+            SpatialCatalogEntry.select(
+                accessor,
+                columns=[
+                    SpatialCatalog.catalog_name,
+                    SpatialCatalogEntry.entry_name,
+                    SpatialCatalogEntry.data,
+                ],
+            )
+            .join_from(
+                SpatialCatalogEntry,
+                tile,
+                (tile.catalog_id == SpatialCatalogEntry.catalog_id)
+                & (tile.entry_name == SpatialCatalogEntry.entry_name),
+            )
+            .where(tile.healpix.op("@>")(sa.literal(pixel, type_=sa.BigInteger)))
+            .order_by(SpatialCatalog.catalog_name, SpatialCatalogEntry.entry_name)
+            .distinct()
+            .limit(limit + 1)
+        )
+    ).all()
+    return {
+        "catalogs_searched": sorted(catalogs.all()),
+        "truncated": len(regions) > limit,
+        "matches": [
+            {"catalog": catalog, "entry": entry, "region": data}
+            for catalog, entry, data in regions[:limit]
+        ],
+    }
+
+
+class SpatialCatalogContainmentHandler(BaseHandler):
+    @auth_or_token
+    async def get(
+        self, *, query: SpatialCatalogContainmentQuery = None
+    ) -> SpatialCatalogContainmentResponse:
+        """
+        ---
+        summary: Find Spatial Catalog regions containing a position
+        description: Look up an ICRS position in the Spatial Catalogs visible to the caller.
+        tags:
+          - spatial catalogs
+        """
+        query = self.parse_query(SpatialCatalogContainmentQuery)
+        async with self.AsyncSession() as session:
+            data = await get_containing_regions(
+                session, query.ra, query.dec, query.limit
+            )
+        return self.success(data=data)
 
 
 class SpatialCatalogASCIIFileHandler(BaseHandler):

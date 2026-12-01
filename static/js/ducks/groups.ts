@@ -44,6 +44,12 @@ export const groupsApi = skyportalApi.injectEndpoints({
       }),
       providesTags: ["Group"],
     }),
+    getSourceSaveGroups: build.query<Group[], void>({
+      query: () => "api/groups?canSaveOnly=true&includeSingleUserGroups=true",
+      transformResponse: (data: GroupsResponse) => data.user_accessible_groups,
+      providesTags: ["Group"],
+      extraOptions: { suppressErrorNotification: true },
+    }),
     addNewGroup: build.mutation<unknown, Record<string, unknown>>({
       query: (form_data) => ({
         url: "api/groups",
@@ -128,6 +134,7 @@ invalidateOnMessage("skyportal/FETCH_GROUPS", () => ["Group"]);
 
 export const {
   useGetGroupsQuery,
+  useGetSourceSaveGroupsQuery,
   useAddNewGroupMutation,
   useUpdateGroupMutation,
   useDeleteGroupMutation,

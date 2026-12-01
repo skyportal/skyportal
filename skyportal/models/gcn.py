@@ -937,7 +937,7 @@ class GcnEvent(Base):
                 (
                     a.split("#", 1)[1]
                     for a in self.aliases or []
-                    if a.startswith("LVC#")
+                    if a.startswith("IGWN#")
                 ),
                 None,
             )
@@ -1135,6 +1135,24 @@ GcnEvent.crossmatch_states = relationship(
     cascade="save-update, merge, refresh-expire, expunge, delete",
     passive_deletes=True,
     doc="Per-broker crossmatch progress for this event.",
+)
+
+
+gcn_crossmatch_alert_associations = sa.Table(
+    "gcn_crossmatch_alert_associations",
+    Base.metadata,
+    sa.Column(
+        "state_id",
+        sa.ForeignKey("gcnevent_crossmatch_states.id", ondelete="CASCADE"),
+        primary_key=True,
+    ),
+    sa.Column("count_field", sa.String, primary_key=True),
+    sa.Column("detection_number", sa.Integer, primary_key=True),
+    sa.Column("object_id", sa.String, primary_key=True),
+    sa.Column("alert_jd", sa.Float, nullable=False),
+    sa.Column("ra", sa.Float, nullable=False),
+    sa.Column("dec", sa.Float, nullable=False),
+    sa.Column("credible_level", sa.Float, nullable=False),
 )
 
 

@@ -209,9 +209,9 @@ const FollowupRequestTable = ({
       minWidth: 140,
       sortable: false,
       renderCell: ({ row }: any) => {
-        const methodsImplemented =
-          instrumentFormParams[row.allocation.instrument_id]
-            ?.methodsImplemented;
+        const instrumentParams =
+          instrumentFormParams[row.allocation.instrument_id];
+        const methodsImplemented = instrumentParams?.methodsImplemented;
         if (!methodsImplemented) return null;
         return (
           <FollowupRequestActions
@@ -220,6 +220,7 @@ const FollowupRequestTable = ({
             editable={
               methodsImplemented.update && requestTypeOf(row) === "triggered"
             }
+            manualStatus={!!instrumentParams.manualStatus}
             refresh
             onEdit={setRequestIdToEdit}
           />

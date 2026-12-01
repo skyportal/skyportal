@@ -136,6 +136,20 @@ def valid_wavelength_range(value):
     )
 
 
+def valid_spectrum_group_exclusions(source_filter):
+    group_ids = source_filter["excluded_group_ids"]
+    return (
+        source_filter.get("spectrum") == "any"
+        and isinstance(group_ids, list)
+        and all(type(group_id) is int and group_id > 0 for group_id in group_ids)
+    )
+
+
+async def missing_group_ids(session, group_ids):
+    found = await session.scalars(sa.select(Group.id).where(Group.id.in_(group_ids)))
+    return sorted(set(group_ids) - set(found.all()))
+
+
 def valid_url(trial_url):
     """
     determine if the URL is valid
@@ -2312,13 +2326,21 @@ class AnalysisUploadOnlyHandler(BaseHandler):
             return self.success(data={"id": analysis.id, "message": message})
 
 
+# The service ID is optional in the route only so GET can list every service's.
+SERVICE_ID_REQUIRED = "An analysis service ID is required."
+
+
 class DefaultAnalysisHandler(BaseHandler):
     # this handler is a handler to post and get default analyses
     # a DefaultAnalysis is a reference to an analysis service, and a set of parameters, and a set of source_filter, that are criteria
     # for a default analysis to be run on an object
 
     @auth_or_token
-    async def get(self, analysis_service_id: int, default_analysis_id: int):
+    async def get(
+        self,
+        analysis_service_id: int | None = None,
+        default_analysis_id: int | None = None,
+    ):
         """
         ---
         single:
@@ -2337,7 +2359,9 @@ class DefaultAnalysisHandler(BaseHandler):
                   schema: Error
         multiple:
           summary: Get all default analyses
-          description: Retrieve all default analyses
+          description: |
+            Retrieve the default analyses of an analysis service, or of every
+            service at /api/analysis_service/default_analysis.
           tags:
             - default analyses
           responses:
@@ -2350,6 +2374,9 @@ class DefaultAnalysisHandler(BaseHandler):
                 application/json:
                   schema: Error
         """
+
+        if analysis_service_id is None and default_analysis_id is not None:
+            return self.error(SERVICE_ID_REQUIRED)
 
         async with self.AsyncSession() as session:
             try:
@@ -2442,6 +2469,9 @@ class DefaultAnalysisHandler(BaseHandler):
                     application/json:
                         schema: Error
         """
+        if analysis_service_id is None:
+            return self.error(SERVICE_ID_REQUIRED)
+
         body = self.parse_body(DefaultAnalysisPostBody)
         try:
             analysis_service_id = int(analysis_service_id)
@@ -2555,12 +2585,23 @@ class DefaultAnalysisHandler(BaseHandler):
                     set(DEFAULT_ANALYSIS_FILTER_TYPES.keys())
                     | set(DEFAULT_ANALYSIS_SCALAR_FILTERS.keys())
                     | set(DEFAULT_ANALYSIS_LIST_FILTERS.keys())
-                    | {"wavelength_range"}
+                    | {"wavelength_range", "excluded_group_ids"}
                 ):
                     return self.error(f"Invalid source_filter: {source_filter}.")
 
                 for key, value in source_filter.items():
-                    if key == "wavelength_range":
+                    if key == "excluded_group_ids":
+                        if not valid_spectrum_group_exclusions(source_filter):
+                            return self.error(
+                                "Invalid source_filter. Key excluded_group_ids needs a "
+                                "list of positive integer group IDs and spectrum set to any."
+                            )
+                        missing = await missing_group_ids(session, value)
+                        if missing:
+                            return self.error(
+                                f"Cannot find excluded groups with IDs: {missing}."
+                            )
+                    elif key == "wavelength_range":
                         if not valid_wavelength_range(value):
                             return self.error(
                                 "Invalid source_filter. Key wavelength_range must be [min, max]."
@@ -2648,6 +2689,9 @@ class DefaultAnalysisHandler(BaseHandler):
               application/json:
                 schema: Error
         """
+        if analysis_service_id is None:
+            return self.error(SERVICE_ID_REQUIRED)
+
         body = self.parse_body(DefaultAnalysisPatchBody)
         if default_analysis_id is None:
             return self.error("Missing required parameter: default_analysis_id")
@@ -2714,11 +2758,22 @@ class DefaultAnalysisHandler(BaseHandler):
                     if not set(source_filter.keys()).issubset(
                         set(DEFAULT_ANALYSIS_FILTER_TYPES.keys())
                         | set(DEFAULT_ANALYSIS_SCALAR_FILTERS.keys())
-                        | {"wavelength_range"}
+                        | {"wavelength_range", "excluded_group_ids"}
                     ):
                         return self.error(f"Invalid source_filter: {source_filter}.")
                     for key, value in source_filter.items():
-                        if key == "wavelength_range":
+                        if key == "excluded_group_ids":
+                            if not valid_spectrum_group_exclusions(source_filter):
+                                return self.error(
+                                    "Invalid source_filter. Key excluded_group_ids needs a "
+                                    "list of positive integer group IDs and spectrum set to any."
+                                )
+                            missing = await missing_group_ids(session, value)
+                            if missing:
+                                return self.error(
+                                    f"Cannot find excluded groups with IDs: {missing}."
+                                )
+                        elif key == "wavelength_range":
                             if not valid_wavelength_range(value):
                                 return self.error(
                                     "Invalid source_filter. Key wavelength_range must be [min, max]."
@@ -2805,6 +2860,9 @@ class DefaultAnalysisHandler(BaseHandler):
               application/json:
                 schema: Error
         """
+        if analysis_service_id is None:
+            return self.error(SERVICE_ID_REQUIRED)
+
         if default_analysis_id is None:
             return self.error("Missing required parameter: default_analysis_id")
 

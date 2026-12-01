@@ -26,7 +26,6 @@ import ExpandMoreIcon from "@mui/icons-material/ExpandMore";
 import Typography from "@mui/material/Typography";
 
 import CircularProgress from "@mui/material/CircularProgress";
-import AddIcon from "@mui/icons-material/Add";
 import Menu from "@mui/material/Menu";
 import Divider from "@mui/material/Divider";
 import ListItemIcon from "@mui/material/ListItemIcon";
@@ -74,7 +73,7 @@ import UpdateSourceSummary from "./UpdateSourceSummary";
 import UpdateSourceT0 from "./UpdateSourceT0";
 import UpdateSourceTNS from "./UpdateSourceTNS";
 import WithholdFromTNS from "./WithholdFromTNS";
-import AssociatedObjs from "./AssociatedObjs";
+import AssociatedObjs, { LinkedObjChip } from "./AssociatedObjs";
 import StartBotSummary from "../StartBotSummary";
 import SourceGCNCrossmatchList from "./SourceGCNCrossmatchList";
 import SourceRedshift from "./SourceRedshift";
@@ -129,6 +128,7 @@ import {
 } from "../../ducks/brokers";
 import SourceHost from "./SourceHost";
 import FieldLabel from "./FieldLabel";
+import { SourceCatalogMatches } from "../spatial_catalog/CatalogSearch";
 import softButtonsSx from "../softButtons";
 
 const VegaHR = React.lazy(() => import("../plot/VegaHR"));
@@ -217,18 +217,6 @@ export const useSourceStyles = makeStyles()((theme) => ({
     minHeight: theme.spacing(4),
     "& > .MuiChip-root + *": { marginLeft: theme.spacing(0.5) },
   },
-  linkedObjs: {
-    flexBasis: "100%",
-    display: "flex",
-    alignItems: "center",
-    minHeight: theme.spacing(4),
-  },
-  linkedObjList: {
-    display: "flex",
-    flexWrap: "wrap",
-    alignItems: "center",
-    gap: "0.25rem 0.5rem",
-  },
   dmdlInfo: {
     flexWrap: "wrap",
     columnGap: "0.5rem",
@@ -245,6 +233,35 @@ export const useSourceStyles = makeStyles()((theme) => ({
     justifyContent: "center",
   },
 }));
+
+const LinkedObjsRow = ({
+  label,
+  children,
+}: {
+  label: string;
+  children: React.ReactNode;
+}) => (
+  <Box
+    sx={{
+      flexBasis: "100%",
+      display: "flex",
+      alignItems: "center",
+      minHeight: 32,
+    }}
+  >
+    <FieldLabel>{label}</FieldLabel>
+    <Box
+      sx={{
+        display: "flex",
+        flexWrap: "wrap",
+        alignItems: "center",
+        gap: "0.25rem 0.5rem",
+      }}
+    >
+      {children}
+    </Box>
+  </Box>
+);
 
 const HoverAction = ({ children }: { children: React.ReactNode }) => (
   <Box
@@ -307,8 +324,8 @@ const SourceContent = ({ source }: SourceContentProps) => {
   });
   const { data: taxonomyList = [] } = useGetTaxonomiesQuery();
 
-  const [copyPhotometryDialogOpen, setCopyPhotometryDialogOpen] =
-    useState(false);
+  const [copyPhotometryDuplicate, setCopyPhotometryDuplicate] =
+    useState<any>(null);
   const [sendToDialogOpen, setSendToDialogOpen] = useState(false);
 
   // Needed for buttons that open popover menus, indicates where the popover should be anchored
@@ -531,6 +548,11 @@ const SourceContent = ({ source }: SourceContentProps) => {
               <CentroidPlot
                 sourceId={source.id}
                 plotStyle={{ height: "50vh" }}
+              />
+              <SourceCatalogMatches
+                ra={source.ra ?? null}
+                dec={source.dec ?? null}
+                enabled={Boolean(currentUser?.id)}
               />
             </Suspense>
           </AccordionDetails>
@@ -794,63 +816,42 @@ const SourceContent = ({ source }: SourceContentProps) => {
               isReadOnly={isReadOnly}
             />
             {sourceDuplicatesWithoutAssociatedObjs.length > 0 && (
-              <Box className={classes.linkedObjs}>
-                <FieldLabel>Possible duplicate of</FieldLabel>
-                <Box className={classes.linkedObjList}>
-                  {sourceDuplicatesWithoutAssociatedObjs.map(
-                    (duplicate: any) => (
-                      <Box
-                        key={duplicate.obj_id}
-                        sx={{ display: "inline-flex", alignItems: "center" }}
-                      >
-                        <Tooltip
-                          title={`${duplicate.separation.toFixed(2)}″ away`}
+              <LinkedObjsRow label="Possible duplicate of">
+                {sourceDuplicatesWithoutAssociatedObjs.map((duplicate: any) => (
+                  <LinkedObjChip
+                    key={duplicate.obj_id}
+                    obj={duplicate}
+                    testId="duplicate-obj"
+                    action={
+                      !isReadOnly && (
+                        <Button
+                          size="small"
+                          variant="outlined"
+                          color="inherit"
+                          name={`copySourceButton${duplicate.obj_id}`}
+                          onClick={() => setCopyPhotometryDuplicate(duplicate)}
+                          sx={{ textTransform: "none", py: 0 }}
                         >
-                          <Chip
-                            size="small"
-                            variant="outlined"
-                            clickable
-                            component={Link}
-                            to={`/source/${duplicate.obj_id}`}
-                            label={duplicate.obj_id}
-                          />
-                        </Tooltip>
-                        {!isReadOnly && (
-                          <>
-                            <Tooltip title="Copy its photometry here">
-                              <IconButton
-                                size="small"
-                                name={`copySourceButton${duplicate.obj_id}`}
-                                onClick={() =>
-                                  setCopyPhotometryDialogOpen(true)
-                                }
-                              >
-                                <AddIcon sx={{ fontSize: "1rem" }} />
-                              </IconButton>
-                            </Tooltip>
-                            <CopyPhotometryDialog
-                              source={source}
-                              duplicate={duplicate}
-                              dialogOpen={copyPhotometryDialogOpen}
-                              closeDialog={() =>
-                                setCopyPhotometryDialogOpen(false)
-                              }
-                            />
-                          </>
-                        )}
-                      </Box>
-                    ),
-                  )}
-                </Box>
-              </Box>
+                          Copy photometry here
+                        </Button>
+                      )
+                    }
+                  />
+                ))}
+              </LinkedObjsRow>
+            )}
+            {copyPhotometryDuplicate && (
+              <CopyPhotometryDialog
+                source={source}
+                duplicate={copyPhotometryDuplicate}
+                dialogOpen
+                closeDialog={() => setCopyPhotometryDuplicate(null)}
+              />
             )}
             {source?.associated_objs?.length > 0 && (
-              <Box className={classes.linkedObjs}>
-                <FieldLabel>Associated</FieldLabel>
-                <Box className={classes.linkedObjList}>
-                  <AssociatedObjs objs={source.associated_objs} />
-                </Box>
-              </Box>
+              <LinkedObjsRow label="Associated">
+                <AssociatedObjs objs={source.associated_objs} />
+              </LinkedObjsRow>
             )}
             {source.summary_history?.length > 0 &&
             currentUser?.preferences?.["showSimilarSources"] === true ? (
@@ -1055,9 +1056,7 @@ const SourceContent = ({ source }: SourceContentProps) => {
                 />
               )}
               {!isReadOnly && <RequestDataAccess sourceID={source.id} />}
-              {(!source.tns_name || source.withhold_from_tns) && (
-                <WithholdFromTNS source={source} readOnly={isReadOnly} />
-              )}
+              <WithholdFromTNS source={source} readOnly={isReadOnly} />
             </Box>
             {showStarList && <StarList sourceId={source.id} />}
             {showSummary &&
@@ -1125,6 +1124,7 @@ const SourceContent = ({ source }: SourceContentProps) => {
               </Box>
             )}
             <Box
+              id="source-groups"
               sx={(theme) => ({
                 ...softButtonsSx(theme),
                 display: "flex",
@@ -1426,9 +1426,13 @@ const SourceContent = ({ source }: SourceContentProps) => {
               </Typography>
             </AccordionSummary>
             <AccordionDetails>
-              <div
-                className={classes.flexColumn}
-                style={{ overflow: "hidden" }}
+              <Box
+                sx={{
+                  display: "flex",
+                  flexDirection: "column",
+                  gap: 2,
+                  overflow: "hidden",
+                }}
               >
                 {!isReadOnly && (
                   <FollowupRequestForm
@@ -1436,16 +1440,18 @@ const SourceContent = ({ source }: SourceContentProps) => {
                     instrumentList={instrumentList}
                     instrumentFormParams={instrumentFormParams}
                     vlaRubinAlert={source.vla_rubin_alert}
+                    associatedRequests={source.associated_followup_requests}
                     {...({ action: "createNew" } as any)}
                   />
                 )}
                 <FollowupRequestLists
                   followupRequests={source.followup_requests}
+                  associatedRequests={source.associated_followup_requests}
                   instrumentList={instrumentList}
                   instrumentFormParams={instrumentFormParams}
                   showEmptyMessage={isReadOnly}
                 />
-              </div>
+              </Box>
             </AccordionDetails>
           </Accordion>
         </Grid>
@@ -1466,9 +1472,13 @@ const SourceContent = ({ source }: SourceContentProps) => {
               </Typography>
             </AccordionSummary>
             <AccordionDetails>
-              <div
-                className={classes.flexColumn}
-                style={{ overflow: "hidden" }}
+              <Box
+                sx={{
+                  display: "flex",
+                  flexDirection: "column",
+                  gap: 2,
+                  overflow: "hidden",
+                }}
               >
                 {!isReadOnly && (
                   <FollowupRequestForm
@@ -1486,7 +1496,7 @@ const SourceContent = ({ source }: SourceContentProps) => {
                   requestType="forced_photometry"
                   showEmptyMessage={isReadOnly}
                 />
-              </div>
+              </Box>
             </AccordionDetails>
           </Accordion>
         </Grid>
@@ -1511,21 +1521,27 @@ const SourceContent = ({ source }: SourceContentProps) => {
               </Typography>
             </AccordionSummary>
             <AccordionDetails>
-              <div
-                className={classes.flexColumn}
-                style={{ overflow: "hidden" }}
+              <Box
+                sx={{
+                  display: "flex",
+                  flexDirection: "column",
+                  gap: 2,
+                  overflow: "hidden",
+                }}
               >
                 {!isReadOnly && (
                   <AssignmentForm
                     obj_id={source.id}
                     observingRunList={observingRunList}
+                    associatedAssignments={source.associated_assignments}
                   />
                 )}
                 <AssignmentList
                   assignments={source.assignments}
+                  associatedAssignments={source.associated_assignments}
                   showEmptyMessage={isReadOnly}
                 />
-              </div>
+              </Box>
             </AccordionDetails>
           </Accordion>
         </Grid>

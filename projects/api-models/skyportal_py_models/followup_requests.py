@@ -93,6 +93,7 @@ class DefaultFollowupRequestResponse(BaseModel):
     validity_days: int | None = None
     comment: str | None = None
     implements_update: bool | None = None
+    active: bool | None = None
     allocation: AllocationResponse | None = None
     requester: UserResponse | None = None
     target_groups: list[GroupResponse] = Field(default_factory=list)
@@ -105,6 +106,29 @@ class PhotometryRequestStatusResponse(BaseModel):
 
     id: int
     request_status: str | None = None
+
+
+class FollowupRequestPhotometryQuery(BaseModel):
+    """Parameters for reading stored measurements associated with a request."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    limit: int = Field(
+        default=50, ge=1, le=1000, description="Maximum number of recent points."
+    )
+
+
+class FollowupRequestPhotometryPoint(BaseModel):
+    mjd: float
+    filter: str
+    flux: float | None
+    fluxerr: float | None
+
+
+class FollowupRequestPhotometryResponse(BaseModel):
+    ab_flux_zero_point: float
+    points: list[FollowupRequestPhotometryPoint]
+    truncated: bool
 
 
 class FollowupRequestPost(BaseModel):
@@ -130,6 +154,7 @@ class DefaultFollowupRequestPost(BaseModel):
     target_group_ids: list[int] | None = None
     comment: str | None = None
     implements_update: bool | None = None
+    active: bool | None = None
     priority_order: str | None = None
     validity_days: int | None = None
     radius: float | None = None
@@ -254,7 +279,24 @@ class FollowupRequestGetQuery(BaseModel):
     )
     status: str | None = Field(
         default=None,
-        description="String to match status of request against",
+        description=(
+            "Status category to filter by (complete, submitted, pending, failed, "
+            "deleted or other), or any other string to match the status against."
+        ),
+    )
+    statusReason: str | None = Field(
+        default=None,
+        description=(
+            "Keep requests whose status is this reason, or starts with it "
+            'followed by ": " (e.g. "rejected" matches "rejected: invalid token").'
+        ),
+    )
+    statusCounts: bool = Field(
+        default=False,
+        description=(
+            "Return the number of matching requests for each status, with the "
+            "status's category, instead of the requests."
+        ),
     )
     includeObjThumbnails: bool = Field(
         default=True,
@@ -646,6 +688,10 @@ class DefaultFollowupRequestPostBody(BaseModel):
         description="Operator override: if false, never priority-bump an existing "
         "matching request even if the instrument supports updates. Defaults to true.",
     )
+    active: bool = Field(
+        default=True,
+        description="Whether this default follow-up request is triggered.",
+    )
 
 
 class DefaultFollowupRequestPatchBody(BaseModel):
@@ -694,6 +740,9 @@ class DefaultFollowupRequestPatchBody(BaseModel):
     validity_days: int | None = Field(default=None)
     comment: str | None = Field(default=None)
     implements_update: bool | None = Field(default=None)
+    active: bool | None = Field(
+        default=None, description="Whether this default follow-up request is triggered."
+    )
 
 
 class DefaultFollowupRequestPostResponse(BaseModel):

@@ -1,36 +1,27 @@
-import { useState } from "react";
-import dayjs from "dayjs";
+import { useEffect } from "react";
 import Autocomplete from "@mui/material/Autocomplete";
 import Box from "@mui/material/Box";
-import Popover from "@mui/material/Popover";
 import TextField from "@mui/material/TextField";
-import ToggleButton from "@mui/material/ToggleButton";
-import ToggleButtonGroup from "@mui/material/ToggleButtonGroup";
-import Typography from "@mui/material/Typography";
 
 import { useGetFollowupRequestsQuery } from "../../ducks/followup_requests";
 import { useGetUsersQuery } from "../../ducks/users";
 import Paper from "../Paper";
+import {
+  DateTimeField,
+  reasonOf,
+  StatusHeader,
+  StatusTiles,
+  TimeWindowControl,
+} from "../StatusSummary";
 import { STATUS_FILTERS } from "./status";
 import useTriggeredAllocations from "./useTriggeredAllocations";
-
-const HOUR_MS = 3600 * 1000;
-const DAY_MS = 24 * HOUR_MS;
-
-export const WINDOWS = [
-  { key: "1h", label: "1 hour", ms: HOUR_MS },
-  { key: "24h", label: "24 hours", ms: DAY_MS },
-  { key: "1w", label: "1 week", ms: 7 * DAY_MS },
-  { key: "30d", label: "30 days", ms: 30 * DAY_MS },
-  { key: "all", label: "All", ms: Infinity },
-  { key: "custom", label: "Custom", ms: Infinity },
-];
 
 export interface FollowupRequestFiltersState {
   windowKey: string;
   startDate?: string | undefined;
   endDate?: string | undefined;
   status?: string | undefined;
+  statusReason?: string | undefined;
   sourceID?: string | undefined;
   instrumentID?: number | undefined;
   allocationID?: number | undefined;
@@ -40,30 +31,15 @@ export interface FollowupRequestFiltersState {
   observationEndDate?: string | undefined;
 }
 
-const DateTimeField = ({
-  label,
-  value,
-  onChange,
-}: {
-  label: string;
-  value: string | undefined;
-  onChange: (value: string | undefined) => void;
-}) => (
-  <TextField
-    size="small"
-    type="datetime-local"
-    label={label}
-    value={value ? dayjs(value).format("YYYY-MM-DDTHH:mm") : ""}
-    onChange={(e) =>
-      onChange(e.target.value ? dayjs(e.target.value).toISOString() : undefined)
-    }
-    slotProps={{ inputLabel: { shrink: true } }}
-    sx={{ minWidth: 200 }}
-  />
-);
+interface StatusCount {
+  status: string;
+  category: string;
+  count: number;
+}
 
-const useRequestCount = (params: Record<string, any>) =>
-  useGetFollowupRequestsQuery(params).data?.totalMatches ?? 0;
+// Categories whose statuses are always listed when selected; others only when
+// they hold more than one distinct status.
+const DETAILED_CATEGORIES = ["failed", "other"];
 
 interface FollowupRequestFiltersProps {
   filters: FollowupRequestFiltersState;
@@ -78,18 +54,33 @@ const FollowupRequestFilters = ({
 }: FollowupRequestFiltersProps) => {
   const { allocations, instruments } = useTriggeredAllocations();
   const users = useGetUsersQuery().data?.users ?? [];
-  const [customAnchor, setCustomAnchor] = useState<HTMLElement | null>(null);
 
-  const base = { ...countParams, numPerPage: 1, pageNumber: 1 };
-  const total = useRequestCount(base);
-  const counts = [
-    useRequestCount({ ...base, status: STATUS_FILTERS[0]!.status }),
-    useRequestCount({ ...base, status: STATUS_FILTERS[1]!.status }),
-    useRequestCount({ ...base, status: STATUS_FILTERS[2]!.status }),
-    useRequestCount({ ...base, status: STATUS_FILTERS[3]!.status }),
-    useRequestCount({ ...base, status: STATUS_FILTERS[4]!.status }),
-  ];
-  const other = Math.max(0, total - counts.reduce((a, b) => a + b, 0));
+  const statusCounts: StatusCount[] | undefined = (
+    useGetFollowupRequestsQuery({ ...countParams, statusCounts: true })
+      .data as any
+  )?.statusCounts;
+  const countOf = (category?: string) =>
+    statusCounts
+      ?.filter((row) => !category || row.category === category)
+      .reduce((sum, row) => sum + row.count, 0);
+  const selectedStatuses = (statusCounts ?? []).filter(
+    ({ category }) => category === filters.status,
+  );
+  const breakdown =
+    filters.status &&
+    (DETAILED_CATEGORIES.includes(filters.status) ||
+      selectedStatuses.length > 1)
+      ? selectedStatuses.map(({ status, count }) => ({ label: status, count }))
+      : undefined;
+
+  // Drop a reason the other filters have left with no requests.
+  const reasonGone =
+    !!filters.statusReason &&
+    !!statusCounts &&
+    !breakdown?.some(({ label }) => reasonOf(label) === filters.statusReason);
+  useEffect(() => {
+    if (reasonGone) onChange({ statusReason: undefined });
+  }, [reasonGone, onChange]);
 
   const instrumentAllocations = allocations.filter(
     ({ instrument_id }) =>
@@ -102,85 +93,38 @@ const FollowupRequestFilters = ({
 
   return (
     <Paper sx={{ display: "flex", flexDirection: "column", gap: 2 }}>
-      <Box
-        sx={{
-          display: "flex",
-          flexWrap: "wrap",
-          alignItems: "center",
-          justifyContent: "space-between",
-          gap: 2,
-        }}
-      >
-        <ToggleButtonGroup
-          size="small"
-          exclusive
+      <StatusHeader title="Follow-up health">
+        <TimeWindowControl
           value={filters.windowKey}
-          onChange={(_e, windowKey) => windowKey && onChange({ windowKey })}
-        >
-          {WINDOWS.map(({ key, label }) => (
-            <ToggleButton
-              key={key}
-              value={key}
-              onClick={(e) =>
-                key === "custom" && setCustomAnchor(e.currentTarget)
-              }
-            >
-              {label}
-            </ToggleButton>
-          ))}
-        </ToggleButtonGroup>
-        <Popover
-          open={!!customAnchor}
-          anchorEl={customAnchor}
-          onClose={() => setCustomAnchor(null)}
-          anchorOrigin={{ vertical: "bottom", horizontal: "left" }}
-        >
-          <Box sx={{ display: "flex", flexDirection: "column", gap: 2, p: 2 }}>
-            <Typography variant="subtitle2">Created</Typography>
-            <DateTimeField
-              label="From"
-              value={filters.startDate}
-              onChange={(startDate) => onChange({ startDate })}
-            />
-            <DateTimeField
-              label="To"
-              value={filters.endDate}
-              onChange={(endDate) => onChange({ endDate })}
-            />
-          </Box>
-        </Popover>
-        <ToggleButtonGroup
-          exclusive
-          value={filters.status ?? ""}
-          onChange={(_e, status) =>
-            status !== null && onChange({ status: status || undefined })
-          }
-          sx={{ flexWrap: "wrap" }}
-        >
-          {[
-            { label: "All", status: "", color: "text.primary", count: total },
-            ...STATUS_FILTERS.map((filter, index) => ({
-              ...filter,
-              count: counts[index],
-            })),
-            ...(other > 0
-              ? [{ label: "Other", status: "other", color: "", count: other }]
-              : []),
-          ].map(({ label, status, color, count }) => (
-            <ToggleButton
-              key={label}
-              value={status}
-              disabled={status === "other"}
-              sx={{ flexDirection: "column", minWidth: "6rem", py: 0.5 }}
-            >
-              <Typography variant="h6" sx={{ color }}>
-                {count}
-              </Typography>
-              <Typography variant="caption">{label}</Typography>
-            </ToggleButton>
-          ))}
-        </ToggleButtonGroup>
-      </Box>
+          onChange={(windowKey) => onChange({ windowKey })}
+          customRange={{
+            startDate: filters.startDate,
+            endDate: filters.endDate,
+            onChange,
+          }}
+        />
+      </StatusHeader>
+      <StatusTiles
+        selected={filters.status ?? ""}
+        onSelect={(status) => onChange({ status: status || undefined })}
+        failed={["failed"]}
+        breakdown={breakdown}
+        reason={filters.statusReason ?? ""}
+        onReasonSelect={(statusReason) =>
+          onChange({ statusReason: statusReason || undefined })
+        }
+        emptyLabel="No follow-up requests match this window and these filters."
+        tiles={[
+          { label: "All", value: "", color: "text.primary", count: countOf() },
+          ...STATUS_FILTERS.map(({ label, status, color }) => ({
+            label,
+            value: status,
+            color,
+            count: countOf(status),
+          })),
+          { label: "Other", value: "other", count: countOf("other") },
+        ]}
+      />
       <Box
         sx={{
           display: "grid",

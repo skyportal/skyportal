@@ -67,6 +67,7 @@ from baselayer.app.access import auth_or_token, permissions
 from baselayer.app.flow import Flow
 from baselayer.log import make_log
 
+from ...enum_types import FOLLOWUP_STATUS_CATEGORIES
 from ...models import (
     Allocation,
     ClassicalAssignment,
@@ -1143,6 +1144,38 @@ def post_default_followup_requests(obj_id, default_followup_request_ids, user_id
     )
 
 
+def followup_status_category(status):
+    lowered = (status or "").lower()
+    return next(
+        (
+            category
+            for category, words in FOLLOWUP_STATUS_CATEGORIES.items()
+            if any(word in lowered for word in words)
+        ),
+        "other",
+    )
+
+
+def followup_status_category_clause(category):
+    """SQL clause for the statuses followup_status_category puts in category."""
+
+    def contains_any(words):
+        return sa.or_(*[FollowupRequest.status.icontains(word) for word in words])
+
+    earlier = []
+    for name, words in FOLLOWUP_STATUS_CATEGORIES.items():
+        if name == category:
+            return sa.and_(contains_any(words), *earlier)
+        earlier.append(~contains_any(words))
+    return sa.and_(*earlier)
+
+
+def followup_status_reason_clause(reason):
+    """SQL clause for statuses grouped under reason: the text before ": "."""
+    escaped = re.escape(reason.strip())
+    return FollowupRequest.status.regexp_match(rf"^\s*{escaped}(\s*$|:\s)")
+
+
 class FollowupRequestHandler(BaseHandler):
     @auth_or_token
     @format_doc(MAX_FOLLOWUP_REQUESTS=MAX_FOLLOWUP_REQUESTS)
@@ -1326,8 +1359,15 @@ class FollowupRequestHandler(BaseHandler):
                 )
 
             if status:
+                status = status.strip()
                 followup_requests = followup_requests.where(
-                    FollowupRequest.status.icontains(status.strip())
+                    followup_status_category_clause(status)
+                    if status in FOLLOWUP_STATUS_CATEGORIES or status == "other"
+                    else FollowupRequest.status.icontains(status)
+                )
+            if query.statusReason:
+                followup_requests = followup_requests.where(
+                    followup_status_reason_clause(query.statusReason)
                 )
             if len(requesters) > 0:
                 followup_requests = followup_requests.where(
@@ -1342,6 +1382,24 @@ class FollowupRequestHandler(BaseHandler):
                         FollowupRequest.payload[name],
                         cast(priority_threshold, JSONB),
                     )
+                )
+
+            if query.statusCounts:
+                matched = followup_requests.subquery()
+                rows = await session.execute(
+                    sa.select(matched.c.status, func.count()).group_by(matched.c.status)
+                )
+                return self.success(
+                    data={
+                        "statusCounts": [
+                            {
+                                "status": request_status,
+                                "category": followup_status_category(request_status),
+                                "count": count,
+                            }
+                            for request_status, count in rows
+                        ]
+                    }
                 )
 
             followup_requests = followup_requests.options(
@@ -2790,6 +2848,7 @@ class DefaultFollowupRequestHandler(BaseHandler):
                 validity_days=validity_days,
                 comment=data.get("comment", None),
                 implements_update=data.get("implements_update", True),
+                active=data.get("active", True),
             )
             default_followup_request.target_groups = target_groups
 
@@ -2972,6 +3031,9 @@ class DefaultFollowupRequestHandler(BaseHandler):
 
             if "implements_update" in data:
                 default_followup_request.implements_update = data["implements_update"]
+
+            if data.get("active") is not None:
+                default_followup_request.active = data["active"]
 
             if "target_group_ids" in data:
                 target_groups = (

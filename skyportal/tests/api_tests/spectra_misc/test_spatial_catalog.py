@@ -76,6 +76,57 @@ def test_spatial_catalog(super_admin_token, upload_data_token, view_only_token):
     assert status == 400
 
 
+def test_spatial_catalog_numeric_strings(super_admin_token):
+    catalog_name = str(uuid.uuid4())
+    catalog_data = {
+        "name": [str(uuid.uuid4())],
+        "ra": ["275.112"],
+        "dec": ["-12.5"],
+        "radius": ["0.1"],
+    }
+
+    for ra in (["not a number"], [None], "275.112"):
+        status, data = api(
+            "POST",
+            "spatial_catalog",
+            data={
+                "catalog_name": catalog_name,
+                "catalog_data": {**catalog_data, "ra": ra},
+            },
+            token=super_admin_token,
+        )
+        assert status == 400
+        assert data["message"] == "ra must be a list of finite numbers."
+
+    status, data = api(
+        "POST",
+        "spatial_catalog",
+        data={"catalog_name": catalog_name, "catalog_data": catalog_data},
+        token=super_admin_token,
+    )
+    assert status == 200
+    catalog_id = data["data"]["id"]
+
+    for n_times in range(26):
+        status, data = api(
+            "GET", f"spatial_catalog/{catalog_id}", token=super_admin_token
+        )
+        if data["status"] == "success" and len(data["data"]["entries"]) == 1:
+            break
+        time.sleep(2)
+    assert n_times < 25
+    assert data["data"]["entries"][0]["data"] == {
+        "ra": 275.112,
+        "dec": -12.5,
+        "radius": 0.1,
+    }
+
+    status, data = api(
+        "DELETE", f"spatial_catalog/{catalog_id}", token=super_admin_token
+    )
+    assert status == 200
+
+
 def test_spatial_catalog_circular_ellipse_keeps_name(super_admin_token):
     catalog_name = str(uuid.uuid4())
     entry_name = str(uuid.uuid4())

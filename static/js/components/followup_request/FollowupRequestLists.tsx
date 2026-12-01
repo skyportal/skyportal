@@ -1,23 +1,26 @@
 import { useState } from "react";
-import Accordion from "@mui/material/Accordion";
-import AccordionDetails from "@mui/material/AccordionDetails";
-import AccordionSummary from "@mui/material/AccordionSummary";
+import { Link } from "react-router-dom";
 import Box from "@mui/material/Box";
 import Typography from "@mui/material/Typography";
-import ExpandMoreIcon from "@mui/icons-material/ExpandMore";
 
 import StyledDataGrid, { DataGridToolbar } from "../StyledDataGrid";
 import JsonCell from "../JsonCell";
 import EditFollowupRequestDialog from "./EditFollowupRequestDialog";
 import FollowupRequestActions from "./FollowupRequestActions";
+import WatcherButton from "./WatcherButton";
 import {
-  PLAIN_LINKS_SX,
+  MATCHING_ROW_CLASS,
+  MatchingSourceLink,
+  MatchingSourcesToggle,
+  matchingTableSx,
+} from "../source/AssociatedObjs";
+import {
   allocationColumn,
   groupColumn,
+  requestedColumn,
   requesterColumn,
   statusColumn,
   transactionsColumn,
-  watcherColumn,
 } from "./columns";
 
 const isObject = (value: any) => value !== null && typeof value === "object";
@@ -49,12 +52,19 @@ const KEY_RANK: Record<string, number> = {
 const keyOrder = (a: string, b: string) =>
   (KEY_RANK[a] ?? 3) - (KEY_RANK[b] ?? 3) || (a < b ? -1 : Number(a > b));
 
-const FollowupRequestListToolbar = () => (
-  <DataGridToolbar showExport={false} showExpandAll />
+const FollowupRequestListToolbar = ({
+  matching,
+}: {
+  matching?: { shown: boolean; onChange: (shown: boolean) => void };
+}) => (
+  <DataGridToolbar showExport={false} showExpandAll>
+    {matching && <MatchingSourcesToggle {...matching} />}
+  </DataGridToolbar>
 );
 
 interface FollowupRequestListsProps {
   followupRequests: any[];
+  associatedRequests?: any[];
   instrumentList: any[];
   instrumentFormParams: any;
   requestType?: string;
@@ -63,6 +73,7 @@ interface FollowupRequestListsProps {
 
 const FollowupRequestLists = ({
   followupRequests,
+  associatedRequests = [],
   instrumentList,
   instrumentFormParams,
   requestType = "triggered",
@@ -70,9 +81,11 @@ const FollowupRequestLists = ({
 }: FollowupRequestListsProps) => {
   // Not in the cell: its DataGrid column is virtualized, a remount would close the dialog.
   const [requestIdToEdit, setRequestIdToEdit] = useState<number | null>(null);
-  const [columnVisibilityModels, setColumnVisibilityModels] = useState<
-    Record<string, any>
-  >({});
+  const [showMatching, setShowMatching] = useState(true);
+  const [columnVisibilityModel, setColumnVisibilityModel] = useState<Record<
+    string,
+    boolean
+  > | null>(null);
 
   const [schema, otherSchema] =
     requestType === "triggered"
@@ -81,15 +94,16 @@ const FollowupRequestLists = ({
   const instruments = instrumentList.filter(
     (inst) => instrumentFormParams[inst.id]?.[schema] != null,
   );
-  const requests = followupRequests.filter(
-    (request) =>
-      request?.payload?.request_type === requestType ||
-      (request?.allocation?.instrument_id in instrumentFormParams &&
-        instrumentFormParams[request.allocation.instrument_id]?.[otherSchema] ==
-          null),
-  );
+  const ofType = (request: any) =>
+    request?.payload?.request_type === requestType ||
+    (request?.allocation?.instrument_id in instrumentFormParams &&
+      instrumentFormParams[request.allocation.instrument_id]?.[otherSchema] ==
+        null);
+  const requests = followupRequests.filter(ofType);
+  const associated = associatedRequests.filter(ofType);
+  const associatedIds = new Set(associated.map((request) => request.id));
 
-  if (!requests.length || !instruments.length) {
+  if (!(requests.length + associated.length) || !instruments.length) {
     return showEmptyMessage ? (
       <Typography variant="body2" sx={{ color: "text.secondary" }}>
         No follow-up requests found.
@@ -100,90 +114,141 @@ const FollowupRequestLists = ({
   const instLookUp = Object.fromEntries(
     instruments.map((inst: any) => [inst.id, inst]),
   );
-  const requestsGroupedByInstId = requests.reduce(
-    (grouped: any, request: any) => {
-      (grouped[request.allocation.instrument.id] ||= []).push(request);
-      return grouped;
-    },
-    {},
+  const rows = [...requests, ...(showMatching ? associated : [])].sort(
+    (a, b) => (a.created_at < b.created_at ? 1 : -1),
   );
+  const instrumentIds = [
+    ...new Set<number>(rows.map((row) => row.allocation.instrument_id)),
+  ];
+  const keys = [
+    ...new Set<string>(rows.flatMap((row) => Object.keys(row.payload))),
+  ].sort(keyOrder);
+  const formParamsList = instrumentIds
+    .map((id) => instrumentFormParams[id])
+    .filter(Boolean);
 
-  const getDataTableColumns = (keys: string[], instrument_id: string) => {
-    const columns: any[] = [requesterColumn, groupColumn, allocationColumn];
-    const formParams = instrumentFormParams[instrument_id];
-    if (!formParams) return { columns, defaultVisibility: {} };
-    const defaultVisibility: Record<string, boolean> = { Transactions: false };
-    const { methodsImplemented } = formParams;
-    const editable = methodsImplemented.update && requestType === "triggered";
-
-    if (formParams.formSchema?.properties?.station_name) {
-      columns.push({
-        field: "station",
-        headerName: "Station",
-        flex: 1,
-        minWidth: 120,
-        sortable: false,
-        filterable: false,
-        valueGetter: (_value: any, row: any) => row?.payload?.station_name,
-      });
-    }
-
-    keys.forEach((key) => {
-      const headerName = formParams.aliasLookup[key] ?? key;
-      const field = `payload.${key}`;
-      columns.push({
-        field,
-        headerName,
-        flex: 1,
-        minWidth: 120,
-        sortable: false,
-        filterable: false,
-        valueGetter: (_value: any, row: any) => {
-          const value = row.payload?.[key];
-          return Array.isArray(value) && !value.some(isObject)
-            ? value.join(",")
-            : value;
-        },
-        renderCell: ({ value }: any) =>
-          isObject(value) ? <JsonCell data={value} /> : String(value ?? ""),
-      });
-      if (!DISPLAYED_COLUMNS.includes(headerName.toLowerCase())) {
-        defaultVisibility[field] = false;
+  const defaultVisibility: Record<string, boolean> = { Transactions: false };
+  const actionsColumn = (
+    field: string,
+    headerName: string,
+    actions: "delete" | "update",
+    withWatcher: boolean,
+    width: number,
+  ) => ({
+    field,
+    headerName,
+    renderHeader: () => null,
+    width,
+    hideable: false,
+    sortable: false,
+    filterable: false,
+    disableColumnMenu: true,
+    renderCell: ({ row }: any) => {
+      if (associatedIds.has(row.id)) {
+        return actions === "update" ? (
+          <Box sx={{ display: "flex", alignItems: "center", height: "100%" }}>
+            <MatchingSourceLink objId={row.obj_id} survey={row.survey} />
+          </Box>
+        ) : null;
       }
-    });
-
-    columns.push(statusColumn, transactionsColumn);
-
-    if (editable || methodsImplemented.delete || methodsImplemented.get) {
-      columns.push({
-        field: "modify",
-        headerName: "Modify",
-        flex: 1,
-        minWidth: 140,
-        sortable: false,
-        filterable: false,
-        renderCell: ({ row }: any) => (
+      const instrumentParams =
+        instrumentFormParams[row.allocation.instrument_id];
+      const methodsImplemented = instrumentParams?.methodsImplemented ?? {};
+      return (
+        <Box sx={{ display: "flex", alignItems: "center", height: "100%" }}>
+          {withWatcher && <WatcherButton followupRequest={row} />}
           <FollowupRequestActions
             request={row}
             methodsImplemented={methodsImplemented}
-            editable={editable}
+            editable={
+              !!methodsImplemented.update && requestType === "triggered"
+            }
+            manualStatus={!!instrumentParams?.manualStatus}
             refresh={false}
             onEdit={setRequestIdToEdit}
+            actions={actions}
           />
-        ),
-      });
-    }
+        </Box>
+      );
+    },
+  });
 
-    columns.push(watcherColumn(false));
-    return { columns, defaultVisibility };
-  };
+  const columns: any[] = [
+    actionsColumn("update", "Edit", "update", false, 100),
+    {
+      field: "instrument",
+      headerName: "Instrument",
+      minWidth: 110,
+      hideable: false,
+      valueGetter: (_value: any, row: any) =>
+        instLookUp[row.allocation.instrument_id]?.name ??
+        row.allocation.instrument?.name,
+      renderCell: ({ row, value }: any) => (
+        <Link to={`/instrument/${row.allocation.instrument_id}`}>{value}</Link>
+      ),
+    },
+    statusColumn,
+    requestedColumn,
+    requesterColumn,
+    groupColumn,
+    allocationColumn,
+  ];
+
+  if (
+    formParamsList.some((params) => params.formSchema?.properties?.station_name)
+  ) {
+    columns.push({
+      field: "station",
+      headerName: "Station",
+      flex: 1,
+      minWidth: 120,
+      sortable: false,
+      filterable: false,
+      valueGetter: (_value: any, row: any) => row?.payload?.station_name,
+    });
+  }
+
+  keys.forEach((key) => {
+    const headerName =
+      formParamsList.map((params) => params.aliasLookup?.[key]).find(Boolean) ??
+      key;
+    const field = `payload.${key}`;
+    columns.push({
+      field,
+      headerName,
+      flex: 1,
+      minWidth: 120,
+      sortable: false,
+      filterable: false,
+      valueGetter: (_value: any, row: any) => {
+        const value = row.payload?.[key];
+        return Array.isArray(value) && !value.some(isObject)
+          ? value.join(",")
+          : value;
+      },
+      renderCell: ({ value }: any) =>
+        isObject(value) ? <JsonCell data={value} /> : String(value ?? ""),
+    });
+    if (!DISPLAYED_COLUMNS.includes(headerName.toLowerCase())) {
+      defaultVisibility[field] = false;
+    }
+  });
+
+  columns.push(
+    transactionsColumn,
+    actionsColumn("actions", "Follow and delete", "delete", true, 90),
+  );
 
   const requestToEdit = requests.find(
     (request: any) => request.id === requestIdToEdit,
   );
 
   return (
-    <Box sx={{ m: "0 1px 1px 1px" }}>
+    <Box
+      data-testid={instrumentIds
+        .map((id) => `${id}_followupRequestsTable`)
+        .join(" ")}
+    >
       {requestToEdit && (
         <EditFollowupRequestDialog
           followupRequest={requestToEdit}
@@ -192,62 +257,29 @@ const FollowupRequestLists = ({
           requestType={requestType}
         />
       )}
-      {Object.entries(requestsGroupedByInstId).map(
-        ([instrument_id, instrumentRequests]: [string, any]) => {
-          const keys = [
-            ...new Set<string>(
-              instrumentRequests.flatMap((request: any) =>
-                Object.keys(request.payload),
-              ),
-            ),
-          ].sort(keyOrder);
-          const { columns, defaultVisibility } = getDataTableColumns(
-            keys,
-            instrument_id,
-          );
-
-          return (
-            <Accordion
-              defaultExpanded
-              sx={{ width: "100%" }}
-              key={instrument_id}
-            >
-              <AccordionSummary
-                expandIcon={<ExpandMoreIcon />}
-                aria-controls={`${instLookUp[instrument_id]?.name}-requests`}
-                data-testid={`${instrument_id}-requests-header`}
-              >
-                <Typography variant="subtitle1">
-                  {instLookUp[instrument_id]?.name} Requests
-                </Typography>
-              </AccordionSummary>
-              <AccordionDetails
-                data-testid={`${instrument_id}_followupRequestsTable`}
-                sx={{ p: 0, m: 0 }}
-              >
-                <StyledDataGrid
-                  height="auto"
-                  getRowHeight={() => "auto"}
-                  sx={PLAIN_LINKS_SX}
-                  rows={instrumentRequests}
-                  columns={columns}
-                  columnVisibilityModel={
-                    columnVisibilityModels[instrument_id] ?? defaultVisibility
-                  }
-                  onColumnVisibilityModelChange={(model: any) =>
-                    setColumnVisibilityModels((prev) => ({
-                      ...prev,
-                      [instrument_id]: model,
-                    }))
-                  }
-                  slots={{ toolbar: FollowupRequestListToolbar }}
-                  showToolbar
-                />
-              </AccordionDetails>
-            </Accordion>
-          );
-        },
-      )}
+      <StyledDataGrid
+        height="auto"
+        density="compact"
+        getRowHeight={() => "auto"}
+        getRowClassName={({ row }: any) =>
+          associatedIds.has(row.id) ? MATCHING_ROW_CLASS : ""
+        }
+        sx={matchingTableSx}
+        rows={rows}
+        columns={columns}
+        columnVisibilityModel={columnVisibilityModel ?? defaultVisibility}
+        onColumnVisibilityModelChange={setColumnVisibilityModel}
+        initialState={{ pagination: { paginationModel: { pageSize: 5 } } }}
+        pageSizeOptions={[5, 10, 25]}
+        hideFooter={rows.length <= 5}
+        slots={{ toolbar: FollowupRequestListToolbar }}
+        slotProps={{
+          toolbar: associated.length
+            ? { matching: { shown: showMatching, onChange: setShowMatching } }
+            : {},
+        }}
+        showToolbar
+      />
     </Box>
   );
 };

@@ -126,6 +126,13 @@ class DefaultFollowupRequest(Base):
         sa.String, unique=True, nullable=False, doc="Default followup name"
     )
 
+    active = sa.Column(
+        sa.Boolean,
+        nullable=False,
+        server_default="true",
+        doc="Whether this default follow-up request is triggered.",
+    )
+
     source_filter = sa.Column(
         psql.JSONB,
         nullable=False,
@@ -316,16 +323,18 @@ class FollowupRequest(Base):
 
     def rise_time(self, altitude=30 * u.degree):
         """The rise time of the target as an astropy.time.Time."""
-        observer = self.allocation.instrument.telescope.observer
+        telescope = self.allocation.instrument.telescope
+        observer = telescope.observer
         if observer is None:
             return None
 
-        sunset = self.allocation.instrument.telescope.next_sunset(
-            ap_time.Time.now()
-        ).reshape((1,))
-        sunrise = self.allocation.instrument.telescope.next_sunrise(
-            ap_time.Time.now()
-        ).reshape((1,))
+        now = ap_time.Time.now()
+        sunset = telescope.next_sunset(now)
+        sunrise = telescope.next_sunrise(now)
+        if sunset is None or sunrise is None:
+            return None
+        sunset = sunset.reshape((1,))
+        sunrise = sunrise.reshape((1,))
 
         coord = ap_coord.SkyCoord(self.obj.ra, self.obj.dec, unit="deg")
 
@@ -347,11 +356,14 @@ class FollowupRequest(Base):
 
     def set_time(self, altitude=30 * u.degree):
         """The set time of the target as an astropy.time.Time."""
-        observer = self.allocation.instrument.telescope.observer
+        telescope = self.allocation.instrument.telescope
+        observer = telescope.observer
         if observer is None:
             return None
 
-        sunset = self.allocation.instrument.telescope.next_sunset(ap_time.Time.now())
+        sunset = telescope.next_sunset(ap_time.Time.now())
+        if sunset is None:
+            return None
         coord = ap_coord.SkyCoord(self.obj.ra, self.obj.dec, unit="deg")
         return observer.target_set_time(sunset, coord, which="next", horizon=altitude)
 
@@ -384,7 +396,9 @@ def add_followup(mapper, connection, target):
         if target is None:
             return
 
-        requests_query = sa.select(DefaultFollowupRequest)
+        requests_query = sa.select(DefaultFollowupRequest).where(
+            DefaultFollowupRequest.active.is_(True)
+        )
         target_class_name = target.__class__.__name__
 
         # GroupObj is the classname for the Source table,

@@ -26,6 +26,41 @@ env, cfg = load_env()
 log = make_log("facility_apis/trt")
 
 
+SLOAN_FILTERS = ["U_Sloan", "G_Sloan", "R_Sloan", "I_Sloan", "Z_Sloan"]
+TRT_STATION_FILTERS = {
+    "SRO": ["B", "V", "R", "I"],
+    "GAO": ["B", "V", "R", "I"],
+    "SBO": [*SLOAN_FILTERS, "V", "Rc", "Ic"],
+    "CTO": [
+        "No_Filter",
+        "Lum",
+        "Red",
+        "Green",
+        "Blue",
+        "U_Bessell",
+        "B_Bessell",
+        "V_Bessell",
+        "R_Bessell",
+        "I_Bessell",
+        *SLOAN_FILTERS,
+        "SII_8",
+        "RG_Clear",
+    ],
+}
+
+# Saved CTO requests can still contain the old SkyPortal filter names.
+CTO_FILTER_ALIASES = {
+    "B": "B_Bessell",
+    "V": "V_Bessell",
+    "R": "R_Bessell",
+    "I": "I_Bessell",
+    "g": "G_Sloan",
+    "r": "R_Sloan",
+    "i": "I_Sloan",
+    "z": "Z_Sloan",
+}
+
+
 def validate_request_to_trt(request):
     """Validate FollowupRequest contents for TRT queue.
 
@@ -46,16 +81,25 @@ def validate_request_to_trt(request):
         if param not in request.payload:
             raise ValueError(f"Parameter {param} required.")
 
-    if any(
-        filt not in ["B", "V", "R", "I", "Rc", "Ic", "g", "r", "i", "z"]
-        for filt in request.payload["observation_choices"]
-    ):
-        raise ValueError(
-            f"Filter configuration {request.payload['observation_choices']} unknown."
-        )
-
-    if request.payload["station_name"] not in ["SRO", "GAO", "SBO", "CTO"]:
+    station_name = request.payload["station_name"]
+    if station_name not in TRT_STATION_FILTERS:
         raise ValueError("station_name must be SRO, GAO, SBO or CTO")
+
+    filters = request.payload["observation_choices"]
+    if not isinstance(filters, list) or not filters:
+        raise ValueError("TRT requests require a nonempty list of filters.")
+    if any(not isinstance(filt, str) for filt in filters):
+        raise ValueError("TRT filter names must be strings.")
+
+    if station_name == "CTO":
+        filters = [CTO_FILTER_ALIASES.get(filt, filt) for filt in filters]
+
+    allowed_filters = TRT_STATION_FILTERS[station_name]
+    if any(filt not in allowed_filters for filt in filters):
+        raise ValueError(
+            f"Invalid filters for TRT station {station_name}: {filters}. "
+            f"Choose from {', '.join(allowed_filters)}."
+        )
 
     if request.payload["exposure_time"] < 0:
         raise ValueError("exposure_time must be positive.")
@@ -73,7 +117,7 @@ def validate_request_to_trt(request):
 
     requestgroup = {
         "ObjectName": request.obj.id,
-        "StationName": request.payload["station_name"],
+        "StationName": station_name,
         "RA": ra_str,
         "DEC": dec_str,
         "Subframe": "1",
@@ -87,18 +131,121 @@ def validate_request_to_trt(request):
         "EndDate": tend.iso,
         "ExposuresMode": "1",
         "M3Port": "1",
-        "Filter": request.payload["observation_choices"],
-        "Suffix": [
-            f"{request.obj.id}_{filt}"
-            for filt in request.payload["observation_choices"]
-        ],
-        "Exposure": [str(request.payload["exposure_time"])]
-        * len(request.payload["observation_choices"]),
-        "Repeat": [str(request.payload["exposure_counts"])]
-        * len(request.payload["observation_choices"]),
+        "Filter": filters,
+        "Suffix": [f"{request.obj.id}_{filt}" for filt in filters],
+        "Exposure": [str(request.payload["exposure_time"])] * len(filters),
+        "Repeat": [str(request.payload["exposure_counts"])] * len(filters),
     }
 
     return requestgroup
+
+
+def _parse_submit_uid(content):
+    """Extract the TRT observation uid from a /newobservation response body."""
+    try:
+        data = json.loads(content)
+    except (json.JSONDecodeError, TypeError):
+        return None
+    if isinstance(data, list) and data and isinstance(data[0], str) and data[0]:
+        return data[0]
+    return None
+
+
+def _latest_submit_response_content(request):
+    """Return the raw body of the most recent /newobservation transaction, or None.
+
+    ``get()`` and ``delete()`` each append their own transaction, so the last
+    one is not necessarily the submit. Walk backwards looking for the submit.
+    """
+    for tx in reversed(request.transactions or []):
+        req = tx.request if isinstance(tx.request, dict) else None
+        url = (req or {}).get("url") or ""
+        if not url.endswith("/newobservation"):
+            continue
+        resp = tx.response if isinstance(tx.response, dict) else None
+        if resp is None:
+            continue
+        content = resp.get("content")
+        if content is None:
+            continue
+        return str(content)
+    return None
+
+
+def _summarize_getfilepath(data):
+    """Parse a /getfilepath JSON payload into a flat summary dict."""
+    uid = data.get("id") or "?"
+    station = data.get("station") or "?"
+    file_exits = data.get("file_exits") or "?"
+    raw_count = 0
+    calibrated_urls = []
+    file_paths = data.get("file_path", []) or []
+    if not isinstance(file_paths, list):
+        file_paths = []
+    for entry in file_paths:
+        if not isinstance(entry, dict):
+            continue
+        for value in entry.values():
+            if not isinstance(value, dict):
+                continue
+            if value.get("calibrated"):
+                calibrated_urls.append(value["calibrated"])
+            if value.get("raw"):
+                raw_count += 1
+    return {
+        "uid": uid,
+        "station": station,
+        "file_exits": file_exits,
+        "raw_count": raw_count,
+        "calibrated_urls": calibrated_urls,
+    }
+
+
+def _compute_retrieve_result(summary, end_date_iso, now_utc):
+    """Map a summary + expiry into (status, note, notification_type).
+
+    The ``note`` / ``notification_type`` pair feeds a ``baselayer/SHOW_NOTIFICATION``
+    push to the requester.
+
+    ``end_date_iso`` is the request's payload end_date ("YYYY-MM-DD"); the
+    effective expiry is one day later, matching ExpiryDate in submit.
+    """
+    uid = summary["uid"]
+    station = summary["station"]
+    file_exits = summary["file_exits"]
+    raw_count = summary["raw_count"]
+    cal_count = len(summary["calibrated_urls"])
+
+    header = f"TRT {uid} @ {station}: {file_exits} files available"
+    checked = now_utc.strftime("%Y-%m-%d %H:%M UT")
+
+    tend = Time(end_date_iso + "T00:00:00", format="isot")
+    expired_at = tend + TimeDelta(1 * u.day)
+    is_expired = Time(now_utc) > expired_at
+
+    if cal_count > 0:
+        return (
+            f"complete: {cal_count} images",
+            f"Complete, {header}. Checked {checked}.",
+            "info",
+        )
+    if raw_count > 0:
+        return (
+            f"pending ({header}, {raw_count} raw, 0 calibrated)",
+            f"Still pending, {header}: {raw_count} raw, 0 calibrated. Checked {checked}.",
+            "warning",
+        )
+    if is_expired:
+        return (
+            f"expired: not observed ({header})",
+            f"Expired, not observed. {header}. Checked {checked}.",
+            "error",
+        )
+    return (
+        f"pending ({header})",
+        f"Still pending, {header}. Checked {checked}.",
+        "warning",
+    )
 
 
 def download_observations(request_id, urls):
@@ -208,7 +355,8 @@ class TRTAPI(FollowUpAPI):
                     "rejected: API token specified in the allocation is expired."
                 )
             elif status == 200:
-                request.status = "submitted"
+                uid = _parse_submit_uid(content)
+                request.status = f"submitted (TRT id {uid})" if uid else "submitted"
             else:
                 request.status = f"rejected: {content}"
 
@@ -217,6 +365,14 @@ class TRTAPI(FollowUpAPI):
                 response=await http.serialize_aiohttp_response(r, content),
                 followup_request=request,
                 initiator_id=request.last_modified_by_id,
+            )
+
+            log(
+                f"TRT submit: request={request.id} obj={request.obj.id} "
+                f"station={request.payload.get('station_name')} "
+                f"filters={request.payload.get('observation_choices')} "
+                f"http={status} uid={_parse_submit_uid(content)} "
+                f"status={request.status!r}"
             )
         else:
             request.status = "submitted"
@@ -238,7 +394,7 @@ class TRTAPI(FollowUpAPI):
                 flow=flow,
                 **kwargs,
             )
-            if str(request.status) != "submitted":
+            if not str(request.status).startswith("submitted"):
                 flow.push(
                     request.last_modified_by_id,
                     "baselayer/SHOW_NOTIFICATION",
@@ -285,21 +441,17 @@ class TRTAPI(FollowUpAPI):
 
             url = f"{cfg['app.trt_endpoint']}/getfilepath"
 
-            content = str(request.transactions[-1].response["content"])
-
-            if "token expired" in content:
+            submit_content = _latest_submit_response_content(request)
+            if submit_content is None:
+                raise ValueError(
+                    "No TRT submission transaction found for this request."
+                )
+            if "token expired" in submit_content:
                 raise ValueError(
                     "Token expired, the request might have not been submitted correctly, or cannot be retrieved."
                 )
 
-            try:
-                content = json.loads(content)
-            except json.JSONDecodeError:
-                raise ValueError(
-                    f"Unable to parse submission response from TRT: {content}"
-                )
-
-            uid = content[0]
+            uid = _parse_submit_uid(submit_content)
             if not uid:
                 raise ValueError("Unable to find observation ID in response from TRT.")
 
@@ -317,6 +469,9 @@ class TRTAPI(FollowUpAPI):
             if status >= 400:
                 raise ValueError(f"Error retrieving request: status {status}")
 
+            notification_note = None
+            notification_type = "info"
+            summary = None
             if status == 200:
                 try:
                     data = json.loads(content)
@@ -325,25 +480,32 @@ class TRTAPI(FollowUpAPI):
                         f"Unable to parse retrieval response from TRT: {content}"
                     )
 
-                urls = []
-
-                if not isinstance(data.get("file_path", []), list):
-                    raise ValueError(
-                        f"Unexpected response from TRT, expected list of file paths, got {data.get('file_path', [])}"
+                summary = _summarize_getfilepath(data)
+                new_status, notification_note, notification_type = (
+                    _compute_retrieve_result(
+                        summary, request.payload["end_date"], utcnow_naive()
                     )
-                for file_path in data.get("file_path", []):
-                    for key in file_path:
-                        calibrated = file_path[key].get("calibrated", "")
-                        if calibrated:
-                            urls.append(calibrated)
-
-                if len(urls) > 0:
-                    request.status = "complete"
-                    run_async(download_observations, request.id, urls)
-                else:
-                    request.status = "pending"
+                )
+                request.status = new_status
+                if summary["calibrated_urls"]:
+                    run_async(
+                        download_observations, request.id, summary["calibrated_urls"]
+                    )
             else:
                 request.status = f"failed to retrieve: {content}"
+                notification_note = (
+                    f'Failed to retrieve TRT request: "{request.status}"'
+                )
+                notification_type = "error"
+
+            log(
+                f"TRT retrieve: request={request.id} obj={request.obj.id} "
+                f"station={request.payload.get('station_name')} "
+                f"filters={request.payload.get('observation_choices')} "
+                f"http={status} uid={uid} "
+                f"file_exits={(summary or {}).get('file_exits')!r} "
+                f"status={request.status!r}"
+            )
 
         transaction = FacilityTransaction(
             request=http.serialize_aiohttp_request("POST", url, headers, payload),
@@ -363,33 +525,14 @@ class TRTAPI(FollowUpAPI):
                 flow=flow,
                 **kwargs,
             )
-            if str(request.status) == "pending":
-                flow.push(
-                    request.last_modified_by_id,
-                    "baselayer/SHOW_NOTIFICATION",
-                    payload={
-                        "note": "TRT request is still pending.",
-                        "type": "warning",
-                    },
-                )
-            elif str(request.status).startswith("complete"):
-                flow.push(
-                    request.last_modified_by_id,
-                    "baselayer/SHOW_NOTIFICATION",
-                    payload={
-                        "note": "TRT request is complete, observations will be downloaded shortly.",
-                        "type": "info",
-                    },
-                )
-            else:
-                flow.push(
-                    request.last_modified_by_id,
-                    "baselayer/SHOW_NOTIFICATION",
-                    payload={
-                        "note": f'Failed to retrieve TRT request: "{request.status}"',
-                        "type": "error",
-                    },
-                )
+            if notification_note is None:
+                notification_note = f'TRT request status: "{request.status}"'
+                notification_type = "info"
+            flow.push(
+                request.last_modified_by_id,
+                "baselayer/SHOW_NOTIFICATION",
+                payload={"note": notification_note, "type": notification_type},
+            )
         except Exception as e:
             log(f"Failed to send notification: {e}")
 
@@ -495,7 +638,7 @@ class TRTAPI(FollowUpAPI):
         "properties": {
             "station_name": {
                 "type": "string",
-                "enum": ["SRO", "GAO", "SBO", "CTO"],
+                "enum": list(TRT_STATION_FILTERS),
                 "default": "SRO",
             },
             "exposure_time": {
@@ -540,54 +683,21 @@ class TRTAPI(FollowUpAPI):
                     {
                         "properties": {
                             "station_name": {
-                                "enum": ["SRO", "GAO"],
+                                "enum": [station_name],
                             },
                             "observation_choices": {
                                 "type": "array",
                                 "title": "Desired Observations",
                                 "items": {
                                     "type": "string",
-                                    "enum": ["B", "V", "R", "I"],
+                                    "enum": filters,
                                 },
                                 "uniqueItems": True,
                                 "minItems": 1,
                             },
                         },
-                    },
-                    {
-                        "properties": {
-                            "station_name": {
-                                "enum": ["SBO"],
-                            },
-                            "observation_choices": {
-                                "type": "array",
-                                "title": "Desired Observations",
-                                "items": {
-                                    "type": "string",
-                                    "enum": ["B", "V", "Rc", "Ic"],
-                                },
-                                "uniqueItems": True,
-                                "minItems": 1,
-                            },
-                        },
-                    },
-                    {
-                        "properties": {
-                            "station_name": {
-                                "enum": ["CTO"],
-                            },
-                            "observation_choices": {
-                                "type": "array",
-                                "title": "Desired Observations",
-                                "items": {
-                                    "type": "string",
-                                    "enum": ["B", "V", "R", "I", "g", "r", "i", "z"],
-                                },
-                                "uniqueItems": True,
-                                "minItems": 1,
-                            },
-                        },
-                    },
+                    }
+                    for station_name, filters in TRT_STATION_FILTERS.items()
                 ],
             },
         },

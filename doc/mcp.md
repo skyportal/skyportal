@@ -106,6 +106,20 @@ also stated in the server's `instructions`:
 `GET /api/brokers` returns each broker's `altdata`, which holds its Kafka
 credentials, and none of that reaches the model.
 
+## Local catalog searches
+
+| Tool                     | Purpose                                                                                  |
+| ------------------------ | ---------------------------------------------------------------------------------------- |
+| `resolve_catalog_object` | Find a canonical name and coordinates by name or alias, including SIMBAD where installed |
+| `crossmatch_catalogs`    | Search Galaxy, SIMBAD and footprint catalogs at a position                               |
+
+Both tools use the local catalog API with the caller’s permissions and return
+the catalogs searched. A point match returns its angular separation. A
+footprint match contains the requested position and returns its region. The
+crossmatch limit applies per catalog, so many SIMBAD matches do not displace
+a Galaxy or footprint match. A nearby point does not establish an
+identification.
+
 ## Broker data
 
 Four tools read the alert stream itself, rather than the filters that run on
@@ -161,3 +175,34 @@ holds a filter pipeline the assistant arrived at, read back out of that trace.
 A pipeline it never previewed is not offered: the preview is the evidence that
 it matches anything, and offering one without it invites saving a filter that
 passes nothing. The filter page renders both under the answer.
+
+## Position searches and reference catalogs
+
+`find_objects_at_position` calls `GET /api/source_position_search`, which
+returns visible SkyPortal saves and BOOM alert objects separately, with angular separations and the alert survey and JD
+window. Its link opens the same cone and date window in the broker's **Alerts**
+tab. `crossmatch_catalogs` calls `GET /api/catalogs/crossmatch` to search
+visible Galaxy and SIMBAD catalogs in a cone and check whether the position
+falls inside any visible footprint, such as 4FGL-DR2.
+
+The assistant queries the reference catalogs advertised by the configured
+broker and reports which ones answered.
+
+## Source actions and forced photometry
+
+`prepare_source_group_save` checks the object and the caller's save permissions.
+The user chooses whether to apply the proposed save in chat. The save uses the
+existing group endpoint and verifies active membership on the source.
+`get_groups` finds groups by name, joined or not, with their description,
+admins and streams.
+
+To measure flux at a position, find the source or create it with **Add a
+Source** on the **Sources** page. Submit the request under **Forced Photometry**
+on that source's page. The assistant reads allocation availability, job status,
+and stored measurements through the API using the caller's token.
+
+## Chat model selection
+
+The chat composer offers the primary model's automatic routing and the first
+configured fallback model. Select the fallback to send each round of the
+question to that model. When it is unavailable, the chat reports the failure.

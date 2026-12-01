@@ -1,6 +1,15 @@
-import { useState } from "react";
+import { useState, type MouseEvent, type ReactNode } from "react";
 import Box from "@mui/material/Box";
 import CircularProgress from "@mui/material/CircularProgress";
+import IconButton from "@mui/material/IconButton";
+import Menu from "@mui/material/Menu";
+import MenuItem from "@mui/material/MenuItem";
+import Tooltip from "@mui/material/Tooltip";
+import CloudDownloadOutlinedIcon from "@mui/icons-material/CloudDownloadOutlined";
+import DeleteOutlinedIcon from "@mui/icons-material/DeleteOutlined";
+import EditOutlinedIcon from "@mui/icons-material/EditOutlined";
+import FactCheckOutlinedIcon from "@mui/icons-material/FactCheckOutlined";
+import SendOutlinedIcon from "@mui/icons-material/SendOutlined";
 
 import { showNotification } from "baselayer/components/Notifications";
 import { useAppDispatch } from "../../types/hooks";
@@ -9,41 +18,61 @@ import {
   useEditFollowupRequestMutation,
   useLazyGetPhotometryRequestQuery,
 } from "../../ducks/source";
-import Button from "../Button";
 
 const ActionButton = ({
+  title,
+  color,
   loading = false,
   onClick,
   testId,
   children,
 }: {
+  title: string;
+  color: "primary" | "error" | "success";
   loading?: boolean;
-  onClick: () => void;
+  onClick: (event: MouseEvent<HTMLElement>) => void;
   testId?: string;
-  children: string;
+  children: ReactNode;
 }) =>
   loading ? (
-    <CircularProgress size={24} />
+    <CircularProgress size={18} sx={{ m: "5px" }} />
   ) : (
-    <Button primary size="small" onClick={onClick} data-testid={testId}>
-      {children}
-    </Button>
+    <Tooltip title={title}>
+      <IconButton
+        size="small"
+        color={color}
+        onClick={onClick}
+        data-testid={testId}
+      >
+        {children}
+      </IconButton>
+    </Tooltip>
   );
+
+const MANUAL_STATUSES = [
+  { label: "Submitted", status: "submitted" },
+  { label: "Completed", status: "complete" },
+  { label: "Not observed", status: "not observed" },
+];
 
 interface FollowupRequestActionsProps {
   request: any;
   methodsImplemented: { get?: boolean; delete?: boolean; submit?: boolean };
   editable: boolean;
+  manualStatus?: boolean;
   refresh: boolean;
   onEdit: (id: number) => void;
+  actions?: "all" | "delete" | "update";
 }
 
 const FollowupRequestActions = ({
   request,
   methodsImplemented,
   editable,
+  manualStatus = false,
   refresh,
   onEdit,
+  actions = "all",
 }: FollowupRequestActionsProps) => {
   const dispatch = useAppDispatch();
   const [deleteFollowupRequest] = useDeleteFollowupRequestMutation();
@@ -51,6 +80,7 @@ const FollowupRequestActions = ({
   const [getPhotometryRequest] = useLazyGetPhotometryRequestQuery();
   const [loading, setLoading] = useState<string | null>(null);
   const [hasRetrieved, setHasRetrieved] = useState(false);
+  const [statusAnchor, setStatusAnchor] = useState<HTMLElement | null>(null);
   const params = refresh ? { refreshRequests: true } : {};
   const { id, status } = request;
   const isDeleted = status === "deleted";
@@ -75,6 +105,13 @@ const FollowupRequestActions = ({
     setHasRetrieved(true);
   };
 
+  const setStatus = (newStatus: string) => {
+    setStatusAnchor(null);
+    run("status", () =>
+      editFollowupRequest({ params: { status: newStatus }, requestID: id }),
+    );
+  };
+
   const canRetrieve =
     methodsImplemented.get &&
     !hasRetrieved &&
@@ -82,49 +119,90 @@ const FollowupRequestActions = ({
     (status.startsWith("pending") || status.startsWith("submitted"));
 
   return (
-    <Box sx={{ display: "flex", flexWrap: "wrap", gap: 0.5, py: 0.5 }}>
-      {methodsImplemented.delete && !isDeleted && (
+    <Box sx={{ display: "flex", alignItems: "center" }}>
+      {actions !== "update" && methodsImplemented.delete && !isDeleted && (
         <ActionButton
+          title="Delete"
+          color="error"
           loading={loading === "delete"}
           onClick={() =>
             run("delete", () => deleteFollowupRequest({ id, params }))
           }
           testId={`deleteRequest_${id}`}
         >
-          Delete
+          <DeleteOutlinedIcon fontSize="small" />
         </ActionButton>
       )}
-      {canRetrieve && (
+      {actions !== "delete" && canRetrieve && (
         <ActionButton
+          title="Retrieve"
+          color="success"
           loading={loading === "retrieve"}
           onClick={() => run("retrieve", retrieve)}
         >
-          Retrieve
+          <CloudDownloadOutlinedIcon fontSize="small" />
         </ActionButton>
       )}
-      {methodsImplemented.submit && status.includes("failed to submit") && (
+      {actions !== "delete" &&
+        methodsImplemented.submit &&
+        status.includes("failed to submit") && (
+          <ActionButton
+            title="Submit again"
+            color="success"
+            loading={loading === "submit"}
+            onClick={() =>
+              run("submit", () =>
+                editFollowupRequest({
+                  params: {
+                    allocation_id: request.allocation.id,
+                    obj_id: request.obj_id,
+                    payload: request.payload,
+                    ...params,
+                  },
+                  requestID: id,
+                }),
+              )
+            }
+          >
+            <SendOutlinedIcon fontSize="small" />
+          </ActionButton>
+        )}
+      {actions !== "delete" && manualStatus && !isDeleted && (
+        <>
+          <ActionButton
+            title="Set status"
+            color="primary"
+            loading={loading === "status"}
+            onClick={(event) => setStatusAnchor(event.currentTarget)}
+            testId={`setRequestStatus_${id}`}
+          >
+            <FactCheckOutlinedIcon fontSize="small" />
+          </ActionButton>
+          <Menu
+            anchorEl={statusAnchor}
+            open={!!statusAnchor}
+            onClose={() => setStatusAnchor(null)}
+          >
+            {MANUAL_STATUSES.map((option) => (
+              <MenuItem
+                key={option.status}
+                selected={status === option.status}
+                onClick={() => setStatus(option.status)}
+              >
+                {option.label}
+              </MenuItem>
+            ))}
+          </Menu>
+        </>
+      )}
+      {actions !== "delete" && editable && !isDeleted && (
         <ActionButton
-          loading={loading === "submit"}
-          onClick={() =>
-            run("submit", () =>
-              editFollowupRequest({
-                params: {
-                  allocation_id: request.allocation.id,
-                  obj_id: request.obj_id,
-                  payload: request.payload,
-                  ...params,
-                },
-                requestID: id,
-              }),
-            )
-          }
+          title="Edit"
+          color="primary"
+          onClick={() => onEdit(id)}
+          testId={`editRequest_${id}`}
         >
-          Submit
-        </ActionButton>
-      )}
-      {editable && !isDeleted && (
-        <ActionButton onClick={() => onEdit(id)} testId={`editRequest_${id}`}>
-          Edit
+          <EditOutlinedIcon fontSize="small" />
         </ActionButton>
       )}
     </Box>

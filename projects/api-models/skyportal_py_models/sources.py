@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import date, datetime
 from typing import Any, ClassVar, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from skyportal_py_models.analysis import ObjAnalysisResponse, WebhookStatus
 from skyportal_py_models.annotations import AnnotationResponse
@@ -152,6 +152,7 @@ class SourceDuplicateResponse(BaseModel):
     ra: float | None = None
     dec: float | None = None
     separation: float | None = None
+    survey: str | None = None
 
 
 class SourceAssociatedObjResponse(BaseModel):
@@ -165,6 +166,7 @@ class SourceAssociatedObjResponse(BaseModel):
     separation: float | None = None
     super_obj_id: int | None = None
     super_obj_name: str | None = None
+    survey: str | None = None
 
 
 GcnNoteStatus = Literal["highlighted", "rejected", "ambiguous", "pending", "not vetted"]
@@ -813,6 +815,57 @@ class PhotStatAggregateGetQuery(BaseModel):
             "100000). If more match, the response is truncated."
         ),
     )
+
+
+class SourcePositionSearchQuery(BaseModel):
+    """A cone search of saved sources and time-bounded broker alerts."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    ra: float = Field(ge=0, lt=360, description="ICRS RA in degrees.")
+    dec: float = Field(ge=-90, le=90, description="ICRS declination in degrees.")
+    radius_arcsec: float = Field(
+        gt=0, le=3600, description="Cone radius in arcseconds."
+    )
+    survey: str = Field(
+        default="ZTF", min_length=1, description="Survey for the BOOM alert search."
+    )
+    jd_start: float | None = Field(
+        default=None,
+        allow_inf_nan=False,
+        description="Start of the alert window, in JD.",
+    )
+    jd_end: float | None = Field(
+        default=None, allow_inf_nan=False, description="End of the alert window, in JD."
+    )
+    broker_id: int | None = Field(
+        default=None,
+        ge=1,
+        description="BOOM broker ID. Omit to use the configured broker.",
+    )
+    group_ids: list[int] | None = Field(
+        default=None, description="Restrict saved sources to these groups."
+    )
+
+    @model_validator(mode="after")
+    def validate_alert_window(self):
+        if self.jd_start is None and self.jd_end is None:
+            return self
+        if (
+            self.jd_start is None
+            or self.jd_end is None
+            or not self.jd_start < self.jd_end
+        ):
+            raise ValueError(
+                "Supply both JD endpoints, with jd_start earlier than jd_end."
+            )
+        return self
+
+
+class SourcePositionSearchResponse(BaseModel):
+    position: dict[str, float]
+    saved_sources: dict[str, Any]
+    broker_alerts: dict[str, Any]
 
 
 class SourceGetQuery(BaseModel):
