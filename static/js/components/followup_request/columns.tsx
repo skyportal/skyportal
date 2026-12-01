@@ -56,12 +56,15 @@ export const allocationColumn = linkColumn(
   (row) => `/allocation/${row.allocation?.id}`,
 );
 
-export const objectColumn = linkColumn(
-  "obj",
-  "Object",
-  (row) => row.obj_id,
-  (row) => `/source/${row.obj_id}`,
-);
+export const objectColumn = {
+  ...linkColumn(
+    "obj",
+    "Object",
+    (row) => row.obj_id,
+    (row) => `/source/${row.obj_id}`,
+  ),
+  minWidth: 140,
+};
 
 export const statusColumn = {
   field: "status",
