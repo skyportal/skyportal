@@ -159,7 +159,7 @@ def list_tools(token, context_type=None):
     ]
 
 
-def call_tool(token, name, arguments, offered, context_id=None):
+def call_tool(token, name, arguments, offered, context_id=None, timeout=120):
     """Run one tool, refusing any that was not offered.
 
     The token carries the user's own permissions, so this is what stops a model
@@ -173,7 +173,7 @@ def call_tool(token, name, arguments, offered, context_id=None):
         token,
         "tools/call",
         {"name": name, "arguments": arguments},
-        120,
+        timeout,
         tool_name=name,
     )
     text = "\n".join(
@@ -337,11 +337,12 @@ def answer(
     trace, model = [], None
 
     deadline = time.monotonic() + ANSWER_TIMEOUT
+    tools_deadline = deadline - min(30.0, ANSWER_TIMEOUT / 4)
     # One round-trip can ask for several tools at once, so count the calls
     # themselves. Counting round-trips lets a paging model run four times over.
     calls_made = 0
     while calls_made < MAX_TOOL_CALLS:
-        if (left := remaining(deadline)) is None:
+        if (left := remaining(tools_deadline)) is None:
             log("out of time before the model finished; answering from what it has")
             break
         message = chat(messages, tools, timeout=left, preferred_model=preferred_model)
@@ -351,16 +352,28 @@ def answer(
             text = (message.get("content") or "").strip()
             return text, trace, proposal(trace), model
         messages.append(message)
-        calls_made += len(calls)
         for call in calls:
             name = call["function"]["name"]
+            left = remaining(tools_deadline)
+            if left is None or calls_made >= MAX_TOOL_CALLS:
+                messages.append(
+                    {
+                        "role": "tool",
+                        "tool_call_id": call["id"],
+                        "content": f"tool {name} not run: no time or calls left",
+                    }
+                )
+                continue
+            calls_made += 1
             arguments, ok = {}, True
             try:
                 arguments = decode_json_arguments(
                     json.loads(call["function"]["arguments"] or "{}"),
                     parameters.get(name),
                 )
-                result = call_tool(token, name, arguments, offered, context_id)
+                result = call_tool(
+                    token, name, arguments, offered, context_id, min(120, left)
+                )
             except Exception as exc:
                 ok = False
                 result = f"tool {name} failed: {exc}"
