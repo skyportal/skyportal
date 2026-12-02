@@ -34,6 +34,7 @@ import { localeSafeFields } from "./LocaleSafeNumberField";
 import { allocationLabel } from "../../utils/format";
 import VlaFollowupButton, { type VlaRubinAlert } from "./VlaFollowupButton";
 import { MatchingSourceWarning } from "../source/AssociatedObjs";
+import AwaitingWarning from "../classification_queue/AwaitingWarning";
 
 dayjs.extend(relativeTime);
 dayjs.extend(utc);
@@ -120,6 +121,7 @@ interface FollowupRequestFormProps {
   vlaRubinAlert?: VlaRubinAlert;
   requestType?: string;
   associatedRequests?: any[];
+  awaiting?: { key: string; text: string }[];
 }
 
 const FollowupRequestForm = ({
@@ -129,6 +131,7 @@ const FollowupRequestForm = ({
   vlaRubinAlert,
   requestType = "triggered",
   associatedRequests = [],
+  awaiting,
 }: FollowupRequestFormProps) => {
   const dispatch = useAppDispatch();
   const [submitFollowupRequestMutation] = useSubmitFollowupRequestMutation();
@@ -256,6 +259,7 @@ const FollowupRequestForm = ({
       >
         {requestSelect}
         {matchingWarning}
+        <AwaitingWarning items={awaiting} />
         {isSomeActiveRangeOrNoRange(allocation.validity_ranges) ? (
           <VlaFollowupButton alert={vlaRubinAlert} formUrl={externalForm.url} />
         ) : (
@@ -366,6 +370,7 @@ const FollowupRequestForm = ({
     >
       {requestSelect}
       {matchingWarning}
+      <AwaitingWarning items={awaiting} />
       <Box
         sx={{
           display: "flex",

@@ -58,6 +58,7 @@ import FollowupRequestForm from "../followup_request/FollowupRequestForm";
 import FollowupRequestLists from "../followup_request/FollowupRequestLists";
 import AssignmentForm from "../observing_run/AssignmentForm";
 import AssignmentList from "../observing_run/AssignmentList";
+import { awaitingItems } from "../classification_queue/AwaitingWarning";
 import SourceNotification from "./SourceNotification";
 import DisplayPhotStats from "./DisplayPhotStats";
 import DisplayTNSInfo from "./DisplayTNSInfo";
@@ -367,6 +368,8 @@ const SourceContent = ({ source }: SourceContentProps) => {
       ) ?? [],
     [source.duplicates, source.associated_objs],
   );
+
+  const awaiting = awaitingItems(source, instrumentList);
 
   const spectrumAnnotations: any[] = [];
   if (spectra) {
@@ -1441,6 +1444,7 @@ const SourceContent = ({ source }: SourceContentProps) => {
                     instrumentFormParams={instrumentFormParams}
                     vlaRubinAlert={source.vla_rubin_alert}
                     associatedRequests={source.associated_followup_requests}
+                    awaiting={awaiting}
                     {...({ action: "createNew" } as any)}
                   />
                 )}
@@ -1534,6 +1538,7 @@ const SourceContent = ({ source }: SourceContentProps) => {
                     obj_id={source.id}
                     observingRunList={observingRunList}
                     associatedAssignments={source.associated_assignments}
+                    awaiting={awaiting}
                   />
                 )}
                 <AssignmentList

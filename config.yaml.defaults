@@ -439,6 +439,8 @@ app:
       anonymous_ok: true
     - path: "/followup_requests"
       component: followup_request/FollowupRequestPage
+    - path: "/classification_queue"
+      component: classification_queue/ClassificationQueuePage
     - path: "/user_management"
       component: user/UserManagement
     - path: "/user_applications"
@@ -554,6 +556,10 @@ app:
         - name: Followup Requests
           icon: WorkOutlined
           url: /followup_requests
+
+        - name: Classification Queue
+          icon: PlaylistAddCheck
+          url: /classification_queue
 
         - name: Analysis Requests
           icon: Analytics
