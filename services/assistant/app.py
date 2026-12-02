@@ -37,7 +37,7 @@ from skyportal.models import (
     User,
     UserNotification,
 )
-from skyportal.utils.app import get_app_base_url
+from skyportal.utils.app import app_worker_urls
 from skyportal.utils.assistant import (
     FILTER_WRITE_TOOLS,
     SERVICE_TOKEN_PREFIX,
@@ -118,24 +118,32 @@ def _rpc(token, method, params, timeout, tool_name=None):
     }
     if tool_name is not None:
         headers["Mcp-Name"] = tool_name
-    response = requests.post(
-        f"{get_app_base_url()}/mcp",
-        headers=headers,
-        json={
-            "jsonrpc": "2.0",
-            "id": 1,
-            "method": method,
-            "params": {
-                **params,
-                "_meta": {
-                    f"{META}protocolVersion": PROTOCOL_VERSION,
-                    f"{META}clientCapabilities": {},
-                },
+    body = {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": method,
+        "params": {
+            **params,
+            "_meta": {
+                f"{META}protocolVersion": PROTOCOL_VERSION,
+                f"{META}clientCapabilities": {},
             },
         },
-        timeout=timeout,
-    )
-    payload = response.json()
+    }
+    urls = app_worker_urls("/mcp")
+    for url in urls:
+        try:
+            response = requests.post(url, headers=headers, json=body, timeout=timeout)
+            break
+        except requests.exceptions.ConnectionError:
+            if url == urls[-1]:
+                raise
+    try:
+        payload = response.json()
+    except ValueError:
+        raise RuntimeError(
+            f"MCP call failed with HTTP {response.status_code}"
+        ) from None
     if "error" in payload:
         raise RuntimeError(payload["error"].get("message", "MCP call failed"))
     if "result" not in payload:

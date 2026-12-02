@@ -31,7 +31,7 @@ from .. import __version__
 from ..enum_types import WEBHOOK_STATUS_TYPES
 from ..models.photometry import PHOT_DETECTION_THRESHOLD
 from ..utils import sso
-from ..utils.app import get_app_base_url
+from ..utils.app import app_worker_urls, get_app_base_url
 from ..utils.broker_alerts import summarize_alerts
 from .base import BaseHandler
 
@@ -2603,20 +2603,26 @@ class MCPHandler(BaseHandler):
 
         Returns the response's `data` on success; raises APIError otherwise.
         """
-        url = f"http://localhost:{self.cfg['ports.app']}{path}"
         if query:
-            url += "?" + _encode_query(query)
-        request = HTTPRequest(
-            url,
-            method=method,
-            headers={
-                "Authorization": self.request.headers["Authorization"],
-                "Content-Type": "application/json",
-            },
-            body=json.dumps(body) if body is not None else None,
-            request_timeout=300,
-        )
-        response = await AsyncHTTPClient().fetch(request, raise_error=False)
+            path += "?" + _encode_query(query)
+        urls = app_worker_urls(path)
+        for url in urls:
+            request = HTTPRequest(
+                url,
+                method=method,
+                headers={
+                    "Authorization": self.request.headers["Authorization"],
+                    "Content-Type": "application/json",
+                },
+                body=json.dumps(body) if body is not None else None,
+                request_timeout=300,
+            )
+            try:
+                response = await AsyncHTTPClient().fetch(request, raise_error=False)
+                break
+            except ConnectionRefusedError:
+                if url == urls[-1]:
+                    raise
         try:
             payload = json.loads(response.body or b"")
         except ValueError:
