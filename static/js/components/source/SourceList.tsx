@@ -1,4 +1,5 @@
-import { useState } from "react";
+import { useCallback, useState } from "react";
+import { useSearchParams } from "react-router-dom";
 
 import Alert from "@mui/material/Alert";
 import AlertTitle from "@mui/material/AlertTitle";
@@ -15,13 +16,45 @@ import { useGetDbInfoQuery } from "../../ducks/dbInfo";
 
 const EMPTY_SOURCES: any[] = [];
 
+const parsePriorityMetricId = (raw: string | null): number | null => {
+  if (!raw) return null;
+  const parsed = Number(raw);
+  return Number.isInteger(parsed) && parsed > 0 ? parsed : null;
+};
+
 const SourceList = () => {
   const dispatch = useAppDispatch();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const initialPriorityMetricId = parsePriorityMetricId(
+    searchParams.get("priorityMetricId"),
+  );
 
-  const [queryParams, setQueryParams] = useState<any>({});
+  const [queryParams, setQueryParams] = useState<any>(() =>
+    initialPriorityMetricId != null
+      ? { priorityMetricId: initialPriorityMetricId, priorityScoredOnly: true }
+      : {},
+  );
   const { data: sourcesState, isFetching } = useFetchSourcesQuery(queryParams);
   const [fetchSourcesTrigger] = useLazyFetchSourcesQuery();
   const sourceTableEmpty = !!useGetDbInfoQuery().data?.["source_table_empty"];
+
+  const handlePriorityMetricChange = useCallback(
+    (metricId: number | null) => {
+      setSearchParams(
+        (prev) => {
+          const next = new URLSearchParams(prev);
+          if (metricId != null) {
+            next.set("priorityMetricId", String(metricId));
+          } else {
+            next.delete("priorityMetricId");
+          }
+          return next;
+        },
+        { replace: true },
+      );
+    },
+    [setSearchParams],
+  );
 
   const [downloadProgressCurrent, setDownloadProgressCurrent] = useState(0);
   const [downloadProgressTotal, setDownloadProgressTotal] = useState(0);
@@ -117,6 +150,8 @@ const SourceList = () => {
         numPerPage={sourcesState?.numPerPage || 25}
         sortingCallback={handleSourceTableSorting}
         downloadCallback={handleSourcesDownload}
+        initialPriorityMetricId={initialPriorityMetricId}
+        onPriorityMetricChange={handlePriorityMetricChange}
         fixedHeader
         isLoading={isFetching}
       />

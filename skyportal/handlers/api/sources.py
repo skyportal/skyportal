@@ -26,7 +26,9 @@ from skyportal.models import (
     Localization,
     LocalizationTile,
     Obj,
+    ObjPriorityScore,
     PhotStat,
+    PriorityMetric,
     Source,
     SourceLabel,
     SpatialCatalog,
@@ -38,6 +40,7 @@ from skyportal.models import (
 
 from ...utils.cache import Cache, array_to_bytes, cache_folder
 from ...utils.calculations import radec2lb
+from ...utils.naive_datetime import utcnow_naive
 
 _, cfg = load_env()
 cache_dir = f"{cache_folder}/sources_queries"
@@ -60,6 +63,7 @@ SORT_BY = {
     "redshift": "objs.redshift",
     "gcn_status": None,
     "favorites": None,
+    "priority": None,
     # TODO: sort by classification
     # TODO: sort by sourcesconfirmed in GCN status
 }
@@ -847,6 +851,8 @@ def _order_by_clause(
             END {sort_order.upper()}"""
     if sort_by == "favorites":
         return f"""ORDER BY bool_and(listings.obj_id IS NULL) {sort_order.upper()}"""
+    if sort_by == "priority":
+        return f"""ORDER BY MAX(obj_priority_scores.score) {sort_order.upper()} NULLS LAST"""
     if sort_by in NULL_FIELDS:
         return f"""ORDER BY {SORT_BY[sort_by]} {sort_order.upper()} NULLS LAST"""
     if sort_by.startswith("altdata."):
@@ -949,6 +955,9 @@ async def get_sources(
     num_per_page=DEFAULT_SOURCES_PER_PAGE,
     sort_by=None,
     sort_order=None,
+    priority_metric_id=None,
+    priority_scored_only=True,
+    include_expired_priority_scores=False,
     group_ids=[],
     user_accessible_group_ids=None,
     save_summary=False,
@@ -987,7 +996,8 @@ async def get_sources(
         if user_id is None:
             raise ValueError("No user_id provided.")
 
-        if sort_order in [None, "", "none"]:
+        explicit_sort_order = sort_order not in [None, "", "none"]
+        if not explicit_sort_order:
             sort_order = "desc"
         elif sort_order.lower() not in SORT_ORDER:
             raise ValueError(f"Invalid sort_order: {sort_order}")
@@ -996,7 +1006,8 @@ async def get_sources(
         # The origin is the first token; the key is the remainder (may contain dots).
         annotation_sort = False
         sort_ann_origin = sort_ann_key = None
-        if sort_by in [None, "", "none"]:
+        explicit_sort_by = sort_by not in [None, "", "none"]
+        if not explicit_sort_by:
             if localization_dateobs is not None:
                 sort_by = "gcn_status"
             else:
@@ -1029,6 +1040,24 @@ async def get_sources(
         is_admin = user.is_admin
         if user_accessible_group_ids is None:
             user_accessible_group_ids = await accessible_group_ids_async(user, session)
+
+        priority_metric = None
+        priority_now = None
+        if priority_metric_id is not None:
+            priority_metric = await session.scalar(
+                PriorityMetric.select(user).where(
+                    PriorityMetric.id == int(priority_metric_id)
+                )
+            )
+            if priority_metric is None:
+                raise ValueError(f"Priority metric {priority_metric_id} not found")
+            priority_now = utcnow_naive()
+            if not explicit_sort_by:
+                sort_by = "priority"
+            if sort_by == "priority" and not explicit_sort_order:
+                sort_order = "desc" if priority_metric.higher_is_better else "asc"
+        elif sort_by == "priority":
+            raise ValueError("Cannot sort by priority without priorityMetricId")
 
         if group_ids is None:
             group_ids = []
@@ -1076,6 +1105,41 @@ async def get_sources(
         late_statements = []
         joins = []
         query_params = []
+
+        def priority_score_join(inner: bool):
+            join_kw = "INNER JOIN" if inner else "LEFT JOIN"
+            expiry_sql = (
+                ""
+                if include_expired_priority_scores
+                else " AND (obj_priority_scores.expires_at IS NULL OR obj_priority_scores.expires_at > :priority_now)"
+            )
+            params = [
+                bindparam(
+                    "priority_metric_id",
+                    value=priority_metric.id,
+                    type_=sa.Integer,
+                )
+            ]
+            if not include_expired_priority_scores:
+                params.append(
+                    bindparam(
+                        "priority_now",
+                        value=priority_now,
+                        type_=sa.DateTime,
+                    )
+                )
+            return (
+                f"{join_kw} obj_priority_scores ON obj_priority_scores.obj_id = objs.id "
+                f"AND obj_priority_scores.metric_id = :priority_metric_id{expiry_sql}",
+                params,
+            )
+
+        if priority_metric is not None and (
+            priority_scored_only or sort_by == "priority"
+        ):
+            p_join, p_params = priority_score_join(inner=priority_scored_only)
+            joins.append(p_join)
+            query_params.extend(p_params)
 
         # GROUPS
         if len(group_ids) > 0:
@@ -2409,6 +2473,10 @@ async def get_sources(
                             LEFT JOIN listings ON listings.obj_id = objs.id AND listings.list_name = 'favorites' AND listings.user_id = {user_id}
                             """
                         )
+                    elif sort_by == "priority" and priority_metric is not None:
+                        p_join, p_params = priority_score_join(inner=False)
+                        joins.append(p_join)
+                        query_params.extend(p_params)
 
                     query_str, bindparams = array2sql(
                         all_obj_ids,
@@ -3057,6 +3125,33 @@ async def get_sources(
                 endTime = time.time()
                 if verbose:
                     log_verbose(f"18. Tags Query took {endTime - startTime} seconds.")
+
+            if priority_metric is not None:
+                score_stmt = sa.select(ObjPriorityScore).where(
+                    ObjPriorityScore.metric_id == priority_metric.id,
+                    ObjPriorityScore.obj_id.in_(obj_ids),
+                )
+                if not include_expired_priority_scores:
+                    score_stmt = score_stmt.where(
+                        sa.or_(
+                            ObjPriorityScore.expires_at.is_(None),
+                            ObjPriorityScore.expires_at > priority_now,
+                        )
+                    )
+                score_rows = (await session.scalars(score_stmt)).all()
+                scores_by_obj = {
+                    row.obj_id: {
+                        "metric_id": row.metric_id,
+                        "score": row.score,
+                        "prev_score": row.prev_score,
+                        "reason": row.reason,
+                        "modified": row.modified,
+                        "expires_at": row.expires_at,
+                    }
+                    for row in score_rows
+                }
+                for obj in objs:
+                    obj["priority_score"] = scores_by_obj.get(obj["id"])
 
             data["sources"] = objs
 

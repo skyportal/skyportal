@@ -68,7 +68,18 @@ import {
   useAcceptSaveRequestMutation,
   useDeclineSaveRequestMutation,
 } from "../../ducks/source";
-import { useGetAltdataInfoQuery } from "../../ducks/sources";
+import {
+  type PriorityMetric,
+  useGetAltdataInfoQuery,
+  useGetPriorityMetricsQuery,
+} from "../../ducks/sources";
+import {
+  formatPriorityPillLabel,
+  formatPriorityScore,
+  getPriorityTrend,
+  isPriorityTrendImproved,
+  type SourcePriorityScore,
+} from "./priorityScoreUtils";
 import { useGetSourcesInGcnQuery } from "../../ducks/sourcesingcn";
 import { useGetGcnEventQuery } from "../../ducks/gcnEvent";
 import { useGetTagOptionsQuery } from "../../ducks/objectTags";
@@ -115,6 +126,7 @@ const SERVER_SORT_FIELD: Record<string, string> = {
   host_offset: "host_offset",
   saved_at: "saved_at",
   gcn_status: "gcn_status",
+  priority: "priority",
 };
 
 const RenderShowClassification = React.memo(({ source }: { source: any }) => {
@@ -262,11 +274,75 @@ const SourceTableToolbar = ({
   onDownload,
   columnPickerOptions,
   onAddColumn,
+  priorityMetrics,
+  priorityMetricId,
+  priorityScoredOnly,
+  onPriorityMetricChange,
+  onPriorityScoredOnlyChange,
 }: any) => {
   const [columnAnchor, setColumnAnchor] = useState<HTMLElement | null>(null);
 
   return (
     <DataGridToolbar title={title} showExport={false} showQuickFilter={false}>
+      {priorityMetrics?.length > 0 && (
+        <Box sx={{ display: "flex", alignItems: "center", gap: 0.75, mr: 0.5 }}>
+          <Select
+            size="small"
+            displayEmpty
+            value={priorityMetricId != null ? String(priorityMetricId) : ""}
+            onChange={(event) => {
+              const raw = event.target.value;
+              onPriorityMetricChange(raw ? Number(raw) : null);
+            }}
+            inputProps={{
+              "aria-label": "Sort by Priority",
+              "data-testid": "priority-metric-select",
+            }}
+            sx={{ minWidth: "11rem", maxWidth: "18rem", fontSize: "0.875rem" }}
+          >
+            <MenuItem value="">Sort by Priority</MenuItem>
+            {priorityMetrics.map((metric: PriorityMetric) => (
+              <MenuItem key={metric.id} value={String(metric.id)}>
+                <Tooltip
+                  title={
+                    metric.description
+                      ? `${metric.origin}: ${metric.description}`
+                      : metric.origin
+                  }
+                  placement="left"
+                >
+                  <span>{metric.display_name}</span>
+                </Tooltip>
+              </MenuItem>
+            ))}
+          </Select>
+          {priorityMetricId != null && (
+            <FormControlLabel
+              sx={{ ml: 0, mr: 0 }}
+              control={
+                <Checkbox
+                  size="small"
+                  checked={priorityScoredOnly}
+                  onChange={(event) =>
+                    onPriorityScoredOnlyChange(event.target.checked)
+                  }
+                  slotProps={{
+                    input: { "aria-label": "Scored only" },
+                  }}
+                />
+              }
+              label={
+                <Box
+                  component="span"
+                  sx={{ fontSize: "0.8rem", whiteSpace: "nowrap" }}
+                >
+                  Scored only
+                </Box>
+              }
+            />
+          )}
+        </Box>
+      )}
       {columnPickerOptions.length > 0 && (
         <>
           <Tooltip title="Add an annotation or altdata column">
@@ -405,6 +481,8 @@ interface SourceTableProps {
   gcnEventDateobs?: string | null;
   fixedHeader?: boolean;
   isLoading?: boolean;
+  initialPriorityMetricId?: number | null;
+  onPriorityMetricChange?: (metricId: number | null) => void;
 }
 
 const SourceTable = ({
@@ -423,6 +501,8 @@ const SourceTable = ({
   gcnEventDateobs = null,
   fixedHeader = false,
   isLoading = false,
+  initialPriorityMetricId = null,
+  onPriorityMetricChange,
 }: SourceTableProps) => {
   const [acceptSaveRequest] = useAcceptSaveRequestMutation();
   const [declineSaveRequest] = useDeclineSaveRequestMutation();
@@ -435,11 +515,27 @@ const SourceTable = ({
   const [filterOpen, setFilterOpen] = useState(false);
 
   const [openedRows, setOpenedRows] = useState<any[]>([]);
-  const [sortModel, setSortModel] = useState<any[]>([]);
+  const [sortModel, setSortModel] = useState<any[]>(() =>
+    initialPriorityMetricId != null
+      ? [{ field: "priority", sort: "desc" }]
+      : [],
+  );
+
+  const [priorityMetricId, setPriorityMetricId] = useState<number | null>(
+    initialPriorityMetricId ?? null,
+  );
+  const [priorityScoredOnly, setPriorityScoredOnly] = useState<boolean>(true);
 
   const [filterFormSubmitted, setFilterFormSubmitted] = useState(false);
   const [tableFilterList, setTableFilterList] = useState<any[]>([]);
-  const [filterFormData, setFilterFormData] = useState<any>(null);
+  const [filterFormData, setFilterFormData] = useState<any>(() =>
+    initialPriorityMetricId != null
+      ? {
+          priorityMetricId: initialPriorityMetricId,
+          priorityScoredOnly: true,
+        }
+      : null,
+  );
 
   const [rowsPerPage, setRowsPerPage] = useState(numPerPage);
   const [loading, setLoading] = useState(false);
@@ -457,6 +553,13 @@ const SourceTable = ({
   const { data: tagOptions = EMPTY_ARRAY } = useGetTagOptionsQuery();
   const { data: annotationsInfo } = useGetAnnotationsInfoQuery(undefined);
   const { data: altdataInfo } = useGetAltdataInfoQuery();
+  const { data: priorityMetrics = EMPTY_ARRAY } = useGetPriorityMetricsQuery();
+  const selectedPriorityMetric = useMemo<PriorityMetric | null>(
+    () =>
+      priorityMetrics.find((m: PriorityMetric) => m.id === priorityMetricId) ??
+      null,
+    [priorityMetrics, priorityMetricId],
+  );
   const { data: currentUser } = useGetProfileQuery();
   const [updateUserPreferences] = useUpdateUserPreferencesMutation();
   const savedAnnotationColumns: string[] = useMemo(
@@ -593,6 +696,25 @@ const SourceTable = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [debouncedSearchText]);
 
+  const withPriorityParams = useCallback(
+    (
+      data: any,
+      metricId: number | null = priorityMetricId,
+      scoredOnly: boolean = priorityScoredOnly,
+    ) => {
+      const next = { ...(data ?? {}) };
+      if (metricId != null) {
+        next.priorityMetricId = metricId;
+        next.priorityScoredOnly = scoredOnly;
+      } else {
+        delete next.priorityMetricId;
+        delete next.priorityScoredOnly;
+      }
+      return next;
+    },
+    [priorityMetricId, priorityScoredOnly],
+  );
+
   const currentSortOrder = () =>
     sortModel.length
       ? {
@@ -600,6 +722,48 @@ const SourceTable = ({
           direction: sortModel[0].sort,
         }
       : {};
+
+  const handlePriorityMetricChange = (nextId: number | null) => {
+    setPriorityMetricId(nextId);
+    onPriorityMetricChange?.(nextId);
+    const nextFilter = withPriorityParams(
+      filterFormData,
+      nextId,
+      priorityScoredOnly,
+    );
+    setFilterFormData(nextFilter);
+    setLoading(true);
+    if (nextId != null) {
+      const metric = priorityMetrics.find(
+        (m: PriorityMetric) => m.id === nextId,
+      );
+      const direction = metric?.higher_is_better === false ? "asc" : "desc";
+      setSortModel([{ field: "priority", sort: direction }]);
+      paginateCallback(
+        1,
+        rowsPerPage,
+        { name: "priority", direction },
+        nextFilter,
+      );
+    } else if (sortModel[0]?.field === "priority") {
+      setSortModel([]);
+      paginateCallback(1, rowsPerPage, {}, nextFilter);
+    } else {
+      paginateCallback(1, rowsPerPage, currentSortOrder(), nextFilter);
+    }
+  };
+
+  const handlePriorityScoredOnlyChange = (checked: boolean) => {
+    setPriorityScoredOnly(checked);
+    const nextFilter = withPriorityParams(
+      filterFormData,
+      priorityMetricId,
+      checked,
+    );
+    setFilterFormData(nextFilter);
+    setLoading(true);
+    paginateCallback(1, rowsPerPage, currentSortOrder(), nextFilter);
+  };
 
   const handlePaginationModelChange = (model: any) => {
     // The grid also emits this when clamping the page; refetching on no-ops loops.
@@ -756,6 +920,72 @@ const SourceTable = ({
           </Link>
         ),
       },
+      ...(priorityMetricId != null
+        ? [
+            {
+              field: "priority",
+              headerName: selectedPriorityMetric?.display_name || "Priority",
+              minWidth: 130,
+              sortable: true,
+              renderCell: ({ row }: any) => {
+                const ps: SourcePriorityScore | null | undefined =
+                  row.priority_score;
+                if (!ps) return "—";
+                const trend = getPriorityTrend(ps.score, ps.prev_score);
+                const improved = isPriorityTrendImproved(
+                  trend,
+                  selectedPriorityMetric?.higher_is_better ?? true,
+                );
+                const color =
+                  improved === true
+                    ? "success"
+                    : improved === false
+                      ? "warning"
+                      : "primary";
+                const label = formatPriorityPillLabel(ps.score, ps.prev_score);
+                const tooltipLines: string[] = [];
+                if (ps.reason) tooltipLines.push(ps.reason);
+                if (ps.prev_score != null) {
+                  tooltipLines.push(
+                    `Previous: ${formatPriorityScore(ps.prev_score)}`,
+                  );
+                }
+                if (selectedPriorityMetric?.origin) {
+                  tooltipLines.push(`Origin: ${selectedPriorityMetric.origin}`);
+                }
+                const fmtUtc = (ts: string) =>
+                  `${String(ts).substring(0, 19).replace("T", " ")} UTC`;
+                if (ps.modified) {
+                  tooltipLines.push(`Updated: ${fmtUtc(ps.modified)}`);
+                }
+                if (ps.expires_at) {
+                  tooltipLines.push(`Expires: ${fmtUtc(ps.expires_at)}`);
+                }
+                return (
+                  <Tooltip
+                    title={
+                      tooltipLines.length > 0 ? (
+                        <Box sx={{ whiteSpace: "pre-line" }}>
+                          {tooltipLines.join("\n")}
+                        </Box>
+                      ) : (
+                        ""
+                      )
+                    }
+                  >
+                    <Chip
+                      size="small"
+                      variant="outlined"
+                      color={color}
+                      label={label}
+                      data-testid={`priority-score-pill-${row.id}`}
+                    />
+                  </Tooltip>
+                );
+              },
+            },
+          ]
+        : []),
       {
         field: "tns",
         headerName: "TNS",
@@ -1083,6 +1313,8 @@ const SourceTable = ({
     includeGcnStatus,
     sourceStatus,
     openedRows,
+    priorityMetricId,
+    selectedPriorityMetric,
   ]);
 
   const displayRows = useMemo(() => {
@@ -1138,8 +1370,9 @@ const SourceTable = ({
       delete data.position;
     }
 
-    setFilterFormData(data);
-    paginateCallback(1, rowsPerPage, {}, data);
+    const merged = withPriorityParams(data);
+    setFilterFormData(merged);
+    paginateCallback(1, rowsPerPage, currentSortOrder(), merged);
     setFilterFormSubmitted(true);
     setFilterOpen(false);
   };
@@ -1155,10 +1388,11 @@ const SourceTable = ({
         data[key] = value;
       }
     });
+    const merged = withPriorityParams(data);
     setTableFilterList(remaining);
-    setFilterFormData(data);
+    setFilterFormData(merged);
     setLoading(true);
-    paginateCallback(1, rowsPerPage, {}, data);
+    paginateCallback(1, rowsPerPage, currentSortOrder(), merged);
   };
 
   const handleDownload = () => {
@@ -1187,6 +1421,9 @@ const SourceTable = ({
       if (includeGcnStatus) {
         head.push("GCN Status", "Explanation", "Notes");
       }
+      if (priorityMetricId != null) {
+        head.push("Priority Score", "Priority Reason");
+      }
 
       const csvCell = (value: any) =>
         `"${String(value ?? "").replace(/"/g, '""')}"`;
@@ -1213,6 +1450,9 @@ const SourceTable = ({
         if (includeGcnStatus) {
           cells.push(x.gcn?.status, x.gcn?.explanation, x.gcn?.notes);
         }
+        if (priorityMetricId != null) {
+          cells.push(x.priority_score?.score, x.priority_score?.reason);
+        }
         return cells.map(csvCell).join(",");
       });
 
@@ -1236,6 +1476,11 @@ const SourceTable = ({
       onDownload: downloadCallback ? handleDownload : null,
       columnPickerOptions,
       onAddColumn: handleAddColumn,
+      priorityMetrics,
+      priorityMetricId,
+      priorityScoredOnly,
+      onPriorityMetricChange: handlePriorityMetricChange,
+      onPriorityScoredOnlyChange: handlePriorityScoredOnlyChange,
     },
   };
 

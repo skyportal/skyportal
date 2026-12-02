@@ -238,6 +238,11 @@ from .photometry_request import (
     PhotometryRequestHandler,
 )
 from .photometry_validation import PhotometryValidationHandler
+from .priority_score import (
+    ObjPriorityScoreBulkHandler,
+    ObjPriorityScoreHandler,
+    PriorityMetricHandler,
+)
 from .public_group import PublicGroupHandler
 from .public_pages.public_release import PublicReleaseHandler
 from .public_pages.public_source_page import PublicSourcePageHandler
