@@ -251,7 +251,9 @@ def test_mcp_legacy_tools_list_and_call(view_only_token, public_source):
     """The whole point: the same tools, reachable without the 2026 envelope."""
     status, data = legacy("tools/list", token=view_only_token)
     assert status == 200, data
-    assert len(data["result"]["tools"]) == len(TOOLS)
+    _, current = mcp("tools/list", token=view_only_token)
+    names = [t["name"] for t in data["result"]["tools"]]
+    assert names == [t["name"] for t in current["result"]["tools"]]
 
     status, data = legacy(
         "tools/call",

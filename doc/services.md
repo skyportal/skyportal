@@ -107,9 +107,10 @@ The review uses the evidence already linked in SkyPortal.
 
 ## Paper Corner
 
-Set `paper_corner.ads_token` in the deployment's private config. Paper Corner
-automatically includes sources ingested from the Transient Name Server (TNS)
-that are actively saved to the deployment's public group.
+Set `paper_corner.ads_token`, `paper_corner.valency_token` (a Valency Bond MCP
+Bearer token from `https://app.valency.io`), or both in the deployment's private
+config. Paper Corner automatically includes sources ingested from the Transient
+Name Server (TNS) that are actively saved to the deployment's public group.
 
 ```yaml
 app:
@@ -118,11 +119,20 @@ app:
       show: true
 ```
 
-The service checks ADS titles and abstracts for TNS designations, including both
-the AT and SN forms when applicable. Each search combines up to 20 designations
+The service checks ADS and/or Valency Bond MCP (`paper_corner.valency_mcp_url`,
+defaulting to `https://mcp.valency.io/`) titles and abstracts for TNS
+designations, including both the AT and SN forms when applicable, and merges
+duplicate records across providers by ADS bibcode, arXiv ID, DOI, and Valency
+work ID. When `paper_corner.valency_token` is set, the Paper Corner dashboard
+widget also exposes an interactive semantic/keyword search bar, and SkyPortal's
+`/mcp` endpoint (and built-in Assistant) gains the read-only `search_literature`
+tool. Each ADS search combines up to 20 designations
 and fetches additional pages as needed. By default, a refresh runs hourly,
-considers up to 1,000 sources, and makes at most 100 requests including pagination.
-ADS quota headers can stop a refresh sooner. Recently saved sources get priority,
+considers up to 1,000 sources, and makes at most 100 ADS requests including
+pagination (`max_requests_per_refresh`) and 600 Valency requests
+(`valency_max_requests_per_refresh`). Quota headers from either provider can
+stop a refresh sooner, and a batch is cached only once every configured
+provider has answered. Recently saved sources get priority,
 and each designation is rechecked after at least seven days. The Front Page
 shows five papers, and each eligible source has a Papers section with its cached
 matches.

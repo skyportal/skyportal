@@ -33,6 +33,7 @@ from ..models.photometry import PHOT_DETECTION_THRESHOLD
 from ..utils import sso
 from ..utils.app import app_worker_urls, get_app_base_url
 from ..utils.broker_alerts import summarize_alerts
+from ..utils.paper_corner import valency_search_enabled
 from .base import BaseHandler
 
 log = make_log("mcp")
@@ -134,13 +135,22 @@ UNSUPPORTED_PROTOCOL_VERSION = -32022
 TOOLS = {}
 
 
-def tool(name, description, properties, required=(), passthrough=None, writes=False):
+def tool(
+    name,
+    description,
+    properties,
+    required=(),
+    passthrough=None,
+    writes=False,
+    available=None,
+):
     """Register a tool. The wrapped `async fn(handler, args)` returns the tool's
     content: a JSON value (also sent as structuredContent) or a plain string.
     Raise ToolError, or let handler.api() raise APIError, to report a tool
     execution error. `passthrough` names the endpoint whose remaining
     parameters are accepted verbatim. `writes` marks a tool that changes state,
-    so a caller holding a read-only token can leave it out."""
+    so a caller holding a read-only token can leave it out. `available(cfg)`
+    returning false hides the tool from tools/list."""
 
     schema = {"type": "object", "properties": properties, "required": list(required)}
     if passthrough:
@@ -160,6 +170,7 @@ def tool(name, description, properties, required=(), passthrough=None, writes=Fa
             "annotations": {"readOnlyHint": not writes},
             "validator": jsonschema.Draft202012Validator(schema),
             "fn": fn,
+            "available": available,
         }
         return fn
 
@@ -2308,6 +2319,50 @@ async def post_filter(handler, args):
     return await handler.api("POST", "/api/filters", body=args)
 
 
+@tool(
+    "search_literature",
+    "Search astronomy preprints (arXiv astro-ph) and Valency Hub papers via "
+    "Valency Bond MCP. Use semantic mode for topic or physics questions and "
+    "keyword mode for specific object names or designations.",
+    {
+        "query": _prop(
+            "string",
+            "Natural-language topic or object designation to search for.",
+        ),
+        "mode": _prop(
+            "string",
+            "Search mode: 'semantic' (default) or 'keyword'.",
+            enum=["semantic", "keyword"],
+        ),
+        "limit": _prop(
+            "integer",
+            "Maximum number of papers to return (1-25, default 5).",
+            minimum=1,
+            maximum=25,
+        ),
+        "hub_works_only": _prop(
+            "boolean",
+            "If true, restrict results to Valency Hub works.",
+        ),
+        "include_abstract": _prop(
+            "boolean",
+            "Include paper abstracts in the results (default true).",
+        ),
+    },
+    required=("query",),
+    available=valency_search_enabled,
+)
+async def search_literature(handler, args):
+    query = {
+        "q": args["query"],
+        "mode": args.get("mode", "semantic"),
+        "limit": args.get("limit", 5),
+        "hubOnly": bool(args.get("hub_works_only", False)),
+        "includeAbstract": bool(args.get("include_abstract", True)),
+    }
+    return await handler.api("GET", "/api/internal/paper_corner", query=query)
+
+
 def _encode_query(query):
     """Encode tool arguments the way the REST handlers parse them."""
     out = {}
@@ -2556,6 +2611,7 @@ class MCPHandler(BaseHandler):
                         for k in ("name", "description", "inputSchema", "annotations")
                     }
                     for t in TOOLS.values()
+                    if t["available"] is None or t["available"](self.cfg)
                 ],
                 "ttlMs": LIST_TTL_MS,
                 "cacheScope": "public",
