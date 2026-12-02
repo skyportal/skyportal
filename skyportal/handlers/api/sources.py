@@ -1586,7 +1586,7 @@ async def get_sources(
                     raise ValueError(
                         "Invalid classifications value -- must provide at least one string value"
                     )
-                elif not all(":" in c for c in classifications):
+                if not all(":" in c for c in classifications):
                     raise ValueError(
                         "Invalid classifications value -- must provide a list of strings with each string in the format 'taxonomy_name:classification'"
                     )
@@ -1615,7 +1615,7 @@ async def get_sources(
                     raise ValueError(
                         "Invalid nonclassifications value -- must provide at least one string value"
                     )
-                elif not all(":" in c for c in nonclassifications):
+                if not all(":" in c for c in nonclassifications):
                     raise ValueError(
                         "Invalid nonclassifications value -- must provide a list of strings with each string in the format 'taxonomy_name:classification'"
                     )
