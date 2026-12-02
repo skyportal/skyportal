@@ -1,5 +1,7 @@
+import ast
 import asyncio
 import base64
+import inspect
 import json
 import uuid
 
@@ -877,6 +879,61 @@ def test_every_state_changing_tool_is_marked_as_writing():
     assert not write_shaped, (
         f"offered to the assistant but changes state: {write_shaped}"
     )
+
+
+# Tools that POST yet save nothing, so they are read-only despite the method.
+READ_ONLY_POSTS = {
+    # previews a pipeline through /filter/test, which runs it and returns matches
+    "run_broker_filter",
+    # previews Lasair conditions through the same /filter/test endpoint
+    "preview_lasair_filter",
+}
+
+
+def _api_methods(fn_name, functions, seen):
+    """HTTP methods a function passes to handler.api, following helpers in mcp.py;
+    None stands for a method that is not a string literal."""
+    seen.add(fn_name)
+    methods = set()
+    for node in ast.walk(functions[fn_name]):
+        if not isinstance(node, ast.Call):
+            continue
+        if isinstance(node.func, ast.Attribute) and node.func.attr == "api":
+            method = next(
+                (k.value for k in node.keywords if k.arg == "method"),
+                node.args[0] if node.args else None,
+            )
+            methods.add(method.value if isinstance(method, ast.Constant) else None)
+        elif (
+            isinstance(node.func, ast.Name)
+            and node.func.id in functions
+            and node.func.id not in seen
+        ):
+            methods |= _api_methods(node.func.id, functions, seen)
+    return methods
+
+
+def test_writes_flag_matches_the_http_methods_each_tool_issues():
+    """A tool writes if it issues anything but GET, read statically from its
+    handler.api calls, so a mis-marked write fails here whatever its name."""
+    from skyportal.handlers import mcp
+
+    tree = ast.parse(inspect.getsource(mcp))
+    functions = {
+        node.name: node
+        for node in tree.body
+        if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef)
+    }
+    assert READ_ONLY_POSTS <= set(TOOLS)
+
+    mismatched = {}
+    for name, tool in TOOLS.items():
+        methods = _api_methods(tool["fn"].__name__, functions, set())
+        assert None not in methods, f"{name}: cannot read the HTTP method statically"
+        issues_writes = bool(methods - {"GET"}) and name not in READ_ONLY_POSTS
+        if issues_writes == tool["annotations"]["readOnlyHint"]:
+            mismatched[name] = sorted(methods)
+    assert not mismatched, f"writes= disagrees with the methods issued: {mismatched}"
 
 
 # A cut-down ZTF alert schema: nested records, a reused named type
