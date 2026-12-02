@@ -623,6 +623,94 @@ class ValencyBondClient:
                         del patterns[designation]
         return matches
 
+    def search_query(
+        self,
+        query,
+        *,
+        mode="semantic",
+        limit=10,
+        hub_works_only=False,
+        include_abstract=False,
+    ):
+        cleaned = (query or "").strip()
+        if not cleaned:
+            return []
+        if mode not in ("semantic", "keyword"):
+            raise ValueError(f"Unsupported Valency search mode: {mode!r}")
+
+        self._ensure_initialized()
+        available = self._tool_schemas or {}
+        capped = max(1, min(50, int(limit)))
+
+        records = []
+        if mode == "semantic" and "semantic_search_papers" in available:
+            props = available["semantic_search_papers"]
+            args = {"query": cleaned}
+            if "limit" in props:
+                args["limit"] = capped
+            if "sources" in props:
+                if hub_works_only:
+                    args["sources"] = ["hub"]
+                elif self._enabled_sources is not None:
+                    astro = [s for s in ("arxiv", "hub") if s in self._enabled_sources]
+                    if astro:
+                        args["sources"] = astro
+            if hub_works_only and "hub_works_only" in props:
+                args["hub_works_only"] = True
+            if "max_authors" in props:
+                args["max_authors"] = 1
+            if "enrich_citations" in props:
+                args["enrich_citations"] = False
+            if "include_abstract" in props:
+                args["include_abstract"] = bool(include_abstract)
+            result = self._rpc(
+                "tools/call", {"name": "semantic_search_papers", "arguments": args}
+            )
+            records = _extract_records_from_tool_result(result)
+        else:
+            tool_name = (
+                "search_by_abstract"
+                if "search_by_abstract" in available
+                else "search_by_title"
+            )
+            props = available.get(tool_name) or {}
+            scopes = [(["hub"], None)] if hub_works_only else self._source_scopes()
+            for sources, category in scopes:
+                args = {"query": cleaned}
+                if "limit" in props:
+                    args["limit"] = capped
+                if sources and "sources" in props:
+                    args["sources"] = list(sources)
+                if category and "category" in props:
+                    args["category"] = category
+                if "max_authors" in props:
+                    args["max_authors"] = 1
+                if "enrich_citations" in props:
+                    args["enrich_citations"] = False
+                if "include_abstract" in props:
+                    args["include_abstract"] = bool(include_abstract)
+                if "semantic_fallback" in props:
+                    args["semantic_fallback"] = False
+                result = self._rpc("tools/call", {"name": tool_name, "arguments": args})
+                records.extend(_extract_records_from_tool_result(result))
+
+        papers = []
+        seen = set()
+        for record in records:
+            parsed = _valency_query_result_entry(
+                record, include_abstract=include_abstract
+            )
+            if parsed is None:
+                continue
+            keys, paper = parsed
+            if any(k in seen for k in keys):
+                continue
+            seen.update(keys)
+            papers.append(paper)
+            if len(papers) >= capped:
+                break
+        return papers
+
 
 def _record_priority(record):
     bibcode = record.get("bibcode")
@@ -724,95 +812,6 @@ def _valency_query_result_entry(record, *, include_abstract=False):
     return meta["keys"], paper
 
 
-def _search_valency_client(
-    client,
-    query,
-    *,
-    mode="semantic",
-    limit=10,
-    hub_works_only=False,
-    include_abstract=False,
-):
-    cleaned = (query or "").strip()
-    if not cleaned:
-        return []
-    if mode not in ("semantic", "keyword"):
-        raise ValueError(f"Unsupported Valency search mode: {mode!r}")
-
-    client._ensure_initialized()
-    available = client._tool_schemas or {}
-    capped = max(1, min(50, int(limit)))
-
-    records = []
-    if mode == "semantic" and "semantic_search_papers" in available:
-        props = available["semantic_search_papers"]
-        args = {"query": cleaned}
-        if "limit" in props:
-            args["limit"] = capped
-        if "sources" in props:
-            if hub_works_only:
-                args["sources"] = ["hub"]
-            elif client._enabled_sources is not None:
-                astro = [s for s in ("arxiv", "hub") if s in client._enabled_sources]
-                if astro:
-                    args["sources"] = astro
-        if hub_works_only and "hub_works_only" in props:
-            args["hub_works_only"] = True
-        if "max_authors" in props:
-            args["max_authors"] = 1
-        if "enrich_citations" in props:
-            args["enrich_citations"] = False
-        if "include_abstract" in props:
-            args["include_abstract"] = bool(include_abstract)
-        result = client._rpc(
-            "tools/call", {"name": "semantic_search_papers", "arguments": args}
-        )
-        records = _extract_records_from_tool_result(result)
-    else:
-        tool_name = (
-            "search_by_abstract"
-            if "search_by_abstract" in available
-            else "search_by_title"
-        )
-        props = available.get(tool_name) or {}
-        scopes = [(["hub"], None)] if hub_works_only else client._source_scopes()
-        for sources, category in scopes:
-            args = {"query": cleaned}
-            if "limit" in props:
-                args["limit"] = capped
-            if sources and "sources" in props:
-                args["sources"] = list(sources)
-            if category and "category" in props:
-                args["category"] = category
-            if "max_authors" in props:
-                args["max_authors"] = 1
-            if "enrich_citations" in props:
-                args["enrich_citations"] = False
-            if "include_abstract" in props:
-                args["include_abstract"] = bool(include_abstract)
-            if "semantic_fallback" in props:
-                args["semantic_fallback"] = False
-            result = client._rpc("tools/call", {"name": tool_name, "arguments": args})
-            records.extend(_extract_records_from_tool_result(result))
-
-    papers = []
-    seen = set()
-    for record in records:
-        parsed = _valency_query_result_entry(record, include_abstract=include_abstract)
-        if parsed is None:
-            continue
-        keys, paper = parsed
-        if any(k in seen for k in keys):
-            continue
-        seen.update(keys)
-        papers.append(paper)
-        if len(papers) >= capped:
-            break
-    return papers
-
-
-ValencyBondClient.search_query = _search_valency_client
-
 _interactive_lock = threading.Lock()
 _interactive_client = {"key": None, "client": None}
 
@@ -839,19 +838,29 @@ def search_valency_papers(
             if _interactive_client["key"] == cache_key
             else None
         )
+        if time.time() < (client.resume_at if client else 0):
+            raise ValencyRequestLimit
         if client is None or client.remaining <= 0:
             client = ValencyBondClient(token, max_requests=1000, mcp_url=mcp_url)
             _interactive_client["key"] = cache_key
             _interactive_client["client"] = client
         try:
-            return client.search_query(
-                query,
-                mode=mode,
-                limit=limit,
-                hub_works_only=hub_works_only,
-                include_abstract=include_abstract,
-            )
+            client._ensure_initialized()
         except Exception:
-            # Drop cached session so the next request re-handshakes cleanly.
             _interactive_client["client"] = None
             raise
+    try:
+        return client.search_query(
+            query,
+            mode=mode,
+            limit=limit,
+            hub_works_only=hub_works_only,
+            include_abstract=include_abstract,
+        )
+    except ValencyRequestLimit:
+        raise
+    except Exception:
+        with _interactive_lock:
+            if _interactive_client["client"] is client:
+                _interactive_client["client"] = None
+        raise

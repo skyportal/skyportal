@@ -1064,6 +1064,7 @@ paper_corner:
   batch_size: 1000
   # Includes pagination requests. The default allows up to 2,400 per day.
   max_requests_per_refresh: 100
+  valency_max_requests_per_refresh: 600
 
 # Alert brokers (BOOM, Fink, Lasair, ...) are configured at runtime as
 # `Broker` database records (name + provider class + encrypted credentials), not

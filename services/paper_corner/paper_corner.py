@@ -24,11 +24,15 @@ _, cfg = load_env()
 log = make_log("paper_corner")
 
 
-def build_providers(config, max_requests):
+def build_providers(config):
     providers = []
     if ads_token := config.get("paper_corner.ads_token"):
+        max_requests = max(1, int(config["paper_corner.max_requests_per_refresh"]))
         providers.append(("ADS", ADSClient(ads_token, max_requests)))
     if valency_token := config.get("paper_corner.valency_token"):
+        max_requests = max(
+            1, int(config["paper_corner.valency_max_requests_per_refresh"])
+        )
         mcp_url = config.get("paper_corner.valency_mcp_url") or VALENCY_MCP_URL
         providers.append(
             ("Valency", ValencyBondClient(valency_token, max_requests, mcp_url=mcp_url))
@@ -66,31 +70,20 @@ def refresh(batch_size, providers):
             .limit(batch_size)
         ).all()
 
-    exhausted = set()
     for sources in batched(batch, ADS_DESIGNATIONS_PER_QUERY):
-        if len(exhausted) == len(providers):
-            break
         checked_at = datetime.now(UTC)
         designations = [tns_name for _, tns_name in sources]
         combined = {tns_name: [] for tns_name in designations}
-        succeeded = 0
-
-        for name, client in providers:
-            if name in exhausted:
-                continue
-            try:
-                provider_matches = client.search(designations)
-                succeeded += 1
-                for tns_name, records in provider_matches.items():
+        try:
+            for name, client in providers:
+                for tns_name, records in client.search(designations).items():
                     combined[tns_name].extend(records)
-            except ProviderRequestLimit:
-                log(f"{name} request budget reached, deferring remaining TNS sources")
-                exhausted.add(name)
-            except Exception as exc:
-                # HTTP errors can contain the full designation query.
-                log(f"Paper Corner {name} search failed ({type(exc).__name__})")
-
-        if succeeded == 0:
+        except ProviderRequestLimit:
+            log(f"{name} request budget reached, deferring remaining TNS sources")
+            break
+        except Exception as exc:
+            # HTTP errors can contain the full designation query.
+            log(f"Paper Corner {name} search failed ({type(exc).__name__})")
             continue
 
         with DBSession() as session:
@@ -123,9 +116,8 @@ def refresh(batch_size, providers):
 def service(*args, **kwargs):
     interval = max(3600, int(cfg["paper_corner.refresh_interval_seconds"]))
     batch_size = max(1, int(cfg["paper_corner.batch_size"]))
-    max_requests = max(1, int(cfg["paper_corner.max_requests_per_refresh"]))
     while True:
-        providers = build_providers(cfg, max_requests)
+        providers = build_providers(cfg)
         try:
             refresh(batch_size, providers)
         except Exception as exc:

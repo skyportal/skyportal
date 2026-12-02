@@ -33,6 +33,7 @@ from ..models.photometry import PHOT_DETECTION_THRESHOLD
 from ..utils import sso
 from ..utils.app import get_app_base_url
 from ..utils.broker_alerts import summarize_alerts
+from ..utils.paper_corner import valency_search_enabled
 from .base import BaseHandler
 
 log = make_log("mcp")
@@ -134,13 +135,22 @@ UNSUPPORTED_PROTOCOL_VERSION = -32022
 TOOLS = {}
 
 
-def tool(name, description, properties, required=(), passthrough=None, writes=False):
+def tool(
+    name,
+    description,
+    properties,
+    required=(),
+    passthrough=None,
+    writes=False,
+    available=None,
+):
     """Register a tool. The wrapped `async fn(handler, args)` returns the tool's
     content: a JSON value (also sent as structuredContent) or a plain string.
     Raise ToolError, or let handler.api() raise APIError, to report a tool
     execution error. `passthrough` names the endpoint whose remaining
     parameters are accepted verbatim. `writes` marks a tool that changes state,
-    so a caller holding a read-only token can leave it out."""
+    so a caller holding a read-only token can leave it out. `available(cfg)`
+    returning false hides the tool from tools/list."""
 
     schema = {"type": "object", "properties": properties, "required": list(required)}
     if passthrough:
@@ -160,6 +170,7 @@ def tool(name, description, properties, required=(), passthrough=None, writes=Fa
             "annotations": {"readOnlyHint": not writes},
             "validator": jsonschema.Draft202012Validator(schema),
             "fn": fn,
+            "available": available,
         }
         return fn
 
@@ -2280,8 +2291,7 @@ async def post_filter(handler, args):
     "search_literature",
     "Search astronomy preprints (arXiv astro-ph) and Valency Hub papers via "
     "Valency Bond MCP. Use semantic mode for topic or physics questions and "
-    "keyword mode for specific object names or designations. Requires "
-    "paper_corner.valency_token on the SkyPortal instance.",
+    "keyword mode for specific object names or designations.",
     {
         "query": _prop(
             "string",
@@ -2308,6 +2318,7 @@ async def post_filter(handler, args):
         ),
     },
     required=("query",),
+    available=valency_search_enabled,
 )
 async def search_literature(handler, args):
     query = {
@@ -2568,6 +2579,7 @@ class MCPHandler(BaseHandler):
                         for k in ("name", "description", "inputSchema", "annotations")
                     }
                     for t in TOOLS.values()
+                    if t["available"] is None or t["available"](self.cfg)
                 ],
                 "ttlMs": LIST_TTL_MS,
                 "cacheScope": "public",
