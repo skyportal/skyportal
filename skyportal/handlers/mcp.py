@@ -22,6 +22,10 @@ import statistics
 from urllib.parse import quote, urlencode, urlsplit
 
 import jsonschema
+from skyportal_py_models.brokers import (
+    MAX_ALERT_POSITIONS,
+    MAX_ALERT_POSITIONS_RADIUS_ARCSEC,
+)
 from tornado.httpclient import AsyncHTTPClient, HTTPRequest
 
 from baselayer.app.access import auth_or_token
@@ -1618,6 +1622,61 @@ async def get_broker_alerts(handler, args):
     path = f"/api/brokers/{int(broker_id)}/alerts"
     data = await handler.api("GET", path, query=args)
     return summarize_alerts(data, full)
+
+
+@tool(
+    "get_broker_alerts_at_positions",
+    "Alerts from a broker around many positions in one call, such as every "
+    f"object in a list or catalog: up to {MAX_ALERT_POSITIONS} named positions, "
+    f"one radius of at most {MAX_ALERT_POSITIONS_RADIUS_ARCSEC:g} arcsec. "
+    "Returns the alerts keyed by position name, trimmed as in "
+    "get_broker_alerts, with an empty list where the survey recorded no alert. "
+    "Split a longer list across calls. Only a broker listing "
+    "query_alerts_batch in list_brokers answers it.",
+    {
+        "broker_id": _prop("integer", "Broker ID, from list_brokers."),
+        "positions": _prop(
+            "array",
+            "Positions to search around, each with a unique name.",
+            items={
+                "type": "object",
+                "properties": {
+                    "name": _prop(
+                        "string", "Key the position's alerts are returned under."
+                    ),
+                    **_POSITION,
+                },
+                "required": ["name", "ra", "dec"],
+                "additionalProperties": False,
+            },
+            minItems=1,
+            maxItems=MAX_ALERT_POSITIONS,
+        ),
+        "radius": _prop(
+            "number", "Search radius around each position.", exclusiveMinimum=0
+        ),
+        "radius_units": _prop(
+            "string", "Units of radius: deg, arcmin or arcsec (default arcsec)."
+        ),
+        "jd_start": _prop("number", "Earliest alert JD."),
+        "jd_end": _prop("number", "Latest alert JD."),
+        "survey": _prop("string", "Survey to query, e.g. ZTF."),
+        "full": _prop(
+            "boolean",
+            "Return whole alert packets instead of the trimmed fields.",
+        ),
+    },
+    required=("broker_id", "positions", "radius"),
+)
+async def get_broker_alerts_at_positions(handler, args):
+    args = dict(args)
+    broker_id = args.pop("broker_id")
+    full = bool(args.pop("full", False))
+    path = f"/api/brokers/{int(broker_id)}/alerts"
+    data = await handler.api("POST", path, body=args)
+    return {
+        name: summarize_alerts(alerts, full) for name, alerts in (data or {}).items()
+    }
 
 
 @tool(

@@ -21,7 +21,10 @@ over your memory and never write one yourself.
 
 For discovery by coordinates, use find_objects_at_position even if a saved-source
 query is empty. Explain the group scope of saved sources and the survey and dates
-of broker alerts. Use the returned URLs. For identifications, check reference
+of broker alerts. For the alerts around many positions, such as a list or catalog
+of objects, call get_broker_alerts_at_positions with up to 1000 positions per
+call; one get_broker_alerts call per position is slow and rate limited.
+Use the returned URLs. For identifications, check reference
 catalogs with crossmatch_broker_catalogs (include_catalog_status=true) and
 crossmatch_catalogs.
 For a named counterpart, compare the supplied designation with the main ID

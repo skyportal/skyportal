@@ -726,6 +726,61 @@ def test_broker_alerts_inactive(super_admin_token):
     assert status == 400
 
 
+def test_broker_alerts_batch_needs_provider_support(super_admin_token):
+    status, data = api(
+        "POST", "brokers", data=_broker_payload(), token=super_admin_token
+    )
+    assert status == 200
+    broker_id = data["data"]["id"]
+    _force_active(broker_id)
+    status, data = api(
+        "POST",
+        f"brokers/{broker_id}/alerts",
+        data={"positions": [{"name": "a", "ra": 10.0, "dec": 5.0}], "radius": 2},
+        token=super_admin_token,
+    )
+    assert status == 400
+    assert "multi-position" in data["message"]
+
+
+@pytest.mark.parametrize(
+    ("body", "message"),
+    [
+        (
+            {"positions": [{"name": "a", "ra": 1.0, "dec": 2.0}] * 2, "radius": 2},
+            "unique",
+        ),
+        (
+            {
+                "positions": [{"name": "a", "ra": 1.0, "dec": 2.0}],
+                "radius": 2,
+                "radius_units": "arcmin",
+            },
+            "at most 60 arcsec",
+        ),
+        (
+            {
+                "positions": [
+                    {"name": str(i), "ra": 1.0, "dec": 2.0} for i in range(1001)
+                ],
+                "radius": 2,
+            },
+            "at most 1000",
+        ),
+        (
+            {"positions": [{"name": "a", "ra": 360.0, "dec": 2.0}], "radius": 2},
+            "less than 360",
+        ),
+    ],
+)
+def test_broker_alerts_batch_body_limits(body, message):
+    from pydantic import ValidationError
+    from skyportal_py_models.brokers import BrokerAlertsPostBody
+
+    with pytest.raises(ValidationError, match=message):
+        BrokerAlertsPostBody.model_validate(body)
+
+
 def test_broker_save_requires_group_membership(
     super_admin_token, upload_data_token, public_group2
 ):
@@ -908,6 +963,7 @@ def test_boombroker_capabilities():
 
     caps = BOOMBROKER.implements()
     assert caps["cone_search"] is True
+    assert caps["query_alerts_batch"] is True
     assert caps["get_photometry"] is True
     with pytest.raises(ValueError):
         BOOMBROKER.validate_config({})

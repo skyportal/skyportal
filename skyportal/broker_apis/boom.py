@@ -29,6 +29,9 @@ VALIDATE_TIMEOUT = 480  # seconds
 # A filter test over a wide localization scans far more than a cone: a Fermi
 # GBM region takes minutes, where the default 30s is sized for a point query.
 TEST_TIMEOUT = 600  # seconds
+# BOOM runs a multi-position cone search one position at a time; stay under the
+# 60s proxy timeout in front of the SkyPortal API.
+BATCH_TIMEOUT = 55  # seconds
 RADIUS_UNIT_MAP = {"deg": "Degrees", "arcmin": "Arcminutes", "arcsec": "Arcseconds"}
 NO_CUTOUT_PROJECTION = {"cutoutScience": 0, "cutoutTemplate": 0, "cutoutDifference": 0}
 FILTER_LINKS_TTL = timedelta(minutes=1)
@@ -782,6 +785,37 @@ def _reference_catalogs(broker):
     return names
 
 
+def _cone_search_alerts(
+    broker, survey, positions, radius, kwargs, timeout=DEFAULT_TIMEOUT
+):
+    """``{name: [alert, ...]}`` within ``radius`` of each ``{name: (ra, dec)}``,
+    scoped to the requester's programids and JD window, in one BOOM request."""
+    unit = RADIUS_UNIT_MAP.get(
+        str(kwargs.get("radius_units") or "arcsec"), "Arcseconds"
+    )
+    result = _request(
+        broker,
+        "POST",
+        "queries/cone_search",
+        json={
+            "catalog_name": f"{survey}_alerts",
+            "filter": {**_scope_filter(kwargs, survey), **_epoch_filter(kwargs)},
+            "object_coordinates": {
+                name: [float(ra), float(dec)] for name, (ra, dec) in positions.items()
+            },
+            "radius": float(radius),
+            "unit": unit,
+            "max_time_ms": 10000,
+        },
+        timeout=timeout,
+    )
+    result = result if isinstance(result, dict) else {}
+    return {
+        name: [_to_standard(survey, r) for r in result.get(name) or []]
+        for name in positions
+    }
+
+
 def _cone_search_catalog(broker, catalog, ra, dec, radius, unit):
     """Cone-search one BOOM catalog; returns ``(catalog, [normalized sources])``."""
     try:
@@ -981,27 +1015,16 @@ class BOOMBROKER(BrokerAPI):
                 result = [_to_standard(survey, r) for r in result]
             return result
         if ra is not None and dec is not None and radius is not None:
-            unit = RADIUS_UNIT_MAP.get(
-                str(kwargs.get("radius_units") or "arcsec"), "Arcseconds"
-            )
-            result = _request(
-                broker,
-                "POST",
-                "queries/cone_search",
-                json={
-                    "catalog_name": catalog,
-                    "filter": scope,
-                    "object_coordinates": {"query": [float(ra), float(dec)]},
-                    "radius": float(radius),
-                    "unit": unit,
-                    "max_time_ms": 10000,
-                },
-            )
-            result = result.get("query", []) if isinstance(result, dict) else result
-            if isinstance(result, list):
-                result = [_to_standard(survey, r) for r in result]
-            return result
+            return _cone_search_alerts(
+                broker, survey, {"query": (ra, dec)}, radius, kwargs
+            )["query"]
         raise ValueError("Provide objectId, candid, designation, or ra+dec+radius.")
+
+    @staticmethod
+    def query_alerts_batch(broker, session, positions, radius, **kwargs):
+        return _cone_search_alerts(
+            broker, _survey(kwargs), positions, radius, kwargs, timeout=BATCH_TIMEOUT
+        )
 
     @staticmethod
     def get_alert(broker, alert_id, session, **kwargs):
