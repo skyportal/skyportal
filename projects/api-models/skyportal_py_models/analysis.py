@@ -544,6 +544,57 @@ class AnalysisGetQuery(BaseModel):
             "associated with the analysis in the response. Defaults to false."
         ),
     )
+    startDate: str | None = Field(
+        default=None,
+        description=(
+            "Arrow-parseable date string (e.g. 2020-01-01). If provided, filter by "
+            "last activity (or created_at if none) >= startDate"
+        ),
+    )
+    endDate: str | None = Field(
+        default=None,
+        description=(
+            "Arrow-parseable date string (e.g. 2020-01-01). If provided, filter by "
+            "last activity (or created_at if none) <= endDate"
+        ),
+    )
+    status: str | None = Field(
+        default=None, description="Keep only analyses with this status."
+    )
+    statusReason: str | None = Field(
+        default=None,
+        description=(
+            "Keep analyses whose summarized status message is this reason, or "
+            'starts with it followed by ": ".'
+        ),
+    )
+    statusCounts: bool = Field(
+        default=False,
+        description=(
+            "Return the number of matching analyses for each status and "
+            "summarized status message, instead of the analyses."
+        ),
+    )
+    sortBy: Literal["created_at", "status", "obj_id"] = Field(
+        default="created_at",
+        description="Field to sort paginated results by. Defaults to created_at.",
+    )
+    sortOrder: Literal["asc", "desc"] = Field(
+        default="desc",
+        description="Sort order of paginated results. Defaults to desc.",
+    )
+    pageNumber: int = Field(
+        default=1,
+        description="Page number for paginated query results. Defaults to 1.",
+    )
+    numPerPage: int | None = Field(
+        default=None,
+        description=(
+            "Number of analyses per page. If provided, return "
+            "{analyses, totalMatches, pageNumber, numPerPage} instead of a list. "
+            "Max 500."
+        ),
+    )
 
 
 class AnalysisProductsGetQuery(BaseModel):
