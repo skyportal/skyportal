@@ -128,8 +128,11 @@ widget also exposes an interactive semantic/keyword search bar, and SkyPortal's
 `/mcp` endpoint (and built-in Assistant) gains the read-only `search_literature`
 tool. Each ADS search combines up to 20 designations
 and fetches additional pages as needed. By default, a refresh runs hourly,
-considers up to 1,000 sources, and makes at most 100 requests including pagination.
-ADS quota headers can stop a refresh sooner. Recently saved sources get priority,
+considers up to 1,000 sources, and makes at most 100 ADS requests including
+pagination (`max_requests_per_refresh`) and 600 Valency requests
+(`valency_max_requests_per_refresh`). Quota headers from either provider can
+stop a refresh sooner, and a batch is cached only once every configured
+provider has answered. Recently saved sources get priority,
 and each designation is rechecked after at least seven days. The Front Page
 shows five papers, and each eligible source has a Papers section with its cached
 matches.
