@@ -1955,8 +1955,6 @@ class AnalysisHandler(BaseHandler):
                     selectinload(GcnEventAnalysis.groups)
                 )
                 if dateobs:
-                    import arrow
-
                     stmt = stmt.where(
                         GcnEventAnalysis.dateobs == arrow.get(dateobs).naive
                     )
