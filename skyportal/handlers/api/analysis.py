@@ -1720,8 +1720,14 @@ class AnalysisHandler(BaseHandler):
 
                     return self.success(data=analysis_dict)
 
-                # retrieve multiple analyses
-                stmt = ObjAnalysis.select(self.current_user)
+                # retrieve multiple analyses. Access control joins through each
+                # analysis's groups and repeats it per group, so select by id to
+                # keep counts and pages to one row per analysis.
+                stmt = sa.select(ObjAnalysis).where(
+                    ObjAnalysis.id.in_(
+                        ObjAnalysis.select(self.current_user, columns=[ObjAnalysis.id])
+                    )
+                )
                 if obj_id:
                     # groups are only serialized for the per-source view; skip the
                     # eager load (a big secondary query) for the global list.
