@@ -96,6 +96,10 @@ const TopSaversList = ({ savers, query }: { savers: any[]; query: string }) => {
     matches(saver, query.trim().toLowerCase()),
   );
 
+  if (!visible.length) {
+    return <WidgetEmpty>No matching users.</WidgetEmpty>;
+  }
+
   return (
     <>
       {visible.map((saver: any) => (
@@ -190,7 +194,7 @@ const TopSavers = () => {
       teamScoped={!searchOpen}
       actions={
         <>
-          {savers?.length ? (
+          {searchOpen || savers?.length ? (
             <Tooltip title={searchOpen ? "Close search" : "Search users"}>
               <IconButton
                 id="topSaversSearchButton"
