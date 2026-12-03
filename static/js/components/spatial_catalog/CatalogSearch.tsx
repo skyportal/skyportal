@@ -1,12 +1,15 @@
 import { useState, type FormEvent } from "react";
 import { skipToken } from "@reduxjs/toolkit/query";
+import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
+import Chip from "@mui/material/Chip";
 import Link from "@mui/material/Link";
 import MenuItem from "@mui/material/MenuItem";
 import Paper from "@mui/material/Paper";
 import Stack from "@mui/material/Stack";
 import TextField from "@mui/material/TextField";
 import Typography from "@mui/material/Typography";
+import { alpha, type Theme } from "@mui/material/styles";
 
 import {
   useCrossmatchLocalCatalogsQuery,
@@ -16,37 +19,200 @@ import {
   type Matches,
 } from "../../ducks/localCatalogs";
 
-const CatalogMatches = ({ data }: { data: Matches }) => (
-  <>
-    {data.matches.length ? (
-      <ul>
-        {data.matches.map((match) => (
-          <li key={`${match.catalog}:${match.external_id}`}>
-            {match.url ? (
-              <Link href={match.url} target="_blank" rel="noopener noreferrer">
-                {match.name}
-              </Link>
-            ) : (
-              match.name
-            )}{" "}
-            ({match.catalog_name}
-            {match.object_type ? `, ${match.object_type}` : ""})
-            {match.match_type === "footprint"
-              ? " · inside catalog footprint"
-              : match.separation_arcsec != null
-                ? ` · ${match.separation_arcsec.toFixed(2)}″ away`
-                : match.ra != null && match.dec != null
-                  ? ` · ${match.ra.toFixed(6)}°, ${match.dec.toFixed(6)}°`
-                  : " · position unavailable"}
-          </li>
-        ))}
-      </ul>
-    ) : (
-      <Typography>No catalog matches.</Typography>
-    )}
-    {data.truncated && <Typography>More matches are available.</Typography>}
-  </>
+type Match = Matches["matches"][number];
+
+// rows shown before "Show more"
+const COLLAPSED_ROWS = 10;
+
+const overline = {
+  fontSize: "0.65rem",
+  fontWeight: 600,
+  letterSpacing: "0.06em",
+  textTransform: "uppercase",
+  color: "text.secondary",
+} as const;
+
+const accent = (theme: Theme) =>
+  theme.palette.mode === "dark"
+    ? theme.palette.secondary.main
+    : theme.palette.primary.main;
+
+// shadows at the top/bottom edge appear only while there is more to scroll
+const scrollShadows = (theme: Theme) => {
+  const paper = theme.palette.background.paper;
+  const shadow = alpha(theme.palette.text.primary, 0.18);
+  return {
+    background: `linear-gradient(${paper} 30%, transparent) top,
+      linear-gradient(transparent, ${paper} 70%) bottom,
+      radial-gradient(farthest-side at 50% 0, ${shadow}, transparent) top,
+      radial-gradient(farthest-side at 50% 100%, ${shadow}, transparent) bottom`,
+    backgroundRepeat: "no-repeat",
+    backgroundSize: "100% 2.5rem, 100% 2.5rem, 100% 0.75rem, 100% 0.75rem",
+    backgroundAttachment: "local, local, scroll, scroll",
+  };
+};
+
+const bySeparation = (a: Match, b: Match) =>
+  (a.separation_arcsec ?? Infinity) - (b.separation_arcsec ?? Infinity);
+
+const ellipsis = {
+  overflow: "hidden",
+  textOverflow: "ellipsis",
+  whiteSpace: "nowrap",
+} as const;
+
+// fixed widths keep the columns aligned across rows
+const MatchRow = ({
+  match,
+  positionWidth,
+}: {
+  match: Match;
+  positionWidth: string;
+}) => (
+  <Box
+    sx={{
+      display: "grid",
+      gridTemplateColumns: `minmax(0, 1fr) 4.5rem 5rem ${positionWidth}`,
+      alignItems: "baseline",
+      columnGap: 1.5,
+      px: 1,
+      py: 0.25,
+      fontSize: "0.8125rem",
+      borderRadius: 0.5,
+      "&:hover": { bgcolor: "action.hover" },
+    }}
+  >
+    <Box sx={{ ...ellipsis, fontWeight: 600 }} title={match.name}>
+      {match.url ? (
+        <Link
+          href={match.url}
+          target="_blank"
+          rel="noopener noreferrer"
+          underline="hover"
+          sx={{ color: accent }}
+        >
+          {match.name}
+        </Link>
+      ) : (
+        match.name
+      )}
+    </Box>
+    <Box
+      sx={{ ...ellipsis, color: "text.secondary" }}
+      title={match.object_type ?? undefined}
+    >
+      {match.object_type}
+    </Box>
+    <Box sx={{ ...ellipsis, ...overline }} title={match.catalog_name}>
+      {match.catalog_name}
+    </Box>
+    <Box
+      sx={{
+        textAlign: "right",
+        fontVariantNumeric: "tabular-nums",
+        color: "text.secondary",
+        whiteSpace: "nowrap",
+      }}
+    >
+      {match.match_type === "footprint"
+        ? "footprint"
+        : match.separation_arcsec != null
+          ? `${match.separation_arcsec.toFixed(2)}″`
+          : match.ra != null && match.dec != null
+            ? `${match.ra.toFixed(4)}, ${match.dec.toFixed(4)}`
+            : "—"}
+    </Box>
+  </Box>
 );
+
+const CatalogMatches = ({ data }: { data: Matches }) => {
+  const [catalog, setCatalog] = useState<string | null>(null);
+  const [expanded, setExpanded] = useState(false);
+  if (!data.matches.length) {
+    return <Typography>No catalog matches.</Typography>;
+  }
+  const counts = new Map<string, { name: string; count: number }>();
+  data.matches.forEach((match) => {
+    const entry = counts.get(match.catalog);
+    counts.set(match.catalog, {
+      name: match.catalog_name,
+      count: (entry?.count ?? 0) + 1,
+    });
+  });
+  const filtered = data.matches
+    .filter((match) => catalog == null || match.catalog === catalog)
+    .sort(bySeparation);
+  const shown = expanded ? filtered : filtered.slice(0, COLLAPSED_ROWS);
+  // name lookups have no separation, so show coordinates instead
+  const positionWidth = filtered.some(
+    (match) =>
+      match.match_type !== "footprint" && match.separation_arcsec == null,
+  )
+    ? "9.5rem"
+    : "4.5rem";
+  const select = (value: string | null) => {
+    setCatalog(value);
+    setExpanded(false);
+  };
+  return (
+    <Stack spacing={1}>
+      {counts.size > 1 && (
+        <Box sx={{ display: "flex", flexWrap: "wrap", gap: 0.75 }}>
+          <Chip
+            size="small"
+            label={`All ${data.matches.length}`}
+            color={catalog == null ? "primary" : "default"}
+            variant={catalog == null ? "filled" : "outlined"}
+            onClick={() => select(null)}
+          />
+          {[...counts].map(([id, { name, count }]) => (
+            <Chip
+              key={id}
+              size="small"
+              label={`${name} ${count}`}
+              color={catalog === id ? "primary" : "default"}
+              variant={catalog === id ? "filled" : "outlined"}
+              onClick={() => select(id)}
+            />
+          ))}
+        </Box>
+      )}
+      <Box
+        sx={(theme) => ({
+          border: 1,
+          borderColor: "divider",
+          borderRadius: 1,
+          py: 0.25,
+          // grows a few rows when expanded, then scrolls
+          maxHeight: expanded ? "22rem" : undefined,
+          overflowY: "auto",
+          ...scrollShadows(theme),
+        })}
+      >
+        {shown.map((match) => (
+          <MatchRow
+            key={`${match.catalog}:${match.external_id}`}
+            match={match}
+            positionWidth={positionWidth}
+          />
+        ))}
+      </Box>
+      {filtered.length > COLLAPSED_ROWS && (
+        <Box>
+          <Button
+            size="small"
+            onClick={() => setExpanded(!expanded)}
+            sx={{ textTransform: "none" }}
+          >
+            {expanded
+              ? "Show fewer"
+              : `Show ${filtered.length - COLLAPSED_ROWS} more`}
+          </Button>
+        </Box>
+      )}
+    </Stack>
+  );
+};
 
 export const SourceCatalogMatches = ({
   ra,
@@ -64,8 +230,10 @@ export const SourceCatalogMatches = ({
     return null;
   }
   return (
-    <Stack>
-      <Typography variant="subtitle2">Local catalog matches</Typography>
+    <Stack spacing={1} sx={{ mt: 2 }}>
+      <Typography variant="subtitle2">
+        Local catalog matches ({data.matches.length})
+      </Typography>
       <CatalogMatches data={data} />
     </Stack>
   );
