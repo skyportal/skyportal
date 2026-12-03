@@ -12,6 +12,11 @@ from skyportal.utils.paper_corner import paper_corner_enabled
 from skyportal.utils.telegram import telegram_enabled
 from skyportal.utils.tns import TNS_INSTRUMENT_IDS
 from skyportal.utils.user_applications import may_decide, user_applications_enabled
+from skyportal.utils.valency import (
+    VALENCY_HUB_URL,
+    VALENCY_SUBMIT_URL,
+    get_valency_publisher,
+)
 
 from ...enum_types import (
     ALLOWED_ALLOCATION_TYPES,
@@ -149,6 +154,13 @@ class ConfigHandler(BaseHandler):
                 ),
                 "assistantEnabled": assistant_enabled(cfg),
                 "paperCornerEnabled": paper_corner_enabled(cfg),
+                "valencyHubUrl": (cfg.get("app.valency") or {}).get("hub_url")
+                or VALENCY_HUB_URL,
+                "valencySubmitUrl": (cfg.get("app.valency") or {}).get("submit_url")
+                or VALENCY_SUBMIT_URL,
+                "valencyDirectPublishEnabled": get_valency_publisher(
+                    cfg
+                ).direct_publish_enabled,
                 "cosmology": str(cosmo),
                 "cosmologyParams": cosmology_parameter_rows(cosmo),
                 "summary_apikey_set": summary_apikey_set,

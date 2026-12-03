@@ -775,6 +775,18 @@ app:
     analysis_triage:
       enabled: false
 
+  valency:
+    # Valency Hub CLI API v1 (/api/cli/v1/*) configuration.
+    # Leave hub_token unset to export valency.toml + LaTeX bundles for
+    # `valency submit` or allow users to supply a per-submission token.
+    hub_url: https://hub.valency.io
+    hub_token:
+    submit_url: https://hub.valency.io/submit
+    default_license: "CC-BY-4.0"
+    default_primary_field: "physics-and-astronomy"
+    request_timeout: 60
+    poll_timeout: 120
+
   homepage_widgets:
     # This section describes the specific widgets shown on the Home Page and how
     # they are laid out by default on the grid of the page.
