@@ -17,7 +17,8 @@ from skyportal.handlers.mcp import (
     _versions,
 )
 from skyportal.models import DBSession, GcnEvent
-from skyportal.tests import cfg, session
+from skyportal.tests import api, cfg, session
+from skyportal.tests.fixtures import InstrumentFactory
 
 VERSION = "2026-07-28"
 META = "io.modelcontextprotocol/"
@@ -134,6 +135,8 @@ def test_mcp_tools_list(view_only_token):
         "get_analyses",
         "get_analysis",
         "get_classifications",
+        "get_tns_submissions",
+        "get_tns_classification_reports",
         "run_analysis",
         "get_comments",
         "post_comment",
@@ -746,6 +749,79 @@ def test_mcp_get_gcn_circulars_lists_the_newest_first(gcn_GW190814, view_only_to
     assert circulars[0]["url"] == f"https://gcn.nasa.gov/circulars/{newest}"
     assert circulars[0]["dateobs"].startswith("2019-08-14")
     assert "IGWN#S190814bv" in circulars[0]["aliases"]
+
+
+@pytest.fixture()
+def alfosc():
+    # A sharing service takes only instruments TNS knows by name.
+    instrument = InstrumentFactory(name="ALFOSC")
+    yield instrument
+    InstrumentFactory.teardown(instrument)
+
+
+def test_mcp_get_tns_submissions_summarizes_a_sources_reports(
+    public_group, public_source, alfosc, super_admin_token, view_only_token
+):
+    status, data = api(
+        "PUT",
+        "sharing_service",
+        data={
+            "name": str(uuid.uuid4()),
+            "owner_group_ids": [public_group.id],
+            "instrument_ids": [alfosc.id],
+            "tns_bot_name": str(uuid.uuid4()),
+            "tns_bot_id": 10,
+            "tns_source_group_id": 200,
+            "_tns_altdata": '{"api_key": "test_key"}',
+        },
+        token=super_admin_token,
+    )
+    assert status == 200, data
+    sharing_service_id = data["data"]["id"]
+    try:
+        status, data = api(
+            "POST",
+            "sharing_service/submission",
+            data={
+                "sharing_service_id": sharing_service_id,
+                "obj_id": public_source.id,
+                "publish_to_tns": True,
+                "publishers": "A. Author, B. Author",
+                "archival": False,
+            },
+            token=super_admin_token,
+        )
+        assert status == 200, data
+        status, data = api(
+            "PATCH",
+            f"sources/{public_source.id}",
+            data={"tns_name": "AT 2026xyz"},
+            token=super_admin_token,
+        )
+        assert status == 200, data
+
+        status, data = _call(
+            "get_tns_submissions", {"obj_id": public_source.id}, view_only_token
+        )
+        assert status == 200, data
+        result = data["result"]["structuredContent"]
+        assert result["totalMatches"] == 1
+        (submission,) = result["submissions"]
+        assert submission["obj_id"] == public_source.id
+        assert submission["sharing_service_id"] == sharing_service_id
+        assert submission["tns_report_type"] == "at_report"
+        assert submission["tns_status"] == "pending"
+        assert submission["tns_url"] == "https://www.wis-tns.org/object/2026xyz"
+        assert "hermes_status" not in submission
+        assert "custom_publishing_string" not in submission
+    finally:
+        api("DELETE", f"sharing_service/{sharing_service_id}", token=super_admin_token)
+
+
+def test_mcp_get_tns_classification_reports(view_only_token):
+    status, data = _call("get_tns_classification_reports", {"days": 7}, view_only_token)
+    assert status == 200, data
+    assert set(data["result"]["structuredContent"]) == {"reported", "not_reported"}
 
 
 def test_mcp_gcn_comment_round_trip(gcn_GW190814, super_admin_token):

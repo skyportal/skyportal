@@ -64,6 +64,20 @@ producer may store machine-readable values parsed out of an event's prose.
 `origin` names the producer and the payload is that producer's own shape, so
 filter by `origin` when you care which pipeline it came from.
 
+## TNS reports
+
+Two read-only tools say what SkyPortal has reported to the Transient Name
+Server. A source's TNS name and TNS's own record of it come with `get_sources`.
+
+| Tool                             | Purpose                                                                          |
+| -------------------------------- | -------------------------------------------------------------------------------- |
+| `get_tns_submissions`            | Reports sent or queued through the sharing services, newest first, with statuses |
+| `get_tns_classification_reports` | Classification reports sent, and recent classifications not sent, with reasons   |
+
+`get_tns_submissions` lists across every sharing service the caller can read,
+and leaves out each submission's author list, payloads and photometry options.
+The same submission's Hermes, TROVE and MPC statuses come with it.
+
 ## Broker filters
 
 Ten tools cover a filter from nothing to running on the live alert stream, so

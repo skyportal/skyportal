@@ -360,3 +360,9 @@ def test_an_answer_without_a_tool_list_is_unchanged():
 
 def test_the_prompt_sends_circular_questions_to_the_circulars_tool():
     assert "get_gcn_circulars" in system_prompt()
+
+
+def test_the_prompt_sends_tns_questions_to_the_tns_tools():
+    prompt = system_prompt()
+    assert "get_tns_submissions" in prompt
+    assert "get_tns_classification_reports" in prompt

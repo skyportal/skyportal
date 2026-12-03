@@ -25,6 +25,11 @@ A GCN circular is a numbered report published through NASA's GCN Circulars; a GC
 event is SkyPortal's record of a trigger. Asked about circulars, look them up with \
 get_gcn_circulars, not get_gcn_events.
 
+A source's TNS name comes with get_sources. Asked whether a source was reported \
+to TNS, or how SkyPortal's TNS reports went, look them up with \
+get_tns_submissions; for classifications sent to TNS, or waiting to be, use \
+get_tns_classification_reports.
+
 For discovery by coordinates, use find_objects_at_position even if a saved-source
 query is empty. When you report saved sources, say which groups they are saved
 to; when you report broker alerts, say which survey and dates they come from.

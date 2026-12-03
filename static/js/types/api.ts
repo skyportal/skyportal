@@ -24344,9 +24344,9 @@ export interface paths {
          */
         get: {
             parameters: {
-                query: {
-                    /** @description The ID of the external sharing service to which the submissions belong */
-                    sharing_service_id: number;
+                query?: {
+                    /** @description The ID of the external sharing service to which the submissions belong. Omitted, a list spans every sharing service you can read. */
+                    sharing_service_id?: number | null;
                 };
                 header?: never;
                 path: {
@@ -24396,9 +24396,9 @@ export interface paths {
          */
         get: {
             parameters: {
-                query: {
-                    /** @description The ID of the external sharing service to which the submissions belong */
-                    sharing_service_id: number;
+                query?: {
+                    /** @description The ID of the external sharing service to which the submissions belong. Omitted, a list spans every sharing service you can read. */
+                    sharing_service_id?: number | null;
                     /** @description The page number to retrieve, starting at 1 */
                     pageNumber?: number;
                     /** @description The number of results per page, defaults to 100 */
