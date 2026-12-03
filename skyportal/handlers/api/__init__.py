@@ -125,6 +125,7 @@ from .gcn import (
     GcnEventAliasesHandler,
     GcnEventAssociationsHandler,
     GcnEventCatalogQueryHandler,
+    GcnEventCircularsHandler,
     GcnEventExtractionsHandler,
     GcnEventHandler,
     GcnEventInstrumentFieldHandler,

@@ -4,6 +4,7 @@ import json
 import uuid
 
 import pytest
+import sqlalchemy as sa
 
 from skyportal.handlers.mcp import (
     TOOLS,
@@ -15,6 +16,7 @@ from skyportal.handlers.mcp import (
     _reject_expr_comparisons,
     _versions,
 )
+from skyportal.models import DBSession, GcnEvent
 from skyportal.tests import cfg, session
 
 VERSION = "2026-07-28"
@@ -137,6 +139,7 @@ def test_mcp_tools_list(view_only_token):
         "post_comment",
         "get_gcn_events",
         "get_gcn_event",
+        "get_gcn_circulars",
         "get_gcn_event_extractions",
         "get_gcn_event_comments",
         "post_gcn_event_comment",
@@ -718,6 +721,31 @@ def test_mcp_gcn_extractions_are_empty_before_any_are_written(
     )
     assert status == 200, data
     assert data["result"]["structuredContent"] == []
+
+
+def test_mcp_get_gcn_circulars_lists_the_newest_first(gcn_GW190814, view_only_token):
+    newest = 2_100_000_000 + uuid.uuid4().int % 1_000_000
+    DBSession().execute(
+        sa.update(GcnEvent)
+        .where(GcnEvent.id == gcn_GW190814.id)
+        .values(
+            circulars={
+                str(newest - 1): "LIGO/Virgo S190814bv: Identification",
+                str(newest): "LIGO/Virgo S190814bv: Optical upper limits",
+                "not-a-number": "skipped",
+            }
+        )
+    )
+    DBSession().commit()
+
+    status, data = _call("get_gcn_circulars", {"numPerPage": 2}, view_only_token)
+    assert status == 200, data
+    circulars = data["result"]["structuredContent"]
+    assert [c["circular_id"] for c in circulars] == [newest, newest - 1]
+    assert circulars[0]["subject"] == "LIGO/Virgo S190814bv: Optical upper limits"
+    assert circulars[0]["url"] == f"https://gcn.nasa.gov/circulars/{newest}"
+    assert circulars[0]["dateobs"].startswith("2019-08-14")
+    assert "IGWN#S190814bv" in circulars[0]["aliases"]
 
 
 def test_mcp_gcn_comment_round_trip(gcn_GW190814, super_admin_token):

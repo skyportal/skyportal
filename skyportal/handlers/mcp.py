@@ -1178,6 +1178,24 @@ async def get_gcn_event(handler, args):
 
 
 @tool(
+    "get_gcn_circulars",
+    "The newest GCN Circulars, the numbered reports published through NASA's "
+    "GCN, newest first: each one's number, subject, link and the GCN event it "
+    "reports on. Use this, not get_gcn_events, when asked about circulars. "
+    "Only circulars about an event in SkyPortal are recorded. For the values "
+    "parsed out of one circular, call get_gcn_event_extractions with its "
+    "event's dateobs and circularId.",
+    {
+        "numPerPage": _prop(
+            "integer", "How many circulars (default 10).", minimum=1, maximum=100
+        )
+    },
+)
+async def get_gcn_circulars(handler, args):
+    return await handler.api("GET", "/api/gcn_event/circulars", query=args)
+
+
+@tool(
     "get_gcn_event_extractions",
     "Structured data extracted from a GCN event's circulars by a pipeline "
     "(photometry, redshift, classification and the like). Unlike the circular "

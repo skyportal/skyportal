@@ -47,13 +47,14 @@ Tools run with that token's permissions.
 
 ## GCN events
 
-Five tools cover multi-messenger events, so an assistant can answer questions
+Six tools cover multi-messenger events, so an assistant can answer questions
 about a trigger and reply in the discussion on it.
 
 | Tool                        | Purpose                                                                      |
 | --------------------------- | ---------------------------------------------------------------------------- |
 | `get_gcn_events`            | List or search events; `partialdateobs` matches a dateobs prefix or an alias |
 | `get_gcn_event`             | One event in full, including its GCN circulars                               |
+| `get_gcn_circulars`         | The newest circulars recorded on any event, with the event each one is about |
 | `get_gcn_event_extractions` | Structured data a pipeline extracted from the circulars                      |
 | `get_gcn_event_comments`    | The discussion on the event                                                  |
 | `post_gcn_event_comment`    | Reply in that discussion                                                     |
