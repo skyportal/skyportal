@@ -854,6 +854,24 @@ export interface paths {
                     summaryOnly?: boolean;
                     /** @description Boolean indicating whether to include the filename of the data associated with the analysis in the response. Defaults to false. */
                     includeFilename?: boolean;
+                    /** @description Arrow-parseable date string (e.g. 2020-01-01). If provided, filter by last activity (or created_at if none) >= startDate */
+                    startDate?: string | null;
+                    /** @description Arrow-parseable date string (e.g. 2020-01-01). If provided, filter by last activity (or created_at if none) <= endDate */
+                    endDate?: string | null;
+                    /** @description Keep only analyses with this status. */
+                    status?: string | null;
+                    /** @description Keep analyses whose summarized status message is this reason, or starts with it followed by ": ". */
+                    statusReason?: string | null;
+                    /** @description Return the number of matching analyses for each status and summarized status message, instead of the analyses. */
+                    statusCounts?: boolean;
+                    /** @description Field to sort paginated results by. Defaults to created_at. */
+                    sortBy?: "created_at" | "status" | "obj_id";
+                    /** @description Sort order of paginated results. Defaults to desc. */
+                    sortOrder?: "asc" | "desc";
+                    /** @description Page number for paginated query results. Defaults to 1. */
+                    pageNumber?: number;
+                    /** @description Number of analyses per page. If provided, return {analyses, totalMatches, pageNumber, numPerPage} instead of a list. Max 500. */
+                    numPerPage?: number | null;
                 };
                 header?: never;
                 path: {
@@ -1107,6 +1125,24 @@ export interface paths {
                     summaryOnly?: boolean;
                     /** @description Boolean indicating whether to include the filename of the data associated with the analysis in the response. Defaults to false. */
                     includeFilename?: boolean;
+                    /** @description Arrow-parseable date string (e.g. 2020-01-01). If provided, filter by last activity (or created_at if none) >= startDate */
+                    startDate?: string | null;
+                    /** @description Arrow-parseable date string (e.g. 2020-01-01). If provided, filter by last activity (or created_at if none) <= endDate */
+                    endDate?: string | null;
+                    /** @description Keep only analyses with this status. */
+                    status?: string | null;
+                    /** @description Keep analyses whose summarized status message is this reason, or starts with it followed by ": ". */
+                    statusReason?: string | null;
+                    /** @description Return the number of matching analyses for each status and summarized status message, instead of the analyses. */
+                    statusCounts?: boolean;
+                    /** @description Field to sort paginated results by. Defaults to created_at. */
+                    sortBy?: "created_at" | "status" | "obj_id";
+                    /** @description Sort order of paginated results. Defaults to desc. */
+                    sortOrder?: "asc" | "desc";
+                    /** @description Page number for paginated query results. Defaults to 1. */
+                    pageNumber?: number;
+                    /** @description Number of analyses per page. If provided, return {analyses, totalMatches, pageNumber, numPerPage} instead of a list. Max 500. */
+                    numPerPage?: number | null;
                 };
                 header?: never;
                 path: {
@@ -4287,6 +4323,74 @@ export interface paths {
                 };
             };
         };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/classification_queue": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get the sources awaiting classification
+         * @description Sources with a pending or submitted follow-up request, a pending
+         *     assignment on a current or upcoming observing run, or a recently
+         *     completed request or assignment, that no one has classified (non-ML
+         *     classification) since.
+         */
+        get: {
+            parameters: {
+                query?: {
+                    /** @description Only include follow-up requests created in the last `days` days. Defaults to 30. */
+                    days?: number;
+                    /** @description Keep completed requests and assignments changed in the last `completedDays` days. Defaults to 14. */
+                    completedDays?: number;
+                    /** @description Portion of the source ID to filter on */
+                    sourceID?: string | null;
+                    /** @description Comma-separated list of instrument IDs to filter on */
+                    instrumentIDs?: number[];
+                    /** @description Comma-separated list of group IDs the source must be saved to */
+                    groupIDs?: number[];
+                    /** @description Only keep observing run assignments with this purpose */
+                    purpose?: "classification" | "follow-up" | null;
+                    /** @description Only include sources awaiting on more than one instrument */
+                    multipleOnly?: boolean;
+                    /** @description Page number */
+                    pageNumber?: number;
+                    /** @description Number of sources per page */
+                    numPerPage?: number;
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Success"];
+                    };
+                };
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;

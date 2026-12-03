@@ -1,0 +1,96 @@
+import dayjs from "dayjs";
+import relativeTime from "dayjs/plugin/relativeTime";
+import utc from "dayjs/plugin/utc";
+import Alert from "@mui/material/Alert";
+
+import { statusCategory } from "../followup_request/status";
+
+dayjs.extend(relativeTime);
+dayjs.extend(utc);
+
+const REQUEST_DAYS = 30;
+const COMPLETED_DAYS = 14;
+
+interface AwaitingItem {
+  key: string;
+  text: string;
+}
+
+const utcDate = (date: string) => dayjs.utc(`${date.replace(/Z$/, "")}Z`);
+
+const by = (item: any) =>
+  item.requester ? ` by ${item.requester.username}` : "";
+
+export const awaitingItems = (
+  source: any,
+  instrumentList: any[],
+): AwaitingItem[] => {
+  const lastHuman = (source.classifications ?? [])
+    .filter((classification: any) => !classification.ml)
+    .map((classification: any) => utcDate(classification.created_at))
+    .reduce(
+      (latest: dayjs.Dayjs | null, date: dayjs.Dayjs) =>
+        !latest || date.isAfter(latest) ? date : latest,
+      null,
+    );
+  const now = dayjs.utc();
+  const unclassified = (item: any) =>
+    !lastHuman || utcDate(item.created_at).isAfter(lastHuman);
+  const recentlyCompleted = (item: any) =>
+    utcDate(item.modified).isAfter(now.subtract(COMPLETED_DAYS, "day"));
+
+  const requests = (source.followup_requests ?? [])
+    .filter((request: any) => {
+      const category = statusCategory(request.status);
+      return (
+        utcDate(request.created_at).isAfter(
+          now.subtract(REQUEST_DAYS, "day"),
+        ) &&
+        (["pending", "submitted"].includes(category) ||
+          (category === "complete" && recentlyCompleted(request))) &&
+        unclassified(request)
+      );
+    })
+    .map((request: any) => ({
+      key: `request-${request.id}`,
+      text: `${request.allocation?.instrument?.name} request (${
+        request.status
+      }, ${utcDate(request.created_at).fromNow()}${by(request)})`,
+    }));
+
+  const assignments = (source.assignments ?? [])
+    .filter(
+      (assignment: any) =>
+        ((assignment.status === "pending" &&
+          !dayjs(assignment.run?.calendar_date).isBefore(
+            now.subtract(1, "day"),
+            "day",
+          )) ||
+          (assignment.status === "complete" &&
+            recentlyCompleted(assignment))) &&
+        unclassified(assignment),
+    )
+    .map((assignment: any) => ({
+      key: `assignment-${assignment.id}`,
+      text: `${
+        instrumentList.find(({ id }) => id === assignment.run?.instrument_id)
+          ?.name ?? "Observing"
+      } run of ${assignment.run?.calendar_date} (${assignment.status}${
+        assignment.purpose ? `, ${assignment.purpose}` : ""
+      }${by(assignment)})`,
+    }));
+
+  return [...requests, ...assignments];
+};
+
+const AwaitingWarning = ({ items }: { items?: AwaitingItem[] | undefined }) =>
+  items?.length ? (
+    <Alert severity="warning" data-testid="awaitingClassificationWarning">
+      Already awaiting classification:
+      {items.map(({ key, text }) => (
+        <div key={key}>{text}</div>
+      ))}
+    </Alert>
+  ) : null;
+
+export default AwaitingWarning;
