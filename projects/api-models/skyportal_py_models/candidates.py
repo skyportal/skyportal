@@ -58,6 +58,8 @@ class CandidateFoundByResponse(BaseModel):
     broker: str
     filter: str | None = None
     url: str | None = None
+    filter_id: int | None = None
+    broker_id: int | None = None
 
 
 class CandidateGcnMatchResponse(BaseModel):

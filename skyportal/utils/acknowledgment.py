@@ -19,6 +19,7 @@ from ..models import (
     Filter,
     FollowupRequest,
     Instrument,
+    Obj,
     Photometry,
     Spectrum,
     Telescope,
@@ -135,7 +136,7 @@ async def _programs_used(session, user, obj_id):
     ]
 
 
-def assemble_text(site, filters, facilities, programs):
+def assemble_text(site, filters, facilities, programs, origin=None):
     """Join the parts into the paragraph a paper would paste."""
     parts = []
     if site:
@@ -143,6 +144,10 @@ def assemble_text(site, filters, facilities, programs):
 
     brokers = sorted({f["broker"] for f in filters if f["broker"]})
     filter_names = sorted({f["filter"] for f in filters if f["filter"]})
+    origin_text = (origin or "").strip()
+    if origin_text and origin_text.lower() not in {b.lower() for b in brokers}:
+        parts.append(_sentence(f"This object originated from {origin_text}"))
+
     if filter_names:
         named = ", ".join(f'"{name}"' for name in filter_names)
         plural = "s" if len(filter_names) > 1 else ""
@@ -196,6 +201,7 @@ async def build_acknowledgment(
     exclude_filter_ids=None,
     exclude_instrument_ids=None,
     exclude_allocation_ids=None,
+    exclude_origin=False,
 ):
     """The acknowledgment block for one source, plus the parts it was built from.
 
@@ -207,6 +213,8 @@ async def build_acknowledgment(
     filters = await _filters_used(session, user, obj_id)
     facilities = await _facilities_used(session, user, obj_id)
     programs = await _programs_used(session, user, obj_id)
+    raw_origin = await session.scalar(sa.select(Obj.origin).where(Obj.id == obj_id))
+    origin = (raw_origin or "").strip() or None
     site = cfg.get("app.acknowledgment") or ""
 
     return {
@@ -215,9 +223,11 @@ async def build_acknowledgment(
             _excluding(filters, exclude_filter_ids),
             _excluding(facilities, exclude_instrument_ids),
             _excluding(programs, exclude_allocation_ids),
+            origin=None if exclude_origin else origin,
         ),
         "components": {
             "site": _sentence(site),
+            "origin": origin,
             "filters": filters,
             "facilities": facilities,
             "programs": programs,

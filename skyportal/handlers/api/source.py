@@ -60,6 +60,7 @@ from baselayer.app.model_util import recursive_to_dict
 from baselayer.app.models import AsyncVerifiedSession
 from baselayer.log import make_log
 
+from ...broker_apis.interface import collect_found_by
 from ...models import (
     Allocation,
     Annotation,
@@ -880,6 +881,23 @@ async def get_source(
             ],
             key=lambda x: x["passed_at"],
             reverse=True,
+        )
+        candidate_filters = [
+            c.filter
+            for c in sorted(
+                candidates_for_source, key=lambda x: x.passed_at, reverse=True
+            )
+            if c.filter is not None
+        ]
+        broker_ids = {f.broker_id for f in candidate_filters if f.broker_id is not None}
+        brokers_by_id = {}
+        if broker_ids:
+            brokers_result = await session.scalars(
+                sa.select(Broker).where(Broker.id.in_(broker_ids))
+            )
+            brokers_by_id = {b.id: b for b in brokers_result.all()}
+        source_info["found_by"] = collect_found_by(
+            candidate_filters, brokers_by_id, obj_id
         )
         vla_rubin_alert = await _get_vla_rubin_alert(s, user, session)
         if vla_rubin_alert is not None:

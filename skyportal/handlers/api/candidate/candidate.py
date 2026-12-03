@@ -33,6 +33,7 @@ from baselayer.app.env import load_env
 from baselayer.app.model_util import recursive_to_dict
 from baselayer.log import make_log
 
+from ....broker_apis.interface import collect_found_by
 from ....models import (
     Allocation,
     Annotation,
@@ -1547,21 +1548,20 @@ class CandidateHandler(BaseHandler):
                         for filter_id in filter_ids_by_obj.get(obj.id, [])
                         if filter_id in group_id_by_filter_id
                     ]
-                    obj.found_by = []
+                    obj_filters = [
+                        filters_by_id[filter_id]
+                        for filter_id in filter_ids_by_obj.get(obj.id, [])
+                        if filter_id in filters_by_id
+                    ]
                     obj.broker_id = None
-                    for filter_id in filter_ids_by_obj.get(obj.id, []):
-                        f = filters_by_id.get(filter_id)
-                        broker = f and brokers_by_id.get(f.broker_id)
+                    for f in obj_filters:
+                        broker = brokers_by_id.get(f.broker_id)
                         if broker and (
                             obj.broker_id is None
                             or hasattr(broker.broker_class, "get_track")
                         ):
                             obj.broker_id = broker.id
-                        credit = broker and broker.broker_class.found_by(
-                            broker, f, obj.id
-                        )
-                        if credit:
-                            obj.found_by.append(credit)
+                    obj.found_by = collect_found_by(obj_filters, brokers_by_id, obj.id)
                     if autosave:
                         source = {
                             "id": obj.id,

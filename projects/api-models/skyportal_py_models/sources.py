@@ -10,7 +10,10 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from skyportal_py_models.analysis import ObjAnalysisResponse, WebhookStatus
 from skyportal_py_models.annotations import AnnotationResponse
 from skyportal_py_models.assignments import AssignmentResponse
-from skyportal_py_models.candidates import CandidateRecordResponse
+from skyportal_py_models.candidates import (
+    CandidateFoundByResponse,
+    CandidateRecordResponse,
+)
 from skyportal_py_models.classifications import ClassificationResponse
 from skyportal_py_models.comments import CommentResponse
 from skyportal_py_models.filters import FilterResponse
@@ -291,6 +294,7 @@ class SourceResponse(BaseModel):
     assignments: list[AssignmentResponse] = Field(default_factory=list)
     analyses: list[ObjAnalysisResponse] = Field(default_factory=list)
     candidates: list[SourceCandidateResponse] = Field(default_factory=list)
+    found_by: list[CandidateFoundByResponse] = Field(default_factory=list)
     # GcnEvent rows with an added dateobs_mjd; typed as dict to avoid an import
     # cycle with gcn_events
     gcn_crossmatch: list[dict[str, Any]] = Field(default_factory=list)
