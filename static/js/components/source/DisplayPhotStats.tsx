@@ -876,6 +876,7 @@ const DisplayPhotStats = ({ photstats = {} }: DisplayPhotStatsProps) => {
         onClick={(event) => event.stopPropagation()}
         maxWidth="md"
         fullWidth
+        disableEnforceFocus
         slotProps={{ paper: { sx: { borderRadius: 3 } } }}
       >
         <Box sx={{ px: 3, pt: 2.5, pb: 1.5, pr: 7, position: "relative" }}>
