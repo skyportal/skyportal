@@ -9237,6 +9237,57 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/gcn_event/circulars": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get the newest GCN circulars
+         * @description The newest GCN circulars recorded on events the requester can read,
+         *     highest circular number first. A circular is recorded only once it
+         *     has been matched to an event in the database.
+         */
+        get: {
+            parameters: {
+                query?: {
+                    /** @description How many circulars, newest first. */
+                    numPerPage?: number;
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Success"];
+                    };
+                };
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/gcn_event/{dateobs}/summarize": {
         parameters: {
             query?: never;
