@@ -2,6 +2,7 @@ import json
 import re
 import threading
 import time
+from datetime import UTC, datetime, timedelta
 
 import requests
 
@@ -12,11 +13,54 @@ ADS_MATCHES_PER_SOURCE = 30
 ARXIV_ID = re.compile(r"arxiv:((?:\d{4}\.\d{4,5}|[a-z.-]+/\d{7}))(?:v\d+)?", re.I)
 BARE_ARXIV_ID = re.compile(r"((?:\d{4}\.\d{4,5}|[a-z.-]+/\d{7}))(?:v\d+)?$", re.I)
 VALENCY_WORK_ID = re.compile(r"(?:vlnc:)?(W_[2-9a-hjkmnp-z]{8})(?:_v\d+)?$")
+VALENCY_DATE_RE = re.compile(
+    r"^\d{4}(?:-(?:0[1-9]|1[0-2])(?:-(?:0[1-9]|[12]\d|3[01]))?)?$"
+)
 
 VALENCY_MCP_URL = "https://mcp.valency.io/"
 VALENCY_PROTOCOL_VERSION = "2025-11-25"
 VALENCY_WORK_URL_BASE = "https://hub.valency.io/works"
 VALENCY_BATCH_SIZE = 10
+
+
+def validate_valency_date(value):
+    """Validate YYYY, YYYY-MM, or YYYY-MM-DD dates accepted by Valency Bond MCP."""
+    if value is None:
+        return None
+    cleaned = str(value).strip()
+    if not cleaned:
+        return None
+    if not VALENCY_DATE_RE.fullmatch(cleaned):
+        raise ValueError(
+            f"Invalid date {value!r}; expected YYYY, YYYY-MM, or YYYY-MM-DD."
+        )
+    return cleaned
+
+
+def _expand_date_bound(value, *, is_end=False):
+    if not value:
+        return None
+    if len(value) == 4:
+        return f"{value}-12-31" if is_end else f"{value}-01-01"
+    if len(value) == 7:
+        return f"{value}-31" if is_end else f"{value}-01"
+    return value[:10]
+
+
+def _date_in_range(paper_date, start_date=None, end_date=None):
+    if not start_date and not end_date:
+        return True
+    if not paper_date:
+        return False
+    p_start = _expand_date_bound(str(paper_date).strip(), is_end=False)
+    p_end = _expand_date_bound(str(paper_date).strip(), is_end=True)
+    lo = _expand_date_bound(start_date, is_end=False)
+    hi = _expand_date_bound(end_date, is_end=True)
+    if lo and p_end < lo:
+        return False
+    if hi and p_start > hi:
+        return False
+    return True
 
 
 def paper_corner_enabled(cfg):
@@ -103,7 +147,7 @@ def _extract_arxiv_id(value):
 
 
 def _extract_valency_id(record):
-    for key in ("valency_id", "work_id", "paper_id", "id"):
+    for key in ("valency_id", "work_id", "corpus_id", "paper_id", "id"):
         value = record.get(key)
         if isinstance(value, str):
             if match := VALENCY_WORK_ID.fullmatch(value.strip()):
@@ -151,6 +195,7 @@ def valency_paper_metadata(record):
 
     arxiv_id = (
         _extract_arxiv_id(record.get("arxiv_id"))
+        or _extract_arxiv_id(record.get("corpus_id"))
         or _extract_arxiv_id(record.get("paper_id"))
         or _extract_arxiv_id(record.get("id"))
     )
@@ -192,6 +237,10 @@ def valency_paper_metadata(record):
     date = None
     if isinstance(raw_date, str) and raw_date.strip():
         date = raw_date.strip()[:10].removesuffix("-00").removesuffix("-00")
+    elif isinstance(record.get("publication_year"), int):
+        date = str(record["publication_year"])
+    elif isinstance(record.get("year"), int):
+        date = str(record["year"])
     date = _earliest_arxiv_month(arxiv_id, date)
 
     meta = {
@@ -623,77 +672,54 @@ class ValencyBondClient:
                         del patterns[designation]
         return matches
 
-    def search_query(
+    def _apply_common_filters(
         self,
-        query,
+        args,
+        props,
         *,
-        mode="semantic",
-        limit=10,
+        limit,
+        start_date=None,
+        end_date=None,
+        author=None,
+        category=None,
+        sort_by=None,
         hub_works_only=False,
         include_abstract=False,
+        sources=None,
     ):
-        cleaned = (query or "").strip()
-        if not cleaned:
-            return []
-        if mode not in ("semantic", "keyword"):
-            raise ValueError(f"Unsupported Valency search mode: {mode!r}")
+        if "limit" in props:
+            args["limit"] = limit
+        if sources and "sources" in props:
+            args["sources"] = list(sources)
+        if hub_works_only and "hub_works_only" in props:
+            args["hub_works_only"] = True
+        if start_date and "start_date" in props:
+            args["start_date"] = start_date
+        if end_date and "end_date" in props:
+            args["end_date"] = end_date
+        if author and "author" in props:
+            args["author"] = author
+        if category and "category" in props:
+            args["category"] = category
+        if sort_by and "sort_by" in props:
+            args["sort_by"] = sort_by
+        if "max_authors" in props:
+            args["max_authors"] = 1
+        if "enrich_citations" in props:
+            args["enrich_citations"] = sort_by == "citations"
+        if "include_abstract" in props:
+            args["include_abstract"] = bool(include_abstract)
 
-        self._ensure_initialized()
-        available = self._tool_schemas or {}
-        capped = max(1, min(50, int(limit)))
+    def _default_astro_sources(self, hub_works_only=False):
+        if hub_works_only:
+            return ["hub"]
+        if self._enabled_sources is not None:
+            astro = [s for s in ("arxiv", "hub") if s in self._enabled_sources]
+            if astro:
+                return astro
+        return None
 
-        records = []
-        if mode == "semantic" and "semantic_search_papers" in available:
-            props = available["semantic_search_papers"]
-            args = {"query": cleaned}
-            if "limit" in props:
-                args["limit"] = capped
-            if "sources" in props:
-                if hub_works_only:
-                    args["sources"] = ["hub"]
-                elif self._enabled_sources is not None:
-                    astro = [s for s in ("arxiv", "hub") if s in self._enabled_sources]
-                    if astro:
-                        args["sources"] = astro
-            if hub_works_only and "hub_works_only" in props:
-                args["hub_works_only"] = True
-            if "max_authors" in props:
-                args["max_authors"] = 1
-            if "enrich_citations" in props:
-                args["enrich_citations"] = False
-            if "include_abstract" in props:
-                args["include_abstract"] = bool(include_abstract)
-            result = self._rpc(
-                "tools/call", {"name": "semantic_search_papers", "arguments": args}
-            )
-            records = _extract_records_from_tool_result(result)
-        else:
-            tool_name = (
-                "search_by_abstract"
-                if "search_by_abstract" in available
-                else "search_by_title"
-            )
-            props = available.get(tool_name) or {}
-            scopes = [(["hub"], None)] if hub_works_only else self._source_scopes()
-            for sources, category in scopes:
-                args = {"query": cleaned}
-                if "limit" in props:
-                    args["limit"] = capped
-                if sources and "sources" in props:
-                    args["sources"] = list(sources)
-                if category and "category" in props:
-                    args["category"] = category
-                if "max_authors" in props:
-                    args["max_authors"] = 1
-                if "enrich_citations" in props:
-                    args["enrich_citations"] = False
-                if "include_abstract" in props:
-                    args["include_abstract"] = bool(include_abstract)
-                if "semantic_fallback" in props:
-                    args["semantic_fallback"] = False
-                result = self._rpc("tools/call", {"name": tool_name, "arguments": args})
-                records.extend(_extract_records_from_tool_result(result))
-
+    def _dedup_query_records(self, records, capped, *, include_abstract=False):
         papers = []
         seen = set()
         for record in records:
@@ -711,6 +737,223 @@ class ValencyBondClient:
                 break
         return papers
 
+    def search_query(
+        self,
+        query="",
+        *,
+        mode="semantic",
+        limit=10,
+        hub_works_only=False,
+        include_abstract=False,
+        start_date=None,
+        end_date=None,
+        author=None,
+        category=None,
+        sort_by="relevance",
+    ):
+        cleaned = (query or "").strip()
+        cleaned_author = (author or "").strip() or None
+        norm_start = validate_valency_date(start_date)
+        norm_end = validate_valency_date(end_date)
+        cleaned_cat = (category or "").strip() or None
+        if cleaned_cat and cleaned_cat.lower() in ("all", "*"):
+            cleaned_cat = None
+        if mode not in ("semantic", "keyword", "title"):
+            raise ValueError(f"Unsupported Valency search mode: {mode!r}")
+        if sort_by not in ("relevance", "citations"):
+            raise ValueError(f"Unsupported Valency sort_by: {sort_by!r}")
+
+        if not any(
+            (cleaned, cleaned_author, norm_start, norm_end, cleaned_cat, hub_works_only)
+        ):
+            return []
+
+        self._ensure_initialized()
+        available = self._tool_schemas or {}
+        capped = max(1, min(50, int(limit)))
+
+        records = []
+        if cleaned:
+            if mode == "semantic" and "semantic_search_papers" in available:
+                props = available["semantic_search_papers"]
+                args = {"query": cleaned}
+                self._apply_common_filters(
+                    args,
+                    props,
+                    limit=capped,
+                    start_date=norm_start,
+                    end_date=norm_end,
+                    author=cleaned_author,
+                    category=cleaned_cat,
+                    sort_by=sort_by,
+                    hub_works_only=hub_works_only,
+                    include_abstract=include_abstract,
+                    sources=self._default_astro_sources(hub_works_only),
+                )
+                result = self._rpc(
+                    "tools/call", {"name": "semantic_search_papers", "arguments": args}
+                )
+                records = _extract_records_from_tool_result(result)
+            else:
+                if mode == "title" and "search_by_title" in available:
+                    tool_name = "search_by_title"
+                elif "search_by_abstract" in available:
+                    tool_name = "search_by_abstract"
+                else:
+                    tool_name = "search_by_title"
+                props = available.get(tool_name) or {}
+                if hub_works_only:
+                    scopes = [(["hub"], cleaned_cat)]
+                elif cleaned_cat:
+                    scopes = [(["arxiv"], cleaned_cat)]
+                else:
+                    scopes = self._source_scopes()
+                for sources, scope_cat in scopes:
+                    args = {"query": cleaned}
+                    self._apply_common_filters(
+                        args,
+                        props,
+                        limit=capped,
+                        start_date=norm_start,
+                        end_date=norm_end,
+                        author=cleaned_author,
+                        category=scope_cat,
+                        sort_by=sort_by,
+                        hub_works_only=hub_works_only,
+                        include_abstract=include_abstract,
+                        sources=sources,
+                    )
+                    if "semantic_fallback" in props:
+                        args["semantic_fallback"] = False
+                    result = self._rpc(
+                        "tools/call", {"name": tool_name, "arguments": args}
+                    )
+                    records.extend(_extract_records_from_tool_result(result))
+        elif cleaned_author and "search_by_author" in available:
+            props = available["search_by_author"]
+            args = {"author": cleaned_author}
+            self._apply_common_filters(
+                args,
+                props,
+                limit=capped,
+                start_date=norm_start,
+                end_date=norm_end,
+                sort_by=sort_by,
+                hub_works_only=hub_works_only,
+                include_abstract=include_abstract,
+                sources=self._default_astro_sources(hub_works_only),
+            )
+            result = self._rpc(
+                "tools/call", {"name": "search_by_author", "arguments": args}
+            )
+            records = _extract_records_from_tool_result(result)
+        elif "filter_by_date_range" in available:
+            props = available["filter_by_date_range"]
+            today_str = datetime.now(UTC).strftime("%Y-%m-%d")
+            eff_start = norm_start
+            if not eff_start and not norm_end:
+                eff_start = (datetime.now(UTC) - timedelta(days=30)).strftime(
+                    "%Y-%m-%d"
+                )
+            eff_end = norm_end or today_str
+            args = {}
+            self._apply_common_filters(
+                args,
+                props,
+                limit=capped,
+                start_date=eff_start,
+                end_date=eff_end,
+                category=None if hub_works_only else (cleaned_cat or "astro-ph"),
+                sort_by=sort_by,
+                hub_works_only=hub_works_only,
+                include_abstract=include_abstract,
+                sources=(["hub"] if hub_works_only else ["arxiv"]),
+            )
+            result = self._rpc(
+                "tools/call", {"name": "filter_by_date_range", "arguments": args}
+            )
+            records = _extract_records_from_tool_result(result)
+
+        return self._dedup_query_records(
+            records, capped, include_abstract=include_abstract
+        )
+
+    def find_similar(
+        self,
+        paper_id,
+        *,
+        limit=10,
+        start_date=None,
+        end_date=None,
+        include_abstract=False,
+    ):
+        cleaned_id = (paper_id or "").strip()
+        if not cleaned_id:
+            return []
+        norm_start = validate_valency_date(start_date)
+        norm_end = validate_valency_date(end_date)
+
+        self._ensure_initialized()
+        available = self._tool_schemas or {}
+        if "find_similar_papers" not in available:
+            raise ValueError("Valency Bond MCP does not expose find_similar_papers")
+        capped = max(1, min(50, int(limit)))
+        props = available["find_similar_papers"]
+        args = {"paper_id": cleaned_id}
+        self._apply_common_filters(
+            args,
+            props,
+            limit=capped,
+            start_date=norm_start,
+            end_date=norm_end,
+            include_abstract=include_abstract,
+            sources=self._default_astro_sources(False),
+        )
+        if "enrich_citations" in props:
+            args["enrich_citations"] = True
+        result = self._rpc(
+            "tools/call", {"name": "find_similar_papers", "arguments": args}
+        )
+        records = _extract_records_from_tool_result(result)
+        return self._dedup_query_records(
+            records, capped, include_abstract=include_abstract
+        )
+
+    def get_citing(
+        self,
+        paper_id,
+        *,
+        limit=10,
+        sort_by="citations",
+    ):
+        cleaned_id = (paper_id or "").strip()
+        if not cleaned_id:
+            return []
+        if sort_by not in ("citations", "year", "year_asc"):
+            raise ValueError(f"Unsupported citing sort_by: {sort_by!r}")
+
+        self._ensure_initialized()
+        available = self._tool_schemas or {}
+        if "get_citing_papers" not in available:
+            raise ValueError("Valency Bond MCP does not expose get_citing_papers")
+        capped = max(1, min(50, int(limit)))
+        props = available["get_citing_papers"]
+        args = {"paper_id": cleaned_id}
+        if "limit" in props:
+            args["limit"] = capped
+        if "sort_by" in props:
+            args["sort_by"] = sort_by
+        sources = self._default_astro_sources(False)
+        if sources and "sources" in props:
+            args["sources"] = list(sources)
+        if "max_authors" in props:
+            args["max_authors"] = 1
+        result = self._rpc(
+            "tools/call", {"name": "get_citing_papers", "arguments": args}
+        )
+        records = _extract_records_from_tool_result(result)
+        return self._dedup_query_records(records, capped, include_abstract=False)
+
 
 def _record_priority(record):
     bibcode = record.get("bibcode")
@@ -719,7 +962,9 @@ def _record_priority(record):
     return (2, record.get("valency_id") or record["keys"][0])
 
 
-def collect_papers(matches, limit):
+def collect_papers(matches, limit, *, start_date=None, end_date=None):
+    norm_start = validate_valency_date(start_date)
+    norm_end = validate_valency_date(end_date)
     groups = {}
     for obj_id, match in matches:
         keys = match["keys"]
@@ -780,7 +1025,8 @@ def collect_papers(matches, limit):
             paper["valency_id"] = valency_id
         if valency_url:
             paper["valency_url"] = valency_url
-        papers.append(paper)
+        if _date_in_range(paper["date"], norm_start, norm_end):
+            papers.append(paper)
     papers.sort(
         key=lambda paper: (
             paper["date"] or "",
@@ -807,6 +1053,11 @@ def _valency_query_result_entry(record, *, include_abstract=False):
         paper["valency_id"] = meta["valency_id"]
     if meta.get("valency_url"):
         paper["valency_url"] = meta["valency_url"]
+    citations = record.get("citation_count")
+    if citations is None:
+        citations = record.get("cited_by_count")
+    if isinstance(citations, int):
+        paper["citation_count"] = citations
     if include_abstract and record.get("abstract"):
         paper["abstract"] = str(record["abstract"]).strip()
     return meta["keys"], paper
@@ -816,16 +1067,8 @@ _interactive_lock = threading.Lock()
 _interactive_client = {"key": None, "client": None}
 
 
-def search_valency_papers(
-    cfg,
-    query,
-    *,
-    mode="semantic",
-    limit=10,
-    hub_works_only=False,
-    include_abstract=False,
-):
-    """Run an ad-hoc Valency Bond search reusing an initialized MCP session."""
+def _run_valency_interactive(cfg, call_fn):
+    """Run an interactive Valency Bond MCP call reusing an initialized session."""
     token = cfg.get("paper_corner.valency_token")
     if not token:
         raise ValueError("Valency Bond search is not configured")
@@ -850,17 +1093,85 @@ def search_valency_papers(
             _interactive_client["client"] = None
             raise
     try:
-        return client.search_query(
-            query,
-            mode=mode,
-            limit=limit,
-            hub_works_only=hub_works_only,
-            include_abstract=include_abstract,
-        )
+        return call_fn(client)
     except ValencyRequestLimit:
+        raise
+    except ValueError:
         raise
     except Exception:
         with _interactive_lock:
             if _interactive_client["client"] is client:
                 _interactive_client["client"] = None
         raise
+
+
+def search_valency_papers(
+    cfg,
+    query="",
+    *,
+    mode="semantic",
+    limit=10,
+    hub_works_only=False,
+    include_abstract=False,
+    start_date=None,
+    end_date=None,
+    author=None,
+    category=None,
+    sort_by="relevance",
+):
+    """Run an ad-hoc Valency Bond search reusing an initialized MCP session."""
+    return _run_valency_interactive(
+        cfg,
+        lambda client: client.search_query(
+            query,
+            mode=mode,
+            limit=limit,
+            hub_works_only=hub_works_only,
+            include_abstract=include_abstract,
+            start_date=start_date,
+            end_date=end_date,
+            author=author,
+            category=category,
+            sort_by=sort_by,
+        ),
+    )
+
+
+def find_similar_valency_papers(
+    cfg,
+    paper_id,
+    *,
+    limit=10,
+    start_date=None,
+    end_date=None,
+    include_abstract=False,
+):
+    """Find papers semantically similar to a seed paper via Valency Bond MCP."""
+    return _run_valency_interactive(
+        cfg,
+        lambda client: client.find_similar(
+            paper_id,
+            limit=limit,
+            start_date=start_date,
+            end_date=end_date,
+            include_abstract=include_abstract,
+        ),
+    )
+
+
+def get_citing_valency_papers(
+    cfg,
+    paper_id,
+    *,
+    limit=10,
+    sort_by="citations",
+):
+    """Retrieve papers citing a given paper via Valency Bond MCP."""
+    return _run_valency_interactive(
+        cfg,
+        lambda client: client.get_citing(
+            paper_id,
+            limit=limit,
+            sort_by=sort_by,
+        ),
+    )
