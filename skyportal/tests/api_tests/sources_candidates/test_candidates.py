@@ -963,6 +963,63 @@ def test_candidate_list_saved_to_all_selected_groups(
     assert data["data"]["candidates"][0]["id"] == obj_id1
 
 
+def test_candidate_list_saved_groups(
+    upload_data_token_two_groups,
+    view_only_token_two_groups,
+    public_filter,
+    public_group,
+    public_group2,
+):
+    """Each candidate on a page carries only its own active saved groups."""
+    start = str(utcnow_naive())
+    saved_to = {
+        str(uuid.uuid4()): {public_group.id, public_group2.id},
+        str(uuid.uuid4()): {public_group.id},
+        str(uuid.uuid4()): set(),
+    }
+    for obj_id, group_ids in saved_to.items():
+        status, data = api(
+            "POST",
+            "candidates",
+            data={
+                "id": obj_id,
+                "ra": 234.22,
+                "dec": -22.33,
+                "filter_ids": [public_filter.id],
+                "passed_at": str(utcnow_naive()),
+            },
+            token=upload_data_token_two_groups,
+        )
+        assert status == 200, data
+        if group_ids:
+            status, data = api(
+                "POST",
+                "sources",
+                data={"id": obj_id, "group_ids": list(group_ids)},
+                token=upload_data_token_two_groups,
+            )
+            assert status == 200, data
+
+    status, data = api(
+        "GET",
+        "candidates",
+        params={
+            "groupIDs": f"{public_group.id},{public_group2.id}",
+            "startDate": start,
+            "numPerPage": 100,
+        },
+        token=view_only_token_two_groups,
+    )
+    assert status == 200, data
+    candidates = {c["id"]: c for c in data["data"]["candidates"]}
+    for obj_id, group_ids in saved_to.items():
+        assert candidates[obj_id]["is_source"] is bool(group_ids)
+        if group_ids:
+            assert {g["id"] for g in candidates[obj_id]["saved_groups"]} == group_ids
+        else:
+            assert "saved_groups" not in candidates[obj_id]
+
+
 def test_candidate_list_saved_to_any_selected_groups(
     upload_data_token_two_groups,
     view_only_token_two_groups,
