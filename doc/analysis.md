@@ -120,6 +120,10 @@ results = joblib.load(base64.b64decode(data["analysis"]["results"]["data"]))
 
 A valid POST will immediately invalidate the unique token so that analysis entry cannot be posted to again (the user can simply restart an analysis with different parameters if they wish).
 
+### Summary cards
+
+An analysis can carry a `summary_card` next to `results` and `plots` in its "analysis" object. The card is returned as `summary_card` by `GET /api/obj/analysis/<id>` and by `GET /api/obj/analysis?objID=<id>`.
+
 ### Upload an Analysis (non-webhook approach)
 
 If an analysis service is set up to be `upload_only` then users can POST analysis results directly SkyPortal using the `/api/obj/<source name>/analysis_upload` endpoint. The data uploaded should be in the same format expected from the webhook-method analysis services (see "What an Analysis Service Returns" above). The POST can also contain directives about whether to show the plots and results (similar to the webhook-based analysis request).
