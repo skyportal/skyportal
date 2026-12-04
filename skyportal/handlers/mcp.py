@@ -2419,18 +2419,43 @@ async def post_filter(handler, args):
 
 @tool(
     "search_literature",
-    "Search astronomy preprints (arXiv astro-ph) and Valency Hub papers via "
-    "Valency Bond MCP. Use semantic mode for topic or physics questions and "
-    "keyword mode for specific object names or designations.",
+    "Search and filter astronomy preprints (arXiv astro-ph) and Valency Hub "
+    "papers via Valency Bond MCP. Supports semantic, abstract-keyword, and "
+    "title search as well as date-range, author, category, citation-sort, and "
+    "Valency Hub filtering. Omit query to browse by author or date range.",
     {
         "query": _prop(
             "string",
-            "Natural-language topic or object designation to search for.",
+            "Optional natural-language topic, title keywords, or object "
+            "designation. Omit when filtering solely by author or date range.",
         ),
         "mode": _prop(
             "string",
-            "Search mode: 'semantic' (default) or 'keyword'.",
-            enum=["semantic", "keyword"],
+            "Search mode when query is given: 'semantic' (default), 'keyword' "
+            "(abstract/full-text), or 'title'.",
+            enum=["semantic", "keyword", "title"],
+        ),
+        "start_date": _prop(
+            "string",
+            "Filter papers published on or after this date (YYYY, YYYY-MM, or YYYY-MM-DD).",
+        ),
+        "end_date": _prop(
+            "string",
+            "Filter papers published on or before this date (YYYY, YYYY-MM, or YYYY-MM-DD).",
+        ),
+        "author": _prop(
+            "string",
+            "Restrict results to papers matching this author name (combinable with query).",
+        ),
+        "category": _prop(
+            "string",
+            "Optional arXiv category filter (e.g. 'astro-ph', 'astro-ph.HE', "
+            "'astro-ph.SR', 'astro-ph.GA', 'astro-ph.CO', 'gr-qc', or 'all').",
+        ),
+        "sort_by": _prop(
+            "string",
+            "Result ordering: 'relevance' (default) or 'citations'.",
+            enum=["relevance", "citations"],
         ),
         "limit": _prop(
             "integer",
@@ -2447,16 +2472,112 @@ async def post_filter(handler, args):
             "Include paper abstracts in the results (default true).",
         ),
     },
-    required=("query",),
     available=valency_search_enabled,
 )
 async def search_literature(handler, args):
+    if not any(
+        args.get(k)
+        for k in (
+            "query",
+            "author",
+            "start_date",
+            "end_date",
+            "category",
+            "hub_works_only",
+        )
+    ):
+        raise ToolError(
+            "Provide at least one of query, author, start_date, end_date, "
+            "category, or hub_works_only."
+        )
     query = {
-        "q": args["query"],
+        "search": True,
+        "q": args.get("query"),
         "mode": args.get("mode", "semantic"),
+        "startDate": args.get("start_date"),
+        "endDate": args.get("end_date"),
+        "author": args.get("author"),
+        "category": args.get("category"),
+        "sortBy": args.get("sort_by", "relevance"),
         "limit": args.get("limit", 5),
         "hubOnly": bool(args.get("hub_works_only", False)),
         "includeAbstract": bool(args.get("include_abstract", True)),
+    }
+    return await handler.api("GET", "/api/internal/paper_corner", query=query)
+
+
+@tool(
+    "find_similar_papers",
+    "Find astronomy preprints and Valency Hub papers semantically similar to "
+    "a given paper ID (e.g., an arXiv ID like '2211.16530' or a DOI) via "
+    "Valency Bond MCP, optionally restricted to a date range.",
+    {
+        "paper_id": _prop(
+            "string",
+            "Seed paper identifier (e.g., arXiv ID '2211.16530' or DOI).",
+        ),
+        "start_date": _prop(
+            "string",
+            "Optional start date filter (YYYY, YYYY-MM, or YYYY-MM-DD).",
+        ),
+        "end_date": _prop(
+            "string",
+            "Optional end date filter (YYYY, YYYY-MM, or YYYY-MM-DD).",
+        ),
+        "limit": _prop(
+            "integer",
+            "Maximum number of similar papers to return (1-25, default 5).",
+            minimum=1,
+            maximum=25,
+        ),
+        "include_abstract": _prop(
+            "boolean",
+            "Include paper abstracts in the results (default true).",
+        ),
+    },
+    required=("paper_id",),
+    available=valency_search_enabled,
+)
+async def find_similar_papers(handler, args):
+    query = {
+        "similarTo": args["paper_id"],
+        "startDate": args.get("start_date"),
+        "endDate": args.get("end_date"),
+        "limit": args.get("limit", 5),
+        "includeAbstract": bool(args.get("include_abstract", True)),
+    }
+    return await handler.api("GET", "/api/internal/paper_corner", query=query)
+
+
+@tool(
+    "get_citing_papers",
+    "Retrieve papers citing a given paper ID (e.g., arXiv ID '2211.16530' or "
+    "DOI) via Valency Bond MCP, ordered by citation count or publication year.",
+    {
+        "paper_id": _prop(
+            "string",
+            "Cited paper identifier (e.g., arXiv ID '2211.16530' or DOI).",
+        ),
+        "sort_by": _prop(
+            "string",
+            "Sort order: 'citations' (default), 'year' (newest first), or 'year_asc'.",
+            enum=["citations", "year", "year_asc"],
+        ),
+        "limit": _prop(
+            "integer",
+            "Maximum number of citing papers to return (1-25, default 10).",
+            minimum=1,
+            maximum=25,
+        ),
+    },
+    required=("paper_id",),
+    available=valency_search_enabled,
+)
+async def get_citing_papers(handler, args):
+    query = {
+        "citing": args["paper_id"],
+        "sortBy": args.get("sort_by", "citations"),
+        "limit": args.get("limit", 10),
     }
     return await handler.api("GET", "/api/internal/paper_corner", query=query)
 

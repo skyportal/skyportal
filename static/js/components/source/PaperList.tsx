@@ -14,7 +14,13 @@ const PaperList = ({
 }) => (
   <Box component="ul" sx={{ listStyle: "none", m: 0, p: 0 }}>
     {papers.map((paper) => {
-      const metadata = [paper.first_author, paper.date]
+      const metadata = [
+        paper.first_author,
+        paper.date,
+        paper.citation_count != null
+          ? `${paper.citation_count} ${paper.citation_count === 1 ? "citation" : "citations"}`
+          : null,
+      ]
         .filter(Boolean)
         .join(" · ");
       const valencyHref =

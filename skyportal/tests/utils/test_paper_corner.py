@@ -631,3 +631,234 @@ def test_valency_interactive_semantic_and_keyword_search(monkeypatch):
     assert hub_papers[0]["valency_id"] == "W_9cqwebmd"
     assert hub_papers[0]["valency_url"] == "https://hub.valency.io/works/W_9cqwebmd"
     assert post.call_count == 6
+
+
+def test_collect_papers_date_filtering_and_validation():
+    from skyportal.utils.paper_corner import validate_valency_date
+
+    assert validate_valency_date("2025") == "2025"
+    assert validate_valency_date("2025-08") == "2025-08"
+    assert validate_valency_date("2025-08-15") == "2025-08-15"
+    assert validate_valency_date("") is None
+    with pytest.raises(ValueError):
+        validate_valency_date("2025/08/15")
+    with pytest.raises(ValueError):
+        validate_valency_date("not-a-date")
+
+    matches = [
+        (
+            "ZTF22a",
+            {
+                "keys": ["arxiv:2211.16530"],
+                "bibcode": "2022Natur.612..430A",
+                "title": "AT2022cmc Jetted TDE",
+                "first_author": "Andreoni, I.",
+                "date": "2022-11-30",
+                "arxiv_id": "2211.16530",
+                "designations": ["AT 2022cmc"],
+            },
+        ),
+        (
+            "ZTF25b",
+            {
+                "keys": ["arxiv:2508.00001"],
+                "bibcode": "2025ApJ...990....1B",
+                "title": "Recent 2025 Transient",
+                "first_author": "Bellm, E.",
+                "date": "2025-08-12",
+                "arxiv_id": "2508.00001",
+                "designations": ["AT 2025xyz"],
+            },
+        ),
+    ]
+    recent = collect_papers(matches, 10, start_date="2024", end_date="2025-12")
+    assert [p["arxiv_id"] for p in recent] == ["2508.00001"]
+
+    older = collect_papers(matches, 10, end_date="2023-12-31")
+    assert [p["arxiv_id"] for p in older] == ["2211.16530"]
+
+
+def test_valency_filters_author_date_similar_and_citing(monkeypatch):
+    from skyportal.utils.paper_corner import (
+        find_similar_valency_papers,
+        get_citing_valency_papers,
+    )
+
+    init_resp = _mcp_json_response(
+        {"jsonrpc": "2.0", "id": 1, "result": {"protocolVersion": "2025-11-25"}}
+    )
+    notif_resp = Mock(status_code=202, headers={}, text="")
+    common_props = {
+        "query": {"type": "string"},
+        "author": {"type": "string"},
+        "category": {"type": "string"},
+        "start_date": {"type": "string"},
+        "end_date": {"type": "string"},
+        "sort_by": {"type": "string"},
+        "limit": {"type": "integer"},
+        "sources": {"type": "array"},
+        "max_authors": {"type": "integer"},
+        "enrich_citations": {"type": "boolean"},
+        "include_abstract": {"type": "boolean"},
+        "hub_works_only": {"type": "boolean"},
+        "paper_id": {"type": "string"},
+    }
+    tools_resp = _mcp_json_response(
+        {
+            "jsonrpc": "2.0",
+            "id": 2,
+            "result": {
+                "tools": [
+                    {"name": "list_sources", "inputSchema": {"properties": {}}},
+                    {
+                        "name": "semantic_search_papers",
+                        "inputSchema": {"properties": common_props},
+                    },
+                    {
+                        "name": "search_by_title",
+                        "inputSchema": {"properties": common_props},
+                    },
+                    {
+                        "name": "search_by_author",
+                        "inputSchema": {"properties": common_props},
+                    },
+                    {
+                        "name": "filter_by_date_range",
+                        "inputSchema": {"properties": common_props},
+                    },
+                    {
+                        "name": "find_similar_papers",
+                        "inputSchema": {"properties": common_props},
+                    },
+                    {
+                        "name": "get_citing_papers",
+                        "inputSchema": {"properties": common_props},
+                    },
+                ]
+            },
+        }
+    )
+    sources_resp = _mcp_json_response(
+        {
+            "jsonrpc": "2.0",
+            "id": 3,
+            "result": {
+                "content": [
+                    {
+                        "type": "text",
+                        "text": json.dumps(
+                            {
+                                "sources": [
+                                    {"source": "arxiv", "enabled": True},
+                                    {"source": "hub", "enabled": True},
+                                ]
+                            }
+                        ),
+                    }
+                ]
+            },
+        }
+    )
+
+    def _paper_resp(rpc_id, paper_id, title, citations=42):
+        return _mcp_json_response(
+            {
+                "jsonrpc": "2.0",
+                "id": rpc_id,
+                "result": {
+                    "content": [
+                        {
+                            "type": "text",
+                            "text": json.dumps(
+                                {
+                                    "papers": [
+                                        {
+                                            "id": paper_id,
+                                            "title": title,
+                                            "authors": ["I. Andreoni"],
+                                            "citation_count": citations,
+                                            "dates": {
+                                                "first_available": {
+                                                    "value": "2024-05-01"
+                                                }
+                                            },
+                                        }
+                                    ]
+                                }
+                            ),
+                        }
+                    ]
+                },
+            }
+        )
+
+    post = Mock(
+        side_effect=[
+            init_resp,
+            notif_resp,
+            tools_resp,
+            sources_resp,
+            _paper_resp(4, "2405.00001v1", "Filtered Semantic Paper", citations=88),
+            _paper_resp(5, "2405.00002v1", "Author Only Paper", citations=15),
+            _paper_resp(6, "2405.00003v1", "Date Range Paper", citations=3),
+            _paper_resp(7, "2405.00004v1", "Similar Paper", citations=19),
+            _paper_resp(8, "2405.00005v1", "Citing Paper", citations=27),
+        ]
+    )
+    monkeypatch.setattr(requests, "post", post)
+
+    cfg = {"paper_corner.valency_token": "tok-filters-test"}
+
+    # 1. Semantic search with date, author, category, citation sort
+    p1 = search_valency_papers(
+        cfg,
+        "relativistic TDE",
+        mode="semantic",
+        start_date="2023-01-01",
+        end_date="2025",
+        author="Andreoni",
+        category="astro-ph.HE",
+        sort_by="citations",
+        limit=5,
+    )
+    assert p1[0]["citation_count"] == 88
+    call1_args = post.call_args_list[4].kwargs["json"]["params"]["arguments"]
+    assert call1_args["start_date"] == "2023-01-01"
+    assert call1_args["end_date"] == "2025"
+    assert call1_args["author"] == "Andreoni"
+    assert call1_args["category"] == "astro-ph.HE"
+    assert call1_args["sort_by"] == "citations"
+    assert call1_args["enrich_citations"] is True
+
+    # 2. Author-only routes to search_by_author
+    p2 = search_valency_papers(cfg, "", author="Andreoni", start_date="2024")
+    assert p2[0]["arxiv_id"] == "2405.00002"
+    assert post.call_args_list[5].kwargs["json"]["params"]["name"] == "search_by_author"
+
+    # 3. Date-only routes to filter_by_date_range
+    p3 = search_valency_papers(cfg, "", start_date="2024-05-01", category="astro-ph.HE")
+    assert p3[0]["arxiv_id"] == "2405.00003"
+    assert (
+        post.call_args_list[6].kwargs["json"]["params"]["name"]
+        == "filter_by_date_range"
+    )
+
+    # 4. find_similar_papers
+    p4 = find_similar_valency_papers(
+        cfg, "2211.16530", start_date="2023", include_abstract=True
+    )
+    assert p4[0]["arxiv_id"] == "2405.00004"
+    assert (
+        post.call_args_list[7].kwargs["json"]["params"]["name"] == "find_similar_papers"
+    )
+
+    # 5. get_citing_papers
+    p5 = get_citing_valency_papers(cfg, "2211.16530", sort_by="year")
+    assert p5[0]["arxiv_id"] == "2405.00005"
+    assert (
+        post.call_args_list[8].kwargs["json"]["params"]["name"] == "get_citing_papers"
+    )
+    assert (
+        post.call_args_list[8].kwargs["json"]["params"]["arguments"]["sort_by"]
+        == "year"
+    )
