@@ -21,6 +21,8 @@ import {
 import TrackMPCSubmit from "./TrackMPCSubmit";
 import TrackVettingPanel from "./TrackVettingPanel";
 
+const MPC_SURVEYS = ["ZTF", "DECAM"];
+
 interface TrackCandidateSummaryProps {
   trackId: string;
   brokerId: number;
@@ -251,12 +253,13 @@ const TrackCandidateSummary = ({
             />
           )}
         </DialogContent>
-        {survey === "ZTF" && (
+        {MPC_SURVEYS.includes(survey) && (
           <DialogActions>
             <TrackMPCSubmit
               trackId={track.id}
               brokerId={brokerId}
               objId={objId}
+              survey={survey}
               excludeCandids={excluded}
             />
           </DialogActions>
