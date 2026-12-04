@@ -145,7 +145,13 @@ def assemble_text(site, filters, facilities, programs, origin=None):
     brokers = sorted({f["broker"] for f in filters if f["broker"]})
     filter_names = sorted({f["filter"] for f in filters if f["filter"]})
     origin_text = (origin or "").strip()
-    if origin_text and origin_text.lower() not in {b.lower() for b in brokers}:
+    cited = {b.lower() for b in brokers} | {
+        name.lower()
+        for f in facilities
+        for name in (f["instrument"], f["telescope"])
+        if name
+    }
+    if origin_text and origin_text.lower() not in cited:
         parts.append(_sentence(f"This object originated from {origin_text}"))
 
     if filter_names:
