@@ -169,6 +169,7 @@ def test_mcp_tools_list(view_only_token):
         "post_filter",
         "list_brokers",
         "get_broker_alerts",
+        "get_broker_alerts_at_positions",
         "get_broker_alert_photometry",
         "crossmatch_broker_catalogs",
         "crossmatch_catalogs",
@@ -973,6 +974,8 @@ READ_ONLY_POSTS = {
     "run_broker_filter",
     # previews Lasair conditions through the same /filter/test endpoint
     "preview_lasair_filter",
+    # cone-searches many positions in one body through /brokers/{id}/alerts
+    "get_broker_alerts_at_positions",
 }
 
 
@@ -1361,6 +1364,24 @@ def test_one_alert_is_fetched_by_candid():
 def test_a_search_with_nothing_to_search_on_is_refused():
     with pytest.raises(ToolError):
         run_tool("get_broker_alerts", {"broker_id": 2})
+
+
+def test_positions_go_to_the_broker_in_one_post_and_come_back_trimmed():
+    positions = [
+        {"name": "3C273", "ra": 187.27791, "dec": 2.05239},
+        {"name": "quiet", "ra": 10.0, "dec": -5.0},
+    ]
+    calls, content = run_tool(
+        "get_broker_alerts_at_positions",
+        {"broker_id": 1, "positions": positions, "radius": 2, "jd_start": 2460000.0},
+        {"3C273": [ALERT], "quiet": []},
+    )
+    (method, path, query, body) = calls[0]
+    assert (method, path, query) == ("POST", "/api/brokers/1/alerts", None)
+    assert body == {"positions": positions, "radius": 2, "jd_start": 2460000.0}
+    assert content["quiet"] == []
+    (row,) = content["3C273"]
+    assert row["magpsf"] == 18.2 and "cutoutScience" not in row
 
 
 def test_alert_photometry_falls_back_to_the_default_broker():
