@@ -34,7 +34,7 @@ For discovery by coordinates, use find_objects_at_position even if a saved-sourc
 query is empty. When you report saved sources, say which groups they are saved
 to; when you report broker alerts, say which survey and dates they come from.
 For the alerts around many positions, such as a list or catalog of objects, call
-get_broker_alerts_at_positions with up to 1000 positions per call; one
+get_broker_alerts_at_positions with up to 50 positions per call; one
 get_broker_alerts call per position is slow and rate limited.
 Use the returned URLs. For identifications, check reference
 catalogs with crossmatch_broker_catalogs (include_catalog_status=true) and

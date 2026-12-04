@@ -145,7 +145,7 @@ catalogs say is already there.
 | -------------------------------- | --------------------------------------------------------------- |
 | `list_brokers`                   | Broker ids and the operations each one supports                 |
 | `get_broker_alerts`              | Alerts by object, by position and time window, or one by candid |
-| `get_broker_alerts_at_positions` | Alerts around up to 1000 named positions in one call            |
+| `get_broker_alerts_at_positions` | Alerts around up to 50 named positions in one call              |
 | `get_broker_alert_photometry`    | An object's alert photometry as a light curve                   |
 | `crossmatch_broker_catalogs`     | A position against the broker's reference catalogs              |
 
@@ -157,7 +157,7 @@ catalogs say is already there.
   photometry and vetting fields with the history reduced to a count, and
   `full=true` for the whole packet when that is really wanted.
 - **Search a list of positions in one call.** `get_broker_alerts_at_positions`
-  sends up to 1000 named positions to the broker at once, within one radius of
+  sends up to 50 named positions to the broker at once, within one radius of
   at most 60 arcsec, and returns the alerts keyed by name. A broker answers it
   only when `list_brokers` shows `query_alerts_batch`.
 - **Bound a positional search in time.** Without `jd_start` and `jd_end` a cone

@@ -155,7 +155,7 @@ ingestion is consuming.
 - `GET /api/brokers/{id}/alerts`, query alerts by `objectId`, `candid`, or
   `ra`/`dec`/`radius`. Records come back as the provider returns them, and
   `jd_start`/`jd_end` apply only where the provider supports them.
-- `POST /api/brokers/{id}/alerts`, cone-search alerts around up to 1000 named
+- `POST /api/brokers/{id}/alerts`, cone-search alerts around up to 100 named
   `positions` (`{name, ra, dec}`) with one `radius` of at most 60 arcsec, in a
   single request to the broker. Returns `{name: [alerts]}`; BOOM implements it
   (`query_alerts_batch`).

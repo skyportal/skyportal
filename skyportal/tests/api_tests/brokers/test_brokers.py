@@ -761,11 +761,11 @@ def test_broker_alerts_batch_needs_provider_support(super_admin_token):
         (
             {
                 "positions": [
-                    {"name": str(i), "ra": 1.0, "dec": 2.0} for i in range(1001)
+                    {"name": str(i), "ra": 1.0, "dec": 2.0} for i in range(101)
                 ],
                 "radius": 2,
             },
-            "at most 1000",
+            "at most 100",
         ),
         (
             {"positions": [{"name": "a", "ra": 360.0, "dec": 2.0}], "radius": 2},
