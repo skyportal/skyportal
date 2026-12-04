@@ -116,14 +116,18 @@ $M_{\\mathrm{AB}}$, $F_\\nu \\propto t^{-\\alpha}$) is encouraged where natural;
 never emit raw TeX macros outside math mode.
 - Provide genuine astrophysical interpretation: analyze what the peak \
 luminosity (nu*L_nu), rest-frame timescale, rise constraints, post-peak \
-decline rates and power-law decay index (alpha, F_nu propto t^-alpha), \
-extinction-corrected colors, optical spectral index (beta, F_nu propto nu^-beta), \
-rest-frame blackbody SED fits (T_BB, R_BB, L_bol), multi-wavelength radio/sub-mm \
-(GHz flux densities, spectral index, synchrotron equipartition R_eq/E_eq) and \
-X-ray (L_X, decay index, X-ray-to-optical ratio) constraints when present, host \
-galaxy offset and catalog context, spectroscopy, and any included Fritz \
-classifier/model outputs (e.g., FLARE, ORACLE, FLEET, NGSF, Fiesta, Redback, \
-MOSFiT, skybot) imply physically.
+decline rates, power-law decay index (alpha, F_nu propto t^-alpha) and any \
+detected broken power-law jet break (alpha_1 -> alpha_2 at t_break, \
+inferred jet opening angle theta_jet, or late-time SN rebrightening excess), \
+prompt gamma-ray energetics and Amati-plane position (E_gamma,iso, L_gamma,iso, \
+E_p,i, T_90) when linked to a GRB/GCN event, extinction-corrected colors, \
+optical spectral index (beta, F_nu propto nu^-beta), rest-frame blackbody SED \
+fits (T_BB, R_BB, L_bol), multi-wavelength radio/sub-mm (GHz flux densities, \
+spectral index, synchrotron equipartition R_eq/E_eq) and X-ray (L_X, decay \
+index, X-ray-to-optical ratio) constraints when present, host galaxy offset \
+and catalog context, spectroscopy, and any included Fritz classifier/model \
+outputs (e.g., FLARE, ORACLE, FLEET, NGSF, SNID-SAGE, Fiesta, Redback \
+afterglow/Arnett/joint fits, MOSFiT, skybot) imply physically.
 - If an automated fitter carries a plausibility caveat (e.g., unphysical ejecta \
 mass, high chi2/dof, or a supernova model applied to an AGN/CV/TDE candidate), \
 explicitly note that caveat and treat the fit with appropriate scientific skepticism \
@@ -972,6 +976,264 @@ def _fit_powerlaw_alpha(pts: list[tuple[float, float]], t0: float) -> float | No
     return round(num / denom, 2)
 
 
+def _solve_3x3(
+    a: list[list[float]], b: list[float]
+) -> tuple[float, float, float] | None:
+    """Solve a 3x3 linear system via Gaussian elimination with partial pivoting."""
+    mat = [row[:] + [rhs] for row, rhs in zip(a, b)]
+    for col in range(3):
+        piv = max(range(col, 3), key=lambda r: abs(mat[r][col]))
+        if abs(mat[piv][col]) < 1e-12:
+            return None
+        if piv != col:
+            mat[col], mat[piv] = mat[piv], mat[col]
+        diag = mat[col][col]
+        for j in range(col, 4):
+            mat[col][j] /= diag
+        for r in range(3):
+            if r == col:
+                continue
+            fac = mat[r][col]
+            for j in range(col, 4):
+                mat[r][j] -= fac * mat[col][j]
+    return mat[0][3], mat[1][3], mat[2][3]
+
+
+def _fit_single_band_bpl(
+    pts: list[tuple[float, float, float]],
+    t0: float,
+    *,
+    smoothness: float = 3.0,
+) -> dict[str, Any] | None:
+    """Fit a smoothly broken power law vs single power law to post-peak band detections.
+
+    Each point is ``(mjd, mag, magerr)``. Evaluates both the full post-peak series
+    and (when spanning >22 days) an early/mid window (<=20 d) so a late-time SN
+    bump does not obscure an earlier afterglow jet break.
+    """
+    clean = [
+        (t - t0, m, max(e, 0.05))
+        for t, m, e in pts
+        if (t - t0) > 0.05 and math.isfinite(m)
+    ]
+    if len(clean) < 8:
+        return None
+    clean.sort(key=lambda x: x[0])
+
+    windows: list[tuple[str, list[tuple[float, float, float]]]] = [("full", clean)]
+    if clean[-1][0] > 22.0:
+        early_win = [p for p in clean if p[0] <= 20.0]
+        if len(early_win) >= 8 and early_win[-1][0] / early_win[0][0] >= 3.0:
+            windows.append(("early_afterglow", early_win))
+
+    best_overall: dict[str, Any] | None = None
+    for win_name, wpts in windows:
+        n = len(wpts)
+        dts = [p[0] for p in wpts]
+        if dts[-1] / dts[0] < 3.0:
+            continue
+        mags = [p[1] for p in wpts]
+        ws = [1.0 / (p[2] * p[2]) for p in wpts]
+        log_dts = [math.log10(dt) for dt in dts]
+        u_vals = [2.5 * ld for ld in log_dts]
+
+        # Single power-law baseline: m = c0 + alpha * u
+        sw = sum(ws)
+        swu = sum(w * u for w, u in zip(ws, u_vals))
+        swm = sum(w * m for w, m in zip(ws, mags))
+        swuu = sum(w * u * u for w, u in zip(ws, u_vals))
+        swum = sum(w * u * m for w, u, m in zip(ws, u_vals, mags))
+        det_spl = sw * swuu - swu * swu
+        if det_spl < 1e-12:
+            continue
+        c0_spl = (swuu * swm - swu * swum) / det_spl
+        alpha_spl = (sw * swum - swu * swm) / det_spl
+        chi2_spl = sum(
+            w * ((m - (c0_spl + alpha_spl * u)) ** 2)
+            for w, u, m in zip(ws, u_vals, mags)
+        )
+        dof_bpl = max(n - 4, 1)
+
+        # Profile over candidate break times t_b on a log-spaced grid.
+        log_lo = log_dts[2] + 0.05
+        log_hi = log_dts[-3] - 0.05
+        if log_hi <= log_lo:
+            continue
+        n_grid = 28
+        best_win: dict[str, Any] | None = None
+        for idx in range(n_grid):
+            log_tb = log_lo + (log_hi - log_lo) * idx / (n_grid - 1)
+            tb = 10.0**log_tb
+            n_pre = sum(1 for dt in dts if dt < tb)
+            n_post = n - n_pre
+            if n_pre < 3 or n_post < 3:
+                continue
+
+            # Closed-form hinge regression: m = m_b + a1*min(x,0) + a2*max(x,0)
+            xs = [2.5 * (ld - log_tb) for ld in log_dts]
+            f1 = [min(x, 0.0) for x in xs]
+            f2 = [max(x, 0.0) for x in xs]
+            s00 = sw
+            s01 = sum(w * v for w, v in zip(ws, f1))
+            s02 = sum(w * v for w, v in zip(ws, f2))
+            s11 = sum(w * v * v for w, v in zip(ws, f1))
+            s12 = sum(w * v1 * v2 for w, v1, v2 in zip(ws, f1, f2))
+            s22 = sum(w * v * v for w, v in zip(ws, f2))
+            r0 = swm
+            r1 = sum(w * v * m for w, v, m in zip(ws, f1, mags))
+            r2 = sum(w * v * m for w, v, m in zip(ws, f2, mags))
+            sol = _solve_3x3(
+                [[s00, s01, s02], [s01, s11, s12], [s02, s12, s22]],
+                [r0, r1, r2],
+            )
+            if sol is None:
+                continue
+            mb_hinge, a1, a2 = sol
+            # Require a genuine steepening jet-break signature (alpha2 > alpha1 + 0.25).
+            if not (-0.5 <= a1 <= 2.5 and 0.70 <= a2 <= 4.5 and (a2 - a1) >= 0.25):
+                continue
+
+            # Evaluate smooth Beuermann (1999) curve at (a1, a2, tb) with optimal m_b.
+            shape = []
+            for dt in dts:
+                ratio = dt / tb
+                t1 = smoothness * a1 * math.log10(ratio)
+                t2 = smoothness * a2 * math.log10(ratio)
+                hi_t = max(t1, t2)
+                log_sum = hi_t + math.log10(
+                    0.5 * (10.0 ** (t1 - hi_t) + 10.0 ** (t2 - hi_t))
+                )
+                shape.append((2.5 / smoothness) * log_sum)
+            mb_smooth = sum(w * (m - sh) for w, m, sh in zip(ws, mags, shape)) / sw
+            chi2_bpl = sum(
+                w * ((m - (mb_smooth + sh)) ** 2) for w, m, sh in zip(ws, mags, shape)
+            )
+            # Profile-likelihood Gaussian BIC difference (calibrated against intrinsic
+            # scatter by flooring chi2_bpl at dof_bpl so tiny magerrs do not inflate dBIC).
+            eff_bpl = max(chi2_bpl, float(dof_bpl))
+            if chi2_spl <= eff_bpl:
+                continue
+            delta_bic = n * math.log(chi2_spl / eff_bpl) - 2.0 * math.log(n)
+            if delta_bic <= 6.0:
+                continue
+            if best_win is None or delta_bic > best_win["delta_bic"]:
+                best_win = {
+                    "t_break_days": round(tb, 2),
+                    "t_break_mjd": round(t0 + tb, 2),
+                    "alpha1": round(a1, 2),
+                    "alpha2": round(a2, 2),
+                    "delta_alpha": round(a2 - a1, 2),
+                    "m_break": round(mb_smooth, 2),
+                    "delta_bic": round(delta_bic, 1),
+                    "window": win_name,
+                    "n_points": n,
+                }
+
+        if best_win is not None:
+            # Check for late-time rebrightening / SN bump excess above extrapolated alpha2.
+            tb = best_win["t_break_days"]
+            a2 = best_win["alpha2"]
+            mb = best_win["m_break"]
+            late_pts = [p for p in clean if p[0] >= max(1.8 * tb, 14.0)]
+            if len(late_pts) >= 3:
+                residuals = [
+                    (p[0], p[1] - (mb + 2.5 * a2 * math.log10(p[0] / tb)))
+                    for p in late_pts
+                ]
+                bright_excess = [r for r in residuals if r[1] <= -0.35]
+                if len(bright_excess) >= 3:
+                    peak_ex = min(bright_excess, key=lambda r: r[1])
+                    best_win["late_excess_mag"] = round(peak_ex[1], 2)
+                    best_win["late_excess_dt_days"] = round(peak_ex[0], 1)
+                    best_win["n_late_excess_points"] = len(bright_excess)
+            if (
+                best_overall is None
+                or best_win["delta_bic"] > best_overall["delta_bic"]
+            ):
+                best_overall = best_win
+
+    return best_overall
+
+
+def _detect_jet_break(
+    by_filter: dict[str, list[dict[str, Any]]],
+    t0_ref: float,
+    *,
+    redshift: float | None = None,
+) -> dict[str, Any] | None:
+    """Detect an achromatic or per-band broken power-law jet break across optical filters."""
+    per_band: list[dict[str, Any]] = []
+    for filt, pts in sorted(by_filter.items()):
+        good = [
+            (
+                float(p["mjd"]),
+                float(p["mag"]),
+                _finite(p.get("magerr")) or 0.08,
+            )
+            for p in pts
+            if _finite(p.get("mjd")) is not None
+            and _finite(p.get("mag")) is not None
+            and (_finite(p.get("magerr")) or 0.0) < 2.0
+        ]
+        if len(good) < 8:
+            continue
+        good.sort(key=lambda x: x[0])
+        peak_idx = min(range(len(good)), key=lambda i: good[i][1])
+        post_pts = good[peak_idx:]
+        res = _fit_single_band_bpl(post_pts, t0_ref)
+        if res is not None:
+            per_band.append({"filter": filt, **res})
+
+    if not per_band:
+        return None
+
+    per_band.sort(key=lambda r: -r["delta_bic"])
+    tbs = sorted(r["t_break_days"] for r in per_band)
+    a1s = sorted(r["alpha1"] for r in per_band)
+    a2s = sorted(r["alpha2"] for r in per_band)
+    mid = len(tbs) // 2
+    med_tb = tbs[mid]
+    med_a1 = a1s[mid]
+    med_a2 = a2s[mid]
+    achromatic = len(per_band) >= 2 and all(
+        (med_tb / 1.8) <= r["t_break_days"] <= (med_tb * 1.8) for r in per_band[:3]
+    )
+
+    out: dict[str, Any] = {
+        "t0_mjd": round(t0_ref, 4),
+        "median_t_break_days": round(med_tb, 2),
+        "t_break_mjd": round(t0_ref + med_tb, 2),
+        "median_alpha1": round(med_a1, 2),
+        "median_alpha2": round(med_a2, 2),
+        "delta_alpha": round(med_a2 - med_a1, 2),
+        "achromatic": achromatic,
+        "n_bands_breaking": len(per_band),
+        "per_band": per_band[:4],
+    }
+
+    # Analytical on-axis jet opening angle (Sari et al. 1999) for fiducial E_{K,iso}=1e53 erg, n0=1 cm^-3:
+    # t_jet = 0.26 * (1 + z) * (E_52 / n0)^(1/3) * (theta_j / 0.1 rad)^(8/3) days.
+    if redshift is not None and redshift >= 0 and med_tb > 0:
+        z_fac = 1.0 + redshift
+        e52 = 10.0  # fiducial 1e53 erg
+        theta_rad = 0.1 * (
+            (med_tb / (0.26 * z_fac * (e52 ** (1.0 / 3.0)))) ** (3.0 / 8.0)
+        )
+        out["theta_jet_deg_fiducial"] = round(math.degrees(theta_rad), 1)
+
+    # Summarize any late-time SN / rebrightening bump excess above the post-break power law.
+    excess_bands = [r for r in per_band if r.get("late_excess_mag") is not None]
+    if excess_bands:
+        best_ex = min(excess_bands, key=lambda r: r["late_excess_mag"])
+        out["late_rebrightening_bump"] = {
+            "peak_excess_mag": best_ex["late_excess_mag"],
+            "peak_dt_days": best_ex["late_excess_dt_days"],
+            "n_bands": len(excess_bands),
+            "filters": [r["filter"] for r in excess_bands],
+        }
+    return out
+
+
 def _compute_lightcurve_diagnostics(
     detections: list[dict[str, Any]],
     by_filter: dict[str, list[dict[str, Any]]],
@@ -981,6 +1243,7 @@ def _compute_lightcurve_diagnostics(
     ebv: float | None = None,
     dl_mpc: float | None = None,
     last_nondet_mjd: float | None = None,
+    trigger_mjd: float | None = None,
 ) -> dict[str, Any]:
     """Compute deterministic photometric evolution diagnostics for interpretation."""
     diag: dict[str, Any] = {
@@ -988,6 +1251,7 @@ def _compute_lightcurve_diagnostics(
         "rest_baseline_days": None,
         "rise_upper_bound_days": None,
         "decline_rates": [],
+        "jet_break": None,
         "colors": [],
         "optical_spectral_index_beta": None,
         "approx_peak_luminosity_erg_s": None,
@@ -1005,8 +1269,11 @@ def _compute_lightcurve_diagnostics(
     if last_nondet_mjd is not None and last_nondet_mjd < first_mjd:
         diag["rise_upper_bound_days"] = round(first_mjd - last_nondet_mjd, 2)
 
-    # Reference epoch t0 for temporal power-law fits F_nu propto (t - t0)^(-alpha).
-    if last_nondet_mjd is not None and 0.0 < (first_mjd - last_nondet_mjd) <= 5.0:
+    # Reference epoch t0 for temporal power-law fits F_nu propto (t - t0)^(-alpha):
+    # anchor to a confirmed GRB/GCN trigger time when available and preceding discovery.
+    if trigger_mjd is not None and 0.0 <= (first_mjd - trigger_mjd) <= 10.0:
+        t0_ref = float(trigger_mjd)
+    elif last_nondet_mjd is not None and 0.0 < (first_mjd - last_nondet_mjd) <= 5.0:
         t0_ref = 0.5 * (last_nondet_mjd + first_mjd)
     else:
         t0_ref = first_mjd - 0.5
@@ -1064,6 +1331,7 @@ def _compute_lightcurve_diagnostics(
     # Keep the top 4 best-sampled post-peak bands to avoid prompt bloat.
     rates.sort(key=lambda r: -r["n_post_peak"])
     diag["decline_rates"] = rates[:4]
+    diag["jet_break"] = _detect_jet_break(by_filter, t0_ref, redshift=redshift)
 
     # Quasi-simultaneous optical colors (g-r, r-i) within 0.25 day + optical
     # spectral index beta (F_nu propto nu^-beta) using sncosmo bandpasses & G23 extinction.
@@ -1159,21 +1427,101 @@ def _fmt_param_val(val: Any) -> str | None:
     return None
 
 
-def summarize_analysis_results(service_name: str, results: Any) -> dict[str, Any]:
+_MSUN_G = 1.98847e33
+
+
+def _derive_sn_explosion_params(raw_params: dict[str, Any]) -> dict[str, str]:
+    """Derive M_Ni (M_sun) and homologous kinetic energy E_K (erg) from Arnett/Redback params."""
+    derived: dict[str, str] = {}
+    mej = _finite(raw_params.get("mej") or raw_params.get("mejecta"))
+    fni = _finite(raw_params.get("f_nickel") or raw_params.get("fnickel"))
+    vej = _finite(raw_params.get("vej") or raw_params.get("vejecta"))
+    if mej is not None and mej > 0 and fni is not None and 0 < fni <= 1.0:
+        derived["M_Ni_Msun"] = f"{mej * fni:.3f}"
+    if mej is not None and mej > 0 and vej is not None and vej > 0:
+        # Homologous uniform-density sphere (Lyman et al. 2016): E_K = (3/10) M_ej v_ej^2.
+        v_cms = vej * 1e5 if vej < 1e6 else vej
+        e_k = 0.3 * (mej * _MSUN_G) * (v_cms**2)
+        if math.isfinite(e_k) and e_k > 0:
+            derived["E_K_erg"] = f"{e_k:.2e}"
+    return derived
+
+
+def summarize_analysis_results(
+    service_name: str,
+    results: Any,
+    *,
+    analysis_record: dict[str, Any] | None = None,
+) -> dict[str, Any]:
     """Extract compact physical model parameters from a SkyPortal ObjAnalysis results payload."""
+    rec = analysis_record if isinstance(analysis_record, dict) else {}
     if not isinstance(results, dict) or not results:
+        # Fallback for Fiesta/Redback records carrying model_lightcurves/analysis_parameters
+        # even when the HDF5/JSON results blob was not unpacked.
+        mlcs = rec.get("model_lightcurves")
+        ap = rec.get("analysis_parameters") or {}
+        if isinstance(mlcs, dict) and mlcs:
+            mnames = list(mlcs.keys())
+            model_str = ", ".join(mnames[:6])
+            params = {
+                m.replace("Model", ""): f"{len(bands)} bands"
+                for m, bands in list(mlcs.items())[:6]
+                if isinstance(bands, dict)
+            }
+            return {
+                "model": model_str,
+                "parameters": params,
+                "summary_line": "; ".join(f"{k}={v}" for k, v in params.items())[:400],
+            }
+        if rec.get("model_name") or ap.get("source") or ap.get("sources"):
+            m = rec.get("model_name") or ap.get("source")
+            if not m and isinstance(ap.get("sources"), list):
+                m = ", ".join(str(s) for s in ap["sources"][:6])
+            return {
+                "model": str(m) if m else None,
+                "parameters": {},
+                "summary_line": "",
+            }
         return {"model": None, "parameters": {}, "summary_line": ""}
 
     params: dict[str, str] = {}
     model_name: str | None = None
 
-    # 1. Redback (source + medians + log_evidence)
+    # 1. Redback (source + medians + log_evidence, including single or joint afterglow+SN)
     if isinstance(results.get("medians"), dict):
-        model_name = str(results.get("source") or results.get("model") or "redback")
-        for k, v in list(results["medians"].items())[:8]:
-            fv = _fmt_param_val(v)
+        model_name = str(
+            results.get("source")
+            or results.get("model")
+            or rec.get("model_name")
+            or "redback"
+        )
+        preferred = (
+            "f_nickel",
+            "mej",
+            "vej",
+            "p0",
+            "bp",
+            "log10_E0",
+            "thetaObs",
+            "thetaCore",
+            "alpha_1",
+            "alpha_2",
+            "t_break",
+            "log10_mass",
+            "log10_radius",
+            "log10_energy",
+            "t0",
+        )
+        meds = results["medians"]
+        ordered_keys = [k for k in preferred if k in meds] + [
+            k for k in meds if k not in preferred
+        ]
+        for k in ordered_keys[:10]:
+            fv = _fmt_param_val(meds[k])
             if fv is not None:
                 params[str(k)] = fv
+        for dk, dv in _derive_sn_explosion_params(meds).items():
+            params.setdefault(dk, dv)
         lz = _finite(results.get("log_evidence"))
         if lz is not None:
             lze = _finite(results.get("log_evidence_error"))
@@ -1181,13 +1529,29 @@ def summarize_analysis_results(service_name: str, results: Any) -> dict[str, Any
                 f"{lz:.2f} +/- {lze:.2f}" if lze is not None else f"{lz:.2f}"
             )
 
-    # 2. MOSFiT (model + posterior_medians)
+    # 2. MOSFiT / Redback-bridge (model/source + posterior_medians)
     elif isinstance(results.get("posterior_medians"), dict):
-        model_name = str(results.get("model") or "mosfit")
+        model_name = str(
+            results.get("source")
+            or results.get("model")
+            or rec.get("model_name")
+            or "mosfit"
+        )
         preferred = (
+            "f_nickel",
+            "mej",
+            "vej",
             "mejecta",
             "fnickel",
             "vejecta",
+            "p0",
+            "bp",
+            "log10_E0",
+            "thetaObs",
+            "thetaCore",
+            "alpha_1",
+            "alpha_2",
+            "t_break",
             "temperature",
             "reference_texplosion",
             "avhost",
@@ -1198,10 +1562,18 @@ def summarize_analysis_results(service_name: str, results: Any) -> dict[str, Any
         ordered_keys = [k for k in preferred if k in pm] + [
             k for k in pm if k not in preferred
         ]
-        for k in ordered_keys[:8]:
+        for k in ordered_keys[:10]:
             fv = _fmt_param_val(pm[k])
             if fv is not None:
                 params[str(k)] = fv
+        for dk, dv in _derive_sn_explosion_params(pm).items():
+            params.setdefault(dk, dv)
+        lz = _finite(results.get("log_evidence"))
+        if lz is not None:
+            lze = _finite(results.get("log_evidence_error"))
+            params["lnZ"] = (
+                f"{lz:.2f} +/- {lze:.2f}" if lze is not None else f"{lz:.2f}"
+            )
 
     # 3. Fiesta grouped surrogate fits (models: {ModelName: {param: val}})
     elif isinstance(results.get("models"), dict):
@@ -1211,14 +1583,23 @@ def summarize_analysis_results(service_name: str, results: Any) -> dict[str, Any
             if isinstance(mvals, dict) and mvals
         ]
         if fitted_models:
-            model_name = ", ".join(m for m, _ in fitted_models[:4])
-            for mname, mvals in fitted_models[:4]:
+            # Prioritize AfterglowModel and SN/TDE models first if more than 4 exist.
+            fitted_models.sort(
+                key=lambda item: (
+                    0 if "afterglow" in item[0].lower() else 1,
+                    item[0],
+                )
+            )
+            model_name = ", ".join(m for m, _ in fitted_models[:5])
+            for mname, mvals in fitted_models[:5]:
                 short_m = mname.replace("Model", "")
                 bits = []
-                for k, v in list(mvals.items())[:4]:
+                for k, v in list(mvals.items())[:5]:
                     fv = _fmt_param_val(v)
                     if fv is not None:
                         bits.append(f"{k}={fv}")
+                for dk, dv in _derive_sn_explosion_params(mvals).items():
+                    bits.append(f"{dk}={dv}")
                 if bits:
                     params[short_m] = ", ".join(bits)
 
@@ -1332,6 +1713,113 @@ def summarize_analysis_results(service_name: str, results: Any) -> dict[str, Any
         "parameters": params,
         "summary_line": summary_line[:400],
     }
+
+
+def _synthesize_joint_afterglow_sn(
+    analysis_summaries: list[dict[str, Any]],
+    jet_break: dict[str, Any] | None = None,
+) -> dict[str, Any] | None:
+    """Synthesize joint Fiesta_OSG / Redback afterglow + supernova model outputs."""
+    afterglow_fit: dict[str, Any] | None = None
+    sn_fit: dict[str, Any] | None = None
+    joint_fit: dict[str, Any] | None = None
+
+    for anl in analysis_summaries:
+        svc_l = str(anl.get("service_name") or "").lower()
+        mod_l = str(anl.get("model") or "").lower()
+        params = anl.get("parameters") or {}
+        has_ag = "afterglow" in mod_l or "Afterglow" in params or "thetaObs" in params
+        has_sn = any(
+            tok in mod_l
+            for tok in ("arnett", "magnetar", "sn", "bazin", "villar", "shock_cooling")
+        ) or any(k in params for k in ("f_nickel", "mej", "M_Ni_Msun"))
+        if (
+            has_ag
+            and has_sn
+            and ("redback" in svc_l or "joint" in mod_l or "+" in mod_l)
+        ):
+            joint_fit = anl
+        if has_ag and afterglow_fit is None:
+            afterglow_fit = anl
+        if (
+            (
+                "redback" in svc_l
+                or "arnett" in mod_l
+                or "magnetar" in mod_l
+                or "mosfit" in svc_l
+            )
+            and has_sn
+            and sn_fit is None
+        ):
+            sn_fit = anl
+
+    if joint_fit is None and not (afterglow_fit and (sn_fit or jet_break)):
+        return None
+
+    synth: dict[str, Any] = {"mode": "joint_model" if joint_fit else "combined_fits"}
+    if joint_fit is not None:
+        synth["joint_service"] = joint_fit.get("service_name")
+        synth["joint_model"] = joint_fit.get("model")
+        synth["joint_parameters"] = joint_fit.get("parameters") or {}
+    if afterglow_fit is not None:
+        synth["afterglow_service"] = afterglow_fit.get("service_name")
+        synth["afterglow_model"] = afterglow_fit.get("model")
+        ag_params = afterglow_fit.get("parameters") or {}
+        synth["afterglow_summary"] = (
+            ag_params.get("Afterglow")
+            or afterglow_fit.get("parameter_summary")
+            or afterglow_fit.get("status_message")
+        )
+    if sn_fit is not None:
+        synth["sn_service"] = sn_fit.get("service_name")
+        synth["sn_model"] = sn_fit.get("model")
+        synth["sn_parameters"] = sn_fit.get("parameters") or {}
+        synth["sn_summary"] = sn_fit.get("parameter_summary") or sn_fit.get(
+            "status_message"
+        )
+    if jet_break is not None:
+        synth["bpl_t_break_days"] = jet_break.get("median_t_break_days")
+        synth["bpl_alpha1"] = jet_break.get("median_alpha1")
+        synth["bpl_alpha2"] = jet_break.get("median_alpha2")
+        if jet_break.get("late_rebrightening_bump"):
+            synth["late_sn_bump"] = jet_break["late_rebrightening_bump"]
+    return synth
+
+
+def _extract_model_overlays(
+    analyses: list[dict[str, Any]] | None,
+) -> list[dict[str, Any]]:
+    """Extract per-filter model light-curve overlays from Fiesta_OSG / Redback analyses."""
+    overlays: list[dict[str, Any]] = []
+    for anl in analyses or []:
+        svc = str(anl.get("service_name") or "Model")
+        # 1. Single-model overlay (Redback / single Fiesta)
+        mlc = anl.get("model_lightcurve")
+        if isinstance(mlc, dict) and mlc:
+            mname = str(
+                anl.get("model_name") or (anl.get("results") or {}).get("source") or svc
+            )
+            overlays.append({"label": f"{mname} ({svc})", "curves": mlc})
+        # 2. Grouped Fiesta overlays: prioritize AfterglowModel, then Bazin/Villar/TDE
+        mlcs = anl.get("model_lightcurves")
+        if isinstance(mlcs, dict) and mlcs:
+            priority = sorted(
+                mlcs.items(),
+                key=lambda kv: (
+                    0
+                    if "afterglow" in kv[0].lower()
+                    else (1 if "bazin" in kv[0].lower() else 2),
+                    kv[0],
+                ),
+            )
+            for mname, curves in priority[:2]:
+                if isinstance(curves, dict) and curves:
+                    overlays.append(
+                        {"label": mname.replace("Model", ""), "curves": curves}
+                    )
+        if len(overlays) >= 2:
+            break
+    return overlays[:2]
 
 
 _SN_MODEL_TOKENS = (
@@ -1565,6 +2053,235 @@ def _extract_host_and_catalog_context(
     return ctx
 
 
+def _flatten_nested_props(obj: Any, out: dict[str, Any], depth: int = 0) -> None:
+    """Flatten nested JSONB dicts (GcnProperty / GcnEventExtraction) into lowercase keys."""
+    if depth > 3 or not isinstance(obj, dict):
+        return
+    for k, v in obj.items():
+        kl = str(k).strip().lower()
+        if isinstance(v, dict):
+            # Preserve scalar value/median inside structured {"value": ..., "unit": ...} dicts.
+            if "value" in v and not isinstance(v["value"], (dict, list)):
+                out.setdefault(kl, v["value"])
+            else:
+                _flatten_nested_props(v, out, depth + 1)
+        elif not isinstance(v, list):
+            out.setdefault(kl, v)
+
+
+def _first_finite_key(props: dict[str, Any], keys: tuple[str, ...]) -> float | None:
+    for k in keys:
+        if k in props:
+            val = _finite(props[k])
+            if val is not None:
+                return val
+    return None
+
+
+def _iso_to_mjd(value: Any) -> float | None:
+    if value is None:
+        return None
+    try:
+        if isinstance(value, datetime):
+            return float(Time(value).mjd)
+        s = str(value).strip().rstrip("Z")
+        if not s:
+            return None
+        return float(Time(s, format="isot", scale="utc").mjd)
+    except Exception:
+        try:
+            return float(Time(str(value).strip().replace("T", " "), scale="utc").mjd)
+        except Exception:
+            return None
+
+
+def _extract_grb_prompt_properties(
+    gcn_events: list[dict[str, Any]] | None,
+    classifications: list[dict[str, Any]] | None,
+    *,
+    redshift: float | None = None,
+    dl_mpc: float | None = None,
+) -> dict[str, Any] | None:
+    """Extract Fermi-GBM / Swift-BAT / SVOM / EP prompt GRB properties and Amati-plane metrics."""
+    events = list(gcn_events or [])
+    cls_text = " ".join(
+        str(c.get("classification") or "").lower() for c in (classifications or [])
+    )
+    is_grb_class = any(tok in cls_text for tok in ("grb", "afterglow"))
+
+    grb_event: dict[str, Any] | None = None
+    for ev in events:
+        tags_l = " ".join(str(t).lower() for t in (ev.get("tags") or []))
+        aliases_l = " ".join(str(a).lower() for a in (ev.get("aliases") or []))
+        has_prompt_keys = isinstance(ev.get("properties"), dict) and bool(
+            ev["properties"]
+        )
+        if (
+            any(
+                tok in f"{tags_l} {aliases_l}"
+                for tok in ("grb", "fermi", "gbm", "swift", "bat", "svom", "ep")
+            )
+            or has_prompt_keys
+            or is_grb_class
+        ):
+            grb_event = ev
+            break
+
+    if grb_event is None:
+        return None
+
+    flat: dict[str, Any] = {}
+    if isinstance(grb_event.get("properties"), dict):
+        _flatten_nested_props(grb_event["properties"], flat)
+    for ext in grb_event.get("extractions") or []:
+        if isinstance(ext, dict) and isinstance(ext.get("data"), dict):
+            _flatten_nested_props(ext["data"], flat)
+    # Also allow direct top-level prompt fields on a synthetic/API gcn_event dict.
+    _flatten_nested_props(grb_event, flat)
+
+    dateobs = grb_event.get("dateobs")
+    trigger_utc = (
+        dateobs.isoformat()
+        if isinstance(dateobs, datetime)
+        else (str(dateobs) if dateobs else None)
+    )
+    trigger_mjd = _iso_to_mjd(dateobs)
+
+    aliases = [str(a) for a in (grb_event.get("aliases") or []) if a]
+    tags = [str(t) for t in (grb_event.get("tags") or []) if t]
+    grb_name = next(
+        (a for a in aliases if re.search(r"grb\s*\d{6}", a, re.I)),
+        aliases[0] if aliases else None,
+    )
+    mission = None
+    tag_alias_str = " ".join(tags + aliases).lower()
+    for token, label in (
+        ("fermi", "Fermi-GBM"),
+        ("gbm", "Fermi-GBM"),
+        ("swift", "Swift-BAT"),
+        ("bat", "Swift-BAT"),
+        ("svom", "SVOM-ECLAIRs"),
+        ("ep", "Einstein Probe"),
+        ("konus", "Konus-Wind"),
+    ):
+        if token in tag_alias_str:
+            mission = label
+            break
+
+    t90_s = _first_finite_key(
+        flat, ("t90", "t_90", "t90_s", "duration_t90", "duration")
+    )
+    fluence = _first_finite_key(
+        flat,
+        (
+            "fluence",
+            "fluence_erg_cm2",
+            "energy_fluence",
+            "gbm_fluence",
+            "bat_fluence",
+        ),
+    )
+    e_peak_obs = _first_finite_key(
+        flat, ("e_peak", "e_peak_kev", "e_peak_obs", "epeak", "epeak_kev", "ep_obs")
+    )
+    e_peak_rest = _first_finite_key(
+        flat, ("e_peak_rest", "e_p_i", "e_pi", "ep_rest", "e_peak_intrinsic")
+    )
+    e_iso = _first_finite_key(
+        flat, ("e_iso", "e_gamma_iso", "e_iso_erg", "eiso", "e_gamma_iso_erg")
+    )
+    l_iso = _first_finite_key(
+        flat, ("l_iso", "l_gamma_iso", "l_iso_erg_s", "liso", "l_peak_iso")
+    )
+    # Normalize log10 inputs if provided under log keys.
+    if e_iso is None:
+        log_e = _first_finite_key(flat, ("log_e_iso", "log10_e_iso", "log_e_gamma_iso"))
+        if log_e is not None and 40.0 <= log_e <= 57.0:
+            e_iso = 10.0**log_e
+    if l_iso is None:
+        log_l = _first_finite_key(flat, ("log_l_iso", "log10_l_iso", "log_l_gamma_iso"))
+        if log_l is not None and 40.0 <= log_l <= 56.0:
+            l_iso = 10.0**log_l
+
+    # Derive rest-frame prompt energetics from observer-frame observables + redshift.
+    if e_peak_rest is None and e_peak_obs is not None and e_peak_obs > 0:
+        if redshift is not None and redshift >= 0:
+            e_peak_rest = e_peak_obs * (1.0 + redshift)
+    if (
+        e_iso is None
+        and fluence is not None
+        and fluence > 0
+        and dl_mpc is not None
+        and dl_mpc > 0
+        and redshift is not None
+        and redshift >= 0
+    ):
+        dl_cm = dl_mpc * _MPC_TO_CM
+        e_iso = 4.0 * math.pi * (dl_cm**2) * fluence / (1.0 + redshift)
+    if (
+        l_iso is None
+        and e_iso is not None
+        and e_iso > 0
+        and t90_s is not None
+        and t90_s > 0
+        and redshift is not None
+        and redshift >= 0
+    ):
+        l_iso = e_iso / (t90_s / (1.0 + redshift))
+
+    is_subluminous: bool | None = None
+    if l_iso is not None and l_iso > 0:
+        is_subluminous = l_iso < 10.0**49.5
+    elif e_iso is not None and e_iso > 0:
+        is_subluminous = e_iso < 10.0**50.5
+
+    amati_offset_dex: float | None = None
+    amati_regime: str | None = None
+    if e_iso is not None and e_iso > 0 and e_peak_rest is not None and e_peak_rest > 0:
+        # Canonical Amati (2002) / Minaev & Pozanenko (2020) LGRB correlation:
+        # E_{p,i} = 95 * (E_{gamma,iso} / 1e52 erg)^0.52 keV.
+        ep_amati = 95.0 * ((e_iso / 1e52) ** 0.52)
+        if ep_amati > 0:
+            amati_offset_dex = round(math.log10(e_peak_rest / ep_amati), 2)
+            if amati_offset_dex >= 0.45:
+                amati_regime = "above Amati relation (off-axis / short-GRB-like)"
+            elif amati_offset_dex <= -0.45:
+                amati_regime = (
+                    "below Amati relation (sub-luminous / shock-breakout-like)"
+                )
+            else:
+                amati_regime = "consistent with classical LGRB Amati track"
+
+    return {
+        "grb_name": grb_name,
+        "mission": mission,
+        "trigger_id": grb_event.get("trigger_id"),
+        "trigger_utc": trigger_utc,
+        "trigger_mjd": round(trigger_mjd, 5) if trigger_mjd is not None else None,
+        "tags": tags,
+        "aliases": aliases,
+        "t90_s": round(t90_s, 2) if t90_s is not None and t90_s > 0 else None,
+        "fluence_erg_cm2": (
+            float(f"{fluence:.2e}") if fluence is not None and fluence > 0 else None
+        ),
+        "e_peak_obs_kev": (
+            round(e_peak_obs, 1) if e_peak_obs is not None and e_peak_obs > 0 else None
+        ),
+        "e_peak_rest_kev": (
+            round(e_peak_rest, 1)
+            if e_peak_rest is not None and e_peak_rest > 0
+            else None
+        ),
+        "e_iso_erg": float(f"{e_iso:.2e}") if e_iso is not None and e_iso > 0 else None,
+        "l_iso_erg_s": (
+            float(f"{l_iso:.2e}") if l_iso is not None and l_iso > 0 else None
+        ),
+        "is_subluminous": is_subluminous,
+        "amati_offset_dex": amati_offset_dex,
+        "amati_regime": amati_regime,
+    }
+
+
 def extract_source_facts(
     source: dict[str, Any],
     *,
@@ -1674,6 +2391,33 @@ def extract_source_facts(
     if brightest_overall is not None and dm is not None:
         peak_abs_mag = round(brightest_overall["peak_mag"] - dm, 2)
 
+    class_summaries: list[dict[str, Any]] = []
+    for cls in classifications or []:
+        label = cls.get("classification")
+        if not label:
+            continue
+        class_summaries.append(
+            {
+                "classification": str(label),
+                "probability": _finite(cls.get("probability")),
+                "ml": bool(cls.get("ml")),
+                "taxonomy": cls.get("taxname"),
+            }
+        )
+    class_summaries.sort(
+        key=lambda c: (
+            c["ml"],
+            -(c["probability"] if c["probability"] is not None else -1.0),
+        )
+    )
+
+    grb_prompt = _extract_grb_prompt_properties(
+        gcn_events,
+        class_summaries,
+        redshift=redshift,
+        dl_mpc=dl_mpc,
+    )
+
     diagnostics = _compute_lightcurve_diagnostics(
         detections,
         by_filter,
@@ -1686,6 +2430,7 @@ def extract_source_facts(
             if last_nondet_before_first is not None
             else None
         ),
+        trigger_mjd=grb_prompt.get("trigger_mjd") if grb_prompt else None,
     )
 
     multiwavelength = _compute_multiwavelength_diagnostics(
@@ -1717,26 +2462,6 @@ def extract_source_facts(
             }
         )
 
-    class_summaries: list[dict[str, Any]] = []
-    for cls in classifications or []:
-        label = cls.get("classification")
-        if not label:
-            continue
-        class_summaries.append(
-            {
-                "classification": str(label),
-                "probability": _finite(cls.get("probability")),
-                "ml": bool(cls.get("ml")),
-                "taxonomy": cls.get("taxname"),
-            }
-        )
-    class_summaries.sort(
-        key=lambda c: (
-            c["ml"],
-            -(c["probability"] if c["probability"] is not None else -1.0),
-        )
-    )
-
     gcn_summaries = [
         {
             "dateobs": (
@@ -1746,6 +2471,9 @@ def extract_source_facts(
             ),
             "tags": list(g.get("tags") or []),
             "aliases": list(g.get("aliases") or []),
+            "properties": dict(g.get("properties") or {})
+            if isinstance(g.get("properties"), dict)
+            else {},
         }
         for g in (gcn_events or [])
         if g.get("dateobs")
@@ -1757,7 +2485,9 @@ def extract_source_facts(
     for anl in analyses or []:
         svc_name = str(anl.get("service_name") or anl.get("name") or "Analysis Service")
         msg = (anl.get("status_message") or anl.get("summary") or "").strip()
-        res_summary = summarize_analysis_results(svc_name, anl.get("results"))
+        res_summary = summarize_analysis_results(
+            svc_name, anl.get("results"), analysis_record=anl
+        )
         if not msg and not res_summary["summary_line"]:
             continue
         plausibility_warnings = assess_analysis_plausibility(
@@ -1780,11 +2510,25 @@ def extract_source_facts(
             }
         )
 
+    joint_afterglow_sn = _synthesize_joint_afterglow_sn(
+        analysis_summaries, diagnostics.get("jet_break")
+    )
+
     agent_comment_summaries: list[dict[str, Any]] = []
+    seen_superfit_specs: set[str] = set()
     for cmt in agent_comments or []:
         text = (cmt.get("text") or "").strip()
         if not text:
             continue
+        # Deduplicate repetitive per-spectrum superfit bot comments (keep at most 2).
+        if "matches from superfit" in text.lower():
+            if len(seen_superfit_specs) >= 2:
+                continue
+            spec_match = re.search(r"specid\s+(\d+)", text, re.I)
+            key = spec_match.group(1) if spec_match else text[:60]
+            if key in seen_superfit_specs:
+                continue
+            seen_superfit_specs.add(key)
         agent_comment_summaries.append(
             {
                 "origin": cmt.get("origin") or "bot",
@@ -1921,6 +2665,31 @@ def extract_source_facts(
                 f"{rate['overall_rate_mag_per_day']:+.3f} mag/day over {rate['post_peak_days']:.1f} d"
                 f"{alpha_part}{early_part}."
             )
+        jb = diagnostics.get("jet_break")
+        if jb:
+            achrom_txt = "achromatic " if jb.get("achromatic") else ""
+            theta_txt = (
+                f", fiducial on-axis opening angle theta_jet ~ {jb['theta_jet_deg_fiducial']:.1f} deg "
+                "(Sari et al. 1999; E_K,iso=1e53 erg, n0=1 cm^-3)"
+                if jb.get("theta_jet_deg_fiducial") is not None
+                else ""
+            )
+            band_str = ", ".join(
+                f"{b['filter']} (t_b={b['t_break_days']:.1f} d, alpha1={b['alpha1']:.2f}->{b['alpha2']:.2f}, dBIC={b['delta_bic']:.0f})"
+                for b in (jb.get("per_band") or [])[:3]
+            )
+            lines.append(
+                f"Broken power-law {achrom_txt}jet-break detection: median t_break = {jb['median_t_break_days']:.2f} d "
+                f"(MJD {jb['t_break_mjd']:.2f}), alpha1 = {jb['median_alpha1']:.2f} -> alpha2 = {jb['median_alpha2']:.2f} "
+                f"(delta_alpha = +{jb['delta_alpha']:.2f}){theta_txt}; bands: {band_str}."
+            )
+            if jb.get("late_rebrightening_bump"):
+                bump = jb["late_rebrightening_bump"]
+                lines.append(
+                    f"Late-time rebrightening / SN bump excess above post-break power law: "
+                    f"peak excess {bump['peak_excess_mag']:+.2f} mag around +{bump['peak_dt_days']:.1f} d "
+                    f"across {', '.join(bump['filters'])}."
+                )
         for col in diagnostics.get("colors") or []:
             beta_part = (
                 f", MW-corrected ({col['color']})_0={col['first_mw_corrected_mag']:+.2f} mag, "
@@ -2061,6 +2830,37 @@ def extract_source_facts(
             gcn_bits.append(f"{g['dateobs']}{alias_str}{tag_str}")
         lines.append("Associated GCN events: " + "; ".join(gcn_bits))
 
+    if grb_prompt:
+        gp_bits = []
+        if grb_prompt.get("grb_name"):
+            gp_bits.append(grb_prompt["grb_name"])
+        if grb_prompt.get("mission"):
+            gp_bits.append(f"({grb_prompt['mission']})")
+        if grb_prompt.get("trigger_utc"):
+            gp_bits.append(f"T0={grb_prompt['trigger_utc']}")
+        if grb_prompt.get("t90_s") is not None:
+            gp_bits.append(f"T90={grb_prompt['t90_s']:.2f} s")
+        if grb_prompt.get("fluence_erg_cm2") is not None:
+            gp_bits.append(f"fluence={grb_prompt['fluence_erg_cm2']:.2e} erg/cm^2")
+        if grb_prompt.get("e_iso_erg") is not None:
+            gp_bits.append(f"E_gamma,iso={grb_prompt['e_iso_erg']:.2e} erg")
+        if grb_prompt.get("l_iso_erg_s") is not None:
+            gp_bits.append(f"L_gamma,iso={grb_prompt['l_iso_erg_s']:.2e} erg/s")
+        if grb_prompt.get("e_peak_rest_kev") is not None:
+            gp_bits.append(f"E_p,i={grb_prompt['e_peak_rest_kev']:.1f} keV")
+        elif grb_prompt.get("e_peak_obs_kev") is not None:
+            gp_bits.append(f"E_peak,obs={grb_prompt['e_peak_obs_kev']:.1f} keV")
+        if grb_prompt.get("is_subluminous") is True:
+            gp_bits.append("sub-luminous GRB regime (L_gamma,iso < 10^49.5 erg/s)")
+        if grb_prompt.get("amati_offset_dex") is not None:
+            gp_bits.append(
+                f"Amati offset {grb_prompt['amati_offset_dex']:+.2f} dex ({grb_prompt['amati_regime']})"
+            )
+        if gp_bits:
+            lines.append(
+                "Prompt GRB / Fermi-GBM properties: " + ", ".join(gp_bits) + "."
+            )
+
     if analysis_summaries:
         lines.append("Automated SkyPortal/Fritz model fits & analysis service results:")
         for anl in analysis_summaries:
@@ -2077,6 +2877,27 @@ def extract_source_facts(
             )
             lines.append(
                 f"  - {anl['service_name']}{model_part}: {anl['status_message']}{param_part}{caveat_part}"
+            )
+    if joint_afterglow_sn:
+        j_bits = []
+        if joint_afterglow_sn.get("afterglow_service"):
+            j_bits.append(
+                f"Afterglow ({joint_afterglow_sn['afterglow_service']}): {joint_afterglow_sn.get('afterglow_summary') or ''}"
+            )
+        if joint_afterglow_sn.get("sn_service"):
+            j_bits.append(
+                f"SN ({joint_afterglow_sn['sn_service']}): {joint_afterglow_sn.get('sn_summary') or ''}"
+            )
+        if joint_afterglow_sn.get("bpl_t_break_days") is not None:
+            j_bits.append(
+                f"BPL jet break t_b={joint_afterglow_sn['bpl_t_break_days']:.2f} d "
+                f"(alpha1={joint_afterglow_sn['bpl_alpha1']:.2f}->{joint_afterglow_sn['bpl_alpha2']:.2f})"
+            )
+        if j_bits:
+            lines.append(
+                "Joint Afterglow + Supernova model synthesis: "
+                + " | ".join(j_bits)
+                + "."
             )
 
     if agent_comment_summaries:
@@ -2129,6 +2950,8 @@ def extract_source_facts(
         "peak_abs_mag": peak_abs_mag,
         "diagnostics": diagnostics,
         "multiwavelength": multiwavelength,
+        "grb_prompt": grb_prompt,
+        "joint_afterglow_sn": joint_afterglow_sn,
         "host_context": host_context,
         "n_detections": len(detections),
         "n_upper_limits": len(upper_limits),
@@ -3047,6 +3870,9 @@ def render_lightcurve_png(
     photometry: list[dict[str, Any]],
     *,
     include_color_panel: bool = True,
+    model_overlays: list[dict[str, Any]] | None = None,
+    jet_break: dict[str, Any] | None = None,
+    t0_mjd: float | None = None,
 ) -> bytes | None:
     """Render a publication-style multi-band AB magnitude light curve (with optional color subpanel)."""
     optical_phot = [
@@ -3072,9 +3898,15 @@ def render_lightcurve_png(
     # Focus the x-axis around detections so distant archival upper limits do not
     # compress the transient light curve into a narrow strip.
     n_omitted_lims = 0
+    t0_is_trigger = False
     if dets:
         det_mjds = [float(p["mjd"]) for p in dets]
-        t0 = min(det_mjds)
+        first_det_mjd = min(det_mjds)
+        if t0_mjd is not None and 0.0 <= (first_det_mjd - float(t0_mjd)) <= 10.0:
+            t0 = float(t0_mjd)
+            t0_is_trigger = True
+        else:
+            t0 = first_det_mjd
         t_max = max(det_mjds)
         span = max(t_max - t0, 10.0)
         pre_window = max(30.0, 0.25 * span)
@@ -3127,9 +3959,11 @@ def render_lightcurve_png(
     y_upper_bounds: list[float] = []
     y_lower_bounds: list[float] = []
     used_pairs: set[tuple[Any, str]] = set()
+    filter_colors: dict[str, Any] = {}
 
     for idx, filt in enumerate(filters):
         color, marker = _filter_style(filt, idx, fallback_palette, used_pairs)
+        filter_colors[filt] = color
         f_dets = [p for p in dets if str(p.get("filter") or "unknown") == filt]
         f_lims = [p for p in plotted_lims if str(p.get("filter") or "unknown") == filt]
 
@@ -3187,6 +4021,61 @@ def render_lightcurve_png(
             y_lower_bounds.extend(lmags)
             y_upper_bounds.extend(lmags)
 
+    # Overlay Fiesta_OSG / Redback fitted model light curves on matching bands.
+    overlay_styles = ("--", "-.")
+    det_counts: dict[str, int] = {}
+    for p in dets:
+        f_key = str(p.get("filter") or "unknown")
+        det_counts[f_key] = det_counts.get(f_key, 0) + 1
+    for ov_idx, overlay in enumerate((model_overlays or [])[:2]):
+        curves = overlay.get("curves")
+        if not isinstance(curves, dict):
+            continue
+        ov_label = str(overlay.get("label") or f"Model {ov_idx + 1}")
+        lstyle = overlay_styles[ov_idx % len(overlay_styles)]
+        labeled_overlay = False
+        # Overlay on up to 3 best-sampled observed filters so plot remains readable.
+        matched_bands = sorted(
+            [b for b in filters if b in curves and det_counts.get(b, 0) > 0],
+            key=lambda b: -det_counts.get(b, 0),
+        )[:3]
+        for filt in matched_bands:
+            rows = curves.get(filt) or []
+            pts_ov = [
+                (
+                    (float(r[0]) - t0) if t0 is not None else float(r[0]),
+                    float(r[1]),
+                    float(r[2]) if len(r) >= 4 else float(r[1]),
+                    float(r[3]) if len(r) >= 4 else float(r[1]),
+                )
+                for r in rows
+                if isinstance(r, (list, tuple))
+                and len(r) >= 2
+                and _finite(r[0]) is not None
+                and _finite(r[1]) is not None
+            ]
+            if len(pts_ov) < 2:
+                continue
+            pts_ov.sort(key=lambda p: p[0])
+            ox = [p[0] for p in pts_ov]
+            oy = [p[1] for p in pts_ov]
+            olo = [p[2] for p in pts_ov]
+            ohi = [p[3] for p in pts_ov]
+            col = filter_colors.get(filt, "#333333")
+            ax.plot(
+                ox,
+                oy,
+                linestyle=lstyle,
+                linewidth=1.35,
+                alpha=0.82,
+                color=col,
+                label=f"{ov_label} fit" if not labeled_overlay else None,
+                zorder=2,
+            )
+            labeled_overlay = True
+            if any(abs(hi - lo) > 0.02 for lo, hi in zip(olo, ohi)):
+                ax.fill_between(ox, olo, ohi, color=col, alpha=0.10, zorder=1)
+
     if y_lower_bounds and y_upper_bounds:
         y_bright = min(y_lower_bounds) - 0.55
         y_faint = max(y_upper_bounds) + 0.65
@@ -3199,9 +4088,47 @@ def render_lightcurve_png(
         x_pad = max((x_max - x_min) * 0.05, 1.0)
         ax.set_xlim(x_min - x_pad, x_max + x_pad)
 
+    # Mark broken power-law jet break time t_b if detected.
+    if (
+        jet_break
+        and _finite(jet_break.get("t_break_mjd")) is not None
+        and t0 is not None
+    ):
+        tb_x = float(jet_break["t_break_mjd"]) - t0
+        ax.axvline(
+            tb_x,
+            color="#444444",
+            linestyle="--",
+            linewidth=1.1,
+            alpha=0.75,
+            zorder=2,
+        )
+        ax.text(
+            tb_x,
+            0.97,
+            rf" $t_b={jet_break['median_t_break_days']:.1f}$ d ($\alpha: {jet_break['median_alpha1']:.2f}\to{jet_break['median_alpha2']:.2f}$)",
+            transform=ax.get_xaxis_transform(),
+            ha="left",
+            va="top",
+            fontsize=7.8,
+            color="#333333",
+            bbox={"facecolor": "white", "alpha": 0.78, "edgecolor": "none", "pad": 1.2},
+            zorder=5,
+        )
+        if ax_col is not None:
+            ax_col.axvline(
+                tb_x,
+                color="#444444",
+                linestyle="--",
+                linewidth=0.9,
+                alpha=0.6,
+                zorder=2,
+            )
+
     bottom_ax = ax_col if ax_col is not None else ax
     if t0 is not None:
-        bottom_ax.set_xlabel(f"Days since first detection (MJD {t0:.2f})", fontsize=10)
+        ref_lbl = "trigger" if t0_is_trigger else "first detection"
+        bottom_ax.set_xlabel(f"Days since {ref_lbl} (MJD {t0:.2f})", fontsize=10)
         sec_ax = ax.secondary_xaxis(
             "top", functions=(lambda x: x + t0, lambda x: x - t0)
         )
@@ -3327,7 +4254,29 @@ def render_spectra_png(
         return None
 
     valid_specs.sort(key=lambda item: str(item[0].get("observed_at") or ""))
-    valid_specs = valid_specs[:4]
+    # Deduplicate same-date/same-instrument spectra (keeping highest resolution/wavelength coverage)
+    # and select up to 4 phase-spaced representative epochs (early -> mid -> late).
+    deduped_by_key: dict[
+        tuple[str, str], tuple[dict[str, Any], list[tuple[float, float]]]
+    ] = {}
+    for sp, pairs in valid_specs:
+        date_key = str(sp.get("observed_at") or "")[:10]
+        inst_key = str(sp.get("instrument") or "").strip().lower()
+        key = (date_key, inst_key)
+        prev = deduped_by_key.get(key)
+        if prev is None or len(pairs) > len(prev[1]):
+            deduped_by_key[key] = (sp, pairs)
+    deduped = sorted(
+        deduped_by_key.values(), key=lambda item: str(item[0].get("observed_at") or "")
+    )
+    # Prefer optical spectra (minimum wavelength < 8000 A) for the optical stack when available.
+    optical_deduped = [item for item in deduped if item[1][0][0] < 8000.0]
+    pool = optical_deduped if optical_deduped else deduped
+    if len(pool) > 4:
+        pick_indices = sorted({0, len(pool) // 3, (2 * len(pool)) // 3, len(pool) - 1})
+        valid_specs = [pool[i] for i in pick_indices]
+    else:
+        valid_specs = pool
 
     import matplotlib
     import numpy as np
@@ -3696,6 +4645,162 @@ def render_phase_space_png(
     )
     ax.grid(True, linestyle=":", alpha=0.45)
     ax.tick_params(labelsize=9)
+    fig.tight_layout()
+
+    buf = io.BytesIO()
+    fig.savefig(buf, format="png", bbox_inches="tight")
+    plt.close(fig)
+    return buf.getvalue()
+
+
+# Reference GRB-SNe and benchmark bursts for the Amati (E_{p,i} vs E_{gamma,iso}) diagram
+# (Minaev & Pozanenko 2020; Cano et al. 2017; Hinds et al. 2026 Table 1).
+_AMATI_BENCHMARKS: tuple[tuple[str, float, float, str], ...] = (
+    ("GRB 980425", 1.0e48, 55.0, "sublum"),
+    ("GRB 031203", 1.0e50, 158.0, "sublum"),
+    ("XRF 060218", 5.3e49, 4.9, "sublum"),
+    ("GRB 100316D", 5.9e49, 26.0, "sublum"),
+    ("GRB 171205A", 2.2e49, 125.0, "sublum"),
+    ("GRB 190829A", 1.8e50, 130.0, "sublum"),
+    ("GRB 030329", 1.5e52, 100.0, "classical"),
+    ("GRB 130427A", 8.1e53, 1028.0, "classical"),
+    ("GRB 221009A", 1.0e55, 1060.0, "classical"),
+)
+
+
+def render_amati_plane_png(
+    obj_id: str,
+    facts: dict[str, Any],
+) -> bytes | None:
+    """Render an Amati-plane (rest-frame E_{p,i} vs E_{gamma,iso}) diagnostic diagram for GRB counterparts."""
+    grb = facts.get("grb_prompt") or {}
+    e_iso = _finite(grb.get("e_iso_erg"))
+    e_peak = _finite(grb.get("e_peak_rest_kev"))
+    if e_iso is None or e_iso <= 0 or e_peak is None or e_peak <= 0:
+        return None
+
+    import matplotlib
+    import numpy as np
+
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+
+    fig, ax = plt.subplots(figsize=(7.6, 5.1), dpi=200)
+
+    e_grid = np.logspace(47.5, 55.5, 200)
+    # Classical LGRB Amati relation (Minaev & Pozanenko 2020) and +/- 2-sigma scatter (~0.45 dex).
+    ep_lgrb = 95.0 * ((e_grid / 1e52) ** 0.52)
+    ax.fill_between(
+        e_grid,
+        ep_lgrb * (10.0**-0.45),
+        ep_lgrb * (10.0**0.45),
+        color="#1f77b4",
+        alpha=0.14,
+        label=r"Classical LGRB Amati track ($\pm 2\sigma$)",
+        zorder=1,
+    )
+    ax.plot(e_grid, ep_lgrb, color="#1f77b4", linestyle="--", linewidth=1.2, zorder=2)
+
+    # Short GRB band (offset ~1 dex above LGRB track at lower E_iso).
+    e_sgrb = np.logspace(48.5, 53.0, 80)
+    ep_sgrb = 950.0 * ((e_sgrb / 1e51) ** 0.42)
+    ax.fill_between(
+        e_sgrb,
+        ep_sgrb * (10.0**-0.35),
+        ep_sgrb * (10.0**0.35),
+        color="#9467bd",
+        alpha=0.12,
+        label="Short GRB locus",
+        zorder=1,
+    )
+
+    sub_pts = [b for b in _AMATI_BENCHMARKS if b[3] == "sublum"]
+    cls_pts = [b for b in _AMATI_BENCHMARKS if b[3] == "classical"]
+    ax.scatter(
+        [b[1] for b in sub_pts],
+        [b[2] for b in sub_pts],
+        marker="o",
+        s=42,
+        color="#d95f02",
+        alpha=0.85,
+        label="Sub-luminous GRB-SNe",
+        zorder=3,
+    )
+    ax.scatter(
+        [b[1] for b in cls_pts],
+        [b[2] for b in cls_pts],
+        marker="s",
+        s=38,
+        color="#1b9e77",
+        alpha=0.85,
+        label="Classical LGRBs",
+        zorder=3,
+    )
+    label_offsets = {
+        "GRB 171205A": (-52, 6),
+        "GRB 031203": (-44, 9),
+        "GRB 190829A": (-42, -13),
+        "GRB 030329": (6, -10),
+    }
+    for name, b_e, b_ep, _ in _AMATI_BENCHMARKS:
+        dx, dy = label_offsets.get(name, (5, 4))
+        ax.annotate(
+            name,
+            xy=(b_e, b_ep),
+            xytext=(dx, dy),
+            textcoords="offset points",
+            fontsize=7.3,
+            color="#444444",
+            zorder=4,
+        )
+
+    # Target event
+    label_id = grb.get("grb_name") or facts.get("tns_name") or obj_id
+    exp = int(math.floor(math.log10(e_iso)))
+    mant = e_iso / (10.0**exp)
+    ax.scatter(
+        [e_iso],
+        [e_peak],
+        marker="*",
+        s=340,
+        facecolor="#ffca28",
+        edgecolor="#b71c1c",
+        linewidth=1.4,
+        zorder=6,
+        label=label_id,
+    )
+    ax.annotate(
+        f"{label_id}\n$E_{{\\gamma,\\mathrm{{iso}}}} = {mant:.1f} \\times 10^{{{exp}}}$ erg\n$E_{{p,i}} = {e_peak:.0f}$ keV",
+        xy=(e_iso, e_peak),
+        xytext=(24, 24 if e_peak < 500 else -34),
+        textcoords="offset points",
+        fontsize=8.2,
+        fontweight="bold",
+        color="#222222",
+        bbox={
+            "boxstyle": "round,pad=0.32",
+            "facecolor": "white",
+            "edgecolor": "#b71c1c",
+            "alpha": 0.94,
+        },
+        arrowprops={"arrowstyle": "->", "color": "#b71c1c", "lw": 1.1},
+        zorder=7,
+    )
+
+    ax.set_xscale("log")
+    ax.set_yscale("log")
+    ax.set_xlim(min(3e47, e_iso * 0.2), max(4e55, e_iso * 5.0))
+    ax.set_ylim(min(2.0, e_peak * 0.3), max(5e3, e_peak * 3.0))
+    ax.set_xlabel(
+        r"Isotropic-Equivalent Prompt Energy $E_{\gamma,\mathrm{iso}}$ (erg)",
+        fontsize=10,
+    )
+    ax.set_ylabel(r"Rest-Frame Peak Energy $E_{p,i}$ (keV)", fontsize=10)
+    ax.set_title(f"{label_id} ({obj_id}) in the Prompt GRB Amati Plane", fontsize=11)
+    ax.grid(True, which="major", linestyle=":", alpha=0.45)
+    ax.legend(
+        frameon=True, facecolor="white", framealpha=0.9, fontsize=8.0, loc="lower right"
+    )
     fig.tight_layout()
 
     buf = io.BytesIO()
@@ -4476,6 +5581,7 @@ def render_valency_latex(
     has_spectra_plot: bool = False,
     has_cutout_plot: bool = False,
     has_phase_space_plot: bool = False,
+    has_amati_plot: bool = False,
     has_multiwavelength_lc: bool = False,
     has_broadband_sed: bool = False,
     analysis_figures: list[dict[str, str]] | None = None,
@@ -4572,6 +5678,25 @@ def render_valency_latex(
                 f"L_bol={bb0['luminosity_bol_erg_s']:.2e} erg s^-1",
             )
         )
+    jb = diag.get("jet_break")
+    if jb:
+        jb_str = (
+            f"t_b={jb['median_t_break_days']:.2f} d "
+            f"(alpha: {jb['median_alpha1']:.2f} -> {jb['median_alpha2']:.2f})"
+        )
+        if jb.get("theta_jet_deg_fiducial") is not None:
+            jb_str += f", theta_jet~{jb['theta_jet_deg_fiducial']:.1f} deg"
+        prop_rows.append(("Broken Power-Law Jet Break", jb_str))
+    grb = facts.get("grb_prompt") or {}
+    if grb.get("e_iso_erg") is not None or grb.get("e_peak_rest_kev") is not None:
+        gp_parts = []
+        if grb.get("e_iso_erg") is not None:
+            gp_parts.append(f"E_gamma,iso={grb['e_iso_erg']:.2e} erg")
+        if grb.get("e_peak_rest_kev") is not None:
+            gp_parts.append(f"E_p,i={grb['e_peak_rest_kev']:.0f} keV")
+        if grb.get("t90_s") is not None:
+            gp_parts.append(f"T90={grb['t90_s']:.1f} s")
+        prop_rows.append(("Prompt GRB Energetics", ", ".join(gp_parts)))
     if facts.get("public_page_url"):
         prop_rows.append(("SkyPortal Public Page", facts["public_page_url"]))
 
@@ -4801,6 +5926,18 @@ def render_valency_latex(
                         r"\includegraphics[width=0.90\textwidth]{figures/broadband_sed.png}",
                         rf"\caption{{Broadband multi-wavelength spectral energy distribution ($\nu F_\nu$ and $\nu L_\nu$) of {escape_latex(facts['obj_id'])}.}}",
                         r"\label{fig:broadband_sed}",
+                        r"\end{figure}",
+                        "",
+                    ]
+                )
+            if has_amati_plot:
+                lines.extend(
+                    [
+                        r"\begin{figure}[htbp]",
+                        r"\centering",
+                        r"\includegraphics[width=0.86\textwidth]{figures/amati_plane.png}",
+                        rf"\caption{{Prompt gamma-ray rest-frame peak energy ($E_{{p,i}}$) versus isotropic-equivalent energy ($E_{{\gamma,\mathrm{{iso}}}}$) placing {escape_latex(facts['obj_id'])} in the Amati plane alongside classical and sub-luminous GRB--SNe.}}",
+                        r"\label{fig:amati_plane}",
                         r"\end{figure}",
                         "",
                     ]
@@ -5046,6 +6183,7 @@ def build_valency_bundle(
     photometry: list[dict[str, Any]] | None = None,
     spectroscopy: list[dict[str, Any]] | None = None,
     thumbnails: list[dict[str, Any]] | None = None,
+    analyses: list[dict[str, Any]] | None = None,
     analysis_plots: list[dict[str, Any]] | None = None,
     authors: list[dict[str, Any]] | None = None,
     license_name: str = "CC-BY-4.0",
@@ -5067,9 +6205,17 @@ def build_valency_bundle(
     norm_license = normalize_license(license_name)
     phot = list(photometry or [])
     specs = list(spectroscopy or [])
+    model_overlays = _extract_model_overlays(analyses)
+    grb_prompt = facts.get("grb_prompt") or {}
+    jet_break = (facts.get("diagnostics") or {}).get("jet_break")
     plot_bytes = (
         render_lightcurve_png(
-            facts["obj_id"], phot, include_color_panel=include_color_panel
+            facts["obj_id"],
+            phot,
+            include_color_panel=include_color_panel,
+            model_overlays=model_overlays,
+            jet_break=jet_break,
+            t0_mjd=grb_prompt.get("trigger_mjd"),
         )
         if include_lightcurve_plot
         else None
@@ -5092,6 +6238,7 @@ def build_valency_bundle(
         if include_cutout_plot and thumbnails
         else None
     )
+    amati_plot_bytes = render_amati_plane_png(facts["obj_id"], facts)
     phase_space_plot_bytes = (
         render_phase_space_png(facts["obj_id"], facts)
         if include_phase_space_plot
@@ -5147,6 +6294,7 @@ def build_valency_bundle(
         has_spectra_plot=spectra_plot_bytes is not None,
         has_cutout_plot=cutout_plot_bytes is not None,
         has_phase_space_plot=phase_space_plot_bytes is not None,
+        has_amati_plot=amati_plot_bytes is not None,
         has_multiwavelength_lc=mw_lc_bytes is not None,
         has_broadband_sed=broadband_sed_bytes is not None,
         analysis_figures=analysis_figures,
@@ -5166,6 +6314,7 @@ def build_valency_bundle(
         + int(mw_lc_bytes is not None)
         + int(spectra_plot_bytes is not None)
         + int(broadband_sed_bytes is not None)
+        + int(amati_plot_bytes is not None)
         + int(phase_space_plot_bytes is not None)
         + len(analysis_figures)
     )
@@ -5218,6 +6367,8 @@ def build_valency_bundle(
         manuscript_files["figures/spectra.png"] = spectra_plot_bytes
     if broadband_sed_bytes is not None:
         manuscript_files["figures/broadband_sed.png"] = broadband_sed_bytes
+    if amati_plot_bytes is not None:
+        manuscript_files["figures/amati_plane.png"] = amati_plot_bytes
     if phase_space_plot_bytes is not None:
         manuscript_files["figures/phase_space.png"] = phase_space_plot_bytes
     for fig_path, fig_bytes in analysis_figure_bytes.items():
@@ -5277,6 +6428,7 @@ def build_valency_bundle(
         "has_spectra_plot": spectra_plot_bytes is not None,
         "has_cutout_plot": cutout_plot_bytes is not None,
         "has_phase_space_plot": phase_space_plot_bytes is not None,
+        "has_amati_plot": amati_plot_bytes is not None,
         "has_multiwavelength_lc": mw_lc_bytes is not None,
         "has_broadband_sed": broadband_sed_bytes is not None,
         "analysis_plot_count": len(analysis_figures),

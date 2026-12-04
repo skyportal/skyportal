@@ -1375,3 +1375,138 @@ def test_latex_date_defaults_to_today_and_preserves_angstrom_and_concise_abstrac
     assert r"\textbackslash{}AA" not in prose
     assert prose.count(r"\AA{}") == 2
     assert r"\cite{ref1}" in prose
+
+
+def test_grb_prompt_amati_plane_bpl_jet_break_and_fiesta_redback_joint():
+    import math
+
+    t0 = 61109.21
+    phot = []
+    # Construct achromatic broken power-law afterglow (t_b = 7.5 d, alpha1 = 0.5 -> alpha2 = 1.5)
+    # with an emerging late-time SN bump around +25 d across sdssg and sdssr.
+    dts = [0.5, 1.0, 1.8, 2.8, 4.0, 5.5, 7.5, 10.0, 13.0, 16.5, 22.0, 25.0, 28.0, 32.0]
+    for filt, m_b in (("sdssg", 19.0), ("sdssr", 18.6)):
+        for dt in dts:
+            ratio = dt / 7.5
+            s = 3.0
+            m_ag = m_b + (2.5 / s) * math.log10(
+                0.5 * (ratio ** (s * 0.5) + ratio ** (s * 1.5))
+            )
+            # Add a late SN bump peaking ~0.9 mag brighter than extrapolated afterglow at dt=25 d.
+            if dt >= 20.0:
+                sn_boost = -0.95 * math.exp(-0.5 * ((dt - 25.5) / 5.0) ** 2)
+                m_obs = m_ag + sn_boost
+            else:
+                m_obs = m_ag
+            phot.append(
+                {
+                    "mjd": t0 + dt,
+                    "filter": filt,
+                    "mag": round(m_obs, 3),
+                    "magerr": 0.04,
+                    "instrument_name": "SEDM",
+                }
+            )
+
+    gcn_events = [
+        {
+            "dateobs": "2026-03-10T05:02:24",
+            "trigger_id": "794811749",
+            "aliases": ["GRB 260310A", "Fermi#794811749"],
+            "tags": ["Fermi", "GBM", "GRB", "long"],
+            "properties": {
+                "T90": 45.0,
+                "fluence": 5.9e-6,
+                "E_peak": 165.0,
+            },
+        }
+    ]
+    analyses = [
+        {
+            "id": 2059,
+            "service_name": "Fiesta_OSG",
+            "status_message": "fiesta grouped fit: 2/2 models",
+            "results": {
+                "models": {
+                    "AfterglowModel": {"log10_E0": 52.8, "thetaObs": 0.05},
+                    "BazinModel": {"t0": 61109.3, "tau_fall": 12.0},
+                }
+            },
+            "model_lightcurves": {
+                "AfterglowModel": {
+                    "sdssr": [
+                        [t0 + d, 18.0 + 0.08 * d, 17.8 + 0.08 * d, 18.2 + 0.08 * d]
+                        for d in (1.0, 7.5, 15.0, 25.0)
+                    ]
+                }
+            },
+        },
+        {
+            "id": 2060,
+            "service_name": "Redback_OSG",
+            "status_message": "redback fit complete (model=arnett)",
+            "results": {
+                "source": "arnett",
+                "medians": {"f_nickel": 0.10, "mej": 3.5, "vej": 10000.0},
+                "log_evidence": -38.2,
+                "log_evidence_error": 0.4,
+            },
+        },
+    ]
+
+    src = {
+        **_sample_source(),
+        "id": "ZTF26aakjzdt",
+        "tns_name": "AT 2026fgk",
+        "redshift": 0.153,
+        "ebv": 0.030,
+    }
+    facts = extract_source_facts(
+        src,
+        photometry=phot,
+        classifications=[
+            {"classification": "long GRB", "probability": 1.0, "ml": False}
+        ],
+        gcn_events=gcn_events,
+        analyses=analyses,
+    )
+
+    gp = facts["grb_prompt"]
+    assert gp is not None
+    assert gp["grb_name"] == "GRB 260310A"
+    assert gp["mission"] == "Fermi-GBM"
+    assert gp["e_iso_erg"] is not None and gp["e_iso_erg"] > 1e50
+    assert (
+        gp["e_peak_rest_kev"] is not None
+        and abs(gp["e_peak_rest_kev"] - 165.0 * 1.153) < 1.0
+    )
+    assert gp["amati_offset_dex"] is not None
+    assert "Prompt GRB / Fermi-GBM properties" in facts["facts_text"]
+
+    jb = facts["diagnostics"]["jet_break"]
+    assert jb is not None
+    assert jb["achromatic"] is True
+    assert 5.0 <= jb["median_t_break_days"] <= 10.5
+    assert jb["median_alpha2"] > jb["median_alpha1"] + 0.4
+    assert (
+        jb["theta_jet_deg_fiducial"] is not None and jb["theta_jet_deg_fiducial"] > 2.0
+    )
+    assert jb.get("late_rebrightening_bump") is not None
+    assert "Broken power-law achromatic jet-break detection" in facts["facts_text"]
+
+    joint = facts["joint_afterglow_sn"]
+    assert joint is not None
+    assert joint["afterglow_service"] == "Fiesta_OSG"
+    assert joint["sn_service"] == "Redback_OSG"
+    assert joint["sn_parameters"]["M_Ni_Msun"] == "0.350"
+    assert "E_K_erg" in joint["sn_parameters"]
+    assert "Joint Afterglow + Supernova model synthesis" in facts["facts_text"]
+
+    draft = build_template_draft(facts)
+    bundle = build_valency_bundle(draft, facts, photometry=phot, analyses=analyses)
+    assert bundle["has_amati_plot"] is True
+    assert bundle["has_lightcurve_plot"] is True
+    assert bundle["verification"]["passed"] is True
+    assert "figures/amati_plane.png" in bundle["latex"]
+    with zipfile.ZipFile(io.BytesIO(bundle["bundle_bytes"]), "r") as zf:
+        assert "figures/amati_plane.png" in set(zf.namelist())

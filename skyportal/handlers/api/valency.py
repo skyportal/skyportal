@@ -8,6 +8,7 @@ from typing import Any, Literal
 
 import sqlalchemy as sa
 from pydantic import BaseModel, ConfigDict, Field
+from sqlalchemy.orm import selectinload
 from tornado.ioloop import IOLoop
 
 from baselayer.app.access import auth_or_token, permissions
@@ -20,6 +21,7 @@ from ...models import (
     AnalysisService,
     Annotation,
     Comment,
+    GcnEvent,
     GcnEventObj,
     Group,
     Obj,
@@ -233,12 +235,10 @@ def _get_completed_analyses(
         ).all():
             svc_map[svc.id] = svc
 
-    seen_services: set[int] = set()
+    seen_keys: set[tuple[int | None, str]] = set()
     out: list[dict[str, Any]] = []
     plots: list[dict[str, Any]] = []
     for row in rows:
-        if row.analysis_service_id in seen_services:
-            continue
         msg = (row.status_message or "").strip()
         results_data: dict[str, Any] = {}
         try:
@@ -249,10 +249,55 @@ def _get_completed_analyses(
         except Exception as exc:
             log(f"Skipping unreadable results for ObjAnalysis {row.id}: {exc}")
 
-        if not msg and not results_data:
+        model_lightcurve = None
+        model_lightcurves = None
+        model_name = None
+        try:
+            adata = row.data or {}
+            if isinstance(adata, dict):
+                model_lightcurve = adata.get("model_lightcurve")
+                model_lightcurves = adata.get("model_lightcurves")
+                model_name = adata.get("model_name")
+        except Exception as exc:
+            log(f"Skipping unreadable model lightcurve for ObjAnalysis {row.id}: {exc}")
+
+        if (
+            not msg
+            and not results_data
+            and not model_lightcurve
+            and not model_lightcurves
+        ):
             continue
 
-        seen_services.add(row.analysis_service_id)
+        analysis_params = (
+            dict(row.analysis_parameters)
+            if isinstance(row.analysis_parameters, dict)
+            else {}
+        )
+        analysis_params.pop("openai_api_key", None)
+        # Preserve distinct model runs under the same service (e.g., Fiesta grouped
+        # fit + Redback Arnett + Redback Afterglow), while deduplicating re-runs.
+        model_tag = str(
+            model_name
+            or results_data.get("source")
+            or results_data.get("model")
+            or analysis_params.get("source")
+            or (
+                ",".join(sorted(str(s) for s in analysis_params["sources"]))
+                if isinstance(analysis_params.get("sources"), list)
+                else ""
+            )
+            or (
+                ",".join(sorted(model_lightcurves.keys()))
+                if isinstance(model_lightcurves, dict)
+                else ""
+            )
+        ).strip()
+        dedup_key = (row.analysis_service_id, model_tag)
+        if dedup_key in seen_keys:
+            continue
+        seen_keys.add(dedup_key)
+
         svc = svc_map.get(row.analysis_service_id)
         svc_name = (
             svc.display_name or svc.name if svc is not None else "Analysis Service"
@@ -264,6 +309,10 @@ def _get_completed_analyses(
                 "analysis_type": svc.analysis_type if svc is not None else None,
                 "status_message": msg,
                 "results": results_data,
+                "model_name": model_name,
+                "model_lightcurve": model_lightcurve,
+                "model_lightcurves": model_lightcurves,
+                "analysis_parameters": analysis_params,
                 "created_at": (
                     row.created_at.isoformat() if row.created_at is not None else None
                 ),
@@ -386,6 +435,83 @@ def _get_thumbnails(obj_id: str, session) -> list[dict[str, Any]]:
         }
         for r in rows
     ]
+
+
+def _get_confirmed_gcn_events(
+    obj_id: str,
+    source: dict[str, Any],
+    session,
+) -> list[dict[str, Any]]:
+    """Return confirmed GCN events enriched with GcnProperty & GcnEventExtraction metadata."""
+    confirmed_dateobs = list(
+        session.scalars(
+            sa.select(GcnEventObj.dateobs).where(
+                GcnEventObj.obj_id == obj_id,
+                GcnEventObj.status == "confirmed",
+            )
+        ).all()
+    )
+    if not confirmed_dateobs:
+        return []
+
+    confirmed_set = set(confirmed_dateobs)
+    fallback_by_dateobs = {
+        g.get("dateobs"): g
+        for g in (source.get("gcn_crossmatch") or [])
+        if g.get("dateobs") in confirmed_set
+    }
+
+    rows = (
+        session.scalars(
+            GcnEvent.select(session.user_or_token, mode="read")
+            .options(
+                selectinload(GcnEvent.properties),
+                selectinload(GcnEvent.extractions),
+                selectinload(GcnEvent._tags),
+            )
+            .where(GcnEvent.dateobs.in_(confirmed_dateobs))
+            .order_by(GcnEvent.dateobs.asc())
+        )
+        .unique()
+        .all()
+    )
+
+    enriched: list[dict[str, Any]] = []
+    seen_dates: set[Any] = set()
+    for ev in rows:
+        seen_dates.add(ev.dateobs)
+        merged_props: dict[str, Any] = {}
+        for prop in ev.properties or []:
+            if isinstance(prop.data, dict):
+                merged_props.update(prop.data)
+        extractions_list: list[dict[str, Any]] = []
+        for ext in ev.extractions or []:
+            if isinstance(ext.data, dict):
+                extractions_list.append(
+                    {
+                        "origin": ext.origin,
+                        "circular_id": ext.circular_id,
+                        "data": ext.data,
+                    }
+                )
+        fallback = fallback_by_dateobs.get(ev.dateobs) or {}
+        tags = list(getattr(ev, "tags", None) or fallback.get("tags") or [])
+        aliases = list(getattr(ev, "aliases", None) or fallback.get("aliases") or [])
+        enriched.append(
+            {
+                "dateobs": ev.dateobs,
+                "trigger_id": ev.trigger_id,
+                "tags": tags,
+                "aliases": aliases,
+                "properties": merged_props,
+                "extractions": extractions_list,
+            }
+        )
+
+    for dt, g in fallback_by_dateobs.items():
+        if dt not in seen_dates:
+            enriched.append(g)
+    return enriched
 
 
 def _list_available_analysis_services(obj_id: str, session) -> list[dict[str, Any]]:
@@ -986,17 +1112,10 @@ class ValencyAnalysisHandler(BaseHandler):
                 if latest_public_page is not None
                 else None
             )
-            confirmed_gcn_dateobs = (
-                set(
-                    session.scalars(
-                        sa.select(GcnEventObj.dateobs).where(
-                            GcnEventObj.obj_id == obj_id,
-                            GcnEventObj.status == "confirmed",
-                        )
-                    ).all()
-                )
+            gcn_events = (
+                _get_confirmed_gcn_events(obj_id, source, session)
                 if body.include_gcn_events
-                else set()
+                else []
             )
 
         literature: list[dict[str, Any]] = []
@@ -1014,11 +1133,6 @@ class ValencyAnalysisHandler(BaseHandler):
             except Exception as exc:
                 log(f"Valency literature lookup skipped for {obj_id}: {exc}")
 
-        gcn_events = [
-            g
-            for g in source.get("gcn_crossmatch") or []
-            if g.get("dateobs") in confirmed_gcn_dateobs
-        ]
         facts = extract_source_facts(
             source,
             photometry=photometry,
@@ -1090,6 +1204,7 @@ class ValencyAnalysisHandler(BaseHandler):
                     photometry=photometry,
                     spectroscopy=spectroscopy,
                     thumbnails=thumbnails,
+                    analyses=analyses,
                     analysis_plots=analysis_plots,
                     authors=authors,
                     license_name=norm_license,
