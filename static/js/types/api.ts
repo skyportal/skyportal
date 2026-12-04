@@ -854,6 +854,24 @@ export interface paths {
                     summaryOnly?: boolean;
                     /** @description Boolean indicating whether to include the filename of the data associated with the analysis in the response. Defaults to false. */
                     includeFilename?: boolean;
+                    /** @description Arrow-parseable date string (e.g. 2020-01-01). If provided, filter by last activity (or created_at if none) >= startDate */
+                    startDate?: string | null;
+                    /** @description Arrow-parseable date string (e.g. 2020-01-01). If provided, filter by last activity (or created_at if none) <= endDate */
+                    endDate?: string | null;
+                    /** @description Keep only analyses with this status. */
+                    status?: string | null;
+                    /** @description Keep analyses whose summarized status message is this reason, or starts with it followed by ": ". */
+                    statusReason?: string | null;
+                    /** @description Return the number of matching analyses for each status and summarized status message, instead of the analyses. */
+                    statusCounts?: boolean;
+                    /** @description Field to sort paginated results by. Defaults to created_at. */
+                    sortBy?: "created_at" | "status" | "obj_id";
+                    /** @description Sort order of paginated results. Defaults to desc. */
+                    sortOrder?: "asc" | "desc";
+                    /** @description Page number for paginated query results. Defaults to 1. */
+                    pageNumber?: number;
+                    /** @description Number of analyses per page. If provided, return {analyses, totalMatches, pageNumber, numPerPage} instead of a list. Max 500. */
+                    numPerPage?: number | null;
                 };
                 header?: never;
                 path: {
@@ -1107,6 +1125,24 @@ export interface paths {
                     summaryOnly?: boolean;
                     /** @description Boolean indicating whether to include the filename of the data associated with the analysis in the response. Defaults to false. */
                     includeFilename?: boolean;
+                    /** @description Arrow-parseable date string (e.g. 2020-01-01). If provided, filter by last activity (or created_at if none) >= startDate */
+                    startDate?: string | null;
+                    /** @description Arrow-parseable date string (e.g. 2020-01-01). If provided, filter by last activity (or created_at if none) <= endDate */
+                    endDate?: string | null;
+                    /** @description Keep only analyses with this status. */
+                    status?: string | null;
+                    /** @description Keep analyses whose summarized status message is this reason, or starts with it followed by ": ". */
+                    statusReason?: string | null;
+                    /** @description Return the number of matching analyses for each status and summarized status message, instead of the analyses. */
+                    statusCounts?: boolean;
+                    /** @description Field to sort paginated results by. Defaults to created_at. */
+                    sortBy?: "created_at" | "status" | "obj_id";
+                    /** @description Sort order of paginated results. Defaults to desc. */
+                    sortOrder?: "asc" | "desc";
+                    /** @description Page number for paginated query results. Defaults to 1. */
+                    pageNumber?: number;
+                    /** @description Number of analyses per page. If provided, return {analyses, totalMatches, pageNumber, numPerPage} instead of a list. Max 500. */
+                    numPerPage?: number | null;
                 };
                 header?: never;
                 path: {
@@ -9181,6 +9217,57 @@ export interface paths {
                         "application/json": components["schemas"]["Success"] & {
                             data?: components["schemas"]["GcnProperty"][];
                         };
+                    };
+                };
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/gcn_event/circulars": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get the newest GCN circulars
+         * @description The newest GCN circulars recorded on events the requester can read,
+         *     highest circular number first. A circular is recorded only once it
+         *     has been matched to an event in the database.
+         */
+        get: {
+            parameters: {
+                query?: {
+                    /** @description How many circulars, newest first. */
+                    numPerPage?: number;
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Success"];
                     };
                 };
                 400: {
@@ -18437,6 +18524,8 @@ export interface paths {
                     exclude_instrument_ids?: number[] | null;
                     /** @description Allocations not to cite. Omit to cite every one detected. */
                     exclude_allocation_ids?: number[] | null;
+                    /** @description When true, omit the object's origin from the assembled text. */
+                    exclude_origin?: boolean;
                 };
                 header?: never;
                 path: {
@@ -24628,9 +24717,9 @@ export interface paths {
          */
         get: {
             parameters: {
-                query: {
-                    /** @description The ID of the external sharing service to which the submissions belong */
-                    sharing_service_id: number;
+                query?: {
+                    /** @description The ID of the external sharing service to which the submissions belong. Omitted, a list spans every sharing service you can read. */
+                    sharing_service_id?: number | null;
                 };
                 header?: never;
                 path: {
@@ -24680,9 +24769,9 @@ export interface paths {
          */
         get: {
             parameters: {
-                query: {
-                    /** @description The ID of the external sharing service to which the submissions belong */
-                    sharing_service_id: number;
+                query?: {
+                    /** @description The ID of the external sharing service to which the submissions belong. Omitted, a list spans every sharing service you can read. */
+                    sharing_service_id?: number | null;
                     /** @description The page number to retrieve, starting at 1 */
                     pageNumber?: number;
                     /** @description The number of results per page, defaults to 100 */
@@ -26485,6 +26574,91 @@ export interface paths {
                 };
             };
         };
+        trace?: never;
+    };
+    "/api/sources/{obj_id}/valency": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Retrieve Valency Hub publishing status and recorded works for a source */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    obj_id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Success"];
+                    };
+                };
+            };
+        };
+        /**
+         * Record a published Valency Hub work permalink on a source
+         * @description <b>Permission(s) required:</b> <em>Manage sources (or System admin)</em><br><br>
+         */
+        put: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    obj_id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Success"];
+                    };
+                };
+            };
+        };
+        /**
+         * Draft, export, dry-run validate, or submit a GCN-style draft to Valency Hub (CLI v1)
+         * @description <b>Permission(s) required:</b> <em>Manage sources (or System admin)</em><br><br>
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    obj_id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Success"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/public/sources/{source_id}/{version_hash}///": {

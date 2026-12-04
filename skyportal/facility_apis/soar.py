@@ -546,6 +546,57 @@ class SOARAPI(FollowUpAPI):
 
         push_followup_refresh(obj_internal_key, last_modified_by_id, **kwargs)
 
+    @staticmethod
+    async def get(request, session, **kwargs):
+        from ..models import Allocation, FacilityTransaction, FollowupRequest
+
+        request = await session.scalar(
+            sa.select(FollowupRequest)
+            .where(FollowupRequest.id == request.id)
+            .options(
+                selectinload(FollowupRequest.allocation).selectinload(
+                    Allocation.instrument
+                ),
+                selectinload(FollowupRequest.obj),
+                selectinload(FollowupRequest.transactions),
+            )
+        )
+
+        if len(request.transactions) == 0:
+            raise ValueError("No transaction information.")
+
+        altdata = request.allocation.altdata
+        if not altdata:
+            raise ValueError("Missing allocation information.")
+
+        content = json.loads(request.transactions[0].response["content"])
+        url = f"{requestpath}{content['id']}/"
+        headers = {"Authorization": f"Token {altdata['API_TOKEN']}"}
+        async with aiohttp.ClientSession() as http_session:
+            async with http_session.get(url, headers=headers) as r:
+                r_content = await r.text()
+                status = r.status
+
+        if status >= 400:
+            raise ValueError(f"Error getting request: status {status}: {r_content}")
+
+        state = json.loads(r_content).get("state")
+        request.status = "complete" if state == "COMPLETED" else str(state).lower()
+
+        transaction = FacilityTransaction(
+            request=http.serialize_aiohttp_request("GET", url, headers),
+            response=await http.serialize_aiohttp_response(r, r_content),
+            followup_request=request,
+            initiator_id=request.last_modified_by_id,
+        )
+
+        session.add(transaction)
+        await session.commit()
+
+        push_followup_refresh(
+            request.obj.internal_key, request.last_modified_by_id, **kwargs
+        )
+
     form_json_schema_altdata = {
         "type": "object",
         "properties": {

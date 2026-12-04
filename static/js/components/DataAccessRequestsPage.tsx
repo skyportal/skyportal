@@ -1,8 +1,20 @@
-import { ReactNode, useState } from "react";
+import { KeyboardEvent, ReactNode, useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
+import CloseIcon from "@mui/icons-material/Close";
+import GroupsOutlinedIcon from "@mui/icons-material/GroupsOutlined";
+import KeyboardArrowDownIcon from "@mui/icons-material/KeyboardArrowDown";
+import PersonOutlineIcon from "@mui/icons-material/PersonOutlined";
+import SearchIcon from "@mui/icons-material/Search";
 import Box from "@mui/material/Box";
 import Chip from "@mui/material/Chip";
+import Divider from "@mui/material/Divider";
+import InputBase from "@mui/material/InputBase";
+import ListItemIcon from "@mui/material/ListItemIcon";
+import ListItemText from "@mui/material/ListItemText";
+import MenuItem from "@mui/material/MenuItem";
+import MenuList from "@mui/material/MenuList";
 import Paper from "@mui/material/Paper";
+import Popover from "@mui/material/Popover";
 import Tab from "@mui/material/Tab";
 import Tabs from "@mui/material/Tabs";
 import Typography from "@mui/material/Typography";
@@ -11,7 +23,6 @@ import { makeStyles } from "tss-react/mui";
 import { showNotification } from "baselayer/components/Notifications";
 import { useAppDispatch } from "../types/hooks";
 import Button from "./Button";
-import SearchableValueSelect from "./SearchableValueSelect";
 import StyledDataGrid from "./StyledDataGrid";
 import {
   DataAccessRequest,
@@ -23,40 +34,252 @@ import {
 const useStyles = makeStyles()((theme) => ({
   root: { width: "100%" },
   section: { padding: theme.spacing(1) },
-  actions: {
-    display: "flex",
-    alignItems: "center",
-    gap: "0.5rem",
-  },
 }));
 
-const PRIVATE_GROUP = "private";
+const SEARCH_THRESHOLD = 6;
 
-const ShareGroupSelect = ({
+// The keyboard and the pointer move one highlight, so only the active row is shaded.
+const itemSx = {
+  borderRadius: 1,
+  mx: 0.5,
+  "&:hover": { bgcolor: "transparent" },
+  "&.Mui-selected, &.Mui-selected:hover": { bgcolor: "action.hover" },
+};
+
+const RespondMenu = ({
   request,
-  value,
-  onChange,
+  onAnswer,
 }: {
   request: DataAccessRequest;
-  value: string;
-  onChange: (value: string) => void;
-}) => (
-  <SearchableValueSelect
-    size="small"
-    options={[
-      { id: PRIVATE_GROUP, name: `Only ${request.requester.username}` },
-      ...request.shareable_groups.map((group) => ({
-        id: String(group.id),
-        name: group.name,
-      })),
-    ]}
-    value={value}
-    onChange={(newValue: string | null) => onChange(newValue ?? PRIVATE_GROUP)}
-    disableClearable
-    textFieldProps={{ "data-testid": `shareGroupSelect${request.id}` } as any}
-    sx={{ minWidth: 200 }}
-  />
-);
+  onAnswer: (status: "accepted" | "declined", groupID?: number) => void;
+}) => {
+  const [anchor, setAnchor] = useState<HTMLElement | null>(null);
+  const [query, setQuery] = useState("");
+  const [active, setActive] = useState(0);
+  const itemRefs = useRef<Record<string, HTMLLIElement | null>>({});
+
+  const close = () => {
+    setAnchor(null);
+    setQuery("");
+    setActive(0);
+  };
+  const choose = (status: "accepted" | "declined", groupID?: number) => {
+    close();
+    onAnswer(status, groupID);
+  };
+  const groups = [...request.shareable_groups].sort((a, b) =>
+    a.name.localeCompare(b.name),
+  );
+  const matches = (text: string) =>
+    groups.filter((group) =>
+      group.name.toLowerCase().includes(text.trim().toLowerCase()),
+    );
+  const matching = matches(query);
+  const options = [
+    { key: "requester", select: () => choose("accepted") },
+    ...matching.map((group) => ({
+      key: `group${group.id}`,
+      select: () => choose("accepted", group.id),
+    })),
+    { key: "decline", select: () => choose("declined") },
+  ];
+  const activeKey = options[active]?.key;
+
+  useEffect(() => {
+    if (activeKey)
+      itemRefs.current[activeKey]?.scrollIntoView({ block: "nearest" });
+  }, [activeKey]);
+
+  const search = (value: string) => {
+    setQuery(value);
+    // Highlight the first matching group; with no match, Enter does nothing.
+    if (!value.trim()) setActive(0);
+    else setActive(matches(value).length ? 1 : -1);
+  };
+
+  const onKeyDown = (event: KeyboardEvent) => {
+    // A focused menu item handles its own keys.
+    if ((event.target as HTMLElement).getAttribute("role") === "menuitem")
+      return;
+    if (event.key === "ArrowDown") {
+      event.preventDefault();
+      setActive((index) => Math.min(index + 1, options.length - 1));
+    } else if (event.key === "ArrowUp") {
+      event.preventDefault();
+      setActive((index) => Math.max(index - 1, 0));
+    } else if (
+      event.key === "Enter" &&
+      !event.nativeEvent.isComposing &&
+      options[active]
+    ) {
+      event.preventDefault();
+      options[active]?.select();
+    }
+  };
+
+  const item = (
+    key: string,
+    index: number,
+    extra: { sx?: any; [prop: string]: any },
+    children: ReactNode,
+  ) => (
+    <MenuItem
+      key={key}
+      ref={(element: HTMLLIElement | null) => {
+        itemRefs.current[key] = element;
+      }}
+      selected={active === index}
+      // Not onMouseEnter: scrolling the list under a resting pointer would steal the highlight.
+      onMouseMove={() => active !== index && setActive(index)}
+      onClick={() => options[index]?.select()}
+      {...extra}
+      sx={[itemSx, extra.sx ?? {}]}
+    >
+      {children}
+    </MenuItem>
+  );
+
+  return (
+    <>
+      <Button
+        variant="outlined"
+        size="small"
+        endIcon={
+          <KeyboardArrowDownIcon
+            sx={{
+              transition: "transform 150ms",
+              transform: anchor ? "rotate(180deg)" : "none",
+            }}
+          />
+        }
+        onClick={(event: any) => setAnchor(event.currentTarget)}
+        sx={{ textTransform: "none", borderRadius: 2, fontWeight: 600 }}
+        data-testid={`respondDataRequestButton${request.id}`}
+      >
+        Share with
+      </Button>
+      <Popover
+        anchorEl={anchor}
+        open={!!anchor}
+        onClose={close}
+        anchorOrigin={{ vertical: "bottom", horizontal: "right" }}
+        transformOrigin={{ vertical: "top", horizontal: "right" }}
+        slotProps={{
+          paper: {
+            elevation: 0,
+            onKeyDown,
+            sx: {
+              width: 280,
+              mt: 0.5,
+              py: 0.5,
+              borderRadius: 2,
+              border: 1,
+              borderColor: "divider",
+              boxShadow: "0 8px 24px rgba(0, 0, 0, 0.12)",
+            },
+          },
+        }}
+      >
+        {groups.length > SEARCH_THRESHOLD && (
+          <>
+            <Box
+              sx={{
+                display: "flex",
+                alignItems: "center",
+                gap: 1.5,
+                px: 2,
+                py: 0.5,
+                color: "text.secondary",
+              }}
+            >
+              <SearchIcon fontSize="small" />
+              <InputBase
+                autoFocus
+                fullWidth
+                placeholder="Search groups"
+                value={query}
+                onChange={(event) => search(event.target.value)}
+                inputProps={{ "aria-label": "Search groups" }}
+                sx={{ fontSize: "0.875rem" }}
+                data-testid={`shareGroupSearch${request.id}`}
+              />
+            </Box>
+            <Divider sx={{ mb: 0.5 }} />
+          </>
+        )}
+        <MenuList dense disablePadding>
+          {item(
+            "requester",
+            0,
+            {
+              title: request.requester.username,
+              "data-testid": `acceptDataRequestButton${request.id}`,
+            },
+            <>
+              <ListItemIcon>
+                <PersonOutlineIcon fontSize="small" />
+              </ListItemIcon>
+              <ListItemText
+                primary={request.requester.username}
+                slotProps={{ primary: { noWrap: true } }}
+              />
+            </>,
+          )}
+        </MenuList>
+        {groups.length > 0 && (
+          // Only the groups scroll; the requester and Decline stay in view.
+          <MenuList
+            dense
+            disablePadding
+            sx={{ maxHeight: 8 * 36, overflowY: "auto" }}
+          >
+            {matching.map((group, index) =>
+              item(
+                `group${group.id}`,
+                index + 1,
+                {
+                  title: group.name,
+                  "data-testid": `acceptDataRequestButton${request.id}_${group.id}`,
+                },
+                <>
+                  <ListItemIcon>
+                    <GroupsOutlinedIcon fontSize="small" />
+                  </ListItemIcon>
+                  <ListItemText
+                    primary={group.name}
+                    slotProps={{ primary: { noWrap: true } }}
+                  />
+                </>,
+              ),
+            )}
+            {matching.length === 0 && (
+              <MenuItem disabled sx={itemSx}>
+                <ListItemText inset primary="No matching group" />
+              </MenuItem>
+            )}
+          </MenuList>
+        )}
+        <Divider sx={{ my: 0.5 }} />
+        <MenuList dense disablePadding>
+          {item(
+            "decline",
+            options.length - 1,
+            {
+              sx: { color: "error.main" },
+              "data-testid": `declineDataRequestButton${request.id}`,
+            },
+            <>
+              <ListItemIcon sx={{ color: "inherit" }}>
+                <CloseIcon fontSize="small" />
+              </ListItemIcon>
+              <ListItemText primary="Decline" />
+            </>,
+          )}
+        </MenuList>
+      </Popover>
+    </>
+  );
+};
 
 const describe = (request: DataAccessRequest) =>
   request.data_type === "photometry"
@@ -150,12 +373,14 @@ const RequestGrid = ({
       headerName: "Status",
       flex: 0.6,
       minWidth: 110,
+      display: "flex",
       renderCell: renderStatus,
     },
     {
       field: "actions",
       headerName: " ",
-      minWidth: direction === "incoming" ? 320 : 120,
+      minWidth: 150,
+      display: "flex",
       filterable: false,
       sortable: false,
       renderCell: renderActions,
@@ -189,6 +414,8 @@ const RequestGrid = ({
         })
       }
       className={classes.root}
+      // Cells are one line tall; vertical padding pushes the text below center.
+      sx={{ "& .MuiDataGrid-cell": { py: 0 } }}
     />
   );
 };
@@ -199,23 +426,23 @@ const DataAccessRequestsPage = () => {
   const [tabIndex, setTabIndex] = useState(0);
   const [answerRequest] = useAnswerDataAccessRequestMutation();
   const [withdrawRequest] = useWithdrawDataAccessRequestMutation();
-  const [targetGroups, setTargetGroups] = useState<Record<number, string>>({});
 
   const answer = async (
     request: DataAccessRequest,
     status: "accepted" | "declined",
+    groupID?: number,
   ) => {
-    const selection = targetGroups[request.id] ?? PRIVATE_GROUP;
     try {
       await answerRequest({
         id: request.id,
         status,
-        groupID: selection === PRIVATE_GROUP ? null : Number(selection),
+        groupID: groupID ?? null,
       }).unwrap();
+      const group = request.shareable_groups.find(({ id }) => id === groupID);
       dispatch(
         showNotification(
           status === "accepted"
-            ? `Shared ${describe(request)} with ${request.requester.username}.`
+            ? `Shared ${describe(request)} with ${group?.name ?? request.requester.username}.`
             : "Request declined.",
         ),
       );
@@ -228,31 +455,10 @@ const DataAccessRequestsPage = () => {
     const request = params.row as DataAccessRequest;
     if (request.status !== "pending") return null;
     return (
-      <div className={classes.actions}>
-        <ShareGroupSelect
-          request={request}
-          value={targetGroups[request.id] ?? PRIVATE_GROUP}
-          onChange={(value) =>
-            setTargetGroups({ ...targetGroups, [request.id]: value })
-          }
-        />
-        <Button
-          primary
-          size="small"
-          onClick={() => answer(request, "accepted")}
-          data-testid={`acceptDataRequestButton${request.id}`}
-        >
-          Share
-        </Button>
-        <Button
-          secondary
-          size="small"
-          onClick={() => answer(request, "declined")}
-          data-testid={`declineDataRequestButton${request.id}`}
-        >
-          Decline
-        </Button>
-      </div>
+      <RespondMenu
+        request={request}
+        onAnswer={(status, groupID) => answer(request, status, groupID)}
+      />
     );
   };
 
@@ -261,7 +467,7 @@ const DataAccessRequestsPage = () => {
     if (request.status !== "pending") return null;
     return (
       <Button
-        secondary
+        variant="outlined"
         size="small"
         onClick={() => withdrawRequest(request.id)}
         data-testid={`withdrawDataRequestButton${request.id}`}

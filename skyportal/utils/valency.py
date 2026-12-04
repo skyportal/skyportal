@@ -1,0 +1,3536 @@
+"""Draft, package, and submit public GCN-style analyses to Valency Hub (CLI API v1)."""
+
+from __future__ import annotations
+
+import csv
+import gzip
+import hashlib
+import io
+import json
+import math
+import re
+import tarfile
+import time
+import zipfile
+from abc import ABC, abstractmethod
+from datetime import UTC, datetime, timezone
+from typing import Any
+from urllib.parse import urlparse
+
+import astropy.units as u
+import requests
+from astropy.coordinates import SkyCoord
+from astropy.time import Time
+
+from .assistant import chat_payload
+from .cosmology import establish_cosmology
+
+VALENCY_HUB_URL = "https://hub.valency.io"
+VALENCY_SUBMIT_URL = "https://hub.valency.io/submit"
+VALENCY_TOKENS_URL = "https://hub.valency.io/account/settings#access-tokens"
+VALENCY_WORK_URL_BASE = "https://hub.valency.io/works"
+VALENCY_CLI_USER_AGENT = "valency-cli/0.1.0"
+
+VALENCY_DEFAULT_PRIMARY_FIELD = "physics-and-astronomy"
+VALENCY_PRIMARY_SUBJECT = "Physics & Astronomy"
+VALENCY_LICENSES = ("CC-BY-4.0", "CC-BY-SA-4.0")
+_LICENSE_ALIASES = {
+    "CC BY 4.0": "CC-BY-4.0",
+    "CC-BY-4.0": "CC-BY-4.0",
+    "CC BY-SA 4.0": "CC-BY-SA-4.0",
+    "CC-BY-SA-4.0": "CC-BY-SA-4.0",
+}
+
+MAX_ARCHIVE_BYTES = 50 * 1024 * 1024  # Valency Hub CLI v1 50 MiB archive cap
+MAX_ARCHIVE_ENTRIES = 1000
+
+# Allowed ancillary hosts enforced by Valency Hub CLI v1.
+ALLOWED_ANCILLARY_HOSTS = frozenset(
+    {
+        "github.com",
+        "raw.githubusercontent.com",
+        "gitlab.com",
+        "codeberg.org",
+        "huggingface.co",
+        "zenodo.org",
+        "figshare.com",
+        "osf.io",
+        "datadryad.org",
+        "dataverse.harvard.edu",
+        "archive.softwareheritage.org",
+    }
+)
+
+# NISO CRediT roles exposed by Valency Hub's Machine Contribution Statement.
+CREDIT_ROLES = (
+    "Conceptualization",
+    "Data curation",
+    "Formal Analysis",
+    "Investigation",
+    "Methodology",
+    "Software",
+    "Validation",
+    "Visualization",
+    "Writing — original draft",
+    "Writing — review & editing",
+)
+DEFAULT_AI_CREDIT_ROLES = ["Writing — original draft", "Formal Analysis"]
+
+# Valency permanent work IDs omit 0, 1, i, l, o: vlnc:W_<8 chars>[_vN].
+_VALENCY_ID_RE = re.compile(
+    r"(?:https?://hub\.valency\.io/works/|vlnc:)?(W_[2-9a-hjkmnp-z]{8})(?:_v(\d+))?(?:/)?$"
+)
+_UUID_RE = re.compile(
+    r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$", re.I
+)
+_SUBMISSION_URL_RE = re.compile(
+    r"^https://hub\.valency\.io/submit/continue/([0-9a-f-]{36})/?$", re.I
+)
+
+SECTION_ORDER = (
+    ("discovery_and_observations", "Introduction and Discovery"),
+    ("photometry_and_spectroscopy", "Observations and Data Analysis"),
+    ("interpretation", "Physical Interpretation"),
+    ("followup_recommendations", "Follow-up Recommendations and Conclusions"),
+)
+
+DRAFT_SYSTEM_PROMPT = """You are an astrophysicist writing a concise, \
+publication-ready, AstroNote / Research-Note / GCN-style paper on an \
+astronomical transient for Valency Hub.
+
+Rules:
+- Ground every numerical value, coordinate, date, magnitude, decay rate, \
+power-law index, spectral index, color, instrument, redshift, classification, \
+model fit, and literature reference strictly in the Verified Facts, Analysis \
+Outputs, and Related Literature provided below. Never invent or extrapolate \
+measurements, distances, or citations.
+- Write in crisp scientific paper prose (like a TNS AstroNote, ApJL Research \
+Note, or GCN analysis), referring naturally to the summary tables and figures \
+(light curve and optical spectra when present). Do not tediously list every \
+row of a table in prose; synthesize the physical story instead.
+- Provide genuine astrophysical interpretation: analyze what the peak \
+luminosity (nu*L_nu), rest-frame timescale, rise constraints, post-peak \
+decline rates and power-law decay index (alpha, F_nu propto t^-alpha), \
+extinction-corrected colors and optical spectral index (beta, F_nu propto \
+nu^-beta), spectroscopy, host/extinction context, and any included Fritz \
+classifier/model outputs (e.g., FLARE, ORACLE, FLEET, NGSF, Fiesta, Redback, \
+MOSFiT, skybot) imply physically.
+- When Related Literature entries are provided as [1], [2], ..., weave relevant \
+context into the Introduction and Physical Interpretation using matching \
+bracketed citations [1], [2] (never invent citation numbers or papers not \
+listed).
+- Clearly separate verified observations from physical hypotheses and explicit \
+caveats (e.g., host extinction, K-corrections, short baseline, missing \
+spectroscopy, or classifier disagreements).
+- In follow-up recommendations, give concrete, phase-appropriate guidance \
+(wavelengths, cadence, or spectroscopic goals) tied to open physical questions.
+- Return a single valid JSON object (no surrounding commentary) with keys:
+  - "title": concise scientific paper title naming the object (and TNS/GCN ID if known)
+  - "abstract": 4-6 sentence publication-style abstract summarizing discovery, key observations, quantitative analysis, and physical interpretation
+  - "sections": object with string values for:
+      "discovery_and_observations",
+      "photometry_and_spectroscopy",
+      "interpretation",
+      "followup_recommendations"
+  - "keywords": array of 3-6 short astronomy keywords
+  - "version_notes": one-sentence note for v1 (e.g. initial public report)
+"""
+
+
+def normalize_license(value: str | None) -> str:
+    """Normalize license names to Valency CLI v1 SPDX identifiers (CC-BY-4.0)."""
+    cleaned = (value or "CC-BY-4.0").strip()
+    if cleaned in _LICENSE_ALIASES:
+        return _LICENSE_ALIASES[cleaned]
+    raise ValueError(
+        f"Unsupported license {value!r}; expected one of {VALENCY_LICENSES}."
+    )
+
+
+def parse_valency_work_ref(ref: str) -> dict[str, Any]:
+    """Parse a Valency Hub work ID, vlnc: permalink, UUID, or submission/work URL."""
+    cleaned = (ref or "").strip()
+    if match := _VALENCY_ID_RE.match(cleaned):
+        work_id = match.group(1)
+        version = int(match.group(2)) if match.group(2) else None
+        suffix = f"{work_id}_v{version}" if version is not None else work_id
+        return {
+            "work_id": work_id,
+            "version": version,
+            "permalink_id": f"vlnc:{suffix}",
+            "url": f"{VALENCY_WORK_URL_BASE}/{suffix}",
+        }
+    if match := _SUBMISSION_URL_RE.match(cleaned):
+        sub_id = match.group(1).lower()
+        return {
+            "work_id": sub_id,
+            "version": None,
+            "permalink_id": f"valency-draft:{sub_id}",
+            "url": f"{VALENCY_HUB_URL}/submit/continue/{sub_id}",
+        }
+    if _UUID_RE.match(cleaned):
+        uid = cleaned.lower()
+        return {
+            "work_id": uid,
+            "version": None,
+            "permalink_id": f"valency-work:{uid}",
+            "url": f"{VALENCY_HUB_URL}/works/{uid}",
+        }
+    raise ValueError(
+        "Invalid Valency work reference. Expected W_v57sv5av, vlnc:W_v57sv5av_v1, "
+        "a work UUID, or a hub.valency.io work/submission URL."
+    )
+
+
+def _validate_hub_url(hub_url: str) -> str:
+    """Enforce HTTPS (plain HTTP allowed only on localhost, matching valency-cli)."""
+    parsed = urlparse((hub_url or VALENCY_HUB_URL).strip())
+    host = (parsed.hostname or "").lower()
+    if parsed.scheme == "https" and host:
+        return f"{parsed.scheme}://{parsed.netloc}".rstrip("/")
+    if parsed.scheme == "http" and host in ("localhost", "127.0.0.1", "::1"):
+        return f"{parsed.scheme}://{parsed.netloc}".rstrip("/")
+    raise ValueError(
+        f"Valency Hub URL must use https:// (got {hub_url!r}). "
+        "Plain http:// is permitted only for localhost."
+    )
+
+
+def _mjd_to_iso(mjd: float | None) -> str | None:
+    if mjd is None:
+        return None
+    try:
+        val = float(mjd)
+        if not math.isfinite(val):
+            return None
+        return Time(val, format="mjd", scale="utc").iso[:19] + " UTC"
+    except Exception:
+        return None
+
+
+def _finite(val: Any) -> float | None:
+    if val is None or isinstance(val, bool):
+        return None
+    try:
+        f = float(val)
+    except (TypeError, ValueError):
+        return None
+    return f if math.isfinite(f) else None
+
+
+def _format_coords(ra: float | None, dec: float | None) -> dict[str, str | None]:
+    if ra is None or dec is None:
+        return {"hms": None, "dms": None, "sexagesimal": None}
+    coord = SkyCoord(ra=ra * u.deg, dec=dec * u.deg, frame="icrs")
+    hms = coord.ra.to_string(unit=u.hourangle, sep=":", precision=2, pad=True)
+    dms = coord.dec.to_string(
+        unit=u.deg, sep=":", precision=1, alwayssign=True, pad=True
+    )
+    return {"hms": hms, "dms": dms, "sexagesimal": f"{hms} {dms}"}
+
+
+# Standard R_V = 3.1 Milky Way extinction ratios A_lambda / E(B-V) and
+# effective wavelengths (Angstrom) for broad optical bands.
+_MW_A_OVER_EBV = {"g": 3.303, "r": 2.285, "i": 1.698}
+_BAND_EFF_WAVELENGTH_A = {"g": 4770.0, "r": 6231.0, "i": 7625.0}
+
+
+def _canonical_band(filt: str) -> str | None:
+    """Map survey filter names to broad optical bands (g, r, i) for color pairs."""
+    lower = (filt or "").lower()
+    for band in ("g", "r", "i"):
+        if (
+            lower == band
+            or lower.endswith(f"::{band}")
+            or lower
+            in (
+                f"ztf{band}",
+                f"sdss{band}",
+                f"lsst{band}",
+            )
+        ):
+            return band
+    return None
+
+
+def _fit_powerlaw_alpha(pts: list[tuple[float, float]], t0: float) -> float | None:
+    """Fit F_nu propto (t - t0)^(-alpha) via OLS on m = c + 2.5*alpha*log10(t - t0)."""
+    xs = []
+    ys = []
+    for t, m in pts:
+        dt = t - t0
+        if dt > 0.05:
+            xs.append(2.5 * math.log10(dt))
+            ys.append(m)
+    if len(xs) < 2:
+        return None
+    mx = sum(xs) / len(xs)
+    my = sum(ys) / len(ys)
+    denom = sum((x - mx) ** 2 for x in xs)
+    if denom < 1e-6:
+        return None
+    num = sum((x - mx) * (y - my) for x, y in zip(xs, ys))
+    return round(num / denom, 2)
+
+
+def _compute_lightcurve_diagnostics(
+    detections: list[dict[str, Any]],
+    by_filter: dict[str, list[dict[str, Any]]],
+    redshift: float | None,
+    peak_abs_mag: float | None,
+    *,
+    ebv: float | None = None,
+    last_nondet_mjd: float | None = None,
+) -> dict[str, Any]:
+    """Compute deterministic photometric evolution diagnostics for interpretation."""
+    diag: dict[str, Any] = {
+        "obs_baseline_days": None,
+        "rest_baseline_days": None,
+        "rise_upper_bound_days": None,
+        "decline_rates": [],
+        "colors": [],
+        "optical_spectral_index_beta": None,
+        "approx_peak_luminosity_erg_s": None,
+    }
+    if not detections:
+        return diag
+
+    first_mjd = float(detections[0]["mjd"])
+    obs_span = float(detections[-1]["mjd"]) - first_mjd
+    diag["obs_baseline_days"] = round(obs_span, 2)
+    if redshift is not None and redshift > 0:
+        diag["rest_baseline_days"] = round(obs_span / (1.0 + redshift), 2)
+
+    if last_nondet_mjd is not None and last_nondet_mjd < first_mjd:
+        diag["rise_upper_bound_days"] = round(first_mjd - last_nondet_mjd, 2)
+
+    # Reference epoch t0 for temporal power-law fits F_nu propto (t - t0)^(-alpha).
+    if last_nondet_mjd is not None and 0.0 < (first_mjd - last_nondet_mjd) <= 5.0:
+        t0_ref = 0.5 * (last_nondet_mjd + first_mjd)
+    else:
+        t0_ref = first_mjd - 0.5
+
+    if peak_abs_mag is not None:
+        # Approximate optical nu*L_nu (at ~6200 A) from absolute AB magnitude:
+        # L_nu = 4*pi*(10 pc)^2 * 10^(-0.4*(M_AB + 48.6)), nu ~ 4.84e14 Hz.
+        l_nu = 4.345e20 * (10.0 ** (-0.4 * peak_abs_mag))
+        diag["approx_peak_luminosity_erg_s"] = float(f"{l_nu * 4.84e14:.2e}")
+
+    # Post-peak decline rates (mag/day) and power-law decay indices alpha.
+    rates = []
+    for filt, pts in sorted(by_filter.items()):
+        good = [p for p in pts if (_finite(p.get("magerr")) or 0.0) < 5.0]
+        if len(good) < 3:
+            continue
+        peak_idx = min(range(len(good)), key=lambda i: float(good[i]["mag"]))
+        peak = good[peak_idx]
+        peak_mjd = float(peak["mjd"])
+        peak_mag = float(peak["mag"])
+        post = [p for p in good[peak_idx + 1 :] if float(p["mjd"]) - peak_mjd >= 0.5]
+        if not post:
+            continue
+        last_pt = post[-1]
+        dt_total = float(last_pt["mjd"]) - peak_mjd
+        dm_total = float(last_pt["mag"]) - peak_mag
+        overall_alpha = _fit_powerlaw_alpha(
+            [(peak_mjd, peak_mag)] + [(float(p["mjd"]), float(p["mag"])) for p in post],
+            t0_ref,
+        )
+        entry: dict[str, Any] = {
+            "filter": filt,
+            "n_post_peak": len(post),
+            "post_peak_days": round(dt_total, 2),
+            "overall_rate_mag_per_day": round(dm_total / dt_total, 4),
+        }
+        if overall_alpha is not None:
+            entry["overall_powerlaw_alpha"] = overall_alpha
+        early_pts = [p for p in post if 0.5 <= (float(p["mjd"]) - peak_mjd) <= 15.0]
+        if early_pts:
+            e_pt = early_pts[-1]
+            dt_early = float(e_pt["mjd"]) - peak_mjd
+            entry["early_rate_mag_per_day"] = round(
+                (float(e_pt["mag"]) - peak_mag) / dt_early, 4
+            )
+            entry["early_window_days"] = round(dt_early, 2)
+            early_alpha = _fit_powerlaw_alpha(
+                [(peak_mjd, peak_mag)]
+                + [(float(p["mjd"]), float(p["mag"])) for p in early_pts],
+                t0_ref,
+            )
+            if early_alpha is not None:
+                entry["early_powerlaw_alpha"] = early_alpha
+        rates.append(entry)
+    # Keep the top 4 best-sampled post-peak bands to avoid prompt bloat.
+    rates.sort(key=lambda r: -r["n_post_peak"])
+    diag["decline_rates"] = rates[:4]
+
+    # Quasi-simultaneous optical colors (g-r, r-i) within 1.0 day + optical
+    # spectral index beta (F_nu propto nu^-beta) after MW extinction correction.
+    by_broad: dict[str, list[tuple[float, float]]] = {}
+    for p in detections:
+        if (_finite(p.get("magerr")) or 0.0) >= 2.0:
+            continue
+        b = _canonical_band(str(p.get("filter") or ""))
+        if b:
+            by_broad.setdefault(b, []).append((float(p["mjd"]), float(p["mag"])))
+
+    colors = []
+    for b1, b2 in (("g", "r"), ("r", "i")):
+        pts1 = by_broad.get(b1) or []
+        pts2 = by_broad.get(b2) or []
+        if not pts1 or not pts2:
+            continue
+        pairs = []
+        for t1, m1 in pts1:
+            nearest = min(pts2, key=lambda x: abs(x[0] - t1))
+            if abs(nearest[0] - t1) <= 0.25:
+                pairs.append((t1, round(m1 - nearest[1], 2)))
+        if not pairs:
+            continue
+        first_t, first_c = pairs[0]
+        last_t, last_c = pairs[-1]
+        mw_excess = (
+            (_MW_A_OVER_EBV[b1] - _MW_A_OVER_EBV[b2]) * ebv if ebv is not None else 0.0
+        )
+        first_c0 = round(first_c - mw_excess, 2)
+        denom = 2.5 * math.log10(
+            _BAND_EFF_WAVELENGTH_A[b2] / _BAND_EFF_WAVELENGTH_A[b1]
+        )
+        beta_first = round(first_c0 / denom, 2)
+        c_entry: dict[str, Any] = {
+            "color": f"{b1}-{b2}",
+            "n_epochs": len(pairs),
+            "first_mjd": round(first_t, 2),
+            "first_mag": first_c,
+            "first_mw_corrected_mag": first_c0,
+            "first_spectral_index_beta": beta_first,
+        }
+        if last_t - first_t >= 2.0:
+            last_c0 = round(last_c - mw_excess, 2)
+            c_entry["latest_mjd"] = round(last_t, 2)
+            c_entry["latest_mag"] = last_c
+            c_entry["latest_mw_corrected_mag"] = last_c0
+            c_entry["delta_mag"] = round(last_c - first_c, 2)
+            c_entry["latest_spectral_index_beta"] = round(last_c0 / denom, 2)
+        colors.append(c_entry)
+        if diag["optical_spectral_index_beta"] is None:
+            diag["optical_spectral_index_beta"] = beta_first
+    diag["colors"] = colors
+    return diag
+
+
+def _fmt_param_val(val: Any) -> str | None:
+    """Format a scalar fit parameter compactly for prose/tables."""
+    if isinstance(val, bool) or val is None:
+        return None
+    if isinstance(val, int):
+        return str(val)
+    if isinstance(val, float):
+        if not math.isfinite(val):
+            return None
+        av = abs(val)
+        if av == 0.0:
+            return "0"
+        if av >= 1e5 or av < 1e-3:
+            return f"{val:.2e}"
+        if av >= 100:
+            return f"{val:.1f}"
+        return f"{val:.3f}"
+    if isinstance(val, str):
+        cleaned = val.strip()
+        return cleaned[:80] if cleaned else None
+    return None
+
+
+def summarize_analysis_results(service_name: str, results: Any) -> dict[str, Any]:
+    """Extract compact physical model parameters from a SkyPortal ObjAnalysis results payload."""
+    if not isinstance(results, dict) or not results:
+        return {"model": None, "parameters": {}, "summary_line": ""}
+
+    params: dict[str, str] = {}
+    model_name: str | None = None
+
+    # 1. Redback (source + medians + log_evidence)
+    if isinstance(results.get("medians"), dict):
+        model_name = str(results.get("source") or results.get("model") or "redback")
+        for k, v in list(results["medians"].items())[:8]:
+            fv = _fmt_param_val(v)
+            if fv is not None:
+                params[str(k)] = fv
+        lz = _finite(results.get("log_evidence"))
+        if lz is not None:
+            lze = _finite(results.get("log_evidence_error"))
+            params["lnZ"] = (
+                f"{lz:.2f} +/- {lze:.2f}" if lze is not None else f"{lz:.2f}"
+            )
+
+    # 2. MOSFiT (model + posterior_medians)
+    elif isinstance(results.get("posterior_medians"), dict):
+        model_name = str(results.get("model") or "mosfit")
+        preferred = (
+            "mejecta",
+            "fnickel",
+            "vejecta",
+            "temperature",
+            "reference_texplosion",
+            "avhost",
+            "nhhost",
+            "kappa",
+        )
+        pm = results["posterior_medians"]
+        ordered_keys = [k for k in preferred if k in pm] + [
+            k for k in pm if k not in preferred
+        ]
+        for k in ordered_keys[:8]:
+            fv = _fmt_param_val(pm[k])
+            if fv is not None:
+                params[str(k)] = fv
+
+    # 3. Fiesta grouped surrogate fits (models: {ModelName: {param: val}})
+    elif isinstance(results.get("models"), dict):
+        fitted_models = [
+            (mname, mvals)
+            for mname, mvals in results["models"].items()
+            if isinstance(mvals, dict) and mvals
+        ]
+        if fitted_models:
+            model_name = ", ".join(m for m, _ in fitted_models[:4])
+            for mname, mvals in fitted_models[:4]:
+                short_m = mname.replace("Model", "")
+                bits = []
+                for k, v in list(mvals.items())[:4]:
+                    fv = _fmt_param_val(v)
+                    if fv is not None:
+                        bits.append(f"{k}={fv}")
+                if bits:
+                    params[short_m] = ", ".join(bits)
+
+    # 4. jax-snana / sncosmo SALT fits (PKMJD, x1, c, mB, chi_squared/ndof)
+    elif "x1" in results and "c" in results:
+        model_name = str(results.get("source") or results.get("model") or "SALT")
+        for key in ("PKMJD", "x1", "c", "mB"):
+            val = _finite(results.get(key))
+            if val is None:
+                continue
+            err = _finite(results.get(f"{key}_err"))
+            params[key] = (
+                f"{val:.3f} +/- {err:.3f}" if err is not None else f"{val:.3f}"
+            )
+        chi2 = _finite(results.get("chi_squared"))
+        ndof = _finite(results.get("ndof"))
+        if chi2 is not None and ndof is not None and ndof > 0:
+            params["chi2/dof"] = f"{chi2 / ndof:.2f}"
+
+    # 5. SNID-SAGE spectral classification (classification + template_matches)
+    elif (
+        isinstance(results.get("classification"), dict)
+        and "template_matches" in results
+    ):
+        cls_obj = results["classification"]
+        model_name = "SNID-SAGE"
+        sn_type = " ".join(
+            str(x) for x in (cls_obj.get("type"), cls_obj.get("subtype")) if x
+        ).strip()
+        if sn_type:
+            params["type"] = sn_type
+        if _finite(cls_obj.get("redshift")) is not None:
+            params["z"] = f"{float(cls_obj['redshift']):.4f}"
+        age = _finite(cls_obj.get("age"))
+        if age is not None:
+            age_err = _finite(cls_obj.get("age_error"))
+            params["phase_d"] = (
+                f"{age:+.1f} +/- {age_err:.1f}"
+                if age_err is not None
+                else f"{age:+.1f}"
+            )
+        if cls_obj.get("match_quality"):
+            params["quality"] = str(cls_obj["match_quality"])
+        matches = results.get("template_matches") or []
+        if matches and isinstance(matches[0], dict) and matches[0].get("template"):
+            params["top_template"] = str(matches[0]["template"])
+
+    # 6. NGSF spectral template matching (passes.*.rows[0])
+    elif isinstance(results.get("passes"), dict):
+        model_name = "NGSF"
+        top_row = None
+        for p_val in results["passes"].values():
+            rows = p_val.get("rows") if isinstance(p_val, dict) else None
+            if isinstance(rows, list) and rows and isinstance(rows[0], dict):
+                top_row = rows[0]
+                break
+        if top_row:
+            for src_k, dst_k in (
+                ("SN", "template"),
+                ("GALAXY", "host_template"),
+                ("Z", "z"),
+                ("Phase", "phase_d"),
+                ("Frac(SN)", "frac_sn"),
+            ):
+                fv = _fmt_param_val(top_row.get(src_k))
+                if fv is not None:
+                    params[dst_k] = fv
+
+    # 7. Probabilistic classifiers (ORACLE, FLEET, etc.)
+    elif isinstance(results.get("probabilities"), dict):
+        model_name = str(results.get("model") or service_name)
+        if results.get("predicted"):
+            params["predicted"] = str(results["predicted"])
+        probs = [
+            (str(k), _finite(v))
+            for k, v in results["probabilities"].items()
+            if _finite(v) is not None
+        ]
+        probs.sort(key=lambda x: -(x[1] or 0.0))
+        if probs:
+            params["top_classes"] = ", ".join(
+                f"{k}={v:.2f}" for k, v in probs[:3] if v is not None
+            )
+
+    # 8. Generic scalar fallback for other SkyPortal fitters (PeriodFind, PyGRB, etc.)
+    else:
+        model_name = (
+            str(results.get("model") or results.get("source"))
+            if (results.get("model") or results.get("source"))
+            else None
+        )
+        skip = {
+            "resource_id",
+            "n_rows_input",
+            "context_error",
+            "errors",
+            "fixed_z_skipped_as_duplicate",
+        }
+        for k, v in results.items():
+            if k in skip or isinstance(v, (dict, list)):
+                continue
+            fv = _fmt_param_val(v)
+            if fv is not None:
+                params[str(k)] = fv
+            if len(params) >= 6:
+                break
+
+    summary_line = "; ".join(f"{k}={v}" for k, v in params.items())
+    return {
+        "model": model_name,
+        "parameters": params,
+        "summary_line": summary_line[:400],
+    }
+
+
+def extract_source_facts(
+    source: dict[str, Any],
+    *,
+    photometry: list[dict[str, Any]] | None = None,
+    spectroscopy: list[dict[str, Any]] | None = None,
+    classifications: list[dict[str, Any]] | None = None,
+    gcn_events: list[dict[str, Any]] | None = None,
+    analyses: list[dict[str, Any]] | None = None,
+    agent_comments: list[dict[str, Any]] | None = None,
+    literature: list[dict[str, Any]] | None = None,
+    include_summary: bool = True,
+    public_page_url: str | None = None,
+) -> dict[str, Any]:
+    """Compute verified, public-scoped facts about a source for drafting."""
+    obj_id = source.get("id") or "unknown"
+    ra = _finite(source.get("ra"))
+    dec = _finite(source.get("dec"))
+    coords = _format_coords(ra, dec)
+    redshift = _finite(source.get("redshift"))
+    redshift_error = _finite(source.get("redshift_error"))
+    dm = _finite(source.get("dm"))
+    dl_mpc = _finite(source.get("luminosity_distance"))
+    ebv = _finite(source.get("ebv"))
+    tns_name = source.get("tns_name") or None
+
+    if dm is None and redshift is not None and redshift > 0:
+        cosmo = establish_cosmology()
+        dm = float(cosmo.distmod(redshift).value)
+        if dl_mpc is None:
+            dl_mpc = float(cosmo.luminosity_distance(redshift).to_value(u.Mpc))
+
+    phot = list(photometry or [])
+    detections = [
+        p
+        for p in phot
+        if _finite(p.get("mag")) is not None and _finite(p.get("mjd")) is not None
+    ]
+    upper_limits = [
+        p
+        for p in phot
+        if _finite(p.get("mag")) is None
+        and _finite(p.get("limiting_mag")) is not None
+        and _finite(p.get("mjd")) is not None
+    ]
+    detections.sort(key=lambda p: float(p["mjd"]))
+    upper_limits.sort(key=lambda p: float(p["mjd"]))
+
+    by_filter: dict[str, list[dict[str, Any]]] = {}
+    instruments: set[str] = set()
+    for p in phot:
+        if p.get("instrument_name"):
+            instruments.add(str(p["instrument_name"]))
+    for p in detections:
+        by_filter.setdefault(str(p.get("filter") or "unknown"), []).append(p)
+
+    band_summaries: list[dict[str, Any]] = []
+    brightest_overall: dict[str, Any] | None = None
+    for filt in sorted(by_filter):
+        pts = by_filter[filt]
+        brightest = min(pts, key=lambda p: float(p["mag"]))
+        latest = pts[-1]
+        entry = {
+            "filter": filt,
+            "n_detections": len(pts),
+            "first_mjd": round(float(pts[0]["mjd"]), 4),
+            "first_utc": _mjd_to_iso(pts[0]["mjd"]),
+            "last_mjd": round(float(latest["mjd"]), 4),
+            "last_utc": _mjd_to_iso(latest["mjd"]),
+            "peak_mag": round(float(brightest["mag"]), 3),
+            "peak_magerr": (
+                round(float(brightest["magerr"]), 3)
+                if _finite(brightest.get("magerr")) is not None
+                else None
+            ),
+            "peak_mjd": round(float(brightest["mjd"]), 4),
+            "peak_utc": _mjd_to_iso(brightest["mjd"]),
+            "latest_mag": round(float(latest["mag"]), 3),
+            "latest_magerr": (
+                round(float(latest["magerr"]), 3)
+                if _finite(latest.get("magerr")) is not None
+                else None
+            ),
+        }
+        band_summaries.append(entry)
+        if (
+            brightest_overall is None
+            or entry["peak_mag"] < brightest_overall["peak_mag"]
+        ):
+            brightest_overall = entry
+
+    first_det = detections[0] if detections else None
+    last_det = detections[-1] if detections else None
+    last_nondet_before_first = None
+    if first_det is not None:
+        first_mjd = float(first_det["mjd"])
+        prior_limits = [u_pt for u_pt in upper_limits if float(u_pt["mjd"]) < first_mjd]
+        if prior_limits:
+            last_nondet_before_first = prior_limits[-1]
+
+    peak_abs_mag = None
+    if brightest_overall is not None and dm is not None:
+        peak_abs_mag = round(brightest_overall["peak_mag"] - dm, 2)
+
+    diagnostics = _compute_lightcurve_diagnostics(
+        detections,
+        by_filter,
+        redshift,
+        peak_abs_mag,
+        ebv=ebv,
+        last_nondet_mjd=(
+            float(last_nondet_before_first["mjd"])
+            if last_nondet_before_first is not None
+            else None
+        ),
+    )
+
+    spec_summaries: list[dict[str, Any]] = []
+    for spec in spectroscopy or []:
+        waves = spec.get("wavelengths") or []
+        wmin = round(float(min(waves)), 1) if waves else None
+        wmax = round(float(max(waves)), 1) if waves else None
+        spec_summaries.append(
+            {
+                "id": spec.get("id"),
+                "instrument": spec.get("instrument") or "unknown",
+                "telescope": spec.get("telescope") or "unknown",
+                "observed_at": spec.get("observed_at"),
+                "wavelength_min_angstrom": wmin,
+                "wavelength_max_angstrom": wmax,
+                "type": spec.get("type"),
+                "label": spec.get("label"),
+            }
+        )
+
+    class_summaries: list[dict[str, Any]] = []
+    for cls in classifications or []:
+        label = cls.get("classification")
+        if not label:
+            continue
+        class_summaries.append(
+            {
+                "classification": str(label),
+                "probability": _finite(cls.get("probability")),
+                "ml": bool(cls.get("ml")),
+                "taxonomy": cls.get("taxname"),
+            }
+        )
+    class_summaries.sort(
+        key=lambda c: (
+            c["ml"],
+            -(c["probability"] if c["probability"] is not None else -1.0),
+        )
+    )
+
+    gcn_summaries = [
+        {
+            "dateobs": (
+                g["dateobs"].isoformat()
+                if isinstance(g["dateobs"], datetime)
+                else str(g["dateobs"])
+            ),
+            "tags": list(g.get("tags") or []),
+            "aliases": list(g.get("aliases") or []),
+        }
+        for g in (gcn_events or [])
+        if g.get("dateobs")
+    ]
+
+    summary_text = (source.get("summary") or "").strip() if include_summary else ""
+
+    analysis_summaries: list[dict[str, Any]] = []
+    for anl in analyses or []:
+        svc_name = str(anl.get("service_name") or anl.get("name") or "Analysis Service")
+        msg = (anl.get("status_message") or anl.get("summary") or "").strip()
+        res_summary = summarize_analysis_results(svc_name, anl.get("results"))
+        if not msg and not res_summary["summary_line"]:
+            continue
+        analysis_summaries.append(
+            {
+                "id": anl.get("id"),
+                "service_name": svc_name,
+                "analysis_type": anl.get("analysis_type"),
+                "status_message": msg[:600],
+                "model": res_summary["model"],
+                "parameters": res_summary["parameters"],
+                "parameter_summary": res_summary["summary_line"],
+                "created_at": anl.get("created_at"),
+            }
+        )
+
+    agent_comment_summaries: list[dict[str, Any]] = []
+    for cmt in agent_comments or []:
+        text = (cmt.get("text") or "").strip()
+        if not text:
+            continue
+        agent_comment_summaries.append(
+            {
+                "origin": cmt.get("origin") or "bot",
+                "created_at": cmt.get("created_at"),
+                "text": text[:1500],
+            }
+        )
+
+    literature_summaries: list[dict[str, Any]] = []
+    for paper in (literature or [])[:5]:
+        title = (paper.get("title") or "").strip()
+        if not title:
+            continue
+        year = paper.get("year")
+        if not year and paper.get("date"):
+            m_yr = re.match(r"(\d{4})", str(paper["date"]))
+            if m_yr:
+                year = m_yr.group(1)
+        authors_list = list(paper.get("authors") or [])[:4]
+        if not authors_list and paper.get("first_author"):
+            authors_list = [str(paper["first_author"])]
+        abstract_snippet = (paper.get("abstract") or "").strip()[:320]
+        literature_summaries.append(
+            {
+                "title": title[:260],
+                "year": year,
+                "bibcode": paper.get("bibcode"),
+                "arxiv_id": paper.get("arxiv_id"),
+                "valency_id": paper.get("valency_id"),
+                "url": paper.get("url") or paper.get("valency_url"),
+                "authors": authors_list,
+                "abstract": abstract_snippet or None,
+                "source": paper.get("source") or "valency",
+            }
+        )
+
+    lines = [f"Object ID: {obj_id}"]
+    if tns_name:
+        lines.append(f"TNS Name: {tns_name}")
+    if ra is not None and dec is not None:
+        lines.append(
+            f"ICRS Coordinates: RA = {ra:.6f} deg, Dec = {dec:.6f} deg "
+            f"({coords['sexagesimal']})"
+        )
+    gal_lon = _finite(source.get("gal_lon"))
+    gal_lat = _finite(source.get("gal_lat"))
+    if gal_lon is not None and gal_lat is not None:
+        lines.append(
+            f"Galactic Coordinates: l = {gal_lon:.4f} deg, b = {gal_lat:.4f} deg"
+        )
+    if ebv is not None:
+        lines.append(f"Galactic Extinction: E(B-V) = {ebv:.3f} mag")
+    if redshift is not None:
+        z_str = (
+            f"z = {redshift:.5f} +/- {redshift_error:.5f}"
+            if redshift_error is not None
+            else f"z = {redshift:.5f}"
+        )
+        if dm is not None and dl_mpc is not None:
+            z_str += f" (distance modulus mu = {dm:.2f} mag, d_L = {dl_mpc:.1f} Mpc)"
+        lines.append(f"Redshift: {z_str}")
+    else:
+        lines.append("Redshift: unknown")
+
+    if detections:
+        lines.append(
+            f"Photometry: {len(detections)} detections and {len(upper_limits)} upper limits "
+            f"across {len(band_summaries)} filter(s) from {', '.join(sorted(instruments)) or 'unknown instrument'}."
+        )
+        lines.append(
+            f"First detection: MJD {float(first_det['mjd']):.4f} ({_mjd_to_iso(first_det['mjd'])}), "
+            f"{first_det.get('filter')} = {float(first_det['mag']):.2f} AB mag."
+        )
+        lines.append(
+            f"Latest detection: MJD {float(last_det['mjd']):.4f} ({_mjd_to_iso(last_det['mjd'])}), "
+            f"{last_det.get('filter')} = {float(last_det['mag']):.2f} AB mag."
+        )
+        if last_nondet_before_first is not None:
+            dt_days = float(first_det["mjd"]) - float(last_nondet_before_first["mjd"])
+            lines.append(
+                f"Last non-detection prior to discovery: MJD {float(last_nondet_before_first['mjd']):.4f} "
+                f"({dt_days:.2f} days prior), {last_nondet_before_first.get('filter')} > "
+                f"{float(last_nondet_before_first['limiting_mag']):.2f} AB mag."
+            )
+        for band in band_summaries:
+            err_txt = (
+                f" +/- {band['peak_magerr']:.2f}"
+                if band["peak_magerr"] is not None
+                else ""
+            )
+            lines.append(
+                f"Band {band['filter']}: {band['n_detections']} detections, peak "
+                f"{band['peak_mag']:.2f}{err_txt} AB mag at MJD {band['peak_mjd']:.4f} "
+                f"({band['peak_utc']})."
+            )
+        if peak_abs_mag is not None and brightest_overall is not None:
+            lum_part = (
+                f" (approximate optical nu*L_nu ~ {diagnostics['approx_peak_luminosity_erg_s']:.2e} erg/s)"
+                if diagnostics.get("approx_peak_luminosity_erg_s")
+                else ""
+            )
+            lines.append(
+                f"Peak absolute magnitude (uncorrected for extinction/K-correction): "
+                f"M_{brightest_overall['filter']} = {peak_abs_mag:.2f} AB mag{lum_part}."
+            )
+        if diagnostics.get("obs_baseline_days") is not None:
+            rest_part = (
+                f" ({diagnostics['rest_baseline_days']:.2f} d rest-frame)"
+                if diagnostics.get("rest_baseline_days") is not None
+                else ""
+            )
+            lines.append(
+                f"Observed detection baseline: {diagnostics['obs_baseline_days']:.2f} d{rest_part}."
+            )
+        for rate in diagnostics.get("decline_rates") or []:
+            alpha_part = (
+                f", power-law alpha={rate['overall_powerlaw_alpha']:.2f}"
+                if "overall_powerlaw_alpha" in rate
+                else ""
+            )
+            early_alpha = (
+                f", alpha={rate['early_powerlaw_alpha']:.2f}"
+                if "early_powerlaw_alpha" in rate
+                else ""
+            )
+            early_part = (
+                f"; early ({rate['early_window_days']:.1f} d post-peak): "
+                f"{rate['early_rate_mag_per_day']:+.3f} mag/day{early_alpha}"
+                if "early_rate_mag_per_day" in rate
+                else ""
+            )
+            lines.append(
+                f"Post-peak evolution in {rate['filter']}: "
+                f"{rate['overall_rate_mag_per_day']:+.3f} mag/day over {rate['post_peak_days']:.1f} d"
+                f"{alpha_part}{early_part}."
+            )
+        for col in diagnostics.get("colors") or []:
+            beta_part = (
+                f", MW-corrected ({col['color']})_0={col['first_mw_corrected_mag']:+.2f} mag, "
+                f"spectral index beta={col['first_spectral_index_beta']:+.2f}"
+                if "first_spectral_index_beta" in col
+                else ""
+            )
+            if "latest_mag" in col:
+                lines.append(
+                    f"Quasi-simultaneous {col['color']} color: {col['first_mag']:+.2f} mag "
+                    f"(MJD {col['first_mjd']}{beta_part}) evolving to {col['latest_mag']:+.2f} mag "
+                    f"(MJD {col['latest_mjd']}, delta={col['delta_mag']:+.2f} mag across {col['n_epochs']} epochs)."
+                )
+            else:
+                lines.append(
+                    f"Quasi-simultaneous {col['color']} color: {col['first_mag']:+.2f} mag "
+                    f"(MJD {col['first_mjd']}{beta_part})."
+                )
+    else:
+        lines.append("Photometry: no public detections included.")
+
+    if spec_summaries:
+        lines.append(f"Spectroscopy: {len(spec_summaries)} spectrum/spectra available:")
+        for sp in spec_summaries:
+            wrange = (
+                f", {sp['wavelength_min_angstrom']:.0f}-{sp['wavelength_max_angstrom']:.0f} A"
+                if sp["wavelength_min_angstrom"] is not None
+                else ""
+            )
+            lines.append(
+                f"  - {sp['telescope']}/{sp['instrument']} on {sp['observed_at']}{wrange}"
+            )
+    else:
+        lines.append("Spectroscopy: none included.")
+
+    if class_summaries:
+        cls_bits = []
+        for c in class_summaries[:10]:
+            prob = (
+                f" (p={c['probability']:.2f})" if c["probability"] is not None else ""
+            )
+            kind = "ML" if c["ml"] else "human"
+            cls_bits.append(f"{c['classification']}{prob} [{kind}]")
+        lines.append("Classifications: " + "; ".join(cls_bits))
+    else:
+        lines.append("Classifications: none included.")
+
+    if gcn_summaries:
+        gcn_bits = []
+        for g in gcn_summaries:
+            alias_str = f" ({', '.join(g['aliases'])})" if g["aliases"] else ""
+            tag_str = f" [{', '.join(g['tags'][:4])}]" if g["tags"] else ""
+            gcn_bits.append(f"{g['dateobs']}{alias_str}{tag_str}")
+        lines.append("Associated GCN events: " + "; ".join(gcn_bits))
+
+    if analysis_summaries:
+        lines.append("Automated SkyPortal/Fritz model fits & analysis service results:")
+        for anl in analysis_summaries:
+            model_part = f" [{anl['model']}]" if anl.get("model") else ""
+            param_part = (
+                f" | Fitted parameters: {anl['parameter_summary']}"
+                if anl.get("parameter_summary")
+                else ""
+            )
+            lines.append(
+                f"  - {anl['service_name']}{model_part}: {anl['status_message']}{param_part}"
+            )
+
+    if agent_comment_summaries:
+        lines.append("Automated agent readings / synthesis comments:")
+        for cmt in agent_comment_summaries:
+            lines.append(f"  - [{cmt['origin']}]: {cmt['text']}")
+
+    if literature_summaries:
+        lines.append(
+            "Related Literature retrieved via Valency Bond (cite inline as [1], [2], ... if relevant):"
+        )
+        for idx, paper in enumerate(literature_summaries, start=1):
+            auth = ", ".join(paper["authors"]) if paper["authors"] else "et al."
+            yr = f" ({paper['year']})" if paper.get("year") else ""
+            ref_id = (
+                f"arXiv:{paper['arxiv_id']}"
+                if paper.get("arxiv_id")
+                else (
+                    paper.get("bibcode")
+                    or paper.get("valency_id")
+                    or paper.get("url")
+                    or ""
+                )
+            )
+            abs_part = (
+                f" — Abstract: {paper['abstract']}" if paper.get("abstract") else ""
+            )
+            lines.append(
+                f'  [{idx}] {auth}{yr}: "{paper["title"]}" {ref_id}{abs_part}'.strip()
+            )
+
+    if summary_text:
+        lines.append(f"Existing SkyPortal summary: {summary_text}")
+    if public_page_url:
+        lines.append(f"SkyPortal Public Source Page: {public_page_url}")
+
+    return {
+        "obj_id": obj_id,
+        "tns_name": tns_name,
+        "ra": round(ra, 6) if ra is not None else None,
+        "dec": round(dec, 6) if dec is not None else None,
+        "coords": coords,
+        "gal_lon": round(gal_lon, 4) if gal_lon is not None else None,
+        "gal_lat": round(gal_lat, 4) if gal_lat is not None else None,
+        "ebv": round(ebv, 3) if ebv is not None else None,
+        "redshift": redshift,
+        "redshift_error": redshift_error,
+        "dm": round(dm, 3) if dm is not None else None,
+        "luminosity_distance_mpc": round(dl_mpc, 2) if dl_mpc is not None else None,
+        "peak_abs_mag": peak_abs_mag,
+        "diagnostics": diagnostics,
+        "n_detections": len(detections),
+        "n_upper_limits": len(upper_limits),
+        "instruments": sorted(instruments),
+        "bands": band_summaries,
+        "first_detection": (
+            {
+                "mjd": round(float(first_det["mjd"]), 4),
+                "utc": _mjd_to_iso(first_det["mjd"]),
+                "filter": first_det.get("filter"),
+                "mag": round(float(first_det["mag"]), 3),
+            }
+            if first_det
+            else None
+        ),
+        "last_detection": (
+            {
+                "mjd": round(float(last_det["mjd"]), 4),
+                "utc": _mjd_to_iso(last_det["mjd"]),
+                "filter": last_det.get("filter"),
+                "mag": round(float(last_det["mag"]), 3),
+            }
+            if last_det
+            else None
+        ),
+        "last_nondetection": (
+            {
+                "mjd": round(float(last_nondet_before_first["mjd"]), 4),
+                "utc": _mjd_to_iso(last_nondet_before_first["mjd"]),
+                "filter": last_nondet_before_first.get("filter"),
+                "limiting_mag": round(
+                    float(last_nondet_before_first["limiting_mag"]), 3
+                ),
+            }
+            if last_nondet_before_first
+            else None
+        ),
+        "spectroscopy": spec_summaries,
+        "classifications": class_summaries,
+        "gcn_events": gcn_summaries,
+        "analyses": analysis_summaries,
+        "agent_comments": agent_comment_summaries,
+        "literature": literature_summaries,
+        "existing_summary": summary_text or None,
+        "public_page_url": public_page_url,
+        "facts_lines": lines,
+        "facts_text": "\n".join(f"- {line}" for line in lines),
+    }
+
+
+def build_template_draft(
+    facts: dict[str, Any], *, author_notes: str | None = None
+) -> dict[str, Any]:
+    """Build a deterministic GCN-style draft directly from verified facts."""
+    obj_id = facts["obj_id"]
+    tns_part = f" ({facts['tns_name']})" if facts.get("tns_name") else ""
+    primary_class = (
+        facts["classifications"][0]["classification"]
+        if facts.get("classifications")
+        else None
+    )
+    title_suffix = (
+        f": {primary_class} Candidate Analysis"
+        if primary_class
+        else ": Transient Observations and Analysis"
+    )
+    title = f"Public Analysis of {obj_id}{tns_part}{title_suffix}"
+
+    coord_txt = (
+        f"RA = {facts['ra']:.6f} deg, Dec = {facts['dec']:.6f} deg "
+        f"({facts['coords']['sexagesimal']})"
+        if facts.get("ra") is not None and facts.get("dec") is not None
+        else "coordinates not reported"
+    )
+    first_det = facts.get("first_detection")
+    det_txt = (
+        f"first detected at MJD {first_det['mjd']:.4f} ({first_det['utc']}) "
+        f"at {first_det['filter']} = {first_det['mag']:.2f} AB mag"
+        if first_det
+        else "with no public photometric detections included in this report"
+    )
+
+    abstract_parts = [
+        f"We present a public time-domain analysis of {obj_id}{tns_part}, located at {coord_txt} and {det_txt}."
+    ]
+    if facts.get("n_detections"):
+        n_det = facts["n_detections"]
+        n_lim = facts["n_upper_limits"]
+        n_bands = len(facts["bands"])
+        abstract_parts.append(
+            f"This report compiles {n_det} photometric {'detection' if n_det == 1 else 'detections'} and "
+            f"{n_lim} upper {'limit' if n_lim == 1 else 'limits'} across "
+            f"{n_bands} {'band' if n_bands == 1 else 'bands'}."
+        )
+    if facts.get("redshift") is not None:
+        abstract_parts.append(
+            f"The source redshift is z = {facts['redshift']:.5f}"
+            + (
+                f", corresponding to a peak absolute magnitude of M = {facts['peak_abs_mag']:.2f} AB mag."
+                if facts.get("peak_abs_mag") is not None
+                else "."
+            )
+        )
+    if primary_class:
+        abstract_parts.append(f"Current classification favors {primary_class}.")
+
+    disc_lines = [f"{obj_id}{tns_part} is located at ICRS {coord_txt}."]
+    if facts.get("gal_lon") is not None and facts.get("gal_lat") is not None:
+        disc_lines.append(
+            f"In Galactic coordinates, l = {facts['gal_lon']:.4f} deg, b = {facts['gal_lat']:.4f} deg"
+            + (
+                f" with Milky Way foreground extinction E(B-V) = {facts['ebv']:.3f} mag."
+                if facts.get("ebv") is not None
+                else "."
+            )
+        )
+    if first_det:
+        disc_lines.append(
+            f"The earliest included detection occurred at MJD {first_det['mjd']:.4f} ({first_det['utc']}) "
+            f"with {first_det['filter']} = {first_det['mag']:.2f} AB mag."
+        )
+    if facts.get("last_nondetection"):
+        nd = facts["last_nondetection"]
+        disc_lines.append(
+            f"The last prior non-detection was recorded at MJD {nd['mjd']:.4f} ({nd['utc']}) "
+            f"to a limit of {nd['filter']} > {nd['limiting_mag']:.2f} AB mag."
+        )
+    if facts.get("gcn_events"):
+        events = ", ".join(g["dateobs"] for g in facts["gcn_events"])
+        disc_lines.append(f"The object is associated with GCN event(s): {events}.")
+
+    phot_lines = []
+    if facts.get("bands"):
+        n_det = facts["n_detections"]
+        n_lim = facts["n_upper_limits"]
+        n_bands = len(facts["bands"])
+        phot_lines.append(
+            f"We report {n_det} {'detection' if n_det == 1 else 'detections'} and "
+            f"{n_lim} upper {'limit' if n_lim == 1 else 'limits'} across "
+            f"{n_bands} {'filter' if n_bands == 1 else 'filters'} obtained with "
+            f"{', '.join(facts['instruments']) or 'listed facilities'}."
+        )
+        if n_bands <= 4:
+            for b in facts["bands"]:
+                b_det = b["n_detections"]
+                phot_lines.append(
+                    f"In {b['filter']}, {b_det} {'detection reaches' if b_det == 1 else 'detections reach'} "
+                    f"a brightest magnitude of {b['peak_mag']:.2f} AB mag at MJD {b['peak_mjd']:.4f} ({b['peak_utc']})."
+                )
+        else:
+            brightest = min(facts["bands"], key=lambda b: b["peak_mag"])
+            last_det = facts.get("last_detection")
+            span_txt = (
+                f" spanning {last_det['mjd'] - first_det['mjd']:.1f} days "
+                f"(MJD {first_det['mjd']:.2f} to {last_det['mjd']:.2f})"
+                if first_det and last_det and last_det["mjd"] > first_det["mjd"]
+                else ""
+            )
+            phot_lines.append(
+                f"The brightest recorded detection{span_txt} reached "
+                f"{brightest['filter']} = {brightest['peak_mag']:.2f} AB mag at "
+                f"MJD {brightest['peak_mjd']:.4f} ({brightest['peak_utc']}). "
+                f"Full per-band detection counts and peak magnitudes are summarized in the photometry table below."
+            )
+    else:
+        phot_lines.append("No public photometry points were included in this release.")
+    if facts.get("spectroscopy"):
+        spec_list = "; ".join(
+            f"{s['telescope']}/{s['instrument']} ({s['observed_at']})"
+            for s in facts["spectroscopy"]
+        )
+        phot_lines.append(f"Spectroscopic observations included: {spec_list}.")
+    else:
+        phot_lines.append("No public spectroscopy is included at this time.")
+
+    interp_lines = []
+    if facts.get("classifications"):
+        cls_summary = ", ".join(
+            c["classification"]
+            + (f" (p={c['probability']:.2f})" if c["probability"] is not None else "")
+            for c in facts["classifications"][:5]
+        )
+        interp_lines.append(f"Recorded classifications: {cls_summary}.")
+    else:
+        interp_lines.append("No formal classification has been recorded yet.")
+    if facts.get("redshift") is not None:
+        interp_lines.append(
+            f"At z = {facts['redshift']:.5f}"
+            + (
+                f" (d_L = {facts['luminosity_distance_mpc']:.1f} Mpc, mu = {facts['dm']:.2f} mag)"
+                if facts.get("luminosity_distance_mpc") is not None
+                and facts.get("dm") is not None
+                else ""
+            )
+            + (
+                f", the uncorrected peak absolute magnitude is {facts['peak_abs_mag']:.2f} AB mag."
+                if facts.get("peak_abs_mag") is not None
+                else "."
+            )
+        )
+    else:
+        interp_lines.append(
+            "The redshift and absolute luminosity remain unconstrained."
+        )
+    diag = facts.get("diagnostics") or {}
+    if diag.get("colors"):
+        col_bits = []
+        for c in diag["colors"]:
+            if "latest_mag" in c:
+                col_bits.append(
+                    f"{c['color']} = {c['first_mag']:+.2f} to {c['latest_mag']:+.2f} mag"
+                )
+            else:
+                col_bits.append(f"{c['color']} = {c['first_mag']:+.2f} mag")
+        interp_lines.append(
+            "Quasi-simultaneous optical colors: " + "; ".join(col_bits) + "."
+        )
+    if facts.get("analyses"):
+        anl_bits = [
+            f"{a['service_name']} ({a['status_message']})"
+            for a in facts["analyses"][:4]
+        ]
+        interp_lines.append("Automated analysis results: " + "; ".join(anl_bits) + ".")
+    if facts.get("agent_comments"):
+        first_agent = facts["agent_comments"][0]
+        interp_lines.append(
+            f"Automated agent synthesis ({first_agent['origin']}): {first_agent['text']}"
+        )
+    if facts.get("existing_summary"):
+        interp_lines.append(f"Additional source context: {facts['existing_summary']}")
+    if author_notes and author_notes.strip():
+        interp_lines.append(author_notes.strip())
+
+    followup_lines = []
+    if not facts.get("spectroscopy"):
+        followup_lines.append(
+            "Prompt optical spectroscopy is encouraged to determine a spectroscopic classification and redshift."
+        )
+    if facts.get("bands"):
+        followup_lines.append(
+            "Continued multi-band photometric monitoring is recommended to constrain the color evolution and decline rate."
+        )
+    else:
+        followup_lines.append(
+            "Additional multi-band photometry and multi-wavelength follow-up are encouraged."
+        )
+
+    keywords = ["time-domain astronomy", "optical transients", obj_id]
+    if primary_class:
+        keywords.append(primary_class)
+    if facts.get("gcn_events"):
+        keywords.append("multi-messenger astronomy")
+
+    analysis_tools = [
+        {"name": a["service_name"], "roles": ["Formal Analysis"]}
+        for a in (facts.get("analyses") or [])
+    ]
+    if facts.get("agent_comments"):
+        origins = sorted(
+            {str(c.get("origin") or "bot") for c in facts["agent_comments"]}
+        )
+        analysis_tools.append(
+            {
+                "name": f"SkyPortal Agent ({', '.join(origins)})",
+                "roles": ["Formal Analysis"],
+            }
+        )
+    if analysis_tools:
+        tool_names = ", ".join(t["name"] for t in analysis_tools[:6])
+        tpl_statement = (
+            "Prose generated from structured SkyPortal templates incorporating "
+            f"automated analysis outputs from {tool_names}."
+        )
+    else:
+        tpl_statement = "No AI tools were used to write this draft (generated from structured SkyPortal templates)."
+
+    return {
+        "title": title,
+        "abstract": " ".join(abstract_parts),
+        "sections": {
+            "discovery_and_observations": " ".join(disc_lines),
+            "photometry_and_spectroscopy": " ".join(phot_lines),
+            "interpretation": " ".join(interp_lines),
+            "followup_recommendations": " ".join(followup_lines),
+        },
+        "keywords": keywords[:6],
+        "version_notes": "Initial public analysis exported from SkyPortal.",
+        "draft_mode": "template",
+        "assistant_model": None,
+        "machine_contribution": {
+            "used_ai": bool(analysis_tools),
+            "statement": tpl_statement,
+            "tools": analysis_tools,
+        },
+    }
+
+
+def _strip_json_fences(raw: str) -> str:
+    text = (raw or "").strip()
+    if text.startswith("```"):
+        text = re.sub(r"^```(?:json)?\s*", "", text)
+        text = re.sub(r"\s*```$", "", text)
+    start = text.find("{")
+    end = text.rfind("}")
+    if start != -1 and end > start:
+        return text[start : end + 1]
+    return text
+
+
+def _call_assistant_endpoint(
+    endpoint: dict[str, Any],
+    messages: list[dict[str, str]],
+    *,
+    thinking: bool = False,
+    timeout: float = 120.0,
+) -> str:
+    headers = {"Content-Type": "application/json"}
+    if endpoint.get("api_key"):
+        headers["Authorization"] = f"Bearer {endpoint['api_key']}"
+    payload = chat_payload(
+        endpoint.get("model") or "",
+        messages,
+        None,
+        thinking=thinking,
+        temperature=endpoint.get("temperature"),
+    )
+    response = requests.post(
+        f"{endpoint['base_url'].rstrip('/')}/chat/completions",
+        headers=headers,
+        json=payload,
+        timeout=timeout,
+    )
+    response.raise_for_status()
+    data = response.json()
+    choices = data.get("choices") or []
+    if not choices:
+        raise RuntimeError("Assistant returned no choices")
+    content = (choices[0].get("message") or {}).get("content") or ""
+    if not content.strip():
+        raise RuntimeError("Assistant returned an empty response")
+    return content
+
+
+def draft_valency_analysis(
+    facts: dict[str, Any],
+    assistant_cfg: dict[str, Any] | None = None,
+    *,
+    use_assistant: bool = True,
+    author_notes: str | None = None,
+    updating_work: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Draft a GCN-style analysis with SkyPortal's Assistant, or template fallback."""
+    fallback_draft = build_template_draft(facts, author_notes=author_notes)
+    if updating_work:
+        prev_v = updating_work.get("version") or 1
+        fallback_draft["version_notes"] = (
+            f"Updated v{int(prev_v) + 1} analysis incorporating latest public SkyPortal observations."
+        )
+    cfg = assistant_cfg or {}
+    base_url = cfg.get("base_url")
+    if not use_assistant or not base_url:
+        return fallback_draft
+
+    user_parts = [
+        f"Draft a public GCN-style research note for {facts['obj_id']} using ONLY these verified facts:",
+        facts["facts_text"],
+    ]
+    if updating_work:
+        prev_title = updating_work.get("title") or facts["obj_id"]
+        prev_v = updating_work.get("version") or 1
+        user_parts.append(
+            f"This is a new version (v{int(prev_v) + 1}) updating an existing Valency Hub paper "
+            f'("{prev_title}", work ID {updating_work.get("work_id")}). '
+            "Keep continuity with the prior title where appropriate and write concise version_notes "
+            "summarizing the updated observations/analysis."
+        )
+    if author_notes and author_notes.strip():
+        user_parts.append(
+            f"Author guidance / emphasis to incorporate (without inventing numbers): {author_notes.strip()}"
+        )
+    messages = [
+        {"role": "system", "content": DRAFT_SYSTEM_PROMPT},
+        {"role": "user", "content": "\n\n".join(user_parts)},
+    ]
+
+    endpoints = [
+        {
+            "base_url": base_url,
+            "model": cfg.get("model") or "",
+            "api_key": cfg.get("api_key") or "",
+            "temperature": cfg.get("temperature"),
+        }
+    ]
+    raw_fallbacks = cfg.get("fallback")
+    if isinstance(raw_fallbacks, dict):
+        raw_fallbacks = [raw_fallbacks]
+    if isinstance(raw_fallbacks, list):
+        for fb in raw_fallbacks:
+            if isinstance(fb, dict) and fb.get("base_url"):
+                endpoints.append(
+                    {
+                        "base_url": fb["base_url"],
+                        "model": fb.get("model") or "",
+                        "api_key": fb.get("api_key") or "",
+                        "temperature": fb.get("temperature"),
+                    }
+                )
+
+    thinking = bool(cfg.get("thinking", False))
+    timeout = float(cfg.get("request_timeout", 120))
+    raw_content = None
+    used_model = None
+    last_exc: Exception | None = None
+    for ep in endpoints:
+        try:
+            raw_content = _call_assistant_endpoint(
+                ep, messages, thinking=thinking, timeout=timeout
+            )
+            used_model = ep.get("model") or "SkyPortal Assistant"
+            break
+        except Exception as exc:
+            last_exc = exc
+
+    if raw_content is None:
+        raise RuntimeError(f"Assistant drafting failed: {last_exc}")
+
+    parsed = json.loads(_strip_json_fences(raw_content))
+    if not isinstance(parsed, dict):
+        raise RuntimeError("Assistant response was not a JSON object")
+
+    raw_sections = (
+        parsed.get("sections") if isinstance(parsed.get("sections"), dict) else {}
+    )
+    sections = {}
+    for key, _heading in SECTION_ORDER:
+        val = raw_sections.get(key)
+        sections[key] = (
+            val.strip()
+            if isinstance(val, str) and val.strip()
+            else fallback_draft["sections"][key]
+        )
+
+    keywords = parsed.get("keywords")
+    if isinstance(keywords, list):
+        keywords = [str(k).strip() for k in keywords if str(k).strip()][:8]
+    if not keywords:
+        keywords = fallback_draft["keywords"]
+
+    title = (
+        parsed.get("title").strip()
+        if isinstance(parsed.get("title"), str) and parsed.get("title").strip()
+        else fallback_draft["title"]
+    )
+    abstract = (
+        parsed.get("abstract").strip()
+        if isinstance(parsed.get("abstract"), str) and parsed.get("abstract").strip()
+        else fallback_draft["abstract"]
+    )
+    version_notes = (
+        parsed.get("version_notes").strip()
+        if isinstance(parsed.get("version_notes"), str)
+        and parsed.get("version_notes").strip()
+        else fallback_draft["version_notes"]
+    )
+
+    tools: list[dict[str, Any]] = [
+        {
+            "name": f"SkyPortal Assistant ({used_model})",
+            "roles": list(DEFAULT_AI_CREDIT_ROLES),
+        }
+    ]
+    extra_tools = fallback_draft["machine_contribution"].get("tools") or []
+    tools.extend(extra_tools)
+    extra_names = [t["name"] for t in extra_tools[:5]]
+    extra_clause = (
+        f" incorporating automated analysis outputs from {', '.join(extra_names)}"
+        if extra_names
+        else ""
+    )
+
+    return {
+        "title": title,
+        "abstract": abstract,
+        "sections": sections,
+        "keywords": keywords,
+        "version_notes": version_notes,
+        "draft_mode": "assistant",
+        "assistant_model": used_model,
+        "machine_contribution": {
+            "used_ai": True,
+            "statement": (
+                f"Initial AstroNote-style draft and interpretation generated via SkyPortal Assistant ({used_model}) "
+                f"from deterministic SkyPortal data summaries{extra_clause}, then reviewed by the authors."
+            ),
+            "tools": tools,
+        },
+    }
+
+
+def escape_latex(text: str) -> str:
+    """Escape plain text for safe inclusion in LaTeX body/tables."""
+    if not text:
+        return ""
+    replacements = {
+        "\\": r"\textbackslash{}",
+        "&": r"\&",
+        "%": r"\%",
+        "$": r"\$",
+        "#": r"\#",
+        "_": r"\_",
+        "{": r"\{",
+        "}": r"\}",
+        "~": r"\textasciitilde{}",
+        "^": r"\textasciicircum{}",
+    }
+    return "".join(replacements.get(ch, ch) for ch in str(text))
+
+
+_FILTER_COLORS: list[tuple[tuple[str, ...], str]] = [
+    (("uvw2", "fuv"), "#5e3c99"),
+    (("uvm2", "nuv"), "#7b3294"),
+    (("uvw1",), "#9e67ab"),
+    (("uvot::u", "sdssu", "bessellu", "::u"), "#386cb0"),
+    (("uvot::b", "bessellb", "::b"), "#1f78b4"),
+    (("ztfg", "sdssg", "ps1::g", "lsstg", "::g"), "#2ca02c"),
+    (("ztfr", "sdssr", "ps1::r", "lsstr", "::r"), "#d62728"),
+    (("ztfi", "sdssi", "ps1::i", "lssti", "::i"), "#e67e22"),
+    (("sdssz", "ps1::z", "lsstz", "::z"), "#8c564b"),
+    (("ps1::y", "lssty", "::y"), "#7f7f7f"),
+]
+# Keep downward triangle ("v") exclusively for upper limits.
+_FILTER_MARKERS = ("o", "s", "D", "^", "P", "X", "<", ">", "h", "*")
+
+
+def _filter_style(
+    filt: str,
+    idx: int,
+    fallback_palette: list[Any],
+    used_pairs: set[tuple[Any, str]],
+) -> tuple[Any, str]:
+    """Assign an astronomically intuitive color and unique marker for a filter."""
+    lower = filt.lower()
+    color = None
+    for patterns, hex_color in _FILTER_COLORS:
+        if any(pat in lower for pat in patterns) or (
+            lower in {"u", "b", "g", "r", "i", "z", "y"}
+            and any(pat.endswith(f"::{lower}") for pat in patterns)
+        ):
+            color = hex_color
+            break
+    if color is None:
+        color = fallback_palette[idx % len(fallback_palette)]
+
+    marker = _FILTER_MARKERS[idx % len(_FILTER_MARKERS)]
+    for offset in range(len(_FILTER_MARKERS)):
+        candidate = _FILTER_MARKERS[(idx + offset) % len(_FILTER_MARKERS)]
+        if (color, candidate) not in used_pairs:
+            marker = candidate
+            break
+    used_pairs.add((color, marker))
+    return color, marker
+
+
+def render_lightcurve_png(
+    obj_id: str, photometry: list[dict[str, Any]]
+) -> bytes | None:
+    """Render a publication-style multi-band AB magnitude light curve as PNG bytes."""
+    dets = [
+        p
+        for p in photometry
+        if _finite(p.get("mjd")) is not None and _finite(p.get("mag")) is not None
+    ]
+    lims = [
+        p
+        for p in photometry
+        if _finite(p.get("mjd")) is not None
+        and _finite(p.get("mag")) is None
+        and _finite(p.get("limiting_mag")) is not None
+    ]
+    if not dets and not lims:
+        return None
+
+    # Focus the x-axis around detections so distant archival upper limits do not
+    # compress the transient light curve into a narrow strip.
+    n_omitted_lims = 0
+    if dets:
+        det_mjds = [float(p["mjd"]) for p in dets]
+        t0 = min(det_mjds)
+        t_max = max(det_mjds)
+        span = max(t_max - t0, 10.0)
+        pre_window = max(30.0, 0.25 * span)
+        post_window = max(30.0, 0.25 * span)
+
+        prior_lims = [p for p in lims if float(p["mjd"]) < t0]
+        latest_prior = (
+            max(prior_lims, key=lambda p: float(p["mjd"])) if prior_lims else None
+        )
+
+        plotted_lims = []
+        for p in lims:
+            mjd = float(p["mjd"])
+            in_window = (t0 - pre_window) <= mjd <= (t_max + post_window)
+            is_recent_prior = p is latest_prior and (t0 - mjd) <= max(90.0, pre_window)
+            if in_window or is_recent_prior:
+                plotted_lims.append(p)
+            else:
+                n_omitted_lims += 1
+    else:
+        t0 = None
+        plotted_lims = lims
+
+    import matplotlib
+
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+
+    fig, ax = plt.subplots(figsize=(8.4, 4.5), dpi=200)
+    filters = sorted({str(p.get("filter") or "unknown") for p in dets + plotted_lims})
+    fallback_palette = list(plt.get_cmap("tab20").colors)
+
+    plotted_x: list[float] = []
+    y_upper_bounds: list[float] = []
+    y_lower_bounds: list[float] = []
+    used_pairs: set[tuple[Any, str]] = set()
+
+    for idx, filt in enumerate(filters):
+        color, marker = _filter_style(filt, idx, fallback_palette, used_pairs)
+        f_dets = [p for p in dets if str(p.get("filter") or "unknown") == filt]
+        f_lims = [p for p in plotted_lims if str(p.get("filter") or "unknown") == filt]
+
+        if f_dets:
+            xs = [
+                (float(p["mjd"]) - t0) if t0 is not None else float(p["mjd"])
+                for p in f_dets
+            ]
+            mags = [float(p["mag"]) for p in f_dets]
+            # Suppress sentinel / non-detection uncertainties (e.g., magerr=99.0
+            # or >2.0 mag, i.e. <0.5 sigma) so giant vertical bars do not slash
+            # across the entire figure.
+            raw_errs = [_finite(p.get("magerr")) for p in f_dets]
+            valid_errs = [
+                e if (e is not None and 0.0 < e <= 2.0) else 0.0 for e in raw_errs
+            ]
+            ax.errorbar(
+                xs,
+                mags,
+                yerr=valid_errs,
+                fmt=marker,
+                markersize=5.2,
+                markeredgecolor="white",
+                markeredgewidth=0.45,
+                elinewidth=1.0,
+                capsize=2.0,
+                color=color,
+                label=filt,
+                zorder=3,
+            )
+            plotted_x.extend(xs)
+            for m, e in zip(mags, valid_errs):
+                capped_e = min(e, 0.5)
+                y_lower_bounds.append(m - capped_e)
+                y_upper_bounds.append(m + capped_e)
+
+        if f_lims:
+            xs = [
+                (float(p["mjd"]) - t0) if t0 is not None else float(p["mjd"])
+                for p in f_lims
+            ]
+            lmags = [float(p["limiting_mag"]) for p in f_lims]
+            ax.scatter(
+                xs,
+                lmags,
+                marker="v",
+                s=26,
+                alpha=0.5,
+                color=color,
+                edgecolors="none",
+                label=f"{filt} (limit)" if not f_dets else None,
+                zorder=2,
+            )
+            plotted_x.extend(xs)
+            y_lower_bounds.extend(lmags)
+            y_upper_bounds.extend(lmags)
+
+    if y_lower_bounds and y_upper_bounds:
+        y_bright = min(y_lower_bounds) - 0.55
+        y_faint = max(y_upper_bounds) + 0.65
+        ax.set_ylim(y_faint, y_bright)
+    else:
+        ax.invert_yaxis()
+
+    if plotted_x:
+        x_min, x_max = min(plotted_x), max(plotted_x)
+        x_pad = max((x_max - x_min) * 0.05, 1.0)
+        ax.set_xlim(x_min - x_pad, x_max + x_pad)
+
+    if t0 is not None:
+        ax.set_xlabel(f"Days since first detection (MJD {t0:.2f})", fontsize=10)
+        sec_ax = ax.secondary_xaxis(
+            "top", functions=(lambda x: x + t0, lambda x: x - t0)
+        )
+        sec_ax.set_xlabel("MJD", fontsize=9, labelpad=4)
+        sec_ax.tick_params(labelsize=8.5)
+        ax.set_title(f"{obj_id} Multi-Band Light Curve", fontsize=11.5, pad=18)
+    else:
+        ax.set_xlabel("MJD", fontsize=10)
+        ax.set_title(f"{obj_id} Multi-Band Light Curve", fontsize=11.5, pad=10)
+
+    ax.set_ylabel("Apparent Magnitude (AB)", fontsize=10)
+    ax.tick_params(labelsize=9)
+    ax.grid(True, which="major", linestyle=":", alpha=0.45)
+    ax.minorticks_on()
+    ax.grid(True, which="minor", linestyle=":", alpha=0.18)
+
+    if n_omitted_lims > 0:
+        ax.text(
+            0.99,
+            0.02,
+            f"{n_omitted_lims} distant archival upper {'limit' if n_omitted_lims == 1 else 'limits'} outside window omitted",
+            transform=ax.transAxes,
+            ha="right",
+            va="bottom",
+            fontsize=7.5,
+            color="#555555",
+            bbox={"facecolor": "white", "alpha": 0.75, "edgecolor": "none", "pad": 1.5},
+        )
+
+    ax.legend(
+        frameon=False,
+        loc="upper left",
+        bbox_to_anchor=(1.02, 1.0),
+        borderaxespad=0.0,
+        fontsize=8.5,
+        title="Filter",
+        title_fontsize=9,
+    )
+    fig.tight_layout()
+
+    buf = io.BytesIO()
+    fig.savefig(buf, format="png", bbox_inches="tight")
+    plt.close(fig)
+    return buf.getvalue()
+
+
+_REST_FRAME_LINES: tuple[tuple[str, float], ...] = (
+    (r"Ly$\alpha$", 1215.67),
+    ("C IV", 1549.0),
+    ("C III]", 1908.7),
+    ("Mg II", 2798.0),
+    ("[O II]", 3727.0),
+    (r"H$\beta$", 4861.3),
+    ("[O III]", 5006.8),
+    (r"H$\alpha$", 6562.8),
+)
+
+
+def render_spectra_png(
+    obj_id: str,
+    spectroscopy: list[dict[str, Any]],
+    *,
+    redshift: float | None = None,
+    first_mjd: float | None = None,
+) -> bytes | None:
+    """Render stacked normalized public optical spectra as PNG bytes."""
+    valid_specs = []
+    for sp in spectroscopy or []:
+        waves = sp.get("wavelengths") or []
+        fluxes = sp.get("fluxes") or []
+        if len(waves) < 10 or len(waves) != len(fluxes):
+            continue
+        pairs = [
+            (float(w), float(f))
+            for w, f in zip(waves, fluxes)
+            if _finite(w) is not None and _finite(f) is not None
+        ]
+        if len(pairs) < 10:
+            continue
+        pairs.sort(key=lambda x: x[0])
+        valid_specs.append((sp, pairs))
+
+    if not valid_specs:
+        return None
+
+    valid_specs.sort(key=lambda item: str(item[0].get("observed_at") or ""))
+    valid_specs = valid_specs[:4]
+
+    import matplotlib
+    import numpy as np
+
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+
+    n_specs = len(valid_specs)
+    fig, ax = plt.subplots(figsize=(8.2, max(3.6, 1.55 * n_specs + 1.4)), dpi=200)
+    palette = ["#1f4e79", "#b03a2e", "#1e8449", "#6c3483"]
+
+    all_w_min: list[float] = []
+    all_w_max: list[float] = []
+    offset_step = 1.65
+
+    for idx, (sp, pairs) in enumerate(valid_specs):
+        w = np.array([p[0] for p in pairs], dtype=float)
+        f = np.array([p[1] for p in pairs], dtype=float)
+        pos = f[f > 0]
+        scale = float(np.median(pos)) if len(pos) > 5 else float(np.median(np.abs(f)))
+        if not math.isfinite(scale) or scale <= 0:
+            scale = 1.0
+        norm = f / scale
+        # Clip extreme cosmic-ray/edge spikes at 2nd-98th percentiles so continuum stays readable.
+        lo, hi = np.percentile(norm, [2, 98])
+        if hi > lo:
+            norm = np.clip(norm, lo - 0.15 * (hi - lo), hi + 0.15 * (hi - lo))
+            span = max(hi - lo, 0.5)
+            norm = (norm - np.median(norm)) / span
+
+        y_offset = (n_specs - 1 - idx) * offset_step
+        color = palette[idx % len(palette)]
+        ax.axhline(y_offset, color="#cccccc", linestyle=":", linewidth=0.7, zorder=1)
+        if len(w) > 600:
+            # Show faint raw trace beneath a light rolling-median trace to suppress
+            # single-pixel chip-gap/sky spikes while keeping narrow absorption lines.
+            win = 7
+            pad = win // 2
+            padded = np.pad(norm, pad, mode="edge")
+            windows = np.lib.stride_tricks.sliding_window_view(padded, win)
+            smooth = np.median(windows, axis=1)
+            ax.plot(
+                w, norm + y_offset, color=color, linewidth=0.45, alpha=0.22, zorder=2
+            )
+            ax.plot(
+                w, smooth + y_offset, color=color, linewidth=1.05, alpha=0.95, zorder=3
+            )
+        else:
+            ax.plot(
+                w, norm + y_offset, color=color, linewidth=0.95, alpha=0.92, zorder=3
+            )
+
+        all_w_min.append(float(w.min()))
+        all_w_max.append(float(w.max()))
+
+        obs_str = str(sp.get("observed_at") or "")[:10]
+        inst = str(sp.get("instrument") or sp.get("telescope") or "Spectrum")
+        phase_str = ""
+        if first_mjd is not None and sp.get("observed_at"):
+            try:
+                sp_mjd = Time(str(sp["observed_at"])).mjd
+                phase_str = f" ({sp_mjd - first_mjd:+.1f} d)"
+            except Exception:
+                phase_str = ""
+        label = f"{inst}  {obs_str}{phase_str}".strip()
+        ax.text(
+            0.985,
+            y_offset + 0.42,
+            label,
+            transform=ax.get_yaxis_transform(),
+            ha="right",
+            va="bottom",
+            fontsize=8.5,
+            color=color,
+            fontweight="bold",
+            bbox={"facecolor": "white", "alpha": 0.78, "edgecolor": "none", "pad": 1.2},
+            zorder=4,
+        )
+
+    w_lo = min(all_w_min)
+    w_hi = max(all_w_max)
+    w_pad = (w_hi - w_lo) * 0.03
+    ax.set_xlim(w_lo - w_pad, w_hi + w_pad)
+    ax.set_ylim(-0.95, (n_specs - 1) * offset_step + 1.15)
+
+    if redshift is not None and redshift > 0:
+        z_fac = 1.0 + redshift
+        sec_ax = ax.secondary_xaxis(
+            "top", functions=(lambda x: x / z_fac, lambda x: x * z_fac)
+        )
+        sec_ax.set_xlabel(
+            rf"Rest-Frame Wavelength ($\mathrm{{\AA}}$, $z={redshift:.4f}$)",
+            fontsize=9,
+            labelpad=4,
+        )
+        sec_ax.tick_params(labelsize=8.5)
+        ax.set_title(f"{obj_id} Optical Spectroscopy", fontsize=11.5, pad=18)
+
+        for line_name, rest_w in _REST_FRAME_LINES:
+            obs_w = rest_w * z_fac
+            if (w_lo + 120.0) < obs_w < (w_hi - 120.0):
+                ax.axvline(
+                    obs_w,
+                    color="#888888",
+                    linestyle="--",
+                    linewidth=0.7,
+                    alpha=0.55,
+                    zorder=2,
+                )
+                ax.text(
+                    obs_w,
+                    (n_specs - 1) * offset_step + 1.05,
+                    line_name,
+                    ha="center",
+                    va="top",
+                    fontsize=7.5,
+                    color="#555555",
+                    bbox={
+                        "facecolor": "white",
+                        "alpha": 0.7,
+                        "edgecolor": "none",
+                        "pad": 0.8,
+                    },
+                    zorder=4,
+                )
+    else:
+        ax.set_title(f"{obj_id} Optical Spectroscopy", fontsize=11.5, pad=10)
+
+    ax.set_xlabel(r"Observed Wavelength ($\mathrm{\AA}$)", fontsize=10)
+    ax.set_ylabel("Normalized Flux + Offset", fontsize=10)
+    ax.set_yticks([])
+    ax.tick_params(labelsize=9)
+    ax.grid(True, axis="x", linestyle=":", alpha=0.35)
+    fig.tight_layout()
+
+    buf = io.BytesIO()
+    fig.savefig(buf, format="png", bbox_inches="tight")
+    plt.close(fig)
+    return buf.getvalue()
+
+
+def _normalize_person_author(
+    author: dict[str, Any], *, is_first: bool = False
+) -> dict[str, Any]:
+    """Convert a SkyPortal author entry into Valency CLI v1 PersonV1."""
+    if author.get("organization"):
+        return {"kind": "organization", "organization": str(author["organization"])}
+
+    given = (author.get("given_names") or "").strip()
+    family = (author.get("family_name") or "").strip()
+    full_name = (author.get("name") or "").strip()
+    if not given and full_name:
+        parts = full_name.split()
+        if len(parts) == 1:
+            given = parts[0]
+        else:
+            given = " ".join(parts[:-1])
+            family = family or parts[-1]
+    if not given:
+        given = "SkyPortal"
+        family = family or "Author"
+
+    entry: dict[str, Any] = {
+        "kind": "person",
+        "given_names": given[:200],
+    }
+    if family:
+        entry["family_name"] = family[:200]
+    appears_as = (author.get("appears_as") or "").strip()
+    if appears_as:
+        entry["appears_as"] = appears_as[:200]
+    if author.get("email"):
+        entry["email"] = str(author["email"]).strip()[:320]
+    if author.get("orcid"):
+        entry["orcid"] = str(author["orcid"]).strip()[:32]
+    if author.get("me") is True or (is_first and author.get("me") is None):
+        entry["me"] = True
+
+    affs = author.get("affiliations")
+    if isinstance(affs, list) and affs:
+        cleaned_affs = []
+        for a in affs[:10]:
+            if isinstance(a, dict) and a.get("name"):
+                aff_obj = {"name": str(a["name"]).strip()[:500]}
+                if a.get("country"):
+                    aff_obj["country"] = str(a["country"]).strip()[:100]
+                cleaned_affs.append(aff_obj)
+            elif isinstance(a, str) and a.strip():
+                cleaned_affs.append({"name": a.strip()[:500]})
+        if cleaned_affs:
+            entry["affiliations"] = cleaned_affs
+    elif author.get("affiliation") and str(author["affiliation"]).strip():
+        entry["affiliations"] = [{"name": str(author["affiliation"]).strip()[:500]}]
+    return entry
+
+
+def _author_display_name(person: dict[str, Any]) -> str:
+    if person.get("kind") == "organization":
+        return str(person.get("organization") or "Organization")
+    if person.get("appears_as"):
+        return str(person["appears_as"])
+    return " ".join(
+        p for p in (person.get("given_names"), person.get("family_name")) if p
+    ).strip()
+
+
+def _filter_allowed_ancillary_items(
+    items: list[dict[str, Any]] | None,
+) -> list[dict[str, Any]]:
+    valid = []
+    for item in items or []:
+        url = (item.get("url") or "").strip()
+        if not url:
+            continue
+        parsed = urlparse(url)
+        host = (parsed.hostname or "").lower()
+        if parsed.scheme != "https" or host not in ALLOWED_ANCILLARY_HOSTS:
+            continue
+        valid.append(
+            {
+                "role": item.get("role") or "data",
+                "url": url[:2048],
+            }
+        )
+    return valid[:33]
+
+
+def build_cli_v1_answers(
+    draft: dict[str, Any],
+    facts: dict[str, Any],
+    *,
+    authors: list[dict[str, Any]] | None = None,
+    license_name: str = "CC-BY-4.0",
+    primary_field: str = VALENCY_DEFAULT_PRIMARY_FIELD,
+    secondary_fields: list[str] | None = None,
+    topics: list[str] | None = None,
+    ai_template_id: str | None = None,
+    ai_credit_roles: list[str] | None = None,
+    ancillary_items: list[dict[str, Any]] | None = None,
+) -> dict[str, Any]:
+    """Build a Valency Hub CLI API v1 AnswersV1 payload (contract/cli_v1.openapi.json)."""
+    norm_license = normalize_license(license_name)
+    raw_authors = authors or [{"name": "SkyPortal Author", "me": True}]
+    cli_authors = [
+        _normalize_person_author(a, is_first=(idx == 0))
+        for idx, a in enumerate(raw_authors)
+    ]
+
+    fields: dict[str, Any] = {
+        "primary": (primary_field or VALENCY_DEFAULT_PRIMARY_FIELD).strip()[:128]
+    }
+    if secondary_fields:
+        fields["secondary"] = [s.strip()[:128] for s in secondary_fields if s.strip()][
+            :10
+        ]
+    if topics:
+        fields["topics"] = [t.strip()[:128] for t in topics if t.strip()][:10]
+
+    mc = draft.get("machine_contribution") or {}
+    if mc.get("used_ai") and ai_template_id:
+        model_label = draft.get("assistant_model") or "SkyPortal Assistant"
+        roles = [r for r in (ai_credit_roles or DEFAULT_AI_CREDIT_ROLES) if r][:20]
+        ai_block: dict[str, Any] = {
+            "kind": "contributors",
+            "contributors": [
+                {
+                    "template_id": ai_template_id,
+                    "credit_roles": roles or list(DEFAULT_AI_CREDIT_ROLES),
+                    "attribution_level": "COLLABORATOR",
+                    "display_name": f"SkyPortal Assistant ({model_label})"[:200],
+                }
+            ],
+        }
+    else:
+        ai_block = {"kind": "none"}
+
+    valid_ancillary = _filter_allowed_ancillary_items(ancillary_items)
+    if valid_ancillary:
+        ancillary_block: dict[str, Any] = {"answer": "yes", "items": valid_ancillary}
+    else:
+        ancillary_block = {"answer": "no"}
+
+    answers: dict[str, Any] = {
+        "schema_version": 1,
+        "license": norm_license,
+        "fields": fields,
+        "authors": cli_authors,
+        "ai": ai_block,
+        "ancillary": ancillary_block,
+        "attested": True,
+        "abstract": (draft.get("abstract") or "").strip()[:10000],
+        "keywords": [
+            str(k).strip()[:100]
+            for k in (draft.get("keywords") or [])
+            if str(k).strip()
+        ][:30],
+    }
+    if draft.get("version_notes") and str(draft["version_notes"]).strip():
+        answers["version_notes"] = str(draft["version_notes"]).strip()[:2000]
+    if facts.get("public_page_url"):
+        answers["related"] = [
+            {
+                "scheme": "url",
+                "value": str(facts["public_page_url"])[:2048],
+            }
+        ]
+    return answers
+
+
+def build_cli_v1_metadata(
+    draft: dict[str, Any],
+    answers: dict[str, Any],
+    *,
+    include_authors: bool = True,
+) -> dict[str, Any]:
+    """Build a Valency Hub CLI API v1 MetadataV1 payload for PATCH /submissions/{id}."""
+    meta: dict[str, Any] = {
+        "title": (draft.get("title") or "").strip()[:2000],
+        "abstract": answers.get("abstract") or (draft.get("abstract") or "").strip(),
+        "fields": answers["fields"],
+        "keywords": answers.get("keywords") or [],
+        "license": answers["license"],
+    }
+    if include_authors:
+        meta["authors"] = answers["authors"]
+    if answers.get("version_notes"):
+        meta["version_notes"] = answers["version_notes"]
+    if answers.get("related"):
+        meta["related"] = answers["related"]
+    return meta
+
+
+def build_cli_v1_finalize(answers: dict[str, Any]) -> dict[str, Any]:
+    """Build a Valency Hub CLI API v1 FinalizeV1 payload."""
+    return {
+        "ai": answers["ai"],
+        "ancillary": answers["ancillary"],
+        "attestation": {"basis": "author"},
+    }
+
+
+def _toml_str(value: str) -> str:
+    return json.dumps(str(value))
+
+
+def render_valency_toml(
+    draft: dict[str, Any],
+    answers: dict[str, Any],
+    *,
+    tex_path: str = "main.tex",
+) -> str:
+    """Render a ready-to-submit valency.toml manifest for `valency submit`."""
+    lines = [
+        "schema_version = 1",
+        f"tex = {_toml_str(tex_path)}",
+        f"license = {_toml_str(answers['license'])}",
+        "attested = true",
+        f"title = {_toml_str(draft['title'])}",
+        f"abstract = {_toml_str(draft['abstract'])}",
+    ]
+    if answers.get("keywords"):
+        kw_list = ", ".join(_toml_str(k) for k in answers["keywords"])
+        lines.append(f"keywords = [{kw_list}]")
+    if answers.get("version_notes"):
+        lines.append(f"version_notes = {_toml_str(answers['version_notes'])}")
+
+    for rel in answers.get("related") or []:
+        lines.extend(
+            [
+                "",
+                "[[related]]",
+                f"scheme = {_toml_str(rel['scheme'])}",
+                f"value = {_toml_str(rel['value'])}",
+            ]
+        )
+
+    fields = answers["fields"]
+    lines.extend(["", "[fields]", f"primary = {_toml_str(fields['primary'])}"])
+    if fields.get("secondary"):
+        sec = ", ".join(_toml_str(s) for s in fields["secondary"])
+        lines.append(f"secondary = [{sec}]")
+    if fields.get("topics"):
+        tops = ", ".join(_toml_str(t) for t in fields["topics"])
+        lines.append(f"topics = [{tops}]")
+
+    for author in answers["authors"]:
+        lines.extend(["", "[[authors]]"])
+        if author.get("kind") == "organization":
+            lines.append(f"organization = {_toml_str(author['organization'])}")
+            continue
+        lines.append(f"given_names = {_toml_str(author['given_names'])}")
+        if author.get("family_name"):
+            lines.append(f"family_name = {_toml_str(author['family_name'])}")
+        if author.get("appears_as"):
+            lines.append(f"appears_as = {_toml_str(author['appears_as'])}")
+        if author.get("email"):
+            lines.append(f"email = {_toml_str(author['email'])}")
+        if author.get("orcid"):
+            lines.append(f"orcid = {_toml_str(author['orcid'])}")
+        if author.get("me"):
+            lines.append("me = true")
+        if author.get("affiliations"):
+            aff_items = []
+            for aff in author["affiliations"]:
+                parts = [f"name = {_toml_str(aff['name'])}"]
+                if aff.get("country"):
+                    parts.append(f"country = {_toml_str(aff['country'])}")
+                aff_items.append("{ " + ", ".join(parts) + " }")
+            lines.append(f"affiliations = [{', '.join(aff_items)}]")
+
+    ai = answers["ai"]
+    lines.extend(["", "[ai]"])
+    if ai.get("kind") == "contributors" and ai.get("contributors"):
+        for contrib in ai["contributors"]:
+            roles = ", ".join(_toml_str(r) for r in contrib["credit_roles"])
+            lines.extend(
+                [
+                    "[[ai.contributors]]",
+                    f"template_id = {_toml_str(contrib['template_id'])}",
+                    f"credit_roles = [{roles}]",
+                    f"attribution_level = {_toml_str(contrib.get('attribution_level', 'COLLABORATOR'))}",
+                ]
+            )
+            if contrib.get("display_name"):
+                lines.append(f"display_name = {_toml_str(contrib['display_name'])}")
+    else:
+        mc = draft.get("machine_contribution") or {}
+        if mc.get("used_ai"):
+            lines.append(
+                "# AI was used to draft this manuscript; run `valency init --questions` to fill template_id."
+            )
+        lines.append("none = true")
+
+    anc = answers["ancillary"]
+    lines.extend(["", "[ancillary]", f"answer = {_toml_str(anc['answer'])}"])
+    for item in anc.get("items") or []:
+        lines.extend(
+            [
+                "[[ancillary.items]]",
+                f"role = {_toml_str(item['role'])}",
+                f"url = {_toml_str(item['url'])}",
+            ]
+        )
+    lines.append("")
+    return "\n".join(lines)
+
+
+def _latest_data_date(facts: dict[str, Any]) -> str:
+    stamps = [
+        facts[key]["utc"][:10]
+        for key in ("last_detection", "last_nondetection")
+        if facts.get(key) and facts[key].get("utc")
+    ]
+    stamps += [
+        str(item[field])[:10]
+        for key, field in (
+            ("spectroscopy", "observed_at"),
+            ("analyses", "created_at"),
+            ("agent_comments", "created_at"),
+        )
+        for item in facts.get(key) or []
+        if item.get(field)
+    ]
+    return max(stamps, default="")
+
+
+def render_valency_latex(
+    draft: dict[str, Any],
+    facts: dict[str, Any],
+    *,
+    authors: list[dict[str, Any]] | None = None,
+    license_name: str = "CC-BY-4.0",
+    acknowledgments: str | None = None,
+    has_lightcurve_plot: bool = False,
+    has_spectra_plot: bool = False,
+    analysis_figures: list[dict[str, str]] | None = None,
+) -> str:
+    """Render a publication-style single-file LaTeX manuscript for Valency Hub."""
+    norm_authors = [
+        _normalize_person_author(a, is_first=(i == 0))
+        for i, a in enumerate(authors or [{"name": "SkyPortal Collaboration"}])
+    ]
+    author_tex = r" \and ".join(
+        escape_latex(_author_display_name(a))
+        + (
+            rf" \\ \small {escape_latex(', '.join(aff['name'] for aff in a['affiliations']))}"
+            if a.get("affiliations")
+            else ""
+        )
+        for a in norm_authors
+    )
+    date_utc = _latest_data_date(facts)
+    keywords_tex = ", ".join(escape_latex(k) for k in (draft.get("keywords") or []))
+
+    # Build Table 1: Key Properties & Derived Diagnostics
+    prop_rows = [("Object ID", facts["obj_id"])]
+    if facts.get("tns_name"):
+        prop_rows.append(("TNS Designation", facts["tns_name"]))
+    if facts.get("ra") is not None and facts.get("dec") is not None:
+        prop_rows.append(
+            (
+                "ICRS (J2000)",
+                f"{facts['ra']:.6f}, {facts['dec']:.6f} ({facts['coords']['sexagesimal']})",
+            )
+        )
+    if facts.get("gal_lon") is not None and facts.get("gal_lat") is not None:
+        prop_rows.append(
+            ("Galactic (l, b)", f"{facts['gal_lon']:.4f}, {facts['gal_lat']:.4f} deg")
+        )
+    if facts.get("ebv") is not None:
+        prop_rows.append(("Milky Way E(B-V)", f"{facts['ebv']:.3f} mag"))
+    if facts.get("redshift") is not None:
+        z_val = f"{facts['redshift']:.5f}"
+        if facts.get("redshift_error") is not None:
+            z_val += f" +/- {facts['redshift_error']:.5f}"
+        prop_rows.append(("Redshift (z)", z_val))
+    if facts.get("luminosity_distance_mpc") is not None:
+        prop_rows.append(
+            ("Luminosity Distance", f"{facts['luminosity_distance_mpc']:.1f} Mpc")
+        )
+    if facts.get("peak_abs_mag") is not None:
+        prop_rows.append(("Peak Absolute Mag (AB)", f"{facts['peak_abs_mag']:.2f} mag"))
+    diag = facts.get("diagnostics") or {}
+    if diag.get("approx_peak_luminosity_erg_s"):
+        prop_rows.append(
+            (
+                "Approx. Peak Optical nu*L_nu",
+                f"{diag['approx_peak_luminosity_erg_s']:.2e} erg s^-1",
+            )
+        )
+    if diag.get("obs_baseline_days") is not None:
+        base_str = f"{diag['obs_baseline_days']:.1f} d"
+        if diag.get("rest_baseline_days") is not None:
+            base_str += f" ({diag['rest_baseline_days']:.1f} d rest-frame)"
+        prop_rows.append(("Photometric Baseline", base_str))
+    if diag.get("optical_spectral_index_beta") is not None:
+        prop_rows.append(
+            (
+                "Initial Optical Spectral Index (beta)",
+                f"{diag['optical_spectral_index_beta']:+.2f}",
+            )
+        )
+    if facts.get("public_page_url"):
+        prop_rows.append(("SkyPortal Public Page", facts["public_page_url"]))
+
+    def _properties_table_lines() -> list[str]:
+        tbl = [
+            r"\begin{table}[htbp]",
+            r"\centering",
+            rf"\caption{{Key observational and derived properties of {escape_latex(facts['obj_id'])}.}}",
+            r"\label{tab:properties}",
+            r"\begin{tabular}{ll}",
+            r"\toprule",
+            r"Property & Value \\",
+            r"\midrule",
+        ]
+        for k, v in prop_rows:
+            tbl.append(rf"{escape_latex(k)} & {escape_latex(str(v))} \\")
+        tbl.extend([r"\bottomrule", r"\end{tabular}", r"\end{table}", ""])
+        return tbl
+
+    def _photometry_table_lines() -> list[str]:
+        if not facts.get("bands"):
+            return []
+        tbl = [
+            r"\begin{table}[htbp]",
+            r"\centering",
+            rf"\caption{{Per-band photometric summary for {escape_latex(facts['obj_id'])}.}}",
+            r"\label{tab:photometry}",
+            r"\begin{tabular}{lcccc}",
+            r"\toprule",
+            r"Filter & $N_{\mathrm{det}}$ & First MJD & Peak Mag (AB) & Peak MJD \\",
+            r"\midrule",
+        ]
+        for b in facts["bands"]:
+            err = (
+                f" $\\pm$ {b['peak_magerr']:.2f}"
+                if b["peak_magerr"] is not None
+                else ""
+            )
+            tbl.append(
+                rf"{escape_latex(b['filter'])} & {b['n_detections']} & "
+                rf"{b['first_mjd']:.4f} & {b['peak_mag']:.2f}{err} & {b['peak_mjd']:.4f} \\"
+            )
+        tbl.extend([r"\bottomrule", r"\end{tabular}", r"\end{table}", ""])
+        return tbl
+
+    def _spectroscopy_table_lines() -> list[str]:
+        if not facts.get("spectroscopy"):
+            return []
+        tbl = [
+            r"\begin{table}[htbp]",
+            r"\centering",
+            rf"\caption{{Public spectroscopy log for {escape_latex(facts['obj_id'])}.}}",
+            r"\label{tab:spectroscopy}",
+            r"\begin{tabular}{lllc}",
+            r"\toprule",
+            r"Telescope & Instrument & Observed (UTC) & Wavelength Range (\AA) \\",
+            r"\midrule",
+        ]
+        for sp in facts["spectroscopy"]:
+            wrange = (
+                f"{sp['wavelength_min_angstrom']:.0f}--{sp['wavelength_max_angstrom']:.0f}"
+                if sp["wavelength_min_angstrom"] is not None
+                else "N/A"
+            )
+            tbl.append(
+                rf"{escape_latex(str(sp['telescope']))} & {escape_latex(str(sp['instrument']))} & "
+                rf"{escape_latex(str(sp['observed_at'] or 'N/A'))} & {escape_latex(wrange)} \\"
+            )
+        tbl.extend([r"\bottomrule", r"\end{tabular}", r"\end{table}", ""])
+        return tbl
+
+    def _analyses_table_lines() -> list[str]:
+        anls = facts.get("analyses") or []
+        if not anls:
+            return []
+        tbl = [
+            r"\begin{table}[htbp]",
+            r"\centering",
+            rf"\caption{{Automated SkyPortal model fits and classifier outputs for {escape_latex(facts['obj_id'])}.}}",
+            r"\label{tab:analyses}",
+            r"\begin{tabular}{llp{7.8cm}}",
+            r"\toprule",
+            r"Service & Model / Type & Key Fitted Parameters / Summary \\",
+            r"\midrule",
+        ]
+        for anl in anls[:8]:
+            model_col = anl.get("model") or anl.get("analysis_type") or "--"
+            detail = anl.get("parameter_summary") or anl.get("status_message") or "--"
+            tbl.append(
+                rf"{escape_latex(str(anl['service_name']))} & "
+                rf"{escape_latex(str(model_col)[:32])} & "
+                rf"{escape_latex(str(detail)[:260])} \\"
+            )
+        tbl.extend([r"\bottomrule", r"\end{tabular}", r"\end{table}", ""])
+        return tbl
+
+    lines = [
+        r"\documentclass[11pt]{article}",
+        r"\usepackage[margin=1in]{geometry}",
+        r"\usepackage{amsmath,amssymb}",
+        r"\usepackage{booktabs}",
+        r"\usepackage{graphicx}",
+        r"\usepackage[hidelinks]{hyperref}",
+        "",
+        rf"\title{{{escape_latex(draft['title'])}}}",
+        rf"\author{{{author_tex}}}",
+        rf"\date{{{escape_latex(date_utc)}}}",
+        "",
+        r"\begin{document}",
+        r"\maketitle",
+        "",
+        r"\begin{abstract}",
+        escape_latex(draft["abstract"]),
+        r"\end{abstract}",
+        "",
+    ]
+    if keywords_tex:
+        lines.append(rf"\noindent\textbf{{Keywords:}} {keywords_tex}")
+        lines.append("")
+
+    # Emit sections with figures & tables placed inline like a research paper.
+    for key, heading in SECTION_ORDER:
+        body = (draft.get("sections") or {}).get(key) or ""
+        if body.strip():
+            lines.append(rf"\section{{{escape_latex(heading)}}}")
+            lines.append(escape_latex(body.strip()))
+            lines.append("")
+        if key == "discovery_and_observations":
+            lines.extend(_properties_table_lines())
+        elif key == "photometry_and_spectroscopy":
+            if has_lightcurve_plot:
+                lines.extend(
+                    [
+                        r"\begin{figure}[htbp]",
+                        r"\centering",
+                        r"\includegraphics[width=0.92\textwidth]{figures/lightcurve.png}",
+                        rf"\caption{{Multi-band apparent magnitude light curve of {escape_latex(facts['obj_id'])}. Downward triangles denote non-detection upper limits.}}",
+                        r"\label{fig:lightcurve}",
+                        r"\end{figure}",
+                        "",
+                    ]
+                )
+            lines.extend(_photometry_table_lines())
+            if has_spectra_plot:
+                lines.extend(
+                    [
+                        r"\begin{figure}[htbp]",
+                        r"\centering",
+                        r"\includegraphics[width=0.92\textwidth]{figures/spectra.png}",
+                        rf"\caption{{Public optical spectroscopy sequence of {escape_latex(facts['obj_id'])}, continuum-normalized and vertically offset for clarity.}}",
+                        r"\label{fig:spectra}",
+                        r"\end{figure}",
+                        "",
+                    ]
+                )
+            lines.extend(_spectroscopy_table_lines())
+        elif key == "interpretation":
+            lines.extend(_analyses_table_lines())
+            for f_idx, afig in enumerate(analysis_figures or [], start=1):
+                lines.extend(
+                    [
+                        r"\begin{figure}[htbp]",
+                        r"\centering",
+                        rf"\includegraphics[width=0.92\textwidth]{{{afig['path']}}}",
+                        rf"\caption{{{escape_latex(afig['caption'])}}}",
+                        rf"\label{{fig:analysis_{f_idx}}}",
+                        r"\end{figure}",
+                        "",
+                    ]
+                )
+
+    mc = draft.get("machine_contribution") or {}
+    lines.append(r"\section*{Machine Contribution Statement}")
+    if mc.get("used_ai") and mc.get("tools"):
+        tool_bits = []
+        for t in mc["tools"]:
+            roles = ", ".join(t.get("roles") or DEFAULT_AI_CREDIT_ROLES)
+            tool_bits.append(f"{t['name']} (CRediT roles: {roles})")
+        lines.append(
+            escape_latex(
+                (mc.get("statement") or "")
+                + " Declared tools: "
+                + "; ".join(tool_bits)
+                + "."
+            )
+        )
+    else:
+        lines.append(
+            escape_latex(
+                mc.get("statement")
+                or "No AI tools were used to generate the text of this manuscript."
+            )
+        )
+    lines.append("")
+
+    ack_text = (
+        acknowledgments.strip()
+        if acknowledgments and acknowledgments.strip()
+        else f"Prepared with SkyPortal and released under {normalize_license(license_name)}."
+    )
+    lines.extend(
+        [
+            r"\section*{Acknowledgments}",
+            escape_latex(ack_text),
+            "",
+        ]
+    )
+
+    lit = facts.get("literature") or []
+    if lit:
+        lines.append(r"\begin{thebibliography}{9}")
+        for idx, paper in enumerate(lit, start=1):
+            auth = ", ".join(paper.get("authors") or []) or "Valency Bond Literature"
+            yr = f" ({paper['year']})" if paper.get("year") else ""
+            title = paper.get("title") or "Untitled"
+            ref_id = ""
+            if paper.get("arxiv_id"):
+                ref_id = f" arXiv:{paper['arxiv_id']}."
+            elif paper.get("bibcode"):
+                ref_id = f" {paper['bibcode']}."
+            elif paper.get("valency_id"):
+                ref_id = f" {paper['valency_id']}."
+            lines.append(
+                rf"\bibitem{{ref{idx}}} {escape_latex(auth)}{escape_latex(yr)}, "
+                rf"\textit{{{escape_latex(title)}}}.{escape_latex(ref_id)}"
+            )
+        lines.extend([r"\end{thebibliography}", ""])
+
+    lines.extend([r"\end{document}", ""])
+    return "\n".join(lines)
+
+
+def _photometry_csv(photometry: list[dict[str, Any]]) -> str:
+    buf = io.StringIO()
+    fields = [
+        "mjd",
+        "filter",
+        "mag",
+        "magerr",
+        "limiting_mag",
+        "instrument_name",
+        "origin",
+    ]
+    writer = csv.DictWriter(buf, fieldnames=fields, extrasaction="ignore")
+    writer.writeheader()
+    for row in sorted(photometry, key=lambda p: _finite(p.get("mjd")) or 0.0):
+        writer.writerow({k: row.get(k) for k in fields})
+    return buf.getvalue()
+
+
+def build_valency_tarball(files: dict[str, bytes]) -> dict[str, Any]:
+    """Pack manuscript files into a deterministic .tar.gz matching Valency CLI v1."""
+    if not files:
+        raise ValueError("Cannot build an empty Valency archive.")
+    if len(files) > MAX_ARCHIVE_ENTRIES:
+        raise ValueError(
+            f"Archive has {len(files)} entries, exceeding Valency's {MAX_ARCHIVE_ENTRIES}-entry limit."
+        )
+
+    manifest = []
+    tar_buf = io.BytesIO()
+    with (
+        gzip.GzipFile(filename="", mode="wb", fileobj=tar_buf, mtime=0) as gz,
+        tarfile.open(fileobj=gz, mode="w", format=tarfile.PAX_FORMAT) as tf,
+    ):
+        for path in sorted(files):
+            if (
+                path == "valency.toml"
+                or path.startswith("/")
+                or ".." in path.split("/")
+            ):
+                continue
+            raw = files[path]
+            manifest.append(
+                {
+                    "path": path,
+                    "size": len(raw),
+                    "sha256": hashlib.sha256(raw).hexdigest(),
+                }
+            )
+            info = tarfile.TarInfo(name=path)
+            info.size = len(raw)
+            info.mtime = 0
+            info.mode = 0o644
+            info.uid = 0
+            info.gid = 0
+            info.uname = ""
+            info.gname = ""
+            tf.addfile(info, io.BytesIO(raw))
+
+    if not manifest:
+        raise ValueError("No uploadable files remained for the Valency archive.")
+    tar_bytes = tar_buf.getvalue()
+    if len(tar_bytes) > MAX_ARCHIVE_BYTES:
+        raise ValueError(
+            f"Valency archive is {len(tar_bytes)} bytes, exceeding the 50 MiB limit."
+        )
+    return {
+        "tar_bytes": tar_bytes,
+        "size": len(tar_bytes),
+        "sha256": hashlib.sha256(tar_bytes).hexdigest(),
+        "manifest": manifest,
+    }
+
+
+def build_valency_bundle(
+    draft: dict[str, Any],
+    facts: dict[str, Any],
+    *,
+    photometry: list[dict[str, Any]] | None = None,
+    spectroscopy: list[dict[str, Any]] | None = None,
+    analysis_plots: list[dict[str, Any]] | None = None,
+    authors: list[dict[str, Any]] | None = None,
+    license_name: str = "CC-BY-4.0",
+    primary_field: str = VALENCY_DEFAULT_PRIMARY_FIELD,
+    secondary_fields: list[str] | None = None,
+    topics: list[str] | None = None,
+    ai_template_id: str | None = None,
+    ai_credit_roles: list[str] | None = None,
+    ancillary_items: list[dict[str, Any]] | None = None,
+    acknowledgments: str | None = None,
+    include_lightcurve_plot: bool = True,
+    submit_url: str = VALENCY_SUBMIT_URL,
+) -> dict[str, Any]:
+    """Package LaTeX manuscript, figures, ancillary data, valency.toml, and CLI v1 tarball."""
+    norm_license = normalize_license(license_name)
+    phot = list(photometry or [])
+    specs = list(spectroscopy or [])
+    plot_bytes = (
+        render_lightcurve_png(facts["obj_id"], phot)
+        if include_lightcurve_plot
+        else None
+    )
+    first_mjd = (
+        facts["first_detection"]["mjd"] if facts.get("first_detection") else None
+    )
+    spectra_plot_bytes = (
+        render_spectra_png(
+            facts["obj_id"],
+            specs,
+            redshift=facts.get("redshift"),
+            first_mjd=first_mjd,
+        )
+        if specs
+        else None
+    )
+
+    analysis_figures: list[dict[str, str]] = []
+    analysis_figure_bytes: dict[str, bytes] = {}
+    for idx, aplot in enumerate((analysis_plots or [])[:3], start=1):
+        raw_bytes = aplot.get("bytes")
+        if not isinstance(raw_bytes, (bytes, bytearray)) or not raw_bytes:
+            continue
+        if len(raw_bytes) > 4 * 1024 * 1024:
+            continue
+        fmt = str(aplot.get("format") or "png").lower().lstrip(".")
+        if fmt == "jpeg":
+            fmt = "jpg"
+        if fmt not in ("png", "jpg"):
+            continue
+        svc = str(aplot.get("service_name") or f"analysis_{idx}")
+        slug = re.sub(r"[^a-z0-9]+", "_", svc.lower()).strip("_")[:32] or f"fit_{idx}"
+        fig_path = f"figures/analysis_{idx}_{slug}.{fmt}"
+        caption = str(
+            aplot.get("caption")
+            or f"SkyPortal {svc} model fit output for {facts['obj_id']}."
+        )
+        analysis_figure_bytes[fig_path] = bytes(raw_bytes)
+        analysis_figures.append({"path": fig_path, "caption": caption})
+
+    latex = render_valency_latex(
+        draft,
+        facts,
+        authors=authors,
+        license_name=norm_license,
+        acknowledgments=acknowledgments,
+        has_lightcurve_plot=plot_bytes is not None,
+        has_spectra_plot=spectra_plot_bytes is not None,
+        analysis_figures=analysis_figures,
+    )
+    answers = build_cli_v1_answers(
+        draft,
+        facts,
+        authors=authors,
+        license_name=norm_license,
+        primary_field=primary_field,
+        secondary_fields=secondary_fields,
+        topics=topics,
+        ai_template_id=ai_template_id,
+        ai_credit_roles=ai_credit_roles,
+        ancillary_items=ancillary_items,
+    )
+    valency_toml = render_valency_toml(draft, answers, tex_path="main.tex")
+
+    manuscript_files: dict[str, bytes] = {
+        "main.tex": latex.encode("utf-8"),
+        "ancillary/facts.json": json.dumps(facts, indent=2, default=str).encode(
+            "utf-8"
+        ),
+    }
+    if phot:
+        manuscript_files["ancillary/photometry.csv"] = _photometry_csv(phot).encode(
+            "utf-8"
+        )
+    if facts.get("analyses"):
+        manuscript_files["ancillary/analyses.json"] = json.dumps(
+            facts["analyses"], indent=2, default=str
+        ).encode("utf-8")
+    if plot_bytes is not None:
+        manuscript_files["figures/lightcurve.png"] = plot_bytes
+    if spectra_plot_bytes is not None:
+        manuscript_files["figures/spectra.png"] = spectra_plot_bytes
+    for fig_path, fig_bytes in analysis_figure_bytes.items():
+        manuscript_files[fig_path] = fig_bytes
+
+    tarball = build_valency_tarball(manuscript_files)
+
+    metadata = {
+        "submit_url": submit_url,
+        "title": draft["title"],
+        "abstract": draft["abstract"],
+        "authors": answers["authors"],
+        "license": norm_license,
+        "primary_subject": VALENCY_PRIMARY_SUBJECT,
+        "fields": answers["fields"],
+        "keywords": answers["keywords"],
+        "version_notes": answers.get("version_notes")
+        or "Initial public analysis exported from SkyPortal.",
+        "machine_contribution": draft.get("machine_contribution")
+        or {"used_ai": False, "statement": "", "tools": []},
+        "ancillary_files": sorted(
+            p for p in manuscript_files if p.startswith("ancillary/")
+        ),
+        "archive_sha256": tarball["sha256"],
+        "source_obj_id": facts["obj_id"],
+        "generated_at_utc": datetime.now(UTC).isoformat(),
+    }
+
+    zip_buf = io.BytesIO()
+    with zipfile.ZipFile(zip_buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("valency.toml", valency_toml.encode("utf-8"))
+        zf.writestr(
+            "valency_metadata.json", json.dumps(metadata, indent=2).encode("utf-8")
+        )
+        for path, raw in sorted(manuscript_files.items()):
+            zf.writestr(path, raw)
+
+    bundle_bytes = zip_buf.getvalue()
+    if len(bundle_bytes) > MAX_ARCHIVE_BYTES:
+        raise ValueError(
+            f"Valency ZIP bundle is {len(bundle_bytes)} bytes, exceeding the 50 MiB limit."
+        )
+
+    safe_id = re.sub(r"[^A-Za-z0-9._-]+", "_", facts["obj_id"])
+    return {
+        "filename": f"valency_{safe_id}.zip",
+        "dir_name": f"valency_{safe_id}",
+        "bundle_bytes": bundle_bytes,
+        "size_bytes": len(bundle_bytes),
+        "tarball": tarball,
+        "latex": latex,
+        "valency_toml": valency_toml,
+        "answers": answers,
+        "metadata": metadata,
+        "has_lightcurve_plot": plot_bytes is not None,
+        "has_spectra_plot": spectra_plot_bytes is not None,
+        "analysis_plot_count": len(analysis_figures),
+    }
+
+
+class ValencyApiError(RuntimeError):
+    """Structured error returned by Valency Hub /api/cli/v1/*."""
+
+    def __init__(
+        self,
+        status_code: int,
+        code: str,
+        message: str,
+        details: dict[str, Any] | None = None,
+    ):
+        super().__init__(f"{code}: {message}")
+        self.status_code = status_code
+        self.code = code
+        self.message = message
+        self.details = details or {}
+
+
+def resolve_reference_for_answers(
+    reference: dict[str, Any],
+    answers: dict[str, Any],
+    draft: dict[str, Any],
+) -> dict[str, Any]:
+    """Reconcile AnswersV1 license, primary field, and AI template against Hub /reference."""
+    updated = json.loads(json.dumps(answers))
+
+    # Resolve primary field slug if present in reference.domains[].fields
+    all_fields: list[str] = []
+    for domain in reference.get("domains") or []:
+        for field in domain.get("fields") or []:
+            slug = field.get("slug") or field.get("id") or field.get("key")
+            if isinstance(slug, str) and slug:
+                all_fields.append(slug)
+    if all_fields and updated["fields"]["primary"] not in all_fields:
+        astro_match = next(
+            (
+                f
+                for f in all_fields
+                if any(tok in f.lower() for tok in ("astro", "cosmo", "physics"))
+            ),
+            all_fields[0],
+        )
+        updated["fields"]["primary"] = astro_match
+
+    # Resolve AI contributor template_id + CRediT role keys when AI was used
+    mc = draft.get("machine_contribution") or {}
+    if mc.get("used_ai") and updated["ai"].get("kind") == "none":
+        templates = reference.get("machine_templates") or []
+        chosen = None
+        model_hint = (draft.get("assistant_model") or "").lower()
+        for tmpl in templates:
+            name = str(
+                tmpl.get("display_name") or tmpl.get("name") or tmpl.get("label") or ""
+            ).lower()
+            comp_models = " ".join(
+                str(c.get("model_name") or c.get("display_name") or "").lower()
+                for c in (tmpl.get("components") or [])
+                if isinstance(c, dict)
+            )
+            haystack = f"{name} {comp_models}"
+            if model_hint and model_hint.split("-")[0] in haystack:
+                chosen = tmpl
+                break
+        if chosen is None:
+            chosen = next(
+                (t for t in templates if t.get("requires_display_name")),
+                templates[0] if templates else None,
+            )
+        if chosen and chosen.get("id"):
+            ref_roles = [
+                r.get("key") or r.get("id") or r.get("name")
+                for r in (reference.get("credit_roles") or [])
+                if isinstance(r, dict)
+            ]
+            ref_roles = [r for r in ref_roles if isinstance(r, str) and r]
+            selected_roles = []
+            for desired in DEFAULT_AI_CREDIT_ROLES:
+                if not ref_roles or desired in ref_roles:
+                    selected_roles.append(desired)
+                else:
+                    match = next(
+                        (
+                            r
+                            for r in ref_roles
+                            if desired.split()[0].lower() in r.lower()
+                        ),
+                        None,
+                    )
+                    if match and match not in selected_roles:
+                        selected_roles.append(match)
+            if not selected_roles and ref_roles:
+                selected_roles = [ref_roles[0]]
+            contrib: dict[str, Any] = {
+                "template_id": chosen["id"],
+                "credit_roles": selected_roles or list(DEFAULT_AI_CREDIT_ROLES),
+                "attribution_level": "COLLABORATOR",
+            }
+            if chosen.get("requires_display_name"):
+                contrib["display_name"] = (
+                    f"SkyPortal Assistant ({draft.get('assistant_model') or 'LLM'})"
+                )[:200]
+            updated["ai"] = {"kind": "contributors", "contributors": [contrib]}
+
+    return updated
+
+
+class ValencyHubCliClient:
+    """Pure-Python client implementing Valency Hub CLI API v1 (/api/cli/v1/*)."""
+
+    def __init__(
+        self,
+        token: str,
+        *,
+        hub_url: str = VALENCY_HUB_URL,
+        timeout: float = 60.0,
+        upload_timeout: float = 300.0,
+    ):
+        self.token = token.strip()
+        self.hub_url = _validate_hub_url(hub_url)
+        self.timeout = timeout
+        self.upload_timeout = upload_timeout
+
+    def _headers(self, extra: dict[str, str] | None = None) -> dict[str, str]:
+        headers = {
+            "Authorization": f"Bearer {self.token}",
+            "User-Agent": VALENCY_CLI_USER_AGENT,
+            "Accept": "application/json",
+        }
+        if extra:
+            headers.update(extra)
+        return headers
+
+    def _request(
+        self,
+        method: str,
+        path: str,
+        *,
+        json_body: dict[str, Any] | None = None,
+        extra_headers: dict[str, str] | None = None,
+        max_retries: int = 2,
+    ) -> dict[str, Any] | None:
+        url = f"{self.hub_url}{path}"
+        backoff = 1.0
+        for attempt in range(max_retries + 1):
+            response = requests.request(
+                method,
+                url,
+                headers=self._headers(extra_headers),
+                json=json_body,
+                timeout=self.timeout,
+                allow_redirects=False,
+            )
+            if response.status_code == 204:
+                return None
+            if 200 <= response.status_code < 300:
+                return response.json() if response.text.strip() else {}
+
+            try:
+                err_payload = response.json()
+            except ValueError:
+                err_payload = {}
+            err_obj = (
+                err_payload.get("error")
+                if isinstance(err_payload.get("error"), dict)
+                else err_payload
+            )
+            code = str(
+                err_obj.get("code")
+                or err_obj.get("reason")
+                or f"http_{response.status_code}"
+            )
+            message = str(
+                err_obj.get("message")
+                or err_obj.get("detail")
+                or response.text[:300]
+                or f"HTTP {response.status_code}"
+            )
+
+            # Retry rate_limited (never submission_cap_reached) up to max_retries.
+            if (
+                response.status_code == 429
+                and code != "submission_cap_reached"
+                and attempt < max_retries
+            ):
+                retry_after = response.headers.get("Retry-After", "")
+                delay = float(retry_after) if retry_after.isdecimal() else backoff
+                time.sleep(min(delay, 10.0))
+                backoff *= 2
+                continue
+
+            raise ValencyApiError(
+                response.status_code,
+                code,
+                message,
+                details=err_obj if isinstance(err_obj, dict) else {},
+            )
+        raise ValencyApiError(429, "rate_limited", "Valency Hub rate limit exceeded")
+
+    def whoami(self) -> dict[str, Any]:
+        return self._request("GET", "/api/cli/v1/whoami") or {}
+
+    def reference(self) -> dict[str, Any]:
+        return self._request("GET", "/api/cli/v1/reference") or {}
+
+    def check(self, answers: dict[str, Any], *, target: str | None = None) -> None:
+        body: dict[str, Any] = {"answers": answers}
+        if target:
+            body["target"] = target
+        self._request("POST", "/api/cli/v1/check", json_body=body)
+
+    def create_submission(
+        self,
+        tarball: dict[str, Any],
+        *,
+        target: str | None = None,
+        declared_format: str = "latex",
+        main_file: str = "main.tex",
+    ) -> dict[str, Any]:
+        body: dict[str, Any] = {
+            "file": {
+                "size": tarball["size"],
+                "sha256": tarball["sha256"],
+                "manifest": tarball["manifest"],
+            },
+            "declared_format": declared_format,
+            "main_file": main_file,
+        }
+        if target:
+            body["target"] = target
+        return self._request("POST", "/api/cli/v1/submissions", json_body=body) or {}
+
+    def upload_archive(self, upload_info: dict[str, Any], tar_bytes: bytes) -> None:
+        """POST the .tar.gz archive to presigned storage (no Authorization header)."""
+        url = upload_info["url"]
+        fields = upload_info.get("fields") or {}
+        # Presigned S3/R2 POST requires form fields before the file part.
+        multipart = [(k, (None, str(v))) for k, v in fields.items()]
+        multipart.append(("file", ("archive.tar.gz", tar_bytes, "application/gzip")))
+        response = requests.post(
+            url,
+            headers={"User-Agent": VALENCY_CLI_USER_AGENT},
+            files=multipart,
+            timeout=self.upload_timeout,
+        )
+        if not (200 <= response.status_code < 300):
+            raise ValencyApiError(
+                response.status_code,
+                "upload_failed",
+                f"Presigned archive upload failed with HTTP {response.status_code}",
+            )
+
+    def get_submission(self, submission_id: str) -> dict[str, Any]:
+        return self._request("GET", f"/api/cli/v1/submissions/{submission_id}") or {}
+
+    def poll_until_ready(
+        self,
+        submission_id: str,
+        *,
+        timeout_s: float = 120.0,
+        poll_interval_s: float = 2.0,
+    ) -> dict[str, Any]:
+        deadline = time.monotonic() + timeout_s
+        while True:
+            status_obj = self.get_submission(submission_id)
+            state = status_obj.get("status")
+            if state in ("ready_to_finalize", "finalized"):
+                return status_obj
+            if state == "failed":
+                failure = status_obj.get("failure") or {}
+                raise ValencyApiError(
+                    422,
+                    str(failure.get("code") or "processing_failed"),
+                    f"Valency Hub failed to process submission ({failure.get('disposition', 'failed')}).",
+                    details=status_obj,
+                )
+            if time.monotonic() >= deadline:
+                raise ValencyApiError(
+                    408,
+                    "processing_timeout",
+                    f"Timed out waiting for Valency Hub processing (last status: {state}).",
+                    details=status_obj,
+                )
+            time.sleep(poll_interval_s)
+
+    def get_metadata(self, submission_id: str) -> dict[str, Any]:
+        return (
+            self._request("GET", f"/api/cli/v1/submissions/{submission_id}/metadata")
+            or {}
+        )
+
+    def patch_metadata(
+        self, submission_id: str, metadata: dict[str, Any], etag: str
+    ) -> None:
+        if_match = etag if etag.startswith('"') else f'"{etag}"'
+        self._request(
+            "PATCH",
+            f"/api/cli/v1/submissions/{submission_id}",
+            json_body={"metadata": metadata},
+            extra_headers={"If-Match": if_match},
+        )
+
+    def finalize(
+        self, submission_id: str, finalize_payload: dict[str, Any]
+    ) -> dict[str, Any]:
+        return (
+            self._request(
+                "POST",
+                f"/api/cli/v1/submissions/{submission_id}/finalize",
+                json_body=finalize_payload,
+            )
+            or {}
+        )
+
+    def get_work(self, work_id: str) -> dict[str, Any]:
+        """Inspect an existing work created by the caller (WorkV1)."""
+        return self._request("GET", f"/api/cli/v1/works/{work_id}") or {}
+
+    def answer_integrity(
+        self,
+        submission_id: str,
+        finding_id: str,
+        answer: str,
+        *,
+        note: str | None = None,
+        author_position: int | None = None,
+    ) -> dict[str, Any]:
+        """Answer an open integrity question (new_version / different_work / request_work)."""
+        body: dict[str, Any] = {
+            "finding_id": finding_id,
+            "answer": answer,
+        }
+        if note and note.strip():
+            body["note"] = note.strip()[:2000]
+        if author_position is not None:
+            body["author_position"] = int(author_position)
+        return (
+            self._request(
+                "POST",
+                f"/api/cli/v1/submissions/{submission_id}/integrity-answer",
+                json_body=body,
+            )
+            or {}
+        )
+
+
+class ValencyPublisher(ABC):
+    """Adapter boundary between SkyPortal's Valency bundler and Valency Hub transport."""
+
+    mode: str
+
+    @property
+    def direct_publish_enabled(self) -> bool:
+        return self.mode == "cli_v1"
+
+    @abstractmethod
+    def publish(
+        self,
+        bundle: dict[str, Any],
+        draft: dict[str, Any],
+        *,
+        target_work_id: str | None = None,
+        dry_run: bool = False,
+    ) -> dict[str, Any]:
+        """Submit or prepare a bundle for Valency Hub."""
+
+
+class ExportBundlePublisher(ValencyPublisher):
+    """Fallback adapter when no Hub token is provided: prepares a valency.toml + LaTeX ZIP."""
+
+    mode = "export"
+
+    def __init__(self, submit_url: str = VALENCY_SUBMIT_URL):
+        self.submit_url = submit_url
+
+    def publish(
+        self,
+        bundle: dict[str, Any],
+        draft: dict[str, Any],
+        *,
+        target_work_id: str | None = None,
+        dry_run: bool = False,
+    ) -> dict[str, Any]:
+        target_flag = f" --target {target_work_id}" if target_work_id else ""
+        return {
+            "mode": self.mode,
+            "status": "ready_for_terminal",
+            "submit_url": self.submit_url,
+            "filename": bundle["filename"],
+            "dir_name": bundle["dir_name"],
+            "archive_sha256": bundle["tarball"]["sha256"],
+            "size_bytes": bundle["size_bytes"],
+            "cli_command": (
+                f"unzip {bundle['filename']} -d {bundle['dir_name']} && "
+                f"valency submit {bundle['dir_name']}{target_flag}"
+            ),
+            "message": (
+                "No Valency Hub token provided. Download the bundle and run `valency submit` "
+                "from your terminal (or paste a Valency CLI token to submit directly)."
+            ),
+        }
+
+
+class ValencyHubCliPublisher(ValencyPublisher):
+    """Direct draft-submission publisher implementing Valency Hub CLI API v1."""
+
+    mode = "cli_v1"
+
+    def __init__(
+        self,
+        token: str,
+        *,
+        hub_url: str = VALENCY_HUB_URL,
+        timeout: float = 60.0,
+        poll_timeout_s: float = 120.0,
+    ):
+        self.client = ValencyHubCliClient(token, hub_url=hub_url, timeout=timeout)
+        self.poll_timeout_s = poll_timeout_s
+
+    def publish(
+        self,
+        bundle: dict[str, Any],
+        draft: dict[str, Any],
+        *,
+        target_work_id: str | None = None,
+        dry_run: bool = False,
+    ) -> dict[str, Any]:
+        tarball = bundle["tarball"]
+        effective_target = (target_work_id or "").strip() or None
+        existing_work: dict[str, Any] | None = None
+
+        if effective_target:
+            try:
+                existing_work = self.client.get_work(effective_target)
+            except ValencyApiError as exc:
+                if exc.status_code != 404:
+                    raise
+                existing_work = None
+
+            if existing_work:
+                if existing_work.get("removed"):
+                    # Per Valency CLI v1 WorkV1 spec, a removed work cannot receive new versions.
+                    effective_target = None
+                elif not dry_run and existing_work.get("open_submission_id"):
+                    open_id = existing_work["open_submission_id"]
+                    open_url = f"{self.client.hub_url}/submit/continue/{open_id}"
+                    return {
+                        "mode": self.mode,
+                        "status": "open_submission_exists",
+                        "work_id": existing_work.get("id") or effective_target,
+                        "submission_id": open_id,
+                        "review_url": open_url,
+                        "url": open_url,
+                        "message": (
+                            "A new version of this work is already in progress on Valency Hub. "
+                            "Open the review URL to finish or discard it before submitting another revision."
+                        ),
+                    }
+                elif (
+                    not dry_run
+                    and existing_work.get("raw_sha256")
+                    and existing_work["raw_sha256"] == tarball["sha256"]
+                ):
+                    work_url = f"{self.client.hub_url}/works/{existing_work.get('id') or effective_target}/manage"
+                    return {
+                        "mode": self.mode,
+                        "status": "unchanged",
+                        "work_id": existing_work.get("id") or effective_target,
+                        "review_url": work_url,
+                        "url": work_url,
+                        "archive_sha256": tarball["sha256"],
+                        "message": (
+                            "The generated archive is identical to the latest version already on Valency Hub "
+                            "(matching SHA-256). Edit the draft or include new data before submitting a new version."
+                        ),
+                    }
+
+        reference = self.client.reference()
+        answers = resolve_reference_for_answers(reference, bundle["answers"], draft)
+        self.client.check(answers, target=effective_target)
+
+        if dry_run:
+            return {
+                "mode": self.mode,
+                "status": "validated",
+                "target_work_id": effective_target,
+                "archive_sha256": tarball["sha256"],
+                "size_bytes": tarball["size"],
+                "files": [m["path"] for m in tarball["manifest"]],
+                "answers": answers,
+                "message": (
+                    f"Validated update to Valency work {effective_target} (/api/cli/v1/check); ready to submit."
+                    if effective_target
+                    else "Validated against Valency Hub (/api/cli/v1/check); ready to submit."
+                ),
+            }
+
+        created = self.client.create_submission(
+            tarball,
+            target=effective_target,
+            declared_format="latex",
+            main_file="main.tex",
+        )
+        submission_id = created["id"]
+        self.client.upload_archive(created["upload"], tarball["tar_bytes"])
+        ready = self.client.poll_until_ready(
+            submission_id, timeout_s=self.poll_timeout_s
+        )
+        review_url = (
+            ready.get("submission_url")
+            or f"{self.client.hub_url}/submit/continue/{submission_id}"
+        )
+
+        if ready.get("status") != "finalized":
+            meta_read = self.client.get_metadata(submission_id)
+            etag = meta_read.get("etag")
+            authors_ro = bool(meta_read.get("authors_read_only", False))
+            if etag:
+                patch = build_cli_v1_metadata(
+                    draft, answers, include_authors=not authors_ro
+                )
+                self.client.patch_metadata(submission_id, patch, etag)
+
+            try:
+                finalized = self.client.finalize(
+                    submission_id, build_cli_v1_finalize(answers)
+                )
+            except ValencyApiError as exc:
+                reason = exc.details.get("reason")
+                if (
+                    exc.code == "finalize_refused"
+                    and reason == "integrity_response_required"
+                ):
+                    return {
+                        "mode": self.mode,
+                        "status": "integrity_response_required",
+                        "submission_id": submission_id,
+                        "review_url": review_url,
+                        "url": review_url,
+                        "finding_id": exc.details.get("finding_id"),
+                        "match": exc.details.get("match"),
+                        "allowed_answers": exc.details.get("allowed_answers") or [],
+                        "message": (
+                            "Valency Hub matched this draft to an existing work. Confirm below whether "
+                            "to submit it as a new version of that paper or as a distinct work."
+                        ),
+                    }
+                if exc.code == "finalize_refused" and reason == "names_not_set":
+                    return {
+                        "mode": self.mode,
+                        "status": "names_not_set",
+                        "submission_id": submission_id,
+                        "review_url": review_url,
+                        "url": review_url,
+                        "profile_url": f"{self.client.hub_url}/account/settings",
+                        "message": (
+                            f"{exc.message} Your parsed draft is saved at the review URL "
+                            "and can be finalized once your profile name is set."
+                        ),
+                    }
+                raise
+        else:
+            finalized = ready
+
+        work_id = finalized.get("work_id") or effective_target
+        final_review_url = finalized.get("submission_url") or review_url
+        return {
+            "mode": self.mode,
+            "status": finalized.get("status", "finalized"),
+            "submission_id": submission_id,
+            "work_id": work_id,
+            "is_new_version": bool(effective_target),
+            "review_url": final_review_url,
+            "url": final_review_url,
+            "archive_sha256": tarball["sha256"],
+            "size_bytes": tarball["size"],
+            "message": (
+                "New version draft finalized on Valency Hub. Open the review URL to inspect checks and publish."
+                if effective_target
+                else "Draft finalized on Valency Hub. Open the review URL to inspect automated checks and click Publish."
+            ),
+        }
+
+    def resolve_integrity(
+        self,
+        submission_id: str,
+        finding_id: str,
+        answer: str,
+        bundle: dict[str, Any],
+        draft: dict[str, Any],
+        *,
+        note: str | None = None,
+    ) -> dict[str, Any]:
+        """Answer an integrity duplicate prompt in-place and finalize the submission."""
+        answered = self.client.answer_integrity(
+            submission_id, finding_id, answer, note=note
+        )
+        sub_obj = answered.get("submission") or {}
+        review_url = (
+            sub_obj.get("submission_url")
+            or f"{self.client.hub_url}/submit/continue/{submission_id}"
+        )
+        version_of = answered.get("version_of")
+
+        if sub_obj.get("status") == "failed":
+            failure = sub_obj.get("failure") or {}
+            raise ValencyApiError(
+                422,
+                str(failure.get("code") or "integrity_resolution_failed"),
+                f"Valency Hub rejected the version link ({failure.get('code') or 'failed'}).",
+                details=answered,
+            )
+
+        reference = self.client.reference()
+        answers = resolve_reference_for_answers(reference, bundle["answers"], draft)
+
+        # After `new_version`, Hub may have refilled metadata from the parent work;
+        # re-read etag and patch updated metadata before finalizing.
+        meta_read = self.client.get_metadata(submission_id)
+        etag = meta_read.get("etag")
+        authors_ro = bool(meta_read.get("authors_read_only", False))
+        if etag:
+            patch = build_cli_v1_metadata(
+                draft, answers, include_authors=not authors_ro
+            )
+            self.client.patch_metadata(submission_id, patch, etag)
+
+        finalized = self.client.finalize(submission_id, build_cli_v1_finalize(answers))
+        work_id = finalized.get("work_id") or version_of
+        final_review_url = finalized.get("submission_url") or review_url
+        return {
+            "mode": self.mode,
+            "status": finalized.get("status", "finalized"),
+            "submission_id": submission_id,
+            "work_id": work_id,
+            "version_of": version_of,
+            "is_new_version": answer == "new_version",
+            "review_url": final_review_url,
+            "url": final_review_url,
+            "archive_sha256": bundle["tarball"]["sha256"],
+            "size_bytes": bundle["tarball"]["size"],
+            "message": (
+                "Converted to a new version of the existing Valency Hub work and finalized. "
+                "Open the review URL to inspect checks and click Publish."
+                if answer == "new_version"
+                else "Confirmed as a distinct work and finalized on Valency Hub. "
+                "Open the review URL to inspect checks and click Publish."
+            ),
+        }
+
+
+def get_valency_publisher(
+    cfg: dict[str, Any] | None,
+    *,
+    token_override: str | None = None,
+    allow_global_token: bool = False,
+) -> ValencyPublisher:
+    """Select CLI v1 publisher when a Hub token is available, else terminal export mode."""
+    valency_cfg = (cfg or {}).get("app.valency") or {}
+    token = (token_override or "").strip()
+    if not token and allow_global_token:
+        token = (valency_cfg.get("hub_token") or "").strip() or (
+            valency_cfg.get("api_token") or ""
+        ).strip()
+    hub_url = str(valency_cfg.get("hub_url") or VALENCY_HUB_URL)
+    if token:
+        return ValencyHubCliPublisher(
+            token,
+            hub_url=hub_url,
+            timeout=float(valency_cfg.get("request_timeout", 60)),
+            poll_timeout_s=float(valency_cfg.get("poll_timeout", 120)),
+        )
+    return ExportBundlePublisher(
+        submit_url=str(valency_cfg.get("submit_url") or f"{hub_url.rstrip('/')}/submit")
+    )

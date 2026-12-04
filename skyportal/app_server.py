@@ -109,6 +109,7 @@ from skyportal.handlers.api import (
     GcnEventAliasesHandler,
     GcnEventAssociationsHandler,
     GcnEventCatalogQueryHandler,
+    GcnEventCircularsHandler,
     GcnEventCrossmatchHandler,
     GcnEventExtractionsHandler,
     GcnEventHandler,
@@ -289,6 +290,7 @@ from skyportal.handlers.api import (
     UserObjListHandler,
     UserPublicProfileHandler,
     UserRoleHandler,
+    ValencyAnalysisHandler,
     VizierQueryHandler,
     WeatherHandler,
 )
@@ -539,6 +541,7 @@ skyportal_handlers = [
     (r"/api/gcn_event/tags(/.*)?", GcnEventTagsHandler),
     (r"/api/gcn_event/(.*)/extractions", GcnEventExtractionsHandler),
     (r"/api/gcn_event/properties", GcnEventPropertiesHandler),
+    (r"/api/gcn_event/circulars", GcnEventCircularsHandler),
     (r"/api/gcn_event/(.*)/summarize", GcnEventSummarizeHandler),
     (r"/api/gcn_event(/.*)?", GcnEventHandler),
     (r"/api/sources_in_gcn/([0-9T\\:\\.\\-]+)(/.*)?", GcnEventObjHandler),
@@ -836,6 +839,7 @@ skyportal_handlers = [
     # Public pages managed by the API.
     (r"/api/public_pages/source(/[0-9A-Za-z-_\.\+]+)", PublicSourcePageHandler),
     (r"/api/public_pages/release(/[0-9]+)?", PublicReleaseHandler),
+    (r"/api/sources/([0-9A-Za-z-_\.\+]+)/valency", ValencyAnalysisHandler),
     # Internal API endpoints
     (r"/api/internal/tokens(/[0-9A-Za-z-]+)?", TokenHandler),
     (r"/api/internal/profile(/[0-9]+)?", ProfileHandler),

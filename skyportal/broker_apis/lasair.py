@@ -1340,6 +1340,8 @@ class LASAIRBROKER(BrokerAPI):
             "broker": "Lasair",
             "filter": published.get("name") or filter_row.name,
             "url": f"{_site(broker)}/objects/{obj_id}/",
+            "filter_id": filter_row.id,
+            "broker_id": broker.id,
         }
 
     @staticmethod

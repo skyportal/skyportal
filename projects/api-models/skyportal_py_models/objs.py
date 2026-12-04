@@ -212,6 +212,10 @@ class ObjAcknowledgmentGetQuery(BaseModel):
         default=None,
         description="Allocations not to cite. Omit to cite every one detected.",
     )
+    exclude_origin: bool = Field(
+        default=False,
+        description="When true, omit the object's origin from the assembled text.",
+    )
 
 
 class SuperObjGetQuery(BaseModel):

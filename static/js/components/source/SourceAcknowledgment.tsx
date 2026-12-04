@@ -42,6 +42,7 @@ const SourceAcknowledgment = ({ obj_id }: { obj_id: string }) => {
   const [selected, setSelected] = useState<Record<string, number[]> | null>(
     null,
   );
+  const [includeOrigin, setIncludeOrigin] = useState(true);
 
   const args = useMemo(() => {
     // Exclusions, not selections: an empty array is dropped from a query
@@ -57,9 +58,10 @@ const SourceAcknowledgment = ({ obj_id }: { obj_id: string }) => {
           exclude_filter_ids: exclude("filters"),
           exclude_instrument_ids: exclude("facilities"),
           exclude_allocation_ids: exclude("programs"),
+          ...(includeOrigin ? {} : { exclude_origin: true }),
         }),
     };
-  }, [obj_id, detected, selected]);
+  }, [obj_id, detected, selected, includeOrigin]);
 
   const { data, isFetching } = useGetSourceAcknowledgmentQuery(args, {
     skip: !open,
@@ -97,6 +99,7 @@ const SourceAcknowledgment = ({ obj_id }: { obj_id: string }) => {
     dispatch(showNotification("Acknowledgment copied to clipboard."));
   };
 
+  const hasOrigin = Boolean(components?.origin);
   const populated = SECTIONS.filter(
     ([key]) => (components?.[key] ?? []).length > 0,
   );
@@ -137,7 +140,7 @@ const SourceAcknowledgment = ({ obj_id }: { obj_id: string }) => {
                 </Typography>
               </Paper>
 
-              {populated.length === 0 ? (
+              {populated.length === 0 && !hasOrigin ? (
                 <Typography variant="body2" color="text.secondary">
                   Nothing beyond the instance itself was detected for this
                   source.
@@ -147,6 +150,23 @@ const SourceAcknowledgment = ({ obj_id }: { obj_id: string }) => {
                   An object usually passes several filters. Tick only what the
                   paper actually used.
                 </Typography>
+              )}
+
+              {hasOrigin && (
+                <Box>
+                  <Typography variant="subtitle2">Origin</Typography>
+                  <FormControlLabel
+                    control={
+                      <Checkbox
+                        size="small"
+                        checked={includeOrigin}
+                        onChange={() => setIncludeOrigin((prev) => !prev)}
+                        data-testid="ack-origin"
+                      />
+                    }
+                    label={components.origin}
+                  />
+                </Box>
               )}
 
               {populated.map(([key, title]) => (
