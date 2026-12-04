@@ -5444,7 +5444,10 @@ class GcnReportHandler(BaseHandler):
                         selectinload(GcnReport.sent_by),
                         selectinload(GcnReport.group),
                     ],
-                ).where(GcnReport.dateobs == dateobs_parsed)
+                ).where(
+                    GcnReport.dateobs == dateobs_parsed,
+                    GcnReport.report_name.not_like("valency:%"),
+                )
                 result = await session.scalars(stmt)
                 reports = result.all()
                 reports = sorted(

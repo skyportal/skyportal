@@ -2657,6 +2657,7 @@ def _compact_valency_draft_result(result: dict) -> dict:
         ),
     },
     required=("obj_id",),
+    writes=True,
 )
 async def prepare_valency_draft(handler, args):
     obj_id = quote(args["obj_id"], safe="")

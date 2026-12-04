@@ -226,6 +226,7 @@ const ValencyPublish = ({
         payload: buildBasePayload("draft", false),
       }).unwrap();
       setResult(res);
+      setTriggerServiceIds([]);
       setEditedDraft(res.draft);
       setKeywordsText(res.draft.keywords.join(", "));
       setTab(1);

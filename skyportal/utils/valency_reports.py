@@ -165,6 +165,7 @@ def extract_gcn_event_facts(
     localizations: list[dict[str, Any]] | None = None,
     observation_plans: list[dict[str, Any]] | None = None,
     candidates: list[dict[str, Any]] | None = None,
+    candidate_status_counts: dict[str, int] | None = None,
     literature: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """Compile verified multi-messenger trigger, localization, coverage, and candidate facts."""
@@ -245,6 +246,9 @@ def extract_gcn_event_facts(
         )
     status_order = {"confirmed": 0, "ambiguous": 1, "pending": 2, "rejected": 3}
     cand_summaries.sort(key=lambda c: (status_order.get(c["status"], 4), c["obj_id"]))
+    if candidate_status_counts is not None:
+        status_counts = {**dict.fromkeys(status_counts, 0), **candidate_status_counts}
+    n_candidates = sum(status_counts.values())
 
     lit_summaries: list[dict[str, Any]] = []
     for paper in (literature or [])[:5]:
@@ -304,7 +308,7 @@ def extract_gcn_event_facts(
                 bits.append(f"{pl['num_observations']} obs")
             lines.append("  - " + ", ".join(bits))
     lines.append(
-        f"Crossmatched Optical Candidates: {len(cand_summaries)} total "
+        f"Crossmatched Optical Candidates: {n_candidates} total "
         f"({status_counts.get('confirmed', 0)} confirmed, "
         f"{status_counts.get('ambiguous', 0)} ambiguous, "
         f"{status_counts.get('pending', 0)} pending, "
@@ -343,6 +347,7 @@ def extract_gcn_event_facts(
         "localizations": loc_summaries,
         "observation_plans": plan_summaries,
         "candidates": cand_summaries,
+        "n_candidates": n_candidates,
         "status_counts": status_counts,
         "literature": lit_summaries,
         "existing_summary": summary_text or None,
@@ -357,7 +362,7 @@ def build_gcn_template_draft(
     """Build a deterministic multi-messenger follow-up report from verified GCN facts."""
     alias = facts["primary_alias"]
     dateobs = facts["dateobs"]
-    n_cands = len(facts.get("candidates") or [])
+    n_cands = facts.get("n_candidates", len(facts.get("candidates") or []))
     counts = facts.get("status_counts") or {}
     locs = facts.get("localizations") or []
     plans = facts.get("observation_plans") or []

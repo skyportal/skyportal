@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import json
 from datetime import UTC, datetime, timezone
 from typing import Any, Literal
 
@@ -26,6 +27,7 @@ from ...models import (
     Group,
     Obj,
     ObjAnalysis,
+    Photometry,
     PublicSourcePage,
     Source,
     Thumbnail,
@@ -66,6 +68,30 @@ _, cfg = load_env()
 log = make_log("api/valency")
 
 VALENCY_ANNOTATION_PREFIX = "valency:"
+
+
+def peak_photometry(session, obj_id, group_ids):
+    stmt = Photometry.select(session.user_or_token, mode="read").where(
+        Photometry.obj_id == obj_id, Photometry.mag.isnot(None)
+    )
+    if group_ids:
+        stmt = stmt.where(Photometry.groups.any(Group.id.in_(group_ids)))
+    n_det = session.scalar(sa.select(sa.func.count()).select_from(stmt.subquery()))
+    if not n_det:
+        return None, None, 0
+    brightest = session.scalars(stmt.order_by(Photometry.flux.desc()).limit(1)).first()
+    return float(brightest.mag), brightest.filter, n_det
+
+
+def top_classification(classifications):
+    ranked = sorted(
+        (c for c in classifications if c.get("classification")),
+        key=lambda c: (
+            bool(c.get("ml")),
+            -(c["probability"] if c.get("probability") is not None else -1.0),
+        ),
+    )
+    return ranked[0]["classification"] if ranked else None
 
 
 class ValencyAuthor(BaseModel):
@@ -236,9 +262,16 @@ def _get_completed_analyses(
             svc_map[svc.id] = svc
 
     seen_keys: set[tuple[int | None, str]] = set()
+    seen_runs: set[tuple[int | None, str]] = set()
     out: list[dict[str, Any]] = []
     plots: list[dict[str, Any]] = []
     for row in rows:
+        run_key = (
+            row.analysis_service_id,
+            json.dumps(row.analysis_parameters, sort_keys=True, default=str),
+        )
+        if run_key in seen_runs:
+            continue
         msg = (row.status_message or "").strip()
         results_data: dict[str, Any] = {}
         try:
@@ -293,6 +326,7 @@ def _get_completed_analyses(
                 else ""
             )
         ).strip()
+        seen_runs.add(run_key)
         dedup_key = (row.analysis_service_id, model_tag)
         if dedup_key in seen_keys:
             continue
@@ -582,6 +616,7 @@ def _trigger_analysis_services(
                 target_groups,
                 svc,
                 session,
+                analysis_parameters={},
                 show_parameters=True,
                 show_plots=True,
             )

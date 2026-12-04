@@ -14,7 +14,7 @@ from baselayer.app.access import auth_or_token
 from baselayer.app.env import load_env
 from baselayer.log import make_log
 
-from ...models import Group, Obj, Source, Spectrum
+from ...models import Classification, Group, Obj, Source, Spectrum
 from ...utils.assistant import is_enabled as assistant_enabled
 from ...utils.cosmology import establish_cosmology
 from ...utils.paper_corner import search_valency_papers, valency_search_enabled
@@ -42,6 +42,8 @@ from .valency import (
     ValencyDraftOverrides,
     _default_authors,
     _get_public_group,
+    peak_photometry,
+    top_classification,
 )
 
 _, cfg = load_env()
@@ -153,8 +155,10 @@ class GroupValencyAnalysisHandler(BaseHandler):
             if group is None:
                 return self.error("Group not found", status=404)
             n_sources = session.scalar(
-                sa.select(sa.func.count(Source.obj_id)).where(
-                    Source.group_id == gid, Source.active.is_(True)
+                sa.select(sa.func.count()).select_from(
+                    Source.select(session.user_or_token, mode="read")
+                    .where(Source.group_id == gid, Source.active.is_(True))
+                    .subquery()
                 )
             )
             public_group = _get_public_group(session)
@@ -241,7 +245,7 @@ class GroupValencyAnalysisHandler(BaseHandler):
                 data_group_ids = [pub.id] if pub is not None else [gid]
 
             src_stmt = (
-                sa.select(Source)
+                Source.select(session.user_or_token, mode="read")
                 .where(Source.group_id == gid, Source.active.is_(True))
                 .order_by(Source.saved_at.desc())
             )
@@ -249,6 +253,22 @@ class GroupValencyAnalysisHandler(BaseHandler):
                 src_stmt = src_stmt.where(Source.saved_at >= start_dt)
             if end_dt is not None:
                 src_stmt = src_stmt.where(Source.saved_at <= end_dt)
+            cls_filter = (body.classification_filter or "").strip().lower()
+            if cls_filter:
+                src_stmt = src_stmt.where(
+                    Source.obj_id.in_(
+                        Classification.select(
+                            session.user_or_token,
+                            mode="read",
+                            columns=[Classification.obj_id],
+                        ).where(
+                            sa.func.lower(Classification.classification).contains(
+                                cls_filter, autoescape=True
+                            ),
+                            Classification.groups.any(Group.id.in_(data_group_ids)),
+                        )
+                    )
+                )
             src_rows = session.scalars(src_stmt.limit(body.max_sources * 2)).all()
 
             obj_ids = [s.obj_id for s in src_rows]
@@ -266,22 +286,26 @@ class GroupValencyAnalysisHandler(BaseHandler):
                     obj_map[o.id] = o
 
             cosmo = establish_cosmology()
-            cls_filter = (body.classification_filter or "").strip().lower()
             source_entries: list[dict[str, Any]] = []
+            n_grid = 0
             for srow in src_rows:
                 if len(source_entries) >= body.max_sources:
                     break
                 obj = obj_map.get(srow.obj_id)
                 if obj is None:
                     continue
-                clss = get_classifications(obj.id, data_group_ids, session)
-                top_cls = clss[0].get("classification") if clss else None
+                top_cls = top_classification(
+                    get_classifications(obj.id, data_group_ids, session)
+                )
                 if cls_filter and cls_filter not in str(top_cls or "").lower():
                     continue
-                phot = get_photometry(obj.id, data_group_ids, [], session)
-                dets = [p for p in phot if p.get("mag") is not None]
-                brightest = min(dets, key=lambda p: float(p["mag"])) if dets else None
-                peak_mag = float(brightest["mag"]) if brightest else None
+                peak_mag, peak_filter, n_det = peak_photometry(
+                    session, obj.id, data_group_ids
+                )
+                phot = []
+                if body.include_sample_grid and n_grid < 6 and n_det >= 2:
+                    phot = get_photometry(obj.id, data_group_ids, [], session)
+                    n_grid += 1
                 peak_abs = None
                 if (
                     peak_mag is not None
@@ -308,10 +332,10 @@ class GroupValencyAnalysisHandler(BaseHandler):
                         "dec": obj.dec,
                         "redshift": obj.redshift,
                         "peak_mag": peak_mag,
-                        "peak_filter": brightest.get("filter") if brightest else None,
+                        "peak_filter": peak_filter,
                         "peak_abs_mag": peak_abs,
                         "classification": top_cls or "Unclassified",
-                        "n_detections": len(dets),
+                        "n_detections": n_det,
                         "n_spectra": int(n_spec or 0),
                         "photometry": phot,
                     }

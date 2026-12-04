@@ -45,13 +45,15 @@ from ...utils.valency_reports import (
     extract_gcn_event_facts,
 )
 from ..base import BaseHandler
-from .public_pages.public_source_page import get_classifications, get_photometry
+from .public_pages.public_source_page import get_classifications
 from .valency import (
     VALENCY_ANNOTATION_PREFIX,
     ValencyAuthor,
     ValencyDraftOverrides,
     _default_authors,
     _get_public_group,
+    peak_photometry,
+    top_classification,
 )
 
 _, cfg = load_env()
@@ -400,15 +402,33 @@ class GcnValencyAnalysisHandler(BaseHandler):
                     }
                 )
 
-            cand_stmt = (
-                GcnEventObj.select(session.user_or_token, mode="read")
-                .where(GcnEventObj.dateobs == dateobs_dt)
-                .order_by(GcnEventObj.created_at.desc())
-                .limit(30)
+            cand_stmt = GcnEventObj.select(session.user_or_token, mode="read").where(
+                GcnEventObj.dateobs == dateobs_dt
             )
             if not body.include_rejected:
                 cand_stmt = cand_stmt.where(GcnEventObj.status != "rejected")
-            cand_rows = session.scalars(cand_stmt).unique().all()
+            cand_sub = cand_stmt.subquery()
+            cand_status_counts = dict(
+                session.execute(
+                    sa.select(cand_sub.c.status, sa.func.count()).group_by(
+                        cand_sub.c.status
+                    )
+                ).all()
+            )
+            status_rank = sa.case(
+                {"confirmed": 0, "ambiguous": 1, "pending": 2},
+                value=GcnEventObj.status,
+                else_=3,
+            )
+            cand_rows = (
+                session.scalars(
+                    cand_stmt.order_by(
+                        status_rank, GcnEventObj.created_at.desc()
+                    ).limit(30)
+                )
+                .unique()
+                .all()
+            )
 
             obj_ids = [c.obj_id for c in cand_rows]
             obj_map: dict[str, Obj] = {}
@@ -427,11 +447,12 @@ class GcnValencyAnalysisHandler(BaseHandler):
             cand_dicts: list[dict[str, Any]] = []
             for crow in cand_rows:
                 obj = obj_map.get(crow.obj_id)
-                phot = get_photometry(crow.obj_id, effective_group_ids, [], session)
-                dets = [p for p in phot if p.get("mag") is not None]
-                brightest = min(dets, key=lambda p: float(p["mag"])) if dets else None
-                clss = get_classifications(crow.obj_id, effective_group_ids, session)
-                top_cls = clss[0].get("classification") if clss else None
+                peak_mag, peak_filter, _ = peak_photometry(
+                    session, crow.obj_id, effective_group_ids
+                )
+                top_cls = top_classification(
+                    get_classifications(crow.obj_id, effective_group_ids, session)
+                )
                 cand_dicts.append(
                     {
                         "obj_id": crow.obj_id,
@@ -440,8 +461,8 @@ class GcnValencyAnalysisHandler(BaseHandler):
                         "ra": getattr(obj, "ra", None) if obj else None,
                         "dec": getattr(obj, "dec", None) if obj else None,
                         "redshift": getattr(obj, "redshift", None) if obj else None,
-                        "peak_mag": float(brightest["mag"]) if brightest else None,
-                        "peak_filter": brightest.get("filter") if brightest else None,
+                        "peak_mag": peak_mag,
+                        "peak_filter": peak_filter,
                         "classification": top_cls,
                         "explanation": crow.explanation,
                         "notes": crow.notes,
@@ -474,6 +495,7 @@ class GcnValencyAnalysisHandler(BaseHandler):
             localizations=loc_dicts,
             observation_plans=plan_dicts,
             candidates=cand_dicts,
+            candidate_status_counts=cand_status_counts,
             literature=literature,
         )
         authors = (

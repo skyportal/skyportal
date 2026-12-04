@@ -1244,6 +1244,7 @@ def _compute_lightcurve_diagnostics(
     dl_mpc: float | None = None,
     last_nondet_mjd: float | None = None,
     trigger_mjd: float | None = None,
+    afterglow: bool = False,
 ) -> dict[str, Any]:
     """Compute deterministic photometric evolution diagnostics for interpretation."""
     diag: dict[str, Any] = {
@@ -1331,7 +1332,8 @@ def _compute_lightcurve_diagnostics(
     # Keep the top 4 best-sampled post-peak bands to avoid prompt bloat.
     rates.sort(key=lambda r: -r["n_post_peak"])
     diag["decline_rates"] = rates[:4]
-    diag["jet_break"] = _detect_jet_break(by_filter, t0_ref, redshift=redshift)
+    if afterglow:
+        diag["jet_break"] = _detect_jet_break(by_filter, t0_ref, redshift=redshift)
 
     # Quasi-simultaneous optical colors (g-r, r-i) within 0.25 day + optical
     # spectral index beta (F_nu propto nu^-beta) using sncosmo bandpasses & G23 extinction.
@@ -1911,6 +1913,7 @@ _NON_SN_CLASS_TOKENS = (
     "nova",
     "variable",
     "star",
+    "varstar",
     "tde",
     "tidal disruption",
 )
@@ -1981,9 +1984,9 @@ def assess_analysis_plausibility(
         top = classifications[0]
         top_cls = str(top.get("classification") or "").lower()
         top_prob = _finite(top.get("probability"))
-        if any(tok in top_cls for tok in _NON_SN_CLASS_TOKENS) and (
-            top_prob is None or top_prob >= 0.6
-        ):
+        if any(
+            re.search(rf"\b{re.escape(tok)}\b", top_cls) for tok in _NON_SN_CLASS_TOKENS
+        ) and (top_prob is None or top_prob >= 0.6):
             prob_txt = f" (p={top_prob:.2f})" if top_prob is not None else ""
             warnings.append(
                 f"SN-oriented model ({model_name or service_name}) may be inapplicable to "
@@ -2027,8 +2030,8 @@ def _extract_host_and_catalog_context(
             host_offset_arcsec = None
     if host_offset_arcsec is not None and host_offset_arcsec >= 0.0:
         ctx["host_offset_arcsec"] = round(host_offset_arcsec, 2)
-        host_dist_kpc = _finite(source.get("host_distance"))
-        if host_dist_kpc is None and redshift is not None and redshift > 0.0:
+        host_dist_kpc = None
+        if redshift is not None and redshift > 0.0:
             try:
                 cosmo = establish_cosmology()
                 d_a_kpc = float(
@@ -2177,17 +2180,17 @@ def _extract_grb_prompt_properties(
 
     grb_event: dict[str, Any] | None = None
     for ev in events:
-        tags_l = " ".join(str(t).lower() for t in (ev.get("tags") or []))
-        aliases_l = " ".join(str(a).lower() for a in (ev.get("aliases") or []))
-        has_prompt_keys = isinstance(ev.get("properties"), dict) and bool(
-            ev["properties"]
+        words = set(
+            re.findall(
+                r"[a-z]+",
+                " ".join(
+                    str(t).lower()
+                    for t in [*(ev.get("tags") or []), *(ev.get("aliases") or [])]
+                ),
+            )
         )
         if (
-            any(
-                tok in f"{tags_l} {aliases_l}"
-                for tok in ("grb", "fermi", "gbm", "swift", "bat", "svom", "ep")
-            )
-            or has_prompt_keys
+            words & {"grb", "fermi", "gbm", "swift", "bat", "svom", "ep"}
             or is_grb_class
         ):
             grb_event = ev
@@ -2497,6 +2500,12 @@ def extract_source_facts(
             else None
         ),
         trigger_mjd=grb_prompt.get("trigger_mjd") if grb_prompt else None,
+        afterglow=grb_prompt is not None
+        or any(
+            tok in c["classification"].lower()
+            for c in class_summaries
+            for tok in ("grb", "afterglow")
+        ),
     )
 
     multiwavelength = _compute_multiwavelength_diagnostics(
@@ -3637,7 +3646,7 @@ def _is_safe_math_expr(expr: str) -> bool:
     ):
         return False
     # Reject raw TeX comment/macro-parameter chars inside math.
-    if any(ch in s for ch in ("%", "#", "&")):
+    if any(ch in s for ch in ("%", "#", "&")) or "^^" in s:
         return False
     # Balanced braces check.
     depth = 0
