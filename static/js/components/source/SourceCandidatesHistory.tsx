@@ -11,6 +11,7 @@ import TextField from "@mui/material/TextField";
 import Search from "@mui/icons-material/Search";
 import dayjs from "dayjs";
 
+import { useGetBrokersQuery } from "../../ducks/brokers";
 import { useGetGroupsQuery } from "../../ducks/groups";
 import { useGetStreamsQuery } from "../../ducks/streams";
 import StyledDataGrid from "../StyledDataGrid";
@@ -36,6 +37,7 @@ interface SourceCandidatesHistoryProps {
 const SourceCandidatesHistory = ({
   candidates = [],
 }: SourceCandidatesHistoryProps) => {
+  const { data: brokers = [] } = useGetBrokersQuery();
   const { data: streams = [] } = useGetStreamsQuery();
   const userAccessible = useGetGroupsQuery().data?.userAccessible ?? [];
 
@@ -43,6 +45,11 @@ const SourceCandidatesHistory = ({
   const [dialogOpen, setDialogOpen] = useState(false);
 
   if (!candidates.length) return null;
+
+  const brokerNameFor = (brokerId?: number | null) =>
+    brokerId != null
+      ? brokers.find((b: any) => b.id === brokerId)?.name || ""
+      : "";
 
   return (
     <>
@@ -67,7 +74,7 @@ const SourceCandidatesHistory = ({
         >
           Candidates History
           <TextField
-            label="Search by Filter"
+            label="Search by Filter or Broker"
             size="small"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
@@ -79,11 +86,17 @@ const SourceCandidatesHistory = ({
             autoHeight
             rows={
               search.trim()
-                ? candidates.filter((candidate) =>
-                    (candidate.filter?.name ?? "")
-                      .toLowerCase()
-                      .includes(search.toLowerCase()),
-                  )
+                ? candidates.filter((candidate) => {
+                    const q = search.toLowerCase();
+                    return (
+                      (candidate.filter?.name ?? "")
+                        .toLowerCase()
+                        .includes(q) ||
+                      brokerNameFor(candidate.filter?.broker_id)
+                        .toLowerCase()
+                        .includes(q)
+                    );
+                  })
                 : candidates
             }
             columns={[
@@ -110,6 +123,24 @@ const SourceCandidatesHistory = ({
                     <MuiLink component={Link} to={`/filter/${row.filter.id}`}>
                       {value}
                     </MuiLink>
+                  ),
+              },
+              {
+                field: "broker",
+                headerName: "Broker",
+                flex: 1,
+                valueGetter: (_value: any, row: CandidateHistoryItem) =>
+                  brokerNameFor(row.filter?.broker_id) || "—",
+                renderCell: ({ value, row }: any) =>
+                  row.filter?.broker_id && value !== "—" ? (
+                    <MuiLink
+                      component={Link}
+                      to={`/brokers/${row.filter.broker_id}`}
+                    >
+                      {value}
+                    </MuiLink>
+                  ) : (
+                    value
                   ),
               },
               {

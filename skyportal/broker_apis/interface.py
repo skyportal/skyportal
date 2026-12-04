@@ -52,6 +52,31 @@ def altdata_filter_modules(broker, elements, name=None):
     return next((i for i in items if i.get("name") == name), None)
 
 
+def collect_found_by(filters, brokers_by_id, obj_id):
+    """Build deduplicated ``found_by`` credits for an object across filters.
+
+    Shared by candidate scanning and source detail handlers so both endpoints
+    credit every broker consistently.
+    """
+    credits = []
+    seen = set()
+    for f in filters:
+        if f is None or f.broker_id is None:
+            continue
+        broker = brokers_by_id.get(f.broker_id)
+        if broker is None:
+            continue
+        credit = broker.broker_class.found_by(broker, f, obj_id)
+        if not credit:
+            continue
+        key = (credit.get("broker"), credit.get("filter"))
+        if key in seen:
+            continue
+        seen.add(key)
+        credits.append(credit)
+    return credits
+
+
 class BrokerAPI(_Base):
     """An interface that broker providers must implement.
 
@@ -146,10 +171,22 @@ class BrokerAPI(_Base):
         raise NotImplementedError
 
     @staticmethod
-    def found_by(broker, filter_row, obj_id):
-        """Credit for an object one of this broker's filters passed, as
-        ``{broker, filter, url}`` with the url of the object on the broker."""
+    def object_url(broker, obj_id):
+        """Public web URL for ``obj_id`` on this broker, or None if there is none."""
         return None
+
+    @classmethod
+    def found_by(cls, broker, filter_row, obj_id):
+        """Credit for an object one of this broker's filters passed, as
+        ``{broker, filter, url, filter_id, broker_id}`` (with ``url`` None if
+        the broker has no public object page)."""
+        return {
+            "broker": broker.name,
+            "filter": filter_row.name,
+            "url": cls.object_url(broker, obj_id),
+            "filter_id": filter_row.id,
+            "broker_id": broker.id,
+        }
 
     @staticmethod
     def get_cutouts(broker, alert_id, session, **kwargs):

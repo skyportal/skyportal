@@ -53,6 +53,7 @@ from skyportal.utils.assistant import (
     proposal,
     record_call,
     targets_page_filter,
+    without_tool_list,
 )
 from skyportal.utils.assistant_schedule import saved_source, visible_events
 from skyportal.utils.assistant_triage import (
@@ -357,7 +358,7 @@ def answer(
         model = message.pop("model", None) or model
         calls = message.get("tool_calls") or []
         if not calls:
-            text = (message.get("content") or "").strip()
+            text = without_tool_list(message.get("content"))
             return text, trace, proposal(trace), model
         messages.append(message)
         for call in calls:
@@ -410,7 +411,7 @@ def answer(
     # No tools on the last word, or the model asks for another instead of
     # answering and the reply comes back empty.
     last = chat(messages, [], timeout=left, preferred_model=preferred_model)
-    text = (last.get("content") or "").strip()
+    text = without_tool_list(last.get("content"))
     return text, trace, proposal(trace), last.get("model") or model
 
 

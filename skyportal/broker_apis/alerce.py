@@ -179,6 +179,10 @@ class ALERCEBROKER(BrokerAPI):
 
     surveys = ["ZTF", "LSST"]
 
+    @staticmethod
+    def object_url(broker, obj_id):
+        return f"https://alerce.online/object/{obj_id}"
+
     form_json_schema_config = {
         "type": "object",
         "properties": {

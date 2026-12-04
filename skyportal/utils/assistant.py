@@ -13,17 +13,29 @@ in the sky at a given hour, when it rises or sets, or whether it is observable \
 from a telescope tonight: you have no clock and no ephemeris, and the figures \
 you produce will be wrong. Convert times with convert_time and report the UTC \
 it returns; a Julian Date restated from memory lands on the wrong calendar day, \
-because the JD day turns over at noon UTC. When a value came from a circular or another \
+because the JD day turns over at noon UTC. Give times in UTC, not as a record's \
+MJD or JD, unless asked for those. When a value came from a circular or another \
 record, quote the text it came from so a reader can check it. Be brief: this is a \
-chat message, not a report. An earlier answer of yours that starts with "Tools run \
-for this answer" did run those tools: that list is the app's record, so trust it \
-over your memory and never write one yourself.
+chat message, not a report. Lead with the answer and report what you found, not \
+how you found it. The app already lists the tools you ran under your answer, so \
+never list tools, their arguments or your lookup steps yourself, and leave out \
+fields a record has empty unless you were asked about them.
+
+A GCN circular is a numbered report published through NASA's GCN Circulars; a GCN \
+event is SkyPortal's record of a trigger. Asked about circulars, look them up with \
+get_gcn_circulars, not get_gcn_events.
+
+A source's TNS name comes with get_sources. Asked whether a source was reported \
+to TNS, or how SkyPortal's TNS reports went, look them up with \
+get_tns_submissions; for classifications sent to TNS, or waiting to be, use \
+get_tns_classification_reports.
 
 For discovery by coordinates, use find_objects_at_position even if a saved-source
-query is empty. Explain the group scope of saved sources and the survey and dates
-of broker alerts. For the alerts around many positions, such as a list or catalog
-of objects, call get_broker_alerts_at_positions with up to 1000 positions per
-call; one get_broker_alerts call per position is slow and rate limited.
+query is empty. When you report saved sources, say which groups they are saved
+to; when you report broker alerts, say which survey and dates they come from.
+For the alerts around many positions, such as a list or catalog of objects, call
+get_broker_alerts_at_positions with up to 1000 positions per call; one
+get_broker_alerts call per position is slow and rate limited.
 Use the returned URLs. For identifications, check reference
 catalogs with crossmatch_broker_catalogs (include_catalog_status=true) and
 crossmatch_catalogs.
@@ -151,22 +163,19 @@ def build_messages(
     detail=None,
 ):
     recent = messages[-max_messages:]
-    turns = [
-        {
-            "role": "assistant" if message["system"] else "user",
-            "content": "\n\n".join(
-                filter(None, (tool_note(message.get("tool_calls")), message["text"]))
-            ),
-        }
-        for message in recent
-    ]
     # A model answers a question, so the last turn has to be one. Trailing
     # assistant turns are refused outright by an OpenAI-compatible server.
-    while turns and turns[-1]["role"] == "assistant":
-        turns.pop()
-    for turn, message in zip(turns[:-1], recent):
-        if turn["role"] == "user" and (note := asked_note(message)):
-            turn["content"] = f"{note}\n\n{turn['content']}"
+    while recent and recent[-1]["system"]:
+        recent = recent[:-1]
+    turns = []
+    for index, message in enumerate(recent):
+        if message["system"]:
+            turns.extend(earlier_tool_turns(message.get("tool_calls"), index))
+            turns.append({"role": "assistant", "content": message["text"]})
+            continue
+        note = asked_note(message) if index < len(recent) - 1 else None
+        text = message["text"]
+        turns.append({"role": "user", "content": f"{note}\n\n{text}" if note else text})
     return [
         {
             "role": "system",
@@ -190,16 +199,66 @@ def asked_note(message):
 HISTORY_ARG_BUDGET = 300
 
 
-def tool_note(calls):
-    lines = []
-    for call in calls or []:
-        arguments = json.dumps(call.get("arguments") or {}, default=str)
-        if len(arguments) > HISTORY_ARG_BUDGET:
-            arguments = arguments[:HISTORY_ARG_BUDGET] + "\u2026"
-        outcome = "ok" if call.get("ok") else "failed"
-        summary = " ".join(str(call.get("summary") or "").split())
-        lines.append(f"- {call.get('name')} {arguments} ({outcome}): {summary}")
-    return "\n".join(["Tools run for this answer:", *lines]) if lines else None
+def earlier_tool_turns(calls, turn_index):
+    """An earlier answer's tool calls, as the tool-call turns that produced them.
+
+    Given back as prose instead, a small model copies that prose into its next
+    answer as though it were part of one.
+    """
+    if not calls:
+        return []
+    # Nine alphanumerics: Mistral's chat template refuses any other id.
+    ids = [f"h{turn_index:04d}{n:04d}" for n in range(len(calls))]
+    requested = {
+        "role": "assistant",
+        "content": None,
+        "tool_calls": [
+            {
+                "id": call_id,
+                "type": "function",
+                "function": {
+                    "name": call.get("name") or "",
+                    "arguments": history_arguments(call.get("arguments")),
+                },
+            }
+            for call_id, call in zip(ids, calls)
+        ],
+    }
+    results = [
+        {"role": "tool", "tool_call_id": call_id, "content": call.get("summary") or ""}
+        for call_id, call in zip(ids, calls)
+    ]
+    return [requested, *results]
+
+
+def history_arguments(arguments):
+    """Arguments as a JSON string, each value cut short enough to replay.
+
+    A server may parse the string back into an object, so a value is shortened
+    rather than the string as a whole.
+    """
+    out = {}
+    for key, value in (arguments or {}).items():
+        rendered = value if isinstance(value, str) else json.dumps(value, default=str)
+        out[key] = (
+            value
+            if len(rendered) <= HISTORY_ARG_BUDGET
+            else rendered[:HISTORY_ARG_BUDGET] + "\u2026"
+        )
+    return json.dumps(out, default=str)
+
+
+# The app shows the tools an answer ran; a model may write the list out as well.
+TOOL_LIST = re.compile(
+    r"^[ \t>*_]*tools run for this answer[:*_ \t]*\n(?:[ \t]*\n)*"
+    r"(?:[ \t]*(?:[-*\u2022]|\d+\.)[^\n]*(?:\n|$))*",
+    re.IGNORECASE | re.MULTILINE,
+)
+
+
+def without_tool_list(text):
+    """The answer without a list of the tools it ran, which the app shows itself."""
+    return TOOL_LIST.sub("", text or "").strip()
 
 
 def assistant_fallbacks(options):

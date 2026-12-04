@@ -68,6 +68,7 @@ import SimilarSources from "./SimilarSources";
 import SimilarObjects from "./SimilarObjects";
 import SourceAcknowledgment from "./SourceAcknowledgment";
 import SourceAlias from "./SourceAlias";
+import SourceOrigin from "./SourceOrigin";
 import UpdateSourceGCNCrossmatch from "./UpdateSourceGCNCrossmatch";
 import UpdateSourceMPC from "./UpdateSourceMPC";
 import UpdateSourceSummary from "./UpdateSourceSummary";
@@ -116,6 +117,7 @@ import PhotometryPlot from "../plot/PhotometryPlot";
 import SpectraPlot from "../plot/SpectraPlot";
 import PhotometryMagsys from "../photometry/PhotometryMagsys";
 import SourcePublish from "./source_publish/SourcePublish";
+import ValencyPublish from "./source_publish/ValencyPublish";
 import SourceCoordinates from "./SourceCoordinates";
 import SharingServicesDialog from "../sharing_service/SharingServicesForm";
 import ThumbnailList from "../thumbnail/ThumbnailList";
@@ -812,6 +814,7 @@ const SourceContent = ({ source }: SourceContentProps) => {
                 )}
               </Box>
             </Box>
+            <SourceOrigin source={source} readOnly={isReadOnly} />
             <SourceHost
               source={source}
               brokerHosts={brokerHosts}
@@ -1000,6 +1003,10 @@ const SourceContent = ({ source }: SourceContentProps) => {
                         }}
                       />
                     }
+                  />
+                  <ValencyPublish
+                    sourceId={source.id}
+                    sourceGroups={source.groups ?? []}
                   />
                 </>
               )}

@@ -279,6 +279,8 @@ export const TAG_TYPES = [
   "UserManagement",
   "DataAvailability",
   "DataAccessRequest",
+  "PriorityMetrics",
+  "Valency",
 ] as const;
 
 export const skyportalApi = createApi({

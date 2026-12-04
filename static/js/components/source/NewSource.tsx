@@ -33,12 +33,18 @@ const NewSource = ({ onClose = () => ({}) }: NewSourceProps) => {
   const [selectedGroupIds, setSelectedGroupIds] = useState<number[]>([]);
 
   const handleSubmit = async ({ formData }: { formData: any }) => {
+    const trimmedOrigin = formData?.origin?.trim();
     const dataToSend: any = {
       ...formData,
       group_ids: selectedGroupIds,
       ra: ra_to_deg(formData?.ra ?? ""),
       dec: dec_to_deg(formData?.dec ?? ""),
     };
+    if (trimmedOrigin) {
+      dataToSend.origin = trimmedOrigin;
+    } else {
+      delete dataToSend.origin;
+    }
     try {
       const data: any = await checkSource({
         id: dataToSend?.id,
@@ -94,6 +100,12 @@ const NewSource = ({ onClose = () => ({}) }: NewSourceProps) => {
       dec: {
         type: "string",
         title: "Declination [decimal deg. or DD:MM:SS]",
+      },
+      origin: {
+        type: "string",
+        title: "Origin (optional)",
+        description:
+          "Where this object came from, e.g. Astro-COLIBRI, YSE-PZ, TOM Toolkit, TNS, GCN, ATel",
       },
     },
     required: ["id", "ra", "dec"],

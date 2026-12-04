@@ -14,13 +14,26 @@ const PaperList = ({
 }) => (
   <Box component="ul" sx={{ listStyle: "none", m: 0, p: 0 }}>
     {papers.map((paper) => {
-      const metadata = [paper.first_author, paper.date]
+      const metadata = [
+        paper.first_author,
+        paper.date,
+        paper.citation_count != null
+          ? `${paper.citation_count} ${paper.citation_count === 1 ? "citation" : "citations"}`
+          : null,
+      ]
         .filter(Boolean)
         .join(" · ");
+      const valencyHref =
+        paper.valency_url ??
+        (paper.valency_id
+          ? `https://hub.valency.io/works/${encodeURIComponent(paper.valency_id)}`
+          : null);
+      const itemKey =
+        paper.bibcode ?? paper.valency_id ?? paper.arxiv_id ?? paper.title;
       return (
         <Box
           component="li"
-          key={paper.bibcode}
+          key={itemKey}
           sx={{
             py: 0.75,
             "& + &": { borderTop: 1, borderColor: "divider" },
@@ -36,14 +49,16 @@ const PaperList = ({
                 {metadata}
               </Typography>
             )}
-            <Link
-              variant="caption"
-              href={`https://ui.adsabs.harvard.edu/abs/${encodeURIComponent(paper.bibcode)}/abstract`}
-              target="_blank"
-              rel="noopener noreferrer"
-            >
-              ADS
-            </Link>
+            {paper.bibcode && (
+              <Link
+                variant="caption"
+                href={`https://ui.adsabs.harvard.edu/abs/${encodeURIComponent(paper.bibcode)}/abstract`}
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                ADS
+              </Link>
+            )}
             {paper.arxiv_id && (
               <Link
                 variant="caption"
@@ -52,6 +67,16 @@ const PaperList = ({
                 rel="noopener noreferrer"
               >
                 arXiv
+              </Link>
+            )}
+            {valencyHref && (
+              <Link
+                variant="caption"
+                href={valencyHref}
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                Valency
               </Link>
             )}
           </Box>

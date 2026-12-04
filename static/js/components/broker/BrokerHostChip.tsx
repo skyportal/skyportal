@@ -6,6 +6,7 @@ import Popover from "@mui/material/Popover";
 import { alpha } from "@mui/material/styles";
 import type { BrokerHost } from "../../ducks/brokers";
 import { REDSHIFT_TYPES } from "../source/SourceRedshift";
+import { dec_to_dms, ra_to_hours } from "../../units";
 
 export const zDigits = (zErr: number | null | undefined) =>
   zErr ? Math.min(6, Math.max(1, Math.ceil(Math.abs(Math.log10(zErr))))) : 4;
@@ -60,6 +61,8 @@ export interface HostSummary {
   heading?: string | undefined;
   primary?: boolean | undefined;
   extraRows?: [string, string][] | undefined;
+  ra?: number | null | undefined;
+  dec?: number | null | undefined;
   z?: number | null | undefined;
   zErr?: number | null | undefined;
   zType?: string | null | undefined;
@@ -72,8 +75,15 @@ export interface HostSummary {
 }
 
 const detailRows = (host: HostSummary): [string, string][] => {
+  const { ra, dec } = host;
+  const hasPosition = ra != null && dec != null;
   const rows: [string, string | null | undefined][] = [
     ["Catalog", host.catalog],
+    [
+      "Position",
+      hasPosition ? `${ra_to_hours(ra, ":")} ${dec_to_dms(dec, ":")}` : null,
+    ],
+    ["α, δ", hasPosition ? `${ra.toFixed(6)}, ${dec.toFixed(6)}` : null],
     [
       "Redshift",
       host.z != null ? formatZ(host.z, host.zErr, host.zType) : null,
@@ -236,6 +246,8 @@ export const brokerHostSummary = (
   distMpc: host.dist_mpc,
   catalog: host.catalog,
   dDlr: host.d_dlr,
+  ra: host.ra,
+  dec: host.dec,
   url: hostUrl(host),
 });
 

@@ -44,6 +44,7 @@ from .phot_stat import *
 from .photometric_series import *
 from .photometry import *
 from .photometry_validation import *
+from .priority_score import *
 from .public_pages.public_release import *
 from .public_pages.public_source_page import *
 from .recurring_api import *
