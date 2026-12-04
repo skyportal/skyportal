@@ -1510,3 +1510,54 @@ def test_grb_prompt_amati_plane_bpl_jet_break_and_fiesta_redback_joint():
     assert "figures/amati_plane.png" in bundle["latex"]
     with zipfile.ZipFile(io.BytesIO(bundle["bundle_bytes"]), "r") as zf:
         assert "figures/amati_plane.png" in set(zf.namelist())
+
+
+def test_ngsf_spectral_diagnostics_unpacking():
+    from skyportal.utils.valency import summarize_analysis_results
+
+    ngsf_results = {
+        "passes": {
+            "fixed_z": {
+                "rows": [
+                    {
+                        "SN": "Ic-BL/sn1998bw",
+                        "GALAXY": "Sc",
+                        "Z": 0.153,
+                        "Phase": 21.0,
+                        "Frac(SN)": 0.85,
+                    }
+                ]
+            }
+        },
+        "spectral_diagnostics": {
+            "summary": {
+                "v_phot_km_s": 16545.4,
+                "v_phot_err_km_s": 777.9,
+                "v_phot_line": "Si II 6355",
+                "continuum_model": "powerlaw+blackbody",
+                "continuum_temp_k": 6720.0,
+                "powerlaw_beta_lambda": 0.91,
+                "balmer_ebv_host": 0.301,
+            },
+            "absorption_lines": [
+                {"line": "O I 7774", "velocity_km_s": 14570.0, "pew_a": 95.2},
+                {"line": "Si II 6355", "velocity_km_s": 16545.4, "pew_a": 107.0},
+            ],
+            "host_emission_lines": [
+                {
+                    "line": "[O II] 3727",
+                    "z_measured": 0.1530,
+                    "ew_a": 26.4,
+                    "snr": 15.9,
+                },
+                {"line": "Halpha", "z_measured": 0.1530, "ew_a": 34.6, "snr": 13.9},
+            ],
+        },
+    }
+    res = summarize_analysis_results("NGSF_Analysis", ngsf_results)
+    assert res["model"] == "NGSF"
+    assert res["parameters"]["v_phot"] == "16545 +/- 778 km/s (Si II 6355)"
+    assert "T=6720 K" in res["parameters"]["continuum"]
+    assert "O I 7774 14570 km/s" in res["parameters"]["abs_lines"]
+    assert "Halpha" in res["parameters"]["host_lines"]
+    assert res["parameters"]["balmer_E(B-V)_host"] == "0.301 mag"

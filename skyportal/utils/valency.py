@@ -1707,11 +1707,77 @@ def summarize_analysis_results(
             if len(params) >= 6:
                 break
 
+    # Enrich spectral classifiers (NGSF, SNID-SAGE, etc.) with structured P-Cygni /
+    # continuum / host-line spectral_diagnostics whenever present.
+    sdiag = results.get("spectral_diagnostics")
+    if isinstance(sdiag, dict):
+        if model_name is None:
+            model_name = str(results.get("model") or service_name)
+        s_sum = sdiag.get("summary") if isinstance(sdiag.get("summary"), dict) else {}
+        v_phot = _finite(s_sum.get("v_phot_km_s"))
+        if v_phot is not None:
+            v_err = _finite(s_sum.get("v_phot_err_km_s"))
+            v_line = s_sum.get("v_phot_line")
+            v_txt = (
+                f"{v_phot:.0f} +/- {v_err:.0f} km/s"
+                if v_err is not None
+                else f"{v_phot:.0f} km/s"
+            )
+            if v_line:
+                v_txt += f" ({v_line})"
+            params["v_phot"] = v_txt
+        cont = (
+            sdiag.get("continuum") if isinstance(sdiag.get("continuum"), dict) else {}
+        )
+        c_mod = s_sum.get("continuum_model") or cont.get("model")
+        if c_mod:
+            c_bits = [str(c_mod)]
+            t_k = _finite(s_sum.get("continuum_temp_k") or cont.get("temperature_k"))
+            b_lam = _finite(
+                s_sum.get("powerlaw_beta_lambda") or cont.get("powerlaw_beta_lambda")
+            )
+            if t_k is not None:
+                c_bits.append(f"T={t_k:.0f} K")
+            if b_lam is not None:
+                c_bits.append(f"beta_lam={b_lam:+.2f}")
+            params["continuum"] = ", ".join(c_bits)
+        abs_lines = sdiag.get("absorption_lines") or []
+        if isinstance(abs_lines, list) and abs_lines:
+            l_bits = []
+            for item in abs_lines[:3]:
+                if not isinstance(item, dict) or not item.get("line"):
+                    continue
+                vel = _finite(item.get("velocity_km_s"))
+                pew = _finite(item.get("pew_a"))
+                if vel is not None:
+                    piece = f"{item['line']} {vel:.0f} km/s"
+                    if pew is not None:
+                        piece += f" (pEW={pew:.0f} A)"
+                    l_bits.append(piece)
+            if l_bits:
+                params["abs_lines"] = ", ".join(l_bits)
+        host_lines = sdiag.get("host_emission_lines") or []
+        if isinstance(host_lines, list) and host_lines:
+            h_names = [
+                str(h["line"])
+                for h in host_lines[:6]
+                if isinstance(h, dict) and h.get("line")
+            ]
+            if h_names:
+                params["host_lines"] = ", ".join(h_names)
+        ebv_balmer = _finite(
+            s_sum.get("balmer_ebv_host")
+            if s_sum.get("balmer_ebv_host") is not None
+            else sdiag.get("balmer_ebv_host")
+        )
+        if ebv_balmer is not None:
+            params["balmer_E(B-V)_host"] = f"{ebv_balmer:.3f} mag"
+
     summary_line = "; ".join(f"{k}={v}" for k, v in params.items())
     return {
         "model": model_name,
         "parameters": params,
-        "summary_line": summary_line[:400],
+        "summary_line": summary_line[:500],
     }
 
 
