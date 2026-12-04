@@ -1182,6 +1182,7 @@ class BOOMBROKER(BrokerAPI):
                         "candidate.ra": 1,
                         "candidate.dec": 1,
                         "candidate.magpsf": 1,
+                        "candidate.magap": 1,
                         "candidate.band": 1,
                         "candidate.ssnamenr": 1,
                         "candidate.fwhm": 1,
@@ -1203,6 +1204,8 @@ class BOOMBROKER(BrokerAPI):
             )
             if member_survey == survey and residual
         }
+        # ZTF's jd is the start of the exposure; the MPC wants its middle.
+        default_exptime = 30.0 if survey == "ZTF" else 0.0
         detections, candidates = [], {}
         for alert in alerts or []:
             candidate = alert.get("candidate") or {}
@@ -1215,13 +1218,12 @@ class BOOMBROKER(BrokerAPI):
                     # browser as a float and rounds; keep it a string.
                     "candid": str(alert.get("_id")),
                     "jd": jd,
-                    # ZTF's jd is the start of the exposure; the MPC wants its middle.
                     "obs_jd": None
                     if jd is None
-                    else jd + (candidate.get("exptime") or 30.0) / 2 / 86400,
+                    else jd + (candidate.get("exptime") or default_exptime) / 2 / 86400,
                     "ra": candidate.get("ra"),
                     "dec": candidate.get("dec"),
-                    "mag": candidate.get("magpsf"),
+                    "mag": candidate.get("magpsf", candidate.get("magap")),
                     "band": candidate.get("band"),
                     "ssnamenr": candidate.get("ssnamenr"),
                     "objectId": alert.get("objectId"),
