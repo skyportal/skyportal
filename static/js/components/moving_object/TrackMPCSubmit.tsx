@@ -24,6 +24,7 @@ interface TrackMPCSubmitProps {
   trackId: string;
   brokerId: number;
   objId: string;
+  survey: string;
   excludeCandids: string[];
 }
 
@@ -46,6 +47,7 @@ const TrackMPCSubmit = ({
   trackId,
   brokerId,
   objId,
+  survey,
   excludeCandids,
 }: TrackMPCSubmitProps) => {
   const dispatch = useAppDispatch();
@@ -71,6 +73,7 @@ const TrackMPCSubmit = ({
     {
       trackId,
       brokerId,
+      survey,
       sharingServiceId: serviceId === "" ? undefined : serviceId,
       submitter: submitter || undefined,
       excludeCandids,
@@ -113,6 +116,7 @@ const TrackMPCSubmit = ({
       sharing_service_id: serviceId,
       obj_id: objId,
       broker_id: brokerId,
+      survey,
       submitter: draft || undefined,
       exclude_candids: excludeCandids,
       psv: edited ? psv : undefined,
