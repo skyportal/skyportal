@@ -33,9 +33,36 @@ export interface ValencyPublication {
   recorded_at?: string | null;
 }
 
+export interface ValencyAnalysisServiceOption {
+  id: number;
+  name: string;
+  display_name: string;
+  analysis_type?: string | null;
+  input_data_types?: string[];
+  already_completed: boolean;
+}
+
+export interface ValencyVerification {
+  passed: boolean;
+  warnings: string[];
+  checked_citations: number[];
+  checked_floats: string[];
+  n_tables: number;
+  n_figures: number;
+}
+
+export interface ValencyTriggeredAnalysis {
+  service_id: number;
+  service_name: string;
+  analysis_id?: number | null;
+  status: string;
+  message?: string;
+}
+
 export interface ValencyStatusData {
   obj_id: string;
   publications: ValencyPublication[];
+  available_analysis_services?: ValencyAnalysisServiceOption[];
   assistant_enabled: boolean;
   assistant_model: string | null;
   literature_search_enabled?: boolean;
@@ -141,6 +168,7 @@ export interface ValencyDraftResponse {
   latex: string;
   valency_toml: string;
   metadata: ValencyMetadata;
+  verification?: ValencyVerification;
   filename: string;
   dir_name: string;
   size_bytes: number;
@@ -148,7 +176,13 @@ export interface ValencyDraftResponse {
   cli_command: string;
   has_lightcurve_plot: boolean;
   has_spectra_plot?: boolean;
+  has_cutout_plot?: boolean;
+  has_phase_space_plot?: boolean;
+  has_multiwavelength_lc?: boolean;
+  has_broadband_sed?: boolean;
+  has_sample_grid?: boolean;
   analysis_plot_count?: number;
+  triggered_analyses?: ValencyTriggeredAnalysis[];
   publisher_mode: "export" | "cli_v1";
   direct_publish_enabled: boolean;
   bundle_base64?: string;
@@ -169,7 +203,12 @@ export interface ValencyActionPayload {
   include_analysis_plots?: boolean;
   include_agent_comments?: boolean;
   include_literature?: boolean;
+  analog_query?: string;
   include_lightcurve_plot?: boolean;
+  include_color_panel?: boolean;
+  include_cutout_plot?: boolean;
+  include_phase_space_plot?: boolean;
+  trigger_service_ids?: number[];
   use_assistant?: boolean;
   author_notes?: string;
   acknowledgments?: string;
@@ -215,6 +254,77 @@ export interface ValencyRecordPayload {
   post_comment?: boolean;
 }
 
+export interface ValencyReportStatus {
+  dateobs?: string;
+  group_id?: number;
+  group_name?: string;
+  n_sources?: number;
+  assistant_enabled?: boolean;
+  assistant_model?: string | null;
+  literature_search_enabled?: boolean;
+  publisher_mode?: "export" | "cli_v1";
+  direct_publish_enabled?: boolean;
+  hub_url?: string;
+  submit_url?: string;
+}
+
+export interface ValencyReportPayload {
+  action: "draft" | "export" | "dry_run" | "publish" | "resolve_integrity";
+  use_assistant?: boolean;
+  include_literature?: boolean;
+  include_rejected?: boolean;
+  include_sample_grid?: boolean;
+  max_sources?: number;
+  classification_filter?: string;
+  author_notes?: string;
+  hub_token?: string;
+  draft_override?: {
+    title: string;
+    abstract: string;
+    sections: Record<string, string>;
+    keywords: string[];
+    version_notes?: string;
+    draft_mode: "assistant" | "template" | "edited";
+    assistant_model?: string | null;
+    machine_contribution?: ValencyMachineContribution | null;
+  };
+}
+
+export interface ValencyReportDraft {
+  title: string;
+  abstract: string;
+  sections: Record<string, string>;
+  keywords: string[];
+  version_notes: string;
+  draft_mode: "assistant" | "template" | "edited";
+  assistant_model: string | null;
+  machine_contribution: ValencyMachineContribution;
+}
+
+export interface ValencyReportResponse {
+  action: "draft" | "export" | "dry_run" | "publish" | "resolve_integrity";
+  draft: ValencyReportDraft;
+  facts: {
+    facts_lines: string[];
+    facts_text: string;
+  };
+  latex: string;
+  valency_toml: string;
+  metadata: ValencyMetadata;
+  verification?: ValencyVerification;
+  has_sample_grid?: boolean;
+  filename: string;
+  dir_name: string;
+  size_bytes: number;
+  archive_sha256: string;
+  cli_command: string;
+  publisher_mode: "export" | "cli_v1";
+  direct_publish_enabled: boolean;
+  bundle_base64?: string;
+  publish_result?: ValencyPublishResult;
+  recorded_publication?: ValencyPublication;
+}
+
 export const valencyApi = skyportalApi.injectEndpoints({
   endpoints: (build) => ({
     getValencyStatus: build.query<ValencyStatusData, string>({
@@ -254,6 +364,33 @@ export const valencyApi = skyportalApi.injectEndpoints({
         { type: "Source", id: sourceId },
       ],
     }),
+    getGcnValencyStatus: build.query<ValencyReportStatus, string>({
+      query: (dateobs) =>
+        `api/gcn_event/${encodeURIComponent(dateobs)}/valency`,
+    }),
+    runGcnValencyReport: build.mutation<
+      ValencyReportResponse,
+      { dateobs: string; payload: ValencyReportPayload }
+    >({
+      query: ({ dateobs, payload }) => ({
+        url: `api/gcn_event/${encodeURIComponent(dateobs)}/valency`,
+        method: "POST",
+        body: payload,
+      }),
+    }),
+    getGroupValencyStatus: build.query<ValencyReportStatus, string | number>({
+      query: (groupId) => `api/groups/${groupId}/valency`,
+    }),
+    runGroupValencyReport: build.mutation<
+      ValencyReportResponse,
+      { groupId: string | number; payload: ValencyReportPayload }
+    >({
+      query: ({ groupId, payload }) => ({
+        url: `api/groups/${groupId}/valency`,
+        method: "POST",
+        body: payload,
+      }),
+    }),
   }),
 });
 
@@ -261,4 +398,8 @@ export const {
   useGetValencyStatusQuery,
   useRunValencyAnalysisMutation,
   useRecordValencyWorkMutation,
+  useGetGcnValencyStatusQuery,
+  useRunGcnValencyReportMutation,
+  useGetGroupValencyStatusQuery,
+  useRunGroupValencyReportMutation,
 } = valencyApi;

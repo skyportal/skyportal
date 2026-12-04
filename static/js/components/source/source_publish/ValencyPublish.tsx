@@ -98,7 +98,12 @@ const ValencyPublish = ({
   const [includeAnalysisPlots, setIncludeAnalysisPlots] = useState(true);
   const [includeAgentComments, setIncludeAgentComments] = useState(true);
   const [includeLiterature, setIncludeLiterature] = useState(false);
+  const [analogQuery, setAnalogQuery] = useState("");
   const [includeLightcurvePlot, setIncludeLightcurvePlot] = useState(true);
+  const [includeColorPanel, setIncludeColorPanel] = useState(true);
+  const [includeCutoutPlot, setIncludeCutoutPlot] = useState(true);
+  const [includePhaseSpacePlot, setIncludePhaseSpacePlot] = useState(true);
+  const [triggerServiceIds, setTriggerServiceIds] = useState<number[]>([]);
   const [includeNonPublicGroups, setIncludeNonPublicGroups] = useState(false);
   const [useAssistant, setUseAssistant] = useState(true);
   const [license, setLicense] = useState<"CC-BY-4.0" | "CC-BY-SA-4.0">(
@@ -165,10 +170,19 @@ const ValencyPublish = ({
       include_agent_comments: includeAgentComments,
       include_literature: includeLiterature,
       include_lightcurve_plot: includeLightcurvePlot,
+      include_color_panel: includeColorPanel,
+      include_cutout_plot: includeCutoutPlot,
+      include_phase_space_plot: includePhaseSpacePlot,
       use_assistant: useAssistant,
       license,
       primary_field: primaryField.trim() || "physics-and-astronomy",
     };
+    if (includeLiterature && analogQuery.trim()) {
+      payload.analog_query = analogQuery.trim();
+    }
+    if (action === "draft" && triggerServiceIds.length > 0) {
+      payload.trigger_service_ids = triggerServiceIds;
+    }
     if (authorNotes.trim()) {
       payload.author_notes = authorNotes.trim();
     }
@@ -212,6 +226,7 @@ const ValencyPublish = ({
         payload: buildBasePayload("draft", false),
       }).unwrap();
       setResult(res);
+      setTriggerServiceIds([]);
       setEditedDraft(res.draft);
       setKeywordsText(res.draft.keywords.join(", "));
       setTab(1);
@@ -481,6 +496,37 @@ const ValencyPublish = ({
                 <FormControlLabel
                   control={
                     <Checkbox
+                      checked={includeColorPanel}
+                      disabled={!includePhotometry || !includeLightcurvePlot}
+                      onChange={(e) => setIncludeColorPanel(e.target.checked)}
+                    />
+                  }
+                  label="Color-evolution subpanel"
+                />
+                <FormControlLabel
+                  control={
+                    <Checkbox
+                      checked={includeCutoutPlot}
+                      onChange={(e) => setIncludeCutoutPlot(e.target.checked)}
+                    />
+                  }
+                  label="Discovery & host cutout"
+                />
+                <FormControlLabel
+                  control={
+                    <Checkbox
+                      checked={includePhaseSpacePlot}
+                      disabled={!includePhotometry}
+                      onChange={(e) =>
+                        setIncludePhaseSpacePlot(e.target.checked)
+                      }
+                    />
+                  }
+                  label="Phase-space diagram"
+                />
+                <FormControlLabel
+                  control={
+                    <Checkbox
                       checked={includeSpectroscopy}
                       onChange={(e) => setIncludeSpectroscopy(e.target.checked)}
                     />
@@ -556,10 +602,65 @@ const ValencyPublish = ({
                         onChange={(e) => setIncludeLiterature(e.target.checked)}
                       />
                     }
-                    label="Related literature (Valency Bond)"
+                    label="Related & analog literature (Valency Bond)"
                   />
                 )}
               </Box>
+
+              {statusData?.literature_search_enabled && includeLiterature && (
+                <TextField
+                  size="small"
+                  label="Physical-analog literature query (optional)"
+                  placeholder="e.g., relativistic jetted TDE fast blue optical transient"
+                  value={analogQuery}
+                  onChange={(e) => setAnalogQuery(e.target.value)}
+                  fullWidth
+                />
+              )}
+
+              {(statusData?.available_analysis_services?.length ?? 0) > 0 && (
+                <FormControl size="small" fullWidth>
+                  <InputLabel id="valency-trigger-fitters-label">
+                    Trigger additional SkyPortal fitters on draft (optional)
+                  </InputLabel>
+                  <Select
+                    labelId="valency-trigger-fitters-label"
+                    label="Trigger additional SkyPortal fitters on draft (optional)"
+                    multiple
+                    value={triggerServiceIds}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setTriggerServiceIds(
+                        Array.isArray(val) ? val.map((v) => Number(v)) : [],
+                      );
+                    }}
+                    renderValue={(selected) => {
+                      const services =
+                        statusData?.available_analysis_services ?? [];
+                      return selected
+                        .map(
+                          (id) =>
+                            services.find((s) => s.id === id)?.display_name ??
+                            String(id),
+                        )
+                        .join(", ");
+                    }}
+                  >
+                    {(statusData?.available_analysis_services ?? []).map(
+                      (svc) => (
+                        <MenuItem key={svc.id} value={svc.id}>
+                          <Checkbox
+                            size="small"
+                            checked={triggerServiceIds.includes(svc.id)}
+                          />
+                          {svc.display_name}
+                          {svc.already_completed ? " (already completed)" : ""}
+                        </MenuItem>
+                      ),
+                    )}
+                  </Select>
+                </FormControl>
+              )}
 
               {allGroupIds.length > 0 && (
                 <FormControlLabel
@@ -687,6 +788,13 @@ const ValencyPublish = ({
                   variant="outlined"
                   label={`${result.facts.n_detections} detections / ${result.facts.n_upper_limits} limits`}
                 />
+                {result.has_cutout_plot && (
+                  <Chip
+                    size="small"
+                    variant="outlined"
+                    label="Cutout figure included"
+                  />
+                )}
                 {result.has_lightcurve_plot && (
                   <Chip
                     size="small"
@@ -694,11 +802,32 @@ const ValencyPublish = ({
                     label="Light-curve figure included"
                   />
                 )}
+                {result.has_multiwavelength_lc && (
+                  <Chip
+                    size="small"
+                    variant="outlined"
+                    label="Multi-wavelength LC included"
+                  />
+                )}
+                {result.has_broadband_sed && (
+                  <Chip
+                    size="small"
+                    variant="outlined"
+                    label="Broadband SED included"
+                  />
+                )}
                 {result.has_spectra_plot && (
                   <Chip
                     size="small"
                     variant="outlined"
                     label="Spectroscopy figure included"
+                  />
+                )}
+                {result.has_phase_space_plot && (
+                  <Chip
+                    size="small"
+                    variant="outlined"
+                    label="Phase-space figure included"
                   />
                 )}
                 {(result.analysis_plot_count ?? 0) > 0 && (
@@ -709,6 +838,44 @@ const ValencyPublish = ({
                   />
                 )}
               </Box>
+
+              {result.verification &&
+                (result.verification.passed ? (
+                  <Alert severity="success">
+                    Automated claim-to-fact verification passed (
+                    {result.verification.n_tables} table
+                    {result.verification.n_tables === 1 ? "" : "s"},{" "}
+                    {result.verification.n_figures} figure
+                    {result.verification.n_figures === 1 ? "" : "s"} verified).
+                  </Alert>
+                ) : (
+                  <Alert severity="warning">
+                    <Typography variant="subtitle2" gutterBottom>
+                      Verification checks flagged{" "}
+                      {result.verification.warnings.length} item
+                      {result.verification.warnings.length === 1 ? "" : "s"} for
+                      astronomer review:
+                    </Typography>
+                    <Box component="ul" sx={{ m: 0, pl: 2.5 }}>
+                      {result.verification.warnings.map((w, idx) => (
+                        <li key={idx}>
+                          <Typography variant="body2">{w}</Typography>
+                        </li>
+                      ))}
+                    </Box>
+                  </Alert>
+                ))}
+
+              {(result.triggered_analyses?.length ?? 0) > 0 && (
+                <Alert severity="info">
+                  Triggered SkyPortal analysis service(s):{" "}
+                  {(result.triggered_analyses ?? [])
+                    .map((t) => `${t.service_name} (${t.status})`)
+                    .join(", ")}
+                  . Re-generate the draft once jobs complete to include their
+                  fitted parameters and plots.
+                </Alert>
+              )}
 
               <TextField
                 label="Title"
