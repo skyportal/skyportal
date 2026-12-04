@@ -133,6 +133,32 @@ class BrokerAPI(_Base):
         raise NotImplementedError
 
     @staticmethod
+    def query_alerts_batch(broker, session, positions, radius, **kwargs):
+        """Cone-search alerts around many positions in one request to the broker.
+
+        Parameters
+        ----------
+        broker: skyportal.models.Broker
+            The configured broker instance.
+        session: sqlalchemy.orm.Session
+            A database session.
+        positions: dict
+            ``{name: (ra, dec)}``, in degrees.
+        radius: float
+            Search radius around each position, in ``radius_units``.
+        kwargs: dict
+            ``radius_units`` (default arcsec), ``survey``, ``jd_start`` /
+            ``jd_end`` and ``permissions``, as for ``query_alerts``.
+
+        Returns
+        -------
+        dict
+            ``{name: [alert, ...]}`` with an entry for every position, empty when
+            no alert falls within the radius.
+        """
+        raise NotImplementedError
+
+    @staticmethod
     def get_alert(broker, alert_id, session, **kwargs):
         """Return one object (``alert_id`` = objectId), with its detection
         history if available."""
