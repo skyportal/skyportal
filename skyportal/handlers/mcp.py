@@ -19,17 +19,22 @@ import json
 import math
 import re
 import statistics
+import time
 from urllib.parse import quote, urlencode, urlsplit
 
 import jsonschema
+import sqlalchemy as sa
 from tornado.httpclient import AsyncHTTPClient, HTTPRequest
 
 from baselayer.app.access import auth_or_token
+from baselayer.app.models import Token, new_async_session
 from baselayer.log import make_log
 
 from .. import __version__
 from ..enum_types import WEBHOOK_STATUS_TYPES
+from ..models.assistant import MCPAPIReadAudit
 from ..models.photometry import PHOT_DETECTION_THRESHOLD
+from ..openapi import public_reference, search_reference
 from ..utils import sso
 from ..utils.app import app_worker_urls, get_app_base_url
 from ..utils.broker_alerts import summarize_alerts
@@ -2582,6 +2587,159 @@ async def get_citing_papers(handler, args):
     return await handler.api("GET", "/api/internal/paper_corner", query=query)
 
 
+@tool(
+    "search_skyportal_openapi",
+    "Search the published SkyPortal API reference, including write operations. "
+    "Use keywords to find a route, an exact method and path for operation "
+    "details, or an exact schema name for its definition. This tool reads "
+    "documentation only.",
+    {
+        "query": _prop(
+            "string",
+            "Keywords, an OpenAPI schema name, or a route such as "
+            "GET /api/telescope/{telescope_id}.",
+            minLength=1,
+            maxLength=300,
+        ),
+        "limit": _prop(
+            "integer", "Maximum matches per category.", minimum=1, maximum=8
+        ),
+    },
+    required=("query",),
+)
+async def search_skyportal_openapi(handler, args):
+    document = await asyncio.to_thread(public_reference)
+    return search_reference(document, args["query"], int(args.get("limit", 5)))
+
+
+def _api_read_by_id(route, id_parameter, fields):
+    return {
+        "path": lambda params: f"{route}/{int(params[id_parameter])}",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                id_parameter: {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 2_147_483_647,
+                },
+            },
+            "required": [id_parameter],
+            "additionalProperties": False,
+        },
+        "fields": fields,
+    }
+
+
+API_READ_OPERATIONS = {
+    "telescope.get": _api_read_by_id(
+        "/api/telescope",
+        "telescope_id",
+        (
+            "id",
+            "name",
+            "nickname",
+            "lat",
+            "lon",
+            "elevation",
+            "diameter",
+            "fixed_location",
+            "robotic",
+        ),
+    ),
+    "instrument.get": _api_read_by_id(
+        "/api/instrument",
+        "instrument_id",
+        ("id", "name", "type", "band", "telescope_id", "filters"),
+    ),
+    "stream.get": _api_read_by_id(
+        "/api/streams", "stream_id", ("id", "name", "auto_join")
+    ),
+    "taxonomy.get": _api_read_by_id(
+        "/api/taxonomy", "taxonomy_id", ("id", "name", "version", "isLatest")
+    ),
+}
+
+
+@tool(
+    "read_skyportal_api",
+    "Look up metadata using an approved SkyPortal API read. Supported "
+    "operations are telescope.get (telescope_id), instrument.get (instrument_id), "
+    "stream.get (stream_id), and taxonomy.get (taxonomy_id).",
+    {
+        "operation": _prop("string", "API operation", enum=list(API_READ_OPERATIONS)),
+        "parameters": {
+            "type": "object",
+            "description": "Parameters for the selected operation.",
+            "anyOf": [spec["parameters"] for spec in API_READ_OPERATIONS.values()],
+        },
+    },
+    required=("operation", "parameters"),
+)
+async def read_skyportal_api(handler, args):
+    if not isinstance(handler.current_user, Token):
+        raise ToolError("API reads require a SkyPortal API token.")
+
+    operation = args["operation"]
+    spec = API_READ_OPERATIONS[operation]
+    parameters = args["parameters"]
+    validator = jsonschema.Draft202012Validator(spec["parameters"])
+    if not validator.is_valid(parameters):
+        raise ToolError(f"Invalid parameters for {operation}.")
+
+    # A worker crash must still leave a record of the attempted read.
+    started = time.monotonic()
+    async with new_async_session() as session:
+        audit = MCPAPIReadAudit(
+            user_id=handler.current_user.created_by_id,
+            operation=operation,
+            parameters=parameters,
+            outcome="started",
+        )
+        session.add(audit)
+        await session.flush()
+        audit_id = audit.id
+        await session.commit()
+
+    status = None
+    try:
+        data = await handler.api(
+            "GET",
+            spec["path"](parameters),
+            follow_redirects=False,
+            request_timeout=15,
+        )
+        status = 200
+        if not isinstance(data, dict):
+            raise ToolError("Expected a JSON object.")
+        result = {field: data[field] for field in spec["fields"] if field in data}
+    except APIError as exc:
+        status = exc.status
+        outcome = "api_error"
+    except Exception as exc:
+        log(f"API read audit {audit_id} failed with {type(exc).__name__}")
+        outcome = "error"
+    else:
+        outcome = "success"
+
+    async with new_async_session() as session:
+        await session.execute(
+            sa.update(MCPAPIReadAudit)
+            .where(MCPAPIReadAudit.id == audit_id)
+            .values(
+                outcome=outcome,
+                http_status=status,
+                duration_ms=int((time.monotonic() - started) * 1000),
+            )
+        )
+        await session.commit()
+
+    if outcome != "success":
+        detail = f"HTTP {status}" if outcome == "api_error" else "request failed"
+        raise ToolError(f"{operation}: {detail} (audit {audit_id}).")
+    return {"data": result, "audit_id": audit_id}
+
+
 def _encode_query(query):
     """Encode tool arguments the way the REST handlers parse them."""
     out = {}
@@ -2873,7 +3031,16 @@ class MCPHandler(BaseHandler):
     def _tool_result(text, is_error=False):
         return {"content": [{"type": "text", "text": text}], "isError": is_error}
 
-    async def api(self, method, path, query=None, body=None):
+    async def api(
+        self,
+        method,
+        path,
+        query=None,
+        body=None,
+        *,
+        follow_redirects=True,
+        request_timeout=300,
+    ):
         """Call the REST API through the local server with the caller's token.
 
         Returns the response's `data` on success; raises APIError otherwise.
@@ -2890,7 +3057,8 @@ class MCPHandler(BaseHandler):
                     "Content-Type": "application/json",
                 },
                 body=json.dumps(body) if body is not None else None,
-                request_timeout=300,
+                follow_redirects=follow_redirects,
+                request_timeout=request_timeout,
             )
             try:
                 response = await AsyncHTTPClient().fetch(request, raise_error=False)

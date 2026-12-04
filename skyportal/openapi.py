@@ -1,4 +1,6 @@
 import os
+import re
+from functools import cache
 from os.path import join as pjoin
 
 from apispec import APISpec
@@ -109,7 +111,6 @@ def spec_from_handlers(handlers, exclude_internal=True, metadata=None):
 
     schema.register_components(openapi_spec)
     import inspect
-    import re
 
     from apispec import yaml_utils
 
@@ -241,3 +242,98 @@ def spec_from_handlers(handlers, exclude_internal=True, metadata=None):
                 )
 
     return openapi_spec
+
+
+@cache
+def public_reference():
+    from baselayer.app.app_server import handlers as baselayer_handlers
+
+    from .app_server import skyportal_handlers
+
+    return spec_from_handlers(baselayer_handlers + skyportal_handlers).to_dict()
+
+
+def _reference_score(terms, primary, secondary):
+    primary = primary.casefold()
+    secondary = secondary.casefold()
+    return sum(3 if term in primary else int(term in secondary) for term in terms)
+
+
+def search_reference(document, query, limit=5):
+    """Search the same operations and schemas published by the API reference."""
+    query = query.strip().casefold()
+    parts = query.split(maxsplit=1)
+    method_filter = parts[0] if len(parts) == 2 and parts[0] in HTTP_METHODS else None
+    if method_filter:
+        query = parts[1]
+    terms = set(re.findall(r"[a-z0-9]+", query))
+
+    operations = []
+    for path, methods in document.get("paths", {}).items():
+        for method, definition in methods.items():
+            if method not in HTTP_METHODS or (
+                method_filter and method != method_filter
+            ):
+                continue
+            exact = path.casefold() == query
+            operation_id = definition.get("operationId") or ""
+            summary = definition.get("summary") or ""
+            description = definition.get("description") or ""
+            parameter_names = [
+                parameter["name"]
+                for parameter in (definition.get("parameters") or [])
+                if "name" in parameter
+            ]
+            score = _reference_score(
+                terms,
+                " ".join(
+                    [path, operation_id, summary, *(definition.get("tags") or [])]
+                ),
+                " ".join([description, *parameter_names]),
+            )
+            if not exact and not score:
+                continue
+
+            match = {
+                "method": method.upper(),
+                "path": path,
+                "summary": summary,
+                "description": description if exact else description[:300],
+                "parameter_names": parameter_names,
+            }
+            if exact:
+                match.update(
+                    (key, definition[key])
+                    for key in ("parameters", "requestBody", "responses")
+                    if key in definition
+                )
+                match["security"] = definition.get("security", document.get("security"))
+            operations.append((exact, score, path, method, match))
+
+    operations.sort(key=lambda row: (-row[0], -row[1], row[2], row[3]))
+    if operations and operations[0][0]:
+        operations = [row for row in operations if row[0]]
+
+    result = {
+        "reference_url": "https://skyportal.io/docs/api.html",
+        "operations": [match for *_, match in operations[:limit]],
+    }
+    if method_filter:
+        return result
+
+    schemas = document.get("components", {}).get("schemas", {})
+    exact_schema = next((name for name in schemas if name.casefold() == query), None)
+    if exact_schema:
+        result["schema"] = {"name": exact_schema, "definition": schemas[exact_schema]}
+
+    schema_matches = []
+    for name, schema_definition in schemas.items():
+        if name == exact_schema:
+            continue
+        score = _reference_score(
+            terms, name, " ".join((schema_definition.get("properties") or {}).keys())
+        )
+        if score:
+            schema_matches.append((-score, name))
+    result["schema_matches"] = [name for _, name in sorted(schema_matches)[:limit]]
+    return result

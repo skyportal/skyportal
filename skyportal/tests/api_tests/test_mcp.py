@@ -8,6 +8,7 @@ import uuid
 import pytest
 import sqlalchemy as sa
 
+from baselayer.app.models import new_session
 from skyportal.handlers.mcp import (
     TOOLS,
     ToolError,
@@ -18,9 +19,9 @@ from skyportal.handlers.mcp import (
     _reject_expr_comparisons,
     _versions,
 )
-from skyportal.models import DBSession, GcnEvent
+from skyportal.models import DBSession, GcnEvent, MCPAPIReadAudit
 from skyportal.tests import api, cfg, session
-from skyportal.tests.fixtures import InstrumentFactory
+from skyportal.tests.fixtures import AllocationFactory, InstrumentFactory
 
 VERSION = "2026-07-28"
 META = "io.modelcontextprotocol/"
@@ -126,6 +127,8 @@ def test_mcp_tools_list(view_only_token):
     names = [t["name"] for t in result["tools"]]
     assert set(names) == {
         "get_sources",
+        "read_skyportal_api",
+        "search_skyportal_openapi",
         "post_source",
         "get_photometry",
         "post_photometry",
@@ -191,6 +194,8 @@ def test_mcp_tools_list(view_only_token):
         "filter",
         "magsys",
     ]
+    assert tools["read_skyportal_api"]["annotations"]["readOnlyHint"] is True
+    assert tools["search_skyportal_openapi"]["annotations"]["readOnlyHint"] is True
     # Deterministic ordering
     _, again = mcp("tools/list", token=view_only_token)
     assert [t["name"] for t in again["result"]["tools"]] == names
@@ -413,6 +418,13 @@ def test_mcp_unknown_tool_and_invalid_arguments(view_only_token):
 
     is_error, text, _ = call_tool("get_sources", {"numPerPage": "ten"}, view_only_token)
     assert is_error and "numPerPage" in text
+
+    is_error, text, _ = call_tool(
+        "read_skyportal_api",
+        {"operation": "telescope.get", "parameters": {"telescope_id": 42, "limit": 1}},
+        view_only_token,
+    )
+    assert is_error and "Invalid arguments" in text
 
 
 class FakeHandler:
@@ -687,6 +699,208 @@ def test_mcp_api_errors_become_tool_errors(view_only_token, upload_data_token):
         view_only_token,
     )
     assert is_error, text
+
+
+@pytest.fixture()
+def telescope_allocation(public_group):
+    allocation = AllocationFactory(group=public_group)
+    yield allocation
+    AllocationFactory.teardown(allocation)
+
+
+def test_mcp_telescope_read_matches_rest_permissions(
+    telescope_allocation,
+    view_only_token,
+    view_only_token_no_groups,
+    user,
+    user_no_groups,
+):
+    allocation_id = telescope_allocation.id
+    telescope_id = telescope_allocation.instrument.telescope_id
+    args = {"operation": "telescope.get", "parameters": {"telescope_id": telescope_id}}
+
+    for token, actor_id, can_read_allocation in (
+        (view_only_token, user.id, True),
+        (view_only_token_no_groups, user_no_groups.id, False),
+    ):
+        status, direct = api("GET", f"telescope/{telescope_id}", token=token)
+        assert status == 200, direct
+        direct = direct["data"]
+        assert (
+            any(row["id"] == allocation_id for row in direct["allocations"])
+            == can_read_allocation
+        )
+
+        is_error, text, result = call_tool("read_skyportal_api", args, token)
+        assert not is_error, text
+        content = result["structuredContent"]
+        assert content["data"] == {
+            key: direct[key]
+            for key in (
+                "id",
+                "name",
+                "nickname",
+                "lat",
+                "lon",
+                "elevation",
+                "diameter",
+                "fixed_location",
+                "robotic",
+            )
+        }
+
+        with new_session() as db:
+            audit = db.get(MCPAPIReadAudit, content["audit_id"])
+            assert audit.user_id == actor_id
+            assert audit.operation == args["operation"]
+            assert audit.parameters == args["parameters"]
+            assert audit.outcome == "success"
+            assert audit.http_status == status
+            assert audit.duration_ms >= 0
+
+    status, _ = api("GET", f"telescope/{telescope_id}", token="not-a-token")
+    mcp_status, _ = mcp(
+        "tools/call",
+        {"name": "read_skyportal_api", "arguments": args},
+        token="not-a-token",
+    )
+    assert mcp_status == status == 401
+
+
+def test_mcp_telescope_api_failure_is_audited(view_only_token, user):
+    telescope_id = 2_147_483_647
+    status, _ = api("GET", f"telescope/{telescope_id}", token=view_only_token)
+    assert status != 200
+    args = {"operation": "telescope.get", "parameters": {"telescope_id": telescope_id}}
+    is_error, text, _ = call_tool("read_skyportal_api", args, view_only_token)
+
+    assert is_error
+    audit_id = int(text.split("(audit ")[1].split(")")[0])
+    with new_session() as db:
+        audit = db.get(MCPAPIReadAudit, audit_id)
+        assert audit.user_id == user.id
+        assert audit.operation == args["operation"]
+        assert audit.parameters == args["parameters"]
+        assert audit.outcome == "api_error"
+        assert audit.http_status == status
+
+
+def test_mcp_searches_openapi_operations_and_schemas(view_only_token):
+    is_error, text, result = call_tool(
+        "search_skyportal_openapi",
+        {"query": "observation plan", "limit": 4},
+        view_only_token,
+    )
+    assert not is_error, text
+    matches = result["structuredContent"]["operations"]
+    assert 1 <= len(matches) <= 4
+    assert any("observation_plan" in match["path"] for match in matches), matches
+    assert all("/internal/" not in match["path"] for match in matches)
+
+    is_error, text, result = call_tool(
+        "search_skyportal_openapi", {"query": "POST /api/sources"}, view_only_token
+    )
+    assert not is_error, text
+    (operation,) = result["structuredContent"]["operations"]
+    assert (operation["method"], operation["path"]) == ("POST", "/api/sources")
+    schema_ref = operation["requestBody"]["content"]["application/json"]["schema"][
+        "$ref"
+    ]
+    schema_name = schema_ref.rsplit("/", 1)[-1]
+
+    is_error, text, result = call_tool(
+        "search_skyportal_openapi", {"query": schema_name}, view_only_token
+    )
+    assert not is_error, text
+    schema = result["structuredContent"]["schema"]
+    assert schema["name"] == schema_name
+    assert "id" in schema["definition"]["properties"]
+
+    is_error, _, _ = call_tool(
+        "read_skyportal_api",
+        {"operation": "source.post", "parameters": {"telescope_id": 1}},
+        view_only_token,
+    )
+    assert is_error
+
+
+@pytest.mark.parametrize(
+    ("operation", "path", "parameter", "fixture", "fields"),
+    [
+        (
+            "stream.get",
+            "streams",
+            "stream_id",
+            "public_stream",
+            ("id", "name", "auto_join"),
+        ),
+        (
+            "taxonomy.get",
+            "taxonomy",
+            "taxonomy_id",
+            "public_taxonomy",
+            ("id", "name", "version", "isLatest"),
+        ),
+    ],
+)
+def test_mcp_restricted_read_matches_direct_api(
+    operation,
+    path,
+    parameter,
+    fixture,
+    fields,
+    request,
+    view_only_token,
+    view_only_token_no_groups_no_streams,
+    user,
+    user_no_groups_no_streams,
+):
+    object_id = request.getfixturevalue(fixture).id
+    args = {"operation": operation, "parameters": {parameter: object_id}}
+
+    for token, actor_id, authorized in (
+        (view_only_token, user.id, True),
+        (view_only_token_no_groups_no_streams, user_no_groups_no_streams.id, False),
+    ):
+        status, direct = api("GET", f"{path}/{object_id}", token=token)
+        is_error, text, result = call_tool("read_skyportal_api", args, token)
+
+        if authorized:
+            assert status == 200, direct
+            assert not is_error, text
+            content = result["structuredContent"]
+            assert content["data"] == {key: direct["data"][key] for key in fields}
+            audit_id = content["audit_id"]
+        else:
+            assert status != 200, direct
+            assert is_error
+            assert "structuredContent" not in result
+            audit_id = int(text.split("(audit ")[1].split(")")[0])
+
+        with new_session() as db:
+            audit = db.get(MCPAPIReadAudit, audit_id)
+            assert audit.user_id == actor_id
+            assert audit.operation == operation
+            assert audit.parameters == args["parameters"]
+            assert audit.outcome == ("success" if authorized else "api_error")
+            assert audit.http_status == status
+
+
+def test_mcp_instrument_read_matches_direct_api(telescope_allocation, view_only_token):
+    instrument_id = telescope_allocation.instrument_id
+    status, direct = api("GET", f"instrument/{instrument_id}", token=view_only_token)
+    assert status == 200, direct
+
+    is_error, text, result = call_tool(
+        "read_skyportal_api",
+        {"operation": "instrument.get", "parameters": {"instrument_id": instrument_id}},
+        view_only_token,
+    )
+    assert not is_error, text
+    assert result["structuredContent"]["data"] == {
+        key: direct["data"][key]
+        for key in ("id", "name", "type", "band", "telescope_id", "filters")
+    }
 
 
 # ─── GCN event tools ────────────────────────────────────────────────────────
