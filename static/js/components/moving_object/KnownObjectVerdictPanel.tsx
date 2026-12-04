@@ -12,6 +12,9 @@ import {
   KnownObjectVerdict,
 } from "../../ducks/moving_object_track";
 
+const ALERT_SX = { fontSize: "0.8rem", paddingY: 0 };
+const TITLE_SX = { fontSize: "0.85rem", marginBottom: "0.1rem" };
+
 const OtherKnownObjects = ({ objects }: { objects: KnownObjectMatch[] }) => {
   if (objects.length === 0) {
     return (
@@ -57,25 +60,25 @@ const KnownObjectVerdictPanel = ({
 }: KnownObjectVerdictPanelProps) => {
   if (!verdict && checking) {
     return (
-      <Alert
-        severity="info"
-        icon={<CircularProgress size="1.1rem" />}
-        sx={{ fontSize: "0.8rem" }}
+      <Box
+        sx={{
+          display: "flex",
+          alignItems: "center",
+          gap: "0.5rem",
+          fontSize: "0.75rem",
+          color: "text.secondary",
+        }}
       >
-        <AlertTitle sx={{ fontSize: "0.85rem" }}>Checking JPL</AlertTitle>
-        JPL takes a few minutes to answer.
-      </Alert>
+        <CircularProgress size="0.9rem" />
+        Checking JPL for a known object, which takes a few minutes
+      </Box>
     );
   }
 
   if (!verdict) {
     return (
-      <Alert
-        severity="warning"
-        icon={<HelpOutlinedIcon />}
-        sx={{ fontSize: "0.8rem" }}
-      >
-        <AlertTitle sx={{ fontSize: "0.85rem" }}>Not checked</AlertTitle>
+      <Alert severity="warning" icon={<HelpOutlinedIcon />} sx={ALERT_SX}>
+        <AlertTitle sx={TITLE_SX}>Not checked</AlertTitle>
         No known-object check has been run against this track.
       </Alert>
     );
@@ -86,12 +89,8 @@ const KnownObjectVerdictPanel = ({
   // Unverified first: it outranks whatever the check thinks it found.
   if (!verified) {
     return (
-      <Alert
-        severity="warning"
-        icon={<HelpOutlinedIcon />}
-        sx={{ fontSize: "0.8rem" }}
-      >
-        <AlertTitle sx={{ fontSize: "0.85rem" }}>Check did not run</AlertTitle>
+      <Alert severity="warning" icon={<HelpOutlinedIcon />} sx={ALERT_SX}>
+        <AlertTitle sx={TITLE_SX}>Check did not run</AlertTitle>
         {reason}
         {errors.length > 0 && (
           <Typography
@@ -112,12 +111,8 @@ const KnownObjectVerdictPanel = ({
   if (known) {
     const match = matches[0];
     return (
-      <Alert
-        severity="error"
-        icon={<ErrorOutlinedIcon />}
-        sx={{ fontSize: "0.8rem" }}
-      >
-        <AlertTitle sx={{ fontSize: "0.85rem" }}>
+      <Alert severity="error" icon={<ErrorOutlinedIcon />} sx={ALERT_SX}>
+        <AlertTitle sx={TITLE_SX}>
           Recovery of {match?.name ?? "a known object"}
         </AlertTitle>
         {reason}
@@ -140,12 +135,8 @@ const KnownObjectVerdictPanel = ({
   }
 
   return (
-    <Alert
-      severity="success"
-      icon={<NewReleasesOutlinedIcon />}
-      sx={{ fontSize: "0.8rem" }}
-    >
-      <AlertTitle sx={{ fontSize: "0.85rem" }}>Nothing known here</AlertTitle>
+    <Alert severity="success" icon={<NewReleasesOutlinedIcon />} sx={ALERT_SX}>
+      <AlertTitle sx={TITLE_SX}>Nothing known here</AlertTitle>
       {reason}
       <OtherKnownObjects objects={nearby ?? []} />
     </Alert>

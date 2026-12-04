@@ -1,6 +1,5 @@
 import { useMemo } from "react";
 
-import Alert from "@mui/material/Alert";
 import Box from "@mui/material/Box";
 import Chip from "@mui/material/Chip";
 import IconButton from "@mui/material/IconButton";
@@ -311,11 +310,17 @@ const TrackVettingPanel = ({
           label={offCentre === 0 ? "all centred" : `${offCentre} off centre`}
         />
         <Chip size="small" label={`turns ${turn.toFixed(0)}°`} />
-        {motion && (
+        {motion ? (
           <Chip
             size="small"
             label={`${motion.rms_arcsec.toFixed(2)}" rms (deg ${motion.degree})`}
             title={`about a degree-${motion.degree} fit through ${motion.n_points} points`}
+          />
+        ) : (
+          <Chip
+            size="small"
+            label="no motion fit"
+            title="Too few detections to fit a motion model. The arc has to grow before a residual means anything."
           />
         )}
         {disagreeing > 0 && (
@@ -333,14 +338,15 @@ const TrackVettingPanel = ({
             title={`Median over ${activity.n_detections} untrailed detections: FWHM ${activity.fwhm_ratio.toFixed(2)}x the PSF, classtar ${activity.classtar?.toFixed(2) ?? "?"}`}
           />
         )}
+        {measurement.failures.length > 0 && (
+          <Chip
+            size="small"
+            color="warning"
+            label={`${measurement.failures.length} not measured`}
+            title={measurement.failures[0]?.error}
+          />
+        )}
       </Box>
-
-      {!motion && (
-        <Alert severity="info" sx={{ fontSize: "0.75rem" }}>
-          Too few detections to fit a motion model. The arc has to grow before a
-          residual means anything.
-        </Alert>
-      )}
 
       <KnownObjectVerdictPanel verdict={knownObject} checking={checkingKnown} />
 
@@ -499,13 +505,6 @@ const TrackVettingPanel = ({
           </Paper>
         )}
       </Box>
-
-      {measurement.failures.length > 0 && (
-        <Alert severity="warning" sx={{ fontSize: "0.75rem" }}>
-          {measurement.failures.length} detection(s) could not be measured:{" "}
-          {measurement.failures[0]?.error}
-        </Alert>
-      )}
     </Box>
   );
 };
