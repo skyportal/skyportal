@@ -42,7 +42,55 @@ export type CardBlock =
       columns: string[];
       rows: string[][];
     }
-  | { type: "text"; text: string; level: Level };
+  | { type: "text"; text: string; level: Level }
+  | { type: "plot"; index: number; caption?: string | undefined }
+  | {
+      type: "bars";
+      title?: string | undefined;
+      items: { name: string; value: number; highlight: boolean }[];
+      max: number;
+    }
+  | {
+      type: "heatmap";
+      title?: string | undefined;
+      rows: string[];
+      columns: string[];
+      values: (number | null)[][];
+      max: number;
+      xLabel?: string | undefined;
+      showValues: boolean;
+    }
+  | {
+      type: "curves";
+      title?: string | undefined;
+      xLabel?: string | undefined;
+      yLabel?: string | undefined;
+      yReversed: boolean;
+      series: CurveSeries[];
+      vlines: { x: number; label?: string | undefined }[];
+      note?: string | undefined;
+    };
+
+export interface CurveSeries {
+  name?: string | undefined;
+  color?: string | undefined;
+  mode: "points" | "line";
+  dash: boolean;
+  x: number[];
+  y: number[];
+  yErr?: number[] | undefined;
+  // Band around the curve, e.g. a 68% interval.
+  lower?: number[] | undefined;
+  upper?: number[] | undefined;
+}
+
+// Blocks that make up the report of a card; the others stay visible when it is closed.
+export const REPORT_BLOCKS: CardBlock["type"][] = [
+  "curves",
+  "bars",
+  "heatmap",
+  "plot",
+];
 
 export interface SummaryCard {
   version: number;
@@ -56,6 +104,9 @@ export interface SummaryCard {
 const MAX_TEXT = 300;
 const MAX_BLOCKS = 12;
 const MAX_ITEMS = 30;
+const MAX_SERIES = 24;
+const MAX_POINTS = 2000;
+const MAX_COLUMNS = 80;
 const LEVELS: Level[] = ["default", "info", "success", "warning", "error"];
 
 // Narrowed to `any`: the fields of an untrusted card are read one by one below.
@@ -92,6 +143,46 @@ const parseScores = (raw: unknown): CardScore[] => {
         : [];
     })
     .slice(0, MAX_ITEMS);
+};
+
+const strings = (raw: unknown, limit: number): string[] =>
+  (Array.isArray(raw) ? raw : []).slice(0, limit).map((c) => text(c) ?? "");
+
+// Points of a series: rows where x and y are numbers, thinned to MAX_POINTS.
+const parseSeries = (raw: unknown): CurveSeries | null => {
+  if (!isObject(raw) || !Array.isArray(raw.x) || !Array.isArray(raw.y))
+    return null;
+  const { x, y } = raw;
+  const keep: number[] = [];
+  for (let i = 0; i < Math.min(x.length, y.length); i += 1)
+    if (num(x[i]) !== undefined && num(y[i]) !== undefined) keep.push(i);
+  if (!keep.length) return null;
+  const step = Math.ceil(keep.length / MAX_POINTS);
+  const rows = keep.filter((_, i) => i % step === 0);
+  // An optional column is kept only when every point has it.
+  const column = (values: unknown): number[] | undefined => {
+    if (!Array.isArray(values)) return undefined;
+    const picked = rows.map((i) => num(values[i]));
+    return picked.every((v) => v !== undefined)
+      ? (picked as number[])
+      : undefined;
+  };
+  const lower = column(raw.lower);
+  const upper = column(raw.upper);
+  return {
+    name: text(raw.name),
+    color:
+      typeof raw.color === "string" && /^#[0-9a-fA-F]{6}$/.test(raw.color)
+        ? raw.color
+        : undefined,
+    mode: raw.mode === "line" ? "line" : "points",
+    dash: raw.dash === true,
+    x: rows.map((i) => x[i]),
+    y: rows.map((i) => y[i]),
+    yErr: column(raw.y_err),
+    lower: lower && upper ? lower : undefined,
+    upper: lower && upper ? upper : undefined,
+  };
 };
 
 const parseBlock = (raw: unknown): CardBlock | null => {
@@ -157,6 +248,69 @@ const parseBlock = (raw: unknown): CardBlock | null => {
       return body
         ? { type: "text", text: body, level: level(raw.level) }
         : null;
+    }
+    case "plot": {
+      const index = num(raw.index) ?? 0;
+      return Number.isInteger(index) && index >= 0
+        ? { type: "plot", index, caption: text(raw.caption) }
+        : null;
+    }
+    case "bars": {
+      const items = (Array.isArray(raw.items) ? raw.items : [])
+        .flatMap((b: any) => {
+          const name = text(b?.name);
+          const value = num(b?.value);
+          return name && value !== undefined && value >= 0
+            ? [{ name, value, highlight: b.highlight === true }]
+            : [];
+        })
+        .slice(0, MAX_ITEMS);
+      if (!items.length) return null;
+      const top = Math.max(...items.map((b: { value: number }) => b.value));
+      return { type: "bars", title, items, max: num(raw.max) ?? (top || 1) };
+    }
+    case "heatmap": {
+      const columns = strings(raw.columns, MAX_COLUMNS);
+      const rows = strings(raw.rows, MAX_ITEMS);
+      const grid = Array.isArray(raw.values) ? raw.values : [];
+      if (!rows.length || !columns.length || grid.length < rows.length)
+        return null;
+      const values = rows.map((_, r) =>
+        columns.map((_c, c) => num(grid[r]?.[c]) ?? null),
+      );
+      const top = Math.max(0, ...values.flat().map((v) => v ?? 0));
+      return {
+        type: "heatmap",
+        title,
+        rows,
+        columns,
+        values,
+        max: num(raw.max) ?? (top || 1),
+        xLabel: text(raw.x_label),
+        showValues: raw.show_values === true,
+      };
+    }
+    case "curves": {
+      const series = (Array.isArray(raw.series) ? raw.series : [])
+        .slice(0, MAX_SERIES)
+        .flatMap((c: unknown) => parseSeries(c) ?? []);
+      if (!series.length) return null;
+      const vlines = (Array.isArray(raw.vlines) ? raw.vlines : [])
+        .flatMap((v: any) => {
+          const x = num(v?.x);
+          return x !== undefined ? [{ x, label: text(v.label) }] : [];
+        })
+        .slice(0, 8);
+      return {
+        type: "curves",
+        title,
+        xLabel: text(raw.x_label),
+        yLabel: text(raw.y_label),
+        yReversed: raw.y_reversed === true,
+        series,
+        vlines,
+        note: text(raw.note),
+      };
     }
     default:
       return null;
@@ -238,6 +392,94 @@ export const latestSummaryCards = <T extends AnalysisRow>(
       b.analysis.analysis_service_name ?? b.card.title,
     ),
   );
+};
+
+const CURVE_COLORS = ["#457b9d", "#e63946", "#f4a261", "#2a9d8f", "#6d597a"];
+
+// Plotly traces and layout of a `curves` block.
+export const curveFigure = (
+  block: Extract<CardBlock, { type: "curves" }>,
+): { data: any[]; layout: any } => {
+  const data = block.series.flatMap((s, i) => {
+    const color = s.color ?? CURVE_COLORS[i % CURVE_COLORS.length];
+    const band =
+      s.lower && s.upper
+        ? [
+            {
+              x: [...s.x, ...[...s.x].reverse()],
+              y: [...s.upper, ...[...s.lower].reverse()],
+              type: "scatter",
+              mode: "lines",
+              fill: "toself",
+              fillcolor: `${color}24`,
+              line: { width: 0 },
+              hoverinfo: "skip",
+              showlegend: false,
+            },
+          ]
+        : [];
+    return [
+      ...band,
+      {
+        x: s.x,
+        y: s.y,
+        type: "scatter",
+        mode: s.mode === "line" ? "lines" : "markers",
+        name: s.name ?? "",
+        showlegend: Boolean(s.name),
+        line: { color, width: 1.3, dash: s.dash ? "dash" : "solid" },
+        marker: { color, size: 6 },
+        ...(s.yErr
+          ? {
+              error_y: {
+                type: "data",
+                array: s.yErr,
+                color,
+                thickness: 1,
+                width: 0,
+              },
+            }
+          : {}),
+      },
+    ];
+  });
+  return {
+    data,
+    layout: {
+      autosize: true,
+      height: 380,
+      margin: { l: 55, r: 10, t: 10, b: 45 },
+      paper_bgcolor: "rgba(0,0,0,0)",
+      plot_bgcolor: "rgba(0,0,0,0)",
+      legend: { orientation: "h", x: 1, xanchor: "right", y: 1 },
+      xaxis: { title: { text: block.xLabel ?? "" }, zeroline: false },
+      yaxis: {
+        title: { text: block.yLabel ?? "" },
+        zeroline: false,
+        autorange: block.yReversed ? "reversed" : true,
+      },
+      shapes: block.vlines.map((v) => ({
+        type: "line",
+        x0: v.x,
+        x1: v.x,
+        yref: "paper",
+        y0: 0,
+        y1: 1,
+        line: { color: "#6b7280", width: 1, dash: "dot" },
+      })),
+      annotations: block.vlines
+        .filter((v) => v.label)
+        .map((v) => ({
+          x: v.x,
+          yref: "paper",
+          y: 1,
+          text: v.label,
+          showarrow: false,
+          xanchor: "left",
+          font: { size: 10 },
+        })),
+    },
+  };
 };
 
 // Position of a value along a meter, between 0 and 1.

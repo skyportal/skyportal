@@ -149,6 +149,23 @@ An analysis can carry a `summary_card` next to `results` and `plots` in its "ana
 
 `level` is one of `default`, `info`, `success`, `warning`, `error`. A `scores` block takes values between 0 and 1. A `meter` places `value` on an axis from `min` (left) to `max` (right), linear or logarithmic, shaded more strongly after each of its labelled `marks`. The strip is drawn when the `level` of the meter is `info`, `warning` or `error`; a meter at `default` or `success` shows its title and `caption` on one line ("no alarm" without a caption), so a quiet score takes no room. Blocks of an unknown type and malformed blocks are ignored.
 
+The blocks above are always visible. A card can also carry a report, which opens from the card on the source page and is open on the analysis page. It is made of these blocks:
+
+```python
+{"type": "curves", "title": "Light curve and forecast", "x_label": "days from first detection", "y_label": "magnitude (AB)",
+ "y_reversed": True, "note": "free text under the panel", "vlines": [{"x": 26.9, "label": "last detection"}],
+ "series": [
+     {"name": "g", "color": "#008000", "mode": "points", "x": [...], "y": [...], "y_err": [...]},
+     {"color": "#008000", "mode": "line", "dash": True, "x": [...], "y": [...], "lower": [...], "upper": [...]},
+ ]},
+{"type": "bars", "title": "Class probability", "items": [{"name": "SN_Ia", "value": 0.93, "highlight": True}]},
+{"type": "heatmap", "title": "Class probability as the detections arrived", "rows": ["SN_Ia", "SN_CC"],
+ "columns": [3, 4, 5], "values": [[0.4, 0.6, 0.9], [0.6, 0.4, 0.1]], "x_label": "detections used", "show_values": False},
+{"type": "plot", "index": 0, "caption": "a plot from `plots`, by its index"},
+```
+
+A `curves` block is the data panel: each series is a set of points (with `y_err`) or a line (with a `lower`/`upper` band), such as a light curve with a forecast or a set of spectra. It is drawn on the left and the other blocks on its right. A series is thinned to 2000 points, so a service should send spectra at the resolution of the page. The `alert` of a card (`{"text": "anomaly: one a month", "level": "warning"}`) is written at the right of its header.
+
 The card is returned as `summary_card` by `GET /api/obj/analysis/<id>` and by `GET /api/obj/analysis?objID=<id>`.
 
 ### Upload an Analysis (non-webhook approach)

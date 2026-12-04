@@ -1,5 +1,7 @@
+import { useState } from "react";
 import { Link as RouterLink } from "react-router-dom";
 
+import Button from "@mui/material/Button";
 import Card from "@mui/material/Card";
 import CardContent from "@mui/material/CardContent";
 import Chip from "@mui/material/Chip";
@@ -13,7 +15,8 @@ import utc from "dayjs/plugin/utc";
 import relativeTime from "dayjs/plugin/relativeTime";
 
 import ScoreTiles from "../broker/boom/ScoreTiles";
-import { meterPosition } from "./summaryCard";
+import SummaryCurves from "./SummaryCurves";
+import { meterPosition, REPORT_BLOCKS } from "./summaryCard";
 import type { CardBlock, Level, SummaryCard } from "./summaryCard";
 
 dayjs.extend(relativeTime);
@@ -37,6 +40,14 @@ const useStyles = makeStyles()((theme) => ({
   block: { marginTop: theme.spacing(1) },
   chip: { margin: "0.1em" },
   line: { fontSize: "0.8rem" },
+  // Data panel on the left, the other panels in a column on the right.
+  report: {
+    display: "grid",
+    gridTemplateColumns: "minmax(0, 1.55fr) minmax(0, 1fr)",
+    gap: theme.spacing(3),
+    marginTop: theme.spacing(1),
+    [theme.breakpoints.down("md")]: { gridTemplateColumns: "minmax(0, 1fr)" },
+  },
   table: {
     fontSize: "0.8rem",
     borderCollapse: "collapse",
@@ -71,6 +82,47 @@ const useStyles = makeStyles()((theme) => ({
     borderRight: "0.4rem solid transparent",
     borderTop: `0.7rem solid ${theme.palette.text.primary}`,
   },
+  bars: {
+    display: "grid",
+    gridTemplateColumns: "max-content minmax(0, 1fr)",
+    columnGap: theme.spacing(1),
+    rowGap: "0.2rem",
+    alignItems: "center",
+    fontSize: "0.8rem",
+    // A report with no data panel spans the card; bars that long are hard to compare.
+    maxWidth: "34rem",
+  },
+  barName: { textAlign: "right", fontWeight: 700 },
+  barLine: { display: "flex", alignItems: "center", gap: "0.3rem" },
+  bar: { height: "0.9rem", minWidth: 1 },
+  heatmap: {
+    display: "grid",
+    gap: 1,
+    alignItems: "stretch",
+    fontSize: "0.75rem",
+    maxWidth: "100%",
+  },
+  cell: {
+    minHeight: "1.6rem",
+    display: "flex",
+    alignItems: "center",
+    justifyContent: "center",
+    overflow: "hidden",
+  },
+  rowName: {
+    textAlign: "right",
+    paddingRight: theme.spacing(1),
+    fontWeight: 700,
+    whiteSpace: "nowrap",
+  },
+  columnName: {
+    textAlign: "center",
+    color: theme.palette.text.secondary,
+    fontSize: "0.7rem",
+    overflow: "visible",
+    whiteSpace: "nowrap",
+  },
+  plot: { maxWidth: "100%", marginTop: theme.spacing(0.5) },
 }));
 
 const chipColor = (level: Level): any =>
@@ -144,21 +196,145 @@ const Meter = ({ block }: { block: Extract<CardBlock, { type: "meter" }> }) => {
   );
 };
 
+const Bars = ({ block }: { block: Extract<CardBlock, { type: "bars" }> }) => {
+  const { classes, theme } = useStyles();
+  return (
+    <div>
+      <Title>{block.title}</Title>
+      <div className={classes.bars}>
+        {block.items.map((item) => (
+          <div key={item.name} style={{ display: "contents" }}>
+            <span className={classes.barName}>
+              {item.name.replace(/_/g, " ")}
+            </span>
+            <span className={classes.barLine}>
+              <span
+                className={classes.bar}
+                style={{
+                  width: `${Math.min(100, (100 * item.value) / block.max) * 0.85}%`,
+                  backgroundColor: alpha(
+                    theme.palette.primary.main,
+                    item.highlight ? 1 : 0.45,
+                  ),
+                }}
+              />
+              {item.value.toFixed(2)}
+            </span>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+};
+
+// Probabilities read best as percentages; other values stay as sent.
+const shown = (v: number, max: number) =>
+  max === 1 ? (v >= 0.005 ? `${Math.round(100 * v)}%` : "") : v;
+
+const Heatmap = ({
+  block,
+}: {
+  block: Extract<CardBlock, { type: "heatmap" }>;
+}) => {
+  const { classes, theme } = useStyles();
+  const n = block.columns.length;
+  // Few enough column names to stay readable.
+  const every = Math.ceil(n / 8);
+  return (
+    <div>
+      <Title>{block.title}</Title>
+      <div
+        className={classes.heatmap}
+        style={{
+          width: n > 24 ? "100%" : "fit-content",
+          // Cells keep a readable width when the report spans the card.
+          gridTemplateColumns: `max-content repeat(${n}, minmax(0, ${n > 24 ? "1fr" : "3.2rem"}))`,
+        }}
+      >
+        {block.rows.map((name, r) => (
+          <div key={`row_${r}`} style={{ display: "contents" }}>
+            <span className={`${classes.cell} ${classes.rowName}`}>
+              {name.replace(/_/g, " ")}
+            </span>
+            {(block.values[r] ?? []).map((v, c) => {
+              const share = v === null ? 0 : Math.min(1, v / block.max);
+              return (
+                <Tooltip
+                  key={`cell_${r}_${c}`}
+                  title={
+                    v === null
+                      ? ""
+                      : `${name}, ${block.columns[c]}: ${shown(v, block.max) || v}`
+                  }
+                >
+                  <span
+                    className={classes.cell}
+                    style={{
+                      // A faint floor keeps empty cells visible as a grid.
+                      backgroundColor: alpha(
+                        theme.palette.primary.main,
+                        0.06 + 0.94 * share,
+                      ),
+                      color:
+                        share > 0.6
+                          ? theme.palette.primary.contrastText
+                          : theme.palette.text.primary,
+                    }}
+                  >
+                    {block.showValues && v ? shown(v, block.max) : ""}
+                  </span>
+                </Tooltip>
+              );
+            })}
+          </div>
+        ))}
+        <span />
+        {block.columns.map((name, c) => (
+          <span key={`col_${c}`} className={classes.columnName}>
+            {n <= 8 || c % every === 0 ? name : ""}
+          </span>
+        ))}
+      </div>
+      {block.xLabel && (
+        <Typography
+          className={classes.line}
+          color="text.secondary"
+          align="center"
+        >
+          {block.xLabel}
+        </Typography>
+      )}
+    </div>
+  );
+};
+
 interface AnalysisSummaryCardProps {
   card: SummaryCard;
   analysis: any;
+  analysisResourceType?: string;
   // Link to the analysis page; left out on that page itself.
   detailsUrl?: string;
+  // Whether the report (data panel, bars, heatmap, figures) starts open.
+  defaultOpen?: boolean;
 }
 
 // Renders the `summary_card` block of an analysis, whatever service produced it.
 const AnalysisSummaryCard = ({
   card,
   analysis,
+  analysisResourceType = "obj",
   detailsUrl,
+  defaultOpen = false,
 }: AnalysisSummaryCardProps) => {
   const { classes } = useStyles();
+  const [open, setOpen] = useState(defaultOpen);
   const p = card.prediction;
+  const hasReport = card.blocks.some((b) => REPORT_BLOCKS.includes(b.type));
+  const blocks = card.blocks.filter(
+    (b) => open || !REPORT_BLOCKS.includes(b.type),
+  );
+  const main = blocks.filter((b) => b.type === "curves");
+  const side = blocks.filter((b) => b.type !== "curves");
 
   const renderBlock = (block: CardBlock) => {
     switch (block.type) {
@@ -178,6 +354,20 @@ const AnalysisSummaryCard = ({
         ));
       case "meter":
         return <Meter block={block} />;
+      case "bars":
+        return <Bars block={block} />;
+      case "heatmap":
+        return <Heatmap block={block} />;
+      case "curves":
+        return (
+          <>
+            <Title>{block.title}</Title>
+            <SummaryCurves block={block} />
+            {block.note && (
+              <Typography className={classes.line}>{block.note}</Typography>
+            )}
+          </>
+        );
       case "table":
         return (
           <>
@@ -216,6 +406,16 @@ const AnalysisSummaryCard = ({
           >
             {block.text}
           </Typography>
+        );
+      case "plot":
+        return (
+          <img
+            src={`/api/${analysisResourceType}/analysis/${analysis.id}/plots/${block.index}`}
+            alt={block.caption ?? `${card.title} figure`}
+            title={block.caption}
+            className={classes.plot}
+            loading="lazy"
+          />
         );
       default:
         return null;
@@ -304,7 +504,19 @@ const AnalysisSummaryCard = ({
             {p.note}
           </Typography>
         )}
-        {column(card.blocks)}
+        {main.length > 0 ? (
+          <div className={classes.report}>
+            {column(main)}
+            {column(side)}
+          </div>
+        ) : (
+          column(side)
+        )}
+        {hasReport && (
+          <Button size="small" onClick={() => setOpen(!open)}>
+            {open ? "Hide report" : "Show report"}
+          </Button>
+        )}
       </CardContent>
     </Card>
   );

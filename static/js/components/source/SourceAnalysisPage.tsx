@@ -222,7 +222,12 @@ const AnalysisPage = ({
               </div>
             )}
           {summaryCard && analysis?.status === "completed" && (
-            <AnalysisSummaryCard card={summaryCard} analysis={analysis} />
+            <AnalysisSummaryCard
+              card={summaryCard}
+              analysis={analysis}
+              analysisResourceType={analysisResourceType}
+              defaultOpen
+            />
           )}
           {!summaryCard &&
             analysisResults &&
