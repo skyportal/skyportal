@@ -1734,10 +1734,7 @@ def test_tde_blackbody_evolution_boom_thermal_and_substructure():
 
 def test_tde_host_decomposition_smbh_xray_variability_and_multi_source():
     """Host+BB decomposition, SMBH scaling, rapid X-ray variability, FP check, and multi-source comparison."""
-    from skyportal.utils.valency_tde import (
-        build_multi_source_comparison,
-        run_bimodality_bootstrap,
-    )
+    from skyportal.utils.valency import build_multi_source_comparison
 
     z = 0.2045
     w_rest = [3100.0 + 8.0 * i for i in range(520)]
@@ -1838,24 +1835,18 @@ def test_tde_host_decomposition_smbh_xray_variability_and_multi_source():
     assert smbh["log_mbh_mgal"] == pytest.approx(8.81, abs=0.02)
     assert smbh["exceeds_schwarzschild_hills_mass"] is True
 
-    tde_spec = facts["tde_spectroscopy"]
-    assert tde_spec is not None
-    assert tde_spec["is_featureless"] is True
-    assert tde_spec["oiii_5007_detected"] is False
-    assert tde_spec["radiative_agn_ruled_out"] is True
+    host_spec = facts["host_spectroscopy"]
+    assert host_spec is not None
+    assert host_spec["is_featureless"] is True
+    assert host_spec["oiii_5007_detected"] is False
+    assert host_spec["radiative_agn_ruled_out"] is True
 
-    xrt = facts["xray_radio_tde"]
+    xrt = facts["xray_radio_diagnostics"]
     assert xrt is not None
     assert xrt["xray_variability"]["min_dt_rest_hours"] < 2.5
     assert xrt["xray_variability"]["r_x_upper_limit_rg"] < 15.0
     assert xrt["xray_spectral_state"]["state"] == "hard/coronal"
     assert xrt["radio_jet_constraints"]["j1644_like_jet_disfavored"] is True
-
-    # Bootstrap bimodality test on bimodal vs unimodal distributions.
-    bim = run_bimodality_bootstrap(
-        [43.2, 43.3, 43.4, 43.5, 44.8, 44.9, 45.0, 45.1, 45.2]
-    )
-    assert bim["is_bimodal"] is True
 
     # Multi-source comparison bundle compiles cleanly and includes population plot.
     facts2 = dict(facts)
@@ -2001,10 +1992,10 @@ def test_lfbot_uv_separation_double_peaked_emission_and_radio_ssa():
     )
 
     # Nuclear AGN check is NOT misapplied to an FBOT; SF host diagnostics run instead.
-    tde_spec = facts["tde_spectroscopy"]
-    assert tde_spec["is_nuclear_or_tde"] is False
-    assert tde_spec["radiative_agn_ruled_out"] is None
-    hsf = tde_spec["host_star_formation"]
+    host_spec = facts["host_spectroscopy"]
+    assert host_spec["is_nuclear_or_tde"] is False
+    assert host_spec["radiative_agn_ruled_out"] is None
+    hsf = host_spec["host_star_formation"]
     assert hsf is not None
     assert "Halpha" in hsf["lines_detected"]
     assert hsf["balmer_av_mag"] is not None

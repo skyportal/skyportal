@@ -1,27 +1,31 @@
-"""TDE, nuclear-transient, thermal-evolution, and multi-source diagnostics for Valency Co-Author.
+"""General-purpose astrophysical transient diagnostics and figure renderers for SkyPortal.
 
-This module complements ``skyportal.utils.valency`` with:
+Provides reusable photometric, spectroscopic, thermal, high-energy, radio, and
+host-galaxy analysis utilities across SkyPortal (source summaries, analysis
+services, assistant/MCP tools, bots, and manuscript exporters):
 - Outburst-window filtering for pre-flare forced-photometry outliers.
-- Rest-frame characteristic duration (t_1/2) estimation for phase-space placement.
-- Full multi-epoch UV/optical blackbody evolution (with optional BOOM
-  ``lightcurve_fitting`` thermal integration and optical-only T_bb interpolation).
-- Flux-space light-curve substructure detection (optical precursors & late-time
-  rebrightenings).
-- Host + blackbody spectral decomposition, broad-line residual check, and
-  [O III] 5007 narrow-line AGN upper limits.
+- Rest-frame characteristic half-maximum duration (t_1/2) estimation.
+- Multi-epoch UV/optical blackbody evolution (with optional BOOM
+  ``lightcurve_fitting`` thermal integration, UV-anchored optical interpolation,
+  radiated energy E_rad, photospheric velocity v_ph, radius contraction slope,
+  and NIR excess detection).
+- Flux-space light-curve substructure detection (optical precursors and
+  late-time rebrightenings).
+- Optical vs. UV spectrum selection, UV (+ optical) blackbody comparison,
+  host + blackbody spectral decomposition, [O III] 5007 nuclear-AGN limits,
+  star-forming host diagnostics (Balmer A_V, SFR, Curti+2017 metallicity),
+  and late-time stacked H/He emission velocity profiles (single/double-peaked).
 - SMBH mass scaling relations (M_BH-sigma_*, M_BH-M_gal), Hills mass check,
   and Eddington ratios.
-- Short-timescale X-ray variability, X-ray spectral-state (Gamma) summary,
-  UV-EUV-X-ray bolometric integration, and Black Hole Fundamental Plane /
-  J1644 off-axis radio jet checks.
-- Multi-source comparative bundle generation & featureless-TDE population
-  bimodality bootstrap testing.
+- Rapid X-ray variability, photon-index state classification, UV-EUV-X-ray
+  bolometric integration, Fundamental Plane / J1644 radio jet checks, and
+  multi-epoch Chevalier (1998) radio SSA shock evolution.
+- TDE population phase-space comparison and 1D 2-means bootstrap bimodality tests.
 """
 
 from __future__ import annotations
 
 import io
-import json
 import math
 from collections.abc import Callable
 from typing import Any
@@ -554,7 +558,7 @@ def compute_blackbody_evolution(
                         "log_l_bb": round(math.log10(l_bb), 3),
                         "log_l_bb_err": sig_log_l,
                         "reduced_chi2": fit["reduced_chi2"],
-                        "n_bands": fit["n_bands"],
+                        "n_bands": fit.get("n_bands", len(bands_used)),
                         "bands": bands_used,
                         "has_uv": has_uv,
                         "mode": "free_uv" if has_uv else "free_optical",
@@ -1099,7 +1103,7 @@ def _planck_f_lambda(lam_a: np.ndarray, temp_k: float) -> np.ndarray:
     return np.exp(np.clip(log_b, -500.0, 500.0))
 
 
-def analyze_tde_spectroscopy(
+def analyze_transient_spectroscopy(
     spectroscopy: list[dict[str, Any]],
     *,
     redshift: float | None,
@@ -1686,7 +1690,7 @@ def compute_smbh_diagnostics(
 # ---------------------------------------------------------------------------
 
 
-def compute_xray_radio_tde_diagnostics(
+def compute_xray_radio_diagnostics(
     photometry: list[dict[str, Any]],
     *,
     redshift: float | None = None,
@@ -2085,216 +2089,6 @@ def render_tde_population_png(
     fig.savefig(buf, format="png", bbox_inches="tight")
     plt.close(fig)
     return buf.getvalue()
-
-
-def build_multi_source_comparison(
-    source_facts_list: list[dict[str, Any]],
-    *,
-    title: str | None = None,
-    authors: list[dict[str, Any]] | None = None,
-    license_name: str = "CC-BY-4.0",
-) -> dict[str, Any]:
-    """Assemble a comparative multi-source Valency paper package (LaTeX + figures + facts).
-
-    Produces a side-by-side comparison table across all supplied sources, a TDE
-    population landscape figure, and a bootstrap bimodality test when TDEs are present.
-    """
-    from skyportal.utils.valency import build_valency_tarball, escape_latex
-
-    if len(source_facts_list) < 2:
-        raise ValueError("build_multi_source_comparison requires at least 2 sources.")
-
-    names = [f.get("tns_name") or f["obj_id"] for f in source_facts_list]
-    paper_title = title or ("Comparative Analysis of " + " and ".join(names))
-
-    # Build TDE population targets & run bootstrap bimodality test on TDE-featureless.
-    pop_targets = []
-    for f in source_facts_list:
-        diag = f.get("diagnostics") or {}
-        bb = diag.get("blackbody_evolution") or {}
-        smbh = f.get("smbh") or {}
-        pop_targets.append(
-            {
-                "obj_id": f["obj_id"],
-                "label": f.get("tns_name") or f["obj_id"],
-                "log_mbh": smbh.get("log_mbh_adopted"),
-                "log_l_bb": bb.get("peak_log_l_bb"),
-                "log_r_bb": bb.get("peak_log_r_bb"),
-            }
-        )
-
-    feat_l = [r[3] for r in TDE_COMPARISON_SAMPLE if r[1] == "TDE-featureless"] + [
-        t["log_l_bb"] for t in pop_targets if t.get("log_l_bb") is not None
-    ]
-    feat_r = [r[4] for r in TDE_COMPARISON_SAMPLE if r[1] == "TDE-featureless"] + [
-        t["log_r_bb"] for t in pop_targets if t.get("log_r_bb") is not None
-    ]
-    bimodality = {
-        "TDE-featureless_log_l_bb": run_bimodality_bootstrap(feat_l, sigma=0.05),
-        "TDE-featureless_log_r_bb": run_bimodality_bootstrap(feat_r, sigma=0.02),
-    }
-    pop_png = render_tde_population_png(pop_targets)
-
-    # Render concise multi-source LaTeX document.
-    auth_str = (
-        r" \and ".join(
-            escape_latex(
-                f"{a.get('given_names', '')} {a.get('family_name', '')}".strip()
-            )
-            for a in (authors or [])
-        )
-        or "SkyPortal Collaboration"
-    )
-    cols = "l" + "c" * len(source_facts_list)
-    header = " & ".join(["Parameter"] + [escape_latex(n) for n in names]) + r" \\"
-
-    def _row(label: str, vals: list[str]) -> str:
-        return " & ".join([label] + [escape_latex(v) for v in vals]) + r" \\"
-
-    rows = [
-        _row("ZTF / Object ID", [str(f["obj_id"]) for f in source_facts_list]),
-        _row(
-            "Redshift $z$",
-            [
-                f"{f['redshift']:.4f}" if f.get("redshift") is not None else "--"
-                for f in source_facts_list
-            ],
-        ),
-        _row(
-            "$M_{\\mathrm{peak}}$ (AB mag)",
-            [
-                f"{f['peak_abs_mag']:.2f}"
-                if f.get("peak_abs_mag") is not None
-                else "--"
-                for f in source_facts_list
-            ],
-        ),
-        _row(
-            "$t_{1/2,\\mathrm{rest}}$ (d)",
-            [
-                f"{((f.get('diagnostics') or {}).get('characteristic_duration') or {}).get('t_half_rest_days', '--')}"
-                for f in source_facts_list
-            ],
-        ),
-        _row(
-            "$\\log(L_{\\mathrm{bb,peak}}/\\mathrm{erg\\,s^{-1}})$",
-            [
-                f"{((f.get('diagnostics') or {}).get('blackbody_evolution') or {}).get('peak_log_l_bb', '--')}"
-                for f in source_facts_list
-            ],
-        ),
-        _row(
-            "$T_{\\mathrm{bb,peak}}$ (K)",
-            [
-                f"{((f.get('diagnostics') or {}).get('blackbody_evolution') or {}).get('peak_temperature_k', '--')}"
-                for f in source_facts_list
-            ],
-        ),
-        _row(
-            "$\\log(M_{\\mathrm{BH}}/M_\\odot)$",
-            [
-                f"{(f.get('smbh') or {}).get('log_mbh_adopted', '--')}"
-                for f in source_facts_list
-            ],
-        ),
-        _row(
-            "Optical Precursor",
-            [
-                "Yes"
-                if ((f.get("diagnostics") or {}).get("substructure") or {}).get(
-                    "precursor"
-                )
-                else "No"
-                for f in source_facts_list
-            ],
-        ),
-        _row(
-            "Late Rebrightening",
-            [
-                "Yes"
-                if ((f.get("diagnostics") or {}).get("substructure") or {}).get(
-                    "rebrightening"
-                )
-                else "No"
-                for f in source_facts_list
-            ],
-        ),
-    ]
-
-    tex_lines = [
-        r"\documentclass[11pt]{article}",
-        r"\usepackage[margin=1in]{geometry}",
-        r"\usepackage{amsmath,amssymb,booktabs,graphicx}",
-        rf"\title{{{escape_latex(paper_title)}}}",
-        rf"\author{{{auth_str}}}",
-        r"\date{\today}",
-        r"\begin{document}",
-        r"\maketitle",
-        r"\section{Comparative Summary}",
-        r"\begin{table}[htbp]",
-        r"\centering",
-        r"\caption{Comparative properties of the target transients.}",
-        rf"\begin{{tabular}}{{{cols}}}",
-        r"\toprule",
-        header,
-        r"\midrule",
-        *rows,
-        r"\bottomrule",
-        r"\end{tabular}",
-        r"\end{table}",
-    ]
-    if pop_png is not None:
-        l_pct = 100.0 * (
-            bimodality["TDE-featureless_log_l_bb"].get("bimodal_fraction") or 0.0
-        )
-        r_pct = 100.0 * (
-            bimodality["TDE-featureless_log_r_bb"].get("bimodal_fraction") or 0.0
-        )
-        tex_lines.extend(
-            [
-                r"\section{Population Landscape and Bimodality}",
-                rf"Bootstrap 2-means bimodality testing on the featureless TDE sample yields "
-                rf"passing fractions of {l_pct:.1f}\% "
-                rf"in $\log L_{{\mathrm{{bb}}}}$ and "
-                rf"{r_pct:.1f}\% in $\log R_{{\mathrm{{bb}}}}$.",
-                r"\begin{figure}[htbp]",
-                r"\centering",
-                r"\includegraphics[width=0.95\textwidth]{figures/tde_population.png}",
-                r"\caption{Targets compared with published ZTF TDEs in peak blackbody luminosity, radius, and $M_{\mathrm{BH}}$.}",
-                r"\end{figure}",
-            ]
-        )
-    tex_lines.append(r"\end{document}")
-    latex = "\n".join(tex_lines) + "\n"
-
-    files: dict[str, bytes] = {
-        "main.tex": latex.encode("utf-8"),
-        "ancillary/multi_source_facts.json": json.dumps(
-            {"sources": source_facts_list, "bimodality": bimodality},
-            indent=2,
-            default=str,
-        ).encode("utf-8"),
-    }
-    if pop_png is not None:
-        files["figures/tde_population.png"] = pop_png
-
-    import zipfile
-
-    tarball = build_valency_tarball(files)
-    zip_buf = io.BytesIO()
-    with zipfile.ZipFile(zip_buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
-        for path, raw in sorted(files.items()):
-            zf.writestr(path, raw)
-    return {
-        "title": paper_title,
-        "latex": latex,
-        "bimodality": bimodality,
-        "has_population_plot": pop_png is not None,
-        "files": sorted(files.keys()),
-        "bundle_bytes": zip_buf.getvalue(),
-        "tar_bytes": tarball["tar_bytes"],
-        "license": license_name,
-    }
 
 
 # ---------------------------------------------------------------------------
