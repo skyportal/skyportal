@@ -153,6 +153,7 @@ class ConfigHandler(BaseHandler):
                     & set(self.current_user.permissions)
                 ),
                 "assistantEnabled": assistant_enabled(cfg),
+                "archivalRvEnabled": cfg["boom.archival_rv_broker_id"] is not None,
                 "paperCornerEnabled": paper_corner_enabled(cfg),
                 "valencyHubUrl": (cfg.get("app.valency") or {}).get("hub_url")
                 or VALENCY_HUB_URL,
