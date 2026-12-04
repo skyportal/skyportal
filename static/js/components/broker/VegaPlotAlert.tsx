@@ -3,7 +3,25 @@ import embedVega from "../plot/vegaEmbed";
 
 // Consistent color palette for photometric bands across surveys
 const BAND_COLOR_SCALE = {
-  domain: ["u", "g", "r", "i", "z", "y", "beta", "rho", "askap-943MHz"],
+  domain: [
+    "u",
+    "g",
+    "r",
+    "i",
+    "z",
+    "y",
+    "beta",
+    "rho",
+    "askap-943MHz",
+    "F062",
+    "F087",
+    "F106",
+    "F129",
+    "F146",
+    "F158",
+    "F184",
+    "F213",
+  ],
   range: [
     "#7B2D8B",
     "#28a745",
@@ -14,6 +32,14 @@ const BAND_COLOR_SCALE = {
     "#4B9CD3",
     "#D71F26",
     "#00897B",
+    "#3F51B5",
+    "#1E88E5",
+    "#00ACC1",
+    "#43A047",
+    "#9E9E9E",
+    "#FDD835",
+    "#FB8C00",
+    "#B71C1C",
   ],
 };
 
