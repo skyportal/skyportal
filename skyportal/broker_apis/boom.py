@@ -221,7 +221,7 @@ def _programids(kwargs, survey):
     return list(permissions.get(survey) or [])
 
 
-NO_PROGRAMID_SURVEYS = {"LSST", "DECAM", "ARGUS", "ASKAP"}
+NO_PROGRAMID_SURVEYS = {"LSST", "DECAM", "ARGUS", "ASKAP", "ROMAN"}
 ALL_ZTF_PROGRAMIDS = [1, 2, 3]
 DENY_ALL = {"_id": {"$in": []}}
 
@@ -861,7 +861,7 @@ class BOOMBROKER(BrokerAPI):
 
     parallel_ingestion = True  # shared Kafka consumer group
 
-    surveys = ["ZTF", "LSST", "DECAM", "ARGUS", "ASKAP"]
+    surveys = ["ZTF", "LSST", "DECAM", "ARGUS", "ASKAP", "ROMAN"]
     filter_kind = "pipeline"
     # cone_search returns BOOM's reference catalogs (Gaia/PS1/AllWISE, ...).
     cross_match_catalogs = True

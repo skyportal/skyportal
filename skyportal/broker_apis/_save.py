@@ -20,6 +20,7 @@ ZP_PER_SURVEY = {
     "DECAM": 8.9,
     "ARGUS": 8.9,
     "ASKAP": 8.9,
+    "ROMAN": 8.9,
 }
 
 # Surveys whose filters are not named <survey><band>. Keys are normalized bands,
@@ -36,6 +37,10 @@ BAND_TO_FILTER_PER_SURVEY = {
         "y": "desy",
     },
     "ASKAP": {"askap-943mhz": "askap-943MHz"},
+    "ROMAN": {
+        band: band
+        for band in ("f062", "f087", "f106", "f129", "f146", "f158", "f184", "f213")
+    },
 }
 
 # A "detection" must clear this S/N unless a Filter's criteria override it. Broker
@@ -70,7 +75,7 @@ def _normalize_band(band):
     """Collapse survey-prefixed band names to a bare filter letter so per-band
     criteria are provider-agnostic (``ztfg`` -> ``g``, ``g`` -> ``g``)."""
     b = str(band or "").lower()
-    for prefix in ("ztf", "lsst", "atlas", "winter", "decam", "argus"):
+    for prefix in ("ztf", "lsst", "atlas", "winter", "decam", "argus", "roman"):
         if b.startswith(prefix) and len(b) > len(prefix):
             return b[len(prefix) :].lstrip("_")
     return b
