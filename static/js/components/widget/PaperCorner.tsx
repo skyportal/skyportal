@@ -54,6 +54,13 @@ const daysAgoIso = (days: number): string => {
   return dt.toISOString().slice(0, 10);
 };
 
+const DATE_RE = /^\d{4}(-(0[1-9]|1[0-2])(-(0[1-9]|[12]\d|3[01]))?)?$/;
+
+const validDate = (value: string): string => {
+  const trimmed = value.trim();
+  return DATE_RE.test(trimmed) ? trimmed : "";
+};
+
 const PaperCorner = () => {
   const [queryInput, setQueryInput] = useState("");
   const [mode, setMode] = useState<PaperSearchMode>("semantic");
@@ -72,11 +79,13 @@ const PaperCorner = () => {
   const [activeSearch, setActiveSearch] =
     useState<PaperCornerSearchArgs | null>(null);
 
+  const feedStart = validDate(startDate);
+  const feedEnd = validDate(endDate);
   const feedArgs: PaperCornerFeedArgs | undefined =
-    startDate.trim() || endDate.trim()
+    feedStart || feedEnd
       ? {
-          ...(startDate.trim() ? { startDate: startDate.trim() } : {}),
-          ...(endDate.trim() ? { endDate: endDate.trim() } : {}),
+          ...(feedStart ? { startDate: feedStart } : {}),
+          ...(feedEnd ? { endDate: feedEnd } : {}),
         }
       : undefined;
 

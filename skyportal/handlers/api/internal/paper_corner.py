@@ -7,6 +7,7 @@ from baselayer.log import make_log
 
 from ....models import Obj, PaperCornerCache, Source, tns_paper_sources
 from ....utils.paper_corner import (
+    ValencyArgumentError,
     ValencyRequestLimit,
     collect_papers,
     find_similar_valency_papers,
@@ -91,7 +92,7 @@ class PaperCornerHandler(BaseHandler):
                         "Valency Bond rate limit reached; please try again shortly.",
                         status=429,
                     )
-                except ValueError as exc:
+                except ValencyArgumentError as exc:
                     return self.error(str(exc), status=400)
                 except Exception as exc:
                     log(f"Valency similar-papers lookup failed: {type(exc).__name__}")
@@ -132,7 +133,7 @@ class PaperCornerHandler(BaseHandler):
                         "Valency Bond rate limit reached; please try again shortly.",
                         status=429,
                     )
-                except ValueError as exc:
+                except ValencyArgumentError as exc:
                     return self.error(str(exc), status=400)
                 except Exception as exc:
                     log(f"Valency citing-papers lookup failed: {type(exc).__name__}")
@@ -184,7 +185,7 @@ class PaperCornerHandler(BaseHandler):
                     "Valency Bond rate limit reached; please try again shortly.",
                     status=429,
                 )
-            except ValueError as exc:
+            except ValencyArgumentError as exc:
                 return self.error(str(exc), status=400)
             except Exception as exc:
                 log(f"Valency Paper Corner search failed: {type(exc).__name__}")

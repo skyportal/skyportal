@@ -270,6 +270,10 @@ class ValencyRequestLimit(ProviderRequestLimit):
     pass
 
 
+class ValencyArgumentError(Exception):
+    pass
+
+
 class ADSClient:
     def __init__(self, token, max_requests):
         self.token = token
@@ -756,12 +760,12 @@ class ValencyBondClient:
         norm_start = validate_valency_date(start_date)
         norm_end = validate_valency_date(end_date)
         cleaned_cat = (category or "").strip() or None
-        if cleaned_cat and cleaned_cat.lower() in ("all", "*"):
-            cleaned_cat = None
+        all_categories = bool(cleaned_cat) and cleaned_cat.lower() in ("all", "*")
+        filter_cat = None if all_categories else cleaned_cat
         if mode not in ("semantic", "keyword", "title"):
-            raise ValueError(f"Unsupported Valency search mode: {mode!r}")
+            raise ValencyArgumentError(f"Unsupported Valency search mode: {mode!r}")
         if sort_by not in ("relevance", "citations"):
-            raise ValueError(f"Unsupported Valency sort_by: {sort_by!r}")
+            raise ValencyArgumentError(f"Unsupported Valency sort_by: {sort_by!r}")
 
         if not any(
             (cleaned, cleaned_author, norm_start, norm_end, cleaned_cat, hub_works_only)
@@ -784,7 +788,7 @@ class ValencyBondClient:
                     start_date=norm_start,
                     end_date=norm_end,
                     author=cleaned_author,
-                    category=cleaned_cat,
+                    category=filter_cat,
                     sort_by=sort_by,
                     hub_works_only=hub_works_only,
                     include_abstract=include_abstract,
@@ -803,7 +807,9 @@ class ValencyBondClient:
                     tool_name = "search_by_title"
                 props = available.get(tool_name) or {}
                 if hub_works_only:
-                    scopes = [(["hub"], cleaned_cat)]
+                    scopes = [(["hub"], filter_cat)]
+                elif all_categories:
+                    scopes = [(self._default_astro_sources(), None)]
                 elif cleaned_cat:
                     scopes = [(["arxiv"], cleaned_cat)]
                 else:
@@ -863,7 +869,11 @@ class ValencyBondClient:
                 limit=capped,
                 start_date=eff_start,
                 end_date=eff_end,
-                category=None if hub_works_only else (cleaned_cat or "astro-ph"),
+                category=(
+                    None
+                    if hub_works_only or all_categories
+                    else (cleaned_cat or "astro-ph")
+                ),
                 sort_by=sort_by,
                 hub_works_only=hub_works_only,
                 include_abstract=include_abstract,
@@ -896,7 +906,9 @@ class ValencyBondClient:
         self._ensure_initialized()
         available = self._tool_schemas or {}
         if "find_similar_papers" not in available:
-            raise ValueError("Valency Bond MCP does not expose find_similar_papers")
+            raise ValencyArgumentError(
+                "Valency Bond MCP does not expose find_similar_papers"
+            )
         capped = max(1, min(50, int(limit)))
         props = available["find_similar_papers"]
         args = {"paper_id": cleaned_id}
@@ -930,12 +942,14 @@ class ValencyBondClient:
         if not cleaned_id:
             return []
         if sort_by not in ("citations", "year", "year_asc"):
-            raise ValueError(f"Unsupported citing sort_by: {sort_by!r}")
+            raise ValencyArgumentError(f"Unsupported citing sort_by: {sort_by!r}")
 
         self._ensure_initialized()
         available = self._tool_schemas or {}
         if "get_citing_papers" not in available:
-            raise ValueError("Valency Bond MCP does not expose get_citing_papers")
+            raise ValencyArgumentError(
+                "Valency Bond MCP does not expose get_citing_papers"
+            )
         capped = max(1, min(50, int(limit)))
         props = available["get_citing_papers"]
         args = {"paper_id": cleaned_id}
@@ -1094,9 +1108,7 @@ def _run_valency_interactive(cfg, call_fn):
             raise
     try:
         return call_fn(client)
-    except ValencyRequestLimit:
-        raise
-    except ValueError:
+    except (ValencyRequestLimit, ValencyArgumentError):
         raise
     except Exception:
         with _interactive_lock:
