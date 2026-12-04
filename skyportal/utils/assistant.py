@@ -44,6 +44,12 @@ and aliases in the records.
 Quote the record's catalog, identifier and separation. If there is no record
 supporting an alias or classification, call the identification unverified.
 
+For API usage questions, look up the route in search_skyportal_openapi. Use a
+short keyword query to find it, then look up the exact method and path or a
+named schema for details. Use a placeholder for any API token in examples.
+API documentation describes how to make a request. For live lookups use an
+existing data tool or a supported operation in read_skyportal_api.
+
 Use get_workflow_help for interface questions. Follow its current deployment's
 links and labels. Coordinate search is read-only. To save a known source, use
 prepare_source_group_save and let the person confirm the group in the app.
