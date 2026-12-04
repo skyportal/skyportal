@@ -17,6 +17,8 @@ import Button from "../Button";
 import withRouter from "../withRouter";
 import AnalysisCornerPlot from "../analysis/AnalysisCornerPlot";
 import AnalysisClassification from "../analysis/AnalysisClassification";
+import AnalysisSummaryCard from "../analysis/AnalysisSummaryCard";
+import { parseSummaryCard } from "../analysis/summaryCard";
 
 import {
   useGetAnalysisQuery,
@@ -123,6 +125,7 @@ const AnalysisPage = ({
     analysis_resource_type: analysisResourceType,
   });
   const analysis = analysisData as any;
+  const summaryCard = parseSummaryCard(analysis?.summary_card);
 
   let chip_color: any = "warning";
   if (analysis?.status === "completed") {
@@ -218,7 +221,11 @@ const AnalysisPage = ({
                 )}
               </div>
             )}
-          {analysisResults &&
+          {summaryCard && analysis?.status === "completed" && (
+            <AnalysisSummaryCard card={summaryCard} analysis={analysis} />
+          )}
+          {!summaryCard &&
+            analysisResults &&
             analysis?.status === "completed" &&
             (analysisResults as any)?.classification && (
               <AnalysisClassification results={analysisResults} />

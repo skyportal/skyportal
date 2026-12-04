@@ -122,7 +122,34 @@ A valid POST will immediately invalidate the unique token so that analysis entry
 
 ### Summary cards
 
-An analysis can carry a `summary_card` next to `results` and `plots` in its "analysis" object. The card is returned as `summary_card` by `GET /api/obj/analysis/<id>` and by `GET /api/obj/analysis?objID=<id>`.
+An analysis can carry a `summary_card` next to `results` and `plots` in its "analysis" object. SkyPortal draws it as a card on the source page, above the analysis table, and at the top of the analysis page, for the latest completed run of each service. The card is described as data, so a new model gets a card with no frontend change:
+
+```python
+"summary_card": {
+    "version": 1,
+    "title": "My classifier",                     # required
+    "subtitle": "model v2 · 12 detections over 8.3 d",
+    "prediction": {                               # optional
+        "label": "SN_Ia",                         # None when the model gives no class
+        "probability": 0.93,
+        "classification": "Ia",                   # the class on a SkyPortal taxonomy
+        "set": ["SN_Ia"], "coverage": 0.9,        # prediction set and its coverage
+        "note": "why no class was given",
+    },
+    "blocks": [
+        {"type": "scores", "title": "Class probabilities", "scores": {"SN_Ia": 0.93, "SN_CC": 0.05}},
+        {"type": "flags", "items": [{"label": "Anomaly: not flagged", "level": "default", "hint": "..."}]},
+        {"type": "meter", "title": "False alarms per year", "value": 3.2, "min": 400, "max": 0.3, "log": True,
+         "marks": [{"value": 365, "label": "1/day"}, {"value": 1, "label": "1/year"}], "level": "default"},
+        {"type": "table", "title": "Parameters", "columns": ["", "value", "68%"], "rows": [["x1", "0.3", "-0.1 to 0.7"]]},
+        {"type": "text", "text": "Forecast skipped: one band only", "level": "default"},
+    ],
+}
+```
+
+`level` is one of `default`, `info`, `success`, `warning`, `error`. A `scores` block takes values between 0 and 1. A `meter` places `value` on an axis from `min` (left) to `max` (right), linear or logarithmic, shaded more strongly after each of its labelled `marks`. The strip is drawn when the `level` of the meter is `info`, `warning` or `error`; a meter at `default` or `success` shows its title and `caption` on one line ("no alarm" without a caption), so a quiet score takes no room. Blocks of an unknown type and malformed blocks are ignored.
+
+The card is returned as `summary_card` by `GET /api/obj/analysis/<id>` and by `GET /api/obj/analysis?objID=<id>`.
 
 ### Upload an Analysis (non-webhook approach)
 
