@@ -52344,7 +52344,7 @@ export interface components {
             /**
              * Catalog
              * @description The name of the catalog key, associated with a catalog cross match, from which the data should be retrieved. Defaults to `cross_match.gaia.catalog` in the config.
-             * @default gaiadr3.gaia_source
+             * @default gaiadr4.gaia_source
              */
             catalog: string;
             /**
