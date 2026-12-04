@@ -335,11 +335,23 @@ const AnalysisSummaryCard = ({
   );
   const main = blocks.filter((b) => b.type === "curves");
   const side = blocks.filter((b) => b.type !== "curves");
+  // A fit on extinction-corrected photometry sits above the observed points.
+  const dereddened = [true, 1, "true", "True", "1"].includes(
+    analysis.analysis_parameters?.correct_extinction,
+  );
 
   const renderBlock = (block: CardBlock) => {
     switch (block.type) {
       case "scores":
-        return <ScoreTiles label={block.title ?? ""} scores={block.scores} />;
+        return (
+          <ScoreTiles
+            label={block.title ?? ""}
+            scores={block.scores.map((s) => ({
+              ...s,
+              name: s.name.replace(/_/g, " "),
+            }))}
+          />
+        );
       case "flags":
         return block.items.map((item) => (
           <Tooltip key={item.label} title={item.hint ?? ""}>
@@ -362,7 +374,18 @@ const AnalysisSummaryCard = ({
         return (
           <>
             <Title>{block.title}</Title>
-            <SummaryCurves block={block} />
+            <SummaryCurves
+              block={block}
+              objId={
+                analysisResourceType === "obj" ? analysis.obj_id : undefined
+              }
+            />
+            {block.overlay === "photometry" && dereddened && (
+              <Typography className={classes.line}>
+                Model fitted to extinction-corrected photometry; the points are
+                as observed.
+              </Typography>
+            )}
             {block.note && (
               <Typography className={classes.line}>{block.note}</Typography>
             )}

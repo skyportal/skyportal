@@ -1,5 +1,11 @@
-// The `summary_card` contract of an analysis (doc/analysis.md): parsing and selection of
-// the runs to show.
+import {
+  findSourceSpectrum,
+  formatObservedAt,
+  medianAbs,
+} from "../plot/modelSpectrumTraces";
+
+// The `summary_card` contract of an analysis (doc/analysis.md): parsing, selection of the
+// runs to show, and the comparison of the classes that different services predict.
 
 export type Level = "default" | "info" | "success" | "warning" | "error";
 
@@ -69,11 +75,21 @@ export type CardBlock =
       series: CurveSeries[];
       vlines: { x: number; label?: string | undefined }[];
       note?: string | undefined;
+      // Source data drawn under the series; `spectrum` names the fitted spectrum.
+      overlay?: "photometry" | "spectrum" | undefined;
+      spectrum?:
+        | {
+            observed_at?: string | undefined;
+            instrument_name?: string | undefined;
+          }
+        | undefined;
     };
 
 export interface CurveSeries {
   name?: string | undefined;
   color?: string | undefined;
+  // Bandpass of a model light curve, to colour the photometry of that filter alike.
+  filter?: string | undefined;
   mode: "points" | "line";
   dash: boolean;
   x: number[];
@@ -107,6 +123,7 @@ const MAX_ITEMS = 30;
 const MAX_SERIES = 24;
 const MAX_POINTS = 2000;
 const MAX_COLUMNS = 80;
+const OVERLAYS = ["photometry", "spectrum"] as const;
 const LEVELS: Level[] = ["default", "info", "success", "warning", "error"];
 
 // Narrowed to `any`: the fields of an untrusted card are read one by one below.
@@ -171,6 +188,7 @@ const parseSeries = (raw: unknown): CurveSeries | null => {
   const upper = column(raw.upper);
   return {
     name: text(raw.name),
+    filter: text(raw.filter),
     color:
       typeof raw.color === "string" && /^#[0-9a-fA-F]{6}$/.test(raw.color)
         ? raw.color
@@ -310,6 +328,13 @@ const parseBlock = (raw: unknown): CardBlock | null => {
         series,
         vlines,
         note: text(raw.note),
+        overlay: OVERLAYS.find((o) => o === raw.overlay),
+        spectrum: isObject(raw.spectrum)
+          ? {
+              observed_at: text(raw.spectrum.observed_at),
+              instrument_name: text(raw.spectrum.instrument_name),
+            }
+          : undefined,
       };
     }
     default:
@@ -394,7 +419,172 @@ export const latestSummaryCards = <T extends AnalysisRow>(
   );
 };
 
+const MAX_RUNS = 12;
+const MAX_HISTORY_CLASSES = 8;
+
+// Class probabilities of a card: the bars or tiles that hold its predicted class,
+// else that class alone.
+const classScores = (card: SummaryCard): Map<string, number> => {
+  const label = card.prediction?.label;
+  if (!label) return new Map();
+  for (const type of ["bars", "scores"] as const) {
+    for (const b of card.blocks) {
+      const pairs: [string, number][] =
+        b.type === "bars" && type === "bars"
+          ? b.items.map((i) => [i.name, i.value / b.max])
+          : b.type === "scores" && type === "scores"
+            ? b.scores.map((i) => [i.name, i.score])
+            : [];
+      if (pairs.some(([name]) => name === label)) return new Map(pairs);
+    }
+  }
+  const p = card.prediction?.probability;
+  return p === undefined ? new Map() : new Map([[label, p]]);
+};
+
+// Heatmap of the class probabilities of a service over its runs on one source, up
+// to the run that is shown. Null with fewer than two runs that carry probabilities.
+export const runHistory = <T extends AnalysisRow>(
+  analyses: T[] | undefined,
+  shown: AnalysisCard<T>,
+): Extract<CardBlock, { type: "heatmap" }> | null => {
+  const service = (a: AnalysisRow) =>
+    a.analysis_service_id ?? a.analysis_service_name;
+  const at = (a: AnalysisRow) => a.created_at ?? "";
+  const runs = (analyses ?? [])
+    .filter(
+      (a) =>
+        a.status === "completed" &&
+        service(a) === service(shown.analysis) &&
+        at(a) <= at(shown.analysis),
+    )
+    .sort((a, b) => at(a).localeCompare(at(b)))
+    .slice(-MAX_RUNS)
+    .flatMap((a) => {
+      const card =
+        a.id === shown.analysis.id
+          ? shown.card
+          : parseSummaryCard(a.summary_card);
+      const scores = card ? classScores(card) : new Map<string, number>();
+      return scores.size ? [{ at: at(a), scores }] : [];
+    });
+  if (runs.length < 2) return null;
+  // Classes of the shown run first, by probability; then those of earlier runs.
+  const best = new Map<string, number>();
+  [...runs].reverse().forEach((run, age) =>
+    run.scores.forEach((p, name) => {
+      if (!best.has(name)) best.set(name, p - age);
+    }),
+  );
+  const rows = [...best]
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, MAX_HISTORY_CLASSES)
+    .map(([name]) => name);
+  return {
+    type: "heatmap",
+    title: "Class probability across runs",
+    rows,
+    columns: runs.map((run) => `${run.at.slice(5, 7)}/${run.at.slice(8, 10)}`),
+    values: rows.map((name) =>
+      runs.map((run) => {
+        const p = run.scores.get(name);
+        return p === undefined ? null : Math.round(100 * p) / 100;
+      }),
+    ),
+    max: 1,
+    xLabel: "date of the run",
+    showValues: runs.length <= 6,
+  };
+};
+
 const CURVE_COLORS = ["#457b9d", "#e63946", "#f4a261", "#2a9d8f", "#6d597a"];
+
+const DATA_COLOR = "#6b7280";
+
+const stride = <T>(rows: T[]): T[] => {
+  const step = Math.ceil(rows.length / MAX_POINTS);
+  return rows.filter((_, i) => i % step === 0);
+};
+
+// A `curves` block with the source's own photometry or spectrum under its series.
+export const withSourceData = (
+  block: Extract<CardBlock, { type: "curves" }>,
+  source: { photometry?: any[] | undefined; spectra?: any[] | undefined },
+): Extract<CardBlock, { type: "curves" }> => {
+  const series = block.series.map((s, i) => ({
+    ...s,
+    color: s.color ?? CURVE_COLORS[i % CURVE_COLORS.length],
+  }));
+  if (block.overlay === "photometry") {
+    const xs = series.flatMap((s) => s.x);
+    const lo = xs.reduce((a, b) => Math.min(a, b), Infinity);
+    const hi = xs.reduce((a, b) => Math.max(a, b), -Infinity);
+    // Detections around the model's time span; years of history would flatten it.
+    const pad = hi - lo || 1;
+    const byFilter = new Map<string, any[]>();
+    (source.photometry ?? []).forEach((p) => {
+      if (num(p?.mjd) === undefined || num(p.mag) === undefined) return;
+      if (p.mjd < lo - pad || p.mjd > hi + pad) return;
+      const filter = String(p.filter ?? "");
+      byFilter.set(filter, [...(byFilter.get(filter) ?? []), p]);
+    });
+    const data: CurveSeries[] = [...byFilter]
+      .slice(0, MAX_SERIES)
+      .map(([filter, all]) => {
+        const rows = stride(all);
+        return {
+          name: `${filter} (data)`,
+          color: series.find((s) => s.filter === filter)?.color ?? DATA_COLOR,
+          mode: "points",
+          dash: false,
+          x: rows.map((p) => p.mjd),
+          y: rows.map((p) => p.mag),
+          yErr: rows.map((p) => num(p.magerr) ?? 0),
+        };
+      });
+    return { ...block, series: [...data, ...series] };
+  }
+  if (block.overlay === "spectrum") {
+    const spectra = source.spectra ?? [];
+    const found =
+      (block.spectrum && findSourceSpectrum(block.spectrum, spectra)) ??
+      (spectra.length === 1 ? spectra[0] : undefined);
+    // Model and data each on their median flux, as on the spectrum plot.
+    const scaled = series.map((s) => {
+      const norm = medianAbs(s.y);
+      const scale = (ys?: number[]) => ys?.map((y) => y / norm);
+      return {
+        ...s,
+        y: s.y.map((y) => y / norm),
+        lower: scale(s.lower),
+        upper: scale(s.upper),
+      };
+    });
+    const wavelengths: unknown[] = found?.wavelengths ?? [];
+    const fluxes: unknown[] = found?.fluxes ?? [];
+    const rows = stride(
+      wavelengths.flatMap((w, i) =>
+        num(w) !== undefined && num(fluxes[i]) !== undefined
+          ? [[w as number, fluxes[i] as number]]
+          : [],
+      ),
+    );
+    if (!rows.length) return { ...block, series: scaled };
+    const norm = medianAbs(rows.map((r) => r[1]!));
+    const data: CurveSeries = {
+      name: [found.instrument_name, formatObservedAt(found.observed_at)]
+        .filter(Boolean)
+        .join(" "),
+      color: DATA_COLOR,
+      mode: "line",
+      dash: false,
+      x: rows.map((r) => r[0]!),
+      y: rows.map((r) => r[1]! / norm),
+    };
+    return { ...block, series: [data, ...scaled] };
+  }
+  return block;
+};
 
 // Plotly traces and layout of a `curves` block.
 export const curveFigure = (
@@ -452,7 +642,12 @@ export const curveFigure = (
       paper_bgcolor: "rgba(0,0,0,0)",
       plot_bgcolor: "rgba(0,0,0,0)",
       legend: { orientation: "h", x: 1, xanchor: "right", y: 1 },
-      xaxis: { title: { text: block.xLabel ?? "" }, zeroline: false },
+      xaxis: {
+        title: { text: block.xLabel ?? "" },
+        zeroline: false,
+        // an MJD reads 59150, not 59.15k
+        exponentformat: "none",
+      },
       yaxis: {
         title: { text: block.yLabel ?? "" },
         zeroline: false,
@@ -492,4 +687,88 @@ export const meterPosition = (
   const f = log ? Math.log : (x: number) => x;
   const p = (f(value) - f(min)) / (f(max) - f(min));
   return Math.min(1, Math.max(0, p));
+};
+
+type Ancestors = Record<string, string[]>;
+
+// "SN_Ia", "SN-Ia" and "Ia" name one class.
+const key = (name: string) => {
+  const plain = name.trim().toLowerCase().replace(/[_-]/g, " ");
+  return plain === "sn" ? "supernova" : plain.replace(/^sn\s+/, "");
+};
+
+// {class: its ancestors} over every taxonomy, so "Ia" and "Supernova" can be read as compatible.
+export const taxonomyAncestors = (taxonomies: any[] | undefined): Ancestors => {
+  const out: Ancestors = {};
+  const walk = (node: any, above: string[]) => {
+    if (!isObject(node) || typeof node.class !== "string") return;
+    const name = key(node.class);
+    out[name] = [...new Set([...(out[name] ?? []), ...above])];
+    (Array.isArray(node.subclasses) ? node.subclasses : []).forEach((s: any) =>
+      walk(s, [...above, name]),
+    );
+  };
+  (taxonomies ?? []).forEach((t) => walk(t?.hierarchy, []));
+  return out;
+};
+
+export type Agreement = "agree" | "consistent" | "disagree";
+
+export interface ModelCall {
+  analysisId: number;
+  service: string;
+  // The class that is compared: the taxonomy name when the service gives one.
+  name: string | null;
+  prediction: CardPrediction;
+  // False when this service's class is incompatible with most of the other classes.
+  compatible: boolean;
+}
+
+export interface ModelComparison {
+  agreement: Agreement | null;
+  calls: ModelCall[];
+}
+
+// Compare the classes of the services that carry a prediction. Two classes are compatible
+// when they are equal or one is an ancestor of the other on a taxonomy. Null below two services.
+export const compareModels = (
+  cards: AnalysisCard[],
+  ancestors: Ancestors = {},
+): ModelComparison | null => {
+  const calls: ModelCall[] = cards.flatMap(({ analysis, card }) => {
+    const p = card.prediction;
+    if (!p) return [];
+    return [
+      {
+        analysisId: analysis.id,
+        service: analysis.analysis_service_name ?? card.title,
+        name: p.label === null ? null : (p.classification ?? p.label),
+        prediction: p,
+        compatible: true,
+      },
+    ];
+  });
+  if (calls.length < 2) return null;
+
+  const fits = (a: string, b: string) =>
+    a === b ||
+    (ancestors[a] ?? []).includes(b) ||
+    (ancestors[b] ?? []).includes(a);
+  const named = calls.filter((c) => c.name !== null);
+  // A service stands out when its class is incompatible with most of the others.
+  const clashes = named.map(
+    (c) => named.filter((o) => !fits(key(c.name!), key(o.name!))).length,
+  );
+  named.forEach((c, i) => {
+    c.compatible = clashes[i]! <= (named.length - 1) / 2;
+  });
+
+  let agreement: Agreement | null = null;
+  if (named.length >= 2) {
+    if (clashes.some((n) => n > 0)) agreement = "disagree";
+    else if (new Set(named.map((c) => key(c.name!))).size === 1)
+      agreement = "agree";
+    else agreement = "consistent";
+  }
+  return { agreement, calls };
 };

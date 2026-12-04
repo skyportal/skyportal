@@ -1716,7 +1716,11 @@ class AnalysisHandler(BaseHandler):
                     if query.includeFilename:
                         analysis_dict["filename"] = analysis._full_name
                     analysis_dict["groups"] = analysis.groups
-                    analysis_dict["summary_card"] = analysis_summary_card(analysis.data)
+                    analysis_dict["summary_card"] = analysis_summary_card(
+                        analysis.data,
+                        analysis_dict.get("analysis_service_name"),
+                        analysis.number_of_analysis_plots,
+                    )
                     if query.includeAnalysisData:
                         analysis_dict["data"] = analysis.data
 
@@ -1913,7 +1917,9 @@ class AnalysisHandler(BaseHandler):
                     if obj_id:
                         try:
                             analysis_dict["summary_card"] = analysis_summary_card(
-                                a.data
+                                a.data,
+                                analysis_dict.get("analysis_service_name"),
+                                a.number_of_analysis_plots,
                             )
                         except Exception:
                             pass

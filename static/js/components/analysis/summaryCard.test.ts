@@ -1,10 +1,14 @@
 import { describe, it, expect } from "bun:test";
 
 import {
+  compareModels,
   curveFigure,
+  withSourceData,
   latestSummaryCards,
   meterPosition,
   parseSummaryCard,
+  runHistory,
+  taxonomyAncestors,
 } from "./summaryCard";
 
 const card = (label: string | null, classification?: string) => ({
@@ -215,7 +219,66 @@ describe("report blocks", () => {
     });
     expect(data[1]).toMatchObject({ mode: "lines", name: "r" });
     expect(layout.yaxis.autorange).toBe("reversed");
+    expect(layout.xaxis.exponentformat).toBe("none");
     expect(layout.shapes).toHaveLength(1);
+  });
+});
+
+describe("withSourceData", () => {
+  const block = (extra: object) =>
+    parseSummaryCard({
+      title: "fit",
+      blocks: [{ type: "curves", ...extra }],
+    })!.blocks[0] as any;
+
+  it("draws the photometry near the model under it, coloured by filter", () => {
+    const curves = block({
+      overlay: "photometry",
+      series: [{ filter: "ztfr", mode: "line", x: [100, 110], y: [19, 20] }],
+    });
+    const photometry = [
+      { mjd: 101, mag: 19.1, magerr: 0.1, filter: "ztfr" },
+      { mjd: 105, mag: 19.4, magerr: null, filter: "ztfg" },
+      { mjd: 106, mag: null, filter: "ztfr" },
+      { mjd: 300, mag: 21, filter: "ztfr" },
+    ];
+    const { series } = withSourceData(curves, { photometry });
+    expect(series.map((s) => s.name)).toEqual([
+      "ztfr (data)",
+      "ztfg (data)",
+      undefined,
+    ]);
+    expect(series[0]!.x).toEqual([101]);
+    expect(series[0]!.color).toBe(series[2]!.color);
+    expect(series[1]!.yErr).toEqual([0]);
+    expect(withSourceData(curves, {}).series).toHaveLength(1);
+  });
+
+  it("finds the fitted spectrum and scales it and the model alike", () => {
+    const curves = block({
+      overlay: "spectrum",
+      spectrum: { observed_at: "2026-11-28 11:48:37", instrument_name: "" },
+      series: [{ mode: "line", x: [4000, 5000, 6000], y: [2, 4, 6] }],
+    });
+    const spectra = [
+      {
+        observed_at: "2026-11-01T00:00:00",
+        wavelengths: [1],
+        fluxes: [1],
+      },
+      {
+        observed_at: "2026-11-28T11:48:37.000",
+        instrument_name: "SEDM",
+        wavelengths: [4000, 5000, 6000],
+        fluxes: [10, 20, null],
+      },
+    ];
+    const { series } = withSourceData(curves, { spectra });
+    expect(series[0]!.name).toBe("SEDM 11/28/26 11:48");
+    expect(series[0]!.y).toEqual([10 / 15, 20 / 15]);
+    expect(series[1]!.y).toEqual([0.5, 1, 1.5]);
+    // No matching spectrum: the model alone.
+    expect(withSourceData(curves, { spectra: [] }).series).toHaveLength(1);
   });
 });
 
@@ -233,10 +296,123 @@ describe("latestSummaryCards", () => {
   });
 });
 
+describe("runHistory", () => {
+  const run = (
+    id: number,
+    at: string,
+    probabilities: Record<string, number>,
+  ) => {
+    const [label, probability] = Object.entries(probabilities).sort(
+      (a, b) => b[1] - a[1],
+    )[0]!;
+    return row(
+      id,
+      "clf",
+      {
+        title: "clf",
+        prediction: { label, probability },
+        blocks: [{ type: "scores", scores: probabilities }],
+      },
+      at,
+    );
+  };
+
+  it("lines up the class probabilities of the runs of one service", () => {
+    const runs = [
+      run(1, "1", { Ia: 0.5, II: 0.4, AGN: 0.1 }),
+      run(2, "3", { Ia: 0.914, II: 0.086 }),
+      run(3, "5", { II: 0.9 }),
+      row(
+        4,
+        "clf",
+        { title: "clf", blocks: [{ type: "text", text: "x" }] },
+        "2",
+      ),
+      row(5, "other", card("Ia"), "2"),
+    ];
+    const shown = latestSummaryCards(runs.slice(0, 2))[0]!;
+    const history = runHistory(runs, shown)!;
+    expect(history.rows).toEqual(["Ia", "II", "AGN"]);
+    expect(history.columns).toEqual(["01/01", "01/03"]);
+    expect(history.values).toEqual([
+      [0.5, 0.91],
+      [0.4, 0.09],
+      [0.1, null],
+    ]);
+  });
+
+  it("needs two runs with probabilities", () => {
+    const runs = [run(1, "1", { Ia: 0.5 }), row(2, "clf", card(null), "2")];
+    expect(runHistory(runs, latestSummaryCards(runs)[0]!)).toBeNull();
+  });
+});
+
 describe("meterPosition", () => {
   it("runs from min on the left to max on the right, clipped", () => {
     expect(meterPosition(5, 0, 10, false)).toBe(0.5);
     expect(meterPosition(10, 100, 1, true)).toBeCloseTo(0.5);
     expect(meterPosition(1000, 100, 1, true)).toBe(0);
+  });
+});
+
+describe("compareModels", () => {
+  const ancestors = taxonomyAncestors([
+    {
+      hierarchy: {
+        class: "Time-domain Source",
+        subclasses: [
+          {
+            class: "Supernova",
+            subclasses: [{ class: "Ia" }, { class: "II" }],
+          },
+          { class: "AGN" },
+        ],
+      },
+    },
+  ]);
+  const compare = (...cards: unknown[]) =>
+    compareModels(
+      latestSummaryCards(cards.map((c, i) => row(i, "s".repeat(i + 1), c))),
+      ancestors,
+    );
+
+  it("needs two services with a prediction", () => {
+    expect(compare(card("Ia"))).toBeNull();
+    expect(
+      compare(card("Ia"), {
+        title: "M",
+        blocks: [{ type: "text", text: "x" }],
+      }),
+    ).toBeNull();
+  });
+
+  it("reads equal classes as agreement, whatever their spelling", () => {
+    expect(compare(card("SN_Ia", "Ia"), card("ia"))?.agreement).toBe("agree");
+    expect(compare(card("SN-II"), card("II"))?.agreement).toBe("agree");
+    expect(compare(card("SN"), card("Ia"))?.agreement).toBe("consistent");
+  });
+
+  it("reads a class and its ancestor as consistent", () => {
+    const c = compare(card("SN", "Supernova"), card("Ia"));
+    expect(c?.agreement).toBe("consistent");
+    expect(c?.calls.every((x) => x.compatible)).toBe(true);
+  });
+
+  it("marks the services whose classes are incompatible", () => {
+    const c = compare(card("Ia"), card("SN", "Supernova"), card("AGN"));
+    expect(c?.agreement).toBe("disagree");
+    expect(c?.calls.map((x) => x.compatible)).toEqual([true, true, false]);
+    const two = compare(card("Ia"), card("II"));
+    expect(two?.agreement).toBe("disagree");
+    expect(two?.calls.map((x) => x.compatible)).toEqual([false, false]);
+  });
+
+  it("lists a service without a class and leaves it out of the verdict", () => {
+    const c = compare(card("Ia"), card(null));
+    expect(c?.agreement).toBeNull();
+    expect(c?.calls.map((x) => x.name)).toEqual(["Ia", null]);
+    expect(compare(card("Ia"), card("Ia"), card(null))?.agreement).toBe(
+      "agree",
+    );
   });
 });

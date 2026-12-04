@@ -1,18 +1,34 @@
 import Plotly from "plotly.js-basic-dist";
 import createPlotlyComponent from "react-plotly.js/factory";
 
-import { curveFigure } from "./summaryCard";
+import { useGetSourcePhotometryMinimalQuery } from "../../ducks/photometry_minimal";
+import { useFetchSourceSpectraQuery } from "../../ducks/spectra";
+import { curveFigure, withSourceData } from "./summaryCard";
 import type { CardBlock } from "./summaryCard";
 
 const Plot = createPlotlyComponent(Plotly);
 
-// Data panel of a summary card: points, curves and their bands.
+// Data panel of a summary card: points, curves and their bands, over the
+// source's own data when the block asks for it.
 const SummaryCurves = ({
   block,
+  objId,
 }: {
   block: Extract<CardBlock, { type: "curves" }>;
+  objId?: string;
 }) => {
-  const { data, layout } = curveFigure(block);
+  // Same arguments as the source page, so the data is read from its cache.
+  const { data: photometry } = useGetSourcePhotometryMinimalQuery(
+    objId as string,
+    { skip: !objId || block.overlay !== "photometry" },
+  );
+  const { data: spectra } = useFetchSourceSpectraQuery(
+    { id: objId as string },
+    { skip: !objId || block.overlay !== "spectrum" },
+  );
+  const { data, layout } = curveFigure(
+    withSourceData(block, { photometry, spectra }),
+  );
   return (
     <Plot
       data={data}
