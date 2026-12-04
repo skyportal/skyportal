@@ -2598,6 +2598,8 @@ def _compact_valency_draft_result(result: dict) -> dict:
         "figures_included": {
             "cutout": bool(result.get("has_cutout_plot")),
             "lightcurve": bool(result.get("has_lightcurve_plot")),
+            "multiwavelength_lc": bool(result.get("has_multiwavelength_lc")),
+            "broadband_sed": bool(result.get("has_broadband_sed")),
             "spectra": bool(result.get("has_spectra_plot")),
             "phase_space": bool(result.get("has_phase_space_plot")),
             "sample_grid": bool(result.get("has_sample_grid")),

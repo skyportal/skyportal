@@ -178,6 +178,8 @@ export interface ValencyDraftResponse {
   has_spectra_plot?: boolean;
   has_cutout_plot?: boolean;
   has_phase_space_plot?: boolean;
+  has_multiwavelength_lc?: boolean;
+  has_broadband_sed?: boolean;
   has_sample_grid?: boolean;
   analysis_plot_count?: number;
   triggered_analyses?: ValencyTriggeredAnalysis[];

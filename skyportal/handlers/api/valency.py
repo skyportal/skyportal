@@ -1140,6 +1140,8 @@ class ValencyAnalysisHandler(BaseHandler):
             "has_spectra_plot": bundle["has_spectra_plot"],
             "has_cutout_plot": bundle["has_cutout_plot"],
             "has_phase_space_plot": bundle["has_phase_space_plot"],
+            "has_multiwavelength_lc": bundle["has_multiwavelength_lc"],
+            "has_broadband_sed": bundle["has_broadband_sed"],
             "analysis_plot_count": bundle["analysis_plot_count"],
             "triggered_analyses": triggered_analyses,
             "publisher_mode": publisher.mode,

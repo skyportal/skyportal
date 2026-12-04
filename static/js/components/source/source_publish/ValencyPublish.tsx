@@ -801,6 +801,20 @@ const ValencyPublish = ({
                     label="Light-curve figure included"
                   />
                 )}
+                {result.has_multiwavelength_lc && (
+                  <Chip
+                    size="small"
+                    variant="outlined"
+                    label="Multi-wavelength LC included"
+                  />
+                )}
+                {result.has_broadband_sed && (
+                  <Chip
+                    size="small"
+                    variant="outlined"
+                    label="Broadband SED included"
+                  />
+                )}
                 {result.has_spectra_plot && (
                   <Chip
                     size="small"

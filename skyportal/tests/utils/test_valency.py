@@ -1211,3 +1211,141 @@ def test_gcn_event_and_group_digest_valency_bundles():
         names = set(zf.namelist())
         assert "figures/sample_grid.png" in names
         assert "ancillary/sample_catalog.csv" in names
+
+
+def test_multiwavelength_radio_xray_diagnostics_and_broadband_sed():
+    """Radio (mJy/GHz) and X-ray observations produce equipartition stats, stacked LC, and broadband SED."""
+    import math
+
+    # Construct AT 2022cmc-like multi-wavelength photometry (optical + VLA/SMA radio + Swift/XRT).
+    def _mjy_to_ab(mjy: float) -> float:
+        return -2.5 * math.log10(mjy * 1e-26) - 48.6
+
+    def _nufnu_to_ab(nu_f_nu: float, wave_a: float) -> float:
+        freq_hz = 2.99792458e10 / (wave_a * 1e-8)
+        return -2.5 * math.log10(nu_f_nu / freq_hz) - 48.6
+
+    phot = [
+        # Optical ZTF detections
+        {
+            "mjd": 59622.0,
+            "filter": "ztfg",
+            "mag": 19.3,
+            "magerr": 0.08,
+            "instrument_name": "ZTF",
+        },
+        {
+            "mjd": 59622.05,
+            "filter": "ztfr",
+            "mag": 19.0,
+            "magerr": 0.06,
+            "instrument_name": "ZTF",
+        },
+        {
+            "mjd": 59622.1,
+            "filter": "ztfi",
+            "mag": 18.8,
+            "magerr": 0.07,
+            "instrument_name": "ZTF",
+        },
+        {
+            "mjd": 59630.0,
+            "filter": "ztfr",
+            "mag": 21.5,
+            "magerr": 0.12,
+            "instrument_name": "ZTF",
+        },
+        # Multi-frequency radio/sub-mm (self-absorbed rising to 15 GHz, optically thin at 230 GHz)
+        {
+            "mjd": 59635.0,
+            "filter": "radio-6GHz",
+            "mag": _mjy_to_ab(0.18),
+            "magerr": 0.1,
+            "instrument_name": "VLA",
+        },
+        {
+            "mjd": 59635.2,
+            "filter": "radio-15GHz",
+            "mag": _mjy_to_ab(0.95),
+            "magerr": 0.08,
+            "instrument_name": "VLA",
+        },
+        {
+            "mjd": 59635.3,
+            "filter": "sma-230GHz",
+            "mag": _mjy_to_ab(0.45),
+            "magerr": 0.12,
+            "instrument_name": "SMA",
+        },
+        {
+            "mjd": 59660.0,
+            "filter": "radio-15GHz",
+            "mag": _mjy_to_ab(1.4),
+            "magerr": 0.07,
+            "instrument_name": "VLA",
+        },
+        # X-ray Swift/XRT decay
+        {
+            "mjd": 59625.0,
+            "filter": "swiftxrt",
+            "mag": _nufnu_to_ab(1.5e-11, 31.0),
+            "magerr": 0.15,
+            "instrument_name": "Swift/XRT",
+        },
+        {
+            "mjd": 59635.0,
+            "filter": "swiftxrt",
+            "mag": _nufnu_to_ab(3.0e-12, 31.0),
+            "magerr": 0.18,
+            "instrument_name": "Swift/XRT",
+        },
+        {
+            "mjd": 59655.0,
+            "filter": "swiftxrt",
+            "mag": _nufnu_to_ab(6.0e-13, 31.0),
+            "magerr": 0.2,
+            "instrument_name": "Swift/XRT",
+        },
+    ]
+
+    src = {
+        **_sample_source(),
+        "id": "ZTF22aaajecp",
+        "tns_name": "AT 2022cmc",
+        "redshift": 1.193,
+        "ebv": 0.011,
+    }
+    facts = extract_source_facts(src, photometry=phot)
+
+    # Optical band summaries must exclude radio/X-ray so peak AB mag is not polluted.
+    opt_filters = {b["filter"] for b in facts["bands"]}
+    assert opt_filters == {"ztfg", "ztfr", "ztfi"}
+
+    mw = facts["multiwavelength"]
+    assert mw["has_radio"] is True
+    assert mw["has_xray"] is True
+    assert mw["n_radio_detections"] == 4
+    assert mw["n_xray_detections"] == 3
+    assert mw["radio_spectral_index"] is not None
+    assert mw["radio_equipartition"] is not None
+    assert mw["radio_equipartition"]["r_eq_cm"] > 1e16
+    assert mw["radio_equipartition"]["e_eq_erg"] > 1e47
+    assert mw["xray_decay_alpha"] is not None and mw["xray_decay_alpha"] > 0.5
+    assert mw["xray_to_optical_ratio"] is not None and mw["xray_to_optical_ratio"] > 0.0
+    assert "Minimal synchrotron equipartition estimate" in facts["facts_text"]
+    assert "X-ray temporal power-law decay index" in facts["facts_text"]
+
+    draft = build_template_draft(facts)
+    bundle = build_valency_bundle(draft, facts, photometry=phot)
+    assert bundle["has_lightcurve_plot"] is True
+    assert bundle["has_multiwavelength_lc"] is True
+    assert bundle["has_broadband_sed"] is True
+    assert bundle["verification"]["passed"] is True
+    assert r"\label{tab:multiwavelength}" in bundle["latex"]
+    assert "figures/multiwavelength_lc.png" in bundle["latex"]
+    assert "figures/broadband_sed.png" in bundle["latex"]
+    with zipfile.ZipFile(io.BytesIO(bundle["bundle_bytes"]), "r") as zf:
+        names = set(zf.namelist())
+        assert "figures/multiwavelength_lc.png" in names
+        assert "figures/broadband_sed.png" in names
+        assert "ancillary/multiwavelength.csv" in names

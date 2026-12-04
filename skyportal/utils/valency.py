@@ -118,9 +118,12 @@ never emit raw TeX macros outside math mode.
 luminosity (nu*L_nu), rest-frame timescale, rise constraints, post-peak \
 decline rates and power-law decay index (alpha, F_nu propto t^-alpha), \
 extinction-corrected colors, optical spectral index (beta, F_nu propto nu^-beta), \
-rest-frame blackbody SED fits (T_BB, R_BB, L_bol), host galaxy offset and \
-catalog context, spectroscopy, and any included Fritz classifier/model outputs \
-(e.g., FLARE, ORACLE, FLEET, NGSF, Fiesta, Redback, MOSFiT, skybot) imply physically.
+rest-frame blackbody SED fits (T_BB, R_BB, L_bol), multi-wavelength radio/sub-mm \
+(GHz flux densities, spectral index, synchrotron equipartition R_eq/E_eq) and \
+X-ray (L_X, decay index, X-ray-to-optical ratio) constraints when present, host \
+galaxy offset and catalog context, spectroscopy, and any included Fritz \
+classifier/model outputs (e.g., FLARE, ORACLE, FLEET, NGSF, Fiesta, Redback, \
+MOSFiT, skybot) imply physically.
 - If an automated fitter carries a plausibility caveat (e.g., unphysical ejecta \
 mass, high chi2/dof, or a supernova model applied to an AGN/CV/TDE candidate), \
 explicitly note that caveat and treat the fit with appropriate scientific skepticism \
@@ -288,6 +291,29 @@ _MPC_TO_CM = 3.085677581e24
 _SED_MIN_WAVE_A = 1000.0
 _SED_MAX_WAVE_A = 50000.0
 
+# High-energy and radio regime boundaries (Angstrom), matching SkyPortal's
+# config.yaml.defaults additional_bandpasses and photometry.py color mapping.
+_XRAY_MAX_WAVE_A = 200.0
+_RADIO_MIN_WAVE_A = 3.0e5
+
+_RADIO_FREQ_RE = re.compile(r"(\d+(?:\.\d+)?)\s*(MHz|GHz)\b", re.I)
+_XRAY_FALLBACK_WAVE_A: dict[str, float] = {
+    "swiftxrt": 31.0,
+    "nicerxti": 21.0,
+    "epwxt": 14.0,
+    "epfxt": 21.0,
+    "svommxt": 13.0,
+    "chandra": 12.4,
+    "xmm": 12.4,
+    "nustar": 2.1,
+    "maxigsc": 3.3,
+    "swiftbat": 0.45,
+    "svomeclairs": 1.6,
+    "fermigbm": 0.78,
+    "konus": 0.31,
+}
+_PHOT_ZP_AB_UJY = 23.9  # SkyPortal Photometry AB zero point for flux in uJy
+
 _CACHED_SNCOSMO_WAVELENGTHS: dict[str, float] | None = None
 _SNCOSMO_CUSTOM_REGISTERED = False
 
@@ -371,6 +397,21 @@ def resolve_bandpass_properties(filter_name: str) -> tuple[float, float] | None:
         a_over_ebv = _extinction_a_over_ebv(wave_eff)
         return wave_eff, a_over_ebv
 
+    # Offline / unregistered fallback for radio frequency-named filters (e.g. radio-15GHz, sma-230GHz).
+    freq_match = _RADIO_FREQ_RE.search(raw)
+    if freq_match:
+        freq_val = float(freq_match.group(1))
+        unit = freq_match.group(2).lower()
+        freq_hz = freq_val * (1e9 if unit == "ghz" else 1e6)
+        if freq_hz > 0.0:
+            return (_C_CGS / freq_hz) * 1e8, 0.0
+
+    # Offline / unregistered fallback for high-energy X-ray/gamma-ray filters.
+    raw_l = raw.lower()
+    for xkey, xwave in _XRAY_FALLBACK_WAVE_A.items():
+        if raw_l == xkey or raw_l.startswith(xkey):
+            return xwave, 0.0
+
     # Offline / unregistered fallback for standard broad UV/optical/NIR aliases.
     fallback_band = _canonical_sed_band(raw)
     if fallback_band is not None:
@@ -378,6 +419,262 @@ def resolve_bandpass_properties(filter_name: str) -> tuple[float, float] | None:
         a_val = _extinction_a_over_ebv(w) or _MW_A_OVER_EBV[fallback_band]
         return w, a_val
     return None
+
+
+def classify_filter_regime(filter_name: str) -> str:
+    """Classify a SkyPortal bandpass into 'xray', 'radio', or 'optical' (UV/Opt/NIR)."""
+    raw = (filter_name or "").strip()
+    if not raw:
+        return "optical"
+    if _RADIO_FREQ_RE.search(raw):
+        return "radio"
+    props = resolve_bandpass_properties(raw)
+    if props is not None:
+        wave_a = props[0]
+        if wave_a < _XRAY_MAX_WAVE_A:
+            return "xray"
+        if wave_a >= _RADIO_MIN_WAVE_A:
+            return "radio"
+        return "optical"
+    raw_l = raw.lower()
+    if any(raw_l == k or raw_l.startswith(k) for k in _XRAY_FALLBACK_WAVE_A):
+        return "xray"
+    return "optical"
+
+
+def _phot_flux_cgs(
+    pt: dict[str, Any],
+) -> tuple[float | None, float | None, bool]:
+    """Convert a SkyPortal photometry point to (f_nu_cgs, f_nu_err_cgs, is_limit).
+
+    Accepts standard AB magnitudes (`mag`/`magerr`/`limiting_mag`) as well as
+    optional flux fields (`flux`/`fluxerr` in uJy, or `flux_mjy`/`fluxerr_mjy`).
+    """
+    mag = _finite(pt.get("mag"))
+    if mag is not None:
+        f_nu = 10.0 ** (-0.4 * (mag + 48.6))
+        merr = _finite(pt.get("magerr"))
+        err = (
+            f_nu * 0.921034 * merr if (merr is not None and 0.0 < merr <= 2.0) else None
+        )
+        return f_nu, err, False
+
+    flux_mjy = _finite(pt.get("flux_mjy"))
+    if flux_mjy is not None and flux_mjy > 0.0:
+        f_nu = flux_mjy * 1e-26
+        ferr_mjy = _finite(pt.get("fluxerr_mjy"))
+        err = ferr_mjy * 1e-26 if (ferr_mjy is not None and ferr_mjy > 0.0) else None
+        return f_nu, err, False
+
+    flux_ujy = _finite(pt.get("flux"))
+    if flux_ujy is not None and flux_ujy > 0.0:
+        f_nu = flux_ujy * 1e-29
+        ferr_ujy = _finite(pt.get("fluxerr"))
+        err = ferr_ujy * 1e-29 if (ferr_ujy is not None and ferr_ujy > 0.0) else None
+        return f_nu, err, False
+
+    lim_mag = _finite(pt.get("limiting_mag"))
+    if lim_mag is not None:
+        return 10.0 ** (-0.4 * (lim_mag + 48.6)), None, True
+
+    return None, None, False
+
+
+def _compute_multiwavelength_diagnostics(
+    photometry: list[dict[str, Any]],
+    *,
+    redshift: float | None,
+    dl_mpc: float | None,
+    opt_peak_lum_erg_s: float | None,
+) -> dict[str, Any]:
+    """Compute radio/sub-mm (mJy, GHz, spectral index, equipartition) and X-ray diagnostics."""
+    radio_pts: list[dict[str, Any]] = []
+    xray_pts: list[dict[str, Any]] = []
+    dl_cm = (dl_mpc * _MPC_TO_CM) if (dl_mpc is not None and dl_mpc > 0.0) else None
+    lum_fac = (4.0 * math.pi * dl_cm * dl_cm) if dl_cm is not None else None
+
+    for p in photometry:
+        mjd = _finite(p.get("mjd"))
+        if mjd is None:
+            continue
+        filt = str(p.get("filter") or "").strip()
+        regime = classify_filter_regime(filt)
+        if regime not in ("radio", "xray"):
+            continue
+        props = resolve_bandpass_properties(filt)
+        if props is None:
+            continue
+        wave_a = props[0]
+        freq_hz = _C_CGS / (wave_a * 1e-8)
+        f_nu, f_nu_err, is_limit = _phot_flux_cgs(p)
+        if f_nu is None or f_nu <= 0.0:
+            continue
+        nu_f_nu = freq_hz * f_nu
+        nu_l_nu = (lum_fac * nu_f_nu) if lum_fac is not None else None
+        rec = {
+            "mjd": round(mjd, 4),
+            "filter": filt,
+            "regime": regime,
+            "instrument": p.get("instrument_name") or "unknown",
+            "freq_hz": freq_hz,
+            "freq_ghz": round(freq_hz / 1e9, 3),
+            "energy_kev": round(12.3984 / wave_a, 3) if wave_a > 0 else None,
+            "f_nu_cgs": f_nu,
+            "f_nu_err_cgs": f_nu_err,
+            "flux_mjy": f_nu * 1e26,
+            "fluxerr_mjy": (f_nu_err * 1e26) if f_nu_err is not None else None,
+            "nu_f_nu_erg_s_cm2": nu_f_nu,
+            "nu_l_nu_erg_s": nu_l_nu,
+            "is_limit": is_limit,
+        }
+        if regime == "radio":
+            radio_pts.append(rec)
+        else:
+            xray_pts.append(rec)
+
+    radio_pts.sort(key=lambda r: r["mjd"])
+    xray_pts.sort(key=lambda r: r["mjd"])
+
+    mw: dict[str, Any] = {
+        "has_radio": bool(radio_pts),
+        "has_xray": bool(xray_pts),
+        "radio_bands": [],
+        "radio_spectral_index": None,
+        "radio_equipartition": None,
+        "xray_bands": [],
+        "xray_decay_alpha": None,
+        "xray_to_optical_ratio": None,
+        "n_radio_detections": sum(1 for r in radio_pts if not r["is_limit"]),
+        "n_radio_limits": sum(1 for r in radio_pts if r["is_limit"]),
+        "n_xray_detections": sum(1 for r in xray_pts if not r["is_limit"]),
+        "n_xray_limits": sum(1 for r in xray_pts if r["is_limit"]),
+    }
+
+    # Radio per-band summaries
+    radio_dets = [r for r in radio_pts if not r["is_limit"]]
+    if radio_dets:
+        by_rf: dict[str, list[dict[str, Any]]] = {}
+        for r in radio_dets:
+            by_rf.setdefault(r["filter"], []).append(r)
+        for filt, pts in sorted(by_rf.items(), key=lambda kv: kv[1][0]["freq_hz"]):
+            peak = max(pts, key=lambda x: x["flux_mjy"])
+            latest = pts[-1]
+            entry: dict[str, Any] = {
+                "filter": filt,
+                "freq_ghz": peak["freq_ghz"],
+                "n_detections": len(pts),
+                "peak_flux_mjy": round(peak["flux_mjy"], 4),
+                "peak_mjd": peak["mjd"],
+                "latest_flux_mjy": round(latest["flux_mjy"], 4),
+                "latest_mjd": latest["mjd"],
+            }
+            if peak["nu_l_nu_erg_s"] is not None:
+                entry["peak_nu_l_nu_erg_s"] = float(f"{peak['nu_l_nu_erg_s']:.2e}")
+            mw["radio_bands"].append(entry)
+
+        # Quasi-simultaneous multi-frequency radio spectral index (F_nu propto nu^beta)
+        # and Barniol Duran, Nakar & Piran (2013) synchrotron equipartition estimate.
+        best_cluster: list[dict[str, Any]] = []
+        for anchor in radio_dets:
+            cluster = [r for r in radio_dets if abs(r["mjd"] - anchor["mjd"]) <= 2.0]
+            freqs = {r["freq_ghz"] for r in cluster}
+            if len(freqs) > len({r["freq_ghz"] for r in best_cluster}):
+                best_cluster = cluster
+        if len({r["freq_ghz"] for r in best_cluster}) >= 2:
+            by_ghz: dict[float, list[dict[str, Any]]] = {}
+            for r in best_cluster:
+                by_ghz.setdefault(r["freq_ghz"], []).append(r)
+            sed_pts = sorted(
+                (
+                    ghz,
+                    sum(p["flux_mjy"] for p in pts) / len(pts),
+                    sum(p["mjd"] for p in pts) / len(pts),
+                )
+                for ghz, pts in by_ghz.items()
+            )
+            lo_f, lo_s, mjd_ref = sed_pts[0]
+            hi_f, hi_s, _ = sed_pts[-1]
+            if hi_f > lo_f and lo_s > 0 and hi_s > 0:
+                beta_rad = math.log10(hi_s / lo_s) / math.log10(hi_f / lo_f)
+                mw["radio_spectral_index"] = {
+                    "mjd": round(mjd_ref, 2),
+                    "low_ghz": lo_f,
+                    "high_ghz": hi_f,
+                    "beta_radio": round(beta_rad, 2),
+                }
+            # Equipartition R_eq and E_eq at the observed spectral peak (Gamma ~ 1 minimal).
+            if redshift is not None and redshift > 0.0 and dl_cm is not None:
+                peak_ghz, peak_mjy, pk_mjd = max(sed_pts, key=lambda x: x[1])
+                if peak_ghz > 0 and peak_mjy > 0:
+                    d_l28 = dl_cm / 1e28
+                    nu_10 = peak_ghz / 10.0
+                    # Barniol Duran, Nakar & Piran (2013) Eq. (21) & (25) for Newtonian/minimal Gamma=1:
+                    # R_eq ~ 1e17 * F_mJy^(8/17) * d_L28^(16/17) * nu_10^(-1) * (1+z)^(-25/17) cm
+                    # E_eq ~ 1.3e48 * F_mJy^(20/17) * d_L28^(40/17) * nu_10^(-1) * (1+z)^(-37/17) erg
+                    r_eq = (
+                        1.0e17
+                        * (peak_mjy ** (8.0 / 17.0))
+                        * (d_l28 ** (16.0 / 17.0))
+                        * (nu_10**-1.0)
+                        * ((1.0 + redshift) ** (-25.0 / 17.0))
+                    )
+                    e_eq = (
+                        1.3e48
+                        * (peak_mjy ** (20.0 / 17.0))
+                        * (d_l28 ** (40.0 / 17.0))
+                        * (nu_10**-1.0)
+                        * ((1.0 + redshift) ** (-37.0 / 17.0))
+                    )
+                    mw["radio_equipartition"] = {
+                        "mjd": round(pk_mjd, 2),
+                        "peak_freq_ghz": peak_ghz,
+                        "peak_flux_mjy": round(peak_mjy, 4),
+                        "r_eq_cm": float(f"{r_eq:.2e}"),
+                        "e_eq_erg": float(f"{e_eq:.2e}"),
+                    }
+
+    # X-ray per-band summaries
+    xray_dets = [r for r in xray_pts if not r["is_limit"]]
+    if xray_dets:
+        by_xf: dict[str, list[dict[str, Any]]] = {}
+        for r in xray_dets:
+            by_xf.setdefault(r["filter"], []).append(r)
+        peak_lx_overall: float | None = None
+        for filt, pts in sorted(by_xf.items(), key=lambda kv: kv[1][0]["freq_hz"]):
+            peak = max(pts, key=lambda x: x["nu_f_nu_erg_s_cm2"])
+            latest = pts[-1]
+            entry = {
+                "filter": filt,
+                "energy_kev": peak["energy_kev"],
+                "n_detections": len(pts),
+                "peak_nu_f_nu_erg_s_cm2": float(f"{peak['nu_f_nu_erg_s_cm2']:.2e}"),
+                "peak_mjd": peak["mjd"],
+                "latest_nu_f_nu_erg_s_cm2": float(f"{latest['nu_f_nu_erg_s_cm2']:.2e}"),
+                "latest_mjd": latest["mjd"],
+            }
+            if peak["nu_l_nu_erg_s"] is not None:
+                entry["peak_nu_l_nu_erg_s"] = float(f"{peak['nu_l_nu_erg_s']:.2e}")
+                if peak_lx_overall is None or peak["nu_l_nu_erg_s"] > peak_lx_overall:
+                    peak_lx_overall = peak["nu_l_nu_erg_s"]
+            mw["xray_bands"].append(entry)
+
+        if (
+            peak_lx_overall is not None
+            and opt_peak_lum_erg_s
+            and opt_peak_lum_erg_s > 0
+        ):
+            mw["xray_to_optical_ratio"] = round(peak_lx_overall / opt_peak_lum_erg_s, 2)
+
+        if len(xray_dets) >= 3:
+            t0_x = xray_dets[0]["mjd"] - 0.5
+            x_mag_pts = [
+                (r["mjd"], -2.5 * math.log10(r["f_nu_cgs"]) - 48.6) for r in xray_dets
+            ]
+            alpha_x = _fit_powerlaw_alpha(x_mag_pts, t0_x)
+            if alpha_x is not None:
+                mw["xray_decay_alpha"] = alpha_x
+
+    return mw
 
 
 def _canonical_band(filt: str) -> str | None:
@@ -1294,14 +1591,19 @@ def extract_source_facts(
             dl_mpc = float(cosmo.luminosity_distance(redshift).to_value(u.Mpc))
 
     phot = list(photometry or [])
-    detections = [
+    optical_phot = [
         p
         for p in phot
+        if classify_filter_regime(str(p.get("filter") or "")) == "optical"
+    ]
+    detections = [
+        p
+        for p in optical_phot
         if _finite(p.get("mag")) is not None and _finite(p.get("mjd")) is not None
     ]
     upper_limits = [
         p
-        for p in phot
+        for p in optical_phot
         if _finite(p.get("mag")) is None
         and _finite(p.get("limiting_mag")) is not None
         and _finite(p.get("mjd")) is not None
@@ -1377,6 +1679,13 @@ def extract_source_facts(
             if last_nondet_before_first is not None
             else None
         ),
+    )
+
+    multiwavelength = _compute_multiwavelength_diagnostics(
+        phot,
+        redshift=redshift,
+        dl_mpc=dl_mpc,
+        opt_peak_lum_erg_s=diagnostics.get("approx_peak_luminosity_erg_s"),
     )
 
     host_context = _extract_host_and_catalog_context(
@@ -1631,7 +1940,60 @@ def extract_source_facts(
                 f"L_bol = {bb['luminosity_bol_erg_s']:.2e} erg/s (chi2/dof = {bb['reduced_chi2']:.2f})."
             )
     else:
-        lines.append("Photometry: no public detections included.")
+        lines.append("Photometry: no public optical/UV/NIR detections included.")
+
+    if multiwavelength["has_radio"] or multiwavelength["has_xray"]:
+        if multiwavelength["radio_bands"]:
+            lines.append(
+                f"Radio / sub-mm observations: {multiwavelength['n_radio_detections']} detection(s) and "
+                f"{multiwavelength['n_radio_limits']} upper limit(s) across {len(multiwavelength['radio_bands'])} band(s):"
+            )
+            for rb in multiwavelength["radio_bands"]:
+                lum_bit = (
+                    f", peak nu*L_nu = {rb['peak_nu_l_nu_erg_s']:.2e} erg/s"
+                    if rb.get("peak_nu_l_nu_erg_s")
+                    else ""
+                )
+                lines.append(
+                    f"  - {rb['filter']} ({rb['freq_ghz']} GHz): {rb['n_detections']} det(s), "
+                    f"peak {rb['peak_flux_mjy']:.3g} mJy at MJD {rb['peak_mjd']:.2f}{lum_bit}."
+                )
+        if multiwavelength.get("radio_spectral_index"):
+            rs = multiwavelength["radio_spectral_index"]
+            lines.append(
+                f"Quasi-simultaneous radio spectral index (MJD {rs['mjd']:.2f}, "
+                f"{rs['low_ghz']}--{rs['high_ghz']} GHz): beta_radio = {rs['beta_radio']:+.2f} (F_nu propto nu^beta)."
+            )
+        if multiwavelength.get("radio_equipartition"):
+            eq = multiwavelength["radio_equipartition"]
+            lines.append(
+                f"Minimal synchrotron equipartition estimate (Barniol Duran et al. 2013, "
+                f"peak {eq['peak_flux_mjy']:.3g} mJy at {eq['peak_freq_ghz']} GHz, MJD {eq['mjd']:.2f}): "
+                f"R_eq ~ {eq['r_eq_cm']:.2e} cm, E_eq ~ {eq['e_eq_erg']:.2e} erg (Gamma=1 lower limit)."
+            )
+        if multiwavelength["xray_bands"]:
+            lines.append(
+                f"X-ray / high-energy observations: {multiwavelength['n_xray_detections']} detection(s) and "
+                f"{multiwavelength['n_xray_limits']} upper limit(s):"
+            )
+            for xb in multiwavelength["xray_bands"]:
+                lum_bit = (
+                    f", peak nu*L_nu = {xb['peak_nu_l_nu_erg_s']:.2e} erg/s"
+                    if xb.get("peak_nu_l_nu_erg_s")
+                    else ""
+                )
+                lines.append(
+                    f"  - {xb['filter']} (~{xb['energy_kev']} keV): {xb['n_detections']} det(s), "
+                    f"peak nu*F_nu = {xb['peak_nu_f_nu_erg_s_cm2']:.2e} erg/s/cm^2 at MJD {xb['peak_mjd']:.2f}{lum_bit}."
+                )
+        if multiwavelength.get("xray_decay_alpha") is not None:
+            lines.append(
+                f"X-ray temporal power-law decay index: alpha_X = {multiwavelength['xray_decay_alpha']:.2f}."
+            )
+        if multiwavelength.get("xray_to_optical_ratio") is not None:
+            lines.append(
+                f"Peak X-ray-to-optical luminosity ratio: L_X / L_opt ~ {multiwavelength['xray_to_optical_ratio']:.2f}."
+            )
 
     if host_context:
         host_gal = host_context.get("host_galaxy")
@@ -1759,6 +2121,7 @@ def extract_source_facts(
         "luminosity_distance_mpc": round(dl_mpc, 2) if dl_mpc is not None else None,
         "peak_abs_mag": peak_abs_mag,
         "diagnostics": diagnostics,
+        "multiwavelength": multiwavelength,
         "host_context": host_context,
         "n_detections": len(detections),
         "n_upper_limits": len(upper_limits),
@@ -2669,14 +3032,19 @@ def render_lightcurve_png(
     include_color_panel: bool = True,
 ) -> bytes | None:
     """Render a publication-style multi-band AB magnitude light curve (with optional color subpanel)."""
-    dets = [
+    optical_phot = [
         p
         for p in photometry
+        if classify_filter_regime(str(p.get("filter") or "")) == "optical"
+    ]
+    dets = [
+        p
+        for p in optical_phot
         if _finite(p.get("mjd")) is not None and _finite(p.get("mag")) is not None
     ]
     lims = [
         p
-        for p in photometry
+        for p in optical_phot
         if _finite(p.get("mjd")) is not None
         and _finite(p.get("mag")) is None
         and _finite(p.get("limiting_mag")) is not None
@@ -3319,6 +3687,428 @@ def render_phase_space_png(
     return buf.getvalue()
 
 
+def render_multiwavelength_lc_png(
+    obj_id: str,
+    photometry: list[dict[str, Any]],
+    *,
+    redshift: float | None = None,
+    dl_mpc: float | None = None,
+) -> bytes | None:
+    """Render a stacked multi-wavelength light curve (X-ray, Optical/UV, Radio/sub-mm)."""
+    xray_pts: list[tuple[float, str, float, float | None, bool]] = []
+    opt_pts: list[tuple[float, str, float, float | None, bool]] = []
+    radio_pts: list[tuple[float, str, float, float | None, bool]] = []
+
+    for p in photometry or []:
+        mjd = _finite(p.get("mjd"))
+        if mjd is None:
+            continue
+        filt = str(p.get("filter") or "").strip()
+        regime = classify_filter_regime(filt)
+        if regime == "optical":
+            mag = _finite(p.get("mag"))
+            lim = _finite(p.get("limiting_mag"))
+            if mag is not None:
+                merr = _finite(p.get("magerr"))
+                opt_pts.append(
+                    (mjd, filt, mag, merr if (merr and 0 < merr <= 2.0) else 0.0, False)
+                )
+            elif lim is not None:
+                opt_pts.append((mjd, filt, lim, None, True))
+        else:
+            props = resolve_bandpass_properties(filt)
+            if props is None:
+                continue
+            freq_hz = _C_CGS / (props[0] * 1e-8)
+            f_nu, f_nu_err, is_limit = _phot_flux_cgs(p)
+            if f_nu is None or f_nu <= 0.0:
+                continue
+            if regime == "xray":
+                nu_f = freq_hz * f_nu
+                nu_fe = (freq_hz * f_nu_err) if f_nu_err is not None else None
+                xray_pts.append((mjd, filt, nu_f, nu_fe, is_limit))
+            else:
+                mjy = f_nu * 1e26
+                mjy_err = (f_nu_err * 1e26) if f_nu_err is not None else None
+                radio_pts.append((mjd, filt, mjy, mjy_err, is_limit))
+
+    # Only render when actual non-optical (radio or X-ray) time-series points exist.
+    if not xray_pts and not radio_pts:
+        return None
+
+    panels: list[str] = []
+    if xray_pts:
+        panels.append("xray")
+    if opt_pts:
+        panels.append("optical")
+    if radio_pts:
+        panels.append("radio")
+
+    all_mjds = [pt[0] for pt in (xray_pts + opt_pts + radio_pts) if not pt[4]] or [
+        pt[0] for pt in (xray_pts + opt_pts + radio_pts)
+    ]
+    t0 = min(all_mjds)
+    t_max = max(all_mjds)
+    span = max(t_max - t0, 10.0)
+    x_lo = -max(5.0, 0.08 * span)
+    x_hi = (t_max - t0) + max(5.0, 0.08 * span)
+
+    import matplotlib
+
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+
+    n_panels = len(panels)
+    fig, axes = plt.subplots(
+        n_panels,
+        1,
+        sharex=True,
+        figsize=(8.6, 2.35 * n_panels + 0.9),
+        dpi=200,
+        gridspec_kw={"hspace": 0.08},
+    )
+    if n_panels == 1:
+        axes = [axes]
+
+    dl_cm = (dl_mpc * _MPC_TO_CM) if (dl_mpc is not None and dl_mpc > 0.0) else None
+    lum_fac = (4.0 * math.pi * dl_cm * dl_cm) if dl_cm is not None else None
+    fallback_palette = list(plt.get_cmap("tab20").colors)
+
+    for ax, kind in zip(axes, panels):
+        if kind == "xray":
+            x_filters = sorted({pt[1] for pt in xray_pts})
+            for idx, filt in enumerate(x_filters):
+                color = fallback_palette[(idx * 2) % len(fallback_palette)]
+                dets = [pt for pt in xray_pts if pt[1] == filt and not pt[4]]
+                lims = [pt for pt in xray_pts if pt[1] == filt and pt[4]]
+                if dets:
+                    xs = [pt[0] - t0 for pt in dets]
+                    ys = [pt[2] for pt in dets]
+                    yerrs = [pt[3] if pt[3] is not None else 0.0 for pt in dets]
+                    ax.errorbar(
+                        xs,
+                        ys,
+                        yerr=yerrs,
+                        fmt="D",
+                        markersize=5.0,
+                        color=color,
+                        elinewidth=1.0,
+                        capsize=2.0,
+                        label=filt,
+                        zorder=3,
+                    )
+                if lims:
+                    ax.scatter(
+                        [pt[0] - t0 for pt in lims],
+                        [pt[2] for pt in lims],
+                        marker="v",
+                        s=26,
+                        alpha=0.55,
+                        color=color,
+                        label=f"{filt} (lim)" if not dets else None,
+                    )
+            ax.set_yscale("log")
+            ax.set_ylabel(
+                r"X-ray $\nu F_\nu$" + "\n" + r"($\mathrm{erg\,s^{-1}\,cm^{-2}}$)",
+                fontsize=9,
+            )
+            if lum_fac is not None:
+                sec_y = ax.secondary_yaxis(
+                    "right",
+                    functions=(lambda y: y * lum_fac, lambda y: y / lum_fac),
+                )
+                sec_y.set_ylabel(r"$\nu L_\nu$ ($\mathrm{erg\,s^{-1}}$)", fontsize=8.5)
+                sec_y.tick_params(labelsize=8)
+            ax.legend(
+                frameon=False,
+                loc="upper left",
+                bbox_to_anchor=(1.13 if lum_fac else 1.02, 1.0),
+                fontsize=8,
+            )
+
+        elif kind == "optical":
+            opt_filters = sorted({pt[1] for pt in opt_pts})
+            used_pairs: set[tuple[Any, str]] = set()
+            for idx, filt in enumerate(opt_filters):
+                color, marker = _filter_style(filt, idx, fallback_palette, used_pairs)
+                dets = [
+                    pt
+                    for pt in opt_pts
+                    if pt[1] == filt and not pt[4] and (x_lo <= pt[0] - t0 <= x_hi)
+                ]
+                lims = [
+                    pt
+                    for pt in opt_pts
+                    if pt[1] == filt and pt[4] and (x_lo <= pt[0] - t0 <= x_hi)
+                ]
+                if dets:
+                    ax.errorbar(
+                        [pt[0] - t0 for pt in dets],
+                        [pt[2] for pt in dets],
+                        yerr=[pt[3] or 0.0 for pt in dets],
+                        fmt=marker,
+                        markersize=4.5,
+                        color=color,
+                        elinewidth=0.9,
+                        label=filt,
+                        zorder=3,
+                    )
+                if lims:
+                    ax.scatter(
+                        [pt[0] - t0 for pt in lims],
+                        [pt[2] for pt in lims],
+                        marker="v",
+                        s=22,
+                        alpha=0.45,
+                        color=color,
+                    )
+            ax.invert_yaxis()
+            ax.set_ylabel("Optical / UV\n(AB mag)", fontsize=9)
+            ax.legend(
+                frameon=False,
+                loc="upper left",
+                bbox_to_anchor=(1.13 if lum_fac else 1.02, 1.0),
+                fontsize=7.8,
+                ncol=2 if len(opt_filters) > 6 else 1,
+            )
+
+        elif kind == "radio":
+            r_filters = sorted(
+                {pt[1] for pt in radio_pts},
+                key=lambda f: (resolve_bandpass_properties(f) or (1e9, 0))[0],
+                reverse=True,
+            )
+            cmap = plt.get_cmap("viridis")
+            for idx, filt in enumerate(r_filters):
+                color = (
+                    cmap(idx / max(len(r_filters) - 1, 1))
+                    if len(r_filters) > 1
+                    else "#0072b2"
+                )
+                dets = [pt for pt in radio_pts if pt[1] == filt and not pt[4]]
+                lims = [pt for pt in radio_pts if pt[1] == filt and pt[4]]
+                if dets:
+                    ax.errorbar(
+                        [pt[0] - t0 for pt in dets],
+                        [pt[2] for pt in dets],
+                        yerr=[pt[3] if pt[3] is not None else 0.0 for pt in dets],
+                        fmt="s",
+                        markersize=4.8,
+                        color=color,
+                        elinewidth=1.0,
+                        capsize=2.0,
+                        label=filt,
+                        zorder=3,
+                    )
+                if lims:
+                    ax.scatter(
+                        [pt[0] - t0 for pt in lims],
+                        [pt[2] for pt in lims],
+                        marker="v",
+                        s=26,
+                        alpha=0.55,
+                        color=color,
+                        label=f"{filt} (lim)" if not dets else None,
+                    )
+            ax.set_yscale("log")
+            ax.set_ylabel("Radio / Sub-mm\n(mJy)", fontsize=9)
+            ax.legend(
+                frameon=False,
+                loc="upper left",
+                bbox_to_anchor=(1.13 if lum_fac else 1.02, 1.0),
+                fontsize=8,
+            )
+
+        ax.grid(True, which="major", linestyle=":", alpha=0.45)
+        ax.tick_params(labelsize=8.5)
+
+    axes[0].set_xlim(x_lo, x_hi)
+    sec_ax = axes[0].secondary_xaxis(
+        "top", functions=(lambda x: x + t0, lambda x: x - t0)
+    )
+    sec_ax.set_xlabel("MJD", fontsize=9, labelpad=4)
+    sec_ax.tick_params(labelsize=8.5)
+    axes[0].set_title(f"{obj_id} Multi-Wavelength Light Curve", fontsize=11.5, pad=18)
+    axes[-1].set_xlabel(f"Days since first detection (MJD {t0:.2f})", fontsize=10)
+
+    buf = io.BytesIO()
+    fig.savefig(buf, format="png", bbox_inches="tight")
+    plt.close(fig)
+    return buf.getvalue()
+
+
+def render_broadband_sed_png(
+    obj_id: str,
+    photometry: list[dict[str, Any]],
+    facts: dict[str, Any],
+) -> bytes | None:
+    """Render a broadband nu*F_nu (and nu*L_nu) SED across radio, optical/UV, and X-ray."""
+    mw = facts.get("multiwavelength") or {}
+    if not (mw.get("has_radio") or mw.get("has_xray")):
+        return None
+
+    ebv = _finite(facts.get("ebv")) or 0.0
+    redshift = _finite(facts.get("redshift"))
+    dl_mpc = _finite(facts.get("luminosity_distance_mpc"))
+    dl_cm = (dl_mpc * _MPC_TO_CM) if (dl_mpc is not None and dl_mpc > 0.0) else None
+    lum_fac = (4.0 * math.pi * dl_cm * dl_cm) if dl_cm is not None else None
+
+    # Collect peak/representative detection per unique filter across all regimes.
+    by_filter: dict[str, list[tuple[float, float, float | None, bool, float, str]]] = {}
+    for p in photometry or []:
+        mjd = _finite(p.get("mjd"))
+        if mjd is None:
+            continue
+        filt = str(p.get("filter") or "").strip()
+        props = resolve_bandpass_properties(filt)
+        if props is None:
+            continue
+        wave_a, a_over_ebv = props
+        freq_hz = _C_CGS / (wave_a * 1e-8)
+        f_nu, f_nu_err, is_limit = _phot_flux_cgs(p)
+        if f_nu is None or f_nu <= 0.0:
+            continue
+        # Apply MW extinction correction to UV/optical/NIR points.
+        regime = classify_filter_regime(filt)
+        if regime == "optical" and ebv > 0.0 and a_over_ebv > 0.0:
+            corr = 10.0 ** (0.4 * a_over_ebv * ebv)
+            f_nu *= corr
+            if f_nu_err is not None:
+                f_nu_err *= corr
+        nu_f = freq_hz * f_nu
+        nu_fe = (freq_hz * f_nu_err) if f_nu_err is not None else None
+        by_filter.setdefault(filt, []).append(
+            (mjd, nu_f, nu_fe, is_limit, freq_hz, regime)
+        )
+
+    if len(by_filter) < 2:
+        return None
+
+    import matplotlib
+    import numpy as np
+
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+
+    fig, ax = plt.subplots(figsize=(8.2, 4.7), dpi=200)
+    regime_styles = {
+        "radio": ("#0072b2", "s", "Radio / Sub-mm (peak)"),
+        "optical": ("#2ca02c", "o", "Optical / UV / NIR (MW-corr. peak)"),
+        "xray": ("#d62728", "D", "X-ray / High-Energy (peak)"),
+    }
+    labeled: set[str] = set()
+    all_freqs: list[float] = []
+    all_nuf: list[float] = []
+
+    for filt, pts in by_filter.items():
+        dets = [pt for pt in pts if not pt[3]]
+        lims = [pt for pt in pts if pt[3]]
+        regime = pts[0][5]
+        color, marker, leg_label = regime_styles.get(regime, ("#555555", "o", regime))
+        if dets:
+            best = max(dets, key=lambda x: x[1])
+            lbl = leg_label if regime not in labeled else None
+            labeled.add(regime)
+            ax.errorbar(
+                [best[4]],
+                [best[1]],
+                yerr=[best[2] if best[2] is not None else 0.0],
+                fmt=marker,
+                markersize=6.2,
+                markeredgecolor="white",
+                markeredgewidth=0.5,
+                color=color,
+                elinewidth=1.0,
+                capsize=2.2,
+                label=lbl,
+                zorder=4,
+            )
+            all_freqs.append(best[4])
+            all_nuf.append(best[1])
+        elif lims:
+            deepest = min(lims, key=lambda x: x[1])
+            ax.scatter(
+                [deepest[4]],
+                [deepest[1]],
+                marker="v",
+                s=34,
+                alpha=0.55,
+                color=color,
+                zorder=3,
+            )
+            all_freqs.append(deepest[4])
+            all_nuf.append(deepest[1])
+
+    # Overlay earliest optical/UV Planck blackbody fit when available.
+    bb_epochs = (facts.get("diagnostics") or {}).get("blackbody_epochs") or []
+    if bb_epochs and redshift is not None and redshift > 0 and dl_cm is not None:
+        bb = bb_epochs[0]
+        t_bb = float(bb["temperature_k"])
+        r_bb = float(bb["radius_cm"])
+        nu_grid = np.logspace(13.5, 16.0, 200)
+        nu_f_bb = []
+        for nu_obs in nu_grid:
+            nu_rest = nu_obs * (1.0 + redshift)
+            b_val = _planck_b_nu(float(nu_rest), t_bb)
+            # nu_obs * F_nu_obs = nu_rest * L_nu_rest / (4 * pi * d_L^2)
+            l_nu = 4.0 * math.pi * math.pi * (r_bb**2) * b_val
+            nu_f_bb.append((nu_rest * l_nu) / (4.0 * math.pi * dl_cm * dl_cm))
+        nu_f_arr = np.array(nu_f_bb)
+        mask = nu_f_arr > (min(all_nuf) * 0.05 if all_nuf else 1e-20)
+        if np.any(mask):
+            ax.plot(
+                nu_grid[mask],
+                nu_f_arr[mask],
+                color="#1b7837",
+                linestyle="--",
+                linewidth=1.4,
+                alpha=0.85,
+                label=rf"Optical/UV Blackbody ($T={t_bb:,.0f}\,\mathrm{{K}}$)",
+                zorder=3,
+            )
+
+    ax.set_xscale("log")
+    ax.set_yscale("log")
+    if all_freqs:
+        ax.set_xlim(min(all_freqs) / 4.0, max(all_freqs) * 4.0)
+    if all_nuf:
+        ax.set_ylim(min(all_nuf) / 5.0, max(all_nuf) * 5.0)
+
+    ax.set_xlabel(r"Observed Frequency $\nu$ (Hz)", fontsize=10)
+    ax.set_ylabel(r"$\nu F_\nu$ ($\mathrm{erg\,s^{-1}\,cm^{-2}}$)", fontsize=10)
+    ax.set_title(f"{obj_id} Broadband Multi-Wavelength SED", fontsize=11.5, pad=16)
+    ax.grid(True, which="major", linestyle=":", alpha=0.45)
+    ax.tick_params(labelsize=9)
+
+    if lum_fac is not None:
+        sec_y = ax.secondary_yaxis(
+            "right", functions=(lambda y: y * lum_fac, lambda y: y / lum_fac)
+        )
+        sec_y.set_ylabel(r"$\nu L_\nu$ ($\mathrm{erg\,s^{-1}}$)", fontsize=9.5)
+        sec_y.tick_params(labelsize=8.5)
+
+    # Top axis showing approximate photon energy in eV.
+    sec_x = ax.secondary_xaxis(
+        "top",
+        functions=(
+            lambda nu: nu * 4.135667696e-15,
+            lambda ev: ev / 4.135667696e-15,
+        ),
+    )
+    sec_x.set_xlabel("Photon Energy (eV)", fontsize=9, labelpad=4)
+    sec_x.tick_params(labelsize=8.5)
+
+    ax.legend(
+        frameon=True, facecolor="white", framealpha=0.88, fontsize=8.3, loc="best"
+    )
+    fig.tight_layout()
+
+    buf = io.BytesIO()
+    fig.savefig(buf, format="png", bbox_inches="tight")
+    plt.close(fig)
+    return buf.getvalue()
+
+
 def _normalize_person_author(
     author: dict[str, Any], *, is_first: bool = False
 ) -> dict[str, Any]:
@@ -3668,6 +4458,8 @@ def render_valency_latex(
     has_spectra_plot: bool = False,
     has_cutout_plot: bool = False,
     has_phase_space_plot: bool = False,
+    has_multiwavelength_lc: bool = False,
+    has_broadband_sed: bool = False,
     analysis_figures: list[dict[str, str]] | None = None,
 ) -> str:
     """Render a publication-style single-file LaTeX manuscript for Valency Hub."""
@@ -3803,6 +4595,45 @@ def render_valency_latex(
         tbl.extend([r"\bottomrule", r"\end{tabular}", r"\end{table}", ""])
         return tbl
 
+    def _multiwavelength_table_lines() -> list[str]:
+        mw = facts.get("multiwavelength") or {}
+        r_bands = mw.get("radio_bands") or []
+        x_bands = mw.get("xray_bands") or []
+        if not r_bands and not x_bands:
+            return []
+        tbl = [
+            r"\begin{table}[htbp]",
+            r"\centering",
+            rf"\caption{{Multi-wavelength (radio/sub-mm and X-ray) observations of {escape_latex(facts['obj_id'])}.}}",
+            r"\label{tab:multiwavelength}",
+            r"\begin{tabular}{llcccc}",
+            r"\toprule",
+            r"Regime & Band & Freq. / Energy & $N_{\mathrm{det}}$ & Peak Flux & Peak $\nu L_\nu$ ($\mathrm{erg\,s^{-1}}$) \\",
+            r"\midrule",
+        ]
+        for rb in r_bands:
+            lum_s = (
+                f"{rb['peak_nu_l_nu_erg_s']:.2e}"
+                if rb.get("peak_nu_l_nu_erg_s") is not None
+                else "--"
+            )
+            tbl.append(
+                rf"Radio & {escape_latex(str(rb['filter']))} & {rb['freq_ghz']} GHz & "
+                rf"{rb['n_detections']} & {rb['peak_flux_mjy']:.3g} mJy & {lum_s} \\"
+            )
+        for xb in x_bands:
+            lum_s = (
+                f"{xb['peak_nu_l_nu_erg_s']:.2e}"
+                if xb.get("peak_nu_l_nu_erg_s") is not None
+                else "--"
+            )
+            tbl.append(
+                rf"X-ray & {escape_latex(str(xb['filter']))} & {xb['energy_kev']} keV & "
+                rf"{xb['n_detections']} & {xb['peak_nu_f_nu_erg_s_cm2']:.2e} cgs & {lum_s} \\"
+            )
+        tbl.extend([r"\bottomrule", r"\end{tabular}", r"\end{table}", ""])
+        return tbl
+
     def _spectroscopy_table_lines() -> list[str]:
         if not facts.get("spectroscopy"):
             return []
@@ -3913,6 +4744,19 @@ def render_valency_latex(
                     ]
                 )
             lines.extend(_photometry_table_lines())
+            if has_multiwavelength_lc:
+                lines.extend(
+                    [
+                        r"\begin{figure}[htbp]",
+                        r"\centering",
+                        r"\includegraphics[width=0.92\textwidth]{figures/multiwavelength_lc.png}",
+                        rf"\caption{{Multi-wavelength light curve of {escape_latex(facts['obj_id'])} spanning X-ray, optical/UV, and radio/sub-mm bands where available.}}",
+                        r"\label{fig:multiwavelength_lc}",
+                        r"\end{figure}",
+                        "",
+                    ]
+                )
+            lines.extend(_multiwavelength_table_lines())
             if has_spectra_plot:
                 lines.extend(
                     [
@@ -3927,6 +4771,18 @@ def render_valency_latex(
                 )
             lines.extend(_spectroscopy_table_lines())
         elif key == "interpretation":
+            if has_broadband_sed:
+                lines.extend(
+                    [
+                        r"\begin{figure}[htbp]",
+                        r"\centering",
+                        r"\includegraphics[width=0.90\textwidth]{figures/broadband_sed.png}",
+                        rf"\caption{{Broadband multi-wavelength spectral energy distribution ($\nu F_\nu$ and $\nu L_\nu$) of {escape_latex(facts['obj_id'])}.}}",
+                        r"\label{fig:broadband_sed}",
+                        r"\end{figure}",
+                        "",
+                    ]
+                )
             if has_phase_space_plot:
                 lines.extend(
                     [
@@ -4029,6 +4885,57 @@ def _photometry_csv(photometry: list[dict[str, Any]]) -> str:
     writer.writeheader()
     for row in sorted(photometry, key=lambda p: _finite(p.get("mjd")) or 0.0):
         writer.writerow({k: row.get(k) for k in fields})
+    return buf.getvalue()
+
+
+def _multiwavelength_csv(
+    photometry: list[dict[str, Any]], *, dl_mpc: float | None = None
+) -> str | None:
+    """Serialize radio/sub-mm and X-ray flux points as an ancillary CSV."""
+    rows = []
+    dl_cm = (dl_mpc * _MPC_TO_CM) if (dl_mpc is not None and dl_mpc > 0.0) else None
+    lum_fac = (4.0 * math.pi * dl_cm * dl_cm) if dl_cm is not None else None
+    for p in sorted(photometry, key=lambda x: _finite(x.get("mjd")) or 0.0):
+        mjd = _finite(p.get("mjd"))
+        if mjd is None:
+            continue
+        filt = str(p.get("filter") or "").strip()
+        regime = classify_filter_regime(filt)
+        if regime not in ("radio", "xray"):
+            continue
+        props = resolve_bandpass_properties(filt)
+        if props is None:
+            continue
+        freq_hz = _C_CGS / (props[0] * 1e-8)
+        f_nu, f_nu_err, is_limit = _phot_flux_cgs(p)
+        if f_nu is None or f_nu <= 0.0:
+            continue
+        nu_f = freq_hz * f_nu
+        rows.append(
+            {
+                "mjd": f"{mjd:.4f}",
+                "regime": regime,
+                "filter": filt,
+                "freq_hz": f"{freq_hz:.4e}",
+                "flux_mjy": f"{f_nu * 1e26:.5e}",
+                "fluxerr_mjy": (
+                    f"{f_nu_err * 1e26:.5e}" if f_nu_err is not None else ""
+                ),
+                "nu_f_nu_erg_s_cm2": f"{nu_f:.4e}",
+                "nu_l_nu_erg_s": (
+                    f"{lum_fac * nu_f:.4e}" if lum_fac is not None else ""
+                ),
+                "is_upper_limit": str(is_limit).lower(),
+                "instrument_name": p.get("instrument_name") or "",
+            }
+        )
+    if not rows:
+        return None
+    buf = io.StringIO()
+    fields = list(rows[0].keys())
+    writer = csv.DictWriter(buf, fieldnames=fields)
+    writer.writeheader()
+    writer.writerows(rows)
     return buf.getvalue()
 
 
@@ -4167,6 +5074,21 @@ def build_valency_bundle(
         if include_phase_space_plot
         else None
     )
+    mw_lc_bytes = (
+        render_multiwavelength_lc_png(
+            facts["obj_id"],
+            phot,
+            redshift=facts.get("redshift"),
+            dl_mpc=facts.get("luminosity_distance_mpc"),
+        )
+        if include_lightcurve_plot
+        else None
+    )
+    broadband_sed_bytes = (
+        render_broadband_sed_png(facts["obj_id"], phot, facts)
+        if include_lightcurve_plot
+        else None
+    )
 
     analysis_figures: list[dict[str, str]] = []
     analysis_figure_bytes: dict[str, bytes] = {}
@@ -4201,18 +5123,25 @@ def build_valency_bundle(
         has_spectra_plot=spectra_plot_bytes is not None,
         has_cutout_plot=cutout_plot_bytes is not None,
         has_phase_space_plot=phase_space_plot_bytes is not None,
+        has_multiwavelength_lc=mw_lc_bytes is not None,
+        has_broadband_sed=broadband_sed_bytes is not None,
         analysis_figures=analysis_figures,
     )
+    mw_info = facts.get("multiwavelength") or {}
+    has_mw_table = bool(mw_info.get("radio_bands") or mw_info.get("xray_bands"))
     n_tables = (
         1
         + (1 if facts.get("bands") else 0)
+        + (1 if has_mw_table else 0)
         + (1 if facts.get("spectroscopy") else 0)
         + (1 if facts.get("analyses") else 0)
     )
     n_figures = (
         int(cutout_plot_bytes is not None)
         + int(plot_bytes is not None)
+        + int(mw_lc_bytes is not None)
         + int(spectra_plot_bytes is not None)
+        + int(broadband_sed_bytes is not None)
         + int(phase_space_plot_bytes is not None)
         + len(analysis_figures)
     )
@@ -4243,6 +5172,9 @@ def build_valency_bundle(
         manuscript_files["ancillary/photometry.csv"] = _photometry_csv(phot).encode(
             "utf-8"
         )
+        mw_csv = _multiwavelength_csv(phot, dl_mpc=facts.get("luminosity_distance_mpc"))
+        if mw_csv:
+            manuscript_files["ancillary/multiwavelength.csv"] = mw_csv.encode("utf-8")
     for sp_idx, sp in enumerate(specs[:6], start=1):
         sp_csv = _spectrum_csv(sp)
         if sp_csv:
@@ -4256,8 +5188,12 @@ def build_valency_bundle(
         manuscript_files["figures/cutout.png"] = cutout_plot_bytes
     if plot_bytes is not None:
         manuscript_files["figures/lightcurve.png"] = plot_bytes
+    if mw_lc_bytes is not None:
+        manuscript_files["figures/multiwavelength_lc.png"] = mw_lc_bytes
     if spectra_plot_bytes is not None:
         manuscript_files["figures/spectra.png"] = spectra_plot_bytes
+    if broadband_sed_bytes is not None:
+        manuscript_files["figures/broadband_sed.png"] = broadband_sed_bytes
     if phase_space_plot_bytes is not None:
         manuscript_files["figures/phase_space.png"] = phase_space_plot_bytes
     for fig_path, fig_bytes in analysis_figure_bytes.items():
@@ -4317,6 +5253,8 @@ def build_valency_bundle(
         "has_spectra_plot": spectra_plot_bytes is not None,
         "has_cutout_plot": cutout_plot_bytes is not None,
         "has_phase_space_plot": phase_space_plot_bytes is not None,
+        "has_multiwavelength_lc": mw_lc_bytes is not None,
+        "has_broadband_sed": broadband_sed_bytes is not None,
         "analysis_plot_count": len(analysis_figures),
     }
 
