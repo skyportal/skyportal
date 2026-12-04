@@ -4,10 +4,9 @@ import pytest
 from playwright.sync_api import expect
 
 from skyportal.handlers.api.internal.altdata_info import cache as altdata_info_cache
-from skyportal.handlers.api.internal.annotations_info import (
-    cache as annotations_info_cache,
-)
 from skyportal.tests import api
+from skyportal.utils.annotations_info import cache as annotations_info_cache
+from skyportal.utils.annotations_info import cache_key as annotations_info_cache_key
 
 
 def _reveal_column(page, search_text):
@@ -65,7 +64,7 @@ def test_source_table_annotation_and_altdata_columns(
 
     # Clear the info caches so the new origin/key and altdata key are offered.
     del altdata_info_cache["altdata_info"]
-    del annotations_info_cache[f"annotations_info_by_group_{super_admin_user.id}"]
+    del annotations_info_cache[annotations_info_cache_key]
 
     page.goto(f"/become_user/{super_admin_user.id}")
     assert "localhost" in page.url
