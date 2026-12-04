@@ -515,6 +515,31 @@ def compute_blackbody_evolution(
                 )
                 sig_log_r = round(min(0.30, max(0.02, 1.4 * sig_log_t)), 3)
                 sig_log_l = round(min(0.30, max(0.03, 1.5 * sig_log_t)), 3)
+                # Check for near-IR excess (lambda_eff >= 9200 A) above the UV/optical blackbody.
+                nir_excess_mag = None
+                nir_excess_sigma = None
+                for w_a, nu_r, l_obs, l_err in zip(
+                    eff_waves, rest_freqs, rest_l_nu, rest_l_nu_err
+                ):
+                    if w_a < 9200.0:
+                        continue
+                    x_n = (_H_CGS * nu_r) / (_KB_CGS * t_bb)
+                    if 0.0 < x_n < 600.0:
+                        b_nu_n = (2.0 * _H_CGS * (nu_r**3) / (_C_CGS**2)) / math.expm1(
+                            x_n
+                        )
+                        l_pred = 4.0 * (math.pi**2) * (r_bb**2) * b_nu_n
+                        if l_pred > 0 and l_obs > l_pred:
+                            ex_mag = 2.5 * math.log10(l_obs / l_pred)
+                            ex_sig = (l_obs - l_pred) / max(l_err, 1e-30)
+                            if ex_mag >= 0.25 and ex_sig >= 2.5:
+                                if (
+                                    nir_excess_sigma is None
+                                    or ex_sig > nir_excess_sigma
+                                ):
+                                    nir_excess_mag = round(ex_mag, 2)
+                                    nir_excess_sigma = round(ex_sig, 1)
+
                 free_epochs.append(
                     {
                         "mjd": round(mjd_mean, 2),
@@ -533,6 +558,8 @@ def compute_blackbody_evolution(
                         "bands": bands_used,
                         "has_uv": has_uv,
                         "mode": "free_uv" if has_uv else "free_optical",
+                        "nir_excess_mag": nir_excess_mag,
+                        "nir_excess_sigma": nir_excess_sigma,
                     }
                 )
                 continue
@@ -597,6 +624,55 @@ def compute_blackbody_evolution(
     all_epochs = sorted(free_epochs + fixed_epochs, key=lambda e: e["mjd"])
     peak_ep = max(free_epochs, key=lambda e: e["luminosity_bol_erg_s"])
 
+    # Integrated bolometric radiated energy E_rad = integral L_bb(t) dt_rest.
+    radiated_energy_erg = None
+    if len(all_epochs) >= 2:
+        ts_sec = np.array([e["t_rest_days"] for e in all_epochs], dtype=float) * 86400.0
+        ls_cgs = np.array([e["luminosity_bol_erg_s"] for e in all_epochs], dtype=float)
+        e_rad = float(np.trapezoid(ls_cgs, ts_sec))
+        if math.isfinite(e_rad) and e_rad > 0:
+            radiated_energy_erg = float(f"{e_rad:.2e}")
+
+    # Early photospheric expansion speed (R_bb / c*t_rest) and post-max contraction slope.
+    early_expansion_v_c = None
+    contraction_powerlaw_index = None
+    pos_free = [e for e in free_epochs if e["t_rest_days"] > 0.2]
+    if pos_free:
+        first_pos = pos_free[0]
+        v_init = first_pos["radius_cm"] / (first_pos["t_rest_days"] * 86400.0 * _C_CGS)
+        if 0.001 <= v_init <= 1.5:
+            early_expansion_v_c = round(v_init, 3)
+        max_r_idx = max(range(len(pos_free)), key=lambda i: pos_free[i]["radius_cm"])
+        post_r = [
+            e
+            for e in pos_free[max_r_idx:]
+            if e["t_rest_days"] > 0.5 and e["radius_cm"] > 0
+        ]
+        if (
+            len(post_r) >= 4
+            and post_r[-1]["t_rest_days"] / post_r[0]["t_rest_days"] >= 2.0
+        ):
+            slope_r = float(
+                np.polyfit(
+                    np.log10([e["t_rest_days"] for e in post_r]),
+                    np.log10([e["radius_cm"] for e in post_r]),
+                    1,
+                )[0]
+            )
+            if math.isfinite(slope_r) and slope_r < -0.15:
+                contraction_powerlaw_index = round(-slope_r, 2)
+
+    nir_excess_eps = [e for e in free_epochs if e.get("nir_excess_mag") is not None]
+    nir_excess = (
+        {
+            "n_epochs": len(nir_excess_eps),
+            "max_excess_mag": max(e["nir_excess_mag"] for e in nir_excess_eps),
+            "first_t_rest_days": nir_excess_eps[0]["t_rest_days"],
+        }
+        if nir_excess_eps
+        else None
+    )
+
     # Cooling rate d(log10 T_bb) / dt_rest across UV-anchored epochs (or all free epochs).
     rate_pool = uv_epochs if len(uv_epochs) >= 3 else free_epochs
     cooling_rate = None
@@ -618,6 +694,10 @@ def compute_blackbody_evolution(
         "peak_radius_cm": peak_ep["radius_cm"],
         "peak_log_r_bb": peak_ep["log_r_bb"],
         "peak_mjd": peak_ep["mjd"],
+        "radiated_energy_erg": radiated_energy_erg,
+        "early_expansion_v_c": early_expansion_v_c,
+        "contraction_powerlaw_index": contraction_powerlaw_index,
+        "nir_excess": nir_excess,
         "cooling_rate_dex_per_day": cooling_rate,
         "boom_thermal": boom_thermal,
         "free_epochs": free_epochs,
@@ -1027,8 +1107,10 @@ def analyze_tde_spectroscopy(
     first_mjd: float | None = None,
     ebv: float | None = None,
     annotations: list[dict[str, Any]] | None = None,
+    is_nuclear_or_tde: bool = True,
 ) -> dict[str, Any] | None:
-    """Perform host + blackbody spectral decomposition and [O III] 5007 AGN upper-limit check."""
+    """Perform host + blackbody spectral decomposition, [O III] AGN check (for nuclear/TDE
+    sources), and star-forming host line diagnostics (Balmer A_V, SFR, Curti+2017 metallicity)."""
     if not spectroscopy or redshift is None or redshift <= 0.0:
         return None
 
@@ -1272,6 +1354,104 @@ def analyze_tde_spectroscopy(
                 }
             )
 
+    # Star-forming host galaxy emission-line diagnostics (Balmer A_V, SFR(Ha), Curti+2017 O3N2/N2).
+    def _measure_narrow_line(
+        w_arr: np.ndarray,
+        f_arr: np.ndarray,
+        rest_a: float,
+        neighbors: tuple[float, ...] = (),
+    ) -> tuple[float | None, float | None, bool]:
+        w_m = (w_arr >= rest_a - 65.0) & (w_arr <= rest_a + 65.0)
+        if int(np.sum(w_m)) < 15:
+            return None, None, False
+        xw, yw = w_arr[w_m], f_arr[w_m]
+        sb = (np.abs(xw - rest_a) >= 10.0) & (np.abs(xw - rest_a) <= 60.0)
+        for nb in neighbors:
+            sb &= np.abs(xw - nb) >= 10.0
+        core = np.abs(xw - rest_a) <= 6.0
+        if int(np.sum(sb)) < 6 or int(np.sum(core)) < 2:
+            return None, None, False
+        c = np.polyfit(xw[sb] - rest_a, yw[sb], 1)
+        cont0 = float(c[-1])
+        rsb = yw[sb] - np.polyval(c, xw[sb] - rest_a)
+        sig_c = max(
+            1.4826 * float(np.median(np.abs(rsb - np.median(rsb)))),
+            1e-4 * abs(cont0),
+        )
+        dlam_o = float(np.median(np.diff(xw))) * zp1
+        f_l = float(np.sum(yw[core] - np.polyval(c, xw[core] - rest_a)) * dlam_o)
+        sig_l = max(2.1 * zp1, dlam_o)
+        n_eff = max(math.sqrt(2.0 * math.pi) * sig_l / max(dlam_o, 0.1), 1.0)
+        f_err = sig_c * dlam_o * math.sqrt(n_eff)
+        if f_err <= 0 or not math.isfinite(f_err) or f_l <= 3.0 * f_err:
+            return None, None, False
+        ew = round((f_l / zp1) / cont0, 2) if cont0 > 0 else None
+        is_cal = 1e-21 <= abs(cont0) <= 1e-11
+        return f_l, ew, is_cal
+
+    host_sf: dict[str, Any] | None = None
+    sf_fluxes: dict[str, float] = {}
+    sf_ews: dict[str, float] = {}
+    sf_cal = False
+    for lname, lrest, nbs in (
+        ("Hbeta", 4861.3, ()),
+        ("[O III] 5007", 5006.8, (4958.9,)),
+        ("Halpha", 6562.8, (6548.0, 6583.5)),
+        ("[N II] 6584", 6583.5, (6548.0, 6562.8)),
+    ):
+        fl, ew, cal = _measure_narrow_line(w_r, f_o, lrest, nbs)
+        if fl is not None:
+            sf_fluxes[lname] = fl
+            if ew is not None:
+                sf_ews[lname] = ew
+            sf_cal = sf_cal or cal
+    if "Halpha" in sf_fluxes or ("[O III] 5007" in sf_fluxes and not is_nuclear_or_tde):
+        host_sf = {"lines_detected": sorted(sf_fluxes.keys()), "ew_rest_a": sf_ews}
+        av_host = None
+        if "Halpha" in sf_fluxes and "Hbeta" in sf_fluxes and sf_fluxes["Hbeta"] > 0:
+            ratio_ab = sf_fluxes["Halpha"] / sf_fluxes["Hbeta"]
+            ebv_balmer = max(
+                0.0, (2.5 / 1.074) * math.log10(max(ratio_ab / 2.86, 1e-3))
+            )
+            av_host = round(3.1 * ebv_balmer, 2)
+            host_sf["balmer_ha_hb_ratio"] = round(ratio_ab, 2)
+            host_sf["balmer_av_mag"] = av_host
+        if sf_cal and "Halpha" in sf_fluxes and dl_mpc is not None and dl_mpc > 0:
+            dl_cm = dl_mpc * _MPC_TO_CM
+            a_ha = (0.818 * av_host) if av_host is not None else 0.0
+            l_ha = (
+                4.0
+                * math.pi
+                * (dl_cm**2)
+                * sf_fluxes["Halpha"]
+                * (10.0 ** (0.4 * a_ha))
+            )
+            # Kennicutt (1998) converted to Chabrier IMF (~5.3e-42 M_sun/yr per erg/s).
+            host_sf["sfr_ha_msun_yr"] = round(5.3e-42 * l_ha, 3)
+        # Curti et al. (2017) strong-line O3N2 / N2 metallicity (12 + log[O/H]).
+        if (
+            "[O III] 5007" in sf_fluxes
+            and "Hbeta" in sf_fluxes
+            and "[N II] 6584" in sf_fluxes
+            and "Halpha" in sf_fluxes
+            and sf_fluxes["Hbeta"] > 0
+            and sf_fluxes["Halpha"] > 0
+            and sf_fluxes["[N II] 6584"] > 0
+        ):
+            o3n2 = math.log10(
+                (sf_fluxes["[O III] 5007"] / sf_fluxes["Hbeta"])
+                / (sf_fluxes["[N II] 6584"] / sf_fluxes["Halpha"])
+            )
+            # Curti+2017 Table 4 linear O3N2 calibration: 12+log(O/H) ~ 8.73 - 0.32 * O3N2
+            host_sf["metallicity_12_log_oh_o3n2"] = round(8.73 - 0.32 * o3n2, 2)
+        elif (
+            "[N II] 6584" in sf_fluxes
+            and "Halpha" in sf_fluxes
+            and sf_fluxes["Halpha"] > 0
+        ):
+            n2 = math.log10(sf_fluxes["[N II] 6584"] / sf_fluxes["Halpha"])
+            host_sf["metallicity_12_log_oh_n2"] = round(8.90 + 0.57 * n2, 2)
+
     is_featureless = (
         all(d["featureless"] for d in decompositions) if decompositions else None
     )
@@ -1286,6 +1466,7 @@ def analyze_tde_spectroscopy(
             if host_sp is not None
             else None
         ),
+        "is_nuclear_or_tde": is_nuclear_or_tde,
         "is_featureless": is_featureless,
         "oiii_5007_detected": oiii_detected,
         "oiii_5007_ew_limit_a": oiii_ew_limit_a,
@@ -1294,10 +1475,15 @@ def analyze_tde_spectroscopy(
         "agn_bol_lum_limit_erg_s": agn_bol_limit_erg_s,
         "wise_w1_minus_w2": w1_minus_w2,
         "radiative_agn_ruled_out": (
-            (not oiii_detected)
-            and (w1_minus_w2 is None or w1_minus_w2 < 0.8)
-            and (agn_bol_limit_erg_s is None or agn_bol_limit_erg_s < 1e44)
+            (
+                (not oiii_detected)
+                and (w1_minus_w2 is None or w1_minus_w2 < 0.8)
+                and (agn_bol_limit_erg_s is None or agn_bol_limit_erg_s < 1e44)
+            )
+            if is_nuclear_or_tde
+            else None
         ),
+        "host_star_formation": host_sf,
         "decompositions": [
             {k: v for k, v in d.items() if not k.startswith("_plot_")}
             for d in decompositions
@@ -2108,4 +2294,758 @@ def build_multi_source_comparison(
         "bundle_bytes": zip_buf.getvalue(),
         "tar_bytes": tarball["tar_bytes"],
         "license": license_name,
+    }
+
+
+# ---------------------------------------------------------------------------
+# 9. Optical vs. UV Spectrum Selection & Dedicated UV+Optical SED Figure
+# ---------------------------------------------------------------------------
+
+_HIGH_QUALITY_OPTICAL_INSTS = frozenset(
+    {
+        "lris",
+        "fors2",
+        "fors2_vlt",
+        "gmos",
+        "dbsp",
+        "imacs",
+        "ghts",
+        "alfosc",
+        "kast",
+        "binospec",
+        "xshooter",
+        "efosc2",
+        "deveny",
+        "lmi",
+        "osiris",
+        "mods",
+        "wifes",
+    }
+)
+
+
+def _spec_optical_quality(
+    sp: dict[str, Any], pairs: list[tuple[float, float]]
+) -> tuple[int, float, int]:
+    """Rank optical spectra by spectrograph quality, wavelength span, and pixel count."""
+    inst = spec_instrument_name(sp).lower()
+    is_hq = 1 if any(k in inst for k in _HIGH_QUALITY_OPTICAL_INSTS) else 0
+    is_low = -1 if ("sedm" in inst or "sprat" in inst or "floyds" in inst) else 0
+    span = float(pairs[-1][0] - pairs[0][0]) if pairs else 0.0
+    return (is_hq + is_low, round(span, -2), len(pairs))
+
+
+def select_optical_and_uv_spectra(
+    valid_specs: list[tuple[dict[str, Any], list[tuple[float, float]]]],
+    *,
+    max_optical: int = 4,
+) -> tuple[
+    list[tuple[dict[str, Any], list[tuple[float, float]]]],
+    list[tuple[dict[str, Any], list[tuple[float, float]]]],
+]:
+    """Split valid spectra into genuine optical spectra and FUV/NUV spectra, and pick
+    up to ``max_optical`` phase-spaced optical epochs preferring wide-band spectrographs."""
+    uv_specs: list[tuple[dict[str, Any], list[tuple[float, float]]]] = []
+    opt_specs: list[tuple[dict[str, Any], list[tuple[float, float]]]] = []
+    other_specs: list[tuple[dict[str, Any], list[tuple[float, float]]]] = []
+
+    for sp, pairs in valid_specs:
+        w_lo, w_hi = pairs[0][0], pairs[-1][0]
+        inst = spec_instrument_name(sp).lower()
+        if w_hi <= 3500.0 or (
+            w_lo < 2600.0 and any(k in inst for k in ("cos", "stis", "uv"))
+        ):
+            uv_specs.append((sp, pairs))
+        elif w_lo < 5500.0 and w_hi > 6000.0 and (w_hi - w_lo) >= 2200.0:
+            opt_specs.append((sp, pairs))
+        else:
+            other_specs.append((sp, pairs))
+
+    pool = opt_specs if opt_specs else (other_specs if other_specs else valid_specs)
+    # Deduplicate same date + instrument, keeping widest/best spectrum.
+    dedup: dict[tuple[str, str], tuple[dict[str, Any], list[tuple[float, float]]]] = {}
+    for sp, pairs in pool:
+        key = (str(sp.get("observed_at") or "")[:10], spec_instrument_name(sp).lower())
+        prev = dedup.get(key)
+        if prev is None or _spec_optical_quality(sp, pairs) > _spec_optical_quality(
+            prev[0], prev[1]
+        ):
+            dedup[key] = (sp, pairs)
+    ordered = sorted(dedup.values(), key=lambda x: str(x[0].get("observed_at") or ""))
+
+    # Prefer high-quality wide-band spectra when >= max_optical are available.
+    hq_only = [it for it in ordered if _spec_optical_quality(it[0], it[1])[0] > 0]
+    if len(hq_only) >= max_optical:
+        ordered = hq_only
+
+    if len(ordered) > max_optical:
+        idxs = sorted(
+            {
+                0,
+                len(ordered) // 3,
+                (2 * len(ordered)) // 3,
+                len(ordered) - 1,
+            }
+        )
+        chosen = [ordered[i] for i in idxs]
+    else:
+        chosen = ordered
+    return chosen, uv_specs
+
+
+def render_uv_spectrum_png(
+    obj_id: str,
+    spectroscopy: list[dict[str, Any]],
+    *,
+    redshift: float | None = None,
+    ebv: float | None = None,
+    bb_evolution: dict[str, Any] | None = None,
+) -> bytes | None:
+    """Render a dedicated FUV/NUV (+ contemporaneous optical) spectrum with blackbody overlay."""
+    from astropy.time import Time
+
+    uv_items: list[tuple[dict[str, Any], np.ndarray, np.ndarray]] = []
+    opt_items: list[tuple[dict[str, Any], np.ndarray, np.ndarray]] = []
+    zp1 = (1.0 + redshift) if (redshift is not None and redshift > 0.0) else 1.0
+    ebv_val = ebv if (ebv is not None and ebv > 0.0) else 0.0
+
+    for sp in spectroscopy or []:
+        w = np.asarray(sp.get("wavelengths") or [], dtype=float)
+        f = np.asarray(sp.get("fluxes") or [], dtype=float)
+        if len(w) < 20 or len(w) != len(f):
+            continue
+        good = np.isfinite(w) & np.isfinite(f)
+        if int(np.sum(good)) < 20:
+            continue
+        w, f = w[good], f[good]
+        order = np.argsort(w)
+        w, f = w[order], f[order]
+        if ebv_val > 0.0:
+            f = f * (10.0 ** (0.4 * _ccm89_a_lambda(w, ebv_val)))
+        inst = spec_instrument_name(sp).lower()
+        if w[-1] <= 3500.0 or (
+            w[0] < 2600.0 and any(k in inst for k in ("cos", "stis", "uv"))
+        ):
+            uv_items.append((sp, w, f))
+        elif w[0] < 5200.0 and w[-1] > 6500.0:
+            opt_items.append((sp, w, f))
+
+    if not uv_items:
+        return None
+
+    # Find median MJD of UV spectra to grab nearest contemporaneous optical spectrum & BB T_bb.
+    uv_mjds: list[float] = []
+    for sp, _, _ in uv_items:
+        if sp.get("observed_at"):
+            try:
+                uv_mjds.append(float(Time(str(sp["observed_at"])).mjd))
+            except Exception:
+                pass
+    uv_mjd = float(np.median(uv_mjds)) if uv_mjds else None
+
+    near_opt = None
+    if uv_mjd is not None and opt_items:
+        best_dt = 6.0
+        for sp, w, f in opt_items:
+            if not sp.get("observed_at"):
+                continue
+            try:
+                dt = abs(float(Time(str(sp["observed_at"])).mjd) - uv_mjd)
+            except Exception:
+                continue
+            if dt < best_dt:
+                best_dt = dt
+                near_opt = (sp, w, f)
+
+    import matplotlib
+
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+
+    fig, ax = plt.subplots(figsize=(8.4, 4.4), dpi=200)
+    palette = ["#1f4e79", "#b03a2e", "#1e8449"]
+    all_w_rest: list[float] = []
+    ref_flux_scale: list[tuple[float, float]] = []
+
+    for idx, (sp, w, f) in enumerate(uv_items[:3]):
+        wr = w / zp1
+        # Mask strong geocoronal Ly-alpha (1205-1226 A obs) and O I (1298-1312 A obs).
+        geo = ((w >= 1205.0) & (w <= 1226.0)) | ((w >= 1298.0) & (w <= 1312.0))
+        keep = ~geo
+        wr_k, f_k = wr[keep], f[keep]
+        if len(wr_k) < 10:
+            wr_k, f_k = wr, f
+        # Bin high-res COS/STIS spectra to ~250 bins for clean continuum display.
+        if len(wr_k) > 300:
+            step = max(len(wr_k) // 250, 2)
+            n_b = len(wr_k) // step
+            wb = wr_k[: n_b * step].reshape(n_b, step).mean(axis=1)
+            fb = np.median(f_k[: n_b * step].reshape(n_b, step), axis=1)
+        else:
+            wb, fb = wr_k, f_k
+        y_plot = wb * fb
+        pos = y_plot[y_plot > 0]
+        if len(pos) < 5:
+            continue
+        p98 = float(np.percentile(pos, 98))
+        y_clip = np.clip(y_plot, 0.0, 1.3 * p98)
+        lbl = f"{spec_instrument_name(sp)} ({str(sp.get('observed_at') or '')[:10]})"
+        ax.plot(wb, y_clip, color=palette[idx % len(palette)], lw=1.1, label=lbl)
+        all_w_rest.extend([float(wb[0]), float(wb[-1])])
+        ref_flux_scale.append((float(np.median(wb)), float(np.median(pos))))
+
+    if near_opt is not None:
+        sp_o, wo, fo = near_opt
+        wro = wo / zp1
+        yo = wro * fo
+        pos_o = yo[yo > 0]
+        if len(pos_o) > 10 and ref_flux_scale:
+            # Only overlay optical spectrum if on comparable physical flux scale.
+            med_uv = ref_flux_scale[0][1]
+            med_opt = float(np.median(pos_o))
+            if 1e-3 <= (med_opt / max(med_uv, 1e-30)) <= 1e3:
+                ax.plot(
+                    wro,
+                    np.clip(yo, 0.0, 2.0 * max(med_uv, med_opt)),
+                    color="#444444",
+                    lw=0.9,
+                    alpha=0.85,
+                    label=f"{spec_instrument_name(sp_o)} ({str(sp_o.get('observed_at') or '')[:10]})",
+                )
+                all_w_rest.extend([float(wro[0]), float(wro[-1])])
+
+    if not all_w_rest:
+        plt.close(fig)
+        return None
+
+    # Overlay contemporaneous photometric blackbody T_bb if available.
+    if (
+        bb_evolution
+        and bb_evolution.get("free_epochs")
+        and uv_mjd is not None
+        and ref_flux_scale
+    ):
+        near_bb = min(bb_evolution["free_epochs"], key=lambda e: abs(e["mjd"] - uv_mjd))
+        if abs(near_bb["mjd"] - uv_mjd) <= 10.0:
+            t_bb = float(near_bb["temperature_k"])
+            w_grid = np.linspace(min(all_w_rest), max(all_w_rest), 300)
+            bb_lam_f = w_grid * _planck_f_lambda(w_grid, t_bb)
+            w_ref, y_ref = ref_flux_scale[0]
+            bb_at_ref = float(np.interp(w_ref, w_grid, bb_lam_f))
+            if bb_at_ref > 0:
+                ax.plot(
+                    w_grid,
+                    bb_lam_f * (y_ref / bb_at_ref),
+                    color="#d62728",
+                    ls="--",
+                    lw=1.3,
+                    label=f"Blackbody ($T={t_bb:.0f}$ K)",
+                )
+
+    for line_lbl, rest_w in (
+        (r"Ly$\alpha$", 1215.7),
+        ("N V", 1240.0),
+        ("Si IV", 1400.0),
+        ("C IV", 1549.0),
+        ("C III]", 1909.0),
+        ("Mg II", 2798.0),
+    ):
+        if min(all_w_rest) + 40.0 < rest_w < max(all_w_rest) - 40.0:
+            ax.axvline(rest_w, color="#999999", ls=":", lw=0.7, alpha=0.6)
+            ax.text(
+                rest_w,
+                0.96,
+                line_lbl,
+                transform=ax.get_xaxis_transform(),
+                ha="center",
+                va="top",
+                fontsize=7.5,
+                color="#555555",
+            )
+
+    ax.set_xlabel(r"Rest-frame Wavelength ($\mathrm{\AA}$)", fontsize=10)
+    ax.set_ylabel(r"$\lambda F_\lambda$ (flux units)", fontsize=10)
+    ax.set_title(f"{obj_id} Ultraviolet (+ Optical) Spectroscopy", fontsize=11)
+    ax.legend(fontsize=8.2, frameon=True, loc="upper right")
+    ax.grid(True, ls=":", alpha=0.4)
+    fig.tight_layout()
+
+    buf = io.BytesIO()
+    fig.savefig(buf, format="png", bbox_inches="tight")
+    plt.close(fig)
+    return buf.getvalue()
+
+
+# ---------------------------------------------------------------------------
+# 10. Late-Time Intermediate-Width / Double-Peaked H & He Velocity Profiles
+# ---------------------------------------------------------------------------
+
+
+def analyze_late_emission_profiles(
+    spectroscopy: list[dict[str, Any]],
+    *,
+    redshift: float | None,
+    first_mjd: float | None = None,
+    min_phase_rest_days: float = 30.0,
+) -> dict[str, Any] | None:
+    """Stack late-time optical spectra and search for intermediate-width, velocity-shifted,
+    or double-peaked Halpha, He I 5876, and He II 4686 emission (Perley et al. §3.5)."""
+    if not spectroscopy or redshift is None or redshift <= 0.0 or first_mjd is None:
+        return None
+
+    from astropy.time import Time
+    from scipy.optimize import least_squares
+
+    zp1 = 1.0 + redshift
+    c_km_s = 299792.458
+    late_specs: list[tuple[float, np.ndarray, np.ndarray]] = []
+
+    for sp in spectroscopy:
+        if not sp.get("observed_at"):
+            continue
+        try:
+            sp_mjd = float(Time(str(sp["observed_at"])).mjd)
+        except Exception:
+            continue
+        t_rest = (sp_mjd - first_mjd) / zp1
+        if t_rest < min_phase_rest_days or t_rest > 120.0:
+            continue
+        w = np.asarray(sp.get("wavelengths") or [], dtype=float)
+        f = np.asarray(sp.get("fluxes") or [], dtype=float)
+        if len(w) < 150 or len(w) != len(f):
+            continue
+        good = np.isfinite(w) & np.isfinite(f)
+        if int(np.sum(good)) < 150:
+            continue
+        w, f = w[good], f[good]
+        order = np.argsort(w)
+        w, f = w[order], f[order]
+        if w[0] > 5000.0 or w[-1] < 6500.0:
+            continue
+        inst = spec_instrument_name(sp).lower()
+        if "sedm" in inst:
+            continue
+        late_specs.append((t_rest, w / zp1, f))
+
+    if not late_specs:
+        return None
+
+    v_grid = np.linspace(-12000.0, 8000.0, 200)
+    line_defs = (
+        ("Halpha", 6562.8),
+        ("He I 5876", 5875.6),
+        ("He II 4686", 4685.7),
+    )
+
+    lines_out: list[dict[str, Any]] = []
+    plot_panels: list[dict[str, Any]] = []
+
+    for lname, rest_a in line_defs:
+        stack_rows = []
+        for _, wr, fr in late_specs:
+            lo_a = rest_a * (1.0 - 15000.0 / c_km_s)
+            hi_a = rest_a * (1.0 + 11000.0 / c_km_s)
+            if wr[0] > lo_a or wr[-1] < hi_a:
+                continue
+            m = (wr >= lo_a) & (wr <= hi_a)
+            if int(np.sum(m)) < 30:
+                continue
+            xw, yw = wr[m], fr[m]
+            v = c_km_s * (xw - rest_a) / rest_a
+            # Continuum from far wings (-14000..-10000 and +5000..+10000 km/s).
+            sb = ((v >= -14000.0) & (v <= -9500.0)) | ((v >= 4500.0) & (v <= 10000.0))
+            if int(np.sum(sb)) < 8:
+                continue
+            coeffs = np.polyfit(v[sb], yw[sb], 1)
+            cont = np.polyval(coeffs, v)
+            c0 = float(np.median(cont))
+            if not math.isfinite(c0) or c0 <= 0:
+                continue
+            norm_excess = (yw - cont) / c0
+            stack_rows.append(np.interp(v_grid, v, norm_excess))
+
+        if not stack_rows:
+            continue
+        y_stack = np.median(np.vstack(stack_rows), axis=0)
+        sb_g = (v_grid <= -9500.0) | (v_grid >= 4500.0)
+        sig_n = max(
+            1.4826 * float(np.median(np.abs(y_stack[sb_g] - np.median(y_stack[sb_g])))),
+            1e-3,
+        )
+
+        in_fit = (v_grid >= -10000.0) & (v_grid <= 5000.0)
+        vf, yf = v_grid[in_fit], y_stack[in_fit]
+        n = len(vf)
+        chi2_0 = float(np.sum((yf / sig_n) ** 2))
+        bic_0 = n * math.log(max(chi2_0 / n, 1e-12))
+
+        pk_i = int(np.argmax(yf))
+        amp0 = max(float(yf[pk_i]), sig_n)
+        if amp0 < 2.5 * sig_n:
+            continue
+
+        # 1-Gaussian intermediate-width emission fit (FWHM ~ 500-6000 km/s -> sigma 210-2550 km/s).
+        res1 = least_squares(
+            lambda p: (p[0] * np.exp(-0.5 * ((vf - p[1]) / p[2]) ** 2) - yf) / sig_n,
+            x0=[amp0, float(vf[pk_i]), 900.0],
+            bounds=([0.0, -9000.0, 200.0], [10.0, 3500.0, 2800.0]),
+            max_nfev=400,
+        )
+        chi2_1 = float(np.sum(res1.fun**2))
+        bic_1 = n * math.log(max(chi2_1 / n, 1e-12)) + 3.0 * math.log(n)
+        if bic_0 - bic_1 < 8.0:
+            continue
+
+        a1, mu1, s1 = [float(x) for x in res1.x]
+        model1 = a1 * np.exp(-0.5 * ((vf - mu1) / s1) ** 2)
+        resid1 = yf - model1
+        pk2_i = int(np.argmax(resid1))
+        components = [
+            {
+                "velocity_km_s": round(mu1, 0),
+                "fwhm_km_s": round(2.3548 * s1, 0),
+                "amplitude": round(a1, 3),
+                "snr": round(a1 / sig_n, 1),
+            }
+        ]
+        best_model = model1
+        is_double = False
+
+        # Test 2-Gaussian double-peaked fit if a second separated peak (> 2500 km/s away) stands out.
+        if (
+            float(resid1[pk2_i]) >= 1.8 * sig_n
+            and abs(float(vf[pk2_i]) - mu1) >= 2200.0
+        ):
+            res2 = least_squares(
+                lambda p: (
+                    (
+                        p[0] * np.exp(-0.5 * ((vf - p[1]) / p[2]) ** 2)
+                        + p[3] * np.exp(-0.5 * ((vf - p[4]) / p[5]) ** 2)
+                        - yf
+                    )
+                    / sig_n
+                ),
+                x0=[
+                    a1,
+                    mu1,
+                    s1,
+                    max(float(resid1[pk2_i]), sig_n),
+                    float(vf[pk2_i]),
+                    900.0,
+                ],
+                bounds=(
+                    [0.0, -9000.0, 200.0, 0.0, -9000.0, 200.0],
+                    [10.0, 3500.0, 2800.0, 10.0, 3500.0, 2800.0],
+                ),
+                max_nfev=600,
+            )
+            chi2_2 = float(np.sum(res2.fun**2))
+            bic_2 = n * math.log(max(chi2_2 / n, 1e-12)) + 6.0 * math.log(n)
+            b1, m1, sg1, b2, m2, sg2 = [float(x) for x in res2.x]
+            if (
+                bic_1 - bic_2 >= 8.0
+                and abs(m2 - m1) >= 2500.0
+                and min(b1, b2) >= 1.8 * sig_n
+            ):
+                is_double = True
+                best_model = b1 * np.exp(-0.5 * ((vf - m1) / sg1) ** 2) + b2 * np.exp(
+                    -0.5 * ((vf - m2) / sg2) ** 2
+                )
+                components = sorted(
+                    [
+                        {
+                            "velocity_km_s": round(m1, 0),
+                            "fwhm_km_s": round(2.3548 * sg1, 0),
+                            "amplitude": round(b1, 3),
+                            "snr": round(b1 / sig_n, 1),
+                        },
+                        {
+                            "velocity_km_s": round(m2, 0),
+                            "fwhm_km_s": round(2.3548 * sg2, 0),
+                            "amplitude": round(b2, 3),
+                            "snr": round(b2 / sig_n, 1),
+                        },
+                    ],
+                    key=lambda c: c["velocity_km_s"],
+                )
+
+        lines_out.append(
+            {
+                "line": lname,
+                "rest_wavelength_a": rest_a,
+                "n_stacked_spectra": len(stack_rows),
+                "double_peaked": is_double,
+                "velocity_separation_km_s": (
+                    round(
+                        abs(
+                            components[1]["velocity_km_s"]
+                            - components[0]["velocity_km_s"]
+                        ),
+                        0,
+                    )
+                    if is_double
+                    else None
+                ),
+                "components": components,
+            }
+        )
+        plot_panels.append(
+            {
+                "line": lname,
+                "v": vf.tolist(),
+                "y": yf.tolist(),
+                "model": best_model.tolist(),
+                "components": components,
+            }
+        )
+
+    if not lines_out:
+        return None
+    phases = [t for t, _, _ in late_specs]
+    return {
+        "n_late_spectra": len(late_specs),
+        "phase_range_rest_days": [round(min(phases), 1), round(max(phases), 1)],
+        "lines": lines_out,
+        "_plot_panels": plot_panels,
+    }
+
+
+def render_late_emission_profiles_png(
+    obj_id: str,
+    profile_result: dict[str, Any] | None,
+) -> bytes | None:
+    """Render stacked velocity-space emission profiles around Halpha / He I / He II."""
+    panels = (profile_result or {}).get("_plot_panels") or []
+    if not panels:
+        return None
+
+    import matplotlib
+
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+
+    n = len(panels)
+    fig, axes = plt.subplots(
+        n, 1, sharex=True, figsize=(7.4, max(3.2, 2.0 * n + 0.8)), dpi=200
+    )
+    if n == 1:
+        axes = [axes]
+    plt.subplots_adjust(hspace=0.08)
+
+    for idx, p in enumerate(panels):
+        ax = axes[idx]
+        v = np.array(p["v"])
+        ax.step(
+            v,
+            p["y"],
+            where="mid",
+            color="#222222",
+            lw=0.95,
+            label="Stacked data" if idx == 0 else None,
+        )
+        ax.plot(
+            v,
+            p["model"],
+            color="#d62728",
+            lw=1.2,
+            label="Gaussian model" if idx == 0 else None,
+        )
+        ax.axhline(0.0, color="#888888", ls=":", lw=0.8)
+        ax.axvline(0.0, color="#1f77b4", ls="--", lw=0.8, alpha=0.65)
+        for comp in p["components"]:
+            ax.axvline(
+                comp["velocity_km_s"], color="#d62728", ls=":", lw=0.9, alpha=0.8
+            )
+        comp_txt = ", ".join(f"{c['velocity_km_s']:+.0f} km/s" for c in p["components"])
+        ax.text(
+            0.02,
+            0.88,
+            f"{p['line']} ({comp_txt})",
+            transform=ax.transAxes,
+            ha="left",
+            va="top",
+            fontsize=8.5,
+            fontweight="bold",
+            bbox={"facecolor": "white", "alpha": 0.82, "edgecolor": "none", "pad": 1.2},
+        )
+        ax.set_ylabel("Excess / Cont.", fontsize=8.5)
+        ax.grid(True, ls=":", alpha=0.35)
+
+    pr = profile_result.get("phase_range_rest_days") or [0, 0]
+    axes[0].legend(fontsize=8.2, loc="upper right", frameon=True)
+    axes[0].set_title(
+        f"{obj_id} Late-Time Stacked Emission Velocity Profiles (+{pr[0]:.0f}–{pr[1]:.0f} d)",
+        fontsize=10.5,
+    )
+    axes[-1].set_xlabel(
+        r"Velocity relative to host rest frame (km s$^{-1}$)", fontsize=10
+    )
+    fig.tight_layout()
+
+    buf = io.BytesIO()
+    fig.savefig(buf, format="png", bbox_inches="tight")
+    plt.close(fig)
+    return buf.getvalue()
+
+
+# ---------------------------------------------------------------------------
+# 11. Multi-Epoch Radio Chevalier (1998) SSA Shock Evolution & CSM Density
+# ---------------------------------------------------------------------------
+
+
+def compute_radio_ssa_evolution(
+    photometry: list[dict[str, Any]],
+    *,
+    redshift: float | None,
+    dl_mpc: float | None,
+    t0_mjd: float | None,
+    classify_regime: Callable[[str], str],
+    resolve_bandpass: Callable[[str], tuple[float, float] | None],
+    phot_flux_cgs: Callable[[dict[str, Any]], tuple[float | None, float | None, bool]],
+) -> dict[str, Any] | None:
+    """Multi-epoch Chevalier (1998) / Chrimes+2024 synchrotron self-absorption (SSA)
+    shock modeling (R_p, B_p, U_tot, beta_sh, n_e) and CSM radial density slope n_e ~ R^-s."""
+    if (
+        redshift is None
+        or redshift <= 0.0
+        or not dl_mpc
+        or dl_mpc <= 0.0
+        or t0_mjd is None
+    ):
+        return None
+
+    from scipy.optimize import least_squares
+
+    zp1 = 1.0 + redshift
+    rad_dets: list[tuple[float, float, float, float]] = []
+
+    for p in photometry:
+        mjd = _finite(p.get("mjd"))
+        if mjd is None or mjd <= t0_mjd:
+            continue
+        filt = str(p.get("filter") or "").strip()
+        if classify_regime(filt) != "radio":
+            continue
+        props = resolve_bandpass(filt)
+        if props is None:
+            continue
+        f_nu, f_nu_err, is_limit = phot_flux_cgs(p)
+        if is_limit or f_nu is None or f_nu <= 0:
+            continue
+        freq_ghz = (_C_CGS / (props[0] * 1e-8)) / 1e9
+        f_mjy = f_nu * 1e26
+        e_mjy = max(
+            (f_nu_err * 1e26) if (f_nu_err and f_nu_err > 0) else 0.1 * f_mjy,
+            0.05 * f_mjy,
+        )
+        rad_dets.append((mjd, freq_ghz, f_mjy, e_mjy))
+
+    if len(rad_dets) < 3:
+        return None
+    rad_dets.sort(key=lambda x: x[0])
+
+    # Cluster into quasi-simultaneous radio epochs (<= 7 d window).
+    clusters: list[list[tuple[float, float, float, float]]] = [[rad_dets[0]]]
+    for pt in rad_dets[1:]:
+        if pt[0] - clusters[-1][0][0] <= 7.0:
+            clusters[-1].append(pt)
+        else:
+            clusters.append([pt])
+
+    epochs: list[dict[str, Any]] = []
+    for cl in clusters:
+        freqs = np.array([x[1] for x in cl], dtype=float) * zp1  # rest-frame GHz
+        fluxes = np.array([x[2] for x in cl], dtype=float)
+        errs = np.array([x[3] for x in cl], dtype=float)
+        if len(set(np.round(freqs, 1))) < 3 or (np.max(freqs) / np.min(freqs)) < 2.0:
+            continue
+        dt_rest = (float(np.mean([x[0] for x in cl])) - t0_mjd) / zp1
+        if dt_rest <= 0.5:
+            continue
+
+        # Smooth broken power-law SSA SED (beta1 = +2.0, beta2 = -1.0, s = 1.5).
+        pk_i = int(np.argmax(fluxes))
+        f0 = float(fluxes[pk_i])
+        nu0 = float(freqs[pk_i])
+        b1, b2, s = 2.0, -1.0, 1.5
+
+        def _ssa_model(p: np.ndarray, nu: np.ndarray = freqs) -> np.ndarray:
+            fp, nup = p[0], p[1]
+            return (
+                fp
+                * (((nu / nup) ** (-s * b1) + (nu / nup) ** (-s * b2)) ** (-1.0 / s))
+                * (2.0 ** (1.0 / s))
+            )
+
+        res = least_squares(
+            lambda p: (_ssa_model(p) - fluxes) / errs,
+            x0=[f0, nu0],
+            bounds=(
+                [0.1 * f0, 0.2 * float(np.min(freqs))],
+                [10.0 * f0, 5.0 * float(np.max(freqs))],
+            ),
+            max_nfev=300,
+        )
+        fp_mjy, nup_ghz = float(res.x[0]), float(res.x[1])
+        # Chevalier (1998) / Ho+2019 / Chrimes+2024 equipartition (p=3, f=0.5, eps_e=eps_B=1/3):
+        # R_p = 4.0e14 * (eps_e/eps_B)^(-1/19) * (f/0.5)^(-1/19) * F_mJy^(9/19) * d_Mpc^(18/19) * (nu_5)^(-1) cm
+        # Here d_L in Mpc = dl_mpc; nu_5 = nup_ghz / 5.0.
+        nu_5 = nup_ghz / 5.0
+        r_p = (
+            4.0e14
+            * (fp_mjy ** (9.0 / 19.0))
+            * (dl_mpc ** (18.0 / 19.0))
+            * (nu_5**-1.0)
+            * (zp1 ** (-19.0 / 19.0))
+        )
+        b_p = (
+            1.1
+            * (fp_mjy ** (-2.0 / 19.0))
+            * (dl_mpc ** (-4.0 / 19.0))
+            * nu_5
+            * (zp1 ** (4.0 / 19.0))
+        )
+        # Total energy U = (1 / eps_B) * (B^2 / 8*pi) * (4/3 * pi * f * R^3)
+        u_tot = (
+            (1.0 / (1.0 / 3.0))
+            * ((b_p**2) / (8.0 * math.pi))
+            * ((4.0 / 3.0) * math.pi * 0.5 * (r_p**3))
+        )
+        beta_sh = r_p / (_C_CGS * dt_rest * 86400.0)
+        # Ambient electron density n_e ~ B^2 / (8*pi * eps_B * m_p * v_sh^2)
+        m_p_g = 1.6726219e-24
+        v_sh = max(beta_sh * _C_CGS, 1e7)
+        n_e = (b_p**2) / (8.0 * math.pi * (1.0 / 3.0) * m_p_g * (v_sh**2))
+
+        epochs.append(
+            {
+                "t_rest_days": round(dt_rest, 1),
+                "nu_peak_rest_ghz": round(nup_ghz, 2),
+                "f_peak_mjy": round(fp_mjy, 3),
+                "r_p_cm": float(f"{r_p:.2e}"),
+                "b_p_g": round(b_p, 3),
+                "u_tot_erg": float(f"{u_tot:.2e}"),
+                "beta_sh": round(beta_sh, 3),
+                "n_e_cm3": float(f"{n_e:.2e}"),
+                "n_bands": len(cl),
+            }
+        )
+
+    if not epochs:
+        return None
+
+    csm_slope_s = None
+    if len(epochs) >= 2:
+        rs = np.array([e["r_p_cm"] for e in epochs], dtype=float)
+        ns = np.array([e["n_e_cm3"] for e in epochs], dtype=float)
+        if np.max(rs) / np.min(rs) >= 1.3 and np.all(ns > 0):
+            slope = float(np.polyfit(np.log10(rs), np.log10(ns), 1)[0])
+            if math.isfinite(slope):
+                csm_slope_s = round(-slope, 2)
+
+    return {
+        "n_epochs": len(epochs),
+        "median_beta_sh": round(float(np.median([e["beta_sh"] for e in epochs])), 3),
+        "csm_density_slope_s": csm_slope_s,
+        "epochs": epochs,
     }

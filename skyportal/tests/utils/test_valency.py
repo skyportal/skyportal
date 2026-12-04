@@ -1883,3 +1883,151 @@ def test_tde_host_decomposition_smbh_xray_variability_and_multi_source():
     assert "figures/tde_population.png" in comp["files"]
     assert "AT 2024kmq" in comp["latex"] and "AT 2024lhc" in comp["latex"]
     assert comp["bimodality"]["TDE-featureless_log_l_bb"]["is_bimodal"] is True
+
+
+def test_lfbot_uv_separation_double_peaked_emission_and_radio_ssa():
+    """UV/optical spectrum separation, E_rad/v_ph/NIR excess, double-peaked Halpha, SF host, and radio SSA."""
+    z = 0.0868
+    c_km_s = 299792.458
+
+    # 1. Optical + HST/COS FUV spectra + late-time double-peaked Halpha (0 & -6600 km/s) + SF host lines.
+    w_opt_rest = [3400.0 + 5.0 * i for i in range(900)]
+    w_opt_obs = [w * (1.0 + z) for w in w_opt_rest]
+    w_uv_obs = [1150.0 + 3.0 * i for i in range(400)]
+
+    def _gauss(w: float, center: float, sig: float, amp: float) -> float:
+        return amp * math.exp(-0.5 * ((w - center) / sig) ** 2)
+
+    ha_blue = 6562.8 * (1.0 - 6600.0 / c_km_s)
+    late_flux = [
+        1e-16
+        * (
+            1.0
+            + _gauss(w, 6562.8, 20.0, 0.35)
+            + _gauss(w, ha_blue, 20.0, 0.32)
+            + _gauss(w, 5875.6 * (1.0 - 6600.0 / c_km_s), 18.0, 0.25)
+        )
+        for w in w_opt_rest
+    ]
+    sf_host_flux = [
+        1e-16
+        * (
+            1.0
+            + _gauss(w, 4861.3, 2.2, 0.50)
+            + _gauss(w, 5006.8, 2.2, 1.40)
+            + _gauss(w, 6562.8, 2.5, 1.75)
+            + _gauss(w, 6583.5, 2.5, 0.45)
+        )
+        for w in w_opt_rest
+    ]
+    specs = [
+        {
+            "id": 10,
+            "instrument_name": "SEDM",
+            "observed_at": "2024-09-26T10:00:00",
+            "wavelengths": [3800.0 + 25.0 * i for i in range(200)],
+            "fluxes": [1e-15] * 200,
+        },
+        {
+            "id": 11,
+            "instrument_name": "COS",
+            "observed_at": "2024-10-16T10:00:00",
+            "wavelengths": w_uv_obs,
+            "fluxes": [2e-15 * ((w / 1500.0) ** -2.0) for w in w_uv_obs],
+        },
+        {
+            "id": 12,
+            "instrument_name": "LRIS",
+            "observed_at": "2024-11-08T10:00:00",
+            "wavelengths": w_opt_obs,
+            "fluxes": late_flux,
+        },
+        {
+            "id": 13,
+            "instrument_name": "FORS2_VLT",
+            "observed_at": "2024-11-21T10:00:00",
+            "wavelengths": w_opt_obs,
+            "fluxes": late_flux,
+        },
+        {
+            "id": 14,
+            "instrument_name": "KCWI",
+            "observed_at": "2025-01-01T10:00:00",
+            "wavelengths": w_opt_obs,
+            "fluxes": sf_host_flux,
+        },
+    ]
+
+    # 2. Multi-epoch VLA/ALMA radio SSA detections at +30 d (peak ~55 GHz, 1.8 mJy)
+    # and +70 d (peak ~18 GHz, 1.7 mJy), plus optical detections for t0.
+    def _mjy_to_ab(f_mjy: float) -> float:
+        return -2.5 * math.log10(f_mjy * 1e-26) - 48.6
+
+    def _ssa_mjy(nu_ghz: float, nup: float, fp: float) -> float:
+        return (
+            fp
+            * (((nu_ghz / nup) ** -3.0 + (nu_ghz / nup) ** 1.5) ** (-1.0 / 1.5))
+            * (2.0 ** (1.0 / 1.5))
+        )
+
+    phot = [
+        {"mjd": 60578.44, "mag": 20.8, "magerr": 0.1, "filter": "ztfg"},
+        {"mjd": 60580.65, "mag": 16.4, "magerr": 0.04, "filter": "ztfg"},
+    ]
+    for dt_obs, nup, fp in ((33.0, 55.0, 1.8), (72.0, 18.0, 1.7)):
+        for nu in (6.0, 15.0, 33.0, 100.0, 200.0):
+            phot.append(
+                {
+                    "mjd": 60578.44 + dt_obs,
+                    "mag": _mjy_to_ab(_ssa_mjy(nu * (1.0 + z), nup, fp)),
+                    "magerr": 0.08,
+                    "filter": f"radio-{nu:.0f}GHz",
+                }
+            )
+
+    source = {
+        "id": "ZTF24wpp_syn",
+        "tns_name": "AT 2024wpp",
+        "ra": 40.52,
+        "dec": -16.96,
+        "redshift": z,
+        "ebv": 0.026,
+    }
+    facts = extract_source_facts(
+        source,
+        photometry=phot,
+        spectroscopy=specs,
+        classifications=[{"classification": "FBOT", "probability": 1.0, "ml": False}],
+    )
+
+    # Nuclear AGN check is NOT misapplied to an FBOT; SF host diagnostics run instead.
+    tde_spec = facts["tde_spectroscopy"]
+    assert tde_spec["is_nuclear_or_tde"] is False
+    assert tde_spec["radiative_agn_ruled_out"] is None
+    hsf = tde_spec["host_star_formation"]
+    assert hsf is not None
+    assert "Halpha" in hsf["lines_detected"]
+    assert hsf["balmer_av_mag"] is not None
+    assert hsf["metallicity_12_log_oh_o3n2"] is not None
+
+    # Double-peaked Halpha emission recovered at 0 & -6600 km/s.
+    lep = facts["late_emission_profiles"]
+    assert lep is not None
+    ha = next(line for line in lep["lines"] if line["line"] == "Halpha")
+    assert ha["double_peaked"] is True
+    assert ha["velocity_separation_km_s"] == pytest.approx(6600.0, abs=600.0)
+
+    # Multi-epoch Chevalier SSA radio shock evolution recovered (~0.1-0.3c, declining n_e(R)).
+    ssa = facts["radio_ssa_evolution"]
+    assert ssa is not None
+    assert ssa["n_epochs"] == 2
+    assert 0.05 <= ssa["median_beta_sh"] <= 0.6
+    assert ssa["csm_density_slope_s"] is not None and ssa["csm_density_slope_s"] > 1.0
+
+    # Dedicated UV spectrum & late emission profile figures generated and wired into LaTeX.
+    draft = build_template_draft(facts)
+    bundle = build_valency_bundle(draft, facts, photometry=phot, spectroscopy=specs)
+    assert bundle["has_uv_spectrum_plot"] is True
+    assert bundle["has_late_emission_profiles_plot"] is True
+    assert "figures/uv_spectrum.png" in bundle["latex"]
+    assert "figures/late_emission_profiles.png" in bundle["latex"]

@@ -26,10 +26,12 @@ from astropy.time import Time
 from .assistant import chat_payload
 from .cosmology import establish_cosmology
 from .valency_tde import (
+    analyze_late_emission_profiles,
     analyze_tde_spectroscopy,
     build_multi_source_comparison,
     compute_blackbody_evolution,
     compute_characteristic_duration,
+    compute_radio_ssa_evolution,
     compute_smbh_diagnostics,
     compute_xray_radio_tde_diagnostics,
     detect_lightcurve_substructure,
@@ -37,9 +39,12 @@ from .valency_tde import (
     filter_outburst_detections,
     render_blackbody_evolution_png,
     render_host_decomposition_png,
+    render_late_emission_profiles_png,
     render_precursor_flux_png,
     render_tde_population_png,
+    render_uv_spectrum_png,
     run_bimodality_bootstrap,
+    select_optical_and_uv_spectra,
     spec_instrument_name,
     spec_telescope_name,
 )
@@ -2588,6 +2593,20 @@ def extract_source_facts(
         resolve_bandpass=resolve_bandpass_properties,
         phot_flux_cgs=_phot_flux_cgs,
     )
+    is_fbot_or_sn = any(
+        tok in c["classification"].lower()
+        for c in class_summaries
+        for tok in ("fbot", "lfbot", "sn ", "supernova", "ia", "ib", "ic", "ii")
+    )
+    is_tde_cls = any(
+        tok in c["classification"].lower()
+        for c in class_summaries
+        for tok in ("tde", "tidal", "agn", "nuclear")
+    )
+    host_off = (host_context or {}).get("host_offset_arcsec")
+    is_nuclear_or_tde = is_tde_cls or (
+        not is_fbot_or_sn and (host_off is None or host_off < 1.5)
+    )
     tde_spectroscopy = analyze_tde_spectroscopy(
         list(spectroscopy or []),
         redshift=redshift,
@@ -2595,6 +2614,21 @@ def extract_source_facts(
         first_mjd=float(first_det["mjd"]) if first_det is not None else None,
         ebv=ebv,
         annotations=annotations,
+        is_nuclear_or_tde=is_nuclear_or_tde,
+    )
+    late_emission_profiles = analyze_late_emission_profiles(
+        list(spectroscopy or []),
+        redshift=redshift,
+        first_mjd=float(first_det["mjd"]) if first_det is not None else None,
+    )
+    radio_ssa_evolution = compute_radio_ssa_evolution(
+        phot,
+        redshift=redshift,
+        dl_mpc=dl_mpc,
+        t0_mjd=float(first_det["mjd"]) if first_det is not None else None,
+        classify_regime=classify_filter_regime,
+        resolve_bandpass=resolve_bandpass_properties,
+        phot_flux_cgs=_phot_flux_cgs,
     )
 
     spec_summaries: list[dict[str, Any]] = []
@@ -3112,10 +3146,25 @@ def extract_source_facts(
             if bb_evo.get("cooling_rate_dex_per_day") is not None
             else ""
         )
+        extra_bits = []
+        if bb_evo.get("radiated_energy_erg") is not None:
+            extra_bits.append(f"E_rad = {bb_evo['radiated_energy_erg']:.2e} erg")
+        if bb_evo.get("early_expansion_v_c") is not None:
+            extra_bits.append(f"early v_ph ~ {bb_evo['early_expansion_v_c']:.2f} c")
+        if bb_evo.get("contraction_powerlaw_index") is not None:
+            extra_bits.append(
+                f"post-peak contraction R_bb ~ t^(-{bb_evo['contraction_powerlaw_index']:.2f})"
+            )
+        if bb_evo.get("nir_excess"):
+            nx = bb_evo["nir_excess"]
+            extra_bits.append(
+                f"NIR excess up to +{nx['max_excess_mag']:.2f} mag ({nx['n_epochs']} epoch(s))"
+            )
+        extra_str = ("; " + ", ".join(extra_bits)) if extra_bits else ""
         lines.append(
             f"Multi-epoch UV/optical blackbody evolution ({bb_evo['n_free_epochs']} free-fit epochs, "
             f"{bb_evo['n_uv_epochs']} with UV coverage): peak L_bb = {bb_evo['peak_luminosity_erg_s']:.2e} erg/s, "
-            f"T_bb = {bb_evo['peak_temperature_k']:.0f} K, R_bb = {bb_evo['peak_radius_cm']:.2e} cm{cool_bit}."
+            f"T_bb = {bb_evo['peak_temperature_k']:.0f} K, R_bb = {bb_evo['peak_radius_cm']:.2e} cm{cool_bit}{extra_str}."
         )
 
     if smbh:
@@ -3154,6 +3203,53 @@ def extract_source_facts(
             lines.append(
                 "Host/AGN spectroscopic diagnostics: " + "; ".join(ts_bits) + "."
             )
+        if tde_spectroscopy.get("host_star_formation"):
+            hsf = tde_spectroscopy["host_star_formation"]
+            sf_bits = [f"lines={', '.join(hsf['lines_detected'])}"]
+            if hsf.get("balmer_av_mag") is not None:
+                sf_bits.append(f"Balmer A_V={hsf['balmer_av_mag']:.2f} mag")
+            if hsf.get("sfr_ha_msun_yr") is not None:
+                sf_bits.append(f"SFR(Ha)={hsf['sfr_ha_msun_yr']:.2f} M_sun/yr")
+            if hsf.get("metallicity_12_log_oh_o3n2") is not None:
+                sf_bits.append(
+                    f"12+log(O/H)={hsf['metallicity_12_log_oh_o3n2']:.2f} (O3N2)"
+                )
+            elif hsf.get("metallicity_12_log_oh_n2") is not None:
+                sf_bits.append(
+                    f"12+log(O/H)={hsf['metallicity_12_log_oh_n2']:.2f} (N2)"
+                )
+            lines.append("Star-forming host diagnostics: " + ", ".join(sf_bits) + ".")
+
+    if late_emission_profiles:
+        ep_bits = []
+        for lrec in late_emission_profiles["lines"]:
+            comps = ", ".join(
+                f"{c['velocity_km_s']:+.0f} km/s (FWHM {c['fwhm_km_s']:.0f})"
+                for c in lrec["components"]
+            )
+            dp_tag = (
+                f" [double-peaked, dv={lrec['velocity_separation_km_s']:.0f} km/s]"
+                if lrec.get("double_peaked")
+                else ""
+            )
+            ep_bits.append(f"{lrec['line']}: {comps}{dp_tag}")
+        lines.append(
+            f"Late-time stacked emission velocity profiles (+{late_emission_profiles['phase_range_rest_days'][0]:.0f}--"
+            f"{late_emission_profiles['phase_range_rest_days'][1]:.0f} d): "
+            + "; ".join(ep_bits)
+            + "."
+        )
+
+    if radio_ssa_evolution:
+        slope_bit = (
+            f", CSM density profile n_e ~ R^(-{radio_ssa_evolution['csm_density_slope_s']:.2f})"
+            if radio_ssa_evolution.get("csm_density_slope_s") is not None
+            else ""
+        )
+        lines.append(
+            f"Multi-epoch radio SSA shock evolution ({radio_ssa_evolution['n_epochs']} epoch(s)): "
+            f"median shock velocity beta_sh = {radio_ssa_evolution['median_beta_sh']:.2f} c{slope_bit}."
+        )
 
     if xray_radio_tde:
         if xray_radio_tde.get("xray_variability"):
@@ -3216,6 +3312,12 @@ def extract_source_facts(
             if tde_spectroscopy
             else None
         ),
+        "late_emission_profiles": (
+            {k: v for k, v in late_emission_profiles.items() if not k.startswith("_")}
+            if late_emission_profiles
+            else None
+        ),
+        "radio_ssa_evolution": radio_ssa_evolution,
         "n_detections": len(detections),
         "n_upper_limits": len(upper_limits),
         "instruments": sorted(instruments),
@@ -4518,29 +4620,9 @@ def render_spectra_png(
         return None
 
     valid_specs.sort(key=lambda item: str(item[0].get("observed_at") or ""))
-    # Deduplicate same-date/same-instrument spectra (keeping highest resolution/wavelength coverage)
-    # and select up to 4 phase-spaced representative epochs (early -> mid -> late).
-    deduped_by_key: dict[
-        tuple[str, str], tuple[dict[str, Any], list[tuple[float, float]]]
-    ] = {}
-    for sp, pairs in valid_specs:
-        date_key = str(sp.get("observed_at") or "")[:10]
-        inst_key = spec_instrument_name(sp).lower()
-        key = (date_key, inst_key)
-        prev = deduped_by_key.get(key)
-        if prev is None or len(pairs) > len(prev[1]):
-            deduped_by_key[key] = (sp, pairs)
-    deduped = sorted(
-        deduped_by_key.values(), key=lambda item: str(item[0].get("observed_at") or "")
-    )
-    # Prefer optical spectra (minimum wavelength < 8000 A) for the optical stack when available.
-    optical_deduped = [item for item in deduped if item[1][0][0] < 8000.0]
-    pool = optical_deduped if optical_deduped else deduped
-    if len(pool) > 4:
-        pick_indices = sorted({0, len(pool) // 3, (2 * len(pool)) // 3, len(pool) - 1})
-        valid_specs = [pool[i] for i in pick_indices]
-    else:
-        valid_specs = pool
+    # Separate genuine optical spectra from FUV/NUV spectra and pick up to 4
+    # phase-spaced optical epochs preferring wide-band higher-resolution spectrographs.
+    valid_specs, _ = select_optical_and_uv_spectra(valid_specs, max_optical=4)
 
     import matplotlib
     import numpy as np
@@ -4895,15 +4977,36 @@ def render_phase_space_png(
         label=obj_id,
     )
     tns_part = f" ({facts['tns_name']})" if facts.get("tns_name") else ""
-    align_left = src_log_t <= 1.85
-    y_off = 22 if peak_abs_mag <= -20.0 else (-18 if peak_abs_mag < -14 else 14)
+    # Pick an annotation corner offset that stays inside axes bounds and maximizes
+    # clearance from all canonical transient-class ellipses.
+    y_bright = min(-26.8, peak_abs_mag - 1.4)
+    y_faint = max(-6.5, peak_abs_mag + 2.0)
+    cand_offsets: list[tuple[int, int, str, float, float]] = [
+        (-16, 22, "right", src_log_t - 0.55, peak_abs_mag - 1.5),
+        (16, 22, "left", src_log_t + 0.55, peak_abs_mag - 1.5),
+        (-16, -26, "right", src_log_t - 0.55, peak_abs_mag + 1.8),
+        (16, -26, "left", src_log_t + 0.55, peak_abs_mag + 1.8),
+    ]
+    best_off = cand_offsets[0]
+    best_clear = -1.0
+    for dx_pt, dy_pt, ha_val, cx, cy in cand_offsets:
+        if not (0.05 <= cx <= 2.85 and y_bright + 0.8 <= cy <= y_faint - 0.8):
+            continue
+        min_d = min(
+            math.hypot((cx - lx) / max(wl, 0.3), (cy - lm) / max(hm, 1.5))
+            for _, lx, lm, wl, hm, _ in _PHASE_SPACE_LOCI
+        )
+        if min_d > best_clear:
+            best_clear = min_d
+            best_off = (dx_pt, dy_pt, ha_val, cx, cy)
+    x_off, y_off, ha_align = best_off[0], best_off[1], best_off[2]
     t_sym = "t_{1/2}" if using_t_half else "t"
     ax.annotate(
         f"{obj_id}{tns_part}\n$M={peak_abs_mag:.1f}$, ${t_sym}={timescale:.1f}$ d",
         xy=(src_log_t, peak_abs_mag),
-        xytext=(16 if align_left else -16, y_off),
+        xytext=(x_off, y_off),
         textcoords="offset points",
-        ha="left" if align_left else "right",
+        ha=ha_align,
         fontsize=8.3,
         fontweight="bold",
         color="#222222",
@@ -4923,8 +5026,6 @@ def render_phase_space_png(
     ax.set_xticklabels([str(d) for d in tick_days])
     ax.set_xlim(-0.2, 3.05)
 
-    y_bright = min(-26.8, peak_abs_mag - 1.4)
-    y_faint = max(-6.5, peak_abs_mag + 2.0)
     ax.set_ylim(y_faint, y_bright)
 
     ax.set_xlabel(f"{x_kind} (days)", fontsize=10)
@@ -5876,6 +5977,8 @@ def render_valency_latex(
     has_blackbody_evolution_plot: bool = False,
     has_precursor_plot: bool = False,
     has_host_decomposition_plot: bool = False,
+    has_uv_spectrum_plot: bool = False,
+    has_late_emission_profiles_plot: bool = False,
     analysis_figures: list[dict[str, str]] | None = None,
 ) -> str:
     """Render a publication-style single-file LaTeX manuscript for Valency Hub."""
@@ -6248,6 +6351,30 @@ def render_valency_latex(
                         r"\includegraphics[width=0.90\textwidth]{figures/host_decomposition.png}",
                         rf"\caption{{Host-galaxy plus blackbody continuum decomposition of the optical spectra of {escape_latex(facts['obj_id'])}.}}",
                         r"\label{fig:host_decomposition}",
+                        r"\end{figure}",
+                        "",
+                    ]
+                )
+            if has_uv_spectrum_plot:
+                lines.extend(
+                    [
+                        r"\begin{figure}[htbp]",
+                        r"\centering",
+                        r"\includegraphics[width=0.90\textwidth]{figures/uv_spectrum.png}",
+                        rf"\caption{{Ultraviolet (and contemporaneous optical) spectroscopy of {escape_latex(facts['obj_id'])} compared with a blackbody continuum.}}",
+                        r"\label{fig:uv_spectrum}",
+                        r"\end{figure}",
+                        "",
+                    ]
+                )
+            if has_late_emission_profiles_plot:
+                lines.extend(
+                    [
+                        r"\begin{figure}[htbp]",
+                        r"\centering",
+                        r"\includegraphics[width=0.86\textwidth]{figures/late_emission_profiles.png}",
+                        rf"\caption{{Late-time stacked emission-line velocity profiles around $\mathrm{{H}}\alpha$, $\mathrm{{He\,I}}$, and $\mathrm{{He\,II}}$ for {escape_latex(facts['obj_id'])}.}}",
+                        r"\label{fig:late_emission_profiles}",
                         r"\end{figure}",
                         "",
                     ]
@@ -6650,6 +6777,29 @@ def build_valency_bundle(
         if tde_spec_full
         else None
     )
+    uv_spec_bytes = (
+        render_uv_spectrum_png(
+            facts["obj_id"],
+            specs,
+            redshift=facts.get("redshift"),
+            ebv=facts.get("ebv"),
+            bb_evolution=diag.get("blackbody_evolution"),
+        )
+        if specs
+        else None
+    )
+    late_em_full = (
+        analyze_late_emission_profiles(
+            specs, redshift=facts.get("redshift"), first_mjd=first_mjd
+        )
+        if specs
+        else None
+    )
+    late_em_bytes = (
+        render_late_emission_profiles_png(facts["obj_id"], late_em_full)
+        if late_em_full
+        else None
+    )
 
     analysis_figures: list[dict[str, str]] = []
     analysis_figure_bytes: dict[str, bytes] = {}
@@ -6691,6 +6841,8 @@ def build_valency_bundle(
         has_blackbody_evolution_plot=bb_evo_bytes is not None,
         has_precursor_plot=precursor_plot_bytes is not None,
         has_host_decomposition_plot=host_decomp_bytes is not None,
+        has_uv_spectrum_plot=uv_spec_bytes is not None,
+        has_late_emission_profiles_plot=late_em_bytes is not None,
         analysis_figures=analysis_figures,
     )
     mw_info = facts.get("multiwavelength") or {}
@@ -6709,6 +6861,8 @@ def build_valency_bundle(
         + int(mw_lc_bytes is not None)
         + int(spectra_plot_bytes is not None)
         + int(host_decomp_bytes is not None)
+        + int(uv_spec_bytes is not None)
+        + int(late_em_bytes is not None)
         + int(bb_evo_bytes is not None)
         + int(broadband_sed_bytes is not None)
         + int(amati_plot_bytes is not None)
@@ -6766,6 +6920,10 @@ def build_valency_bundle(
         manuscript_files["figures/spectra.png"] = spectra_plot_bytes
     if host_decomp_bytes is not None:
         manuscript_files["figures/host_decomposition.png"] = host_decomp_bytes
+    if uv_spec_bytes is not None:
+        manuscript_files["figures/uv_spectrum.png"] = uv_spec_bytes
+    if late_em_bytes is not None:
+        manuscript_files["figures/late_emission_profiles.png"] = late_em_bytes
     if bb_evo_bytes is not None:
         manuscript_files["figures/blackbody_evolution.png"] = bb_evo_bytes
     if broadband_sed_bytes is not None:
@@ -6837,6 +6995,8 @@ def build_valency_bundle(
         "has_blackbody_evolution_plot": bb_evo_bytes is not None,
         "has_precursor_plot": precursor_plot_bytes is not None,
         "has_host_decomposition_plot": host_decomp_bytes is not None,
+        "has_uv_spectrum_plot": uv_spec_bytes is not None,
+        "has_late_emission_profiles_plot": late_em_bytes is not None,
         "analysis_plot_count": len(analysis_figures),
     }
 
