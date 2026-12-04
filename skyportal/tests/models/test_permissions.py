@@ -180,6 +180,21 @@ def public_obj_priority_score(public_source, public_priority_metric, user_no_gro
     models.DBSession.commit()
 
 
+@pytest.fixture
+def mcp_api_read_audit(user):
+    audit = models.MCPAPIReadAudit(
+        user_id=user.id,
+        operation="telescope.get",
+        parameters={"telescope_id": 1},
+        outcome="started",
+    )
+    models.DBSession.add(audit)
+    models.DBSession.commit()
+    yield audit
+    models.DBSession.delete(audit)
+    models.DBSession.commit()
+
+
 # Object fixture -> the model class it instantiates, verified at runtime rather
 # than guessed (e.g. ``public_source_object`` is a GroupObj and
 # ``public_candidate_object`` is a Candidate). Drives the coverage ratchet.
@@ -206,6 +221,7 @@ FIXTURE_MODEL = {
     "public_assistant_query": "AssistantQuery",
     "public_assistant_query_subscription": "AssistantQuerySubscription",
     "assistant_usage": "AssistantUsage",
+    "mcp_api_read_audit": "MCPAPIReadAudit",
     "public_terms_of_service_acceptance": "TermsOfServiceAcceptance",
     "public_candidate_object": "Candidate",
     "public_classification": "Classification",
@@ -2048,6 +2064,23 @@ CASES = [
     ("super_admin_user", "assistant_usage", "read", True),
     ("super_admin_user", "assistant_usage", "update", True),
     ("super_admin_user", "assistant_usage", "delete", True),
+    # --- MCPAPIReadAudit  (mcp_api_read_audit) ---
+    ("user", "mcp_api_read_audit", "create", False),
+    ("user", "mcp_api_read_audit", "read", False),
+    ("user", "mcp_api_read_audit", "update", False),
+    ("user", "mcp_api_read_audit", "delete", False),
+    ("user_group2", "mcp_api_read_audit", "create", False),
+    ("user_group2", "mcp_api_read_audit", "read", False),
+    ("user_group2", "mcp_api_read_audit", "update", False),
+    ("user_group2", "mcp_api_read_audit", "delete", False),
+    ("group_admin_user", "mcp_api_read_audit", "create", False),
+    ("group_admin_user", "mcp_api_read_audit", "read", False),
+    ("group_admin_user", "mcp_api_read_audit", "update", False),
+    ("group_admin_user", "mcp_api_read_audit", "delete", False),
+    ("super_admin_user", "mcp_api_read_audit", "create", True),
+    ("super_admin_user", "mcp_api_read_audit", "read", True),
+    ("super_admin_user", "mcp_api_read_audit", "update", True),
+    ("super_admin_user", "mcp_api_read_audit", "delete", True),
     # --- AssistantQuery  (public_assistant_query) ---
     # Read/create for members of the tied group; update/delete for the owner only.
     ("user", "public_assistant_query", "create", True),
