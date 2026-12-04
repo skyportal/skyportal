@@ -1,9 +1,12 @@
+import ast
 import asyncio
 import base64
+import inspect
 import json
 import uuid
 
 import pytest
+import sqlalchemy as sa
 
 from skyportal.handlers.mcp import (
     TOOLS,
@@ -15,7 +18,9 @@ from skyportal.handlers.mcp import (
     _reject_expr_comparisons,
     _versions,
 )
-from skyportal.tests import cfg, session
+from skyportal.models import DBSession, GcnEvent
+from skyportal.tests import api, cfg, session
+from skyportal.tests.fixtures import InstrumentFactory
 
 VERSION = "2026-07-28"
 META = "io.modelcontextprotocol/"
@@ -132,11 +137,14 @@ def test_mcp_tools_list(view_only_token):
         "get_analyses",
         "get_analysis",
         "get_classifications",
+        "get_tns_submissions",
+        "get_tns_classification_reports",
         "run_analysis",
         "get_comments",
         "post_comment",
         "get_gcn_events",
         "get_gcn_event",
+        "get_gcn_circulars",
         "get_gcn_event_extractions",
         "get_gcn_event_comments",
         "post_gcn_event_comment",
@@ -251,7 +259,9 @@ def test_mcp_legacy_tools_list_and_call(view_only_token, public_source):
     """The whole point: the same tools, reachable without the 2026 envelope."""
     status, data = legacy("tools/list", token=view_only_token)
     assert status == 200, data
-    assert len(data["result"]["tools"]) == len(TOOLS)
+    _, current = mcp("tools/list", token=view_only_token)
+    names = [t["name"] for t in data["result"]["tools"]]
+    assert names == [t["name"] for t in current["result"]["tools"]]
 
     status, data = legacy(
         "tools/call",
@@ -718,6 +728,104 @@ def test_mcp_gcn_extractions_are_empty_before_any_are_written(
     assert data["result"]["structuredContent"] == []
 
 
+def test_mcp_get_gcn_circulars_lists_the_newest_first(gcn_GW190814, view_only_token):
+    newest = 2_100_000_000 + uuid.uuid4().int % 1_000_000
+    DBSession().execute(
+        sa.update(GcnEvent)
+        .where(GcnEvent.id == gcn_GW190814.id)
+        .values(
+            circulars={
+                str(newest - 1): "LIGO/Virgo S190814bv: Identification",
+                str(newest): "LIGO/Virgo S190814bv: Optical upper limits",
+                "not-a-number": "skipped",
+            }
+        )
+    )
+    DBSession().commit()
+
+    status, data = _call("get_gcn_circulars", {"numPerPage": 2}, view_only_token)
+    assert status == 200, data
+    circulars = data["result"]["structuredContent"]
+    assert [c["circular_id"] for c in circulars] == [newest, newest - 1]
+    assert circulars[0]["subject"] == "LIGO/Virgo S190814bv: Optical upper limits"
+    assert circulars[0]["url"] == f"https://gcn.nasa.gov/circulars/{newest}"
+    assert circulars[0]["dateobs"].startswith("2019-08-14")
+    assert "IGWN#S190814bv" in circulars[0]["aliases"]
+
+
+@pytest.fixture()
+def alfosc():
+    # A sharing service takes only instruments TNS knows by name.
+    instrument = InstrumentFactory(name="ALFOSC")
+    yield instrument
+    InstrumentFactory.teardown(instrument)
+
+
+def test_mcp_get_tns_submissions_summarizes_a_sources_reports(
+    public_group, public_source, alfosc, super_admin_token, view_only_token
+):
+    status, data = api(
+        "PUT",
+        "sharing_service",
+        data={
+            "name": str(uuid.uuid4()),
+            "owner_group_ids": [public_group.id],
+            "instrument_ids": [alfosc.id],
+            "tns_bot_name": str(uuid.uuid4()),
+            "tns_bot_id": 10,
+            "tns_source_group_id": 200,
+            "_tns_altdata": '{"api_key": "test_key"}',
+        },
+        token=super_admin_token,
+    )
+    assert status == 200, data
+    sharing_service_id = data["data"]["id"]
+    try:
+        status, data = api(
+            "POST",
+            "sharing_service/submission",
+            data={
+                "sharing_service_id": sharing_service_id,
+                "obj_id": public_source.id,
+                "publish_to_tns": True,
+                "publishers": "A. Author, B. Author",
+                "archival": False,
+            },
+            token=super_admin_token,
+        )
+        assert status == 200, data
+        status, data = api(
+            "PATCH",
+            f"sources/{public_source.id}",
+            data={"tns_name": "AT 2026xyz"},
+            token=super_admin_token,
+        )
+        assert status == 200, data
+
+        status, data = _call(
+            "get_tns_submissions", {"obj_id": public_source.id}, view_only_token
+        )
+        assert status == 200, data
+        result = data["result"]["structuredContent"]
+        assert result["totalMatches"] == 1
+        (submission,) = result["submissions"]
+        assert submission["obj_id"] == public_source.id
+        assert submission["sharing_service_id"] == sharing_service_id
+        assert submission["tns_report_type"] == "at_report"
+        assert submission["tns_status"] == "pending"
+        assert submission["tns_url"] == "https://www.wis-tns.org/object/2026xyz"
+        assert "hermes_status" not in submission
+        assert "custom_publishing_string" not in submission
+    finally:
+        api("DELETE", f"sharing_service/{sharing_service_id}", token=super_admin_token)
+
+
+def test_mcp_get_tns_classification_reports(view_only_token):
+    status, data = _call("get_tns_classification_reports", {"days": 7}, view_only_token)
+    assert status == 200, data
+    assert set(data["result"]["structuredContent"]) == {"reported", "not_reported"}
+
+
 def test_mcp_gcn_comment_round_trip(gcn_GW190814, super_admin_token):
     """Comments are the discussion on an event, so an assistant can reply there."""
     dateobs = gcn_GW190814.dateobs.isoformat()
@@ -859,24 +967,59 @@ def test_posting_a_plan_says_it_returns_only_a_request_id():
     assert "get_observation_plans" in description
 
 
-def test_every_state_changing_tool_is_marked_as_writing():
-    """The assistant offers only readOnlyHint tools, so a write mis-marked as
-    read-only is one it may call unprompted."""
-    from skyportal.handlers.mcp import TOOLS
+# Tools that POST yet save nothing, so they are read-only despite the method.
+READ_ONLY_POSTS = {
+    # previews a pipeline through /filter/test, which runs it and returns matches
+    "run_broker_filter",
+    # previews Lasair conditions through the same /filter/test endpoint
+    "preview_lasair_filter",
+}
 
-    offered = {
-        name for name, tool in TOOLS.items() if tool["annotations"]["readOnlyHint"]
+
+def _api_methods(fn_name, functions, seen):
+    """HTTP methods a function passes to handler.api, following helpers in mcp.py;
+    None stands for a method that is not a string literal."""
+    seen.add(fn_name)
+    methods = set()
+    for node in ast.walk(functions[fn_name]):
+        if not isinstance(node, ast.Call):
+            continue
+        if isinstance(node.func, ast.Attribute) and node.func.attr == "api":
+            method = next(
+                (k.value for k in node.keywords if k.arg == "method"),
+                node.args[0] if node.args else None,
+            )
+            methods.add(method.value if isinstance(method, ast.Constant) else None)
+        elif (
+            isinstance(node.func, ast.Name)
+            and node.func.id in functions
+            and node.func.id not in seen
+        ):
+            methods |= _api_methods(node.func.id, functions, seen)
+    return methods
+
+
+def test_writes_flag_matches_the_http_methods_each_tool_issues():
+    """A tool writes if it issues anything but GET, read statically from its
+    handler.api calls, so a mis-marked write fails here whatever its name."""
+    from skyportal.handlers import mcp
+
+    tree = ast.parse(inspect.getsource(mcp))
+    functions = {
+        node.name: node
+        for node in tree.body
+        if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef)
     }
-    # run_broker_filter previews a pipeline without saving, so it is genuinely read-only
-    write_shaped = {
-        name
-        for name in offered
-        if name.startswith(("post_", "delete_", "update_", "activate_"))
-        or (name.startswith("run_") and name != "run_broker_filter")
-    }
-    assert not write_shaped, (
-        f"offered to the assistant but changes state: {write_shaped}"
-    )
+    assert READ_ONLY_POSTS <= set(TOOLS)
+
+    mismatched = {}
+    for name, tool in TOOLS.items():
+        methods = _api_methods(tool["fn"].__name__, functions, set())
+        assert None not in methods, f"{name}: cannot read the HTTP method statically"
+        issues_writes = bool(methods - {"GET"}) and name not in READ_ONLY_POSTS
+        if issues_writes == tool["annotations"]["readOnlyHint"]:
+            mismatched[name] = sorted(methods)
+    assert not mismatched, f"writes= disagrees with the methods issued: {mismatched}"
 
 
 # A cut-down ZTF alert schema: nested records, a reused named type

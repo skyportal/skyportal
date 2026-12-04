@@ -376,13 +376,35 @@ const CandidateInfo = ({
           ))}
         </InfoRow>
       )}
+      {candidate.origin && (
+        <InfoRow label="Origin:">
+          <Chip
+            size="small"
+            variant="outlined"
+            label={candidate.origin}
+            data-testid="candidateOriginChip"
+          />
+        </InfoRow>
+      )}
       {(candidate.found_by ?? []).map((credit: any) => (
-        <InfoRow key={credit.filter} label="Found by:">
+        <InfoRow
+          key={`${credit.broker}-${credit.filter ?? ""}-${credit.filter_id ?? ""}`}
+          label="Found by:"
+        >
           <b>{credit.broker}</b>
-          <span>{credit.filter}</span>
-          <a href={credit.url} target="_blank" rel="noopener noreferrer">
-            View on {credit.broker}
-          </a>
+          {credit.filter &&
+            (credit.filter_id != null ? (
+              <MuiLink component={Link} to={`/filter/${credit.filter_id}`}>
+                {credit.filter}
+              </MuiLink>
+            ) : (
+              <span>{credit.filter}</span>
+            ))}
+          {credit.url && (
+            <a href={credit.url} target="_blank" rel="noopener noreferrer">
+              View on {credit.broker}
+            </a>
+          )}
         </InfoRow>
       ))}
       {candidate.gcn_matches?.length > 0 && (

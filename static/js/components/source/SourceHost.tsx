@@ -66,6 +66,8 @@ const SourceHost = ({
     zErr: host.redshift_error,
     sepArcsec: source.host_offset,
     distMpc: host.distmpc,
+    ra: host.ra,
+    dec: host.dec,
     url: hostUrl({ ra: host.ra, dec: host.dec }),
     extraRows:
       source.host_distance != null

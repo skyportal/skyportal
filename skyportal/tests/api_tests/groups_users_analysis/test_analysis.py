@@ -898,6 +898,96 @@ def test_delete_analysis(
     assert data["status"] == "success"
 
 
+def test_get_analyses_by_date(
+    analysis_service_token, analysis_token, public_group, public_source
+):
+    post_data = {
+        "name": str(uuid.uuid4()),
+        "display_name": "test analysis service name",
+        "description": "A test analysis service description",
+        "version": "1.0",
+        "contact_name": "Vera Rubin",
+        "contact_email": "vr@ls.st",
+        "url": f"http://localhost:{analysis_port}/analysis/demo_analysis",
+        "authentication_type": "none",
+        "analysis_type": "lightcurve_fitting",
+        "input_data_types": ["photometry", "redshift"],
+        "timeout": 60,
+        "group_ids": [public_group.id],
+    }
+    status, data = api(
+        "POST", "analysis_service", data=post_data, token=analysis_service_token
+    )
+    assert status == 200
+    analysis_service_id = data["data"]["id"]
+
+    status, data = api(
+        "POST",
+        f"obj/{public_source.id}/analysis/{analysis_service_id}",
+        token=analysis_token,
+    )
+    assert status == 200
+    analysis_id = data["data"]["id"]
+
+    def matching_ids(**params):
+        status, data = api(
+            "GET",
+            "obj/analysis",
+            params={"analysisServiceID": analysis_service_id, **params},
+            token=analysis_token,
+        )
+        assert status == 200
+        return [a["id"] for a in data["data"]]
+
+    assert analysis_id in matching_ids(startDate="2000-01-01")
+    assert analysis_id not in matching_ids(startDate="2100-01-01")
+    assert analysis_id not in matching_ids(endDate="2000-01-01")
+    assert analysis_id in matching_ids(startDate="2000-01-01", endDate="2100-01-01")
+
+    status, data = api(
+        "POST",
+        f"obj/{public_source.id}/analysis/{analysis_service_id}",
+        token=analysis_token,
+    )
+    assert status == 200
+    analysis_ids = {analysis_id, data["data"]["id"]}
+
+    def get(**params):
+        status, data = api(
+            "GET",
+            "obj/analysis",
+            params={"analysisServiceID": analysis_service_id, **params},
+            token=analysis_token,
+        )
+        assert status == 200
+        return data["data"]
+
+    statuses = {a["id"]: a["status"] for a in get()}
+    counts = get(statusCounts=True)["statusCounts"]
+    assert sum(row["count"] for row in counts) == 2
+    assert all(row["message"] for row in counts)
+
+    first = get(numPerPage=1, sortOrder="asc")
+    assert first["totalMatches"] == 2
+    assert [a["id"] for a in first["analyses"]] == [min(analysis_ids)]
+    second = get(numPerPage=1, pageNumber=2, sortOrder="asc")
+    assert [a["id"] for a in second["analyses"]] == [max(analysis_ids)]
+
+    a_status = statuses[analysis_id]
+    page = get(numPerPage=10, status=a_status)
+    assert analysis_id in [a["id"] for a in page["analyses"]]
+    assert all(a["status"] == a_status for a in page["analyses"])
+
+    reason = next(row["message"] for row in counts if row["status"] == a_status)
+    page = get(numPerPage=10, status=a_status, statusReason=reason.split(": ")[0])
+    assert page["totalMatches"] >= 1
+
+    status, data = api(
+        "GET", "obj/analysis", params={"status": "bogus"}, token=analysis_token
+    )
+    assert status == 400
+
+
 def test_delete_analysis_service_cascades_to_delete_associated_analysis(
     analysis_service_token, analysis_token, public_group, public_source
 ):

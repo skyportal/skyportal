@@ -281,6 +281,12 @@ class FINKBROKER(BrokerAPI):
     supports_backfill = True
 
     @staticmethod
+    def object_url(broker, obj_id):
+        if _fink_survey(broker) == "LSST":
+            return f"https://lsst.fink-portal.org/{obj_id}"
+        return f"https://fink-portal.org/{obj_id}"
+
+    @staticmethod
     def backfill_query(filter_row):
         """What a backfill of this filter will run (the chosen Fink tag), or None."""
         topic = _filter_topic(filter_row)

@@ -125,6 +125,7 @@ from .gcn import (
     GcnEventAliasesHandler,
     GcnEventAssociationsHandler,
     GcnEventCatalogQueryHandler,
+    GcnEventCircularsHandler,
     GcnEventExtractionsHandler,
     GcnEventHandler,
     GcnEventInstrumentFieldHandler,
@@ -238,6 +239,11 @@ from .photometry_request import (
     PhotometryRequestHandler,
 )
 from .photometry_validation import PhotometryValidationHandler
+from .priority_score import (
+    ObjPriorityScoreBulkHandler,
+    ObjPriorityScoreHandler,
+    PriorityMetricHandler,
+)
 from .public_group import PublicGroupHandler
 from .public_pages.public_release import PublicReleaseHandler
 from .public_pages.public_source_page import PublicSourcePageHandler
@@ -329,5 +335,6 @@ from .user import (
 )
 from .user_application import UserApplicationHandler
 from .user_obj_list import UserObjListHandler
+from .valency import ValencyAnalysisHandler
 from .weather import WeatherHandler
 from .webhook import AnalysisWebhookHandler

@@ -30,6 +30,7 @@ const SourceCounts = ({ sinceDaysAgo }: SourceCountsProps) => {
 
   return (
     <WidgetCard
+      title="New sources"
       actions={
         <WidgetPrefsDialog
           initialValues={sourceCountPrefs}
@@ -70,9 +71,6 @@ const SourceCounts = ({ sinceDaysAgo }: SourceCountsProps) => {
               end={sourceCounts?.count ?? 0}
               duration={1.0}
             />
-          </Typography>
-          <Typography variant="body2" sx={{ fontWeight: 600 }}>
-            New sources
           </Typography>
           <Box sx={{ display: "flex", alignItems: "center", gap: 0.75 }}>
             <Typography variant="caption" color="text.secondary">

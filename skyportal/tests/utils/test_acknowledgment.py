@@ -99,3 +99,24 @@ def test_selecting_one_filter_drops_the_rest():
 
 def test_deselecting_everything_leaves_the_site_sentence():
     assert assemble_text(SITE, [], [], []) == SITE
+
+
+def test_external_marshal_origin_is_credited():
+    text = assemble_text(SITE, [], [], [], origin="Astro-COLIBRI")
+    assert "This object originated from Astro-COLIBRI." in text
+
+
+def test_origin_matching_cited_broker_is_not_duplicated():
+    text = assemble_text(
+        SITE,
+        [{"filter": "RCF Deep", "broker": "BOOM"}],
+        [],
+        [],
+        origin="boom",
+    )
+    assert "This object originated from" not in text
+    assert 'selected by the "RCF Deep" filter on the BOOM broker.' in text
+
+
+def test_blank_origin_is_ignored():
+    assert assemble_text(SITE, [], [], [], origin="   ") == SITE

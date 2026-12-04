@@ -95,7 +95,7 @@ const isRadioFilter = (filter: string): boolean =>
 // Survey-specific Sloan-like bandpasses (e.g. ztfg, sdssg, lsstg, ps1::g,
 // hsc::r2) folded onto the band they sample. Johnson-Cousins, UV and NIR
 // filters, ATLAS c/o, Gaia, clear, etc. go under "other".
-const SLOAN_LIKE =
+export const SLOAN_LIKE =
   /^(?:sdss|ztf|ztf::|lsst|des|skymapper|goto|csp|ps1::|hsc::|megacam6::|keplercam::)([ugrizy])\d?$/;
 
 const bandGroup = (filter: string): string =>

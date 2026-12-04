@@ -438,9 +438,11 @@ class SharingServiceSubmissionGetQuery(BaseModel):
 
     single_fields: ClassVar[frozenset[str]] = frozenset({"sharing_service_id"})
 
-    sharing_service_id: int = Field(
+    sharing_service_id: int | None = Field(
+        default=None,
         description=(
-            "The ID of the external sharing service to which the submissions belong"
+            "The ID of the external sharing service to which the submissions "
+            "belong. Omitted, a list spans every sharing service you can read."
         ),
     )
     pageNumber: int = Field(
