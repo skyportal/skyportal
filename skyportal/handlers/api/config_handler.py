@@ -159,7 +159,7 @@ class ConfigHandler(BaseHandler):
                 "valencySubmitUrl": (cfg.get("app.valency") or {}).get("submit_url")
                 or VALENCY_SUBMIT_URL,
                 "valencyDirectPublishEnabled": get_valency_publisher(
-                    cfg
+                    cfg, allow_global_token=self.current_user.is_system_admin
                 ).direct_publish_enabled,
                 "cosmology": str(cosmo),
                 "cosmologyParams": cosmology_parameter_rows(cosmo),

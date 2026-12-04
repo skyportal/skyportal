@@ -22,6 +22,7 @@ import requests
 from astropy.coordinates import SkyCoord
 from astropy.time import Time
 
+from .assistant import chat_payload
 from .cosmology import establish_cosmology
 
 VALENCY_HUB_URL = "https://hub.valency.io"
@@ -772,7 +773,11 @@ def extract_source_facts(
 
     gcn_summaries = [
         {
-            "dateobs": g.get("dateobs"),
+            "dateobs": (
+                g["dateobs"].isoformat()
+                if isinstance(g["dateobs"], datetime)
+                else str(g["dateobs"])
+            ),
             "tags": list(g.get("tags") or []),
             "aliases": list(g.get("aliases") or []),
         }
@@ -1378,16 +1383,13 @@ def _call_assistant_endpoint(
     headers = {"Content-Type": "application/json"}
     if endpoint.get("api_key"):
         headers["Authorization"] = f"Bearer {endpoint['api_key']}"
-    payload: dict[str, Any] = {
-        "model": endpoint.get("model") or "",
-        "messages": messages,
-    }
-    if endpoint.get("temperature") is not None:
-        payload["temperature"] = endpoint["temperature"]
-    else:
-        payload["temperature"] = 0.2
-    if not thinking:
-        payload["chat_template_kwargs"] = {"enable_thinking": False}
+    payload = chat_payload(
+        endpoint.get("model") or "",
+        messages,
+        None,
+        thinking=thinking,
+        temperature=endpoint.get("temperature"),
+    )
     response = requests.post(
         f"{endpoint['base_url'].rstrip('/')}/chat/completions",
         headers=headers,
@@ -2294,6 +2296,25 @@ def render_valency_toml(
     return "\n".join(lines)
 
 
+def _latest_data_date(facts: dict[str, Any]) -> str:
+    stamps = [
+        facts[key]["utc"][:10]
+        for key in ("last_detection", "last_nondetection")
+        if facts.get(key) and facts[key].get("utc")
+    ]
+    stamps += [
+        str(item[field])[:10]
+        for key, field in (
+            ("spectroscopy", "observed_at"),
+            ("analyses", "created_at"),
+            ("agent_comments", "created_at"),
+        )
+        for item in facts.get(key) or []
+        if item.get(field)
+    ]
+    return max(stamps, default="")
+
+
 def render_valency_latex(
     draft: dict[str, Any],
     facts: dict[str, Any],
@@ -2319,7 +2340,7 @@ def render_valency_latex(
         )
         for a in norm_authors
     )
-    date_utc = datetime.now(UTC).strftime("%Y-%m-%d %H:%M UTC")
+    date_utc = _latest_data_date(facts)
     keywords_tex = ", ".join(escape_latex(k) for k in (draft.get("keywords") or []))
 
     # Build Table 1: Key Properties & Derived Diagnostics
@@ -3490,15 +3511,18 @@ class ValencyHubCliPublisher(ValencyPublisher):
 
 
 def get_valency_publisher(
-    cfg: dict[str, Any] | None, *, token_override: str | None = None
+    cfg: dict[str, Any] | None,
+    *,
+    token_override: str | None = None,
+    allow_global_token: bool = False,
 ) -> ValencyPublisher:
     """Select CLI v1 publisher when a Hub token is available, else terminal export mode."""
     valency_cfg = (cfg or {}).get("app.valency") or {}
-    token = (
-        (token_override or "").strip()
-        or (valency_cfg.get("hub_token") or "").strip()
-        or (valency_cfg.get("api_token") or "").strip()
-    )
+    token = (token_override or "").strip()
+    if not token and allow_global_token:
+        token = (valency_cfg.get("hub_token") or "").strip() or (
+            valency_cfg.get("api_token") or ""
+        ).strip()
     hub_url = str(valency_cfg.get("hub_url") or VALENCY_HUB_URL)
     if token:
         return ValencyHubCliPublisher(

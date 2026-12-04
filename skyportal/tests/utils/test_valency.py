@@ -3,6 +3,7 @@ import json
 import tarfile
 import tomllib
 import zipfile
+from datetime import datetime
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -149,7 +150,11 @@ def test_extract_source_facts_computes_verified_metrics():
         spectroscopy=_sample_spectra(),
         classifications=_sample_classifications(),
         gcn_events=[
-            {"dateobs": "2026-06-03T12:00:00", "aliases": ["S260603a"], "tags": ["BNS"]}
+            {
+                "dateobs": datetime(2026, 6, 3, 12),
+                "aliases": ["S260603a"],
+                "tags": ["BNS"],
+            }
         ],
         public_page_url="https://fritz.science/public/sources/ZTF26aaabbbb/version/abc",
     )
@@ -165,6 +170,11 @@ def test_extract_source_facts_computes_verified_metrics():
     assert len(facts["bands"]) == 2
     assert facts["spectroscopy"][0]["wavelength_min_angstrom"] == 3800.0
     assert "S260603a" in facts["facts_text"]
+    assert facts["gcn_events"][0]["dateobs"] == "2026-06-03T12:00:00"
+    assert (
+        "2026-06-03T12:00:00"
+        in build_template_draft(facts)["sections"]["discovery_and_observations"]
+    )
 
 
 def test_draft_valency_analysis_template_and_assistant_fallback():

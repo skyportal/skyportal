@@ -13,12 +13,14 @@ from tornado.ioloop import IOLoop
 from baselayer.app.access import auth_or_token, permissions
 from baselayer.app.env import load_env
 from baselayer.app.flow import Flow
+from baselayer.app.models import new_session
 from baselayer.log import make_log
 
 from ...models import (
     AnalysisService,
     Annotation,
     Comment,
+    GcnEventObj,
     Group,
     Obj,
     ObjAnalysis,
@@ -352,6 +354,15 @@ def _resolve_target_groups(
     )
 
 
+def _find_publication_annotation(session, obj_id: str, work_id: str):
+    return session.scalar(
+        sa.select(Annotation).where(
+            Annotation.obj_id == obj_id,
+            Annotation.origin == f"{VALENCY_ANNOTATION_PREFIX}{work_id}",
+        )
+    )
+
+
 def _record_publication(
     session,
     user: User,
@@ -371,14 +382,81 @@ def _record_publication(
 ) -> dict[str, Any]:
     origin = f"{VALENCY_ANNOTATION_PREFIX}{parsed_ref['work_id']}"
     target_groups = _resolve_target_groups(session, obj_id, group_ids or [])
+    target_group_ids = [g.id for g in target_groups]
     now_iso = datetime.now(UTC).isoformat()
 
-    existing = session.scalar(
-        Annotation.select(session.user_or_token, mode="update").where(
-            Annotation.obj_id == obj_id,
-            Annotation.origin == origin,
+    ann_session = new_session()
+    try:
+        record, is_update, version = _upsert_publication_annotation(
+            ann_session,
+            user,
+            obj_id,
+            origin,
+            parsed_ref,
+            target_group_ids,
+            now_iso,
+            title=title,
+            license_name=license_name,
+            draft_mode=draft_mode,
+            assistant_model=assistant_model,
+            submission_id=submission_id,
+            status=status,
+            archive_sha256=archive_sha256,
+            version_notes=version_notes,
         )
-    )
+        ann_session.commit()
+    finally:
+        ann_session.close()
+
+    if post_comment and target_groups:
+        title_part = f' "{record["title"]}"' if record.get("title") else ""
+        if status == "finalized":
+            verb = (
+                f"Submitted v{version} draft update of"
+                if is_update
+                else "Submitted draft analysis"
+            )
+        else:
+            verb = "Recorded Valency Hub analysis"
+        comment_text = (
+            f"{verb}{title_part} on Valency Hub: "
+            f"[{parsed_ref['permalink_id']}]({parsed_ref['url']})"
+        )
+        session.add(
+            Comment(
+                obj_id=obj_id,
+                text=comment_text,
+                author=user,
+                groups=target_groups,
+                bot=False,
+            )
+        )
+
+    session.commit()
+    obj_key = session.scalar(sa.select(Obj.internal_key).where(Obj.id == obj_id))
+    Flow().push("*", "skyportal/REFRESH_SOURCE", payload={"obj_key": obj_key})
+    return record
+
+
+def _upsert_publication_annotation(
+    ann_session,
+    user: User,
+    obj_id: str,
+    origin: str,
+    parsed_ref: dict[str, Any],
+    target_group_ids: list[int],
+    now_iso: str,
+    *,
+    title: str | None,
+    license_name: str | None,
+    draft_mode: str | None,
+    assistant_model: str | None,
+    submission_id: str | None,
+    status: str | None,
+    archive_sha256: str | None,
+    version_notes: str | None,
+) -> tuple[dict[str, Any], bool, Any]:
+    existing = _find_publication_annotation(ann_session, obj_id, parsed_ref["work_id"])
     prev_data = (
         existing.data
         if (existing is not None and isinstance(existing.data, dict))
@@ -426,47 +504,29 @@ def _record_publication(
         "recorded_at": now_iso,
     }
 
+    new_groups = (
+        ann_session.scalars(sa.select(Group).where(Group.id.in_(target_group_ids)))
+        .unique()
+        .all()
+        if target_group_ids
+        else []
+    )
     if existing is not None:
         existing.data = {**prev_data, **record}
-        if target_groups:
-            existing.groups = target_groups
+        existing.groups = list(
+            {g.id: g for g in [*existing.groups, *new_groups]}.values()
+        )
     else:
-        ann = Annotation(
-            obj_id=obj_id,
-            origin=origin,
-            data=record,
-            author=user,
-            groups=target_groups,
-        )
-        session.add(ann)
-
-    if post_comment and target_groups:
-        title_part = f' "{record["title"]}"' if record.get("title") else ""
-        if status == "finalized":
-            verb = (
-                f"Submitted v{version} draft update of"
-                if is_update
-                else "Submitted draft analysis"
-            )
-        else:
-            verb = "Recorded Valency Hub analysis"
-        comment_text = (
-            f"{verb}{title_part} on Valency Hub: "
-            f"[{parsed_ref['permalink_id']}]({parsed_ref['url']})"
-        )
-        session.add(
-            Comment(
+        ann_session.add(
+            Annotation(
                 obj_id=obj_id,
-                text=comment_text,
-                author=user,
-                groups=target_groups,
-                bot=False,
+                origin=origin,
+                data=record,
+                author_id=user.id,
+                groups=new_groups,
             )
         )
-
-    session.commit()
-    Flow().push("*", "skyportal/REFRESH_SOURCE", payload={"obj_key": obj_id})
-    return record
+    return record, is_update, version
 
 
 def _normalize_override(override: ValencyDraftOverrides) -> dict[str, Any]:
@@ -525,7 +585,9 @@ class ValencyAnalysisHandler(BaseHandler):
         """
         valency_cfg = cfg.get("app.valency") or {}
         assistant_cfg = cfg.get("app.assistant") or {}
-        publisher = get_valency_publisher(cfg)
+        publisher = get_valency_publisher(
+            cfg, allow_global_token=self.current_user.is_system_admin
+        )
 
         with self.Session() as session:
             obj = session.scalar(
@@ -665,6 +727,18 @@ class ValencyAnalysisHandler(BaseHandler):
                 if latest_public_page is not None
                 else None
             )
+            confirmed_gcn_dateobs = (
+                set(
+                    session.scalars(
+                        sa.select(GcnEventObj.dateobs).where(
+                            GcnEventObj.obj_id == obj_id,
+                            GcnEventObj.status == "confirmed",
+                        )
+                    ).all()
+                )
+                if body.include_gcn_events
+                else set()
+            )
 
         literature: list[dict[str, Any]] = []
         if body.include_literature and valency_search_enabled(cfg):
@@ -688,9 +762,11 @@ class ValencyAnalysisHandler(BaseHandler):
             except Exception as exc:
                 log(f"Valency literature lookup skipped for {obj_id}: {exc}")
 
-        gcn_events = (
-            source.get("gcn_crossmatch") or [] if body.include_gcn_events else []
-        )
+        gcn_events = [
+            g
+            for g in source.get("gcn_crossmatch") or []
+            if g.get("dateobs") in confirmed_gcn_dateobs
+        ]
         facts = extract_source_facts(
             source,
             photometry=photometry,
@@ -726,12 +802,8 @@ class ValencyAnalysisHandler(BaseHandler):
         updating_work: dict[str, Any] | None = None
         if normalized_target_work_id:
             with self.Session() as session:
-                existing_ann = session.scalar(
-                    Annotation.select(session.user_or_token, mode="read").where(
-                        Annotation.obj_id == obj_id,
-                        Annotation.origin
-                        == f"{VALENCY_ANNOTATION_PREFIX}{normalized_target_work_id}",
-                    )
+                existing_ann = _find_publication_annotation(
+                    session, obj_id, normalized_target_work_id
                 )
                 if existing_ann is not None and isinstance(existing_ann.data, dict):
                     updating_work = existing_ann.data
@@ -779,7 +851,11 @@ class ValencyAnalysisHandler(BaseHandler):
             log(f"Valency bundle build failed for {obj_id}: {exc}")
             return self.error(f"Failed to build Valency bundle: {exc}", status=400)
 
-        publisher = get_valency_publisher(cfg, token_override=body.hub_token)
+        publisher = get_valency_publisher(
+            cfg,
+            token_override=body.hub_token,
+            allow_global_token=self.current_user.is_system_admin,
+        )
         target_flag = (
             f" --target {normalized_target_work_id}"
             if normalized_target_work_id
