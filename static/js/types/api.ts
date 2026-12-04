@@ -18159,6 +18159,8 @@ export interface paths {
                     exclude_instrument_ids?: number[] | null;
                     /** @description Allocations not to cite. Omit to cite every one detected. */
                     exclude_allocation_ids?: number[] | null;
+                    /** @description When true, omit the object's origin from the assembled text. */
+                    exclude_origin?: boolean;
                 };
                 header?: never;
                 path: {

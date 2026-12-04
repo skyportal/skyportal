@@ -68,6 +68,7 @@ import SimilarSources from "./SimilarSources";
 import SimilarObjects from "./SimilarObjects";
 import SourceAcknowledgment from "./SourceAcknowledgment";
 import SourceAlias from "./SourceAlias";
+import SourceOrigin from "./SourceOrigin";
 import UpdateSourceGCNCrossmatch from "./UpdateSourceGCNCrossmatch";
 import UpdateSourceMPC from "./UpdateSourceMPC";
 import UpdateSourceSummary from "./UpdateSourceSummary";
@@ -813,6 +814,7 @@ const SourceContent = ({ source }: SourceContentProps) => {
                 )}
               </Box>
             </Box>
+            <SourceOrigin source={source} readOnly={isReadOnly} />
             <SourceHost
               source={source}
               brokerHosts={brokerHosts}
