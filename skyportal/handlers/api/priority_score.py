@@ -384,6 +384,7 @@ class PriorityMetricHandler(BaseHandler):
                 metric.groups = groups
 
             await session.commit()
+            await session.refresh(metric, ["modified"])
             self.push_all(action="skyportal/REFRESH_PRIORITY_METRICS")
             return self.success(data=_serialize_metric(metric))
 

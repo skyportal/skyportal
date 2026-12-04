@@ -515,11 +515,7 @@ const SourceTable = ({
   const [filterOpen, setFilterOpen] = useState(false);
 
   const [openedRows, setOpenedRows] = useState<any[]>([]);
-  const [sortModel, setSortModel] = useState<any[]>(() =>
-    initialPriorityMetricId != null
-      ? [{ field: "priority", sort: "desc" }]
-      : [],
-  );
+  const [sortModel, setSortModel] = useState<any[]>([]);
 
   const [priorityMetricId, setPriorityMetricId] = useState<number | null>(
     initialPriorityMetricId ?? null,
@@ -560,6 +556,19 @@ const SourceTable = ({
       null,
     [priorityMetrics, priorityMetricId],
   );
+  const initialSortSynced = useRef(initialPriorityMetricId == null);
+  useEffect(() => {
+    if (initialSortSynced.current || !selectedPriorityMetric) return;
+    initialSortSynced.current = true;
+    if (sortModel.length) return;
+    setSortModel([
+      {
+        field: "priority",
+        sort:
+          selectedPriorityMetric.higher_is_better === false ? "asc" : "desc",
+      },
+    ]);
+  }, [selectedPriorityMetric, sortModel]);
   const { data: currentUser } = useGetProfileQuery();
   const [updateUserPreferences] = useUpdateUserPreferencesMutation();
   const savedAnnotationColumns: string[] = useMemo(
