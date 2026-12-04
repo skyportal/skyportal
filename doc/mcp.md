@@ -47,13 +47,14 @@ Tools run with that token's permissions.
 
 ## GCN events
 
-Five tools cover multi-messenger events, so an assistant can answer questions
+Six tools cover multi-messenger events, so an assistant can answer questions
 about a trigger and reply in the discussion on it.
 
 | Tool                        | Purpose                                                                      |
 | --------------------------- | ---------------------------------------------------------------------------- |
 | `get_gcn_events`            | List or search events; `partialdateobs` matches a dateobs prefix or an alias |
 | `get_gcn_event`             | One event in full, including its GCN circulars                               |
+| `get_gcn_circulars`         | The newest circulars recorded on any event, with the event each one is about |
 | `get_gcn_event_extractions` | Structured data a pipeline extracted from the circulars                      |
 | `get_gcn_event_comments`    | The discussion on the event                                                  |
 | `post_gcn_event_comment`    | Reply in that discussion                                                     |
@@ -62,6 +63,20 @@ about a trigger and reply in the discussion on it.
 producer may store machine-readable values parsed out of an event's prose.
 `origin` names the producer and the payload is that producer's own shape, so
 filter by `origin` when you care which pipeline it came from.
+
+## TNS reports
+
+Two read-only tools say what SkyPortal has reported to the Transient Name
+Server. A source's TNS name and TNS's own record of it come with `get_sources`.
+
+| Tool                             | Purpose                                                                          |
+| -------------------------------- | -------------------------------------------------------------------------------- |
+| `get_tns_submissions`            | Reports sent or queued through the sharing services, newest first, with statuses |
+| `get_tns_classification_reports` | Classification reports sent, and recent classifications not sent, with reasons   |
+
+`get_tns_submissions` lists across every sharing service the caller can read,
+and leaves out each submission's author list, payloads and photometry options.
+The same submission's Hermes, TROVE and MPC statuses come with it.
 
 ## Broker filters
 

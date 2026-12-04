@@ -632,6 +632,56 @@ def _post_tns_sharing_service(group_id, instrument_id, token):
     return data["data"]["id"]
 
 
+def test_submissions_without_a_service_list_across_services(
+    public_group, public_source, super_admin_token, view_only_token, alfosc
+):
+    service_ids = [
+        _post_tns_sharing_service(public_group.id, alfosc.id, super_admin_token)
+        for _ in range(2)
+    ]
+    try:
+        for sharing_service_id in service_ids:
+            status, data = api(
+                "POST",
+                "sharing_service/submission",
+                data={
+                    "sharing_service_id": sharing_service_id,
+                    "obj_id": public_source.id,
+                    "publish_to_tns": True,
+                    "publishers": "test publisher string",
+                    "archival": False,
+                },
+                token=super_admin_token,
+            )
+            assert status == 200, data
+
+        status, data = api(
+            "GET",
+            "sharing_service/submission",
+            params={"objectID": public_source.id},
+            token=view_only_token,
+        )
+        assert status == 200, data
+        assert data["data"]["sharing_service_id"] is None
+        submissions = data["data"]["submissions"]
+        assert [s["sharing_service_id"] for s in submissions] == service_ids[::-1]
+
+        status, data = api(
+            "GET",
+            f"sharing_service/submission/{submissions[0]['id']}",
+            token=view_only_token,
+        )
+        assert status == 200, data
+        assert data["data"]["sharing_service_id"] == service_ids[1]
+    finally:
+        for sharing_service_id in service_ids:
+            api(
+                "DELETE",
+                f"sharing_service/{sharing_service_id}",
+                token=super_admin_token,
+            )
+
+
 def _update_spectra(obj_id, data, token):
     for spectrum_id in DBSession().scalars(
         sa.select(Spectrum.id).where(Spectrum.obj_id == obj_id)

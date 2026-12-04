@@ -1074,6 +1074,86 @@ async def get_classifications(handler, args):
     return await handler.api("GET", f"/api/sources/{args['obj_id']}/classifications")
 
 
+def _tns_url(tns_name):
+    # Stored with or without its "AT"/"SN" prefix; the TNS page takes the bare name.
+    return f"https://www.wis-tns.org/object/{tns_name.split()[-1]}"
+
+
+def _submission_summary(submission):
+    """A submission's destinations and statuses, without its author list,
+    payloads or photometry options."""
+    summary = {
+        key: submission.get(key)
+        for key in (
+            "id",
+            "obj_id",
+            "tns_name",
+            "sharing_service_id",
+            "created_at",
+            "auto_submission",
+            "archival",
+        )
+    }
+    if (submission.get("tns_name") or "").strip():
+        summary["tns_url"] = _tns_url(submission["tns_name"])
+    if submission.get("publish_to_tns"):
+        for key in ("tns_report_type", "tns_status", "tns_submission_id"):
+            summary[key] = submission.get(key)
+    for destination in ("hermes", "trove", "mpc"):
+        if submission.get(f"publish_to_{destination}"):
+            summary[f"{destination}_status"] = submission.get(f"{destination}_status")
+    return summary
+
+
+@tool(
+    "get_tns_submissions",
+    "Reports SkyPortal has sent, or queued, to the Transient Name Server (TNS) "
+    "through its sharing services, newest first, each with its status. Pass "
+    "obj_id to ask whether one source was reported. tns_report_type at_report "
+    "is a discovery report, classification_report a classification. "
+    "tns_status: pending or processing is queued, submitted is waiting on TNS, "
+    "complete means TNS filed it (any warning follows the word), confirmed "
+    "means TNS turned out to have it after an error, and a status starting "
+    "with Error says why it failed. A submission can also go to Hermes, TROVE "
+    "or the MPC, each with its own status. A source's TNS name and TNS's own "
+    "record of it come with get_sources.",
+    {
+        "obj_id": _prop("string", "Only this source's submissions."),
+        "numPerPage": _prop(
+            "integer", "How many submissions (default 20).", minimum=1, maximum=100
+        ),
+    },
+)
+async def get_tns_submissions(handler, args):
+    query = {"numPerPage": args.get("numPerPage", 20)}
+    if args.get("obj_id"):
+        query["objectID"] = args["obj_id"]
+    data = await handler.api("GET", "/api/sharing_service/submission", query=query)
+    return {
+        "submissions": [_submission_summary(s) for s in data["submissions"]],
+        "totalMatches": data["totalMatches"],
+    }
+
+
+@tool(
+    "get_tns_classification_reports",
+    "Classification reports sent to TNS in the last days, and the recent human "
+    "classifications in groups that share with TNS that are not on TNS yet, "
+    "each with the reason: queued, held, failed, no TNS name, no spectrum, a "
+    "class TNS has no type for, missing spectrum credits, or a manual report "
+    "needed.",
+    {
+        "days": _prop(
+            "integer", "How many days back (default 30).", minimum=1, maximum=365
+        )
+    },
+)
+async def get_tns_classification_reports(handler, args):
+    return await handler.api(
+        "GET", "/api/sharing_service/tns_classifications", query=args
+    )
+
+
 @tool(
     "run_analysis",
     "Trigger an AnalysisService run on a source: a Fiesta/Redback/MOSFiT light-curve "
@@ -1175,6 +1255,24 @@ async def get_gcn_events(handler, args):
 )
 async def get_gcn_event(handler, args):
     return await handler.api("GET", f"/api/gcn_event/{args['dateobs']}")
+
+
+@tool(
+    "get_gcn_circulars",
+    "The newest GCN Circulars, the numbered reports published through NASA's "
+    "GCN, newest first: each one's number, subject, link and the GCN event it "
+    "reports on. Use this, not get_gcn_events, when asked about circulars. "
+    "Only circulars about an event in SkyPortal are recorded. For the values "
+    "parsed out of one circular, call get_gcn_event_extractions with its "
+    "event's dateobs and circularId.",
+    {
+        "numPerPage": _prop(
+            "integer", "How many circulars (default 10).", minimum=1, maximum=100
+        )
+    },
+)
+async def get_gcn_circulars(handler, args):
+    return await handler.api("GET", "/api/gcn_event/circulars", query=args)
 
 
 @tool(
