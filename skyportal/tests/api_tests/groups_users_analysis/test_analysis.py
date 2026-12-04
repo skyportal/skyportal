@@ -1227,13 +1227,20 @@ def test_upload_analysis(
 
     # this should succeed as the correct endpoint is being used for an
     # upload_only service
+    summary_card = {
+        "version": 1,
+        "title": "Test classifier",
+        "prediction": {"label": "Ia", "probability": 0.9},
+        "blocks": [{"type": "scores", "scores": {"Ia": 0.9, "II": 0.1}}],
+    }
     params = {
         "show_parameters": True,
         "analysis": {
             "results": {
                 "format": "json",
                 "data": {"external_provenance_id": str(uuid.uuid4())},
-            }
+            },
+            "summary_card": summary_card,
         },
     }
     status, data = api(
@@ -1244,6 +1251,22 @@ def test_upload_analysis(
     )
     assert status == 200
     assert data["status"] == "success"
+    analysis_id = data["data"]["id"]
+
+    # the summary card comes back with the analysis and with the source's list
+    status, data = api("GET", f"obj/analysis/{analysis_id}", token=analysis_token)
+    assert status == 200
+    assert data["data"]["summary_card"] == summary_card
+    status, data = api(
+        "GET",
+        "obj/analysis",
+        params={"objID": public_source.id},
+        token=analysis_token,
+    )
+    assert status == 200
+    assert [a["summary_card"] for a in data["data"] if a["id"] == analysis_id] == [
+        summary_card
+    ]
 
     # this should succeed but we should be warned that we didn't
     # provide any analysis results

@@ -68,6 +68,7 @@ from ...utils.app import get_app_base_url
 from ...utils.extinction import calculate_extinction
 from ...utils.naive_datetime import utcnow_naive
 from ...utils.parse import get_page_and_n_per_page, str_to_bool
+from ...utils.summary_card import analysis_summary_card
 from ..base import BaseHandler, format_doc
 from .photometry import serialize
 
@@ -1715,6 +1716,7 @@ class AnalysisHandler(BaseHandler):
                     if query.includeFilename:
                         analysis_dict["filename"] = analysis._full_name
                     analysis_dict["groups"] = analysis.groups
+                    analysis_dict["summary_card"] = analysis_summary_card(analysis.data)
                     if query.includeAnalysisData:
                         analysis_dict["data"] = analysis.data
 
@@ -1862,6 +1864,7 @@ class AnalysisHandler(BaseHandler):
                         analysis_dict["model_spectrum_source"] = None
                         analysis_dict["model_name"] = None
                         analysis_dict["n_detections"] = None
+                        analysis_dict["summary_card"] = None
                         try:
                             adata = a.data or {}
                             analysis_dict["model_lightcurve"] = adata.get(
@@ -1907,6 +1910,13 @@ class AnalysisHandler(BaseHandler):
                         analysis_dict["analysis_service_description"] = service_info[
                             "analysis_service_description"
                         ]
+                    if obj_id:
+                        try:
+                            analysis_dict["summary_card"] = analysis_summary_card(
+                                a.data
+                            )
+                        except Exception:
+                            pass
 
                     if query.summaryOnly and (
                         service_info is None
