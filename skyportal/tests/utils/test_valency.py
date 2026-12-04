@@ -19,9 +19,11 @@ from skyportal.utils.valency import (
     draft_valency_analysis,
     escape_latex,
     extract_source_facts,
+    format_latex_prose,
     get_valency_publisher,
     normalize_license,
     parse_valency_work_ref,
+    render_valency_latex,
 )
 
 
@@ -873,3 +875,689 @@ def test_skyportal_fitter_results_table_and_fit_plots():
         names = set(zf.namelist())
         assert "ancillary/analyses.json" in names
         assert "figures/analysis_1_snid_sage_osg.png" in names
+
+
+def test_blackbody_sed_fitting_recovers_temperature_and_luminosity():
+    """Rest-frame blackbody SED fitter uses sncosmo/G23 bandpasses to recover T_BB and R_BB."""
+    import math
+
+    from skyportal.utils.valency import (
+        _C_CGS,
+        _MPC_TO_CM,
+        _planck_b_nu,
+        resolve_bandpass_properties,
+    )
+
+    z = 0.05
+    dl_mpc = 220.0
+    ebv = 0.04
+    t_true = 14000.0
+    r_true = 1.2e15
+    dl_cm = dl_mpc * _MPC_TO_CM
+
+    # Verify native sncosmo bandpass resolution (bessell* are built into sncosmo)
+    # alongside UV/optical/NIR survey filters.
+    filters = ("uvot::uvw1", "bessellb", "bessellv", "bessellr", "besselli", "2massj")
+    phot = []
+    for filt in filters:
+        props = resolve_bandpass_properties(filt)
+        assert props is not None
+        wave_a, a_over_ebv = props
+        nu_obs = _C_CGS / (wave_a * 1e-8)
+        nu_rest = nu_obs * (1.0 + z)
+        l_nu = 4.0 * math.pi * math.pi * (r_true**2) * _planck_b_nu(nu_rest, t_true)
+        f_nu = l_nu * (1.0 + z) / (4.0 * math.pi * dl_cm**2)
+        mag0 = -2.5 * math.log10(f_nu) - 48.6
+        mag_obs = mag0 + a_over_ebv * ebv
+        phot.append(
+            {
+                "mjd": 60300.1,
+                "filter": filt,
+                "mag": mag_obs,
+                "magerr": 0.04,
+                "instrument_name": "UVOT/Optical/NIR",
+            }
+        )
+
+    src = {**_sample_source(), "redshift": z, "luminosity_distance": dl_mpc, "ebv": ebv}
+    facts = extract_source_facts(src, photometry=phot)
+    bb_list = facts["diagnostics"]["blackbody_epochs"]
+    assert len(bb_list) == 1
+    bb = bb_list[0]
+    assert 12500.0 <= bb["temperature_k"] <= 15500.0
+    assert 0.8e15 <= bb["radius_cm"] <= 1.6e15
+    assert bb["luminosity_bol_erg_s"] > 1e42
+    assert "bessellv" in bb["bands"]
+    assert "2massj" in bb["bands"]
+    assert "Rest-frame blackbody SED fit" in facts["facts_text"]
+
+
+def test_host_context_and_fitter_plausibility_guardrails():
+    """Host offset/kpc, public catalog annotations, and fitter sanity checks surface cleanly."""
+    from skyportal.utils.valency import assess_analysis_plausibility
+
+    src = {
+        **_sample_source(),
+        "redshift": 0.08,
+        "host": {
+            "name": "SDSS J1000+2000",
+            "catalog_name": "GLADE",
+            "redshift": 0.0801,
+        },
+        "host_offset": 2.5,
+    }
+    anns = [
+        {"origin": "LegacySurvey", "data": {"z_phot_median": 0.079}},
+        {"origin": "AllWISE", "data": {"w1mpro": 14.2, "w2mpro": 13.1}},
+        {"origin": "PS1", "data": {"sgscore1": 0.08}},
+        {"origin": "valency:ignored", "data": {"work_id": "abc"}},
+    ]
+    bad_mosfit = {
+        "id": 99,
+        "service_name": "MOSFiT",
+        "analysis_type": "lightcurve_fitting",
+        "status_message": "mosfit complete",
+        "results": {
+            "model": "default",
+            "posterior_medians": {"mejecta": 81.4, "vejecta": 62000.0},
+            "chi_squared": 250.0,
+            "ndof": 10,
+        },
+    }
+    clss = [{"classification": "AGN", "probability": 0.94, "ml": True}]
+    facts = extract_source_facts(
+        src,
+        photometry=_sample_photometry(),
+        classifications=clss,
+        analyses=[bad_mosfit],
+        annotations=anns,
+    )
+    hctx = facts["host_context"]
+    assert hctx["host_galaxy"]["name"] == "SDSS J1000+2000"
+    assert hctx["host_offset_arcsec"] == 2.5
+    assert (
+        hctx["projected_offset_kpc"] is not None and hctx["projected_offset_kpc"] > 1.0
+    )
+    assert any("photo-z=0.079" in c for c in hctx["catalog_crossmatches"])
+    assert any("W1-W2=+1.10" in c for c in hctx["catalog_crossmatches"])
+    assert not any("valency:ignored" in c for c in hctx["catalog_crossmatches"])
+
+    warnings = assess_analysis_plausibility(
+        "MOSFiT", "default", bad_mosfit["results"], classifications=clss
+    )
+    assert len(warnings) >= 3
+    assert "PLAUSIBILITY CAVEAT:" in facts["facts_text"]
+
+
+def test_format_latex_prose_and_claim_verification():
+    """format_latex_prose handles \\cite{}, safe inline math, and blocks unsafe TeX macros."""
+    from skyportal.utils.valency import format_latex_prose, verify_valency_draft
+
+    prose = (
+        r"At $z = 1.193$, $\nu L_\nu \approx 10^{45}$ erg/s matches jetted TDEs [1, 3] "
+        r"and earlier studies [1--3]. Cost was $500 and 100% public. "
+        r"Evil $\input{/etc/passwd}$ must be escaped."
+    )
+    rendered = format_latex_prose(prose, n_literature=3)
+    assert r"$z = 1.193$" in rendered
+    assert r"$\nu L_\nu \approx 10^{45}$" in rendered
+    assert r"\cite{ref1,ref3}" in rendered
+    assert r"\cite{ref1,ref2,ref3}" in rendered
+    assert r"100\%" in rendered
+    assert r"\input{" not in rendered
+    assert r"\textbackslash{}input" in rendered
+
+    facts = extract_source_facts(
+        _sample_source(),
+        photometry=_sample_photometry(),
+        literature=[{"title": "Paper One", "year": 2022, "arxiv_id": "2211.16530"}],
+    )
+    good_draft = build_template_draft(facts)
+    v_good = verify_valency_draft(good_draft, facts, n_tables=2, n_figures=2)
+    assert v_good["passed"] is True
+
+    bad_draft = {
+        **good_draft,
+        "abstract": "See [9], Table 5, Figure 4, and z = 2.500.",
+    }
+    v_bad = verify_valency_draft(bad_draft, facts, n_tables=2, n_figures=1)
+    assert v_bad["passed"] is False
+    joined = " ".join(v_bad["warnings"])
+    assert "[9]" in joined
+    assert "Table 5" in joined
+    assert "Figure 4" in joined
+    assert "z = 2.5" in joined
+
+
+def test_cutout_phase_space_color_panel_spectra_csv_and_tns_related():
+    """Verify new cutout/phase-space/color figures, spectra CSV ancillary, and TNS [[related]]."""
+    import matplotlib
+
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+    import numpy as np
+
+    # Create a real tiny valid PNG in memory for cutout test.
+    fig, ax = plt.subplots(figsize=(1, 1), dpi=32)
+    ax.imshow(np.zeros((16, 16)))
+    img_buf = io.BytesIO()
+    fig.savefig(img_buf, format="png")
+    plt.close(fig)
+    thumb_png = img_buf.getvalue()
+
+    phot = []
+    for day in range(5):
+        mjd = 60300.0 + day * 2.0
+        phot.append(
+            {"mjd": mjd, "filter": "ztfg", "mag": 18.0 + 0.1 * day, "magerr": 0.05}
+        )
+        phot.append(
+            {
+                "mjd": mjd + 0.05,
+                "filter": "ztfr",
+                "mag": 18.2 + 0.06 * day,
+                "magerr": 0.05,
+            }
+        )
+    specs = [
+        {
+            "id": 777,
+            "telescope": "Keck I",
+            "instrument": "LRIS",
+            "observed_at": "2024-01-03T05:00:00",
+            "wavelengths": [4000.0 + 100.0 * i for i in range(25)],
+            "fluxes": [1e-16] * 25,
+            "errors": [1e-17] * 25,
+        }
+    ]
+    facts = extract_source_facts(
+        _sample_source(),
+        photometry=phot,
+        spectroscopy=specs,
+        public_page_url="https://fritz.science/public/sources/ZTF24aaabbb/version/abc",
+    )
+    tpl = build_template_draft(facts)
+    bundle = build_valency_bundle(
+        tpl,
+        facts,
+        photometry=phot,
+        spectroscopy=specs,
+        thumbnails=[
+            {"type": "new", "bytes": thumb_png, "survey": "ZTF"},
+            {"type": "ref", "bytes": thumb_png, "survey": "ZTF"},
+            {"type": "sub", "bytes": thumb_png, "survey": "ZTF"},
+            {"type": "ls", "bytes": thumb_png},
+        ],
+    )
+    assert bundle["has_cutout_plot"] is True
+    assert bundle["has_lightcurve_plot"] is True
+    assert bundle["has_spectra_plot"] is True
+    assert bundle["has_phase_space_plot"] is True
+    assert bundle["verification"]["passed"] is True
+    assert "https://www.wis-tns.org/object/2026xyz" in bundle["valency_toml"]
+    assert "figures/cutout.png" in bundle["latex"]
+    assert "figures/phase_space.png" in bundle["latex"]
+    with zipfile.ZipFile(io.BytesIO(bundle["bundle_bytes"]), "r") as zf:
+        names = set(zf.namelist())
+        assert "figures/cutout.png" in names
+        assert "figures/phase_space.png" in names
+        assert "ancillary/spectrum_777.csv" in names
+
+
+def test_gcn_event_and_group_digest_valency_bundles():
+    """GCN multi-messenger report and Group sample digest build valid Valency bundles."""
+    from skyportal.utils.valency_reports import (
+        build_gcn_template_draft,
+        build_gcn_valency_bundle,
+        build_group_template_draft,
+        build_group_valency_bundle,
+        extract_gcn_event_facts,
+        extract_group_digest_facts,
+    )
+
+    gcn_facts = extract_gcn_event_facts(
+        {
+            "dateobs": "2024-04-22T21:35:13",
+            "aliases": ["LVC#S240422ed"],
+            "tags": ["BNS", "Significant"],
+            "properties": {"BNS": 0.92, "FAR": 1e-10},
+        },
+        localizations=[
+            {
+                "id": 1,
+                "localization_name": "bayestar.multiorder.fits",
+                "properties": {
+                    "area_50": 45.0,
+                    "area_90": 210.0,
+                    "distmean": 188.0,
+                    "diststd": 42.0,
+                },
+            }
+        ],
+        observation_plans=[
+            {
+                "instrument": "ZTF",
+                "status": "complete",
+                "statistics": {"probability": 0.72, "area": 180.0},
+                "num_observations": 42,
+            }
+        ],
+        candidates=[
+            {
+                "obj_id": "ZTF24aakxyza",
+                "tns_name": "AT 2024xyz",
+                "status": "rejected",
+                "redshift": 0.041,
+                "peak_mag": 18.8,
+                "classification": "SN Ia",
+                "explanation": "Spectroscopically classified as unrelated SN Ia.",
+            }
+        ],
+    )
+    gcn_draft = build_gcn_template_draft(gcn_facts)
+    gcn_bundle = build_gcn_valency_bundle(gcn_draft, gcn_facts)
+    assert gcn_bundle["verification"]["passed"] is True
+    assert "LVC\\#S240422ed" in gcn_bundle["latex"]
+    assert r"\label{tab:gcn_candidates}" in gcn_bundle["latex"]
+    with zipfile.ZipFile(io.BytesIO(gcn_bundle["bundle_bytes"]), "r") as zf:
+        names = set(zf.namelist())
+        assert "main.tex" in names
+        assert "valency.toml" in names
+        assert "ancillary/candidates.csv" in names
+
+    group_sources = [
+        {
+            "obj_id": "ZTF24aa0001",
+            "tns_name": "SN 2024aaa",
+            "ra": 150.1,
+            "dec": 20.2,
+            "redshift": 0.032,
+            "peak_mag": 17.5,
+            "peak_filter": "ztfg",
+            "classification": "SN Ia",
+            "n_detections": 3,
+            "n_spectra": 1,
+            "photometry": _sample_photometry(),
+        },
+        {
+            "obj_id": "ZTF24aa0002",
+            "ra": 152.3,
+            "dec": 21.4,
+            "redshift": 0.085,
+            "peak_mag": 18.9,
+            "peak_filter": "ztfr",
+            "classification": "TDE",
+            "n_detections": 3,
+            "n_spectra": 0,
+            "photometry": _sample_photometry(),
+        },
+    ]
+    grp_facts = extract_group_digest_facts(
+        {
+            "id": 42,
+            "name": "RCF Bright Transients",
+            "description": "Volume-limited ZTF sample.",
+        },
+        group_sources,
+        start_date="2024-01-01",
+        end_date="2024-06-30",
+    )
+    grp_draft = build_group_template_draft(grp_facts)
+    grp_bundle = build_group_valency_bundle(
+        grp_draft, grp_facts, source_entries=group_sources
+    )
+    assert grp_bundle["has_sample_grid"] is True
+    assert grp_bundle["verification"]["passed"] is True
+    assert "figures/sample_grid.png" in grp_bundle["latex"]
+    with zipfile.ZipFile(io.BytesIO(grp_bundle["bundle_bytes"]), "r") as zf:
+        names = set(zf.namelist())
+        assert "figures/sample_grid.png" in names
+        assert "ancillary/sample_catalog.csv" in names
+
+
+def test_multiwavelength_radio_xray_diagnostics_and_broadband_sed():
+    """Radio (mJy/GHz) and X-ray observations produce equipartition stats, stacked LC, and broadband SED."""
+    import math
+
+    # Construct AT 2022cmc-like multi-wavelength photometry (optical + VLA/SMA radio + Swift/XRT).
+    def _mjy_to_ab(mjy: float) -> float:
+        return -2.5 * math.log10(mjy * 1e-26) - 48.6
+
+    def _nufnu_to_ab(nu_f_nu: float, wave_a: float) -> float:
+        freq_hz = 2.99792458e10 / (wave_a * 1e-8)
+        return -2.5 * math.log10(nu_f_nu / freq_hz) - 48.6
+
+    phot = [
+        # Optical ZTF detections
+        {
+            "mjd": 59622.0,
+            "filter": "ztfg",
+            "mag": 19.3,
+            "magerr": 0.08,
+            "instrument_name": "ZTF",
+        },
+        {
+            "mjd": 59622.05,
+            "filter": "ztfr",
+            "mag": 19.0,
+            "magerr": 0.06,
+            "instrument_name": "ZTF",
+        },
+        {
+            "mjd": 59622.1,
+            "filter": "ztfi",
+            "mag": 18.8,
+            "magerr": 0.07,
+            "instrument_name": "ZTF",
+        },
+        {
+            "mjd": 59630.0,
+            "filter": "ztfr",
+            "mag": 21.5,
+            "magerr": 0.12,
+            "instrument_name": "ZTF",
+        },
+        # Multi-frequency radio/sub-mm (self-absorbed rising to 15 GHz, optically thin at 230 GHz)
+        {
+            "mjd": 59635.0,
+            "filter": "radio-6GHz",
+            "mag": _mjy_to_ab(0.18),
+            "magerr": 0.1,
+            "instrument_name": "VLA",
+        },
+        {
+            "mjd": 59635.2,
+            "filter": "radio-15GHz",
+            "mag": _mjy_to_ab(0.95),
+            "magerr": 0.08,
+            "instrument_name": "VLA",
+        },
+        {
+            "mjd": 59635.3,
+            "filter": "sma-230GHz",
+            "mag": _mjy_to_ab(0.45),
+            "magerr": 0.12,
+            "instrument_name": "SMA",
+        },
+        {
+            "mjd": 59660.0,
+            "filter": "radio-15GHz",
+            "mag": _mjy_to_ab(1.4),
+            "magerr": 0.07,
+            "instrument_name": "VLA",
+        },
+        # X-ray Swift/XRT decay
+        {
+            "mjd": 59625.0,
+            "filter": "swiftxrt",
+            "mag": _nufnu_to_ab(1.5e-11, 31.0),
+            "magerr": 0.15,
+            "instrument_name": "Swift/XRT",
+        },
+        {
+            "mjd": 59635.0,
+            "filter": "swiftxrt",
+            "mag": _nufnu_to_ab(3.0e-12, 31.0),
+            "magerr": 0.18,
+            "instrument_name": "Swift/XRT",
+        },
+        {
+            "mjd": 59655.0,
+            "filter": "swiftxrt",
+            "mag": _nufnu_to_ab(6.0e-13, 31.0),
+            "magerr": 0.2,
+            "instrument_name": "Swift/XRT",
+        },
+    ]
+
+    src = {
+        **_sample_source(),
+        "id": "ZTF22aaajecp",
+        "tns_name": "AT 2022cmc",
+        "redshift": 1.193,
+        "ebv": 0.011,
+    }
+    facts = extract_source_facts(src, photometry=phot)
+
+    # Optical band summaries must exclude radio/X-ray so peak AB mag is not polluted.
+    opt_filters = {b["filter"] for b in facts["bands"]}
+    assert opt_filters == {"ztfg", "ztfr", "ztfi"}
+
+    mw = facts["multiwavelength"]
+    assert mw["has_radio"] is True
+    assert mw["has_xray"] is True
+    assert mw["n_radio_detections"] == 4
+    assert mw["n_xray_detections"] == 3
+    assert mw["radio_spectral_index"] is not None
+    assert mw["radio_equipartition"] is not None
+    assert mw["radio_equipartition"]["r_eq_cm"] > 1e16
+    assert mw["radio_equipartition"]["e_eq_erg"] > 1e47
+    assert mw["xray_decay_alpha"] is not None and mw["xray_decay_alpha"] > 0.5
+    assert mw["xray_to_optical_ratio"] is not None and mw["xray_to_optical_ratio"] > 0.0
+    assert "Minimal synchrotron equipartition estimate" in facts["facts_text"]
+    assert "X-ray temporal power-law decay index" in facts["facts_text"]
+
+    draft = build_template_draft(facts)
+    bundle = build_valency_bundle(draft, facts, photometry=phot)
+    assert bundle["has_lightcurve_plot"] is True
+    assert bundle["has_multiwavelength_lc"] is True
+    assert bundle["has_broadband_sed"] is True
+    assert bundle["verification"]["passed"] is True
+    assert r"\label{tab:multiwavelength}" in bundle["latex"]
+    assert "figures/multiwavelength_lc.png" in bundle["latex"]
+    assert "figures/broadband_sed.png" in bundle["latex"]
+    with zipfile.ZipFile(io.BytesIO(bundle["bundle_bytes"]), "r") as zf:
+        names = set(zf.namelist())
+        assert "figures/multiwavelength_lc.png" in names
+        assert "figures/broadband_sed.png" in names
+        assert "ancillary/multiwavelength.csv" in names
+
+
+def test_latex_date_defaults_to_today_and_preserves_angstrom_and_concise_abstract():
+    from datetime import UTC, datetime
+
+    facts = extract_source_facts(_sample_source(), photometry=_sample_photometry())
+    draft = build_template_draft(facts)
+
+    # Concise abstract avoids dumping raw coordinates or detection/upper-limit counts.
+    assert "RA =" not in draft["abstract"]
+    assert "upper limit" not in draft["abstract"].lower()
+
+    today_utc = datetime.now(UTC).strftime("%Y-%m-%d")
+    latex_default = render_valency_latex(draft, facts)
+    assert rf"\date{{{today_utc}}}" in latex_default
+
+    latex_explicit = render_valency_latex(draft, facts, date_utc="2026-06-15")
+    assert r"\date{2026-06-15}" in latex_explicit
+
+    # \AA and Unicode Å render cleanly without double-escaping.
+    prose = format_latex_prose(r"Range 3781--9599 \AA and 4000 Å [1].", n_literature=1)
+    assert r"\textbackslash{}AA" not in prose
+    assert prose.count(r"\AA{}") == 2
+    assert r"\cite{ref1}" in prose
+
+
+def test_grb_prompt_amati_plane_bpl_jet_break_and_fiesta_redback_joint():
+    import math
+
+    t0 = 61109.21
+    phot = []
+    # Construct achromatic broken power-law afterglow (t_b = 7.5 d, alpha1 = 0.5 -> alpha2 = 1.5)
+    # with an emerging late-time SN bump around +25 d across sdssg and sdssr.
+    dts = [0.5, 1.0, 1.8, 2.8, 4.0, 5.5, 7.5, 10.0, 13.0, 16.5, 22.0, 25.0, 28.0, 32.0]
+    for filt, m_b in (("sdssg", 19.0), ("sdssr", 18.6)):
+        for dt in dts:
+            ratio = dt / 7.5
+            s = 3.0
+            m_ag = m_b + (2.5 / s) * math.log10(
+                0.5 * (ratio ** (s * 0.5) + ratio ** (s * 1.5))
+            )
+            # Add a late SN bump peaking ~0.9 mag brighter than extrapolated afterglow at dt=25 d.
+            if dt >= 20.0:
+                sn_boost = -0.95 * math.exp(-0.5 * ((dt - 25.5) / 5.0) ** 2)
+                m_obs = m_ag + sn_boost
+            else:
+                m_obs = m_ag
+            phot.append(
+                {
+                    "mjd": t0 + dt,
+                    "filter": filt,
+                    "mag": round(m_obs, 3),
+                    "magerr": 0.04,
+                    "instrument_name": "SEDM",
+                }
+            )
+
+    gcn_events = [
+        {
+            "dateobs": "2026-03-10T05:02:24",
+            "trigger_id": "794811749",
+            "aliases": ["GRB 260310A", "Fermi#794811749"],
+            "tags": ["Fermi", "GBM", "GRB", "long"],
+            "properties": {
+                "T90": 45.0,
+                "fluence": 5.9e-6,
+                "E_peak": 165.0,
+            },
+        }
+    ]
+    analyses = [
+        {
+            "id": 2059,
+            "service_name": "Fiesta_OSG",
+            "status_message": "fiesta grouped fit: 2/2 models",
+            "results": {
+                "models": {
+                    "AfterglowModel": {"log10_E0": 52.8, "thetaObs": 0.05},
+                    "BazinModel": {"t0": 61109.3, "tau_fall": 12.0},
+                }
+            },
+            "model_lightcurves": {
+                "AfterglowModel": {
+                    "sdssr": [
+                        [t0 + d, 18.0 + 0.08 * d, 17.8 + 0.08 * d, 18.2 + 0.08 * d]
+                        for d in (1.0, 7.5, 15.0, 25.0)
+                    ]
+                }
+            },
+        },
+        {
+            "id": 2060,
+            "service_name": "Redback_OSG",
+            "status_message": "redback fit complete (model=arnett)",
+            "results": {
+                "source": "arnett",
+                "medians": {"f_nickel": 0.10, "mej": 3.5, "vej": 10000.0},
+                "log_evidence": -38.2,
+                "log_evidence_error": 0.4,
+            },
+        },
+    ]
+
+    src = {
+        **_sample_source(),
+        "id": "ZTF26aakjzdt",
+        "tns_name": "AT 2026fgk",
+        "redshift": 0.153,
+        "ebv": 0.030,
+    }
+    facts = extract_source_facts(
+        src,
+        photometry=phot,
+        classifications=[
+            {"classification": "long GRB", "probability": 1.0, "ml": False}
+        ],
+        gcn_events=gcn_events,
+        analyses=analyses,
+    )
+
+    gp = facts["grb_prompt"]
+    assert gp is not None
+    assert gp["grb_name"] == "GRB 260310A"
+    assert gp["mission"] == "Fermi-GBM"
+    assert gp["e_iso_erg"] is not None and gp["e_iso_erg"] > 1e50
+    assert (
+        gp["e_peak_rest_kev"] is not None
+        and abs(gp["e_peak_rest_kev"] - 165.0 * 1.153) < 1.0
+    )
+    assert gp["amati_offset_dex"] is not None
+    assert "Prompt GRB / Fermi-GBM properties" in facts["facts_text"]
+
+    jb = facts["diagnostics"]["jet_break"]
+    assert jb is not None
+    assert jb["achromatic"] is True
+    assert 5.0 <= jb["median_t_break_days"] <= 10.5
+    assert jb["median_alpha2"] > jb["median_alpha1"] + 0.4
+    assert (
+        jb["theta_jet_deg_fiducial"] is not None and jb["theta_jet_deg_fiducial"] > 2.0
+    )
+    assert jb.get("late_rebrightening_bump") is not None
+    assert "Broken power-law achromatic jet-break detection" in facts["facts_text"]
+
+    joint = facts["joint_afterglow_sn"]
+    assert joint is not None
+    assert joint["afterglow_service"] == "Fiesta_OSG"
+    assert joint["sn_service"] == "Redback_OSG"
+    assert joint["sn_parameters"]["M_Ni_Msun"] == "0.350"
+    assert "E_K_erg" in joint["sn_parameters"]
+    assert "Joint Afterglow + Supernova model synthesis" in facts["facts_text"]
+
+    draft = build_template_draft(facts)
+    bundle = build_valency_bundle(draft, facts, photometry=phot, analyses=analyses)
+    assert bundle["has_amati_plot"] is True
+    assert bundle["has_lightcurve_plot"] is True
+    assert bundle["verification"]["passed"] is True
+    assert "figures/amati_plane.png" in bundle["latex"]
+    with zipfile.ZipFile(io.BytesIO(bundle["bundle_bytes"]), "r") as zf:
+        assert "figures/amati_plane.png" in set(zf.namelist())
+
+
+def test_ngsf_spectral_diagnostics_unpacking():
+    from skyportal.utils.valency import summarize_analysis_results
+
+    ngsf_results = {
+        "passes": {
+            "fixed_z": {
+                "rows": [
+                    {
+                        "SN": "Ic-BL/sn1998bw",
+                        "GALAXY": "Sc",
+                        "Z": 0.153,
+                        "Phase": 21.0,
+                        "Frac(SN)": 0.85,
+                    }
+                ]
+            }
+        },
+        "spectral_diagnostics": {
+            "summary": {
+                "v_phot_km_s": 16545.4,
+                "v_phot_err_km_s": 777.9,
+                "v_phot_line": "Si II 6355",
+                "continuum_model": "powerlaw+blackbody",
+                "continuum_temp_k": 6720.0,
+                "powerlaw_beta_lambda": 0.91,
+                "balmer_ebv_host": 0.301,
+            },
+            "absorption_lines": [
+                {"line": "O I 7774", "velocity_km_s": 14570.0, "pew_a": 95.2},
+                {"line": "Si II 6355", "velocity_km_s": 16545.4, "pew_a": 107.0},
+            ],
+            "host_emission_lines": [
+                {
+                    "line": "[O II] 3727",
+                    "z_measured": 0.1530,
+                    "ew_a": 26.4,
+                    "snr": 15.9,
+                },
+                {"line": "Halpha", "z_measured": 0.1530, "ew_a": 34.6, "snr": 13.9},
+            ],
+        },
+    }
+    res = summarize_analysis_results("NGSF_Analysis", ngsf_results)
+    assert res["model"] == "NGSF"
+    assert res["parameters"]["v_phot"] == "16545 +/- 778 km/s (Si II 6355)"
+    assert "T=6720 K" in res["parameters"]["continuum"]
+    assert "O I 7774 14570 km/s" in res["parameters"]["abs_lines"]
+    assert "Halpha" in res["parameters"]["host_lines"]
+    assert res["parameters"]["balmer_E(B-V)_host"] == "0.301 mag"

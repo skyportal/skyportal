@@ -155,6 +155,7 @@ from .gcn_event_obj import (
 )
 from .gcn_gracedb import GcnGraceDBHandler
 from .gcn_tach import GcnTachHandler
+from .gcn_valency import GcnValencyAnalysisHandler
 from .group import (
     GroupHandler,
     GroupStreamHandler,
@@ -163,6 +164,7 @@ from .group import (
     ObjGroupsHandler,
 )
 from .group_admission_request import GroupAdmissionRequestHandler
+from .group_valency import GroupValencyAnalysisHandler
 from .healpix import HealpixUpdateHandler
 from .instrument import InstrumentFieldHandler, InstrumentHandler
 from .instrument_log import (

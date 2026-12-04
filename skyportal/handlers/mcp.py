@@ -2641,6 +2641,202 @@ async def get_citing_papers(handler, args):
     return await handler.api("GET", "/api/internal/paper_corner", query=query)
 
 
+def _compact_valency_draft_result(result: dict) -> dict:
+    """Return a concise co-author payload without multi-megabyte archive blobs."""
+    if not isinstance(result, dict):
+        return {}
+    facts = result.get("facts") or {}
+    return {
+        "title": (result.get("draft") or {}).get("title"),
+        "abstract": (result.get("draft") or {}).get("abstract"),
+        "sections": (result.get("draft") or {}).get("sections"),
+        "keywords": (result.get("draft") or {}).get("keywords"),
+        "version_notes": (result.get("draft") or {}).get("version_notes"),
+        "draft_mode": (result.get("draft") or {}).get("draft_mode"),
+        "verification": result.get("verification"),
+        "figures_included": {
+            "cutout": bool(result.get("has_cutout_plot")),
+            "lightcurve": bool(result.get("has_lightcurve_plot")),
+            "multiwavelength_lc": bool(result.get("has_multiwavelength_lc")),
+            "broadband_sed": bool(result.get("has_broadband_sed")),
+            "spectra": bool(result.get("has_spectra_plot")),
+            "phase_space": bool(result.get("has_phase_space_plot")),
+            "sample_grid": bool(result.get("has_sample_grid")),
+            "analysis_plots": int(result.get("analysis_plot_count") or 0),
+        },
+        "facts_lines": (facts.get("facts_lines") or [])[:45],
+        "cli_command": result.get("cli_command"),
+        "filename": result.get("filename"),
+        "size_bytes": result.get("size_bytes"),
+    }
+
+
+@tool(
+    "prepare_valency_draft",
+    "Prepare a read-only, publication-ready Valency Hub AstroNote / Research Note "
+    "draft for a SkyPortal source, complete with verified photometric diagnostics, "
+    "rest-frame blackbody SED fits, host/catalog context, SkyPortal fitter outputs "
+    "with plausibility checks, optional Valency Bond analog literature, figures, "
+    "and automated claim-to-fact verification. Does not submit or modify any records.",
+    {
+        "obj_id": _prop(
+            "string", "SkyPortal source / object ID (e.g. 'ZTF22aaajecp')."
+        ),
+        "include_literature": _prop(
+            "boolean",
+            "Include direct and physical-analog papers via Valency Bond (default true).",
+        ),
+        "analog_query": _prop(
+            "string",
+            "Optional physical-analog literature query (e.g. 'relativistic jetted TDE').",
+        ),
+        "author_notes": _prop(
+            "string",
+            "Optional astronomer guidance or emphasis to incorporate into the draft.",
+        ),
+        "include_cutout_plot": _prop(
+            "boolean",
+            "Render discovery triplet + archival host cutout figure (default true).",
+        ),
+        "include_color_panel": _prop(
+            "boolean",
+            "Include quasi-simultaneous g-r / r-i color subpanel on the light curve (default true).",
+        ),
+        "include_phase_space_plot": _prop(
+            "boolean",
+            "Include luminosity-timescale phase-space comparison figure (default true).",
+        ),
+        "use_assistant": _prop(
+            "boolean",
+            "Use SkyPortal Assistant LLM for prose synthesis; false uses deterministic template (default true).",
+        ),
+        "target_work_id": _prop(
+            "string",
+            "Optional Valency work UUID/permalink if preparing a revision of an existing paper.",
+        ),
+    },
+    required=("obj_id",),
+    writes=True,
+)
+async def prepare_valency_draft(handler, args):
+    obj_id = quote(args["obj_id"], safe="")
+    payload = {
+        "action": "draft",
+        "include_literature": bool(args.get("include_literature", True)),
+        "include_cutout_plot": bool(args.get("include_cutout_plot", True)),
+        "include_color_panel": bool(args.get("include_color_panel", True)),
+        "include_phase_space_plot": bool(args.get("include_phase_space_plot", True)),
+        "use_assistant": bool(args.get("use_assistant", True)),
+    }
+    if args.get("analog_query"):
+        payload["analog_query"] = str(args["analog_query"])
+    if args.get("author_notes"):
+        payload["author_notes"] = str(args["author_notes"])
+    if args.get("target_work_id"):
+        payload["target_work_id"] = str(args["target_work_id"])
+    res = await handler.api("POST", f"/api/sources/{obj_id}/valency", body=payload)
+    return _compact_valency_draft_result(res)
+
+
+@tool(
+    "prepare_gcn_valency_draft",
+    "Prepare a read-only Valency Hub multi-messenger follow-up report draft for "
+    "a SkyPortal GCN event, summarizing localization areas/distance, follow-up "
+    "observation plans, and vetted optical counterpart candidates. Does not submit.",
+    {
+        "dateobs": _prop(
+            "string",
+            "GCN event dateobs ISO timestamp (e.g. '2024-04-22T21:35:13').",
+        ),
+        "include_rejected": _prop(
+            "boolean",
+            "Include rejected optical candidates and rejection explanations (default true).",
+        ),
+        "include_literature": _prop(
+            "boolean",
+            "Include related literature via Valency Bond (default false).",
+        ),
+        "author_notes": _prop(
+            "string",
+            "Optional guidance or emphasis to incorporate into the report.",
+        ),
+        "use_assistant": _prop(
+            "boolean",
+            "Use SkyPortal Assistant LLM for prose synthesis (default true).",
+        ),
+    },
+    required=("dateobs",),
+)
+async def prepare_gcn_valency_draft(handler, args):
+    dateobs = quote(args["dateobs"], safe=":")
+    payload = {
+        "action": "draft",
+        "include_rejected": bool(args.get("include_rejected", True)),
+        "include_literature": bool(args.get("include_literature", False)),
+        "use_assistant": bool(args.get("use_assistant", True)),
+    }
+    if args.get("author_notes"):
+        payload["author_notes"] = str(args["author_notes"])
+    res = await handler.api("POST", f"/api/gcn_event/{dateobs}/valency", body=payload)
+    return _compact_valency_draft_result(res)
+
+
+@tool(
+    "prepare_group_valency_draft",
+    "Prepare a read-only Valency Hub sample digest paper draft for a SkyPortal "
+    "group, summarizing population demographics, object catalog, and a comparative "
+    "multi-object light-curve grid. Does not submit.",
+    {
+        "group_id": _prop("integer", "Numeric SkyPortal group ID."),
+        "start_date": _prop(
+            "string", "Optional ISO start date filter on Source.saved_at."
+        ),
+        "end_date": _prop("string", "Optional ISO end date filter on Source.saved_at."),
+        "max_sources": _prop(
+            "integer",
+            "Maximum number of recent sources to include (1-30, default 12).",
+            minimum=1,
+            maximum=30,
+        ),
+        "classification_filter": _prop(
+            "string",
+            "Optional classification substring filter (e.g. 'SN Ia', 'TDE').",
+        ),
+        "include_sample_grid": _prop(
+            "boolean",
+            "Render comparative multi-object light-curve grid figure (default true).",
+        ),
+        "include_literature": _prop(
+            "boolean",
+            "Include related sample literature via Valency Bond (default false).",
+        ),
+        "author_notes": _prop(
+            "string",
+            "Optional guidance or emphasis to incorporate into the digest.",
+        ),
+        "use_assistant": _prop(
+            "boolean",
+            "Use SkyPortal Assistant LLM for prose synthesis (default true).",
+        ),
+    },
+    required=("group_id",),
+)
+async def prepare_group_valency_draft(handler, args):
+    group_id = int(args["group_id"])
+    payload = {
+        "action": "draft",
+        "max_sources": int(args.get("max_sources", 12)),
+        "include_sample_grid": bool(args.get("include_sample_grid", True)),
+        "include_literature": bool(args.get("include_literature", False)),
+        "use_assistant": bool(args.get("use_assistant", True)),
+    }
+    for key in ("start_date", "end_date", "classification_filter", "author_notes"):
+        if args.get(key):
+            payload[key] = str(args[key])
+    res = await handler.api("POST", f"/api/groups/{group_id}/valency", body=payload)
+    return _compact_valency_draft_result(res)
+
+
 def _encode_query(query):
     """Encode tool arguments the way the REST handlers parse them."""
     out = {}

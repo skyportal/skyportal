@@ -46,6 +46,7 @@ import GcnCirculars from "./GcnCirculars";
 import GcnEventAllocationTriggers from "./GcnEventAllocationTriggers";
 import GcnEventAssociationSummary from "./GcnEventAssociationSummary";
 import GenerateGcnEventSummary from "./GenerateGcnEventSummary";
+import ValencyReportDialog from "../valency/ValencyReportDialog";
 import ShowSummaries from "../summary/ShowSummaries";
 import ShowSummaryHistory from "../summary/ShowSummaryHistory";
 import UpdateSummary from "../summary/UpdateSummary";
@@ -247,6 +248,7 @@ const GcnEventPage = ({ route }: GcnEventPageProps) => {
                       }}
                     />
                     <GenerateGcnEventSummary dateobs={dateobs} />
+                    <ValencyReportDialog scope="gcn" resourceId={dateobs} />
                   </>
                 )}
                 {!permission && gcnEvent.summary_history?.length > 0 && (
