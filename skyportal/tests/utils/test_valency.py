@@ -19,9 +19,11 @@ from skyportal.utils.valency import (
     draft_valency_analysis,
     escape_latex,
     extract_source_facts,
+    format_latex_prose,
     get_valency_publisher,
     normalize_license,
     parse_valency_work_ref,
+    render_valency_latex,
 )
 
 
@@ -1349,3 +1351,27 @@ def test_multiwavelength_radio_xray_diagnostics_and_broadband_sed():
         assert "figures/multiwavelength_lc.png" in names
         assert "figures/broadband_sed.png" in names
         assert "ancillary/multiwavelength.csv" in names
+
+
+def test_latex_date_defaults_to_today_and_preserves_angstrom_and_concise_abstract():
+    from datetime import UTC, datetime
+
+    facts = extract_source_facts(_sample_source(), photometry=_sample_photometry())
+    draft = build_template_draft(facts)
+
+    # Concise abstract avoids dumping raw coordinates or detection/upper-limit counts.
+    assert "RA =" not in draft["abstract"]
+    assert "upper limit" not in draft["abstract"].lower()
+
+    today_utc = datetime.now(UTC).strftime("%Y-%m-%d")
+    latex_default = render_valency_latex(draft, facts)
+    assert rf"\date{{{today_utc}}}" in latex_default
+
+    latex_explicit = render_valency_latex(draft, facts, date_utc="2026-06-15")
+    assert r"\date{2026-06-15}" in latex_explicit
+
+    # \AA and Unicode Å render cleanly without double-escaping.
+    prose = format_latex_prose(r"Range 3781--9599 \AA and 4000 Å [1].", n_literature=1)
+    assert r"\textbackslash{}AA" not in prose
+    assert prose.count(r"\AA{}") == 2
+    assert r"\cite{ref1}" in prose

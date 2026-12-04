@@ -137,9 +137,16 @@ caveats (e.g., host extinction, K-corrections, short baseline, missing \
 spectroscopy, or classifier disagreements).
 - In follow-up recommendations, give concrete, phase-appropriate guidance \
 (wavelengths, cadence, or spectroscopic goals) tied to open physical questions.
+- Keep the abstract concise and high-level (3-5 sentences): focus on the \
+discovery context, headline physical findings (with cleanly rounded numbers, \
+e.g. $z \\approx 1.19$, $M \\approx -25.8$, $T_{\\mathrm{BB}} \\sim 2.4 \\times 10^4\\,\\mathrm{K}$), \
+and astrophysical interpretation. Do not pack exact ICRS coordinates, exact \
+detection/upper-limit counts, full instrument lists, or multi-decimal baselines \
+into the abstract — reserve those observational inventory details for \
+"Observations and Data Analysis" and the summary tables.
 - Return a single valid JSON object (no surrounding commentary) with keys:
   - "title": concise scientific paper title naming the object (and TNS/GCN ID if known)
-  - "abstract": 4-6 sentence publication-style abstract summarizing discovery, key observations, quantitative analysis, and physical interpretation
+  - "abstract": 3-5 sentence high-level publication abstract summarizing the event, headline physical results, and interpretation (no raw data-inventory lists)
   - "sections": object with string values for:
       "discovery_and_observations",
       "photometry_and_spectroscopy",
@@ -2197,32 +2204,35 @@ def build_template_draft(
         else "coordinates not reported"
     )
     first_det = facts.get("first_detection")
-    det_txt = (
-        f"first detected at MJD {first_det['mjd']:.4f} ({first_det['utc']}) "
-        f"at {first_det['filter']} = {first_det['mag']:.2f} AB mag"
-        if first_det
-        else "with no public photometric detections included in this report"
-    )
 
     abstract_parts = [
-        f"We present a public time-domain analysis of {obj_id}{tns_part}, located at {coord_txt} and {det_txt}."
+        f"We present a public time-domain analysis of {obj_id}{tns_part}."
     ]
-    if facts.get("n_detections"):
-        n_det = facts["n_detections"]
-        n_lim = facts["n_upper_limits"]
-        n_bands = len(facts["bands"])
-        abstract_parts.append(
-            f"This report compiles {n_det} photometric {'detection' if n_det == 1 else 'detections'} and "
-            f"{n_lim} upper {'limit' if n_lim == 1 else 'limits'} across "
-            f"{n_bands} {'band' if n_bands == 1 else 'bands'}."
-        )
+    if facts.get("n_detections") or facts.get("spectroscopy"):
+        cov_bits = []
+        if facts.get("bands"):
+            n_bands = len(facts["bands"])
+            cov_bits.append(
+                f"multi-band photometry across {n_bands} {'filter' if n_bands == 1 else 'filters'}"
+            )
+        if facts.get("spectroscopy"):
+            n_spec = len(facts["spectroscopy"])
+            cov_bits.append(
+                f"{n_spec} optical {'spectrum' if n_spec == 1 else 'spectra'}"
+            )
+        if cov_bits:
+            abstract_parts.append(
+                "Using public "
+                + " and ".join(cov_bits)
+                + ", we characterize its photometric and physical evolution."
+            )
     if facts.get("redshift") is not None:
         abstract_parts.append(
-            f"The source redshift is z = {facts['redshift']:.5f}"
+            f"At z = {facts['redshift']:.3f}"
             + (
-                f", corresponding to a peak absolute magnitude of M = {facts['peak_abs_mag']:.2f} AB mag."
+                f", the transient reaches a peak absolute magnitude of M = {facts['peak_abs_mag']:.1f} AB mag."
                 if facts.get("peak_abs_mag") is not None
-                else "."
+                else ", its host redshift is established."
             )
         )
     if primary_class:
@@ -2778,17 +2788,24 @@ def _expand_citation_indices(spec: str) -> list[int]:
     return out
 
 
+def _escape_plain_segment(text: str) -> str:
+    """Escape plain prose for LaTeX while preserving the Angstrom unit macro \\AA / Å."""
+    escaped = escape_latex(text)
+    escaped = re.sub(r"\\textbackslash\{\}AA(?![A-Za-z])", r"\\AA{}", escaped)
+    return escaped.replace("\u00c5", r"\AA{}")
+
+
 def _escape_plain_with_citations(text: str, n_literature: int) -> str:
     """Escape plain text while converting valid [1] / [1, 3] / [1-3] into \\cite{refN}."""
     if n_literature <= 0 or "[" not in text:
-        return escape_latex(text)
+        return _escape_plain_segment(text)
 
     pieces: list[str] = []
     cursor = 0
     for match in _CITE_BRACKET_RE.finditer(text):
         indices = _expand_citation_indices(match.group(1))
         if indices and all(1 <= idx <= n_literature for idx in indices):
-            pieces.append(escape_latex(text[cursor : match.start()]))
+            pieces.append(_escape_plain_segment(text[cursor : match.start()]))
             # Deduplicate while preserving order.
             seen: set[int] = set()
             keys = []
@@ -2798,7 +2815,7 @@ def _escape_plain_with_citations(text: str, n_literature: int) -> str:
                     keys.append(f"ref{idx}")
             pieces.append(r"\cite{" + ",".join(keys) + "}")
             cursor = match.end()
-    pieces.append(escape_latex(text[cursor:]))
+    pieces.append(_escape_plain_segment(text[cursor:]))
     return "".join(pieces)
 
 
@@ -4454,6 +4471,7 @@ def render_valency_latex(
     authors: list[dict[str, Any]] | None = None,
     license_name: str = "CC-BY-4.0",
     acknowledgments: str | None = None,
+    date_utc: str | None = None,
     has_lightcurve_plot: bool = False,
     has_spectra_plot: bool = False,
     has_cutout_plot: bool = False,
@@ -4476,7 +4494,11 @@ def render_valency_latex(
         )
         for a in norm_authors
     )
-    date_utc = _latest_data_date(facts)
+    resolved_date_utc = (
+        date_utc.strip()
+        if isinstance(date_utc, str) and date_utc.strip()
+        else datetime.now(UTC).strftime("%Y-%m-%d")
+    )
     keywords_tex = ", ".join(escape_latex(k) for k in (draft.get("keywords") or []))
     n_lit = len(facts.get("literature") or [])
 
@@ -4695,7 +4717,7 @@ def render_valency_latex(
         "",
         rf"\title{{{escape_latex(draft['title'])}}}",
         rf"\author{{{author_tex}}}",
-        rf"\date{{{escape_latex(date_utc)}}}",
+        rf"\date{{{escape_latex(resolved_date_utc)}}}",
         "",
         r"\begin{document}",
         r"\maketitle",
@@ -5034,6 +5056,7 @@ def build_valency_bundle(
     ai_credit_roles: list[str] | None = None,
     ancillary_items: list[dict[str, Any]] | None = None,
     acknowledgments: str | None = None,
+    date_utc: str | None = None,
     include_lightcurve_plot: bool = True,
     include_color_panel: bool = True,
     include_cutout_plot: bool = True,
@@ -5119,6 +5142,7 @@ def build_valency_bundle(
         authors=authors,
         license_name=norm_license,
         acknowledgments=acknowledgments,
+        date_utc=date_utc,
         has_lightcurve_plot=plot_bytes is not None,
         has_spectra_plot=spectra_plot_bytes is not None,
         has_cutout_plot=cutout_plot_bytes is not None,

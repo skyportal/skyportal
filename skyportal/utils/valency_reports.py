@@ -60,9 +60,10 @@ table, follow-up coverage table, and candidate table.
 bracketed citations [1], [2] matching listed literature are encouraged.
 - Clearly distinguish confirmed counterparts, ambiguous/pending candidates, and \
 ruled-out contaminants (explaining why rejected candidates were ruled out).
+- Keep the abstract concise and high-level (3-5 sentences), emphasizing event context, headline follow-up coverage, and counterpart status rather than listing individual telescope tallies or raw coordinates.
 - Return a single valid JSON object with keys:
   - "title": concise scientific title naming the GCN event / trigger alias
-  - "abstract": 4-6 sentence publication-style abstract
+  - "abstract": 3-5 sentence high-level publication abstract
   - "sections": object with string values for:
       "event_overview",
       "localization_and_followup",
@@ -85,9 +86,10 @@ luminosity distribution, standout individual events) and refer naturally to the 
 sample summary table, object catalog table, and comparative light-curve grid figure.
 - Safe inline LaTeX math ($z$, $M_{\\mathrm{AB}}$) and bracketed citations [1], [2] \
 matching listed literature are encouraged.
+- Keep the abstract concise and high-level (3-5 sentences), highlighting population takeaways and standout transients rather than reciting full catalog counts or coordinates.
 - Return a single valid JSON object with keys:
   - "title": concise scientific title naming the group / sample digest
-  - "abstract": 4-6 sentence publication-style abstract
+  - "abstract": 3-5 sentence high-level publication abstract
   - "sections": object with string values for:
       "sample_overview",
       "population_properties",
@@ -547,6 +549,7 @@ def render_gcn_valency_latex(
     authors: list[dict[str, Any]] | None = None,
     license_name: str = "CC-BY-4.0",
     acknowledgments: str | None = None,
+    date_utc: str | None = None,
 ) -> tuple[str, int]:
     """Render LaTeX manuscript for a GCN Event follow-up report; returns (latex, n_tables)."""
     norm_authors = [
@@ -563,7 +566,11 @@ def render_gcn_valency_latex(
         for a in norm_authors
     )
     n_lit = len(facts.get("literature") or [])
-    date_utc = str(facts.get("dateobs") or "")[:10]
+    resolved_date_utc = (
+        date_utc.strip()
+        if isinstance(date_utc, str) and date_utc.strip()
+        else datetime.now(UTC).strftime("%Y-%m-%d")
+    )
     keywords_tex = ", ".join(escape_latex(k) for k in (draft.get("keywords") or []))
     n_tables = 0
 
@@ -577,7 +584,7 @@ def render_gcn_valency_latex(
         "",
         rf"\title{{{escape_latex(draft['title'])}}}",
         rf"\author{{{author_tex}}}",
-        rf"\date{{{escape_latex(date_utc)}}}",
+        rf"\date{{{escape_latex(resolved_date_utc)}}}",
         "",
         r"\begin{document}",
         r"\maketitle",
