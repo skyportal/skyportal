@@ -1,11 +1,13 @@
+import type { ReactNode } from "react";
+
 import ErrorOutlinedIcon from "@mui/icons-material/ErrorOutlined";
 import HelpOutlinedIcon from "@mui/icons-material/HelpOutlined";
 import NewReleasesOutlinedIcon from "@mui/icons-material/NewReleasesOutlined";
 import Alert from "@mui/material/Alert";
 import AlertTitle from "@mui/material/AlertTitle";
 import Box from "@mui/material/Box";
-import Link from "@mui/material/Link";
 import CircularProgress from "@mui/material/CircularProgress";
+import Link from "@mui/material/Link";
 import Typography from "@mui/material/Typography";
 
 import {
@@ -14,7 +16,7 @@ import {
 } from "../../ducks/moving_object_track";
 
 const ALERT_SX = { fontSize: "0.8rem", paddingY: 0 };
-const TITLE_SX = { fontSize: "0.85rem", marginBottom: "0.1rem" };
+const TITLE_SX = { fontSize: "0.85rem", marginBottom: 0 };
 
 // SBDB resolves a number or a bare designation, not "145755 (1996 TC37)".
 export const sbdbUrl = (name: string) => {
@@ -38,33 +40,46 @@ const ObjectLink = ({ name }: { name: string }) => (
   </Link>
 );
 
-const OtherKnownObjects = ({ objects }: { objects: KnownObjectMatch[] }) => {
-  if (objects.length === 0) {
-    return (
-      <Typography sx={{ fontSize: "0.72rem", marginTop: "0.35rem" }}>
-        No known object within 6′
-      </Typography>
-    );
-  }
+const sentence = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
+
+const otherObjects = (objects: KnownObjectMatch[], emptyText?: string) => {
+  if (objects.length === 0) return emptyText ?? null;
   return (
-    <Box sx={{ marginTop: "0.35rem" }}>
-      <Typography sx={{ fontSize: "0.72rem", opacity: 0.85 }}>
-        Other known objects in the field, not this track:
-      </Typography>
-      {objects.slice(0, 4).map((object) => (
-        <Typography
-          key={object.name}
-          sx={{ fontSize: "0.7rem", opacity: 0.75 }}
-        >
-          <ObjectLink name={object.name} />, {object.nearest_arcsec.toFixed(0)}″
-          away
+    <>
+      also in the field:{" "}
+      {objects.slice(0, 4).map((object, i) => (
+        <span key={object.name}>
+          {i > 0 && ", "}
+          <ObjectLink name={object.name} /> ({object.nearest_arcsec.toFixed(0)}″
           {object.rate_difference_arcsec_per_hour != null &&
             `, motion differs by ${object.rate_difference_arcsec_per_hour.toFixed(1)}″/h`}
-        </Typography>
+          )
+        </span>
       ))}
-    </Box>
+    </>
   );
 };
+
+interface VerdictProps {
+  severity: "error" | "warning" | "success";
+  icon: ReactNode;
+  title: ReactNode;
+  details: ReactNode[];
+}
+
+const Verdict = ({ severity, icon, title, details }: VerdictProps) => (
+  <Alert severity={severity} icon={icon} sx={ALERT_SX}>
+    <AlertTitle sx={TITLE_SX}>{title}</AlertTitle>
+    <Typography sx={{ fontSize: "0.72rem", opacity: 0.85 }}>
+      {details.filter(Boolean).map((detail, i) => (
+        <span key={i}>
+          {i > 0 && " · "}
+          {detail}
+        </span>
+      ))}
+    </Typography>
+  </Alert>
+);
 
 interface KnownObjectVerdictPanelProps {
   verdict: KnownObjectVerdict | null | undefined;
@@ -101,10 +116,12 @@ const KnownObjectVerdictPanel = ({
 
   if (!verdict) {
     return (
-      <Alert severity="warning" icon={<HelpOutlinedIcon />} sx={ALERT_SX}>
-        <AlertTitle sx={TITLE_SX}>Not checked</AlertTitle>
-        No known-object check has been run against this track.
-      </Alert>
+      <Verdict
+        severity="warning"
+        icon={<HelpOutlinedIcon />}
+        title="Not checked"
+        details={["No known-object check has been run against this track"]}
+      />
     );
   }
 
@@ -113,60 +130,48 @@ const KnownObjectVerdictPanel = ({
   // Unverified first: it outranks whatever the check thinks it found.
   if (!verified) {
     return (
-      <Alert severity="warning" icon={<HelpOutlinedIcon />} sx={ALERT_SX}>
-        <AlertTitle sx={TITLE_SX}>Check did not run</AlertTitle>
-        {reason}
-        {errors.length > 0 && (
-          <Typography
-            sx={{ fontSize: "0.7rem", opacity: 0.8, marginTop: "0.25rem" }}
-          >
-            {errors[0]}
-          </Typography>
-        )}
-        {(nearby ?? []).length > 0 && <OtherKnownObjects objects={nearby} />}
-        <Typography sx={{ fontSize: "0.75rem", marginTop: "0.35rem" }}>
-          This is not a clean negative. Treat the track as unidentified, not as
-          a discovery.
-        </Typography>
-      </Alert>
+      <Verdict
+        severity="warning"
+        icon={<HelpOutlinedIcon />}
+        title="Check did not run, so treat the track as unidentified"
+        details={[sentence(reason), errors[0], otherObjects(nearby ?? [])]}
+      />
     );
   }
 
   if (known) {
     const match = matches[0];
     return (
-      <Alert severity="error" icon={<ErrorOutlinedIcon />} sx={ALERT_SX}>
-        <AlertTitle sx={TITLE_SX}>
-          Recovery of{" "}
-          {match ? <ObjectLink name={match.name} /> : "a known object"}
-        </AlertTitle>
-        {match
-          ? match.reason.charAt(0).toUpperCase() + match.reason.slice(1)
-          : reason}
-        {match && (
-          <Typography
-            sx={{ fontSize: "0.72rem", opacity: 0.85, marginTop: "0.25rem" }}
-          >
-            {match.nearest_arcsec.toFixed(0)}&Prime; away, holding to{" "}
-            {match.offset_drift_arcsec.toFixed(1)}&Prime; over {match.epochs}{" "}
-            epochs
-            {match.motion_agrees ? ", and the motion agrees" : ""}.
-          </Typography>
-        )}
-        {(nearby ?? []).length > 0 && <OtherKnownObjects objects={nearby} />}
-        <Typography sx={{ fontSize: "0.75rem", marginTop: "0.35rem" }}>
-          Already catalogued. Do not submit as a discovery.
-        </Typography>
-      </Alert>
+      <Verdict
+        severity="error"
+        icon={<ErrorOutlinedIcon />}
+        title={
+          <>
+            Recovery of{" "}
+            {match ? <ObjectLink name={match.name} /> : "a known object"}, do
+            not submit as a discovery
+          </>
+        }
+        details={[
+          match
+            ? `${sentence(match.reason)}, ${match.nearest_arcsec.toFixed(0)}″ away, holding to ${match.offset_drift_arcsec.toFixed(1)}″ over ${match.epochs} epochs${match.motion_agrees ? ", motion agrees" : ""}`
+            : reason,
+          otherObjects(nearby ?? []),
+        ]}
+      />
     );
   }
 
   return (
-    <Alert severity="success" icon={<NewReleasesOutlinedIcon />} sx={ALERT_SX}>
-      <AlertTitle sx={TITLE_SX}>Nothing known here</AlertTitle>
-      {reason}
-      <OtherKnownObjects objects={nearby ?? []} />
-    </Alert>
+    <Verdict
+      severity="success"
+      icon={<NewReleasesOutlinedIcon />}
+      title="Nothing known here"
+      details={[
+        sentence(reason),
+        otherObjects(nearby ?? [], "no known object within 6′"),
+      ]}
+    />
   );
 };
 
