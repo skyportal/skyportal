@@ -139,8 +139,9 @@ const CatalogMatches = ({ data }: { data: Matches }) => {
       count: (entry?.count ?? 0) + 1,
     });
   });
+  const active = catalog != null && counts.has(catalog) ? catalog : null;
   const filtered = data.matches
-    .filter((match) => catalog == null || match.catalog === catalog)
+    .filter((match) => active == null || match.catalog === active)
     .sort(bySeparation);
   const shown = expanded ? filtered : filtered.slice(0, COLLAPSED_ROWS);
   // name lookups have no separation, so show coordinates instead
@@ -161,8 +162,8 @@ const CatalogMatches = ({ data }: { data: Matches }) => {
           <Chip
             size="small"
             label={`All ${data.matches.length}`}
-            color={catalog == null ? "primary" : "default"}
-            variant={catalog == null ? "filled" : "outlined"}
+            color={active == null ? "primary" : "default"}
+            variant={active == null ? "filled" : "outlined"}
             onClick={() => select(null)}
           />
           {[...counts].map(([id, { name, count }]) => (
@@ -170,8 +171,8 @@ const CatalogMatches = ({ data }: { data: Matches }) => {
               key={id}
               size="small"
               label={`${name} ${count}`}
-              color={catalog === id ? "primary" : "default"}
-              variant={catalog === id ? "filled" : "outlined"}
+              color={active === id ? "primary" : "default"}
+              variant={active === id ? "filled" : "outlined"}
               onClick={() => select(id)}
             />
           ))}
@@ -210,6 +211,7 @@ const CatalogMatches = ({ data }: { data: Matches }) => {
           </Button>
         </Box>
       )}
+      {data.truncated && <Typography>More matches are available.</Typography>}
     </Stack>
   );
 };
