@@ -17806,6 +17806,371 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/priority_metrics/{metric_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get a priority metric
+         * @description Retrieve a registered science-priority metric by ID
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    metric_id: number;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Success"];
+                    };
+                };
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        /**
+         * Delete a priority metric
+         * @description <b>Permission(s) required:</b> <em>Annotate (or System admin)</em><br><br>Delete a priority metric and all scores associated with it
+         */
+        delete: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    metric_id: number;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Success"];
+                    };
+                };
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        options?: never;
+        head?: never;
+        /**
+         * Update a priority metric
+         * @description <b>Permission(s) required:</b> <em>Annotate (or System admin)</em><br><br>Update display metadata, sort direction, or group access of a priority metric
+         */
+        patch: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    metric_id: number;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["PriorityMetricPatchBody"];
+                };
+            };
+            responses: {
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Success"] & {
+                            data?: components["schemas"]["PriorityMetricResponse"];
+                        };
+                    };
+                };
+            };
+        };
+        trace?: never;
+    };
+    "/api/priority_metrics": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List priority metrics
+         * @description Retrieve all science-priority metrics accessible to the current user
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Success"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        /**
+         * Register a priority metric
+         * @description <b>Permission(s) required:</b> <em>Annotate (or System admin)</em><br><br>Register a named science-priority metric for ranking sources
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["PriorityMetricPostBody"];
+                };
+            };
+            responses: {
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Success"] & {
+                            data?: components["schemas"]["PriorityMetricPostResponse"];
+                        };
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/priority_scores/bulk": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Bulk upsert object priority scores
+         * @description <b>Permission(s) required:</b> <em>Annotate (or System admin)</em><br><br>Upsert priority scores for many objects under one metric in a single
+         *     request. Existing scores are shifted into prev_score automatically.
+         *     When (origin, name) is provided and not yet registered, the metric is
+         *     created automatically.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["ObjPriorityScoreBulkPostBody"];
+                };
+            };
+            responses: {
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Success"] & {
+                            data?: components["schemas"]["ObjPriorityScoreBulkPostResponse"];
+                        };
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sources/{obj_id}/priority_scores": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get priority scores for a source
+         * @description Retrieve all accessible priority scores attached to an object
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    obj_id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: never;
+        };
+        /**
+         * Upsert a priority score for a source
+         * @description <b>Permission(s) required:</b> <em>Annotate (or System admin)</em><br><br>Create or update one object's score under a priority metric
+         */
+        put: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    obj_id: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["ObjPriorityScorePutBody"];
+                };
+            };
+            responses: {
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Success"] & {
+                            data?: components["schemas"]["ObjPriorityScoreResponse"];
+                        };
+                    };
+                };
+            };
+        };
+        post?: never;
+        /**
+         * Delete a priority score for a source
+         * @description <b>Permission(s) required:</b> <em>Annotate (or System admin)</em><br><br>Delete an object's priority score for the given metric
+         */
+        delete: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    obj_id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Success"];
+                    };
+                };
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sources/{obj_id}/priority_scores/{metric_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Delete a priority score for a source
+         * @description <b>Permission(s) required:</b> <em>Annotate (or System admin)</em><br><br>Delete an object's priority score for the given metric
+         */
+        delete: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    obj_id: string;
+                    metric_id: number;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Success"];
+                    };
+                };
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/sources/{obj_id}/color_mag": {
         parameters: {
             query?: never;
@@ -19414,6 +19779,12 @@ export interface paths {
                     hasNotBeenLabelled?: boolean;
                     /** @description If true and one of hasBeenLabelled or hasNotBeenLabelled is true, return only those objects which have been labelled/not labelled by the current user. Otherwise, return results for all users. */
                     currentUserLabeller?: boolean;
+                    /** @description If provided, rank and annotate sources using this PriorityMetric ID. Defaults sortBy to 'priority' and sortOrder to the metric's direction. */
+                    priorityMetricId?: number | null;
+                    /** @description When priorityMetricId is set, return only sources with a score for that metric. Defaults to true. */
+                    priorityScoredOnly?: boolean;
+                    /** @description When priorityMetricId is set, include scores whose expires_at timestamp has passed. Defaults to false. */
+                    includeExpiredPriorityScores?: boolean;
                 };
                 header?: never;
                 path?: never;
@@ -32908,6 +33279,44 @@ export interface components {
             message?: string;
             data?: components["schemas"]["GroupPhotometryNoID"][];
         };
+        GroupPriorityMetric: {
+            readonly group?: components["schemas"]["Group"];
+            readonly prioritymetric?: components["schemas"]["PriorityMetric"];
+            group_id: number;
+            priority_metric_id: number;
+            /** @description Unique object identifier. */
+            id?: number;
+        };
+        SingleGroupPriorityMetric: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["GroupPriorityMetric"];
+        };
+        ArrayOfGroupPriorityMetrics: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["GroupPriorityMetric"][];
+        };
+        GroupPriorityMetricNoID: {
+            readonly group?: components["schemas"]["Group"];
+            readonly prioritymetric?: components["schemas"]["PriorityMetric"];
+            group_id: number;
+            priority_metric_id: number;
+        };
+        SingleGroupPriorityMetricNoID: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["GroupPriorityMetricNoID"];
+        };
+        ArrayOfGroupPriorityMetricNoIDs: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["GroupPriorityMetricNoID"][];
+        };
         GroupPublicRelease: {
             readonly group?: components["schemas"]["Group"];
             readonly publicrelease?: components["schemas"]["PublicRelease"];
@@ -37929,6 +38338,82 @@ export interface components {
             message?: string;
             data?: components["schemas"]["ObjPost"][];
         };
+        ObjPriorityScore: {
+            /** @description The scored Obj. */
+            readonly obj?: components["schemas"]["Obj"];
+            /** @description The PriorityMetric for this score. */
+            readonly metric?: components["schemas"]["PriorityMetric"];
+            /** @description User who posted this score. */
+            readonly author?: components["schemas"]["User"];
+            /** @description ID of the scored Obj. */
+            obj_id: string;
+            /** @description ID of the PriorityMetric this score belongs to. */
+            metric_id: number;
+            /** @description Numeric priority score used for ordering. */
+            score: number;
+            /** @description Previous score recorded before the latest update. */
+            prev_score?: number | null;
+            /** @description Short explanation of why the object received this score. */
+            reason?: string | null;
+            /**
+             * Format: date-time
+             * @description Optional UTC timestamp after which this score is considered stale.
+             */
+            expires_at?: string | null;
+            /** @description ID of the User who posted this score. */
+            author_id: number;
+            /** @description Unique object identifier. */
+            id?: number;
+        };
+        SingleObjPriorityScore: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["ObjPriorityScore"];
+        };
+        ArrayOfObjPriorityScores: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["ObjPriorityScore"][];
+        };
+        ObjPriorityScoreNoID: {
+            /** @description The scored Obj. */
+            readonly obj?: components["schemas"]["Obj"];
+            /** @description The PriorityMetric for this score. */
+            readonly metric?: components["schemas"]["PriorityMetric"];
+            /** @description User who posted this score. */
+            readonly author?: components["schemas"]["User"];
+            /** @description ID of the scored Obj. */
+            obj_id: string;
+            /** @description ID of the PriorityMetric this score belongs to. */
+            metric_id: number;
+            /** @description Numeric priority score used for ordering. */
+            score: number;
+            /** @description Previous score recorded before the latest update. */
+            prev_score?: number | null;
+            /** @description Short explanation of why the object received this score. */
+            reason?: string | null;
+            /**
+             * Format: date-time
+             * @description Optional UTC timestamp after which this score is considered stale.
+             */
+            expires_at?: string | null;
+            /** @description ID of the User who posted this score. */
+            author_id: number;
+        };
+        SingleObjPriorityScoreNoID: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["ObjPriorityScoreNoID"];
+        };
+        ArrayOfObjPriorityScoreNoIDs: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["ObjPriorityScoreNoID"][];
+        };
         ObjTag: {
             readonly obj?: components["schemas"]["Obj"];
             readonly objtagoption?: components["schemas"]["ObjTagOption"];
@@ -39568,6 +40053,66 @@ export interface components {
             status: "success";
             message?: string;
             data?: components["schemas"]["PlannedObservationNoID"][];
+        };
+        PriorityMetric: {
+            /** @description User who registered this metric. */
+            readonly author?: components["schemas"]["User"];
+            readonly groups?: components["schemas"]["Group"][];
+            /** @description Identifier of the model, script, or service that produces this metric. */
+            origin: string;
+            /** @description Machine-readable metric name, unique within an origin. */
+            name: string;
+            /** @description Human-readable label shown in the Source List priority selector. */
+            display_name: string;
+            /** @description Optional description of what this priority metric measures. */
+            description?: string | null;
+            /** @description Whether larger numeric scores indicate higher priority. */
+            higher_is_better?: boolean;
+            /** @description ID of the User who registered this metric. */
+            author_id: number;
+            /** @description Unique object identifier. */
+            id?: number;
+        };
+        SinglePriorityMetric: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["PriorityMetric"];
+        };
+        ArrayOfPriorityMetrics: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["PriorityMetric"][];
+        };
+        PriorityMetricNoID: {
+            /** @description User who registered this metric. */
+            readonly author?: components["schemas"]["User"];
+            readonly groups?: components["schemas"]["Group"][];
+            /** @description Identifier of the model, script, or service that produces this metric. */
+            origin: string;
+            /** @description Machine-readable metric name, unique within an origin. */
+            name: string;
+            /** @description Human-readable label shown in the Source List priority selector. */
+            display_name: string;
+            /** @description Optional description of what this priority metric measures. */
+            description?: string | null;
+            /** @description Whether larger numeric scores indicate higher priority. */
+            higher_is_better?: boolean;
+            /** @description ID of the User who registered this metric. */
+            author_id: number;
+        };
+        SinglePriorityMetricNoID: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["PriorityMetricNoID"];
+        };
+        ArrayOfPriorityMetricNoIDs: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["PriorityMetricNoID"][];
         };
         PublicRelease: {
             readonly groups?: components["schemas"]["Group"][];
@@ -50745,6 +51290,690 @@ export interface components {
              * @default null
              */
             link: string | null;
+        };
+        /**
+         * PriorityMetricPostBody
+         * @description Request body for registering a priority metric.
+         */
+        PriorityMetricPostBody: {
+            /**
+             * Origin
+             * @description Identifier of the model, script, or service producing this metric.
+             */
+            origin: string;
+            /**
+             * Name
+             * @description Machine-readable metric name, unique within an origin.
+             */
+            name: string;
+            /**
+             * Display Name
+             * @description Human-readable label shown in the Source List dropdown. Defaults to '<origin>: <name>'.
+             * @default null
+             */
+            display_name: string | null;
+            /**
+             * Description
+             * @description Optional description of what this priority metric measures.
+             * @default null
+             */
+            description: string | null;
+            /**
+             * Higher Is Better
+             * @description Whether larger scores indicate higher priority. Defaults to true.
+             * @default true
+             */
+            higher_is_better: boolean;
+            /**
+             * Group Ids
+             * @description Groups allowed to view this metric.
+             */
+            group_ids: number[];
+        };
+        /**
+         * PriorityMetricPostResponse
+         * @description Data payload returned when registering a priority metric.
+         */
+        PriorityMetricPostResponse: {
+            /**
+             * Id
+             * @description New priority metric ID.
+             */
+            id: number;
+        };
+        /**
+         * PriorityMetricPatchBody
+         * @description Request body for updating a priority metric.
+         */
+        PriorityMetricPatchBody: {
+            /**
+             * Display Name
+             * @description Updated human-readable label.
+             * @default null
+             */
+            display_name: string | null;
+            /**
+             * Description
+             * @description Updated description.
+             * @default null
+             */
+            description: string | null;
+            /**
+             * Higher Is Better
+             * @description Whether larger scores indicate higher priority.
+             * @default null
+             */
+            higher_is_better: boolean | null;
+            /**
+             * Group Ids
+             * @description Updated list of group IDs allowed to view this metric.
+             * @default null
+             */
+            group_ids: number[] | null;
+        };
+        /**
+         * FilterResponse
+         * @description An alert-stream filter belonging to a group.
+         */
+        FilterResponse: {
+            /** Id */
+            id: number;
+            /**
+             * Created At
+             * Format: date-time
+             * @default null
+             */
+            created_at: string | null;
+            /**
+             * Modified
+             * Format: date-time
+             * @default null
+             */
+            modified: string | null;
+            /**
+             * Name
+             * @default null
+             */
+            name: string | null;
+            /**
+             * Stream Id
+             * @default null
+             */
+            stream_id: number | null;
+            /**
+             * Group Id
+             * @default null
+             */
+            group_id: number | null;
+            /**
+             * Broker Id
+             * @default null
+             */
+            broker_id: number | null;
+            /**
+             * Altdata
+             * @default null
+             */
+            altdata: {
+                [key: string]: unknown;
+            } | null;
+            /**
+             * Autosave
+             * @default null
+             */
+            autosave: boolean | null;
+            /** @default null */
+            stream: components["schemas"]["StreamResponse"];
+        };
+        /**
+         * GroupMemberResponse
+         * @description A group member as assembled by the ``GET /api/groups/{id}`` handler.
+         */
+        GroupMemberResponse: {
+            /** Id */
+            id: number;
+            /**
+             * Username
+             * @default null
+             */
+            username: string | null;
+            /**
+             * First Name
+             * @default null
+             */
+            first_name: string | null;
+            /**
+             * Last Name
+             * @default null
+             */
+            last_name: string | null;
+            /**
+             * Contact Email
+             * @default null
+             */
+            contact_email: string | null;
+            /**
+             * Contact Phone
+             * @default null
+             */
+            contact_phone: string | null;
+            /**
+             * Oauth Uid
+             * @default null
+             */
+            oauth_uid: string | null;
+            /**
+             * Admin
+             * @default null
+             */
+            admin: boolean | null;
+            /**
+             * Can Save
+             * @default null
+             */
+            can_save: boolean | null;
+            /**
+             * Can Share Photometry
+             * @default null
+             */
+            can_share_photometry: boolean | null;
+        };
+        /**
+         * GroupResponse
+         * @description A SkyPortal group.
+         */
+        GroupResponse: {
+            /** Id */
+            id: number;
+            /**
+             * Created At
+             * Format: date-time
+             * @default null
+             */
+            created_at: string | null;
+            /**
+             * Modified
+             * Format: date-time
+             * @default null
+             */
+            modified: string | null;
+            /** Name */
+            name: string;
+            /**
+             * Nickname
+             * @default null
+             */
+            nickname: string | null;
+            /**
+             * Description
+             * @default null
+             */
+            description: string | null;
+            /**
+             * Private
+             * @default null
+             */
+            private: boolean | null;
+            /**
+             * Auto Accept Requests
+             * @default null
+             */
+            auto_accept_requests: boolean | null;
+            /**
+             * Discoverable Data
+             * @default null
+             */
+            discoverable_data: boolean | null;
+            /**
+             * Single User Group
+             * @default false
+             */
+            single_user_group: boolean;
+            /**
+             * Streams
+             * @default null
+             */
+            streams: components["schemas"]["StreamResponse"][] | null;
+            /**
+             * Filters
+             * @default null
+             */
+            filters: components["schemas"]["FilterResponse"][] | null;
+            /**
+             * Group Users
+             * @default null
+             */
+            group_users: components["schemas"]["GroupUserResponse"][] | null;
+            /**
+             * Users
+             * @default null
+             */
+            users: components["schemas"]["GroupMemberResponse"][] | null;
+        };
+        /**
+         * GroupUserResponse
+         * @description A user's membership of a group (the ``GroupUser`` join model).
+         */
+        GroupUserResponse: {
+            /** Id */
+            id: number;
+            /**
+             * Created At
+             * Format: date-time
+             * @default null
+             */
+            created_at: string | null;
+            /**
+             * Modified
+             * Format: date-time
+             * @default null
+             */
+            modified: string | null;
+            /**
+             * Group Id
+             * @default null
+             */
+            group_id: number | null;
+            /**
+             * User Id
+             * @default null
+             */
+            user_id: number | null;
+            /**
+             * Admin
+             * @default null
+             */
+            admin: boolean | null;
+            /**
+             * Can Save
+             * @default null
+             */
+            can_save: boolean | null;
+            /**
+             * Can Share Photometry
+             * @default null
+             */
+            can_share_photometry: boolean | null;
+            /** @default null */
+            user: components["schemas"]["UserResponse"];
+            /** @default null */
+            group: components["schemas"]["GroupResponse"];
+        };
+        /**
+         * StreamResponse
+         * @description An alert stream, e.g. a survey's public alerts.
+         */
+        StreamResponse: {
+            /** Id */
+            id: number;
+            /**
+             * Created At
+             * Format: date-time
+             * @default null
+             */
+            created_at: string | null;
+            /**
+             * Modified
+             * Format: date-time
+             * @default null
+             */
+            modified: string | null;
+            /** Name */
+            name: string;
+            /**
+             * Altdata
+             * @default null
+             */
+            altdata: {
+                [key: string]: unknown;
+            } | null;
+            /**
+             * Auto Join
+             * @default null
+             */
+            auto_join: boolean | null;
+        };
+        /**
+         * UserResponse
+         * @description A SkyPortal user (baselayer ``User``).
+         */
+        UserResponse: {
+            /** Id */
+            id: number;
+            /**
+             * Created At
+             * Format: date-time
+             * @default null
+             */
+            created_at: string | null;
+            /**
+             * Modified
+             * Format: date-time
+             * @default null
+             */
+            modified: string | null;
+            /** Username */
+            username: string;
+            /**
+             * First Name
+             * @default null
+             */
+            first_name: string | null;
+            /**
+             * Last Name
+             * @default null
+             */
+            last_name: string | null;
+            /**
+             * Bio
+             * @default null
+             */
+            bio: string | null;
+            /** Affiliations */
+            affiliations?: string[];
+            /**
+             * Contact Email
+             * @default null
+             */
+            contact_email: string | null;
+            /**
+             * Contact Phone
+             * @default null
+             */
+            contact_phone: string | null;
+            /**
+             * Oauth Uid
+             * @default null
+             */
+            oauth_uid: string | null;
+            /**
+             * Is Bot
+             * @default null
+             */
+            is_bot: boolean | null;
+            /**
+             * Expiration Date
+             * Format: date-time
+             * @default null
+             */
+            expiration_date: string | null;
+            /** Permissions */
+            permissions?: string[];
+            /** Roles */
+            roles?: string[];
+            /** Acls */
+            acls?: string[];
+            /**
+             * Gravatar Url
+             * @default null
+             */
+            gravatar_url: string | null;
+            /**
+             * Groups
+             * @default null
+             */
+            groups: (components["schemas"]["GroupResponse"][] | string[]) | null;
+            /**
+             * Streams
+             * @default null
+             */
+            streams: components["schemas"]["StreamResponse"][] | null;
+        };
+        /**
+         * PriorityMetricResponse
+         * @description A registered science-priority metric.
+         */
+        PriorityMetricResponse: {
+            /** Id */
+            id: number;
+            /**
+             * Created At
+             * Format: date-time
+             * @default null
+             */
+            created_at: string | null;
+            /**
+             * Modified
+             * Format: date-time
+             * @default null
+             */
+            modified: string | null;
+            /** Origin */
+            origin: string;
+            /** Name */
+            name: string;
+            /** Display Name */
+            display_name: string;
+            /**
+             * Description
+             * @default null
+             */
+            description: string | null;
+            /**
+             * Higher Is Better
+             * @default true
+             */
+            higher_is_better: boolean;
+            /**
+             * Author Id
+             * @default null
+             */
+            author_id: number | null;
+            /** Groups */
+            groups?: components["schemas"]["GroupResponse"][];
+        };
+        /**
+         * ObjPriorityScoreItem
+         * @description A single object's priority score entry in a bulk upsert payload.
+         */
+        ObjPriorityScoreItem: {
+            /**
+             * Obj Id
+             * @description ID of the scored Obj.
+             */
+            obj_id: string;
+            /**
+             * Score
+             * @description Finite numeric priority score used for ordering.
+             */
+            score: number;
+            /**
+             * Reason
+             * @description Short explanation of why the object received this score.
+             * @default null
+             */
+            reason: string | null;
+            /**
+             * Expires At
+             * Format: date-time
+             * @description Optional UTC timestamp after which this score is treated as expired.
+             * @default null
+             */
+            expires_at: string | null;
+        };
+        /**
+         * ObjPriorityScoreBulkPostBody
+         * @description Request body for bulk-upserting priority scores for a metric.
+         */
+        ObjPriorityScoreBulkPostBody: {
+            /**
+             * Metric Id
+             * @description Existing PriorityMetric ID. Provide either metric_id or (origin, name).
+             * @default null
+             */
+            metric_id: number | null;
+            /**
+             * Origin
+             * @description Metric origin (used with name; auto-registers metric if absent).
+             * @default null
+             */
+            origin: string | null;
+            /**
+             * Name
+             * @description Metric name (used with origin; auto-registers metric if absent).
+             * @default null
+             */
+            name: string | null;
+            /**
+             * Display Name
+             * @description Human-readable label used if auto-registering the metric.
+             * @default null
+             */
+            display_name: string | null;
+            /**
+             * Description
+             * @description Description used if auto-registering the metric.
+             * @default null
+             */
+            description: string | null;
+            /**
+             * Higher Is Better
+             * @description Sort direction used if auto-registering the metric.
+             * @default true
+             */
+            higher_is_better: boolean;
+            /**
+             * Group Ids
+             * @description Group IDs allowed to view the metric, required if auto-registering it.
+             * @default null
+             */
+            group_ids: number[] | null;
+            /**
+             * Scores
+             * @description List of scores to upsert (1 to 5000).
+             */
+            scores: components["schemas"]["ObjPriorityScoreItem"][];
+        };
+        /**
+         * ObjPriorityScoreBulkPostResponse
+         * @description Summary returned after bulk-upserting priority scores.
+         */
+        ObjPriorityScoreBulkPostResponse: {
+            /**
+             * Metric Id
+             * @description ID of the PriorityMetric updated.
+             */
+            metric_id: number;
+            /**
+             * Upserted
+             * @description Number of object scores created or updated.
+             */
+            upserted: number;
+        };
+        /**
+         * ObjPriorityScorePutBody
+         * @description Request body for upserting a single object's priority score.
+         */
+        ObjPriorityScorePutBody: {
+            /**
+             * Metric Id
+             * @description Existing PriorityMetric ID. Provide either metric_id or (origin, name).
+             * @default null
+             */
+            metric_id: number | null;
+            /**
+             * Origin
+             * @description Metric origin (used with name; auto-registers metric if absent).
+             * @default null
+             */
+            origin: string | null;
+            /**
+             * Name
+             * @description Metric name (used with origin; auto-registers metric if absent).
+             * @default null
+             */
+            name: string | null;
+            /**
+             * Display Name
+             * @description Human-readable label used if auto-registering the metric.
+             * @default null
+             */
+            display_name: string | null;
+            /**
+             * Description
+             * @description Description used if auto-registering the metric.
+             * @default null
+             */
+            description: string | null;
+            /**
+             * Higher Is Better
+             * @description Sort direction used if auto-registering the metric.
+             * @default true
+             */
+            higher_is_better: boolean;
+            /**
+             * Group Ids
+             * @description Group IDs allowed to view the metric, required if auto-registering it.
+             * @default null
+             */
+            group_ids: number[] | null;
+            /**
+             * Score
+             * @description Finite numeric priority score used for ordering.
+             */
+            score: number;
+            /**
+             * Reason
+             * @description Short explanation of why the object received this score.
+             * @default null
+             */
+            reason: string | null;
+            /**
+             * Expires At
+             * Format: date-time
+             * @description Optional UTC timestamp after which this score is treated as expired.
+             * @default null
+             */
+            expires_at: string | null;
+        };
+        /**
+         * ObjPriorityScoreResponse
+         * @description A stored priority score for an object under a metric.
+         */
+        ObjPriorityScoreResponse: {
+            /** Id */
+            id: number;
+            /**
+             * Created At
+             * Format: date-time
+             * @default null
+             */
+            created_at: string | null;
+            /**
+             * Modified
+             * Format: date-time
+             * @default null
+             */
+            modified: string | null;
+            /** Obj Id */
+            obj_id: string;
+            /** Metric Id */
+            metric_id: number;
+            /** Score */
+            score: number;
+            /**
+             * Prev Score
+             * @default null
+             */
+            prev_score: number | null;
+            /**
+             * Reason
+             * @default null
+             */
+            reason: string | null;
+            /**
+             * Expires At
+             * Format: date-time
+             * @default null
+             */
+            expires_at: string | null;
+            /**
+             * Author Id
+             * @default null
+             */
+            author_id: number | null;
+            /** @default null */
+            metric: components["schemas"]["PriorityMetricResponse"];
         };
         /** ObjGcnEventPostBody */
         ObjGcnEventPostBody: {

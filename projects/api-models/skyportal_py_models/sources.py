@@ -23,6 +23,7 @@ from skyportal_py_models.groups import GroupResponse
 from skyportal_py_models.notifications import email
 from skyportal_py_models.objs import ObjBody
 from skyportal_py_models.photometry import PhotometryPointResponse
+from skyportal_py_models.priority_scores import SourcePriorityScoreResponse
 from skyportal_py_models.tags import ObjTagResponse
 from skyportal_py_models.thumbnails import ThumbnailResponse
 from skyportal_py_models.users import UserResponse
@@ -300,6 +301,8 @@ class SourceResponse(BaseModel):
     gcn_crossmatch: list[dict[str, Any]] = Field(default_factory=list)
     # Users on a single source, SourceLabel rows in a sources listing.
     labellers: list[dict[str, Any]] = Field(default_factory=list)
+    # Populated on a sources listing when priorityMetricId is requested.
+    priority_score: SourcePriorityScoreResponse | None = None
 
 
 class SourcesPageResponse(BaseModel):
@@ -1515,6 +1518,27 @@ class SourceGetQuery(BaseModel):
             "If true and one of hasBeenLabelled or hasNotBeenLabelled is true, "
             "return only those objects which have been labelled/not labelled by the "
             "current user. Otherwise, return results for all users."
+        ),
+    )
+    priorityMetricId: int | None = Field(
+        default=None,
+        description=(
+            "If provided, rank and annotate sources using this PriorityMetric ID. "
+            "Defaults sortBy to 'priority' and sortOrder to the metric's direction."
+        ),
+    )
+    priorityScoredOnly: bool = Field(
+        default=True,
+        description=(
+            "When priorityMetricId is set, return only sources with a score for "
+            "that metric. Defaults to true."
+        ),
+    )
+    includeExpiredPriorityScores: bool = Field(
+        default=False,
+        description=(
+            "When priorityMetricId is set, include scores whose expires_at timestamp "
+            "has passed. Defaults to false."
         ),
     )
 
