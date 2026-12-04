@@ -7635,7 +7635,7 @@ export interface paths {
         };
         /**
          * Preview a track's MPC submission
-         * @description The MPC submissions already made for a ZTF track and, given a sharing
+         * @description The MPC submissions already made for a track and, given a sharing
          *     service, the ADES PSV it would be filed with now.
          */
         get: {
@@ -7669,7 +7669,7 @@ export interface paths {
         };
         put?: never;
         /**
-         * Submit a ZTF track to the MPC
+         * Submit a track to the MPC
          * @description Queue a vetted track for the Minor Planet Center, filed under the
          *     requester's name with the sharing service's MPC header. The PSV is
          *     fixed now, so the MPC receives what the reviewer previewed.
@@ -47705,6 +47705,12 @@ export interface components {
              * @description Broker the track is fetched from.
              */
             broker_id: number;
+            /**
+             * Survey
+             * @description Survey the track is from.
+             * @default ZTF
+             */
+            survey: string;
             /**
              * Submitter
              * @description Name the submission is filed under, as the MPC writes it ("Q. Ye"). Defaults to the sharing service's first MPC submitter, else the requester's.
