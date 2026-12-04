@@ -2180,17 +2180,19 @@ def _extract_grb_prompt_properties(
 
     grb_event: dict[str, Any] | None = None
     for ev in events:
-        words = set(
-            re.findall(
-                r"[a-z]+",
-                " ".join(
-                    str(t).lower()
-                    for t in [*(ev.get("tags") or []), *(ev.get("aliases") or [])]
-                ),
-            )
+        words = re.findall(
+            r"[a-z0-9]+",
+            " ".join(
+                str(t).lower()
+                for t in [*(ev.get("tags") or []), *(ev.get("aliases") or [])]
+            ),
         )
         if (
-            words & {"grb", "fermi", "gbm", "swift", "bat", "svom", "ep"}
+            any(
+                w in {"grb", "fermi", "gbm", "swift", "bat", "svom", "ep"}
+                or re.fullmatch(r"(grb|ep)\d{6}[a-z]*", w)
+                for w in words
+            )
             or is_grb_class
         ):
             grb_event = ev

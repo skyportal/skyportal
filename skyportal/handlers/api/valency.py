@@ -76,7 +76,8 @@ def peak_photometry(session, obj_id, group_ids):
     )
     if group_ids:
         stmt = stmt.where(Photometry.groups.any(Group.id.in_(group_ids)))
-    n_det = session.scalar(sa.select(sa.func.count()).select_from(stmt.subquery()))
+    sub = stmt.subquery()
+    n_det = session.scalar(sa.select(sa.func.count(sa.distinct(sub.c.id))))
     if not n_det:
         return None, None, 0
     brightest = session.scalars(stmt.order_by(Photometry.flux.desc()).limit(1)).first()

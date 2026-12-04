@@ -410,14 +410,15 @@ class GcnValencyAnalysisHandler(BaseHandler):
             cand_sub = cand_stmt.subquery()
             cand_status_counts = dict(
                 session.execute(
-                    sa.select(cand_sub.c.status, sa.func.count()).group_by(
-                        cand_sub.c.status
-                    )
+                    sa.select(
+                        cand_sub.c.status, sa.func.count(sa.distinct(cand_sub.c.id))
+                    ).group_by(cand_sub.c.status)
                 ).all()
             )
             status_rank = sa.case(
-                {"confirmed": 0, "ambiguous": 1, "pending": 2},
-                value=GcnEventObj.status,
+                (GcnEventObj.status == "confirmed", 0),
+                (GcnEventObj.status == "ambiguous", 1),
+                (GcnEventObj.status == "pending", 2),
                 else_=3,
             )
             cand_rows = (
