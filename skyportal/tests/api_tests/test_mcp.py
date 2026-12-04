@@ -816,6 +816,14 @@ def test_mcp_searches_openapi_operations_and_schemas(view_only_token):
     assert schema["name"] == schema_name
     assert "id" in schema["definition"]["properties"]
 
+    is_error, text, result = call_tool(
+        "search_skyportal_openapi", {"query": "MCPAPIReadAudit"}, view_only_token
+    )
+    assert not is_error, text
+    reference = result["structuredContent"]
+    assert "schema" not in reference
+    assert not any("MCPAPIReadAudit" in name for name in reference["schema_matches"])
+
     is_error, _, _ = call_tool(
         "read_skyportal_api",
         {"operation": "source.post", "parameters": {"telescope_id": 1}},

@@ -97,6 +97,8 @@ class AssistantMessage(Base):
 class MCPAPIReadAudit(Base):
     """An API read attempted through the generic MCP tool."""
 
+    __openapi_exclude__ = True
+
     create = read = update = delete = restricted
 
     # Keep attribution after the account or its temporary token is deleted.
