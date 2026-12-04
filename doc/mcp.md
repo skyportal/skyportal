@@ -137,16 +137,17 @@ identification.
 
 ## Broker data
 
-Four tools read the alert stream itself, rather than the filters that run on
+Five tools read the alert stream itself, rather than the filters that run on
 it: what a survey saw at a position, what an object did over time, and what
 catalogs say is already there.
 
-| Tool                          | Purpose                                                         |
-| ----------------------------- | --------------------------------------------------------------- |
-| `list_brokers`                | Broker ids and the operations each one supports                 |
-| `get_broker_alerts`           | Alerts by object, by position and time window, or one by candid |
-| `get_broker_alert_photometry` | An object's alert photometry as a light curve                   |
-| `crossmatch_broker_catalogs`  | A position against the broker's reference catalogs              |
+| Tool                             | Purpose                                                         |
+| -------------------------------- | --------------------------------------------------------------- |
+| `list_brokers`                   | Broker ids and the operations each one supports                 |
+| `get_broker_alerts`              | Alerts by object, by position and time window, or one by candid |
+| `get_broker_alerts_at_positions` | Alerts around up to 1000 named positions in one call            |
+| `get_broker_alert_photometry`    | An object's alert photometry as a light curve                   |
+| `crossmatch_broker_catalogs`     | A position against the broker's reference catalogs              |
 
 - **`broker_id` is not guessable, and capabilities differ.** `list_brokers`
   reports both, and strips `altdata` for the reason given above. A broker
@@ -155,6 +156,10 @@ catalogs say is already there.
   object's whole previous-detection history; `get_broker_alerts` returns the
   photometry and vetting fields with the history reduced to a count, and
   `full=true` for the whole packet when that is really wanted.
+- **Search a list of positions in one call.** `get_broker_alerts_at_positions`
+  sends up to 1000 named positions to the broker at once, within one radius of
+  at most 60 arcsec, and returns the alerts keyed by name. A broker answers it
+  only when `list_brokers` shows `query_alerts_batch`.
 - **Bound a positional search in time.** Without `jd_start` and `jd_end` a cone
   search returns every alert ever recorded at that position, which for a
   well-observed field is large and rarely what was meant. `convert_time` turns

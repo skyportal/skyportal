@@ -40,9 +40,9 @@ ReportId = Annotated[
 
 log = make_log("api/scan_report_item")
 
-# Datalab crossmatch catalogs are posted as Annotations with origin
-# "<catalog>-<source_id>" (see DatalabQueryHandler); DESI catalogs are all
-# named "desi_*" (e.g. "desi_dr1").
+# Datalab crossmatch catalogs are posted as Annotations with the catalog as
+# origin (see DatalabQueryHandler); DESI catalogs are all named "desi_*"
+# (e.g. "desi_dr1").
 DESI_ORIGIN_PREFIX = "desi_"
 
 # FollowUpAPI classes (Instrument.api_classname) whose requests are always

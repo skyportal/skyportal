@@ -18,6 +18,7 @@ class _Base:
     # are reported as unimplemented so handlers/frontend can gate on them.
     _methods = (
         "query_alerts",
+        "query_alerts_batch",
         "get_alert",
         "get_hosts",
         "get_cutouts",

@@ -2988,7 +2988,43 @@ export interface paths {
             };
         };
         put?: never;
-        post?: never;
+        /**
+         * Query broker alerts around many positions
+         * @description Cone-search a broker's alerts around up to 1000 named positions in one request to the broker, scoped to the programids of the requester's streams. Returns the alerts keyed by position name, with an empty list for a position without alerts.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    broker_id: number;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["BrokerAlertsPostBody"];
+                };
+            };
+            responses: {
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Success"];
+                    };
+                };
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
         delete?: never;
         options?: never;
         head?: never;
@@ -45259,6 +45295,68 @@ export interface components {
              * @default null
              */
             group_ids: number[] | null;
+        };
+        /**
+         * BrokerAlertPosition
+         * @description One named position of a multi-position alert search.
+         */
+        BrokerAlertPosition: {
+            /**
+             * Name
+             * @description Key the position's alerts are returned under.
+             */
+            name: string;
+            /**
+             * Ra
+             * @description RA in degrees.
+             */
+            ra: number;
+            /**
+             * Dec
+             * @description Declination in degrees.
+             */
+            dec: number;
+        };
+        /**
+         * BrokerAlertsPostBody
+         * @description Request body for searching a broker's alerts around many positions.
+         */
+        BrokerAlertsPostBody: {
+            /**
+             * Positions
+             * @description Up to 1000 positions with unique names.
+             */
+            positions: components["schemas"]["BrokerAlertPosition"][];
+            /**
+             * Radius
+             * @description Search radius around each position, at most 60 arcsec.
+             */
+            radius: number;
+            /**
+             * Radius Units
+             * @description Units of `radius`. Defaults to arcsec.
+             * @default arcsec
+             * @enum {string}
+             */
+            radius_units: "deg" | "arcmin" | "arcsec";
+            /**
+             * Jd Start
+             * @description Earliest alert JD.
+             * @default null
+             */
+            jd_start: number | null;
+            /**
+             * Jd End
+             * @description Latest alert JD.
+             * @default null
+             */
+            jd_end: number | null;
+            /**
+             * Survey
+             * @description Survey to query.
+             * @default null
+             */
+            survey: string | null;
         };
         /**
          * BrokerPostBody
