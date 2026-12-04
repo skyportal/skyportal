@@ -212,7 +212,7 @@ class BrokerAPI(_Base):
 
     @staticmethod
     def gaia_cone_search(broker, ra, dec, radius_degrees, columns):
-        """Gaia DR3 sources within ``radius_degrees`` of a position, as dicts with
+        """Gaia DR4 sources within ``radius_degrees`` of a position, as dicts with
         the Gaia ``source_id`` as ``_id`` and the requested ``columns``."""
         raise NotImplementedError
 

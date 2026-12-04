@@ -156,7 +156,7 @@ class GaiaQueryHandler(BaseHandler):
         summary: Add Gaia annotations
         description: |
             get Gaia parallax and magnitudes and post them as an annotation,
-            based on cross-match to the Gaia DR3.
+            based on cross-match to the Gaia DR4.
         tags:
             - annotations
         responses:
