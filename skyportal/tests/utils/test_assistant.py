@@ -246,3 +246,123 @@ def test_selected_fallback_excludes_the_primary_and_other_models():
     assert assistant_endpoint_order(endpoints, cooldowns, 30, "primary") == []
     assert assistant_endpoint_order(endpoints[:1], cooldowns[:1], 30) == [0, 0]
     assert assistant_endpoint_order(endpoints[:1], cooldowns[:1], 30, "chosen") == []
+
+
+def _answered(text, calls):
+    return {"text": text, "system": True, "tool_calls": calls}
+
+
+GROUPS_CALL = {
+    "name": "get_groups",
+    "arguments": {"name": "GRANDMA"},
+    "ok": True,
+    "summary": '[{"id": 3, "name": "GRANDMA"}]',
+}
+
+
+def test_an_earlier_answers_tools_are_replayed_as_tool_calls():
+    """Earlier tool calls go back as tool-call turns, never as text in the answer."""
+    messages = build_messages(
+        [
+            _message("which groups am I in?"),
+            _answered("You are in GRANDMA.", [GROUPS_CALL]),
+            _message("and its sources?"),
+        ],
+        40,
+    )
+    assert [m["role"] for m in messages] == [
+        "system",
+        "user",
+        "assistant",
+        "tool",
+        "assistant",
+        "user",
+    ]
+    requested, result, answer = messages[2:5]
+    (call,) = requested["tool_calls"]
+    assert call["function"]["name"] == "get_groups"
+    assert json.loads(call["function"]["arguments"]) == {"name": "GRANDMA"}
+    assert result["tool_call_id"] == call["id"]
+    assert result["content"] == GROUPS_CALL["summary"]
+    assert answer["content"] == "You are in GRANDMA."
+    assert not any("Tools run" in (m["content"] or "") for m in messages[1:])
+
+
+def test_replayed_tool_call_ids_suit_every_chat_template():
+    calls = [GROUPS_CALL] * 3
+    messages = build_messages(
+        [_message("q"), _answered("a", calls), _message("q2")] * 2, 40
+    )
+    ids = [
+        call["id"] for m in messages if m.get("tool_calls") for call in m["tool_calls"]
+    ]
+    assert len(ids) == len(set(ids)) == 6
+    assert all(len(i) == 9 and i.isalnum() for i in ids)
+
+
+def test_a_long_replayed_argument_is_shortened_and_still_json():
+    pipeline = [{"$match": {f"candidate.f{i}": i}} for i in range(200)]
+    call = {**GROUPS_CALL, "arguments": {"pipeline": pipeline, "broker_id": 1}}
+    messages = build_messages(
+        [_message("q"), _answered("a", [call]), _message("q2")], 40
+    )
+    arguments = json.loads(messages[2]["tool_calls"][0]["function"]["arguments"])
+    assert arguments["broker_id"] == 1
+    assert len(arguments["pipeline"]) < 400
+
+
+def test_a_trailing_answer_and_its_tools_are_not_sent():
+    messages = build_messages([_message("q"), _answered("a", [GROUPS_CALL])], 40)
+    assert [m["role"] for m in messages] == ["system", "user"]
+
+
+def test_only_earlier_questions_say_when_they_were_asked():
+    asked = {"created_at": "2026-12-03 07:00:00", "context_type": "source"}
+    messages = build_messages(
+        [
+            {**_message("first"), **asked, "context_id": "ZTF21abc"},
+            _message("answer", system=True),
+            {**_message("second"), **asked, "context_id": "ZTF21abc"},
+        ],
+        40,
+    )
+    assert messages[1]["content"].startswith("(Earlier question, asked 2026-12-03")
+    assert messages[-1]["content"] == "second"
+
+
+def test_a_tool_list_written_into_an_answer_is_dropped():
+    from skyportal.utils.assistant import without_tool_list
+
+    written = (
+        "Tools run for this answer:\n"
+        '- get_groups {"name": "GRANDMA"} (all ok)\n'
+        "- get_filter_targets {} (ok)\n"
+        '- find_objects_at_position {"ra": 35.546, "dec": -0.629} (ok)\n'
+        "\n"
+        "EP261126a has no counterpart in your groups yet."
+    )
+    assert without_tool_list(written) == (
+        "EP261126a has no counterpart in your groups yet."
+    )
+    assert without_tool_list("**Tools run for this answer:**\n1. get_groups\n") == ""
+    assert without_tool_list("Tools run for this answer:\n\n- get_groups\n\nYes.") == (
+        "Yes."
+    )
+
+
+def test_an_answer_without_a_tool_list_is_unchanged():
+    from skyportal.utils.assistant import without_tool_list
+
+    text = "No tools run for this answer matched.\n- one\n- two"
+    assert without_tool_list(f"  {text}\n") == text
+    assert without_tool_list(None) == ""
+
+
+def test_the_prompt_sends_circular_questions_to_the_circulars_tool():
+    assert "get_gcn_circulars" in system_prompt()
+
+
+def test_the_prompt_sends_tns_questions_to_the_tns_tools():
+    prompt = system_prompt()
+    assert "get_tns_submissions" in prompt
+    assert "get_tns_classification_reports" in prompt

@@ -2124,6 +2124,72 @@ class GcnEventPropertiesHandler(BaseHandler):
             return self.success(data=sorted(properties))
 
 
+class GcnCircularsGetQuery(BaseModel):
+    """Query parameters for the newest GCN circulars recorded on events."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    numPerPage: int = Field(
+        default=10, ge=1, le=100, description="How many circulars, newest first."
+    )
+
+
+class GcnEventCircularsHandler(BaseHandler):
+    @auth_or_token
+    async def get(self, *, query: GcnCircularsGetQuery = None):
+        """
+        ---
+        summary: Get the newest GCN circulars
+        description: |
+          The newest GCN circulars recorded on events the requester can read,
+          highest circular number first. A circular is recorded only once it
+          has been matched to an event in the database.
+        tags:
+          - gcn events
+        responses:
+          200:
+            content:
+              application/json:
+                schema: Success
+          400:
+            content:
+              application/json:
+                schema: Error
+        """
+        query = self.parse_query(GcnCircularsGetQuery)
+        entries = (
+            sa.func.jsonb_each_text(GcnEvent.circulars)
+            .table_valued("key", "value")
+            .render_derived()
+        )
+        async with self.AsyncSession() as session:
+            readable = GcnEvent.select(session.user_or_token, columns=[GcnEvent.id])
+            rows = await session.execute(
+                sa.select(
+                    entries.c.key, entries.c.value, GcnEvent.dateobs, GcnEvent.aliases
+                )
+                .select_from(GcnEvent)
+                .join(entries, sa.true())
+                .where(
+                    GcnEvent.id.in_(readable), entries.c.key.regexp_match("^[0-9]+$")
+                )
+                .order_by(sa.cast(entries.c.key, sa.BigInteger).desc())
+                .limit(query.numPerPage)
+            )
+            return self.success(
+                data=[
+                    {
+                        "circular_id": int(key),
+                        "subject": subject,
+                        "url": f"https://gcn.nasa.gov/circulars/{key}",
+                        "dateobs": dateobs,
+                        "aliases": aliases,
+                    }
+                    for key, subject, dateobs, aliases in rows
+                ]
+            )
+
+
 class GcnEventSurveyEfficiencyHandler(BaseHandler):
     @auth_or_token
     async def get(self, gcnevent_id: int):

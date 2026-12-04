@@ -88,6 +88,14 @@ const ENDORSER_COLUMN = {
   valueGetter: (_value: any, row: UserApplication) => endorserName(row),
 };
 
+const STATEMENT_COLUMN = {
+  field: "statement",
+  headerName: "Stated reason",
+  flex: 1.5,
+  minWidth: 160,
+  renderCell: textCell,
+};
+
 const DECIDED_COLUMNS = [
   {
     field: "endorsed_by",
@@ -111,13 +119,7 @@ const COLUMNS_BY_STATUS = {
   pending: [
     ...APPLICANT_COLUMNS,
     ENDORSER_COLUMN,
-    {
-      field: "statement",
-      headerName: "Stated reason",
-      flex: 1.5,
-      minWidth: 160,
-      renderCell: textCell,
-    },
+    STATEMENT_COLUMN,
     {
       field: "created_at",
       headerName: "Applied",
@@ -126,9 +128,15 @@ const COLUMNS_BY_STATUS = {
       valueGetter: formatDate,
     },
   ],
-  endorsed: [...APPLICANT_COLUMNS, ENDORSER_COLUMN, ...DECIDED_COLUMNS],
+  endorsed: [
+    ...APPLICANT_COLUMNS,
+    ENDORSER_COLUMN,
+    STATEMENT_COLUMN,
+    ...DECIDED_COLUMNS,
+  ],
   declined: [
     ...APPLICANT_COLUMNS,
+    STATEMENT_COLUMN,
     {
       field: "decline_reason",
       headerName: "Decline reason",

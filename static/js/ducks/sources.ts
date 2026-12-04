@@ -6,6 +6,19 @@ import { cachedQueries, invalidateOnMessage } from "../api/wsInvalidation";
 
 export type FilterParams = Record<string, any>;
 
+export interface PriorityMetric {
+  id: number;
+  created_at?: string | null;
+  modified?: string | null;
+  origin: string;
+  name: string;
+  display_name: string;
+  description?: string | null;
+  higher_is_better: boolean;
+  author_id?: number | null;
+  groups?: { id: number; name: string }[];
+}
+
 export interface SourcesResult {
   sources: { [key: string]: any }[] | null;
   totalMatches: number;
@@ -55,6 +68,7 @@ const QUERY_KEYS = [
   "includeCommentExists",
   "includeComments",
   "includeDetectionStats",
+  "includeExpiredPriorityScores",
   "includeGCNCrossmatches",
   "includeGCNNotes",
   "includeGeoJSON",
@@ -87,6 +101,8 @@ const QUERY_KEYS = [
   "origin",
   "pageNumber",
   "pendingOnly",
+  "priorityMetricId",
+  "priorityScoredOnly",
   "promptDeltaT",
   "queryID",
   "ra",
@@ -131,14 +147,18 @@ const withQueryCache = (params: FilterParams): FilterParams => {
   return p;
 };
 
-const buildSourcesUrl = (params: FilterParams, removeFalse = true): string =>
-  `/api/sources?${buildQueryString(
-    filterOutEmptyValues(
-      pickParams(withQueryCache(params), QUERY_KEYS),
-      true,
-      removeFalse,
-    ),
-  )}`;
+const buildSourcesUrl = (params: FilterParams, removeFalse = true): string => {
+  const cleaned = filterOutEmptyValues(
+    pickParams(withQueryCache(params), QUERY_KEYS),
+    true,
+    removeFalse,
+  );
+  // Backend defaults priorityScoredOnly to true; keep an explicit false.
+  if (params["priorityScoredOnly"] === false) {
+    cleaned["priorityScoredOnly"] = false;
+  }
+  return `/api/sources?${buildQueryString(cleaned)}`;
+};
 
 export const sourcesApi = skyportalApi.injectEndpoints({
   endpoints: (build) => {
@@ -203,9 +223,17 @@ export const sourcesApi = skyportalApi.injectEndpoints({
         query: () => "api/internal/altdata_info",
         providesTags: ["AltdataInfo"],
       }),
+      getPriorityMetrics: build.query<PriorityMetric[], void>({
+        query: () => "api/priority_metrics",
+        providesTags: ["PriorityMetrics"],
+      }),
     };
   },
 });
+
+invalidateOnMessage("skyportal/REFRESH_PRIORITY_METRICS", () => [
+  "PriorityMetrics",
+]);
 
 invalidateOnMessage("skyportal/REFRESH_FAVORITE_SOURCES", () =>
   window.location.pathname === "/favorites" ? ["Sources"] : null,
@@ -233,4 +261,5 @@ export const {
   useLazyFetchGcnEventSourcesQuery,
   useFetchSpatialCatalogSourcesQuery,
   useGetAltdataInfoQuery,
+  useGetPriorityMetricsQuery,
 } = sourcesApi;

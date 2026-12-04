@@ -35,13 +35,6 @@ const statusColor = (status: string) => {
   return "error";
 };
 
-// SkyPortal timestamps are naive UTC; append Z so they parse as UTC, not local.
-const parseUTC = (ts?: string): number => {
-  if (!ts) return NaN;
-  const s = /[zZ]|[+-]\d\d:?\d\d$/.test(ts) ? ts : `${ts}Z`;
-  return new Date(s).getTime();
-};
-
 const STATUS_BUCKETS: { status: string; label: string; color: string }[] = [
   { status: "completed", label: "Completed", color: COMPLETED_COLOR },
   { status: "queued", label: "Queued", color: "#0288d1" },
@@ -59,11 +52,14 @@ const bucketOf = (status: string) =>
 // their analyses carry more than one distinct message.
 const DETAILED_STATUSES = ["failure", "timed_out", "cancelled", "other"];
 
-const messageOf = (analysis: any) =>
-  statusMessageSummary(analysis.status_message) || "No message";
+interface StatusCount {
+  status: string;
+  message: string;
+  count: number;
+}
 
 interface AnalysisHealthProps {
-  analyses: any[];
+  statusCounts: StatusCount[];
   loading: boolean;
   windowKey: string;
   onWindowChange: (windowKey: string) => void;
@@ -76,7 +72,7 @@ interface AnalysisHealthProps {
 }
 
 const AnalysisHealth = ({
-  analyses,
+  statusCounts,
   loading,
   windowKey,
   onWindowChange,
@@ -88,11 +84,11 @@ const AnalysisHealth = ({
   onReasonChange,
 }: AnalysisHealthProps) => {
   const counts: Record<string, number> = {};
-  analyses.forEach((a: any) => {
-    const bucket = bucketOf(a.status);
-    counts[bucket] = (counts[bucket] || 0) + 1;
+  statusCounts.forEach((row) => {
+    const bucket = bucketOf(row.status);
+    counts[bucket] = (counts[bucket] || 0) + row.count;
   });
-  const total = analyses.length;
+  const total = statusCounts.reduce((sum, row) => sum + row.count, 0);
 
   const slices = STATUS_BUCKETS.map((b) => ({
     label: b.label,
@@ -110,11 +106,10 @@ const AnalysisHealth = ({
   }
 
   const messages: Record<string, number> = {};
-  analyses
-    .filter((a: any) => bucketOf(a.status) === status)
-    .forEach((a: any) => {
-      const message = messageOf(a);
-      messages[message] = (messages[message] || 0) + 1;
+  statusCounts
+    .filter((row) => bucketOf(row.status) === status)
+    .forEach((row) => {
+      messages[row.message] = (messages[row.message] || 0) + row.count;
     });
   const breakdown = Object.entries(messages).map(([label, count]) => ({
     label,
@@ -165,37 +160,56 @@ const AnalysisRequestsToolbar = () => (
 );
 
 const AnalysisRequestList = () => {
-  const { data: analyses, isLoading } = useGetAnalysesQuery({
-    analysis_resource_type: "obj",
-    params: {},
-  });
   const [now] = useState(() => Date.now());
   const [windowKey, setWindowKey] = useState("24h");
   const [range, setRange] = useState<DateRange>({});
   const [status, setStatus] = useState("");
   const [reason, setReason] = useState("");
+  const [paginationModel, setPaginationModel] = useState({
+    page: 0,
+    pageSize: 25,
+  });
+  const [sortModel, setSortModel] = useState<any[]>([
+    { field: "created_at", sort: "desc" },
+  ]);
+  const resetPage = () => setPaginationModel({ ...paginationModel, page: 0 });
 
   const ms = windowMs(windowKey);
-  const inWindow = ((analyses as any[]) || []).filter((a: any) => {
-    const t = parseUTC(a.last_activity || a.created_at);
-    if (windowKey !== "custom") return !(now - t > ms);
-    return (
-      !(range.startDate && t < Date.parse(range.startDate)) &&
-      !(range.endDate && t > Date.parse(range.endDate))
-    );
+  const countParams =
+    windowKey === "custom"
+      ? { startDate: range.startDate, endDate: range.endDate }
+      : ms !== Infinity
+        ? { startDate: new Date(now - ms).toISOString() }
+        : {};
+  const { data: countData, isFetching: countsFetching } = useGetAnalysesQuery({
+    analysis_resource_type: "obj",
+    params: { ...countParams, statusCounts: true },
   });
-  const inStatus = status
-    ? inWindow.filter((a: any) => bucketOf(a.status) === status)
-    : inWindow;
+  const statusCounts: StatusCount[] = (countData as any)?.statusCounts ?? [];
+
   // Ignore a reason the window no longer holds.
-  const activeReason = inStatus.some(
-    (a: any) => reasonOf(messageOf(a)) === reason,
+  const activeReason = statusCounts.some(
+    (row) =>
+      (!status || bucketOf(row.status) === status) &&
+      reasonOf(row.message) === reason,
   )
     ? reason
     : "";
-  const rows = activeReason
-    ? inStatus.filter((a: any) => reasonOf(messageOf(a)) === activeReason)
-    : inStatus;
+
+  const { data, isFetching } = useGetAnalysesQuery({
+    analysis_resource_type: "obj",
+    params: {
+      ...countParams,
+      status: status || undefined,
+      statusReason: activeReason || undefined,
+      pageNumber: paginationModel.page + 1,
+      numPerPage: paginationModel.pageSize,
+      sortBy: sortModel[0]?.field ?? "created_at",
+      sortOrder: sortModel[0]?.sort ?? "desc",
+    },
+  });
+  const rows = (data as any)?.analyses ?? [];
+  const totalMatches = (data as any)?.totalMatches ?? 0;
 
   const renderObj = (params: any) => (
     <Link to={`/source/${params.row.obj_id}`} role="link">
@@ -234,6 +248,7 @@ const AnalysisRequestList = () => {
       headerName: "Service",
       flex: 1,
       minWidth: 160,
+      sortable: false,
     },
     {
       field: "status",
@@ -272,23 +287,33 @@ const AnalysisRequestList = () => {
   return (
     <>
       <AnalysisHealth
-        analyses={inWindow}
-        loading={isLoading}
+        statusCounts={statusCounts}
+        loading={countsFetching}
         windowKey={windowKey}
-        onWindowChange={setWindowKey}
+        onWindowChange={(value) => {
+          setWindowKey(value);
+          resetPage();
+        }}
         range={range}
-        onRangeChange={(changes) => setRange({ ...range, ...changes })}
+        onRangeChange={(changes) => {
+          setRange({ ...range, ...changes });
+          resetPage();
+        }}
         status={status}
         onStatusChange={(value) => {
           setStatus(value);
           setReason("");
+          resetPage();
         }}
         reason={activeReason}
-        onReasonChange={setReason}
+        onReasonChange={(value) => {
+          setReason(value);
+          resetPage();
+        }}
       />
       <StyledDataGrid
         autoHeight
-        loading={isLoading}
+        loading={isFetching}
         rows={rows}
         localeText={{
           noRowsLabel: "No analyses match this window and status.",
@@ -296,8 +321,15 @@ const AnalysisRequestList = () => {
         columns={columns}
         showToolbar
         slots={{ toolbar: AnalysisRequestsToolbar }}
-        initialState={{
-          sorting: { sortModel: [{ field: "created_at", sort: "desc" }] },
+        paginationMode="server"
+        rowCount={totalMatches}
+        paginationModel={paginationModel}
+        onPaginationModelChange={setPaginationModel}
+        sortingMode="server"
+        sortModel={sortModel}
+        onSortModelChange={(model: any[]) => {
+          setSortModel(model);
+          resetPage();
         }}
       />
     </>
