@@ -26,11 +26,16 @@ from ...models import (
     ObjAnalysis,
     PublicSourcePage,
     Source,
+    Thumbnail,
     User,
 )
 from ...utils.app import get_app_base_url
 from ...utils.assistant import is_enabled as assistant_enabled
-from ...utils.paper_corner import search_valency_papers, valency_search_enabled
+from ...utils.paper_corner import (
+    find_similar_valency_papers,
+    search_valency_papers,
+    valency_search_enabled,
+)
 from ...utils.valency import (
     DEFAULT_AI_CREDIT_ROLES,
     SECTION_ORDER,
@@ -47,6 +52,7 @@ from ...utils.valency import (
     parse_valency_work_ref,
 )
 from ..base import BaseHandler
+from .analysis import post_analysis
 from .public_pages.public_source_page import (
     get_classifications,
     get_photometry,
@@ -105,7 +111,18 @@ class ValencyDraftPostBody(BaseModel):
     include_analysis_plots: bool = True
     include_agent_comments: bool = True
     include_literature: bool = False
+    analog_query: str | None = Field(
+        default=None,
+        description="Optional physical-analog literature query (e.g. 'relativistic jetted TDE fast blue optical transient').",
+    )
     include_lightcurve_plot: bool = True
+    include_color_panel: bool = True
+    include_cutout_plot: bool = True
+    include_phase_space_plot: bool = True
+    trigger_service_ids: list[int] = Field(
+        default_factory=list,
+        description="Optional SkyPortal AnalysisService IDs to trigger on demand for this source.",
+    )
     use_assistant: bool = True
     author_notes: str | None = None
     acknowledgments: str | None = None
@@ -321,6 +338,226 @@ def _get_agent_comments(
         if len(out) >= 3:
             break
     return out
+
+
+def _get_catalog_annotations(
+    obj_id: str, group_ids: list[int], session
+) -> list[dict[str, Any]]:
+    """Return public-scoped catalog annotations (Legacy Survey, WISE, Gaia, PS1, ORACLE)."""
+    stmt = (
+        Annotation.select(session.user_or_token, mode="read")
+        .where(
+            Annotation.obj_id == obj_id,
+            ~Annotation.origin.like(f"{VALENCY_ANNOTATION_PREFIX}%"),
+        )
+        .order_by(Annotation.modified.desc())
+        .limit(30)
+    )
+    if group_ids:
+        stmt = stmt.where(Annotation.groups.any(Group.id.in_(group_ids)))
+    rows = session.scalars(stmt).unique().all()
+    return [
+        {"origin": r.origin, "data": r.data}
+        for r in rows
+        if isinstance(r.data, dict) and r.data
+    ]
+
+
+def _get_thumbnails(obj_id: str, session) -> list[dict[str, Any]]:
+    """Return Thumbnail metadata (including local file_uri) for cutout rendering."""
+    rows = (
+        session.scalars(
+            Thumbnail.select(session.user_or_token, mode="read")
+            .where(Thumbnail.obj_id == obj_id)
+            .order_by(Thumbnail.created_at.desc())
+        )
+        .unique()
+        .all()
+    )
+    return [
+        {
+            "type": r.type,
+            "file_uri": r.file_uri,
+            "public_url": r.public_url,
+            "survey": r.survey,
+            "observed_at": (
+                r.observed_at.isoformat() if r.observed_at is not None else None
+            ),
+        }
+        for r in rows
+    ]
+
+
+def _list_available_analysis_services(obj_id: str, session) -> list[dict[str, Any]]:
+    """Return enabled AnalysisServices accessible to the user, noting which already ran."""
+    completed_ids = set(
+        session.scalars(
+            ObjAnalysis.select(session.user_or_token, mode="read")
+            .with_only_columns(ObjAnalysis.analysis_service_id)
+            .where(
+                ObjAnalysis.obj_id == obj_id,
+                ObjAnalysis.status == "completed",
+            )
+        ).all()
+    )
+    services = (
+        session.scalars(
+            AnalysisService.select(session.user_or_token, mode="read")
+            .where(AnalysisService.enabled.is_(True))
+            .order_by(AnalysisService.display_name.asc(), AnalysisService.name.asc())
+        )
+        .unique()
+        .all()
+    )
+    out: list[dict[str, Any]] = []
+    for svc in services[:40]:
+        out.append(
+            {
+                "id": svc.id,
+                "name": svc.name,
+                "display_name": svc.display_name or svc.name,
+                "analysis_type": svc.analysis_type,
+                "input_data_types": list(svc.input_data_types or []),
+                "already_completed": svc.id in completed_ids,
+            }
+        )
+    return out
+
+
+def _trigger_analysis_services(
+    obj_id: str,
+    service_ids: list[int],
+    user: User,
+    target_groups: list[Group],
+    session,
+) -> list[dict[str, Any]]:
+    """Trigger requested SkyPortal AnalysisServices on demand for obj_id."""
+    triggered: list[dict[str, Any]] = []
+    if not service_ids:
+        return triggered
+    services = (
+        session.scalars(
+            AnalysisService.select(session.user_or_token, mode="read").where(
+                AnalysisService.id.in_(service_ids),
+                AnalysisService.enabled.is_(True),
+            )
+        )
+        .unique()
+        .all()
+    )
+    for svc in services[:5]:
+        svc_label = svc.display_name or svc.name
+        try:
+            analysis_id = post_analysis(
+                "obj",
+                obj_id,
+                user,
+                user,
+                target_groups,
+                svc,
+                session,
+                show_parameters=True,
+                show_plots=True,
+            )
+            triggered.append(
+                {
+                    "service_id": svc.id,
+                    "service_name": svc_label,
+                    "analysis_id": analysis_id,
+                    "status": "queued",
+                }
+            )
+        except Exception as exc:
+            log(f"On-demand analysis trigger failed for {obj_id}/{svc_label}: {exc}")
+            triggered.append(
+                {
+                    "service_id": svc.id,
+                    "service_name": svc_label,
+                    "analysis_id": None,
+                    "status": "error",
+                    "message": str(exc)[:200],
+                }
+            )
+    return triggered
+
+
+def _fetch_literature_with_analogs(
+    obj_id: str,
+    source: dict[str, Any],
+    classifications: list[dict[str, Any]],
+    *,
+    analog_query: str | None = None,
+) -> list[dict[str, Any]]:
+    """Retrieve direct object papers + physical-analog literature via Valency Bond."""
+    top_cls = classifications[0].get("classification") if classifications else None
+    direct_query = " ".join(
+        str(part) for part in (source.get("tns_name"), obj_id, top_cls) if part
+    )
+    papers: list[dict[str, Any]] = []
+    seen: set[str] = set()
+
+    def _add(items: list[dict[str, Any]]) -> None:
+        for p in items:
+            key = (
+                str(p.get("arxiv_id") or "").strip().lower()
+                or str(p.get("valency_id") or "").strip().lower()
+                or str(p.get("title") or "").strip().lower()
+            )
+            if key and key not in seen:
+                seen.add(key)
+                papers.append(p)
+
+    if direct_query.strip():
+        _add(
+            search_valency_papers(
+                cfg,
+                direct_query,
+                mode="semantic",
+                limit=5,
+                include_abstract=True,
+            )
+        )
+
+    # Expand with physical-analog search when explicitly requested or when few
+    # direct papers exist for a newly discovered transient.
+    eff_analog = (analog_query or "").strip()
+    if not eff_analog and len(papers) < 3 and top_cls:
+        eff_analog = (
+            f"{top_cls} optical transient light curve spectroscopy physical mechanism"
+        )
+    if eff_analog:
+        try:
+            _add(
+                search_valency_papers(
+                    cfg,
+                    eff_analog,
+                    mode="semantic",
+                    limit=4,
+                    include_abstract=True,
+                )
+            )
+        except Exception as exc:
+            log(f"Valency analog search skipped for {obj_id}: {exc}")
+
+    # If we found an arXiv seed paper and still have room, pull similar papers.
+    if len(papers) < 5:
+        seed_arxiv = next(
+            (p.get("arxiv_id") for p in papers if p.get("arxiv_id")), None
+        )
+        if seed_arxiv:
+            try:
+                _add(
+                    find_similar_valency_papers(
+                        cfg,
+                        str(seed_arxiv),
+                        limit=3,
+                        include_abstract=True,
+                    )
+                )
+            except Exception as exc:
+                log(f"Valency similar-paper expansion skipped for {obj_id}: {exc}")
+
+    return papers[:6]
 
 
 def _resolve_target_groups(
@@ -616,6 +853,9 @@ class ValencyAnalysisHandler(BaseHandler):
                 if public_group is not None
                 else cfg.get("misc.public_group_name")
             )
+            available_analysis_services = _list_available_analysis_services(
+                obj_id, session
+            )
 
         try:
             default_license = normalize_license(valency_cfg.get("default_license"))
@@ -626,6 +866,7 @@ class ValencyAnalysisHandler(BaseHandler):
             data={
                 "obj_id": obj_id,
                 "publications": publications,
+                "available_analysis_services": available_analysis_services,
                 "assistant_enabled": assistant_enabled(cfg),
                 "assistant_model": assistant_cfg.get("model") or None,
                 "literature_search_enabled": valency_search_enabled(cfg),
@@ -713,6 +954,24 @@ class ValencyAnalysisHandler(BaseHandler):
                 if body.include_agent_comments
                 else []
             )
+            catalog_annotations = _get_catalog_annotations(
+                obj_id, effective_group_ids, session
+            )
+            thumbnails = (
+                _get_thumbnails(obj_id, session) if body.include_cutout_plot else []
+            )
+            triggered_analyses: list[dict[str, Any]] = []
+            if body.trigger_service_ids:
+                target_groups = _resolve_target_groups(
+                    session, obj_id, effective_group_ids
+                )
+                triggered_analyses = _trigger_analysis_services(
+                    obj_id,
+                    body.trigger_service_ids,
+                    self.associated_user_object,
+                    target_groups,
+                    session,
+                )
             latest_public_page = session.scalar(
                 sa.select(PublicSourcePage)
                 .where(
@@ -742,21 +1001,14 @@ class ValencyAnalysisHandler(BaseHandler):
 
         literature: list[dict[str, Any]] = []
         if body.include_literature and valency_search_enabled(cfg):
-            top_cls = (
-                classifications[0].get("classification") if classifications else None
-            )
-            lit_query = " ".join(
-                str(part) for part in (source.get("tns_name"), obj_id, top_cls) if part
-            )
             try:
                 literature = await IOLoop.current().run_in_executor(
                     None,
-                    lambda: search_valency_papers(
-                        cfg,
-                        lit_query,
-                        mode="semantic",
-                        limit=5,
-                        include_abstract=True,
+                    lambda: _fetch_literature_with_analogs(
+                        obj_id,
+                        source,
+                        classifications,
+                        analog_query=body.analog_query,
                     ),
                 )
             except Exception as exc:
@@ -776,6 +1028,7 @@ class ValencyAnalysisHandler(BaseHandler):
             analyses=analyses,
             agent_comments=agent_comments,
             literature=literature,
+            annotations=catalog_annotations,
             include_summary=body.include_summary,
             public_page_url=public_page_url,
         )
@@ -836,6 +1089,7 @@ class ValencyAnalysisHandler(BaseHandler):
                     facts,
                     photometry=photometry,
                     spectroscopy=spectroscopy,
+                    thumbnails=thumbnails,
                     analysis_plots=analysis_plots,
                     authors=authors,
                     license_name=norm_license,
@@ -844,6 +1098,9 @@ class ValencyAnalysisHandler(BaseHandler):
                     topics=body.topics,
                     acknowledgments=body.acknowledgments,
                     include_lightcurve_plot=body.include_lightcurve_plot,
+                    include_color_panel=body.include_color_panel,
+                    include_cutout_plot=body.include_cutout_plot,
+                    include_phase_space_plot=body.include_phase_space_plot,
                     submit_url=submit_url,
                 ),
             )
@@ -873,6 +1130,7 @@ class ValencyAnalysisHandler(BaseHandler):
             "latex": bundle["latex"],
             "valency_toml": bundle["valency_toml"],
             "metadata": bundle["metadata"],
+            "verification": bundle["verification"],
             "filename": bundle["filename"],
             "dir_name": bundle["dir_name"],
             "size_bytes": bundle["size_bytes"],
@@ -880,7 +1138,10 @@ class ValencyAnalysisHandler(BaseHandler):
             "cli_command": cli_command,
             "has_lightcurve_plot": bundle["has_lightcurve_plot"],
             "has_spectra_plot": bundle["has_spectra_plot"],
+            "has_cutout_plot": bundle["has_cutout_plot"],
+            "has_phase_space_plot": bundle["has_phase_space_plot"],
             "analysis_plot_count": bundle["analysis_plot_count"],
+            "triggered_analyses": triggered_analyses,
             "publisher_mode": publisher.mode,
             "direct_publish_enabled": publisher.direct_publish_enabled,
         }

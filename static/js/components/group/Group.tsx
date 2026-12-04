@@ -22,6 +22,7 @@ import GroupAdmissionRequestsManagement from "./GroupAdmissionRequestsManagement
 import GroupFiltersStreams from "./GroupFiltersStreams";
 import GroupSources from "./GroupSources";
 import GroupSettingsForm from "./GroupSettingsForm";
+import ValencyReportDialog from "../valency/ValencyReportDialog";
 
 import { useGetProfileQuery } from "../../ducks/profile";
 import { useGetGroupQuery } from "../../ducks/group";
@@ -121,15 +122,21 @@ const Group = () => {
         {(canScan || canManage) && (
           <Box sx={{ display: "flex", alignItems: "center", gap: 0.5, mr: 1 }}>
             {canScan && (
-              <Button
-                primary
-                size="small"
-                component={Link}
-                to={`/candidates?groupIDs=${groupID}`}
-                data-testid="scanGroupCandidatesButton"
-              >
-                Scan candidates
-              </Button>
+              <>
+                <Button
+                  primary
+                  size="small"
+                  component={Link}
+                  to={`/candidates?groupIDs=${groupID}`}
+                  data-testid="scanGroupCandidatesButton"
+                >
+                  Scan candidates
+                </Button>
+                <ValencyReportDialog
+                  scope="group"
+                  resourceId={String(groupID)}
+                />
+              </>
             )}
             {canManage && (
               <>

@@ -873,3 +873,334 @@ def test_skyportal_fitter_results_table_and_fit_plots():
         names = set(zf.namelist())
         assert "ancillary/analyses.json" in names
         assert "figures/analysis_1_snid_sage_osg.png" in names
+
+
+def test_blackbody_sed_fitting_recovers_temperature_and_luminosity():
+    """Rest-frame blackbody SED fitter recovers T_BB and R_BB from synthetic multi-band AB mags."""
+    import math
+
+    from skyportal.utils.valency import (
+        _BAND_EFF_WAVELENGTH_A,
+        _C_CGS,
+        _MPC_TO_CM,
+        _MW_A_OVER_EBV,
+        _planck_b_nu,
+    )
+
+    z = 0.05
+    dl_mpc = 220.0
+    ebv = 0.04
+    t_true = 14000.0
+    r_true = 1.2e15
+    dl_cm = dl_mpc * _MPC_TO_CM
+
+    phot = []
+    for band in ("uvw1", "u", "g", "r", "i"):
+        nu_obs = _C_CGS / (_BAND_EFF_WAVELENGTH_A[band] * 1e-8)
+        nu_rest = nu_obs * (1.0 + z)
+        l_nu = 4.0 * math.pi * math.pi * (r_true**2) * _planck_b_nu(nu_rest, t_true)
+        f_nu = l_nu * (1.0 + z) / (4.0 * math.pi * dl_cm**2)
+        mag0 = -2.5 * math.log10(f_nu) - 48.6
+        mag_obs = mag0 + _MW_A_OVER_EBV[band] * ebv
+        phot.append(
+            {
+                "mjd": 60300.1,
+                "filter": f"uvot::{band}" if band == "uvw1" else f"ztf{band}",
+                "mag": mag_obs,
+                "magerr": 0.04,
+                "instrument_name": "UVOT/ZTF",
+            }
+        )
+
+    src = {**_sample_source(), "redshift": z, "luminosity_distance": dl_mpc, "ebv": ebv}
+    facts = extract_source_facts(src, photometry=phot)
+    bb_list = facts["diagnostics"]["blackbody_epochs"]
+    assert len(bb_list) == 1
+    bb = bb_list[0]
+    assert 12500.0 <= bb["temperature_k"] <= 15500.0
+    assert 0.8e15 <= bb["radius_cm"] <= 1.6e15
+    assert bb["luminosity_bol_erg_s"] > 1e42
+    assert "Rest-frame blackbody SED fit" in facts["facts_text"]
+
+
+def test_host_context_and_fitter_plausibility_guardrails():
+    """Host offset/kpc, public catalog annotations, and fitter sanity checks surface cleanly."""
+    from skyportal.utils.valency import assess_analysis_plausibility
+
+    src = {
+        **_sample_source(),
+        "redshift": 0.08,
+        "host": {
+            "name": "SDSS J1000+2000",
+            "catalog_name": "GLADE",
+            "redshift": 0.0801,
+        },
+        "host_offset": 2.5,
+    }
+    anns = [
+        {"origin": "LegacySurvey", "data": {"z_phot_median": 0.079}},
+        {"origin": "AllWISE", "data": {"w1mpro": 14.2, "w2mpro": 13.1}},
+        {"origin": "PS1", "data": {"sgscore1": 0.08}},
+        {"origin": "valency:ignored", "data": {"work_id": "abc"}},
+    ]
+    bad_mosfit = {
+        "id": 99,
+        "service_name": "MOSFiT",
+        "analysis_type": "lightcurve_fitting",
+        "status_message": "mosfit complete",
+        "results": {
+            "model": "default",
+            "posterior_medians": {"mejecta": 81.4, "vejecta": 62000.0},
+            "chi_squared": 250.0,
+            "ndof": 10,
+        },
+    }
+    clss = [{"classification": "AGN", "probability": 0.94, "ml": True}]
+    facts = extract_source_facts(
+        src,
+        photometry=_sample_photometry(),
+        classifications=clss,
+        analyses=[bad_mosfit],
+        annotations=anns,
+    )
+    hctx = facts["host_context"]
+    assert hctx["host_galaxy"]["name"] == "SDSS J1000+2000"
+    assert hctx["host_offset_arcsec"] == 2.5
+    assert (
+        hctx["projected_offset_kpc"] is not None and hctx["projected_offset_kpc"] > 1.0
+    )
+    assert any("photo-z=0.079" in c for c in hctx["catalog_crossmatches"])
+    assert any("W1-W2=+1.10" in c for c in hctx["catalog_crossmatches"])
+    assert not any("valency:ignored" in c for c in hctx["catalog_crossmatches"])
+
+    warnings = assess_analysis_plausibility(
+        "MOSFiT", "default", bad_mosfit["results"], classifications=clss
+    )
+    assert len(warnings) >= 3
+    assert "PLAUSIBILITY CAVEAT:" in facts["facts_text"]
+
+
+def test_format_latex_prose_and_claim_verification():
+    """format_latex_prose handles \\cite{}, safe inline math, and blocks unsafe TeX macros."""
+    from skyportal.utils.valency import format_latex_prose, verify_valency_draft
+
+    prose = (
+        r"At $z = 1.193$, $\nu L_\nu \approx 10^{45}$ erg/s matches jetted TDEs [1, 3] "
+        r"and earlier studies [1--3]. Cost was $500 and 100% public. "
+        r"Evil $\input{/etc/passwd}$ must be escaped."
+    )
+    rendered = format_latex_prose(prose, n_literature=3)
+    assert r"$z = 1.193$" in rendered
+    assert r"$\nu L_\nu \approx 10^{45}$" in rendered
+    assert r"\cite{ref1,ref3}" in rendered
+    assert r"\cite{ref1,ref2,ref3}" in rendered
+    assert r"100\%" in rendered
+    assert r"\input{" not in rendered
+    assert r"\textbackslash{}input" in rendered
+
+    facts = extract_source_facts(
+        _sample_source(),
+        photometry=_sample_photometry(),
+        literature=[{"title": "Paper One", "year": 2022, "arxiv_id": "2211.16530"}],
+    )
+    good_draft = build_template_draft(facts)
+    v_good = verify_valency_draft(good_draft, facts, n_tables=2, n_figures=2)
+    assert v_good["passed"] is True
+
+    bad_draft = {
+        **good_draft,
+        "abstract": "See [9], Table 5, Figure 4, and z = 2.500.",
+    }
+    v_bad = verify_valency_draft(bad_draft, facts, n_tables=2, n_figures=1)
+    assert v_bad["passed"] is False
+    joined = " ".join(v_bad["warnings"])
+    assert "[9]" in joined
+    assert "Table 5" in joined
+    assert "Figure 4" in joined
+    assert "z = 2.5" in joined
+
+
+def test_cutout_phase_space_color_panel_spectra_csv_and_tns_related():
+    """Verify new cutout/phase-space/color figures, spectra CSV ancillary, and TNS [[related]]."""
+    import matplotlib
+
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+    import numpy as np
+
+    # Create a real tiny valid PNG in memory for cutout test.
+    fig, ax = plt.subplots(figsize=(1, 1), dpi=32)
+    ax.imshow(np.zeros((16, 16)))
+    img_buf = io.BytesIO()
+    fig.savefig(img_buf, format="png")
+    plt.close(fig)
+    thumb_png = img_buf.getvalue()
+
+    phot = []
+    for day in range(5):
+        mjd = 60300.0 + day * 2.0
+        phot.append(
+            {"mjd": mjd, "filter": "ztfg", "mag": 18.0 + 0.1 * day, "magerr": 0.05}
+        )
+        phot.append(
+            {
+                "mjd": mjd + 0.05,
+                "filter": "ztfr",
+                "mag": 18.2 + 0.06 * day,
+                "magerr": 0.05,
+            }
+        )
+    specs = [
+        {
+            "id": 777,
+            "telescope": "Keck I",
+            "instrument": "LRIS",
+            "observed_at": "2024-01-03T05:00:00",
+            "wavelengths": [4000.0 + 100.0 * i for i in range(25)],
+            "fluxes": [1e-16] * 25,
+            "errors": [1e-17] * 25,
+        }
+    ]
+    facts = extract_source_facts(
+        _sample_source(),
+        photometry=phot,
+        spectroscopy=specs,
+        public_page_url="https://fritz.science/public/sources/ZTF24aaabbb/version/abc",
+    )
+    tpl = build_template_draft(facts)
+    bundle = build_valency_bundle(
+        tpl,
+        facts,
+        photometry=phot,
+        spectroscopy=specs,
+        thumbnails=[
+            {"type": "new", "bytes": thumb_png, "survey": "ZTF"},
+            {"type": "ref", "bytes": thumb_png, "survey": "ZTF"},
+            {"type": "sub", "bytes": thumb_png, "survey": "ZTF"},
+            {"type": "ls", "bytes": thumb_png},
+        ],
+    )
+    assert bundle["has_cutout_plot"] is True
+    assert bundle["has_lightcurve_plot"] is True
+    assert bundle["has_spectra_plot"] is True
+    assert bundle["has_phase_space_plot"] is True
+    assert bundle["verification"]["passed"] is True
+    assert "https://www.wis-tns.org/object/2026xyz" in bundle["valency_toml"]
+    assert "figures/cutout.png" in bundle["latex"]
+    assert "figures/phase_space.png" in bundle["latex"]
+    with zipfile.ZipFile(io.BytesIO(bundle["bundle_bytes"]), "r") as zf:
+        names = set(zf.namelist())
+        assert "figures/cutout.png" in names
+        assert "figures/phase_space.png" in names
+        assert "ancillary/spectrum_777.csv" in names
+
+
+def test_gcn_event_and_group_digest_valency_bundles():
+    """GCN multi-messenger report and Group sample digest build valid Valency bundles."""
+    from skyportal.utils.valency_reports import (
+        build_gcn_template_draft,
+        build_gcn_valency_bundle,
+        build_group_template_draft,
+        build_group_valency_bundle,
+        extract_gcn_event_facts,
+        extract_group_digest_facts,
+    )
+
+    gcn_facts = extract_gcn_event_facts(
+        {
+            "dateobs": "2024-04-22T21:35:13",
+            "aliases": ["LVC#S240422ed"],
+            "tags": ["BNS", "Significant"],
+            "properties": {"BNS": 0.92, "FAR": 1e-10},
+        },
+        localizations=[
+            {
+                "id": 1,
+                "localization_name": "bayestar.multiorder.fits",
+                "properties": {
+                    "area_50": 45.0,
+                    "area_90": 210.0,
+                    "distmean": 188.0,
+                    "diststd": 42.0,
+                },
+            }
+        ],
+        observation_plans=[
+            {
+                "instrument": "ZTF",
+                "status": "complete",
+                "statistics": {"probability": 0.72, "area": 180.0},
+                "num_observations": 42,
+            }
+        ],
+        candidates=[
+            {
+                "obj_id": "ZTF24aakxyza",
+                "tns_name": "AT 2024xyz",
+                "status": "rejected",
+                "redshift": 0.041,
+                "peak_mag": 18.8,
+                "classification": "SN Ia",
+                "explanation": "Spectroscopically classified as unrelated SN Ia.",
+            }
+        ],
+    )
+    gcn_draft = build_gcn_template_draft(gcn_facts)
+    gcn_bundle = build_gcn_valency_bundle(gcn_draft, gcn_facts)
+    assert gcn_bundle["verification"]["passed"] is True
+    assert "LVC\\#S240422ed" in gcn_bundle["latex"]
+    assert r"\label{tab:gcn_candidates}" in gcn_bundle["latex"]
+    with zipfile.ZipFile(io.BytesIO(gcn_bundle["bundle_bytes"]), "r") as zf:
+        names = set(zf.namelist())
+        assert "main.tex" in names
+        assert "valency.toml" in names
+        assert "ancillary/candidates.csv" in names
+
+    group_sources = [
+        {
+            "obj_id": "ZTF24aa0001",
+            "tns_name": "SN 2024aaa",
+            "ra": 150.1,
+            "dec": 20.2,
+            "redshift": 0.032,
+            "peak_mag": 17.5,
+            "peak_filter": "ztfg",
+            "classification": "SN Ia",
+            "n_detections": 3,
+            "n_spectra": 1,
+            "photometry": _sample_photometry(),
+        },
+        {
+            "obj_id": "ZTF24aa0002",
+            "ra": 152.3,
+            "dec": 21.4,
+            "redshift": 0.085,
+            "peak_mag": 18.9,
+            "peak_filter": "ztfr",
+            "classification": "TDE",
+            "n_detections": 3,
+            "n_spectra": 0,
+            "photometry": _sample_photometry(),
+        },
+    ]
+    grp_facts = extract_group_digest_facts(
+        {
+            "id": 42,
+            "name": "RCF Bright Transients",
+            "description": "Volume-limited ZTF sample.",
+        },
+        group_sources,
+        start_date="2024-01-01",
+        end_date="2024-06-30",
+    )
+    grp_draft = build_group_template_draft(grp_facts)
+    grp_bundle = build_group_valency_bundle(
+        grp_draft, grp_facts, source_entries=group_sources
+    )
+    assert grp_bundle["has_sample_grid"] is True
+    assert grp_bundle["verification"]["passed"] is True
+    assert "figures/sample_grid.png" in grp_bundle["latex"]
+    with zipfile.ZipFile(io.BytesIO(grp_bundle["bundle_bytes"]), "r") as zf:
+        names = set(zf.namelist())
+        assert "figures/sample_grid.png" in names
+        assert "ancillary/sample_catalog.csv" in names

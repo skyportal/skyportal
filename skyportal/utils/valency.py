@@ -100,25 +100,34 @@ astronomical transient for Valency Hub.
 
 Rules:
 - Ground every numerical value, coordinate, date, magnitude, decay rate, \
-power-law index, spectral index, color, instrument, redshift, classification, \
-model fit, and literature reference strictly in the Verified Facts, Analysis \
-Outputs, and Related Literature provided below. Never invent or extrapolate \
-measurements, distances, or citations.
+power-law index, spectral index, blackbody temperature/radius/luminosity, \
+color, host offset, instrument, redshift, classification, model fit, and \
+literature reference strictly in the Verified Facts, Analysis Outputs, and \
+Related Literature provided below. Never invent or extrapolate measurements, \
+distances, or citations.
 - Write in crisp scientific paper prose (like a TNS AstroNote, ApJL Research \
 Note, or GCN analysis), referring naturally to the summary tables and figures \
-(light curve and optical spectra when present). Do not tediously list every \
-row of a table in prose; synthesize the physical story instead.
+(discovery/host cutout, multi-band light curve and color evolution, optical \
+spectra, and luminosity-timescale phase-space diagram when present). Do not \
+tediously list every row of a table in prose; synthesize the physical story instead.
+- Safe inline LaTeX math (e.g., $z = 1.193$, $\\nu L_\\nu$, $T_{\\mathrm{BB}}$, \
+$M_{\\mathrm{AB}}$, $F_\\nu \\propto t^{-\\alpha}$) is encouraged where natural; \
+never emit raw TeX macros outside math mode.
 - Provide genuine astrophysical interpretation: analyze what the peak \
 luminosity (nu*L_nu), rest-frame timescale, rise constraints, post-peak \
 decline rates and power-law decay index (alpha, F_nu propto t^-alpha), \
-extinction-corrected colors and optical spectral index (beta, F_nu propto \
-nu^-beta), spectroscopy, host/extinction context, and any included Fritz \
-classifier/model outputs (e.g., FLARE, ORACLE, FLEET, NGSF, Fiesta, Redback, \
-MOSFiT, skybot) imply physically.
+extinction-corrected colors, optical spectral index (beta, F_nu propto nu^-beta), \
+rest-frame blackbody SED fits (T_BB, R_BB, L_bol), host galaxy offset and \
+catalog context, spectroscopy, and any included Fritz classifier/model outputs \
+(e.g., FLARE, ORACLE, FLEET, NGSF, Fiesta, Redback, MOSFiT, skybot) imply physically.
+- If an automated fitter carries a plausibility caveat (e.g., unphysical ejecta \
+mass, high chi2/dof, or a supernova model applied to an AGN/CV/TDE candidate), \
+explicitly note that caveat and treat the fit with appropriate scientific skepticism \
+rather than citing it uncritically.
 - When Related Literature entries are provided as [1], [2], ..., weave relevant \
-context into the Introduction and Physical Interpretation using matching \
-bracketed citations [1], [2] (never invent citation numbers or papers not \
-listed).
+context and physical-analog comparisons into the Introduction and Physical \
+Interpretation using matching bracketed citations [1], [2] (never invent \
+citation numbers or papers not listed).
 - Clearly separate verified observations from physical hypotheses and explicit \
 caveats (e.g., host extinction, K-corrections, short baseline, missing \
 spectroscopy, or classifier disagreements).
@@ -230,9 +239,36 @@ def _format_coords(ra: float | None, dec: float | None) -> dict[str, str | None]
 
 
 # Standard R_V = 3.1 Milky Way extinction ratios A_lambda / E(B-V) and
-# effective wavelengths (Angstrom) for broad optical bands.
-_MW_A_OVER_EBV = {"g": 3.303, "r": 2.285, "i": 1.698}
-_BAND_EFF_WAVELENGTH_A = {"g": 4770.0, "r": 6231.0, "i": 7625.0}
+# effective wavelengths (Angstrom) for broad UV and optical bands.
+_MW_A_OVER_EBV = {
+    "uvw2": 8.376,
+    "uvm2": 9.247,
+    "uvw1": 6.634,
+    "u": 4.239,
+    "b": 3.626,
+    "g": 3.303,
+    "r": 2.285,
+    "i": 1.698,
+    "z": 1.263,
+}
+_BAND_EFF_WAVELENGTH_A = {
+    "uvw2": 2030.0,
+    "uvm2": 2231.0,
+    "uvw1": 2634.0,
+    "u": 3543.0,
+    "b": 4392.0,
+    "g": 4770.0,
+    "r": 6231.0,
+    "i": 7625.0,
+    "z": 9134.0,
+}
+
+# Physical constants in CGS for rest-frame Planck blackbody fitting.
+_C_CGS = 2.99792458e10
+_H_CGS = 6.62607015e-27
+_KB_CGS = 1.380649e-16
+_SIGMA_SB_CGS = 5.670374419e-5
+_MPC_TO_CM = 3.085677581e24
 
 
 def _canonical_band(filt: str) -> str | None:
@@ -251,6 +287,233 @@ def _canonical_band(filt: str) -> str | None:
         ):
             return band
     return None
+
+
+def _canonical_sed_band(filt: str) -> str | None:
+    """Map survey filter names to broad UV/optical bands for blackbody SED fitting."""
+    lower = (filt or "").lower().strip()
+    if not lower:
+        return None
+    for uv in ("uvw2", "uvm2", "uvw1"):
+        if uv in lower:
+            return uv
+    for band in ("u", "b", "g", "r", "i", "z"):
+        if (
+            lower == band
+            or lower.endswith(f"::{band}")
+            or lower
+            in (
+                f"ztf{band}",
+                f"sdss{band}",
+                f"lsst{band}",
+                f"bessell{band}",
+                f"ps1{band}",
+            )
+        ):
+            return band
+    return None
+
+
+def _planck_b_nu(nu_hz: float, temp_k: float) -> float:
+    """Specific intensity B_nu (erg s^-1 cm^-2 Hz^-1 sr^-1)."""
+    x = (_H_CGS * nu_hz) / (_KB_CGS * temp_k)
+    if x > 700.0:
+        return 0.0
+    ex = math.expm1(x)
+    if ex <= 0.0:
+        return 0.0
+    return (2.0 * _H_CGS * (nu_hz**3) / (_C_CGS**2)) / ex
+
+
+def _fit_single_blackbody(
+    rest_freqs: list[float],
+    rest_l_nu: list[float],
+    rest_l_nu_err: list[float],
+) -> dict[str, Any] | None:
+    """Fit 2-parameter Planck blackbody L_nu = 4*pi^2*R^2*B_nu(T) to rest-frame SED."""
+    n = len(rest_freqs)
+    if n < 3:
+        return None
+
+    def _eval_temp(temp_k: float) -> tuple[float, float]:
+        b_vals = [_planck_b_nu(nu, temp_k) for nu in rest_freqs]
+        # Optimal scale s = 4 * pi^2 * R^2 minimizing weighted squared residual.
+        num = 0.0
+        den = 0.0
+        for bv, lv, err in zip(b_vals, rest_l_nu, rest_l_nu_err):
+            w = 1.0 / (err * err)
+            num += w * bv * lv
+            den += w * bv * bv
+        if den <= 0.0 or num <= 0.0:
+            return float("inf"), 0.0
+        scale = num / den
+        chi2 = sum(
+            ((lv - scale * bv) / err) ** 2
+            for bv, lv, err in zip(b_vals, rest_l_nu, rest_l_nu_err)
+        )
+        return chi2, scale
+
+    # Coarse log-spaced temperature grid [2500 K, 100000 K] followed by local refinement.
+    log_lo = math.log10(2500.0)
+    log_hi = math.log10(100000.0)
+    n_grid = 80
+    best_t = 10000.0
+    best_chi2 = float("inf")
+    best_scale = 0.0
+    for idx in range(n_grid):
+        temp = 10.0 ** (log_lo + (log_hi - log_lo) * idx / (n_grid - 1))
+        chi2, scale = _eval_temp(temp)
+        if chi2 < best_chi2:
+            best_chi2 = chi2
+            best_t = temp
+            best_scale = scale
+
+    if not math.isfinite(best_chi2) or best_scale <= 0.0:
+        return None
+
+    # Golden-section refinement around the coarse optimum.
+    a = max(2500.0, best_t / 1.25)
+    b = min(100000.0, best_t * 1.25)
+    phi = (math.sqrt(5.0) - 1.0) / 2.0
+    c = b - phi * (b - a)
+    d = a + phi * (b - a)
+    fc, sc = _eval_temp(c)
+    fd, sd = _eval_temp(d)
+    for _ in range(28):
+        if fc < fd:
+            b, d, fd, sd = d, c, fc, sc
+            c = b - phi * (b - a)
+            fc, sc = _eval_temp(c)
+        else:
+            a, c, fc, sc = c, d, fd, sd
+            d = a + phi * (b - a)
+            fd, sd = _eval_temp(d)
+    if fc < fd:
+        best_t, best_chi2, best_scale = c, fc, sc
+    else:
+        best_t, best_chi2, best_scale = d, fd, sd
+
+    # Avoid reporting degenerate hits pegged at grid boundaries.
+    if best_t <= 2550.0 or best_t >= 99000.0 or best_scale <= 0.0:
+        return None
+
+    radius_cm = math.sqrt(best_scale / (4.0 * math.pi * math.pi))
+    l_bol = 4.0 * math.pi * (radius_cm**2) * _SIGMA_SB_CGS * (best_t**4)
+    dof = max(n - 2, 1)
+    red_chi2 = best_chi2 / dof
+    if not (math.isfinite(radius_cm) and math.isfinite(l_bol) and l_bol > 0.0):
+        return None
+    return {
+        "temperature_k": round(best_t, 0),
+        "radius_cm": float(f"{radius_cm:.2e}"),
+        "luminosity_bol_erg_s": float(f"{l_bol:.2e}"),
+        "reduced_chi2": round(red_chi2, 2),
+        "n_bands": n,
+    }
+
+
+def _fit_blackbody_epochs(
+    detections: list[dict[str, Any]],
+    *,
+    redshift: float | None,
+    dl_mpc: float | None,
+    ebv: float | None,
+) -> list[dict[str, Any]]:
+    """Group quasi-simultaneous (>=3 band) photometry epochs and fit rest-frame blackbodies."""
+    if (
+        not detections
+        or redshift is None
+        or redshift <= 0.0
+        or not dl_mpc
+        or dl_mpc <= 0.0
+    ):
+        return []
+
+    usable: list[tuple[float, str, float, float]] = []
+    for p in detections:
+        mag = _finite(p.get("mag"))
+        mjd = _finite(p.get("mjd"))
+        if mag is None or mjd is None:
+            continue
+        magerr = _finite(p.get("magerr"))
+        if magerr is not None and magerr >= 1.5:
+            continue
+        band = _canonical_sed_band(str(p.get("filter") or ""))
+        if band is None:
+            continue
+        usable.append(
+            (mjd, band, mag, max(magerr if magerr and magerr > 0 else 0.05, 0.03))
+        )
+
+    if len(usable) < 3:
+        return []
+    usable.sort(key=lambda x: x[0])
+
+    # Cluster into quasi-simultaneous epochs (<= 0.25 day window).
+    clusters: list[list[tuple[float, str, float, float]]] = []
+    current: list[tuple[float, str, float, float]] = [usable[0]]
+    for pt in usable[1:]:
+        if pt[0] - current[0][0] <= 0.25:
+            current.append(pt)
+        else:
+            clusters.append(current)
+            current = [pt]
+    clusters.append(current)
+
+    dl_cm = dl_mpc * _MPC_TO_CM
+    area_factor = 4.0 * math.pi * (dl_cm**2) / (1.0 + redshift)
+    ebv_val = ebv if ebv is not None and ebv > 0 else 0.0
+
+    fits: list[dict[str, Any]] = []
+    for cluster in clusters:
+        # Collapse multiple points in the same band by inverse-variance weighted mean.
+        by_b: dict[str, list[tuple[float, float, float]]] = {}
+        for mjd, band, mag, merr in cluster:
+            by_b.setdefault(band, []).append((mjd, mag, merr))
+        if len(by_b) < 3:
+            continue
+        eff_waves = [_BAND_EFF_WAVELENGTH_A[b] for b in by_b]
+        if max(eff_waves) / min(eff_waves) < 1.35:
+            continue
+
+        rest_freqs: list[float] = []
+        rest_l_nu: list[float] = []
+        rest_l_nu_err: list[float] = []
+        mjd_vals: list[float] = []
+        bands_used: list[str] = []
+        for band, pts in sorted(
+            by_b.items(), key=lambda kv: _BAND_EFF_WAVELENGTH_A[kv[0]]
+        ):
+            weights = [1.0 / (e * e) for _, _, e in pts]
+            w_sum = sum(weights)
+            mag_mean = sum(m * w for (_, m, _), w in zip(pts, weights)) / w_sum
+            err_mean = max(math.sqrt(1.0 / w_sum), 0.04)
+            mjd_vals.extend(t for t, _, _ in pts)
+
+            a_lam = _MW_A_OVER_EBV[band] * ebv_val
+            mag0 = mag_mean - a_lam
+            # F_nu (erg s^-1 cm^-2 Hz^-1) = 10^(-0.4 * (m_AB + 48.6))
+            f_nu = 10.0 ** (-0.4 * (mag0 + 48.6))
+            l_nu = area_factor * f_nu
+            # Include a 5% systematic calibration floor to prevent zero-error dominance.
+            frac_err = math.hypot(0.921034 * err_mean, 0.05)
+            nu_obs = _C_CGS / (_BAND_EFF_WAVELENGTH_A[band] * 1e-8)
+            rest_freqs.append(nu_obs * (1.0 + redshift))
+            rest_l_nu.append(l_nu)
+            rest_l_nu_err.append(max(l_nu * frac_err, 1e-30))
+            bands_used.append(band)
+
+        fit = _fit_single_blackbody(rest_freqs, rest_l_nu, rest_l_nu_err)
+        if fit is not None and fit["reduced_chi2"] <= 25.0:
+            fit["mjd"] = round(sum(mjd_vals) / len(mjd_vals), 2)
+            fit["bands"] = bands_used
+            fits.append(fit)
+
+    if len(fits) <= 4:
+        return fits
+    # Select up to 4 representative epochs spanning the timeline (earliest, 1/3, 2/3, latest).
+    indices = sorted({0, len(fits) // 3, (2 * len(fits)) // 3, len(fits) - 1})
+    return [fits[i] for i in indices]
 
 
 def _fit_powerlaw_alpha(pts: list[tuple[float, float]], t0: float) -> float | None:
@@ -280,6 +543,7 @@ def _compute_lightcurve_diagnostics(
     peak_abs_mag: float | None,
     *,
     ebv: float | None = None,
+    dl_mpc: float | None = None,
     last_nondet_mjd: float | None = None,
 ) -> dict[str, Any]:
     """Compute deterministic photometric evolution diagnostics for interpretation."""
@@ -291,6 +555,7 @@ def _compute_lightcurve_diagnostics(
         "colors": [],
         "optical_spectral_index_beta": None,
         "approx_peak_luminosity_erg_s": None,
+        "blackbody_epochs": [],
     }
     if not detections:
         return diag
@@ -416,6 +681,9 @@ def _compute_lightcurve_diagnostics(
         if diag["optical_spectral_index_beta"] is None:
             diag["optical_spectral_index_beta"] = beta_first
     diag["colors"] = colors
+    diag["blackbody_epochs"] = _fit_blackbody_epochs(
+        detections, redshift=redshift, dl_mpc=dl_mpc, ebv=ebv
+    )
     return diag
 
 
@@ -617,6 +885,237 @@ def summarize_analysis_results(service_name: str, results: Any) -> dict[str, Any
     }
 
 
+_SN_MODEL_TOKENS = (
+    "salt",
+    "mosfit",
+    "snia",
+    "sn_ia",
+    "slsn",
+    "csm",
+    "magnetar",
+    "arnett",
+    "sncosmo",
+    "jax-snana",
+    "snana",
+)
+_NON_SN_CLASS_TOKENS = (
+    "agn",
+    "qso",
+    "quasar",
+    "blazar",
+    "cv",
+    "cataclysmic",
+    "nova",
+    "variable",
+    "star",
+    "tde",
+    "tidal disruption",
+)
+
+
+def assess_analysis_plausibility(
+    service_name: str,
+    model_name: str | None,
+    results: Any,
+    *,
+    classifications: list[dict[str, Any]] | None = None,
+) -> list[str]:
+    """Return physical plausibility warnings for automated SkyPortal model fits."""
+    warnings: list[str] = []
+    if not isinstance(results, dict) or not results:
+        return warnings
+
+    # Flatten nested median/posterior dictionaries for uniform numeric inspection.
+    numeric: dict[str, float] = {}
+    for container in (
+        results,
+        results.get("medians") if isinstance(results.get("medians"), dict) else {},
+        (
+            results.get("posterior_medians")
+            if isinstance(results.get("posterior_medians"), dict)
+            else {}
+        ),
+    ):
+        for k, v in container.items():
+            fv = _finite(v)
+            if fv is not None:
+                numeric[str(k).lower()] = fv
+
+    model_l = f"{service_name} {model_name or ''}".lower()
+
+    # 1. Unphysical supernova ejecta mass or velocity.
+    mejecta = numeric.get("mejecta") or numeric.get("mej") or numeric.get("m_ej")
+    if mejecta is not None and mejecta > 30.0:
+        warnings.append(
+            f"Unusually high fitted ejecta mass (M_ej={mejecta:.1f} M_sun > 30 M_sun); "
+            "treat fit with caution or check for non-supernova origin."
+        )
+    vejecta = numeric.get("vejecta") or numeric.get("vej") or numeric.get("v_ej")
+    if vejecta is not None and vejecta > 50000.0:
+        warnings.append(
+            f"Extreme fitted ejecta velocity (v_ej={vejecta:.0f} km/s > 50,000 km/s)."
+        )
+
+    # 2. Poor goodness-of-fit (high reduced chi-squared).
+    chi2 = numeric.get("chi_squared") or numeric.get("chi2")
+    ndof = numeric.get("ndof") or numeric.get("dof")
+    if chi2 is not None and ndof is not None and ndof > 0:
+        red_chi2 = chi2 / ndof
+        if red_chi2 > 10.0:
+            warnings.append(
+                f"Poor model goodness-of-fit (chi2/dof={red_chi2:.1f} > 10)."
+            )
+    elif numeric.get("reduced_chi2") is not None and numeric["reduced_chi2"] > 10.0:
+        warnings.append(
+            f"Poor model goodness-of-fit (chi2/dof={numeric['reduced_chi2']:.1f} > 10)."
+        )
+
+    # 3. Supernova-specific fitter applied to a strongly non-SN classified object.
+    is_sn_fitter = any(tok in model_l for tok in _SN_MODEL_TOKENS) and not any(
+        tok in model_l for tok in ("tde", "kilonova", "kn", "afterglow", "grb")
+    )
+    if is_sn_fitter and classifications:
+        top = classifications[0]
+        top_cls = str(top.get("classification") or "").lower()
+        top_prob = _finite(top.get("probability"))
+        if any(tok in top_cls for tok in _NON_SN_CLASS_TOKENS) and (
+            top_prob is None or top_prob >= 0.6
+        ):
+            prob_txt = f" (p={top_prob:.2f})" if top_prob is not None else ""
+            warnings.append(
+                f"SN-oriented model ({model_name or service_name}) may be inapplicable to "
+                f"a source classified as {top.get('classification')}{prob_txt}."
+            )
+
+    return warnings
+
+
+def _extract_host_and_catalog_context(
+    source: dict[str, Any],
+    *,
+    redshift: float | None,
+    annotations: list[dict[str, Any]] | None = None,
+) -> dict[str, Any]:
+    """Summarize associated host galaxy and curated public catalog crossmatches."""
+    ctx: dict[str, Any] = {}
+
+    host = source.get("host")
+    if isinstance(host, dict) and host:
+        host_info: dict[str, Any] = {}
+        if host.get("name"):
+            host_info["name"] = str(host["name"])
+        if host.get("catalog_name"):
+            host_info["catalog"] = str(host["catalog_name"])
+        if _finite(host.get("redshift")) is not None:
+            host_info["redshift"] = round(float(host["redshift"]), 5)
+        if _finite(host.get("distmpc")) is not None:
+            host_info["dist_mpc"] = round(float(host["distmpc"]), 2)
+        if _finite(host.get("magb")) is not None:
+            host_info["mag_b"] = round(float(host["magb"]), 2)
+        if _finite(host.get("magk")) is not None:
+            host_info["mag_k"] = round(float(host["magk"]), 2)
+        if host_info:
+            ctx["host_galaxy"] = host_info
+
+    host_offset_arcsec = _finite(source.get("host_offset"))
+    if host_offset_arcsec is None:
+        host_offset_arcsec = _finite(source.get("offset"))
+        if host_offset_arcsec == 0.0 and not ctx.get("host_galaxy"):
+            host_offset_arcsec = None
+    if host_offset_arcsec is not None and host_offset_arcsec >= 0.0:
+        ctx["host_offset_arcsec"] = round(host_offset_arcsec, 2)
+        host_dist_kpc = _finite(source.get("host_distance"))
+        if host_dist_kpc is None and redshift is not None and redshift > 0.0:
+            try:
+                cosmo = establish_cosmology()
+                d_a_kpc = float(
+                    cosmo.angular_diameter_distance(redshift).to_value(u.kpc)
+                )
+                host_dist_kpc = (
+                    host_offset_arcsec * (math.pi / (180.0 * 3600.0)) * d_a_kpc
+                )
+            except Exception:
+                host_dist_kpc = None
+        if host_dist_kpc is not None:
+            ctx["projected_offset_kpc"] = round(host_dist_kpc, 2)
+
+    tns_info = source.get("tns_info")
+    if isinstance(tns_info, dict) and tns_info:
+        tns_ctx: dict[str, Any] = {}
+        for src_k, dst_k in (
+            ("type", "tns_type"),
+            ("hostname", "tns_host"),
+            ("host_redshift", "tns_host_z"),
+            ("reporting_group", "reporting_group"),
+            ("discovery_data_source", "discovery_survey"),
+        ):
+            val = tns_info.get(src_k)
+            if isinstance(val, dict):
+                val = val.get("group_name") or val.get("name")
+            if val is not None and str(val).strip():
+                tns_ctx[dst_k] = str(val).strip()[:120]
+        if tns_ctx:
+            ctx["tns_metadata"] = tns_ctx
+
+    # Curated public catalog annotations (Legacy Survey photo-z, WISE colors, Gaia/PS1 star-galaxy score).
+    catalog_highlights: list[str] = []
+    seen_keys: set[str] = set()
+    for ann in annotations or []:
+        origin = str(ann.get("origin") or "").strip()
+        if not origin or origin.startswith("valency:"):
+            continue
+        data = ann.get("data")
+        if not isinstance(data, dict) or not data:
+            continue
+        origin_l = origin.lower()
+        bits: list[str] = []
+        # Legacy Survey / photo-z
+        for zk in ("z_phot_median", "z_phot_mean", "photoz", "z_phot", "zphot"):
+            zv = _finite(data.get(zk))
+            if zv is not None and 0.0 <= zv <= 10.0:
+                bits.append(f"photo-z={zv:.3f}")
+                break
+        # WISE mid-IR colors (AGN vs galaxy diagnostic)
+        w1 = _finite(data.get("w1mpro") or data.get("W1") or data.get("w1"))
+        w2 = _finite(data.get("w2mpro") or data.get("W2") or data.get("w2"))
+        if w1 is not None and w2 is not None:
+            bits.append(f"W1-W2={w1 - w2:+.2f} mag (W1={w1:.2f})")
+        # PS1 / Star-galaxy score
+        for sgk in ("sgscore1", "sgscore", "ps1_sgscore"):
+            sg = _finite(data.get(sgk))
+            if sg is not None and 0.0 <= sg <= 1.0:
+                bits.append(f"SGScore={sg:.2f}")
+                break
+        # Gaia parallax / proper motion / G mag
+        if "gaia" in origin_l:
+            gmag = _finite(data.get("phot_g_mean_mag") or data.get("Gmag"))
+            plx = _finite(data.get("parallax") or data.get("Plx"))
+            if gmag is not None:
+                bits.append(f"G={gmag:.2f} mag")
+            if plx is not None:
+                bits.append(f"parallax={plx:.2f} mas")
+        # ORACLE / contextual host classifier annotations
+        if not bits and any(
+            tok in origin_l
+            for tok in ("oracle", "ghost", "ls", "legacy", "wise", "ps1", "sdss")
+        ):
+            for k, v in list(data.items())[:4]:
+                fv = _fmt_param_val(v)
+                if fv is not None:
+                    bits.append(f"{k}={fv}")
+        if bits:
+            key = f"{origin}:{','.join(bits)}"
+            if key not in seen_keys:
+                seen_keys.add(key)
+                catalog_highlights.append(f"{origin}: {', '.join(bits[:4])}")
+        if len(catalog_highlights) >= 5:
+            break
+
+    if catalog_highlights:
+        ctx["catalog_crossmatches"] = catalog_highlights
+    return ctx
+
+
 def extract_source_facts(
     source: dict[str, Any],
     *,
@@ -627,6 +1126,7 @@ def extract_source_facts(
     analyses: list[dict[str, Any]] | None = None,
     agent_comments: list[dict[str, Any]] | None = None,
     literature: list[dict[str, Any]] | None = None,
+    annotations: list[dict[str, Any]] | None = None,
     include_summary: bool = True,
     public_page_url: str | None = None,
 ) -> dict[str, Any]:
@@ -726,11 +1226,16 @@ def extract_source_facts(
         redshift,
         peak_abs_mag,
         ebv=ebv,
+        dl_mpc=dl_mpc,
         last_nondet_mjd=(
             float(last_nondet_before_first["mjd"])
             if last_nondet_before_first is not None
             else None
         ),
+    )
+
+    host_context = _extract_host_and_catalog_context(
+        source, redshift=redshift, annotations=annotations
     )
 
     spec_summaries: list[dict[str, Any]] = []
@@ -794,6 +1299,12 @@ def extract_source_facts(
         res_summary = summarize_analysis_results(svc_name, anl.get("results"))
         if not msg and not res_summary["summary_line"]:
             continue
+        plausibility_warnings = assess_analysis_plausibility(
+            svc_name,
+            res_summary["model"],
+            anl.get("results"),
+            classifications=class_summaries,
+        )
         analysis_summaries.append(
             {
                 "id": anl.get("id"),
@@ -803,6 +1314,7 @@ def extract_source_facts(
                 "model": res_summary["model"],
                 "parameters": res_summary["parameters"],
                 "parameter_summary": res_summary["summary_line"],
+                "plausibility_warnings": plausibility_warnings,
                 "created_at": anl.get("created_at"),
             }
         )
@@ -966,8 +1478,40 @@ def extract_source_facts(
                     f"Quasi-simultaneous {col['color']} color: {col['first_mag']:+.2f} mag "
                     f"(MJD {col['first_mjd']}{beta_part})."
                 )
+        for bb in diagnostics.get("blackbody_epochs") or []:
+            bands_txt = "/".join(bb.get("bands") or [])
+            lines.append(
+                f"Rest-frame blackbody SED fit at MJD {bb['mjd']:.2f} ({bands_txt}): "
+                f"T_BB = {bb['temperature_k']:.0f} K, R_BB = {bb['radius_cm']:.2e} cm, "
+                f"L_bol = {bb['luminosity_bol_erg_s']:.2e} erg/s (chi2/dof = {bb['reduced_chi2']:.2f})."
+            )
     else:
         lines.append("Photometry: no public detections included.")
+
+    if host_context:
+        host_gal = host_context.get("host_galaxy")
+        if host_gal:
+            hg_bits = []
+            if host_gal.get("name"):
+                hg_bits.append(host_gal["name"])
+            if host_gal.get("catalog"):
+                hg_bits.append(f"({host_gal['catalog']})")
+            if host_gal.get("redshift") is not None:
+                hg_bits.append(f"z_host={host_gal['redshift']:.5f}")
+            if host_gal.get("dist_mpc") is not None:
+                hg_bits.append(f"d={host_gal['dist_mpc']:.1f} Mpc")
+            lines.append("Associated host galaxy: " + " ".join(hg_bits) + ".")
+        if host_context.get("host_offset_arcsec") is not None:
+            kpc_part = (
+                f" ({host_context['projected_offset_kpc']:.2f} kpc projected)"
+                if host_context.get("projected_offset_kpc") is not None
+                else ""
+            )
+            lines.append(
+                f"Host offset: {host_context['host_offset_arcsec']:.2f} arcsec{kpc_part}."
+            )
+        for cat_line in host_context.get("catalog_crossmatches") or []:
+            lines.append(f"Public catalog crossmatch — {cat_line}.")
 
     if spec_summaries:
         lines.append(f"Spectroscopy: {len(spec_summaries)} spectrum/spectra available:")
@@ -1012,8 +1556,13 @@ def extract_source_facts(
                 if anl.get("parameter_summary")
                 else ""
             )
+            caveat_part = (
+                f" | PLAUSIBILITY CAVEAT: {'; '.join(anl['plausibility_warnings'])}"
+                if anl.get("plausibility_warnings")
+                else ""
+            )
             lines.append(
-                f"  - {anl['service_name']}{model_part}: {anl['status_message']}{param_part}"
+                f"  - {anl['service_name']}{model_part}: {anl['status_message']}{param_part}{caveat_part}"
             )
 
     if agent_comment_summaries:
@@ -1065,6 +1614,7 @@ def extract_source_facts(
         "luminosity_distance_mpc": round(dl_mpc, 2) if dl_mpc is not None else None,
         "peak_abs_mag": peak_abs_mag,
         "diagnostics": diagnostics,
+        "host_context": host_context,
         "n_detections": len(detections),
         "n_upper_limits": len(upper_limits),
         "instruments": sorted(instruments),
@@ -1582,6 +2132,311 @@ def escape_latex(text: str) -> str:
     return "".join(replacements.get(ch, ch) for ch in str(text))
 
 
+# Safe inline math spans ($...$, non-empty, no newlines, not starting/ending with space).
+_INLINE_MATH_RE = re.compile(r"(?<!\\)\$([^\$\n]{1,180}?)(?<!\\)\$")
+# Allowlisted LaTeX math control sequences safe for scientific typography.
+_SAFE_MATH_COMMANDS = frozenset(
+    {
+        "alpha",
+        "beta",
+        "gamma",
+        "delta",
+        "epsilon",
+        "varepsilon",
+        "zeta",
+        "eta",
+        "theta",
+        "kappa",
+        "lambda",
+        "mu",
+        "nu",
+        "xi",
+        "pi",
+        "rho",
+        "sigma",
+        "tau",
+        "phi",
+        "chi",
+        "psi",
+        "omega",
+        "Gamma",
+        "Delta",
+        "Lambda",
+        "Sigma",
+        "Omega",
+        "pm",
+        "mp",
+        "times",
+        "cdot",
+        "sim",
+        "simeq",
+        "approx",
+        "propto",
+        "equiv",
+        "le",
+        "leq",
+        "ge",
+        "geq",
+        "ll",
+        "gg",
+        "neq",
+        "odot",
+        "oplus",
+        "infty",
+        "deg",
+        "circ",
+        "mathrm",
+        "text",
+        "mathbf",
+        "mathcal",
+        "mathit",
+        "frac",
+        "sqrt",
+        "log",
+        "ln",
+        "exp",
+        "sin",
+        "cos",
+        "tan",
+        "left",
+        "right",
+        ",",
+        ";",
+        "!",
+        " ",
+        "AA",
+        "prime",
+        "bar",
+        "hat",
+        "tilde",
+        "vec",
+        "dot",
+    }
+)
+_MATH_CMD_RE = re.compile(r"\\([A-Za-z]+|[^A-Za-z\s])")
+_CITE_BRACKET_RE = re.compile(r"\[(\d+(?:\s*(?:,|-|--|–)\s*\d+)*)\]")
+
+
+def _is_safe_math_expr(expr: str) -> bool:
+    """Validate that an inline math expression uses only safe LaTeX math constructs."""
+    s = expr.strip()
+    if not s or s[0].isspace() or s[-1].isspace():
+        return False
+    # Reject currency-like bare numbers such as "$500" followed by another "$200" across prose.
+    if (
+        s[0].isdigit()
+        and " " in s
+        and not any(ch in s for ch in ("=", "^", "_", "\\", "<", ">", "+", "-"))
+    ):
+        return False
+    # Reject raw TeX comment/macro-parameter chars inside math.
+    if any(ch in s for ch in ("%", "#", "&")):
+        return False
+    # Balanced braces check.
+    depth = 0
+    for ch in s:
+        if ch == "{":
+            depth += 1
+        elif ch == "}":
+            depth -= 1
+            if depth < 0:
+                return False
+    if depth != 0:
+        return False
+    # Every backslash command must be in the safe math allowlist.
+    for match in _MATH_CMD_RE.finditer(s):
+        cmd = match.group(1)
+        if cmd not in _SAFE_MATH_COMMANDS:
+            return False
+    return True
+
+
+def _expand_citation_indices(spec: str) -> list[int]:
+    """Parse '1, 3-5' or '1--3' into an ordered list of positive citation indices."""
+    out: list[int] = []
+    for part in spec.split(","):
+        part = part.strip()
+        range_match = re.match(r"^(\d+)\s*(?:--|-|–)\s*(\d+)$", part)
+        if range_match:
+            lo, hi = int(range_match.group(1)), int(range_match.group(2))
+            if lo <= hi and (hi - lo) <= 15:
+                out.extend(range(lo, hi + 1))
+            else:
+                return []
+        elif part.isdigit():
+            out.append(int(part))
+        else:
+            return []
+    return out
+
+
+def _escape_plain_with_citations(text: str, n_literature: int) -> str:
+    """Escape plain text while converting valid [1] / [1, 3] / [1-3] into \\cite{refN}."""
+    if n_literature <= 0 or "[" not in text:
+        return escape_latex(text)
+
+    pieces: list[str] = []
+    cursor = 0
+    for match in _CITE_BRACKET_RE.finditer(text):
+        indices = _expand_citation_indices(match.group(1))
+        if indices and all(1 <= idx <= n_literature for idx in indices):
+            pieces.append(escape_latex(text[cursor : match.start()]))
+            # Deduplicate while preserving order.
+            seen: set[int] = set()
+            keys = []
+            for idx in indices:
+                if idx not in seen:
+                    seen.add(idx)
+                    keys.append(f"ref{idx}")
+            pieces.append(r"\cite{" + ",".join(keys) + "}")
+            cursor = match.end()
+    pieces.append(escape_latex(text[cursor:]))
+    return "".join(pieces)
+
+
+def format_latex_prose(text: str, *, n_literature: int = 0) -> str:
+    """Render scientific prose safely for LaTeX: preserve safe $...$ math and \\cite{refN}."""
+    if not text:
+        return ""
+    raw = str(text)
+    pieces: list[str] = []
+    cursor = 0
+    for match in _INLINE_MATH_RE.finditer(raw):
+        inner = match.group(1)
+        if not _is_safe_math_expr(inner):
+            continue
+        pieces.append(
+            _escape_plain_with_citations(raw[cursor : match.start()], n_literature)
+        )
+        pieces.append(f"${inner}$")
+        cursor = match.end()
+    pieces.append(_escape_plain_with_citations(raw[cursor:], n_literature))
+    return "".join(pieces)
+
+
+_FLOAT_REF_RE = re.compile(r"\b(Table|Figure|Fig\.)\s+(\d+)\b")
+_REDSHIFT_CLAIM_RE = re.compile(
+    r"(?<![A-Za-z0-9_])z\s*(?:=|\\approx|~|≈)\s*(\d+(?:\.\d+)?)"
+)
+
+
+def verify_valency_draft(
+    draft: dict[str, Any],
+    facts: dict[str, Any],
+    *,
+    n_tables: int = 0,
+    n_figures: int = 0,
+) -> dict[str, Any]:
+    """Verify draft prose claims against verified facts, bibliography, and rendered floats."""
+    warnings: list[str] = []
+    lit = facts.get("literature") or []
+    n_lit = len(lit)
+
+    text_blocks: list[tuple[str, str]] = [
+        ("abstract", str(draft.get("abstract") or ""))
+    ]
+    for sec_key, sec_val in (draft.get("sections") or {}).items():
+        text_blocks.append((str(sec_key), str(sec_val or "")))
+
+    full_text = "\n".join(val for _, val in text_blocks)
+
+    # 1. Citation index verification
+    checked_citations: list[int] = []
+    bad_citations: set[int] = set()
+    for match in _CITE_BRACKET_RE.finditer(full_text):
+        indices = _expand_citation_indices(match.group(1))
+        for idx in indices:
+            checked_citations.append(idx)
+            if idx < 1 or idx > n_lit:
+                bad_citations.add(idx)
+    if bad_citations:
+        bad_str = ", ".join(f"[{i}]" for i in sorted(bad_citations))
+        if n_lit == 0:
+            warnings.append(
+                f"Draft cites {bad_str}, but no bibliography entries are included."
+            )
+        else:
+            warnings.append(
+                f"Draft cites out-of-range reference(s) {bad_str} (only {n_lit} bibliography entries exist)."
+            )
+
+    # 2. Table / Figure reference verification
+    checked_floats: list[str] = []
+    for match in _FLOAT_REF_RE.finditer(full_text):
+        kind = match.group(1)
+        num = int(match.group(2))
+        checked_floats.append(f"{kind} {num}")
+        if kind == "Table" and n_tables > 0 and num > n_tables:
+            warnings.append(
+                f"Draft references Table {num}, but only {n_tables} table(s) are rendered."
+            )
+        elif kind in ("Figure", "Fig.") and n_figures > 0 and num > n_figures:
+            warnings.append(
+                f"Draft references {kind} {num}, but only {n_figures} figure(s) are rendered."
+            )
+        elif kind in ("Figure", "Fig.") and n_figures == 0:
+            warnings.append(
+                f"Draft references {kind} {num}, but no figures are included in this bundle."
+            )
+
+    # 3. Redshift consistency check (single-source reports)
+    if "obj_id" in facts:
+        known_z: list[float] = []
+        if _finite(facts.get("redshift")) is not None:
+            known_z.append(float(facts["redshift"]))
+        host_gal = (facts.get("host_context") or {}).get("host_galaxy") or {}
+        if _finite(host_gal.get("redshift")) is not None:
+            known_z.append(float(host_gal["redshift"]))
+        for anl in facts.get("analyses") or []:
+            z_param = _finite((anl.get("parameters") or {}).get("z"))
+            if z_param is not None:
+                known_z.append(z_param)
+        # Also allow photo-z values mentioned in facts_text
+        for m_pz in re.finditer(
+            r"photo-z\s*=\s*(\d+(?:\.\d+)?)", str(facts.get("facts_text") or "")
+        ):
+            known_z.append(float(m_pz.group(1)))
+
+        claimed_z = [
+            float(m.group(1))
+            for m in _REDSHIFT_CLAIM_RE.finditer(full_text)
+            if _finite(m.group(1)) is not None
+        ]
+        for cz in claimed_z:
+            if not known_z:
+                warnings.append(
+                    f"Draft states z = {cz:g}, but no verified redshift is present in the included facts."
+                )
+                break
+            if all(abs(cz - kz) > max(0.05, 0.05 * kz) for kz in known_z):
+                warnings.append(
+                    f"Draft mentions z = {cz:g}, which differs from verified redshift(s) "
+                    f"({', '.join(f'{z:.4f}' for z in sorted(set(known_z)))})."
+                )
+                break
+
+    # 4. Flag fitter plausibility warnings for astronomer review
+    for anl in facts.get("analyses") or []:
+        for pw in anl.get("plausibility_warnings") or []:
+            warnings.append(f"Fitter sanity check ({anl['service_name']}): {pw}")
+
+    # 5. Empty section check
+    empty_secs = [
+        k for k, v in (draft.get("sections") or {}).items() if not str(v or "").strip()
+    ]
+    if empty_secs:
+        warnings.append(f"Empty section(s) in draft: {', '.join(empty_secs)}.")
+
+    return {
+        "passed": len(warnings) == 0,
+        "warnings": warnings,
+        "checked_citations": sorted(set(checked_citations)),
+        "checked_floats": sorted(set(checked_floats)),
+        "n_tables": n_tables,
+        "n_figures": n_figures,
+    }
+
+
 _FILTER_COLORS: list[tuple[tuple[str, ...], str]] = [
     (("uvw2", "fuv"), "#5e3c99"),
     (("uvm2", "nuv"), "#7b3294"),
@@ -1627,10 +2482,48 @@ def _filter_style(
     return color, marker
 
 
+def _extract_color_series(
+    dets: list[dict[str, Any]], t0: float | None
+) -> list[tuple[str, str, str, list[float], list[float], list[float]]]:
+    """Build quasi-simultaneous (<= 0.25 d) g-r and r-i color tracks for plotting."""
+    by_broad: dict[str, list[tuple[float, float, float]]] = {}
+    for p in dets:
+        merr = _finite(p.get("magerr"))
+        if merr is not None and merr >= 2.0:
+            continue
+        b = _canonical_band(str(p.get("filter") or ""))
+        if b:
+            by_broad.setdefault(b, []).append(
+                (float(p["mjd"]), float(p["mag"]), merr if (merr and merr > 0) else 0.0)
+            )
+    series: list[tuple[str, str, str, list[float], list[float], list[float]]] = []
+    specs = (("g", "r", "#1f78b4", "o"), ("r", "i", "#d95f02", "s"))
+    for b1, b2, color, marker in specs:
+        pts1 = by_broad.get(b1) or []
+        pts2 = by_broad.get(b2) or []
+        if not pts1 or not pts2:
+            continue
+        xs: list[float] = []
+        ys: list[float] = []
+        yerrs: list[float] = []
+        for t1, m1, e1 in pts1:
+            nearest = min(pts2, key=lambda x: abs(x[0] - t1))
+            if abs(nearest[0] - t1) <= 0.25:
+                xs.append((t1 - t0) if t0 is not None else t1)
+                ys.append(m1 - nearest[1])
+                yerrs.append(min(math.hypot(e1, nearest[2]), 0.8))
+        if len(xs) >= 3:
+            series.append((f"{b1}-{b2}", color, marker, xs, ys, yerrs))
+    return series
+
+
 def render_lightcurve_png(
-    obj_id: str, photometry: list[dict[str, Any]]
+    obj_id: str,
+    photometry: list[dict[str, Any]],
+    *,
+    include_color_panel: bool = True,
 ) -> bytes | None:
-    """Render a publication-style multi-band AB magnitude light curve as PNG bytes."""
+    """Render a publication-style multi-band AB magnitude light curve (with optional color subpanel)."""
     dets = [
         p
         for p in photometry
@@ -1675,12 +2568,28 @@ def render_lightcurve_png(
         t0 = None
         plotted_lims = lims
 
+    color_series = (
+        _extract_color_series(dets, t0) if (include_color_panel and dets) else []
+    )
+    has_color_panel = bool(color_series)
+
     import matplotlib
 
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
 
-    fig, ax = plt.subplots(figsize=(8.4, 4.5), dpi=200)
+    if has_color_panel:
+        fig, (ax, ax_col) = plt.subplots(
+            2,
+            1,
+            sharex=True,
+            figsize=(8.4, 5.7),
+            dpi=200,
+            gridspec_kw={"height_ratios": [3.0, 1.2], "hspace": 0.06},
+        )
+    else:
+        fig, ax = plt.subplots(figsize=(8.4, 4.5), dpi=200)
+        ax_col = None
     filters = sorted({str(p.get("filter") or "unknown") for p in dets + plotted_lims})
     fallback_palette = list(plt.get_cmap("tab20").colors)
 
@@ -1760,16 +2669,22 @@ def render_lightcurve_png(
         x_pad = max((x_max - x_min) * 0.05, 1.0)
         ax.set_xlim(x_min - x_pad, x_max + x_pad)
 
+    bottom_ax = ax_col if ax_col is not None else ax
     if t0 is not None:
-        ax.set_xlabel(f"Days since first detection (MJD {t0:.2f})", fontsize=10)
+        bottom_ax.set_xlabel(f"Days since first detection (MJD {t0:.2f})", fontsize=10)
         sec_ax = ax.secondary_xaxis(
             "top", functions=(lambda x: x + t0, lambda x: x - t0)
         )
         sec_ax.set_xlabel("MJD", fontsize=9, labelpad=4)
         sec_ax.tick_params(labelsize=8.5)
-        ax.set_title(f"{obj_id} Multi-Band Light Curve", fontsize=11.5, pad=18)
+        ax.set_title(
+            f"{obj_id} Multi-Band Light Curve"
+            + (" and Color Evolution" if has_color_panel else ""),
+            fontsize=11.5,
+            pad=18,
+        )
     else:
-        ax.set_xlabel("MJD", fontsize=10)
+        bottom_ax.set_xlabel("MJD", fontsize=10)
         ax.set_title(f"{obj_id} Multi-Band Light Curve", fontsize=11.5, pad=10)
 
     ax.set_ylabel("Apparent Magnitude (AB)", fontsize=10)
@@ -1800,7 +2715,41 @@ def render_lightcurve_png(
         title="Filter",
         title_fontsize=9,
     )
-    fig.tight_layout()
+
+    if ax_col is not None:
+        ax_col.axhline(0.0, color="#aaaaaa", linestyle="--", linewidth=0.8, zorder=1)
+        for label, color, marker, xs, ys, yerrs in color_series:
+            ax_col.errorbar(
+                xs,
+                ys,
+                yerr=yerrs,
+                fmt=marker,
+                markersize=4.5,
+                markeredgecolor="white",
+                markeredgewidth=0.4,
+                elinewidth=0.9,
+                capsize=1.8,
+                color=color,
+                label=label,
+                zorder=3,
+            )
+        ax_col.set_ylabel("Color (mag)", fontsize=9.5)
+        ax_col.tick_params(labelsize=8.5)
+        ax_col.grid(True, which="major", linestyle=":", alpha=0.45)
+        ax_col.minorticks_on()
+        ax_col.grid(True, which="minor", linestyle=":", alpha=0.18)
+        ax_col.legend(
+            frameon=False,
+            loc="upper left",
+            bbox_to_anchor=(1.02, 1.0),
+            borderaxespad=0.0,
+            fontsize=8.5,
+            title="Color",
+            title_fontsize=9,
+        )
+
+    if not has_color_panel:
+        fig.tight_layout()
 
     buf = io.BytesIO()
     fig.savefig(buf, format="png", bbox_inches="tight")
@@ -1990,6 +2939,241 @@ def render_spectra_png(
     return buf.getvalue()
 
 
+_CUTOUT_PRIORITY: tuple[tuple[tuple[str, ...], str], ...] = (
+    (("new",), "Science"),
+    (("ref",), "Reference"),
+    (("sub",), "Difference"),
+    (("ls", "dr8", "ps1", "sdss"), "Host / Archival"),
+)
+
+
+def render_cutout_png(
+    obj_id: str,
+    thumbnails: list[dict[str, Any]],
+) -> bytes | None:
+    """Render a multi-panel discovery triplet + archival host cutout strip as PNG bytes."""
+    import os
+
+    if not thumbnails:
+        return None
+
+    import matplotlib
+
+    matplotlib.use("Agg")
+    import matplotlib.image as mpimg
+    import matplotlib.pyplot as plt
+
+    def _load_thumb(thumb: dict[str, Any]):
+        raw = thumb.get("bytes")
+        if isinstance(raw, (bytes, bytearray)) and raw:
+            try:
+                return mpimg.imread(io.BytesIO(raw))
+            except Exception:
+                return None
+        file_uri = thumb.get("file_uri")
+        if isinstance(file_uri, str) and file_uri and os.path.isfile(file_uri):
+            try:
+                return mpimg.imread(file_uri)
+            except Exception:
+                return None
+        return None
+
+    panels: list[tuple[str, Any]] = []
+    by_type: dict[str, list[dict[str, Any]]] = {}
+    for th in thumbnails:
+        t = str(th.get("type") or "").lower().strip()
+        if t:
+            by_type.setdefault(t, []).append(th)
+
+    for type_options, default_label in _CUTOUT_PRIORITY:
+        chosen_img = None
+        chosen_label = default_label
+        for opt in type_options:
+            for candidate in by_type.get(opt, []):
+                img = _load_thumb(candidate)
+                if img is not None:
+                    chosen_img = img
+                    survey = (candidate.get("survey") or "").strip()
+                    if opt in ("ls", "dr8", "ps1", "sdss"):
+                        chosen_label = f"{opt.upper()} Archival"
+                    elif survey:
+                        chosen_label = f"{survey} {default_label}"
+                    break
+            if chosen_img is not None:
+                break
+        if chosen_img is not None:
+            panels.append((chosen_label, chosen_img))
+
+    if not panels:
+        return None
+
+    n = len(panels)
+    fig, axes = plt.subplots(1, n, figsize=(2.6 * n, 2.9), dpi=200)
+    if n == 1:
+        axes = [axes]
+
+    for ax, (label, img) in zip(axes, panels):
+        cmap = "gray" if getattr(img, "ndim", 3) == 2 else None
+        ax.imshow(img, cmap=cmap, origin="upper")
+        h, w = img.shape[0], img.shape[1]
+        cx, cy = (w - 1) / 2.0, (h - 1) / 2.0
+        gap = max(min(w, h) * 0.08, 3.0)
+        arm = max(min(w, h) * 0.22, 8.0)
+        cross_kw = {"color": "#00e5ff", "linewidth": 1.1, "alpha": 0.9}
+        ax.plot([cx - arm, cx - gap], [cy, cy], **cross_kw)
+        ax.plot([cx + gap, cx + arm], [cy, cy], **cross_kw)
+        ax.plot([cx, cx], [cy - arm, cy - gap], **cross_kw)
+        ax.plot([cx, cx], [cy + gap, cy + arm], **cross_kw)
+        ax.set_title(label, fontsize=9.5, pad=5)
+        ax.set_xticks([])
+        ax.set_yticks([])
+
+    fig.suptitle(
+        f"{obj_id} Discovery and Host Field Cutouts (N up, E left)",
+        fontsize=10.5,
+        y=0.99,
+    )
+    fig.tight_layout(rect=(0.0, 0.0, 1.0, 0.93))
+
+    buf = io.BytesIO()
+    fig.savefig(buf, format="png", bbox_inches="tight")
+    plt.close(fig)
+    return buf.getvalue()
+
+
+# Canonical optical transient population loci: (label, log10_t_center, M_center,
+# width_log10_t, height_M, color) for the Luminosity-Timescale phase space diagram.
+_PHASE_SPACE_LOCI: tuple[tuple[str, float, float, float, float, str], ...] = (
+    ("Novae", 1.15, -8.2, 0.95, 3.2, "#8c564b"),
+    ("Kilonovae", 0.50, -15.5, 0.65, 2.2, "#9467bd"),
+    ("CCSN\n(II / Ib/c)", 1.68, -17.3, 0.65, 2.6, "#2ca02c"),
+    ("SN Ia", 1.38, -19.2, 0.32, 1.1, "#1f77b4"),
+    ("FBOTs", 0.72, -20.2, 0.55, 2.0, "#17becf"),
+    ("TDEs", 1.72, -20.3, 0.55, 2.1, "#ff7f0e"),
+    ("SLSNe", 1.92, -21.7, 0.52, 1.9, "#e377c2"),
+    ("Jetted TDEs /\nRelativistic", 1.40, -24.5, 0.75, 2.6, "#d62728"),
+)
+
+
+def render_phase_space_png(
+    obj_id: str,
+    facts: dict[str, Any],
+) -> bytes | None:
+    """Render an optical transient Luminosity-Timescale phase-space diagram."""
+    peak_abs_mag = _finite(facts.get("peak_abs_mag"))
+    if peak_abs_mag is None:
+        return None
+    diag = facts.get("diagnostics") or {}
+    rest_span = _finite(diag.get("rest_baseline_days"))
+    obs_span = _finite(diag.get("obs_baseline_days"))
+    timescale = rest_span if (rest_span is not None and rest_span > 0.2) else obs_span
+    if timescale is None or timescale <= 0.2:
+        return None
+
+    import matplotlib
+
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+    from matplotlib.patches import Ellipse
+
+    fig, ax = plt.subplots(figsize=(7.6, 5.0), dpi=200)
+
+    for label, log_t, m_mid, w_log, h_m, color in _PHASE_SPACE_LOCI:
+        ell = Ellipse(
+            (log_t, m_mid),
+            width=w_log,
+            height=h_m,
+            facecolor=color,
+            edgecolor=color,
+            alpha=0.17,
+            linewidth=1.2,
+            zorder=2,
+        )
+        ax.add_patch(ell)
+        ell_edge = Ellipse(
+            (log_t, m_mid),
+            width=w_log,
+            height=h_m,
+            facecolor="none",
+            edgecolor=color,
+            alpha=0.6,
+            linewidth=1.0,
+            linestyle="--",
+            zorder=2,
+        )
+        ax.add_patch(ell_edge)
+        ax.text(
+            log_t,
+            m_mid,
+            label,
+            ha="center",
+            va="center",
+            fontsize=8.2,
+            fontweight="bold",
+            color=color,
+            alpha=0.92,
+            zorder=3,
+        )
+
+    src_log_t = math.log10(max(min(timescale, 500.0), 0.3))
+    ax.scatter(
+        [src_log_t],
+        [peak_abs_mag],
+        marker="*",
+        s=320,
+        facecolor="#ffca28",
+        edgecolor="#b71c1c",
+        linewidth=1.4,
+        zorder=6,
+        label=obj_id,
+    )
+    tns_part = f" ({facts['tns_name']})" if facts.get("tns_name") else ""
+    align_left = src_log_t <= 2.15
+    ax.annotate(
+        f"{obj_id}{tns_part}\n$M={peak_abs_mag:.1f}$, $t={timescale:.1f}$ d",
+        xy=(src_log_t, peak_abs_mag),
+        xytext=(14 if align_left else -14, -10 if peak_abs_mag < -14 else 14),
+        textcoords="offset points",
+        ha="left" if align_left else "right",
+        fontsize=8.3,
+        fontweight="bold",
+        color="#222222",
+        bbox={
+            "boxstyle": "round,pad=0.3",
+            "facecolor": "white",
+            "edgecolor": "#b71c1c",
+            "alpha": 0.94,
+        },
+        arrowprops={"arrowstyle": "->", "color": "#b71c1c", "lw": 1.1},
+        zorder=7,
+    )
+
+    # Configure log-day x-axis ticks with human-readable day values.
+    tick_days = [1, 3, 10, 30, 100, 300]
+    ax.set_xticks([math.log10(d) for d in tick_days])
+    ax.set_xticklabels([str(d) for d in tick_days])
+    ax.set_xlim(-0.2, 3.05)
+
+    y_bright = min(-26.8, peak_abs_mag - 1.4)
+    y_faint = max(-6.5, peak_abs_mag + 2.0)
+    ax.set_ylim(y_faint, y_bright)
+
+    x_kind = "Rest-Frame" if rest_span is not None else "Observed"
+    ax.set_xlabel(f"Characteristic Duration / {x_kind} Baseline (days)", fontsize=10)
+    ax.set_ylabel("Peak Absolute Magnitude (AB)", fontsize=10)
+    ax.set_title(
+        f"{obj_id} in Optical Transient Luminosity–Timescale Phase Space", fontsize=11
+    )
+    ax.grid(True, linestyle=":", alpha=0.45)
+    ax.tick_params(labelsize=9)
+    fig.tight_layout()
+
+    buf = io.BytesIO()
+    fig.savefig(buf, format="png", bbox_inches="tight")
+    plt.close(fig)
+    return buf.getvalue()
+
+
 def _normalize_person_author(
     author: dict[str, Any], *, is_first: bool = False
 ) -> dict[str, Any]:
@@ -2148,13 +3332,26 @@ def build_cli_v1_answers(
     }
     if draft.get("version_notes") and str(draft["version_notes"]).strip():
         answers["version_notes"] = str(draft["version_notes"]).strip()[:2000]
+    related: list[dict[str, str]] = []
     if facts.get("public_page_url"):
-        answers["related"] = [
+        related.append(
             {
                 "scheme": "url",
                 "value": str(facts["public_page_url"])[:2048],
             }
-        ]
+        )
+    tns_name = (facts.get("tns_name") or "").strip()
+    if tns_name:
+        stem = re.sub(r"^(?:AT|SN|FRB)\s*", "", tns_name, flags=re.I).strip()
+        if stem and re.match(r"^[0-9]{4}[A-Za-z0-9_-]+$", stem):
+            related.append(
+                {
+                    "scheme": "url",
+                    "value": f"https://www.wis-tns.org/object/{stem}",
+                }
+            )
+    if related:
+        answers["related"] = related
     return answers
 
 
@@ -2324,6 +3521,8 @@ def render_valency_latex(
     acknowledgments: str | None = None,
     has_lightcurve_plot: bool = False,
     has_spectra_plot: bool = False,
+    has_cutout_plot: bool = False,
+    has_phase_space_plot: bool = False,
     analysis_figures: list[dict[str, str]] | None = None,
 ) -> str:
     """Render a publication-style single-file LaTeX manuscript for Valency Hub."""
@@ -2342,6 +3541,7 @@ def render_valency_latex(
     )
     date_utc = _latest_data_date(facts)
     keywords_tex = ", ".join(escape_latex(k) for k in (draft.get("keywords") or []))
+    n_lit = len(facts.get("literature") or [])
 
     # Build Table 1: Key Properties & Derived Diagnostics
     prop_rows = [("Object ID", facts["obj_id"])]
@@ -2369,6 +3569,18 @@ def render_valency_latex(
         prop_rows.append(
             ("Luminosity Distance", f"{facts['luminosity_distance_mpc']:.1f} Mpc")
         )
+    host_ctx = facts.get("host_context") or {}
+    if host_ctx.get("host_galaxy"):
+        hg = host_ctx["host_galaxy"]
+        hg_str = hg.get("name") or "Associated galaxy"
+        if hg.get("redshift") is not None:
+            hg_str += f" (z={hg['redshift']:.4f})"
+        prop_rows.append(("Host Galaxy", hg_str))
+    if host_ctx.get("host_offset_arcsec") is not None:
+        off_str = f"{host_ctx['host_offset_arcsec']:.2f} arcsec"
+        if host_ctx.get("projected_offset_kpc") is not None:
+            off_str += f" ({host_ctx['projected_offset_kpc']:.2f} kpc)"
+        prop_rows.append(("Host Offset", off_str))
     if facts.get("peak_abs_mag") is not None:
         prop_rows.append(("Peak Absolute Mag (AB)", f"{facts['peak_abs_mag']:.2f} mag"))
     diag = facts.get("diagnostics") or {}
@@ -2389,6 +3601,16 @@ def render_valency_latex(
             (
                 "Initial Optical Spectral Index (beta)",
                 f"{diag['optical_spectral_index_beta']:+.2f}",
+            )
+        )
+    bb_epochs = diag.get("blackbody_epochs") or []
+    if bb_epochs:
+        bb0 = bb_epochs[0]
+        prop_rows.append(
+            (
+                f"Rest-Frame Blackbody (MJD {bb0['mjd']:.1f})",
+                f"T={bb0['temperature_k']:.0f} K, R={bb0['radius_cm']:.2e} cm, "
+                f"L_bol={bb0['luminosity_bol_erg_s']:.2e} erg s^-1",
             )
         )
     if facts.get("public_page_url"):
@@ -2503,7 +3725,7 @@ def render_valency_latex(
         r"\maketitle",
         "",
         r"\begin{abstract}",
-        escape_latex(draft["abstract"]),
+        format_latex_prose(draft["abstract"], n_literature=n_lit),
         r"\end{abstract}",
         "",
     ]
@@ -2516,9 +3738,21 @@ def render_valency_latex(
         body = (draft.get("sections") or {}).get(key) or ""
         if body.strip():
             lines.append(rf"\section{{{escape_latex(heading)}}}")
-            lines.append(escape_latex(body.strip()))
+            lines.append(format_latex_prose(body.strip(), n_literature=n_lit))
             lines.append("")
         if key == "discovery_and_observations":
+            if has_cutout_plot:
+                lines.extend(
+                    [
+                        r"\begin{figure}[htbp]",
+                        r"\centering",
+                        r"\includegraphics[width=0.92\textwidth]{figures/cutout.png}",
+                        rf"\caption{{Discovery and archival host-field cutouts centered on {escape_latex(facts['obj_id'])} (crosshair marks the transient position; North is up, East is left).}}",
+                        r"\label{fig:cutout}",
+                        r"\end{figure}",
+                        "",
+                    ]
+                )
             lines.extend(_properties_table_lines())
         elif key == "photometry_and_spectroscopy":
             if has_lightcurve_plot:
@@ -2527,7 +3761,7 @@ def render_valency_latex(
                         r"\begin{figure}[htbp]",
                         r"\centering",
                         r"\includegraphics[width=0.92\textwidth]{figures/lightcurve.png}",
-                        rf"\caption{{Multi-band apparent magnitude light curve of {escape_latex(facts['obj_id'])}. Downward triangles denote non-detection upper limits.}}",
+                        rf"\caption{{Multi-band apparent magnitude light curve (and quasi-simultaneous color evolution where available) of {escape_latex(facts['obj_id'])}. Downward triangles denote non-detection upper limits.}}",
                         r"\label{fig:lightcurve}",
                         r"\end{figure}",
                         "",
@@ -2548,6 +3782,18 @@ def render_valency_latex(
                 )
             lines.extend(_spectroscopy_table_lines())
         elif key == "interpretation":
+            if has_phase_space_plot:
+                lines.extend(
+                    [
+                        r"\begin{figure}[htbp]",
+                        r"\centering",
+                        r"\includegraphics[width=0.86\textwidth]{figures/phase_space.png}",
+                        rf"\caption{{Optical luminosity--timescale phase-space comparison placing {escape_latex(facts['obj_id'])} alongside canonical transient populations.}}",
+                        r"\label{fig:phase_space}",
+                        r"\end{figure}",
+                        "",
+                    ]
+                )
             lines.extend(_analyses_table_lines())
             for f_idx, afig in enumerate(analysis_figures or [], start=1):
                 lines.extend(
@@ -2641,6 +3887,29 @@ def _photometry_csv(photometry: list[dict[str, Any]]) -> str:
     return buf.getvalue()
 
 
+def _spectrum_csv(spec: dict[str, Any]) -> str | None:
+    """Serialize a 1D optical spectrum (wavelength, flux, optional errors) as CSV."""
+    waves = spec.get("wavelengths") or []
+    fluxes = spec.get("fluxes") or []
+    errors = spec.get("errors") or []
+    if len(waves) < 5 or len(waves) != len(fluxes):
+        return None
+    buf = io.StringIO()
+    writer = csv.writer(buf)
+    writer.writerow(["wavelength_angstrom", "flux", "fluxerr"])
+    has_err = len(errors) == len(waves)
+    for i, (w, f) in enumerate(zip(waves, fluxes)):
+        wf = _finite(w)
+        ff = _finite(f)
+        if wf is None or ff is None:
+            continue
+        ef = _finite(errors[i]) if has_err else None
+        writer.writerow(
+            [f"{wf:.3f}", f"{ff:.6e}", f"{ef:.6e}" if ef is not None else ""]
+        )
+    return buf.getvalue()
+
+
 def build_valency_tarball(files: dict[str, bytes]) -> dict[str, Any]:
     """Pack manuscript files into a deterministic .tar.gz matching Valency CLI v1."""
     if not files:
@@ -2702,6 +3971,7 @@ def build_valency_bundle(
     *,
     photometry: list[dict[str, Any]] | None = None,
     spectroscopy: list[dict[str, Any]] | None = None,
+    thumbnails: list[dict[str, Any]] | None = None,
     analysis_plots: list[dict[str, Any]] | None = None,
     authors: list[dict[str, Any]] | None = None,
     license_name: str = "CC-BY-4.0",
@@ -2713,6 +3983,9 @@ def build_valency_bundle(
     ancillary_items: list[dict[str, Any]] | None = None,
     acknowledgments: str | None = None,
     include_lightcurve_plot: bool = True,
+    include_color_panel: bool = True,
+    include_cutout_plot: bool = True,
+    include_phase_space_plot: bool = True,
     submit_url: str = VALENCY_SUBMIT_URL,
 ) -> dict[str, Any]:
     """Package LaTeX manuscript, figures, ancillary data, valency.toml, and CLI v1 tarball."""
@@ -2720,7 +3993,9 @@ def build_valency_bundle(
     phot = list(photometry or [])
     specs = list(spectroscopy or [])
     plot_bytes = (
-        render_lightcurve_png(facts["obj_id"], phot)
+        render_lightcurve_png(
+            facts["obj_id"], phot, include_color_panel=include_color_panel
+        )
         if include_lightcurve_plot
         else None
     )
@@ -2735,6 +4010,16 @@ def build_valency_bundle(
             first_mjd=first_mjd,
         )
         if specs
+        else None
+    )
+    cutout_plot_bytes = (
+        render_cutout_png(facts["obj_id"], thumbnails or [])
+        if include_cutout_plot and thumbnails
+        else None
+    )
+    phase_space_plot_bytes = (
+        render_phase_space_png(facts["obj_id"], facts)
+        if include_phase_space_plot
         else None
     )
 
@@ -2769,7 +4054,25 @@ def build_valency_bundle(
         acknowledgments=acknowledgments,
         has_lightcurve_plot=plot_bytes is not None,
         has_spectra_plot=spectra_plot_bytes is not None,
+        has_cutout_plot=cutout_plot_bytes is not None,
+        has_phase_space_plot=phase_space_plot_bytes is not None,
         analysis_figures=analysis_figures,
+    )
+    n_tables = (
+        1
+        + (1 if facts.get("bands") else 0)
+        + (1 if facts.get("spectroscopy") else 0)
+        + (1 if facts.get("analyses") else 0)
+    )
+    n_figures = (
+        int(cutout_plot_bytes is not None)
+        + int(plot_bytes is not None)
+        + int(spectra_plot_bytes is not None)
+        + int(phase_space_plot_bytes is not None)
+        + len(analysis_figures)
+    )
+    verification = verify_valency_draft(
+        draft, facts, n_tables=n_tables, n_figures=n_figures
     )
     answers = build_cli_v1_answers(
         draft,
@@ -2795,14 +4098,23 @@ def build_valency_bundle(
         manuscript_files["ancillary/photometry.csv"] = _photometry_csv(phot).encode(
             "utf-8"
         )
+    for sp_idx, sp in enumerate(specs[:6], start=1):
+        sp_csv = _spectrum_csv(sp)
+        if sp_csv:
+            sp_id = re.sub(r"[^A-Za-z0-9_-]+", "_", str(sp.get("id") or sp_idx))
+            manuscript_files[f"ancillary/spectrum_{sp_id}.csv"] = sp_csv.encode("utf-8")
     if facts.get("analyses"):
         manuscript_files["ancillary/analyses.json"] = json.dumps(
             facts["analyses"], indent=2, default=str
         ).encode("utf-8")
+    if cutout_plot_bytes is not None:
+        manuscript_files["figures/cutout.png"] = cutout_plot_bytes
     if plot_bytes is not None:
         manuscript_files["figures/lightcurve.png"] = plot_bytes
     if spectra_plot_bytes is not None:
         manuscript_files["figures/spectra.png"] = spectra_plot_bytes
+    if phase_space_plot_bytes is not None:
+        manuscript_files["figures/phase_space.png"] = phase_space_plot_bytes
     for fig_path, fig_bytes in analysis_figure_bytes.items():
         manuscript_files[fig_path] = fig_bytes
 
@@ -2855,8 +4167,11 @@ def build_valency_bundle(
         "valency_toml": valency_toml,
         "answers": answers,
         "metadata": metadata,
+        "verification": verification,
         "has_lightcurve_plot": plot_bytes is not None,
         "has_spectra_plot": spectra_plot_bytes is not None,
+        "has_cutout_plot": cutout_plot_bytes is not None,
+        "has_phase_space_plot": phase_space_plot_bytes is not None,
         "analysis_plot_count": len(analysis_figures),
     }
 

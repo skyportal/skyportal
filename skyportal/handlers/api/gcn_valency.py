@@ -1,0 +1,682 @@
+"""API handler to draft, package, and submit GCN Event multi-messenger follow-up reports to Valency Hub."""
+
+from __future__ import annotations
+
+import base64
+from datetime import UTC, datetime
+from typing import Any, Literal
+
+import arrow
+import sqlalchemy as sa
+from pydantic import BaseModel, ConfigDict, Field
+from sqlalchemy.orm import selectinload
+from tornado.ioloop import IOLoop
+
+from baselayer.app.access import auth_or_token, permissions
+from baselayer.app.env import load_env
+from baselayer.log import make_log
+
+from ...models import (
+    GcnEvent,
+    GcnEventObj,
+    GcnReport,
+    Group,
+    Localization,
+    Obj,
+    ObservationPlanRequest,
+)
+from ...utils.assistant import is_enabled as assistant_enabled
+from ...utils.paper_corner import search_valency_papers, valency_search_enabled
+from ...utils.valency import (
+    DEFAULT_AI_CREDIT_ROLES,
+    VALENCY_DEFAULT_PRIMARY_FIELD,
+    VALENCY_HUB_URL,
+    VALENCY_SUBMIT_URL,
+    VALENCY_TOKENS_URL,
+    ValencyApiError,
+    get_valency_publisher,
+    normalize_license,
+    parse_valency_work_ref,
+)
+from ...utils.valency_reports import (
+    GCN_SECTION_ORDER,
+    build_gcn_valency_bundle,
+    draft_gcn_valency_analysis,
+    extract_gcn_event_facts,
+)
+from ..base import BaseHandler
+from .public_pages.public_source_page import get_classifications, get_photometry
+from .valency import (
+    VALENCY_ANNOTATION_PREFIX,
+    ValencyAuthor,
+    ValencyDraftOverrides,
+    _default_authors,
+    _get_public_group,
+)
+
+_, cfg = load_env()
+log = make_log("api/gcn_valency")
+
+
+class GcnValencyPostBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    action: Literal["draft", "export", "dry_run", "publish", "resolve_integrity"] = (
+        "draft"
+    )
+    group_ids: list[int] = Field(default_factory=list)
+    include_rejected: bool = True
+    include_literature: bool = False
+    use_assistant: bool = True
+    author_notes: str | None = None
+    acknowledgments: str | None = None
+    license: str = "CC-BY-4.0"
+    primary_field: str = VALENCY_DEFAULT_PRIMARY_FIELD
+    secondary_fields: list[str] = Field(default_factory=list)
+    topics: list[str] = Field(default_factory=list)
+    authors: list[ValencyAuthor] = Field(default_factory=list)
+    draft_override: ValencyDraftOverrides | None = None
+    target_work_id: str | None = None
+    submission_id: str | None = None
+    finding_id: str | None = None
+    integrity_answer: Literal["new_version", "different_work"] | None = None
+    integrity_note: str | None = None
+    hub_token: str | None = None
+
+
+class GcnValencyRecordPutBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    work_ref: str
+    title: str | None = None
+    license: str | None = None
+    group_id: int | None = None
+
+
+def _normalize_gcn_override(override: ValencyDraftOverrides) -> dict[str, Any]:
+    sections = {
+        key: (override.sections.get(key) or "").strip()
+        for key, _heading in GCN_SECTION_ORDER
+    }
+    mc = override.machine_contribution or (
+        {
+            "used_ai": bool(override.assistant_model),
+            "statement": (
+                f"Initial GCN follow-up report drafted via SkyPortal Assistant ({override.assistant_model}) "
+                "and edited by the authors."
+                if override.assistant_model
+                else "Drafted and edited by the authors without AI generation."
+            ),
+            "tools": (
+                [
+                    {
+                        "name": f"SkyPortal Assistant ({override.assistant_model})",
+                        "roles": list(DEFAULT_AI_CREDIT_ROLES),
+                    }
+                ]
+                if override.assistant_model
+                else []
+            ),
+        }
+    )
+    return {
+        "title": override.title.strip(),
+        "abstract": override.abstract.strip(),
+        "sections": sections,
+        "keywords": [k.strip() for k in override.keywords if k.strip()],
+        "version_notes": (override.version_notes or "").strip()
+        or "Initial GCN follow-up report exported from SkyPortal.",
+        "draft_mode": override.draft_mode,
+        "assistant_model": override.assistant_model,
+        "machine_contribution": mc,
+    }
+
+
+def _record_gcn_publication(
+    session,
+    user,
+    dateobs: datetime,
+    parsed_ref: dict[str, Any],
+    *,
+    title: str | None = None,
+    license_name: str | None = None,
+    group_id: int | None = None,
+    submission_id: str | None = None,
+    status: str | None = None,
+) -> dict[str, Any]:
+    report_name = f"{VALENCY_ANNOTATION_PREFIX}{parsed_ref['work_id']}"
+    target_gid = group_id
+    if target_gid is None:
+        pub = _get_public_group(session)
+        if pub is not None:
+            target_gid = pub.id
+        elif user.single_user_group is not None:
+            target_gid = user.single_user_group.id
+
+    record = {
+        "work_id": parsed_ref["work_id"],
+        "version": parsed_ref.get("version") or 1,
+        "permalink_id": parsed_ref["permalink_id"],
+        "url": parsed_ref["url"],
+        "submission_id": submission_id,
+        "status": status,
+        "title": title,
+        "license": license_name,
+        "recorded_by": user.username,
+        "recorded_at": datetime.now(UTC).isoformat(),
+    }
+    if target_gid is not None:
+        existing = session.scalar(
+            sa.select(GcnReport).where(
+                GcnReport.dateobs == dateobs,
+                GcnReport.report_name == report_name,
+            )
+        )
+        if existing is not None:
+            existing.data = {
+                **(existing.data if isinstance(existing.data, dict) else {}),
+                **record,
+            }
+        else:
+            session.add(
+                GcnReport(
+                    dateobs=dateobs,
+                    group_id=target_gid,
+                    sent_by_id=user.id,
+                    report_name=report_name,
+                    data=record,
+                    published=False,
+                )
+            )
+        session.commit()
+    return record
+
+
+class GcnValencyAnalysisHandler(BaseHandler):
+    @auth_or_token
+    async def get(self, dateobs: str):
+        """
+        ---
+        summary: Retrieve Valency Hub publishing status and recorded works for a GCN event
+        tags:
+          - gcn events
+        responses:
+          200:
+            content:
+              application/json:
+                schema: Success
+        """
+        try:
+            dateobs_dt = arrow.get(dateobs).naive
+        except Exception as exc:
+            return self.error(f"Invalid dateobs: {exc}", status=400)
+
+        valency_cfg = cfg.get("app.valency") or {}
+        assistant_cfg = cfg.get("app.assistant") or {}
+        publisher = get_valency_publisher(
+            cfg, allow_global_token=self.current_user.is_system_admin
+        )
+
+        with self.Session() as session:
+            event = session.scalar(
+                GcnEvent.select(session.user_or_token, mode="read").where(
+                    GcnEvent.dateobs == dateobs_dt
+                )
+            )
+            if event is None:
+                return self.error("GCN event not found", status=404)
+
+            reports = (
+                session.scalars(
+                    GcnReport.select(session.user_or_token, mode="read")
+                    .where(
+                        GcnReport.dateobs == dateobs_dt,
+                        GcnReport.report_name.like(f"{VALENCY_ANNOTATION_PREFIX}%"),
+                    )
+                    .order_by(GcnReport.modified.desc())
+                )
+                .unique()
+                .all()
+            )
+            publications = [r.data for r in reports if isinstance(r.data, dict)]
+            public_group = _get_public_group(session)
+
+        try:
+            default_license = normalize_license(valency_cfg.get("default_license"))
+        except ValueError:
+            default_license = "CC-BY-4.0"
+
+        return self.success(
+            data={
+                "dateobs": event.dateobs.isoformat(),
+                "aliases": list(event.aliases or []),
+                "publications": publications,
+                "assistant_enabled": assistant_enabled(cfg),
+                "assistant_model": assistant_cfg.get("model") or None,
+                "literature_search_enabled": valency_search_enabled(cfg),
+                "public_group_id": public_group.id if public_group else None,
+                "public_group_name": (
+                    public_group.name
+                    if public_group
+                    else cfg.get("misc.public_group_name")
+                ),
+                "publisher_mode": publisher.mode,
+                "direct_publish_enabled": publisher.direct_publish_enabled,
+                "hub_url": valency_cfg.get("hub_url") or VALENCY_HUB_URL,
+                "submit_url": valency_cfg.get("submit_url") or VALENCY_SUBMIT_URL,
+                "tokens_url": VALENCY_TOKENS_URL,
+                "default_license": default_license,
+                "default_primary_field": valency_cfg.get("default_primary_field")
+                or VALENCY_DEFAULT_PRIMARY_FIELD,
+            }
+        )
+
+    @auth_or_token
+    async def post(self, dateobs: str, *, body: GcnValencyPostBody = None):
+        """
+        ---
+        summary: Draft, export, dry-run validate, or submit a GCN Event follow-up report to Valency Hub
+        tags:
+          - gcn events
+        responses:
+          200:
+            content:
+              application/json:
+                schema: Success
+        """
+        body = self.parse_body(GcnValencyPostBody)
+        try:
+            dateobs_dt = arrow.get(dateobs).naive
+        except Exception as exc:
+            return self.error(f"Invalid dateobs: {exc}", status=400)
+        try:
+            norm_license = normalize_license(body.license)
+        except ValueError as exc:
+            return self.error(str(exc), status=400)
+
+        with self.Session() as session:
+            event = session.scalar(
+                GcnEvent.select(
+                    session.user_or_token,
+                    mode="read",
+                    options=[
+                        selectinload(GcnEvent.properties),
+                        selectinload(GcnEvent._tags),
+                        selectinload(GcnEvent.localizations).selectinload(
+                            Localization.properties
+                        ),
+                        selectinload(GcnEvent.localizations).selectinload(
+                            Localization.tags
+                        ),
+                    ],
+                ).where(GcnEvent.dateobs == dateobs_dt)
+            )
+            if event is None:
+                return self.error("GCN event not found", status=404)
+
+            effective_group_ids = list(body.group_ids)
+            if not effective_group_ids:
+                pub = _get_public_group(session)
+                if pub is not None:
+                    effective_group_ids = [pub.id]
+
+            merged_props: dict[str, Any] = {}
+            for prop in event.properties or []:
+                if isinstance(prop.data, dict):
+                    merged_props.update(prop.data)
+
+            event_dict = {
+                "dateobs": event.dateobs,
+                "aliases": list(event.aliases or []),
+                "tags": [
+                    t.text for t in (event._tags or []) if getattr(t, "text", None)
+                ],
+                "properties": merged_props,
+                "summary": event.summary,
+            }
+
+            loc_dicts: list[dict[str, Any]] = []
+            for loc in sorted(
+                event.localizations or [],
+                key=lambda x: x.created_at or datetime.min,
+                reverse=True,
+            ):
+                lprops: dict[str, Any] = {}
+                for lp in loc.properties or []:
+                    if isinstance(lp.data, dict):
+                        lprops.update(lp.data)
+                loc_dicts.append(
+                    {
+                        "id": loc.id,
+                        "localization_name": loc.localization_name,
+                        "properties": lprops,
+                        "tags": [
+                            t.text for t in (loc.tags or []) if getattr(t, "text", None)
+                        ],
+                    }
+                )
+
+            plan_rows = (
+                session.scalars(
+                    ObservationPlanRequest.select(
+                        session.user_or_token,
+                        mode="read",
+                        options=[
+                            selectinload(ObservationPlanRequest.allocation),
+                            selectinload(ObservationPlanRequest.observation_plans),
+                        ],
+                    )
+                    .where(ObservationPlanRequest.gcnevent_id == event.id)
+                    .order_by(ObservationPlanRequest.created_at.desc())
+                    .limit(12)
+                )
+                .unique()
+                .all()
+            )
+            plan_dicts: list[dict[str, Any]] = []
+            for req in plan_rows:
+                inst_name = "unknown"
+                if req.allocation is not None and getattr(
+                    req.allocation, "instrument", None
+                ):
+                    inst_name = req.allocation.instrument.name
+                first_plan = req.observation_plans[0] if req.observation_plans else None
+                stats: dict[str, Any] = {}
+                if first_plan is not None and getattr(first_plan, "statistics", None):
+                    st0 = first_plan.statistics[0]
+                    if isinstance(getattr(st0, "statistics", None), dict):
+                        stats = st0.statistics
+                plan_dicts.append(
+                    {
+                        "instrument": inst_name,
+                        "status": req.status,
+                        "statistics": stats,
+                        "num_observations": (
+                            len(first_plan.planned_observations)
+                            if first_plan is not None
+                            and hasattr(first_plan, "planned_observations")
+                            else None
+                        ),
+                    }
+                )
+
+            cand_stmt = (
+                GcnEventObj.select(session.user_or_token, mode="read")
+                .where(GcnEventObj.dateobs == dateobs_dt)
+                .order_by(GcnEventObj.created_at.desc())
+                .limit(30)
+            )
+            if not body.include_rejected:
+                cand_stmt = cand_stmt.where(GcnEventObj.status != "rejected")
+            cand_rows = session.scalars(cand_stmt).unique().all()
+
+            obj_ids = [c.obj_id for c in cand_rows]
+            obj_map: dict[str, Obj] = {}
+            if obj_ids:
+                for o in (
+                    session.scalars(
+                        Obj.select(session.user_or_token, mode="read").where(
+                            Obj.id.in_(obj_ids)
+                        )
+                    )
+                    .unique()
+                    .all()
+                ):
+                    obj_map[o.id] = o
+
+            cand_dicts: list[dict[str, Any]] = []
+            for crow in cand_rows:
+                obj = obj_map.get(crow.obj_id)
+                phot = get_photometry(crow.obj_id, effective_group_ids, [], session)
+                dets = [p for p in phot if p.get("mag") is not None]
+                brightest = min(dets, key=lambda p: float(p["mag"])) if dets else None
+                clss = get_classifications(crow.obj_id, effective_group_ids, session)
+                top_cls = clss[0].get("classification") if clss else None
+                cand_dicts.append(
+                    {
+                        "obj_id": crow.obj_id,
+                        "tns_name": getattr(obj, "tns_name", None) if obj else None,
+                        "status": crow.status,
+                        "ra": getattr(obj, "ra", None) if obj else None,
+                        "dec": getattr(obj, "dec", None) if obj else None,
+                        "redshift": getattr(obj, "redshift", None) if obj else None,
+                        "peak_mag": float(brightest["mag"]) if brightest else None,
+                        "peak_filter": brightest.get("filter") if brightest else None,
+                        "classification": top_cls,
+                        "explanation": crow.explanation,
+                        "notes": crow.notes,
+                    }
+                )
+
+        literature: list[dict[str, Any]] = []
+        if body.include_literature and valency_search_enabled(cfg):
+            query = " ".join(
+                str(p)
+                for p in (
+                    *(event_dict["aliases"][:2]),
+                    *(event_dict["tags"][:2]),
+                    "optical counterpart follow-up",
+                )
+                if p
+            )
+            try:
+                literature = await IOLoop.current().run_in_executor(
+                    None,
+                    lambda: search_valency_papers(
+                        cfg, query, mode="semantic", limit=5, include_abstract=True
+                    ),
+                )
+            except Exception as exc:
+                log(f"GCN literature search skipped for {dateobs}: {exc}")
+
+        facts = extract_gcn_event_facts(
+            event_dict,
+            localizations=loc_dicts,
+            observation_plans=plan_dicts,
+            candidates=cand_dicts,
+            literature=literature,
+        )
+        authors = (
+            [a.model_dump(exclude_none=True) for a in body.authors]
+            if body.authors
+            else _default_authors(self.associated_user_object)
+        )
+        assistant_cfg = cfg.get("app.assistant") or {}
+        valency_cfg = cfg.get("app.valency") or {}
+        submit_url = str(valency_cfg.get("submit_url") or VALENCY_SUBMIT_URL)
+
+        if body.draft_override is not None:
+            draft = _normalize_gcn_override(body.draft_override)
+        else:
+            try:
+                draft = await IOLoop.current().run_in_executor(
+                    None,
+                    lambda: draft_gcn_valency_analysis(
+                        facts,
+                        assistant_cfg,
+                        use_assistant=body.use_assistant,
+                        author_notes=body.author_notes,
+                    ),
+                )
+            except Exception as exc:
+                log(f"GCN Valency assistant drafting failed for {dateobs}: {exc}")
+                return self.error(f"Assistant drafting failed: {exc}", status=502)
+
+        try:
+            bundle = await IOLoop.current().run_in_executor(
+                None,
+                lambda: build_gcn_valency_bundle(
+                    draft,
+                    facts,
+                    authors=authors,
+                    license_name=norm_license,
+                    primary_field=body.primary_field,
+                    secondary_fields=body.secondary_fields,
+                    topics=body.topics,
+                    acknowledgments=body.acknowledgments,
+                    submit_url=submit_url,
+                ),
+            )
+        except Exception as exc:
+            return self.error(f"Failed to build Valency bundle: {exc}", status=400)
+
+        publisher = get_valency_publisher(
+            cfg,
+            token_override=body.hub_token,
+            allow_global_token=self.current_user.is_system_admin,
+        )
+        normalized_target = None
+        if body.target_work_id and body.target_work_id.strip():
+            try:
+                normalized_target = parse_valency_work_ref(body.target_work_id.strip())[
+                    "work_id"
+                ]
+            except ValueError:
+                normalized_target = body.target_work_id.strip()
+
+        target_flag = f" --target {normalized_target}" if normalized_target else ""
+        response_data: dict[str, Any] = {
+            "dateobs": facts["dateobs"],
+            "action": body.action,
+            "draft": draft,
+            "facts": facts,
+            "latex": bundle["latex"],
+            "valency_toml": bundle["valency_toml"],
+            "metadata": bundle["metadata"],
+            "verification": bundle["verification"],
+            "filename": bundle["filename"],
+            "dir_name": bundle["dir_name"],
+            "size_bytes": bundle["size_bytes"],
+            "archive_sha256": bundle["tarball"]["sha256"],
+            "cli_command": (
+                f"unzip {bundle['filename']} -d {bundle['dir_name']} && "
+                f"valency submit {bundle['dir_name']}{target_flag}"
+            ),
+            "publisher_mode": publisher.mode,
+            "direct_publish_enabled": publisher.direct_publish_enabled,
+        }
+
+        if body.action in ("export", "publish"):
+            response_data["bundle_base64"] = base64.b64encode(
+                bundle["bundle_bytes"]
+            ).decode("ascii")
+
+        if body.action in ("dry_run", "publish", "resolve_integrity"):
+            is_dry_run = body.action == "dry_run"
+            if (
+                body.action in ("dry_run", "resolve_integrity")
+                and not publisher.direct_publish_enabled
+            ):
+                return self.error(
+                    "This action requires a Valency Hub CLI token.", status=400
+                )
+            try:
+                if body.action == "resolve_integrity":
+                    if (
+                        not body.submission_id
+                        or not body.finding_id
+                        or not body.integrity_answer
+                    ):
+                        return self.error(
+                            "action='resolve_integrity' requires submission_id, finding_id, and integrity_answer.",
+                            status=400,
+                        )
+                    publish_result = await IOLoop.current().run_in_executor(
+                        None,
+                        lambda: publisher.resolve_integrity(
+                            body.submission_id,
+                            body.finding_id,
+                            body.integrity_answer,
+                            bundle,
+                            draft,
+                            note=body.integrity_note,
+                        ),
+                    )
+                else:
+                    publish_result = await IOLoop.current().run_in_executor(
+                        None,
+                        lambda: publisher.publish(
+                            bundle,
+                            draft,
+                            target_work_id=normalized_target,
+                            dry_run=is_dry_run,
+                        ),
+                    )
+            except ValencyApiError as exc:
+                status = exc.status_code if 400 <= exc.status_code < 600 else 502
+                return self.error(
+                    f"Valency Hub ({exc.code}): {exc.message}", status=status
+                )
+            except Exception as exc:
+                return self.error(f"Valency submission failed: {exc}", status=502)
+
+            response_data["publish_result"] = publish_result
+            if (
+                not is_dry_run
+                and publish_result.get("status") == "finalized"
+                and (publish_result.get("work_id") or publish_result.get("review_url"))
+            ):
+                canonical_work_id = str(
+                    publish_result.get("work_id")
+                    or normalized_target
+                    or publish_result.get("submission_id")
+                )
+                parsed = {
+                    "work_id": canonical_work_id,
+                    "version": None,
+                    "permalink_id": f"valency:{canonical_work_id[:8]}",
+                    "url": publish_result.get("review_url") or submit_url,
+                }
+                with self.Session() as session:
+                    response_data["recorded_publication"] = _record_gcn_publication(
+                        session,
+                        self.associated_user_object,
+                        dateobs_dt,
+                        parsed,
+                        title=draft["title"],
+                        license_name=norm_license,
+                        group_id=body.group_ids[0] if body.group_ids else None,
+                        submission_id=publish_result.get("submission_id"),
+                        status=publish_result.get("status"),
+                    )
+
+        return self.success(data=response_data)
+
+    @permissions(["Manage GCNs"])
+    async def put(self, dateobs: str, *, body: GcnValencyRecordPutBody = None):
+        """
+        ---
+        summary: Record a Valency Hub work permalink on a GCN event
+        tags:
+          - gcn events
+        responses:
+          200:
+            content:
+              application/json:
+                schema: Success
+        """
+        body = self.parse_body(GcnValencyRecordPutBody)
+        try:
+            dateobs_dt = arrow.get(dateobs).naive
+            parsed = parse_valency_work_ref(body.work_ref)
+        except Exception as exc:
+            return self.error(str(exc), status=400)
+
+        with self.Session() as session:
+            event = session.scalar(
+                GcnEvent.select(session.user_or_token, mode="read").where(
+                    GcnEvent.dateobs == dateobs_dt
+                )
+            )
+            if event is None:
+                return self.error("GCN event not found", status=404)
+            record = _record_gcn_publication(
+                session,
+                self.associated_user_object,
+                dateobs_dt,
+                parsed,
+                title=body.title,
+                license_name=body.license,
+                group_id=body.group_id,
+            )
+        return self.success(data=record)
