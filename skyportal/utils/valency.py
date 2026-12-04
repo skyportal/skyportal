@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import csv
+import functools
 import gzip
 import hashlib
 import io
@@ -238,18 +239,25 @@ def _format_coords(ra: float | None, dec: float | None) -> dict[str, str | None]
     return {"hms": hms, "dms": dms, "sexagesimal": f"{hms} {dms}"}
 
 
-# Standard R_V = 3.1 Milky Way extinction ratios A_lambda / E(B-V) and
-# effective wavelengths (Angstrom) for broad UV and optical bands.
+# Fallback R_V = 3.1 Milky Way extinction ratios A_lambda / E(B-V) and
+# effective wavelengths (Angstrom) used only if a filter cannot be resolved
+# via SkyPortal's sncosmo bandpass registry / cached bandpass_wavelengths.
 _MW_A_OVER_EBV = {
     "uvw2": 8.376,
     "uvm2": 9.247,
     "uvw1": 6.634,
     "u": 4.239,
     "b": 3.626,
+    "v": 3.103,
     "g": 3.303,
     "r": 2.285,
     "i": 1.698,
     "z": 1.263,
+    "y": 1.080,
+    "j": 0.842,
+    "h": 0.521,
+    "k": 0.329,
+    "ks": 0.329,
 }
 _BAND_EFF_WAVELENGTH_A = {
     "uvw2": 2030.0,
@@ -257,10 +265,16 @@ _BAND_EFF_WAVELENGTH_A = {
     "uvw1": 2634.0,
     "u": 3543.0,
     "b": 4392.0,
+    "v": 5489.0,
     "g": 4770.0,
     "r": 6231.0,
     "i": 7625.0,
     "z": 9134.0,
+    "y": 9633.0,
+    "j": 12410.0,
+    "h": 16514.0,
+    "k": 21656.0,
+    "ks": 21656.0,
 }
 
 # Physical constants in CGS for rest-frame Planck blackbody fitting.
@@ -269,6 +283,101 @@ _H_CGS = 6.62607015e-27
 _KB_CGS = 1.380649e-16
 _SIGMA_SB_CGS = 5.670374419e-5
 _MPC_TO_CM = 3.085677581e24
+
+# Valid UV-optical-NIR/MIR wavelength range (Angstrom) for thermal blackbody SED fitting.
+_SED_MIN_WAVE_A = 1000.0
+_SED_MAX_WAVE_A = 50000.0
+
+_CACHED_SNCOSMO_WAVELENGTHS: dict[str, float] | None = None
+_SNCOSMO_CUSTOM_REGISTERED = False
+
+
+def _ensure_sncosmo_wavelength_cache() -> dict[str, float]:
+    """Lazily load SkyPortal's cached sncosmo bandpass effective wavelengths."""
+    global _CACHED_SNCOSMO_WAVELENGTHS, _SNCOSMO_CUSTOM_REGISTERED
+    if not _SNCOSMO_CUSTOM_REGISTERED:
+        _SNCOSMO_CUSTOM_REGISTERED = True
+        try:
+            # Importing skyportal.enum_types registers SkyPortal's custom sncosmo bandpasses.
+            from .. import enum_types as _enum_types  # noqa: F401
+        except Exception:
+            pass
+    if _CACHED_SNCOSMO_WAVELENGTHS is None:
+        try:
+            from .bandpass_wavelengths import load as load_bandpass_wavelengths
+
+            _CACHED_SNCOSMO_WAVELENGTHS = load_bandpass_wavelengths()
+        except Exception:
+            _CACHED_SNCOSMO_WAVELENGTHS = {}
+    return _CACHED_SNCOSMO_WAVELENGTHS
+
+
+def _extinction_a_over_ebv(wave_eff_a: float, *, rv: float = 3.1) -> float:
+    """Compute A_lambda / E(B-V) at wave_eff_a using SkyPortal's G23 extinction law."""
+    # G23 covers 912 A (0.0912 um) through 32 um (320,000 A).
+    if wave_eff_a < 912.0 or wave_eff_a > 320000.0:
+        return 0.0
+    try:
+        from dust_extinction.parameter_averages import G23
+
+        ext = G23(Rv=rv)
+        val = float(
+            -2.5 * math.log10(float(ext.extinguish(wave_eff_a * u.AA, Ebv=1.0)))
+        )
+        if math.isfinite(val) and val >= 0.0:
+            return val
+    except Exception:
+        pass
+    return 0.0
+
+
+@functools.lru_cache(maxsize=512)
+def resolve_bandpass_properties(filter_name: str) -> tuple[float, float] | None:
+    """Resolve (wave_eff_angstrom, A_lambda_over_EBV) using SkyPortal's sncosmo bandpasses.
+
+    Queries SkyPortal's cached ``bandpass_wavelengths`` and ``sncosmo.get_bandpass``
+    first, paired with ``dust_extinction`` G23 (matching ``skyportal.utils.extinction``).
+    Falls back to a minimal broad-band lookup only when ``sncosmo`` data files are
+    unavailable or the filter is not registered in ``sncosmo``.
+    """
+    raw = (filter_name or "").strip()
+    if not raw:
+        return None
+
+    wave_eff: float | None = None
+    cached = _ensure_sncosmo_wavelength_cache()
+    if raw in cached:
+        wave_eff = float(cached[raw])
+    elif raw.lower() in cached:
+        wave_eff = float(cached[raw.lower()])
+
+    if wave_eff is None:
+        try:
+            import sncosmo
+
+            for candidate in (raw, raw.lower()):
+                try:
+                    bp = sncosmo.get_bandpass(candidate)
+                    w = _finite(bp.wave_eff)
+                    if w is not None and w > 0.0:
+                        wave_eff = w
+                        break
+                except Exception:
+                    continue
+        except Exception:
+            wave_eff = None
+
+    if wave_eff is not None and wave_eff > 0.0:
+        a_over_ebv = _extinction_a_over_ebv(wave_eff)
+        return wave_eff, a_over_ebv
+
+    # Offline / unregistered fallback for standard broad UV/optical/NIR aliases.
+    fallback_band = _canonical_sed_band(raw)
+    if fallback_band is not None:
+        w = _BAND_EFF_WAVELENGTH_A[fallback_band]
+        a_val = _extinction_a_over_ebv(w) or _MW_A_OVER_EBV[fallback_band]
+        return w, a_val
+    return None
 
 
 def _canonical_band(filt: str) -> str | None:
@@ -290,14 +399,14 @@ def _canonical_band(filt: str) -> str | None:
 
 
 def _canonical_sed_band(filt: str) -> str | None:
-    """Map survey filter names to broad UV/optical bands for blackbody SED fitting."""
+    """Fallback broad-band mapper used only when sncosmo cannot resolve a filter."""
     lower = (filt or "").lower().strip()
     if not lower:
         return None
     for uv in ("uvw2", "uvm2", "uvw1"):
         if uv in lower:
             return uv
-    for band in ("u", "b", "g", "r", "i", "z"):
+    for band in ("u", "b", "v", "g", "r", "i", "z", "y", "j", "h", "ks", "k"):
         if (
             lower == band
             or lower.endswith(f"::{band}")
@@ -308,6 +417,8 @@ def _canonical_sed_band(filt: str) -> str | None:
                 f"lsst{band}",
                 f"bessell{band}",
                 f"ps1{band}",
+                f"des{band}",
+                f"2mass{band}",
             )
         ):
             return band
@@ -429,7 +540,7 @@ def _fit_blackbody_epochs(
     ):
         return []
 
-    usable: list[tuple[float, str, float, float]] = []
+    usable: list[tuple[float, str, float, float, float, float]] = []
     for p in detections:
         mag = _finite(p.get("mag"))
         mjd = _finite(p.get("mjd"))
@@ -438,11 +549,22 @@ def _fit_blackbody_epochs(
         magerr = _finite(p.get("magerr"))
         if magerr is not None and magerr >= 1.5:
             continue
-        band = _canonical_sed_band(str(p.get("filter") or ""))
-        if band is None:
+        filt_name = str(p.get("filter") or "").strip()
+        props = resolve_bandpass_properties(filt_name)
+        if props is None:
+            continue
+        wave_eff_a, a_over_ebv = props
+        if not (_SED_MIN_WAVE_A <= wave_eff_a <= _SED_MAX_WAVE_A):
             continue
         usable.append(
-            (mjd, band, mag, max(magerr if magerr and magerr > 0 else 0.05, 0.03))
+            (
+                mjd,
+                filt_name,
+                mag,
+                max(magerr if magerr and magerr > 0 else 0.05, 0.03),
+                wave_eff_a,
+                a_over_ebv,
+            )
         )
 
     if len(usable) < 3:
@@ -450,8 +572,8 @@ def _fit_blackbody_epochs(
     usable.sort(key=lambda x: x[0])
 
     # Cluster into quasi-simultaneous epochs (<= 0.25 day window).
-    clusters: list[list[tuple[float, str, float, float]]] = []
-    current: list[tuple[float, str, float, float]] = [usable[0]]
+    clusters: list[list[tuple[float, str, float, float, float, float]]] = []
+    current: list[tuple[float, str, float, float, float, float]] = [usable[0]]
     for pt in usable[1:]:
         if pt[0] - current[0][0] <= 0.25:
             current.append(pt)
@@ -466,14 +588,26 @@ def _fit_blackbody_epochs(
 
     fits: list[dict[str, Any]] = []
     for cluster in clusters:
-        # Collapse multiple points in the same band by inverse-variance weighted mean.
-        by_b: dict[str, list[tuple[float, float, float]]] = {}
-        for mjd, band, mag, merr in cluster:
-            by_b.setdefault(band, []).append((mjd, mag, merr))
-        if len(by_b) < 3:
+        # Collapse multiple points in the same filter by inverse-variance weighted mean.
+        by_f: dict[str, tuple[float, float, list[tuple[float, float, float]]]] = {}
+        for mjd, filt_name, mag, merr, wave_a, a_over_ebv in cluster:
+            if filt_name not in by_f:
+                by_f[filt_name] = (wave_a, a_over_ebv, [])
+            by_f[filt_name][2].append((mjd, mag, merr))
+        if len(by_f) < 3:
             continue
-        eff_waves = [_BAND_EFF_WAVELENGTH_A[b] for b in by_b]
+        # Require at least 3 distinct wavelength channels (avoid e.g. ztfg + sdssg + ps1::g only).
+        sorted_items = sorted(by_f.items(), key=lambda kv: kv[1][0])
+        eff_waves = [item[1][0] for item in sorted_items]
         if max(eff_waves) / min(eff_waves) < 1.35:
+            continue
+        distinct_channels = 1
+        last_w = eff_waves[0]
+        for w in eff_waves[1:]:
+            if w / last_w >= 1.08:
+                distinct_channels += 1
+                last_w = w
+        if distinct_channels < 3:
             continue
 
         rest_freqs: list[float] = []
@@ -481,27 +615,25 @@ def _fit_blackbody_epochs(
         rest_l_nu_err: list[float] = []
         mjd_vals: list[float] = []
         bands_used: list[str] = []
-        for band, pts in sorted(
-            by_b.items(), key=lambda kv: _BAND_EFF_WAVELENGTH_A[kv[0]]
-        ):
+        for filt_name, (wave_a, a_over_ebv, pts) in sorted_items:
             weights = [1.0 / (e * e) for _, _, e in pts]
             w_sum = sum(weights)
             mag_mean = sum(m * w for (_, m, _), w in zip(pts, weights)) / w_sum
             err_mean = max(math.sqrt(1.0 / w_sum), 0.04)
             mjd_vals.extend(t for t, _, _ in pts)
 
-            a_lam = _MW_A_OVER_EBV[band] * ebv_val
+            a_lam = a_over_ebv * ebv_val
             mag0 = mag_mean - a_lam
             # F_nu (erg s^-1 cm^-2 Hz^-1) = 10^(-0.4 * (m_AB + 48.6))
             f_nu = 10.0 ** (-0.4 * (mag0 + 48.6))
             l_nu = area_factor * f_nu
             # Include a 5% systematic calibration floor to prevent zero-error dominance.
             frac_err = math.hypot(0.921034 * err_mean, 0.05)
-            nu_obs = _C_CGS / (_BAND_EFF_WAVELENGTH_A[band] * 1e-8)
+            nu_obs = _C_CGS / (wave_a * 1e-8)
             rest_freqs.append(nu_obs * (1.0 + redshift))
             rest_l_nu.append(l_nu)
             rest_l_nu_err.append(max(l_nu * frac_err, 1e-30))
-            bands_used.append(band)
+            bands_used.append(filt_name)
 
         fit = _fit_single_blackbody(rest_freqs, rest_l_nu, rest_l_nu_err)
         if fit is not None and fit["reduced_chi2"] <= 25.0:
@@ -629,15 +761,18 @@ def _compute_lightcurve_diagnostics(
     rates.sort(key=lambda r: -r["n_post_peak"])
     diag["decline_rates"] = rates[:4]
 
-    # Quasi-simultaneous optical colors (g-r, r-i) within 1.0 day + optical
-    # spectral index beta (F_nu propto nu^-beta) after MW extinction correction.
-    by_broad: dict[str, list[tuple[float, float]]] = {}
+    # Quasi-simultaneous optical colors (g-r, r-i) within 0.25 day + optical
+    # spectral index beta (F_nu propto nu^-beta) using sncosmo bandpasses & G23 extinction.
+    by_broad: dict[str, list[tuple[float, float, str]]] = {}
     for p in detections:
         if (_finite(p.get("magerr")) or 0.0) >= 2.0:
             continue
-        b = _canonical_band(str(p.get("filter") or ""))
+        raw_filt = str(p.get("filter") or "")
+        b = _canonical_band(raw_filt)
         if b:
-            by_broad.setdefault(b, []).append((float(p["mjd"]), float(p["mag"])))
+            by_broad.setdefault(b, []).append(
+                (float(p["mjd"]), float(p["mag"]), raw_filt)
+            )
 
     colors = []
     for b1, b2 in (("g", "r"), ("r", "i")):
@@ -645,23 +780,32 @@ def _compute_lightcurve_diagnostics(
         pts2 = by_broad.get(b2) or []
         if not pts1 or not pts2:
             continue
-        pairs = []
-        for t1, m1 in pts1:
+        pairs: list[tuple[float, float, str, str]] = []
+        for t1, m1, f1 in pts1:
             nearest = min(pts2, key=lambda x: abs(x[0] - t1))
             if abs(nearest[0] - t1) <= 0.25:
-                pairs.append((t1, round(m1 - nearest[1], 2)))
+                pairs.append((t1, round(m1 - nearest[1], 2), f1, nearest[2]))
         if not pairs:
             continue
-        first_t, first_c = pairs[0]
-        last_t, last_c = pairs[-1]
-        mw_excess = (
-            (_MW_A_OVER_EBV[b1] - _MW_A_OVER_EBV[b2]) * ebv if ebv is not None else 0.0
-        )
-        first_c0 = round(first_c - mw_excess, 2)
-        denom = 2.5 * math.log10(
-            _BAND_EFF_WAVELENGTH_A[b2] / _BAND_EFF_WAVELENGTH_A[b1]
-        )
-        beta_first = round(first_c0 / denom, 2)
+        first_t, first_c, first_f1, first_f2 = pairs[0]
+        last_t, last_c, last_f1, last_f2 = pairs[-1]
+
+        def _pair_props(f1: str, f2: str) -> tuple[float, float]:
+            p1 = resolve_bandpass_properties(f1) or (
+                _BAND_EFF_WAVELENGTH_A[b1],
+                _MW_A_OVER_EBV[b1],
+            )
+            p2 = resolve_bandpass_properties(f2) or (
+                _BAND_EFF_WAVELENGTH_A[b2],
+                _MW_A_OVER_EBV[b2],
+            )
+            mw_exc = (p1[1] - p2[1]) * ebv if ebv is not None else 0.0
+            den = 2.5 * math.log10(p2[0] / p1[0])
+            return mw_exc, den
+
+        first_mw_excess, first_denom = _pair_props(first_f1, first_f2)
+        first_c0 = round(first_c - first_mw_excess, 2)
+        beta_first = round(first_c0 / first_denom, 2)
         c_entry: dict[str, Any] = {
             "color": f"{b1}-{b2}",
             "n_epochs": len(pairs),
@@ -671,12 +815,13 @@ def _compute_lightcurve_diagnostics(
             "first_spectral_index_beta": beta_first,
         }
         if last_t - first_t >= 2.0:
-            last_c0 = round(last_c - mw_excess, 2)
+            last_mw_excess, last_denom = _pair_props(last_f1, last_f2)
+            last_c0 = round(last_c - last_mw_excess, 2)
             c_entry["latest_mjd"] = round(last_t, 2)
             c_entry["latest_mag"] = last_c
             c_entry["latest_mw_corrected_mag"] = last_c0
             c_entry["delta_mag"] = round(last_c - first_c, 2)
-            c_entry["latest_spectral_index_beta"] = round(last_c0 / denom, 2)
+            c_entry["latest_spectral_index_beta"] = round(last_c0 / last_denom, 2)
         colors.append(c_entry)
         if diag["optical_spectral_index_beta"] is None:
             diag["optical_spectral_index_beta"] = beta_first

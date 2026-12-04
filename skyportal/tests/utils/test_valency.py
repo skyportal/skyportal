@@ -876,15 +876,14 @@ def test_skyportal_fitter_results_table_and_fit_plots():
 
 
 def test_blackbody_sed_fitting_recovers_temperature_and_luminosity():
-    """Rest-frame blackbody SED fitter recovers T_BB and R_BB from synthetic multi-band AB mags."""
+    """Rest-frame blackbody SED fitter uses sncosmo/G23 bandpasses to recover T_BB and R_BB."""
     import math
 
     from skyportal.utils.valency import (
-        _BAND_EFF_WAVELENGTH_A,
         _C_CGS,
         _MPC_TO_CM,
-        _MW_A_OVER_EBV,
         _planck_b_nu,
+        resolve_bandpass_properties,
     )
 
     z = 0.05
@@ -894,21 +893,27 @@ def test_blackbody_sed_fitting_recovers_temperature_and_luminosity():
     r_true = 1.2e15
     dl_cm = dl_mpc * _MPC_TO_CM
 
+    # Verify native sncosmo bandpass resolution (bessell* are built into sncosmo)
+    # alongside UV/optical/NIR survey filters.
+    filters = ("uvot::uvw1", "bessellb", "bessellv", "bessellr", "besselli", "2massj")
     phot = []
-    for band in ("uvw1", "u", "g", "r", "i"):
-        nu_obs = _C_CGS / (_BAND_EFF_WAVELENGTH_A[band] * 1e-8)
+    for filt in filters:
+        props = resolve_bandpass_properties(filt)
+        assert props is not None
+        wave_a, a_over_ebv = props
+        nu_obs = _C_CGS / (wave_a * 1e-8)
         nu_rest = nu_obs * (1.0 + z)
         l_nu = 4.0 * math.pi * math.pi * (r_true**2) * _planck_b_nu(nu_rest, t_true)
         f_nu = l_nu * (1.0 + z) / (4.0 * math.pi * dl_cm**2)
         mag0 = -2.5 * math.log10(f_nu) - 48.6
-        mag_obs = mag0 + _MW_A_OVER_EBV[band] * ebv
+        mag_obs = mag0 + a_over_ebv * ebv
         phot.append(
             {
                 "mjd": 60300.1,
-                "filter": f"uvot::{band}" if band == "uvw1" else f"ztf{band}",
+                "filter": filt,
                 "mag": mag_obs,
                 "magerr": 0.04,
-                "instrument_name": "UVOT/ZTF",
+                "instrument_name": "UVOT/Optical/NIR",
             }
         )
 
@@ -920,6 +925,8 @@ def test_blackbody_sed_fitting_recovers_temperature_and_luminosity():
     assert 12500.0 <= bb["temperature_k"] <= 15500.0
     assert 0.8e15 <= bb["radius_cm"] <= 1.6e15
     assert bb["luminosity_bol_erg_s"] > 1e42
+    assert "bessellv" in bb["bands"]
+    assert "2massj" in bb["bands"]
     assert "Rest-frame blackbody SED fit" in facts["facts_text"]
 
 
