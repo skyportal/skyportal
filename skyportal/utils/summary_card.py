@@ -19,7 +19,7 @@ def _number(value):
 
 
 def _cell(value):
-    if isinstance(value, bool) or isinstance(value, str):
+    if isinstance(value, (bool, str)):
         return str(value)
     return f"{value:.4g}" if _number(value) else None
 
