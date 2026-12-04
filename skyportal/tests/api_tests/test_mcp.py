@@ -179,6 +179,9 @@ def test_mcp_tools_list(view_only_token):
         "get_groups",
         "list_forced_photometry_allocations",
         "get_forced_photometry_request",
+        "prepare_valency_draft",
+        "prepare_gcn_valency_draft",
+        "prepare_group_valency_draft",
     }
     tools = {t["name"]: t for t in result["tools"]}
     for t in tools.values():
@@ -973,6 +976,10 @@ READ_ONLY_POSTS = {
     "run_broker_filter",
     # previews Lasair conditions through the same /filter/test endpoint
     "preview_lasair_filter",
+    # drafts Valency manuscripts via POST action="draft" without saving or submitting
+    "prepare_valency_draft",
+    "prepare_gcn_valency_draft",
+    "prepare_group_valency_draft",
 }
 
 
