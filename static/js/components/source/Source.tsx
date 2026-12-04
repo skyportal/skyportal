@@ -116,6 +116,7 @@ import PhotometryPlot from "../plot/PhotometryPlot";
 import SpectraPlot from "../plot/SpectraPlot";
 import PhotometryMagsys from "../photometry/PhotometryMagsys";
 import SourcePublish from "./source_publish/SourcePublish";
+import ValencyPublish from "./source_publish/ValencyPublish";
 import SourceCoordinates from "./SourceCoordinates";
 import SharingServicesDialog from "../sharing_service/SharingServicesForm";
 import ThumbnailList from "../thumbnail/ThumbnailList";
@@ -1000,6 +1001,10 @@ const SourceContent = ({ source }: SourceContentProps) => {
                         }}
                       />
                     }
+                  />
+                  <ValencyPublish
+                    sourceId={source.id}
+                    sourceGroups={source.groups ?? []}
                   />
                 </>
               )}
