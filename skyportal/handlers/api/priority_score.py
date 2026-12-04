@@ -65,20 +65,15 @@ def _serialize_score(score: ObjPriorityScore, include_metric: bool = False) -> d
 
 
 async def _resolve_groups(session, user, group_ids: list[int] | None):
-    resolved_ids = (
-        group_ids if group_ids is not None else [g.id for g in user.accessible_groups]
-    )
-    if not resolved_ids:
-        return None, "At least one accessible group ID is required."
+    if not group_ids:
+        return None, "group_ids is required to register a priority metric."
     groups = list(
-        (
-            await session.scalars(Group.select(user).where(Group.id.in_(resolved_ids)))
-        ).all()
+        (await session.scalars(Group.select(user).where(Group.id.in_(group_ids)))).all()
     )
-    if {g.id for g in groups} != set(resolved_ids):
+    if {g.id for g in groups} != set(group_ids):
         return (
             None,
-            f"Cannot find one or more accessible groups with IDs: {resolved_ids}.",
+            f"Cannot find one or more accessible groups with IDs: {group_ids}.",
         )
     return groups, None
 
@@ -118,10 +113,7 @@ async def _resolve_or_create_metric(session, user, author_id: int, body):
         return (
             None,
             False,
-            (
-                "A priority metric with this origin and name already exists and is not accessible.",
-                403,
-            ),
+            (f"Priority metric ({body.origin}, {body.name}) already exists.", 409),
         )
 
     groups, err = await _resolve_groups(session, user, body.group_ids)
@@ -137,8 +129,26 @@ async def _resolve_or_create_metric(session, user, author_id: int, body):
         author_id=author_id,
         groups=groups,
     )
-    session.add(metric)
-    await session.flush()
+    try:
+        async with session.begin_nested():
+            session.add(metric)
+            await session.flush()
+    except IntegrityError:
+        metric = await session.scalar(
+            PriorityMetric.select(user)
+            .options(selectinload(PriorityMetric.groups))
+            .where(
+                PriorityMetric.origin == body.origin,
+                PriorityMetric.name == body.name,
+            )
+        )
+        if metric is None:
+            return (
+                None,
+                False,
+                (f"Priority metric ({body.origin}, {body.name}) already exists.", 409),
+            )
+        return metric, False, None
     created = True
     return metric, created, None
 
@@ -168,38 +178,13 @@ async def _upsert_scores(
         suffix = f" (and {len(missing) - 10} more)" if len(missing) > 10 else ""
         return 0, (f"Cannot find accessible objects: {preview}{suffix}", 400)
 
-    existing_ids = set(
-        (
-            await session.scalars(
-                sa.select(ObjPriorityScore.obj_id).where(
-                    ObjPriorityScore.metric_id == metric.id,
-                    ObjPriorityScore.obj_id.in_(obj_ids),
-                )
-            )
-        ).all()
-    )
-    if existing_ids:
-        updatable_ids = set(
-            (
-                await session.scalars(
-                    ObjPriorityScore.select(
-                        user, mode="update", columns=[ObjPriorityScore.obj_id]
-                    ).where(
-                        ObjPriorityScore.metric_id == metric.id,
-                        ObjPriorityScore.obj_id.in_(existing_ids),
-                    )
-                )
-            ).all()
+    writable_metric_id = await session.scalar(
+        PriorityMetric.select(user, mode="update", columns=[PriorityMetric.id]).where(
+            PriorityMetric.id == metric.id
         )
-        forbidden = existing_ids - updatable_ids
-        if forbidden:
-            return (
-                0,
-                (
-                    "Not authorized to update existing priority scores for this metric.",
-                    403,
-                ),
-            )
+    )
+    if writable_metric_id is None:
+        return 0, ("Not authorized to write scores for this priority metric.", 403)
 
     now = utcnow_naive()
     rows = [
@@ -221,7 +206,13 @@ async def _upsert_scores(
     upsert_stmt = insert_stmt.on_conflict_do_update(
         index_elements=["obj_id", "metric_id"],
         set_={
-            "prev_score": ObjPriorityScore.__table__.c.score,
+            "prev_score": sa.case(
+                (
+                    ObjPriorityScore.__table__.c.score != insert_stmt.excluded.score,
+                    ObjPriorityScore.__table__.c.score,
+                ),
+                else_=ObjPriorityScore.__table__.c.prev_score,
+            ),
             "score": insert_stmt.excluded.score,
             "reason": insert_stmt.excluded.reason,
             "expires_at": insert_stmt.excluded.expires_at,

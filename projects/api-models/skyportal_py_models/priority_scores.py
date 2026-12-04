@@ -59,10 +59,9 @@ class PriorityMetricPostBody(BaseModel):
         default=True,
         description="Whether larger scores indicate higher priority. Defaults to true.",
     )
-    group_ids: list[int] | None = Field(
-        default=None,
-        description="Groups allowed to view this metric. Defaults to all of the "
-        "requesting user's accessible groups.",
+    group_ids: list[int] = Field(
+        min_length=1,
+        description="Groups allowed to view this metric.",
     )
 
 
@@ -159,8 +158,8 @@ class ObjPriorityScoreBulkPostBody(BaseModel):
     )
     group_ids: list[int] | None = Field(
         default=None,
-        description="Group IDs used if auto-registering the metric. Defaults to all "
-        "accessible groups.",
+        description="Group IDs allowed to view the metric, required if "
+        "auto-registering it.",
     )
     scores: list[ObjPriorityScoreItem] = Field(
         min_length=1,
@@ -217,8 +216,8 @@ class ObjPriorityScorePutBody(BaseModel):
     )
     group_ids: list[int] | None = Field(
         default=None,
-        description="Group IDs used if auto-registering the metric. Defaults to all "
-        "accessible groups.",
+        description="Group IDs allowed to view the metric, required if "
+        "auto-registering it.",
     )
     score: float = Field(
         allow_inf_nan=False,

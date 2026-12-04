@@ -21,12 +21,15 @@ from skyportal.models import ObjPriorityScore
 
 
 def test_priority_metric_body_validation():
-    body = PriorityMetricPostBody(origin="natalia_al", name="entropy")
+    body = PriorityMetricPostBody(origin="natalia_al", name="entropy", group_ids=[1])
     assert body.higher_is_better is True
     assert body.display_name is None
 
     with pytest.raises(ValidationError):
-        PriorityMetricPostBody(origin="", name="entropy")
+        PriorityMetricPostBody(origin="", name="entropy", group_ids=[1])
+
+    with pytest.raises(ValidationError):
+        PriorityMetricPostBody(origin="natalia_al", name="entropy")
 
     patch = PriorityMetricPatchBody(display_name="Updated", higher_is_better=False)
     assert patch.model_fields_set == {"display_name", "higher_is_better"}

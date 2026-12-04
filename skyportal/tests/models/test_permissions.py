@@ -3545,7 +3545,7 @@ CASES = [
     ("super_admin_user", "public_group_priority_metric", "update", True),
     ("super_admin_user", "public_group_priority_metric", "delete", True),
     # --- ObjPriorityScore  (public_obj_priority_score) ---
-    ("user", "public_obj_priority_score", "create", True),
+    ("user", "public_obj_priority_score", "create", False),
     ("user", "public_obj_priority_score", "read", True),
     ("user", "public_obj_priority_score", "update", False),
     ("user", "public_obj_priority_score", "delete", False),

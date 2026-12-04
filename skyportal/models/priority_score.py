@@ -77,7 +77,8 @@ class ObjPriorityScore(Base):
 
     __tablename__ = "obj_priority_scores"
 
-    create = read = AccessibleIfRelatedRowsAreAccessible(obj="read", metric="read")
+    read = AccessibleIfRelatedRowsAreAccessible(obj="read", metric="read")
+    create = AccessibleIfRelatedRowsAreAccessible(obj="read", metric="update")
     update = delete = AccessibleIfUserMatches(
         "author"
     ) | AccessibleIfRelatedRowsAreAccessible(metric="update")

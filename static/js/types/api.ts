@@ -51326,10 +51326,9 @@ export interface components {
             higher_is_better: boolean;
             /**
              * Group Ids
-             * @description Groups allowed to view this metric. Defaults to all of the requesting user's accessible groups.
-             * @default null
+             * @description Groups allowed to view this metric.
              */
-            group_ids: number[] | null;
+            group_ids: number[];
         };
         /**
          * PriorityMetricPostResponse
@@ -51835,7 +51834,7 @@ export interface components {
             higher_is_better: boolean;
             /**
              * Group Ids
-             * @description Group IDs used if auto-registering the metric. Defaults to all accessible groups.
+             * @description Group IDs allowed to view the metric, required if auto-registering it.
              * @default null
              */
             group_ids: number[] | null;
@@ -51904,7 +51903,7 @@ export interface components {
             higher_is_better: boolean;
             /**
              * Group Ids
-             * @description Group IDs used if auto-registering the metric. Defaults to all accessible groups.
+             * @description Group IDs allowed to view the metric, required if auto-registering it.
              * @default null
              */
             group_ids: number[] | null;
