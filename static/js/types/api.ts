@@ -45464,7 +45464,7 @@ export interface components {
         BrokerAlertsPostBody: {
             /**
              * Positions
-             * @description Up to 1000 positions with unique names.
+             * @description Up to 100 positions with unique names.
              */
             positions: components["schemas"]["BrokerAlertPosition"][];
             /**

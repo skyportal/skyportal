@@ -587,7 +587,7 @@ class BrokerAlertsGetQuery(BaseModel):
 
 
 #: Positions one multi-position alert search may carry.
-MAX_ALERT_POSITIONS = 1000
+MAX_ALERT_POSITIONS = 100
 #: Largest radius of a multi-position alert search, in arcseconds.
 MAX_ALERT_POSITIONS_RADIUS_ARCSEC = 60.0
 _ARCSEC_PER_UNIT = {"deg": 3600.0, "arcmin": 60.0, "arcsec": 1.0}

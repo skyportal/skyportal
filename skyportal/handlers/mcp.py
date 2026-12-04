@@ -22,10 +22,7 @@ import statistics
 from urllib.parse import quote, urlencode, urlsplit
 
 import jsonschema
-from skyportal_py_models.brokers import (
-    MAX_ALERT_POSITIONS,
-    MAX_ALERT_POSITIONS_RADIUS_ARCSEC,
-)
+from skyportal_py_models.brokers import MAX_ALERT_POSITIONS_RADIUS_ARCSEC
 from tornado.httpclient import AsyncHTTPClient, HTTPRequest
 
 from baselayer.app.access import auth_or_token
@@ -1733,10 +1730,13 @@ async def get_broker_alerts(handler, args):
     return summarize_alerts(data, full)
 
 
+TOOL_MAX_ALERT_POSITIONS = 50
+
+
 @tool(
     "get_broker_alerts_at_positions",
     "Alerts from a broker around many positions in one call, such as every "
-    f"object in a list or catalog: up to {MAX_ALERT_POSITIONS} named positions, "
+    f"object in a list: up to {TOOL_MAX_ALERT_POSITIONS} named positions, "
     f"one radius of at most {MAX_ALERT_POSITIONS_RADIUS_ARCSEC:g} arcsec. "
     "Returns the alerts keyed by position name, trimmed as in "
     "get_broker_alerts, with an empty list where the survey recorded no alert. "
@@ -1759,7 +1759,7 @@ async def get_broker_alerts(handler, args):
                 "additionalProperties": False,
             },
             minItems=1,
-            maxItems=MAX_ALERT_POSITIONS,
+            maxItems=TOOL_MAX_ALERT_POSITIONS,
         ),
         "radius": _prop(
             "number", "Search radius around each position.", exclusiveMinimum=0
