@@ -290,6 +290,16 @@ class GaiaQueryHandler(BaseHandler):
             if len(matches) == 0:
                 return self.error("No Gaia Photometry available.")
 
+            if catalog != "gaiadr3.gaia_source":
+                dr3_annotation = await session.scalar(
+                    sa.select(Annotation).where(
+                        Annotation.obj_id == obj_id,
+                        Annotation.origin == "gaiadr3.gaia_source",
+                    )
+                )
+                if dr3_annotation is not None:
+                    await session.delete(dr3_annotation)
+
             session.add(
                 Annotation(
                     data=_crossmatch_data(matches),
