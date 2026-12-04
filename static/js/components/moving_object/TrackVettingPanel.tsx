@@ -17,7 +17,7 @@ import {
   TrackLookup,
   TrackMeasurement,
 } from "../../ducks/moving_object_track";
-import KnownObjectVerdictPanel, { sbdbUrl } from "./KnownObjectVerdictPanel";
+import KnownObjectChip, { sbdbUrl } from "./KnownObjectChip";
 
 const Plot = createPlotlyComponent(Plotly);
 
@@ -294,6 +294,7 @@ const TrackVettingPanel = ({
             label={`known: ${track.designation}`}
           />
         )}
+        <KnownObjectChip verdict={knownObject} checking={checkingKnown} />
         <Chip size="small" label={`${measurement.n_detections} detections`} />
         <Chip
           size="small"
@@ -352,8 +353,6 @@ const TrackVettingPanel = ({
           />
         )}
       </Box>
-
-      <KnownObjectVerdictPanel verdict={knownObject} checking={checkingKnown} />
 
       {track.orbit && <OrbitElements orbit={track.orbit} />}
 

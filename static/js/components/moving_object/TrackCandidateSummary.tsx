@@ -19,7 +19,7 @@ import {
   useMeasureTrackCutoutsMutation,
   useMeasureTrackGeometryMutation,
 } from "../../ducks/moving_object_track";
-import { sbdbUrl } from "./KnownObjectVerdictPanel";
+import KnownObjectChip, { sbdbUrl } from "./KnownObjectChip";
 import TrackMPCSubmit from "./TrackMPCSubmit";
 import TrackVettingPanel from "./TrackVettingPanel";
 
@@ -222,35 +222,7 @@ const TrackCandidateSummary = ({
           title="Detections your streams do not cover, so this arc is partial"
         />
       )}
-      {known &&
-        (known.verified && known.known && known.matches[0] ? (
-          <Chip
-            size="small"
-            color="error"
-            component="a"
-            href={sbdbUrl(known.matches[0].name)}
-            target="_blank"
-            rel="noopener noreferrer"
-            clickable
-            label={`known: ${known.matches[0].name}`}
-            title={known.reason}
-          />
-        ) : (
-          <Chip
-            size="small"
-            color={
-              !known.verified ? "warning" : known.known ? "error" : "success"
-            }
-            label={
-              !known.verified
-                ? "check failed"
-                : known.known
-                  ? "known"
-                  : "nothing known"
-            }
-            title={known.reason}
-          />
-        ))}
+      <KnownObjectChip verdict={known} checking={checking} />
       <Button size="small" onClick={openVetting}>
         Vet cutouts
       </Button>
