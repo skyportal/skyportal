@@ -17,7 +17,7 @@ import {
   TrackLookup,
   TrackMeasurement,
 } from "../../ducks/moving_object_track";
-import KnownObjectVerdictPanel from "./KnownObjectVerdictPanel";
+import KnownObjectVerdictPanel, { sbdbUrl } from "./KnownObjectVerdictPanel";
 
 const Plot = createPlotlyComponent(Plotly);
 
@@ -286,6 +286,11 @@ const TrackVettingPanel = ({
           <Chip
             size="small"
             color="error"
+            component="a"
+            href={sbdbUrl(track.designation)}
+            target="_blank"
+            rel="noopener noreferrer"
+            clickable
             label={`known: ${track.designation}`}
           />
         )}

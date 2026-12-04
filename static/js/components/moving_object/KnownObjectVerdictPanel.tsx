@@ -4,6 +4,7 @@ import NewReleasesOutlinedIcon from "@mui/icons-material/NewReleasesOutlined";
 import Alert from "@mui/material/Alert";
 import AlertTitle from "@mui/material/AlertTitle";
 import Box from "@mui/material/Box";
+import Link from "@mui/material/Link";
 import CircularProgress from "@mui/material/CircularProgress";
 import Typography from "@mui/material/Typography";
 
@@ -14,6 +15,28 @@ import {
 
 const ALERT_SX = { fontSize: "0.8rem", paddingY: 0 };
 const TITLE_SX = { fontSize: "0.85rem", marginBottom: "0.1rem" };
+
+// SBDB resolves a number or a bare designation, not "145755 (1996 TC37)".
+export const sbdbUrl = (name: string) => {
+  const bare = name.replace(/\s*\([^)]*\)\s*$/, "").trim();
+  const key =
+    bare.match(/^(\d+[PI]?)(?:\/| [A-Z][a-z]|$)/)?.[1] ||
+    bare ||
+    name.replace(/[()]/g, "").trim();
+  return `https://ssd.jpl.nasa.gov/tools/sbdb_lookup.html#/?sstr=${encodeURIComponent(key)}`;
+};
+
+const ObjectLink = ({ name }: { name: string }) => (
+  <Link
+    href={sbdbUrl(name)}
+    target="_blank"
+    rel="noopener noreferrer"
+    color="inherit"
+    underline="always"
+  >
+    {name}
+  </Link>
+);
 
 const OtherKnownObjects = ({ objects }: { objects: KnownObjectMatch[] }) => {
   if (objects.length === 0) {
@@ -33,7 +56,8 @@ const OtherKnownObjects = ({ objects }: { objects: KnownObjectMatch[] }) => {
           key={object.name}
           sx={{ fontSize: "0.7rem", opacity: 0.75 }}
         >
-          {object.name}, {object.nearest_arcsec.toFixed(0)}″ away
+          <ObjectLink name={object.name} />, {object.nearest_arcsec.toFixed(0)}″
+          away
           {object.rate_difference_arcsec_per_hour != null &&
             `, motion differs by ${object.rate_difference_arcsec_per_hour.toFixed(1)}″/h`}
         </Typography>
@@ -113,9 +137,12 @@ const KnownObjectVerdictPanel = ({
     return (
       <Alert severity="error" icon={<ErrorOutlinedIcon />} sx={ALERT_SX}>
         <AlertTitle sx={TITLE_SX}>
-          Recovery of {match?.name ?? "a known object"}
+          Recovery of{" "}
+          {match ? <ObjectLink name={match.name} /> : "a known object"}
         </AlertTitle>
-        {reason}
+        {match
+          ? match.reason.charAt(0).toUpperCase() + match.reason.slice(1)
+          : reason}
         {match && (
           <Typography
             sx={{ fontSize: "0.72rem", opacity: 0.85, marginTop: "0.25rem" }}
