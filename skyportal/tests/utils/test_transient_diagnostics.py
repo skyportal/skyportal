@@ -171,7 +171,7 @@ def test_outburst_filtering_and_characteristic_duration():
             }
         )
 
-    kept, n_filtered = filter_outburst_detections(dets, [])
+    kept, n_filtered = filter_outburst_detections(dets)
     assert n_filtered == 3
     assert min(d["mjd"] for d in kept) == pytest.approx(60470.0, abs=0.5)
 
@@ -499,7 +499,7 @@ def test_smbh_xray_radio_ssa_and_bimodality():
     def _ssa_mjy(nu_ghz: float, nup: float, fp: float) -> float:
         return (
             fp
-            * (((nu_ghz / nup) ** -3.0 + (nu_ghz / nup) ** 1.5) ** (-1.0 / 1.5))
+            * (((nu_ghz / nup) ** -3.75 + (nu_ghz / nup) ** 1.5) ** (-1.0 / 1.5))
             * (2.0 ** (1.0 / 1.5))
         )
 

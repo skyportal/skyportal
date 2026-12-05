@@ -23,10 +23,13 @@ import requests
 from astropy.coordinates import SkyCoord
 from astropy.time import Time
 
+from baselayer.log import make_log
+
 from .assistant import chat_payload
 from .cosmology import establish_cosmology
 from .transient_diagnostics import (
     TDE_COMPARISON_SAMPLE,
+    _extinction_a_over_ebv,
     analyze_late_emission_profiles,
     analyze_transient_spectroscopy,
     compute_blackbody_evolution,
@@ -48,6 +51,38 @@ from .transient_diagnostics import (
     spec_instrument_name,
     spec_telescope_name,
 )
+
+log = make_log("valency")
+
+
+_SN_FBOT_CLASS_TOKENS = frozenset(
+    {
+        "fbot",
+        "lfbot",
+        "sn",
+        "supernova",
+        "ia",
+        "ib",
+        "ic",
+        "ii",
+        "iin",
+        "iib",
+        "iip",
+        "iil",
+        "ibn",
+        "icn",
+    }
+)
+_TDE_NUCLEAR_CLASS_TOKENS = frozenset({"tde", "tidal", "agn", "nuclear"})
+
+
+def _run_diagnostic(fn, *args, **kwargs):
+    try:
+        return fn(*args, **kwargs)
+    except Exception as exc:
+        log(f"Valency diagnostic {fn.__name__} skipped: {exc}")
+        return None
+
 
 VALENCY_HUB_URL = "https://hub.valency.io"
 VALENCY_SUBMIT_URL = "https://hub.valency.io/submit"
@@ -370,25 +405,6 @@ def _ensure_sncosmo_wavelength_cache() -> dict[str, float]:
         except Exception:
             _CACHED_SNCOSMO_WAVELENGTHS = {}
     return _CACHED_SNCOSMO_WAVELENGTHS
-
-
-def _extinction_a_over_ebv(wave_eff_a: float, *, rv: float = 3.1) -> float:
-    """Compute A_lambda / E(B-V) at wave_eff_a using SkyPortal's G23 extinction law."""
-    # G23 covers 912 A (0.0912 um) through 32 um (320,000 A).
-    if wave_eff_a < 912.0 or wave_eff_a > 320000.0:
-        return 0.0
-    try:
-        from dust_extinction.parameter_averages import G23
-
-        ext = G23(Rv=rv)
-        val = float(
-            -2.5 * math.log10(float(ext.extinguish(wave_eff_a * u.AA, Ebv=1.0)))
-        )
-        if math.isfinite(val) and val >= 0.0:
-            return val
-    except Exception:
-        pass
-    return 0.0
 
 
 @functools.lru_cache(maxsize=512)
@@ -1302,6 +1318,7 @@ def _compute_lightcurve_diagnostics(
         t0_ref = 0.5 * (last_nondet_mjd + first_mjd)
     else:
         t0_ref = first_mjd - 0.5
+    diag["t0_ref_mjd"] = t0_ref
 
     if peak_abs_mag is not None:
         # Approximate optical nu*L_nu (at ~6200 A) from absolute AB magnitude:
@@ -1424,13 +1441,14 @@ def _compute_lightcurve_diagnostics(
         if diag["optical_spectral_index_beta"] is None:
             diag["optical_spectral_index_beta"] = beta_first
     diag["colors"] = colors
-    diag["characteristic_duration"] = compute_characteristic_duration(
-        detections, redshift=redshift
+    diag["characteristic_duration"] = _run_diagnostic(
+        compute_characteristic_duration, detections, redshift=redshift
     )
     diag["blackbody_epochs"] = _fit_blackbody_epochs(
         detections, redshift=redshift, dl_mpc=dl_mpc, ebv=ebv
     )
-    diag["blackbody_evolution"] = compute_blackbody_evolution(
+    diag["blackbody_evolution"] = _run_diagnostic(
+        compute_blackbody_evolution,
         detections,
         redshift=redshift,
         dl_mpc=dl_mpc,
@@ -1439,7 +1457,8 @@ def _compute_lightcurve_diagnostics(
         resolve_bandpass=resolve_bandpass_properties,
         fit_single_bb=_fit_single_blackbody,
     )
-    diag["substructure"] = detect_lightcurve_substructure(
+    diag["substructure"] = _run_diagnostic(
+        detect_lightcurve_substructure,
         detections,
         redshift=redshift,
         ebv=ebv,
@@ -2449,9 +2468,9 @@ def extract_source_facts(
     ]
     detections.sort(key=lambda p: float(p["mjd"]))
     upper_limits.sort(key=lambda p: float(p["mjd"]))
-    detections, n_pre_outburst_filtered = filter_outburst_detections(
-        detections, upper_limits
-    )
+    detections, n_pre_outburst_filtered = _run_diagnostic(
+        filter_outburst_detections, detections
+    ) or (detections, 0)
 
     by_filter: dict[str, list[dict[str, Any]]] = {}
     instruments: set[str] = set()
@@ -2568,22 +2587,27 @@ def extract_source_facts(
         source, redshift=redshift, annotations=annotations
     )
 
-    boom_thermal = extract_boom_thermal_features(
-        annotations=annotations, analyses=analyses, detections=detections
+    boom_thermal = _run_diagnostic(
+        extract_boom_thermal_features,
+        annotations=annotations,
+        analyses=analyses,
+        detections=detections,
     )
     if diagnostics.get("blackbody_evolution") is not None and boom_thermal is not None:
         diagnostics["blackbody_evolution"]["boom_thermal"] = boom_thermal
     diagnostics["n_pre_outburst_filtered"] = n_pre_outburst_filtered
 
     bb_evo = diagnostics.get("blackbody_evolution") or {}
-    smbh = compute_smbh_diagnostics(
+    smbh = _run_diagnostic(
+        compute_smbh_diagnostics,
         source=source,
         annotations=annotations,
         host_properties=host_properties,
         peak_l_bol_erg_s=bb_evo.get("peak_luminosity_erg_s")
         or diagnostics.get("approx_peak_luminosity_erg_s"),
     )
-    xray_radio_diag = compute_xray_radio_diagnostics(
+    xray_radio_diag = _run_diagnostic(
+        compute_xray_radio_diagnostics,
         phot,
         redshift=redshift,
         dl_mpc=dl_mpc,
@@ -2593,21 +2617,18 @@ def extract_source_facts(
         resolve_bandpass=resolve_bandpass_properties,
         phot_flux_cgs=_phot_flux_cgs,
     )
-    is_fbot_or_sn = any(
-        tok in c["classification"].lower()
+    class_tokens = [
+        set(re.findall(r"[a-z0-9]+", c["classification"].lower()))
         for c in class_summaries
-        for tok in ("fbot", "lfbot", "sn ", "supernova", "ia", "ib", "ic", "ii")
-    )
-    is_tde_cls = any(
-        tok in c["classification"].lower()
-        for c in class_summaries
-        for tok in ("tde", "tidal", "agn", "nuclear")
-    )
+    ]
+    is_fbot_or_sn = any(toks & _SN_FBOT_CLASS_TOKENS for toks in class_tokens)
+    is_tde_cls = any(toks & _TDE_NUCLEAR_CLASS_TOKENS for toks in class_tokens)
     host_off = (host_context or {}).get("host_offset_arcsec")
     is_nuclear_or_tde = is_tde_cls or (
         not is_fbot_or_sn and (host_off is None or host_off < 1.5)
     )
-    host_spectroscopy = analyze_transient_spectroscopy(
+    host_spectroscopy = _run_diagnostic(
+        analyze_transient_spectroscopy,
         list(spectroscopy or []),
         redshift=redshift,
         dl_mpc=dl_mpc,
@@ -2616,12 +2637,14 @@ def extract_source_facts(
         annotations=annotations,
         is_nuclear_or_tde=is_nuclear_or_tde,
     )
-    late_emission_profiles = analyze_late_emission_profiles(
+    late_emission_profiles = _run_diagnostic(
+        analyze_late_emission_profiles,
         list(spectroscopy or []),
         redshift=redshift,
         first_mjd=float(first_det["mjd"]) if first_det is not None else None,
     )
-    radio_ssa_evolution = compute_radio_ssa_evolution(
+    radio_ssa_evolution = _run_diagnostic(
+        compute_radio_ssa_evolution,
         phot,
         redshift=redshift,
         dl_mpc=dl_mpc,
@@ -3141,31 +3164,32 @@ def extract_source_facts(
         )
 
     if bb_evo:
-        cool_bit = (
-            f", cooling rate d(log T)/dt_rest = {bb_evo['cooling_rate_dex_per_day']:+.4f} dex/d"
-            if bb_evo.get("cooling_rate_dex_per_day") is not None
-            else ""
-        )
-        extra_bits = []
+        bb_derived = []
+        if bb_evo.get("cooling_rate_dex_per_day") is not None:
+            bb_derived.append(
+                f"cooling rate d(log T_bb)/dt_rest = {bb_evo['cooling_rate_dex_per_day']:+.4f} dex/d"
+            )
         if bb_evo.get("radiated_energy_erg") is not None:
-            extra_bits.append(f"E_rad = {bb_evo['radiated_energy_erg']:.2e} erg")
+            bb_derived.append(
+                f"radiated energy E_rad = {bb_evo['radiated_energy_erg']:.2e} erg"
+            )
         if bb_evo.get("early_expansion_v_c") is not None:
-            extra_bits.append(f"early v_ph ~ {bb_evo['early_expansion_v_c']:.2f} c")
+            bb_derived.append(
+                f"early photospheric velocity v_ph ~ {bb_evo['early_expansion_v_c']:.2f} c"
+            )
         if bb_evo.get("contraction_powerlaw_index") is not None:
-            extra_bits.append(
+            bb_derived.append(
                 f"post-peak contraction R_bb ~ t^(-{bb_evo['contraction_powerlaw_index']:.2f})"
             )
         if bb_evo.get("nir_excess"):
             nx = bb_evo["nir_excess"]
-            extra_bits.append(
+            bb_derived.append(
                 f"NIR excess up to +{nx['max_excess_mag']:.2f} mag ({nx['n_epochs']} epoch(s))"
             )
-        extra_str = ("; " + ", ".join(extra_bits)) if extra_bits else ""
-        lines.append(
-            f"Multi-epoch UV/optical blackbody evolution ({bb_evo['n_free_epochs']} free-fit epochs, "
-            f"{bb_evo['n_uv_epochs']} with UV coverage): peak L_bb = {bb_evo['peak_luminosity_erg_s']:.2e} erg/s, "
-            f"T_bb = {bb_evo['peak_temperature_k']:.0f} K, R_bb = {bb_evo['peak_radius_cm']:.2e} cm{cool_bit}{extra_str}."
-        )
+        if bb_derived:
+            lines.append(
+                "Blackbody-evolution derived quantities: " + ", ".join(bb_derived) + "."
+            )
 
     if smbh:
         mbh_bits = [
@@ -3318,6 +3342,10 @@ def extract_source_facts(
             else None
         ),
         "radio_ssa_evolution": radio_ssa_evolution,
+        "_plot_payloads": {
+            "host_spectroscopy": host_spectroscopy,
+            "late_emission_profiles": late_emission_profiles,
+        },
         "n_detections": len(detections),
         "n_upper_limits": len(upper_limits),
         "instruments": sorted(instruments),
@@ -4257,7 +4285,7 @@ def render_lightcurve_png(
         and _finite(p.get("mag")) is None
         and _finite(p.get("limiting_mag")) is not None
     ]
-    dets, _ = filter_outburst_detections(dets, lims)
+    dets, _ = filter_outburst_detections(dets)
     if not dets and not lims:
         return None
 
@@ -6755,23 +6783,16 @@ def build_valency_bundle(
             diag.get("substructure"),
             redshift=facts.get("redshift"),
             ebv=facts.get("ebv"),
-            t0_mjd=first_mjd,
+            t0_mjd=(
+                diag["t0_ref_mjd"] if diag.get("t0_ref_mjd") is not None else first_mjd
+            ),
             resolve_bandpass=resolve_bandpass_properties,
         )
         if include_lightcurve_plot
         else None
     )
-    host_spec_full = (
-        analyze_transient_spectroscopy(
-            specs,
-            redshift=facts.get("redshift"),
-            dl_mpc=facts.get("luminosity_distance_mpc"),
-            first_mjd=first_mjd,
-            ebv=facts.get("ebv"),
-        )
-        if specs
-        else None
-    )
+    plot_payloads = facts.get("_plot_payloads") or {}
+    host_spec_full = plot_payloads.get("host_spectroscopy") if specs else None
     host_decomp_bytes = (
         render_host_decomposition_png(facts["obj_id"], host_spec_full)
         if host_spec_full
@@ -6788,13 +6809,7 @@ def build_valency_bundle(
         if specs
         else None
     )
-    late_em_full = (
-        analyze_late_emission_profiles(
-            specs, redshift=facts.get("redshift"), first_mjd=first_mjd
-        )
-        if specs
-        else None
-    )
+    late_em_full = plot_payloads.get("late_emission_profiles") if specs else None
     late_em_bytes = (
         render_late_emission_profiles_png(facts["obj_id"], late_em_full)
         if late_em_full
@@ -6888,9 +6903,11 @@ def build_valency_bundle(
 
     manuscript_files: dict[str, bytes] = {
         "main.tex": latex.encode("utf-8"),
-        "ancillary/facts.json": json.dumps(facts, indent=2, default=str).encode(
-            "utf-8"
-        ),
+        "ancillary/facts.json": json.dumps(
+            {k: v for k, v in facts.items() if not k.startswith("_")},
+            indent=2,
+            default=str,
+        ).encode("utf-8"),
     }
     if phot:
         manuscript_files["ancillary/photometry.csv"] = _photometry_csv(phot).encode(
@@ -7180,7 +7197,13 @@ def build_multi_source_comparison(
     files: dict[str, bytes] = {
         "main.tex": latex.encode("utf-8"),
         "ancillary/multi_source_facts.json": json.dumps(
-            {"sources": source_facts_list, "bimodality": bimodality},
+            {
+                "sources": [
+                    {k: v for k, v in f.items() if not k.startswith("_")}
+                    for f in source_facts_list
+                ],
+                "bimodality": bimodality,
+            },
             indent=2,
             default=str,
         ).encode("utf-8"),

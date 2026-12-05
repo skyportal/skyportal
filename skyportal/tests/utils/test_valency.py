@@ -1957,7 +1957,7 @@ def test_lfbot_uv_separation_double_peaked_emission_and_radio_ssa():
     def _ssa_mjy(nu_ghz: float, nup: float, fp: float) -> float:
         return (
             fp
-            * (((nu_ghz / nup) ** -3.0 + (nu_ghz / nup) ** 1.5) ** (-1.0 / 1.5))
+            * (((nu_ghz / nup) ** -3.75 + (nu_ghz / nup) ** 1.5) ** (-1.0 / 1.5))
             * (2.0 ** (1.0 / 1.5))
         )
 

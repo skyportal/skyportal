@@ -13,7 +13,7 @@ services, assistant/MCP tools, bots, and manuscript exporters):
   late-time rebrightenings).
 - Optical vs. UV spectrum selection, UV (+ optical) blackbody comparison,
   host + blackbody spectral decomposition, [O III] 5007 nuclear-AGN limits,
-  star-forming host diagnostics (Balmer A_V, SFR, Curti+2017 metallicity),
+  star-forming host diagnostics (Balmer A_V, SFR, PP04 metallicity),
   and late-time stacked H/He emission velocity profiles (single/double-peaked).
 - SMBH mass scaling relations (M_BH-sigma_*, M_BH-M_gal), Hills mass check,
   and Eddington ratios.
@@ -102,7 +102,6 @@ def spec_telescope_name(spec: dict[str, Any]) -> str:
 
 def filter_outburst_detections(
     detections: list[dict[str, Any]],
-    upper_limits: list[dict[str, Any]] | None = None,
     *,
     gap_days: float = 120.0,
 ) -> tuple[list[dict[str, Any]], int]:
@@ -134,7 +133,9 @@ def filter_outburst_detections(
         brightest = min(float(p["mag"]) for p in cl)
         return (1 if n_non_fp >= 2 else 0, len(cl) + n_high_snr, -brightest)
 
-    primary = max(clusters, key=_cluster_score)
+    primary_idx = max(range(len(clusters)), key=lambda i: _cluster_score(clusters[i]))
+    primary = clusters[primary_idx]
+    pre_outburst_fp = {id(p) for cl in clusters[:primary_idx] for p in cl if _is_fp(p)}
 
     # Inside the primary cluster itself, locate the sustained outburst start:
     # the earliest detection that has >= 2 other detections within +15 days
@@ -151,24 +152,18 @@ def filter_outburst_detections(
     t_onset = prim_mjds[onset_idx]
     t_end = prim_mjds[-1]
 
-    # Check if there are multiple clusters before t_onset separated by long gaps
-    # (classic pre-flare forced-photometry baseline spanning years).
-    # Keep everything in [t_onset - 15 d, t_end + 550 d] unless it is an isolated
-    # pre-onset forced-photometry point with low S/N (magerr >= 0.22) or > 20 d
-    # before sustained onset.
     kept: list[dict[str, Any]] = []
     for pt in ordered:
+        if id(pt) in pre_outburst_fp:
+            continue
         t = float(pt["mjd"])
         merr = _finite(pt.get("magerr"))
         if t < t_onset - 20.0:
-            # Drop distant pre-outburst forced-photometry noise spikes, or any
-            # tiny (< 4 pts) cluster separated by > gap_days before the main outburst.
-            if _is_fp(pt):
-                continue
-            # Also drop isolated single/pair non-fp artifacts > 180 d before onset.
-            near_cnt = sum(1 for q in ordered if abs(float(q["mjd"]) - t) <= 30.0)
-            if near_cnt < 3 and (t_onset - t) > 180.0:
-                continue
+            if not _is_fp(pt):
+                # Also drop isolated single/pair non-fp artifacts > 180 d before onset.
+                near_cnt = sum(1 for q in ordered if abs(float(q["mjd"]) - t) <= 30.0)
+                if near_cnt < 3 and (t_onset - t) > 180.0:
+                    continue
         elif t < t_onset:
             # Immediately before sustained onset: drop isolated low-S/N fp blips.
             if _is_fp(pt) and (merr is not None and merr >= 0.22):
@@ -798,9 +793,7 @@ def render_blackbody_evolution_png(
         else ""
     )
     axes[0].set_title(f"{obj_id} UV/Optical Blackbody Evolution{subtitle}", fontsize=11)
-    axes[2].set_xlabel(
-        r"Rest-frame days since first detection $t_{\mathrm{rest}}$ (d)", fontsize=10
-    )
+    axes[2].set_xlabel(r"Rest-frame days since reference epoch $t_0$ (d)", fontsize=10)
     fig.tight_layout()
 
     buf = io.BytesIO()
@@ -1042,9 +1035,7 @@ def render_precursor_flux_png(
         fontsize=8.5,
         bbox={"facecolor": "white", "alpha": 0.85, "edgecolor": "#888888", "pad": 2.0},
     )
-    ax.set_xlabel(
-        r"Rest-frame days since first detection $t_{\mathrm{rest}}$ (d)", fontsize=10
-    )
+    ax.set_xlabel(r"Rest-frame days since reference epoch $t_0$ (d)", fontsize=10)
     ax.set_ylabel(r"Extinction-corrected $f_\nu$ ($\mu$Jy)", fontsize=10)
     ax.set_title(f"{obj_id} Early-Phase Optical Light Curve (Flux Space)", fontsize=11)
     ax.legend(fontsize=8.5, ncol=3, frameon=True, loc="upper left")
@@ -1062,34 +1053,30 @@ def render_precursor_flux_png(
 # ---------------------------------------------------------------------------
 
 
-def _ccm89_a_lambda(lam_a: np.ndarray, ebv: float) -> np.ndarray:
-    """Fast CCM89 (R_V=3.1) optical/UV extinction in magnitudes for dereddening."""
-    if ebv <= 0.0:
-        return np.zeros_like(lam_a, dtype=float)
-    x = 1e4 / np.clip(lam_a, 1500.0, 30000.0)  # inverse microns
-    # Smooth optical-UV approximation accurate to <0.05 mag across 3000-10000 A.
-    y = x - 1.82
-    a = (
-        1.0
-        + 0.17699 * y
-        - 0.50447 * y**2
-        - 0.02427 * y**3
-        + 0.72085 * y**4
-        + 0.01979 * y**5
-        - 0.77530 * y**6
-        + 0.32999 * y**7
-    )
-    b = (
-        1.41338 * y
-        + 2.28305 * y**2
-        + 1.07233 * y**3
-        - 5.38434 * y**4
-        - 0.62251 * y**5
-        + 5.30260 * y**6
-        - 2.09002 * y**7
-    )
-    a_v = 3.1 * ebv
-    return np.clip(a_v * (a + b / 3.1), 0.0, 20.0)
+def _extinction_a_over_ebv(
+    wave_eff_a: float | np.ndarray, *, rv: float = 3.1
+) -> float | np.ndarray:
+    """Compute A_lambda / E(B-V) at wave_eff_a using SkyPortal's G23 extinction law."""
+    waves = np.atleast_1d(np.asarray(wave_eff_a, dtype=float))
+    out = np.zeros_like(waves)
+    # G23 covers 912 A (0.0912 um) through 32 um (320,000 A).
+    ok = np.isfinite(waves) & (waves >= 912.0) & (waves <= 320000.0)
+    if np.any(ok):
+        try:
+            import astropy.units as u
+            from dust_extinction.parameter_averages import G23
+
+            vals = -2.5 * np.log10(
+                np.asarray(
+                    G23(Rv=rv).extinguish(waves[ok] * u.AA, Ebv=1.0), dtype=float
+                )
+            )
+            out[ok] = np.where(np.isfinite(vals) & (vals >= 0.0), vals, 0.0)
+        except Exception:
+            pass
+    if np.ndim(wave_eff_a) == 0:
+        return float(out[0])
+    return out
 
 
 def _planck_f_lambda(lam_a: np.ndarray, temp_k: float) -> np.ndarray:
@@ -1114,7 +1101,7 @@ def analyze_transient_spectroscopy(
     is_nuclear_or_tde: bool = True,
 ) -> dict[str, Any] | None:
     """Perform host + blackbody spectral decomposition, [O III] AGN check (for nuclear/TDE
-    sources), and star-forming host line diagnostics (Balmer A_V, SFR, Curti+2017 metallicity)."""
+    sources), and star-forming host line diagnostics (Balmer A_V, SFR, PP04 metallicity)."""
     if not spectroscopy or redshift is None or redshift <= 0.0:
         return None
 
@@ -1138,7 +1125,7 @@ def analyze_transient_spectroscopy(
             continue
         # Galactic dereddening.
         if ebv_val > 0.0:
-            f = f * (10.0 ** (0.4 * _ccm89_a_lambda(w, ebv_val)))
+            f = f * (10.0 ** (0.4 * ebv_val * _extinction_a_over_ebv(w)))
         sp_mjd = None
         if sp.get("observed_at"):
             try:
@@ -1358,7 +1345,7 @@ def analyze_transient_spectroscopy(
                 }
             )
 
-    # Star-forming host galaxy emission-line diagnostics (Balmer A_V, SFR(Ha), Curti+2017 O3N2/N2).
+    # Star-forming host galaxy emission-line diagnostics (Balmer A_V, SFR(Ha), PP04 O3N2/N2).
     def _measure_narrow_line(
         w_arr: np.ndarray,
         f_arr: np.ndarray,
@@ -1432,7 +1419,7 @@ def analyze_transient_spectroscopy(
             )
             # Kennicutt (1998) converted to Chabrier IMF (~5.3e-42 M_sun/yr per erg/s).
             host_sf["sfr_ha_msun_yr"] = round(5.3e-42 * l_ha, 3)
-        # Curti et al. (2017) strong-line O3N2 / N2 metallicity (12 + log[O/H]).
+        # Pettini & Pagel (2004) strong-line O3N2 / N2 metallicity (12 + log[O/H]).
         if (
             "[O III] 5007" in sf_fluxes
             and "Hbeta" in sf_fluxes
@@ -1446,7 +1433,7 @@ def analyze_transient_spectroscopy(
                 (sf_fluxes["[O III] 5007"] / sf_fluxes["Hbeta"])
                 / (sf_fluxes["[N II] 6584"] / sf_fluxes["Halpha"])
             )
-            # Curti+2017 Table 4 linear O3N2 calibration: 12+log(O/H) ~ 8.73 - 0.32 * O3N2
+            # PP04 linear O3N2 calibration: 12+log(O/H) = 8.73 - 0.32 * O3N2
             host_sf["metallicity_12_log_oh_o3n2"] = round(8.73 - 0.32 * o3n2, 2)
         elif (
             "[N II] 6584" in sf_fluxes
@@ -1485,6 +1472,7 @@ def analyze_transient_spectroscopy(
                 and (agn_bol_limit_erg_s is None or agn_bol_limit_erg_s < 1e44)
             )
             if is_nuclear_or_tde
+            and (agn_bol_limit_erg_s is not None or w1_minus_w2 is not None)
             else None
         ),
         "host_star_formation": host_sf,
@@ -1624,7 +1612,9 @@ def compute_smbh_diagnostics(
     sigma_err = (
         _finite(props.get("sigma_star_err_km_s") or props.get("sigma_star_err")) or 0.0
     )
-    log_m_gal = _finite(props.get("log_m_gal") or props.get("log_mstar"))
+    log_m_gal = _finite(
+        props.get("log_m_gal") or props.get("log_mstar") or props.get("mstar")
+    )
     if log_m_gal is None:
         m_gal_lin = _finite(props.get("m_gal"))
         if m_gal_lin is not None and m_gal_lin > 0:
@@ -1814,15 +1804,50 @@ def compute_xray_radio_diagnostics(
     if bb_evolution and bb_evolution.get("peak_luminosity_erg_s") and xray_dets:
         pk_mjd = bb_evolution["peak_mjd"]
         near_x = min(xray_dets, key=lambda x: abs(x["mjd"] - pk_mjd))
-        if abs(near_x["mjd"] - pk_mjd) <= 30.0 and near_x["nu_l_nu"] is not None:
+        t_pk = _finite(bb_evolution.get("peak_temperature_k"))
+        r_pk = _finite(bb_evolution.get("peak_radius_cm"))
+        nu_1 = 10.0**15.5
+        nu_2 = near_x["freq_hz"] * zp1
+        x_1 = (_H_CGS * nu_1) / (_KB_CGS * t_pk) if t_pk and t_pk > 0 else None
+        if (
+            abs(near_x["mjd"] - pk_mjd) <= 30.0
+            and near_x["nu_l_nu"] is not None
+            and near_x["nu_l_nu"] > 0
+            and x_1 is not None
+            and x_1 < 600.0
+            and r_pk is not None
+            and r_pk > 0
+            and nu_2 > nu_1
+        ):
             l_uv = float(bb_evolution["peak_luminosity_erg_s"])
             l_x = float(near_x["nu_l_nu"])
-            # Power-law bridge across EUV gap (10^15.5 to 10^17 Hz): ~geometric mean * ln(10^1.5).
-            l_euv = math.sqrt(max(l_uv * l_x, 0.0)) * 0.5
-            l_bol_bb_x = l_uv + l_euv + l_x
+            nu_l_nu_1 = (
+                nu_1
+                * 4.0
+                * (math.pi**2)
+                * (r_pk**2)
+                * (2.0 * _H_CGS * (nu_1**3) / (_C_CGS**2))
+                / math.expm1(x_1)
+            )
+            xs = np.linspace(x_1, x_1 + 60.0, 4000)
+            frac_above = (
+                float(np.trapezoid(xs**3 / np.expm1(xs), xs)) * 15.0 / math.pi**4
+            )
+            l_uv_below = l_uv * (1.0 - min(max(frac_above, 0.0), 1.0))
+            # Power-law nuL_nu bridge from the blackbody at 10^15.5 Hz to the X-ray point.
+            span = math.log(nu_2 / nu_1)
+            ln_ratio = math.log(l_x / nu_l_nu_1) if nu_l_nu_1 > 0 else None
+            if ln_ratio is None:
+                l_euv = 0.0
+            elif abs(ln_ratio) > 1e-9:
+                l_euv = (l_x - nu_l_nu_1) * span / ln_ratio
+            else:
+                l_euv = l_x * span
+            l_bol_bb_x = l_uv_below + l_euv + l_x
             bb_x: dict[str, Any] = {
                 "mjd": round(pk_mjd, 2),
-                "l_uv_opt_erg_s": float(f"{l_uv:.2e}"),
+                "l_uv_opt_erg_s": float(f"{l_uv_below:.2e}"),
+                "l_euv_bridge_erg_s": float(f"{l_euv:.2e}"),
                 "l_x_erg_s": float(f"{l_x:.2e}"),
                 "l_bol_broadband_erg_s": float(f"{l_bol_bb_x:.2e}"),
             }
@@ -1848,20 +1873,26 @@ def compute_xray_radio_diagnostics(
                 "j1644_like_jet_disfavored": bool(l_r_obs < 3.0e39),
             }
             if xray_dets and smbh and smbh.get("log_mbh_adopted") is not None:
-                pk_x = max(
-                    (x for x in xray_dets if x["nu_l_nu"] is not None),
-                    key=lambda x: x["nu_l_nu"],
-                    default=None,
-                )
-                if pk_x is not None and pk_x["nu_l_nu"] > 0:
-                    # Gultekin et al. (2019): log L_R = 0.55*log L_X + 1.09*log M_BH + 7.42
-                    log_lx = math.log10(pk_x["nu_l_nu"])
+                fp_pairs = [
+                    (abs(r["mjd"] - x["mjd"]), r, x)
+                    for r in radio_pts
+                    if r["nu_l_nu"] is not None and r["nu_l_nu"] > 0
+                    for x in xray_dets
+                    if x["nu_l_nu"] is not None and x["nu_l_nu"] > 0
+                ]
+                fp_pair = min(fp_pairs, key=lambda q: q[0]) if fp_pairs else None
+                if fp_pair is not None and fp_pair[0] <= 7.0:
+                    dt_fp, r_fp, x_fp = fp_pair
+                    # Gultekin et al. (2019) mass relation inverted for L_R.
+                    log_lx = math.log10(x_fp["nu_l_nu"])
+                    log_lr = math.log10(r_fp["nu_l_nu"])
                     log_mbh = float(smbh["log_mbh_adopted"])
-                    log_lr_fp = 0.55 * log_lx + 1.09 * log_mbh + 7.42
+                    log_lr_fp = 38.0 + (log_mbh - 8.55 + 0.59 * (log_lx - 40.0)) / 1.09
                     rad_check["fp_predicted_log_lr"] = round(log_lr_fp, 2)
-                    rad_check["observed_log_lr"] = round(math.log10(l_r_obs), 2)
+                    rad_check["observed_log_lr"] = round(log_lr, 2)
+                    rad_check["fp_dt_days"] = round(dt_fp, 2)
                     rad_check["fp_tension_sigma"] = round(
-                        (log_lr_fp - math.log10(l_r_obs)) / 0.72, 1
+                        (log_lr_fp - log_lr) / 0.72, 1
                     )
             out["radio_jet_constraints"] = rad_check
 
@@ -2215,7 +2246,7 @@ def render_uv_spectrum_png(
         order = np.argsort(w)
         w, f = w[order], f[order]
         if ebv_val > 0.0:
-            f = f * (10.0 ** (0.4 * _ccm89_a_lambda(w, ebv_val)))
+            f = f * (10.0 ** (0.4 * ebv_val * _extinction_a_over_ebv(w)))
         inst = spec_instrument_name(sp).lower()
         if w[-1] <= 3500.0 or (
             w[0] < 2600.0 and any(k in inst for k in ("cos", "stis", "uv"))
@@ -2473,7 +2504,10 @@ def analyze_late_emission_profiles(
         chi2_0 = float(np.sum((yf / sig_n) ** 2))
         bic_0 = n * math.log(max(chi2_0 / n, 1e-12))
 
-        pk_i = int(np.argmax(yf))
+        lb1 = np.array([0.0, -9000.0, 200.0])
+        ub1 = np.array([10.0, 3500.0, 2800.0])
+        in_vb = np.flatnonzero((vf >= lb1[1]) & (vf <= ub1[1]))
+        pk_i = int(in_vb[np.argmax(yf[in_vb])])
         amp0 = max(float(yf[pk_i]), sig_n)
         if amp0 < 2.5 * sig_n:
             continue
@@ -2481,8 +2515,8 @@ def analyze_late_emission_profiles(
         # 1-Gaussian intermediate-width emission fit (FWHM ~ 500-6000 km/s -> sigma 210-2550 km/s).
         res1 = least_squares(
             lambda p: (p[0] * np.exp(-0.5 * ((vf - p[1]) / p[2]) ** 2) - yf) / sig_n,
-            x0=[amp0, float(vf[pk_i]), 900.0],
-            bounds=([0.0, -9000.0, 200.0], [10.0, 3500.0, 2800.0]),
+            x0=np.clip([amp0, float(vf[pk_i]), 900.0], lb1, ub1),
+            bounds=(lb1, ub1),
             max_nfev=400,
         )
         chi2_1 = float(np.sum(res1.fun**2))
@@ -2493,7 +2527,7 @@ def analyze_late_emission_profiles(
         a1, mu1, s1 = [float(x) for x in res1.x]
         model1 = a1 * np.exp(-0.5 * ((vf - mu1) / s1) ** 2)
         resid1 = yf - model1
-        pk2_i = int(np.argmax(resid1))
+        pk2_i = int(in_vb[np.argmax(resid1[in_vb])])
         components = [
             {
                 "velocity_km_s": round(mu1, 0),
@@ -2519,18 +2553,19 @@ def analyze_late_emission_profiles(
                     )
                     / sig_n
                 ),
-                x0=[
-                    a1,
-                    mu1,
-                    s1,
-                    max(float(resid1[pk2_i]), sig_n),
-                    float(vf[pk2_i]),
-                    900.0,
-                ],
-                bounds=(
-                    [0.0, -9000.0, 200.0, 0.0, -9000.0, 200.0],
-                    [10.0, 3500.0, 2800.0, 10.0, 3500.0, 2800.0],
+                x0=np.clip(
+                    [
+                        a1,
+                        mu1,
+                        s1,
+                        max(float(resid1[pk2_i]), sig_n),
+                        float(vf[pk2_i]),
+                        900.0,
+                    ],
+                    np.concatenate([lb1, lb1]),
+                    np.concatenate([ub1, ub1]),
                 ),
+                bounds=(np.concatenate([lb1, lb1]), np.concatenate([ub1, ub1])),
                 max_nfev=600,
             )
             chi2_2 = float(np.sum(res2.fun**2))
@@ -2757,11 +2792,11 @@ def compute_radio_ssa_evolution(
         if dt_rest <= 0.5:
             continue
 
-        # Smooth broken power-law SSA SED (beta1 = +2.0, beta2 = -1.0, s = 1.5).
+        # Smooth broken power-law SSA SED (beta1 = +2.5, beta2 = -1.0, s = 1.5).
         pk_i = int(np.argmax(fluxes))
         f0 = float(fluxes[pk_i])
         nu0 = float(freqs[pk_i])
-        b1, b2, s = 2.0, -1.0, 1.5
+        b1, b2, s = 2.5, -1.0, 1.5
 
         def _ssa_model(p: np.ndarray, nu: np.ndarray = freqs) -> np.ndarray:
             fp, nup = p[0], p[1]
@@ -2781,6 +2816,8 @@ def compute_radio_ssa_evolution(
             max_nfev=300,
         )
         fp_mjy, nup_ghz = float(res.x[0]), float(res.x[1])
+        if not (float(np.min(freqs)) < nup_ghz < float(np.max(freqs))):
+            continue
         # Chevalier (1998) / Ho+2019 / Chrimes+2024 equipartition (p=3, f=0.5, eps_e=eps_B=1/3):
         # R_p = 4.0e14 * (eps_e/eps_B)^(-1/19) * (f/0.5)^(-1/19) * F_mJy^(9/19) * d_Mpc^(18/19) * (nu_5)^(-1) cm
         # Here d_L in Mpc = dl_mpc; nu_5 = nup_ghz / 5.0.

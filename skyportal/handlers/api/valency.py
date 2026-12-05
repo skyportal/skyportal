@@ -1169,18 +1169,21 @@ class ValencyAnalysisHandler(BaseHandler):
             except Exception as exc:
                 log(f"Valency literature lookup skipped for {obj_id}: {exc}")
 
-        facts = extract_source_facts(
-            source,
-            photometry=photometry,
-            spectroscopy=spectroscopy,
-            classifications=classifications,
-            gcn_events=gcn_events,
-            analyses=analyses,
-            agent_comments=agent_comments,
-            literature=literature,
-            annotations=catalog_annotations,
-            include_summary=body.include_summary,
-            public_page_url=public_page_url,
+        facts = await IOLoop.current().run_in_executor(
+            None,
+            lambda: extract_source_facts(
+                source,
+                photometry=photometry,
+                spectroscopy=spectroscopy,
+                classifications=classifications,
+                gcn_events=gcn_events,
+                analyses=analyses,
+                agent_comments=agent_comments,
+                literature=literature,
+                annotations=catalog_annotations,
+                include_summary=body.include_summary,
+                public_page_url=public_page_url,
+            ),
         )
 
         authors = (
@@ -1277,7 +1280,7 @@ class ValencyAnalysisHandler(BaseHandler):
             "obj_id": obj_id,
             "action": body.action,
             "draft": draft,
-            "facts": facts,
+            "facts": {k: v for k, v in facts.items() if not k.startswith("_")},
             "latex": bundle["latex"],
             "valency_toml": bundle["valency_toml"],
             "metadata": bundle["metadata"],
