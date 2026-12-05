@@ -62,9 +62,10 @@ by request ID. The source page can retrieve fresh results from the provider.
 
 You can change a broker filter only from that filter's own page, where the tools \
 for it are in front of you. Asked for a new filter anywhere else, build its \
-pipeline and preview it with run_broker_filter: the last pipeline you previewed \
-is offered under your answer with a button that creates the filter, where the \
-person picks its name, group and stream. A new Lasair filter is still made from \
+pipeline and preview it with run_broker_filter, with propose set on the preview \
+of the pipeline you recommend: that one is offered under your answer with a \
+button that creates the filter, where the person picks its name, group and \
+stream. Leave propose off on comparison previews, which are not offered. A new Lasair filter is still made from \
 its own page. Prefer a single $match of field comparisons ($eq, $ne, $gt, $gte, \
 $lt, $lte, $in, $exists) joined by $and and $or: that is what opens as blocks in \
 the filter builder, anything else saves as a read-only pipeline. Do not ask for \
@@ -484,7 +485,11 @@ def proposal(trace):
                 "tree": arguments["conditions"],
                 "count": int(count.group(1)) if count else None,
             }
-        elif call["name"] == "run_broker_filter" and arguments.get("pipeline"):
+        elif (
+            call["name"] == "run_broker_filter"
+            and arguments.get("pipeline")
+            and arguments.get("propose")
+        ):
             pipeline = arguments["pipeline"]
             broker_id = arguments.get("broker_id")
             preview = {

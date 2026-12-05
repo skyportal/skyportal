@@ -2298,6 +2298,12 @@ MAX_PROBED_NIGHTS = 31
             maxItems=100,
         ),
         "limit": _prop("integer", "Maximum alerts to return."),
+        "propose": _prop(
+            "boolean",
+            "Set on the preview of the pipeline you recommend: the app offers "
+            "it under your answer as a filter to create. Leave it off on "
+            "comparison previews.",
+        ),
         "dateobs": _prop(
             "string",
             "GCN event whose credible region bounds the search, e.g. "
@@ -2314,6 +2320,7 @@ MAX_PROBED_NIGHTS = 31
 )
 async def run_broker_filter(handler, args):
     broker_id = args.pop("broker_id")
+    args.pop("propose", None)
     _reject_expr_comparisons(args.get("pipeline"))
     if args.get("sort_by"):
         args["pipeline"] = _with_sorted_preview_fields(
