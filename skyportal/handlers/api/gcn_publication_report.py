@@ -1,4 +1,4 @@
-"""API handler to draft, package, and submit GCN Event multi-messenger follow-up reports to Valency Hub."""
+"""API handler to draft, review, and publish multi-messenger GCN Event reports (GCN Circulars and Valency Hub)."""
 
 from __future__ import annotations
 
@@ -64,10 +64,10 @@ from ...utils.valency_reports import (
 )
 from ..base import BaseHandler
 from .public_pages.public_source_page import get_classifications
-from .valency import (
+from .source_publication_report import (
     VALENCY_ANNOTATION_PREFIX,
-    ValencyAuthor,
-    ValencyDraftOverrides,
+    PublicationAuthor,
+    PublicationDraftOverrides,
     _default_authors,
     _derive_draft_status,
     _get_public_group,
@@ -76,10 +76,10 @@ from .valency import (
 )
 
 _, cfg = load_env()
-log = make_log("api/gcn_valency")
+log = make_log("api/gcn_publication_report")
 
 
-class GcnValencyPostBody(BaseModel):
+class GcnPublicationReportPostBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     action: Literal[
@@ -111,8 +111,8 @@ class GcnValencyPostBody(BaseModel):
     primary_field: str = VALENCY_DEFAULT_PRIMARY_FIELD
     secondary_fields: list[str] = Field(default_factory=list)
     topics: list[str] = Field(default_factory=list)
-    authors: list[ValencyAuthor] = Field(default_factory=list)
-    draft_override: ValencyDraftOverrides | None = None
+    authors: list[PublicationAuthor] = Field(default_factory=list)
+    draft_override: PublicationDraftOverrides | None = None
     target_work_id: str | None = None
     submission_id: str | None = None
     finding_id: str | None = None
@@ -128,7 +128,7 @@ class GcnValencyPostBody(BaseModel):
     override_reason: str | None = None
 
 
-class GcnValencyRecordPutBody(BaseModel):
+class GcnPublicationRecordPutBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     work_ref: str
@@ -137,7 +137,7 @@ class GcnValencyRecordPutBody(BaseModel):
     group_id: int | None = None
 
 
-def _normalize_gcn_override(override: ValencyDraftOverrides) -> dict[str, Any]:
+def _normalize_gcn_override(override: PublicationDraftOverrides) -> dict[str, Any]:
     sections = {
         key: (override.sections.get(key) or "").strip()
         for key, _heading in GCN_SECTION_ORDER
@@ -307,7 +307,7 @@ def _record_gcn_publication(
     return record
 
 
-class GcnValencyAnalysisHandler(BaseHandler):
+class GcnPublicationReportHandler(BaseHandler):
     @auth_or_token
     async def get(self, dateobs: str):
         """
@@ -387,7 +387,7 @@ class GcnValencyAnalysisHandler(BaseHandler):
         )
 
     @auth_or_token
-    async def post(self, dateobs: str, *, body: GcnValencyPostBody = None):
+    async def post(self, dateobs: str, *, body: GcnPublicationReportPostBody = None):
         """
         ---
         summary: Draft, export, dry-run validate, or submit a GCN Event follow-up report to Valency Hub
@@ -399,7 +399,7 @@ class GcnValencyAnalysisHandler(BaseHandler):
               application/json:
                 schema: Success
         """
-        body = self.parse_body(GcnValencyPostBody)
+        body = self.parse_body(GcnPublicationReportPostBody)
         try:
             dateobs_dt = arrow.get(dateobs).naive
         except Exception as exc:
@@ -1057,7 +1057,7 @@ class GcnValencyAnalysisHandler(BaseHandler):
         return self.success(data=response_data)
 
     @permissions(["Manage GCNs"])
-    async def put(self, dateobs: str, *, body: GcnValencyRecordPutBody = None):
+    async def put(self, dateobs: str, *, body: GcnPublicationRecordPutBody = None):
         """
         ---
         summary: Record a Valency Hub work permalink on a GCN event
@@ -1069,7 +1069,7 @@ class GcnValencyAnalysisHandler(BaseHandler):
               application/json:
                 schema: Success
         """
-        body = self.parse_body(GcnValencyRecordPutBody)
+        body = self.parse_body(GcnPublicationRecordPutBody)
         try:
             dateobs_dt = arrow.get(dateobs).naive
             parsed = parse_valency_work_ref(body.work_ref)

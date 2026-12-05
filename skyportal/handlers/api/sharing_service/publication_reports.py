@@ -22,7 +22,7 @@ from ....utils.publication_review import (
     normalize_publication_report_rows,
 )
 from ...base import BaseHandler
-from ..valency import VALENCY_ANNOTATION_PREFIX
+from ..source_publication_report import VALENCY_ANNOTATION_PREFIX
 
 
 class PublicationReportsHandler(BaseHandler):

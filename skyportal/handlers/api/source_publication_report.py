@@ -1,4 +1,4 @@
-"""API handler to draft, package, and submit public GCN-style analyses to Valency Hub (CLI v1)."""
+"""API handler to draft, review, and publish single-source reports (TNS AstroNotes, GCN Circulars, and Valency Hub)."""
 
 from __future__ import annotations
 
@@ -82,7 +82,7 @@ from .public_pages.public_source_page import (
 from .source import get_source
 
 _, cfg = load_env()
-log = make_log("api/valency")
+log = make_log("api/source_publication_report")
 
 VALENCY_ANNOTATION_PREFIX = "valency:"
 
@@ -112,7 +112,7 @@ def top_classification(classifications):
     return ranked[0]["classification"] if ranked else None
 
 
-class ValencyAuthor(BaseModel):
+class PublicationAuthor(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
     name: str | None = None
@@ -125,7 +125,7 @@ class ValencyAuthor(BaseModel):
     me: bool | None = None
 
 
-class ValencyDraftOverrides(BaseModel):
+class PublicationDraftOverrides(BaseModel):
     """Optional astronomer edits applied on top of (or instead of) an AI draft."""
 
     model_config = ConfigDict(extra="forbid")
@@ -140,7 +140,7 @@ class ValencyDraftOverrides(BaseModel):
     machine_contribution: dict[str, Any] | None = None
 
 
-class ValencyDraftPostBody(BaseModel):
+class SourcePublicationReportPostBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     action: Literal[
@@ -194,8 +194,8 @@ class ValencyDraftPostBody(BaseModel):
     primary_field: str = VALENCY_DEFAULT_PRIMARY_FIELD
     secondary_fields: list[str] = Field(default_factory=list)
     topics: list[str] = Field(default_factory=list)
-    authors: list[ValencyAuthor] = Field(default_factory=list)
-    draft_override: ValencyDraftOverrides | None = None
+    authors: list[PublicationAuthor] = Field(default_factory=list)
+    draft_override: PublicationDraftOverrides | None = None
     target_work_id: str | None = Field(
         default=None,
         description="Optional Valency work UUID (or hub.valency.io URL) to submit a new revision against.",
@@ -234,7 +234,7 @@ class ValencyDraftPostBody(BaseModel):
     post_comment: bool = True
 
 
-class ValencyRecordPutBody(BaseModel):
+class PublicationRecordPutBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     work_ref: str = Field(
@@ -1076,7 +1076,7 @@ def _upsert_publication_annotation(
     return record, is_update, version
 
 
-def _normalize_override(override: ValencyDraftOverrides) -> dict[str, Any]:
+def _normalize_override(override: PublicationDraftOverrides) -> dict[str, Any]:
     sections = {
         key: (override.sections.get(key) or "").strip()
         for key, _heading in SECTION_ORDER
@@ -1116,7 +1116,7 @@ def _normalize_override(override: ValencyDraftOverrides) -> dict[str, Any]:
     }
 
 
-class ValencyAnalysisHandler(BaseHandler):
+class SourcePublicationReportHandler(BaseHandler):
     @auth_or_token
     async def get(self, obj_id: str):
         """
@@ -1194,7 +1194,7 @@ class ValencyAnalysisHandler(BaseHandler):
         )
 
     @permissions(["Manage sources"])
-    async def post(self, obj_id: str, *, body: ValencyDraftPostBody = None):
+    async def post(self, obj_id: str, *, body: SourcePublicationReportPostBody = None):
         """
         ---
         summary: Draft, export, dry-run validate, or submit a GCN-style draft to Valency Hub (CLI v1)
@@ -1206,7 +1206,7 @@ class ValencyAnalysisHandler(BaseHandler):
               application/json:
                 schema: Success
         """
-        body = self.parse_body(ValencyDraftPostBody)
+        body = self.parse_body(SourcePublicationReportPostBody)
         try:
             norm_license = normalize_license(body.license)
         except ValueError as exc:
@@ -1715,7 +1715,7 @@ class ValencyAnalysisHandler(BaseHandler):
         return self.success(data=response_data)
 
     @permissions(["Manage sources"])
-    async def put(self, obj_id: str, *, body: ValencyRecordPutBody = None):
+    async def put(self, obj_id: str, *, body: PublicationRecordPutBody = None):
         """
         ---
         summary: Record a published Valency Hub work permalink on a source
@@ -1727,7 +1727,7 @@ class ValencyAnalysisHandler(BaseHandler):
               application/json:
                 schema: Success
         """
-        body = self.parse_body(ValencyRecordPutBody)
+        body = self.parse_body(PublicationRecordPutBody)
         try:
             parsed = parse_valency_work_ref(body.work_ref)
         except ValueError as exc:
