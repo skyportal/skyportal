@@ -353,15 +353,24 @@ def answer(
     trace, model = [], None
 
     deadline = time.monotonic() + ANSWER_TIMEOUT
-    tools_deadline = deadline - min(30.0, ANSWER_TIMEOUT / 4)
+    reserve = min(30.0, ANSWER_TIMEOUT / 4)
+    tools_deadline = deadline - reserve
     # One round-trip can ask for several tools at once, so count the calls
     # themselves. Counting round-trips lets a paging model run four times over.
     calls_made = 0
     while calls_made < MAX_TOOL_CALLS:
-        if (left := remaining(tools_deadline)) is None:
+        if (left := remaining(tools_deadline, floor=reserve)) is None:
             log("out of time before the model finished; answering from what it has")
             break
-        message = chat(messages, tools, timeout=left, preferred_model=preferred_model)
+        try:
+            message = chat(
+                messages, tools, timeout=left, preferred_model=preferred_model
+            )
+        except SWITCH_ERRORS:
+            if not trace:
+                raise
+            log("a round ran out of time; answering from what it has")
+            break
         model = message.pop("model", None) or model
         calls = message.get("tool_calls") or []
         if not calls:
@@ -417,7 +426,12 @@ def answer(
         return OUT_OF_TIME, trace, proposal(trace), model
     # No tools on the last word, or the model asks for another instead of
     # answering and the reply comes back empty.
-    last = chat(messages, [], timeout=left, preferred_model=preferred_model)
+    try:
+        last = chat(messages, [], timeout=left, preferred_model=preferred_model)
+    except SWITCH_ERRORS:
+        if not trace:
+            raise
+        return OUT_OF_TIME, trace, proposal(trace), model
     text = without_tool_list(last.get("content"))
     return text, trace, proposal(trace), last.get("model") or model
 
