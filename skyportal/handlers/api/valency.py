@@ -40,6 +40,11 @@ from ...utils.paper_corner import (
     search_valency_papers,
     valency_search_enabled,
 )
+from ...utils.publication_review import (
+    evaluate_review_gate,
+    review_and_revise_draft,
+    review_publication,
+)
 from ...utils.valency import (
     DEFAULT_AI_CREDIT_ROLES,
     SECTION_ORDER,
@@ -185,6 +190,13 @@ class ValencyDraftPostBody(BaseModel):
         default=None,
         description="Optional per-request Valency Hub CLI personal access token (never logged or stored).",
     )
+    include_curated_references: bool = True
+    review_channel: Literal["valency", "astronote", "gcn_circular"] = "valency"
+    review_mode: Literal["off", "advisory", "gate"] | None = None
+    run_agentic_review: bool = False
+    auto_revise: bool = False
+    override_review: bool = False
+    override_reason: str | None = None
     post_comment: bool = True
 
 
@@ -1182,6 +1194,7 @@ class ValencyAnalysisHandler(BaseHandler):
                 literature=literature,
                 annotations=catalog_annotations,
                 include_summary=body.include_summary,
+                include_curated_references=body.include_curated_references,
                 public_page_url=public_page_url,
             ),
         )
@@ -1234,6 +1247,36 @@ class ValencyAnalysisHandler(BaseHandler):
                 log(f"Valency assistant drafting failed for {obj_id}: {exc}")
                 return self.error(f"Assistant drafting failed: {exc}", status=502)
 
+        effective_review_mode = str(
+            body.review_mode or valency_cfg.get("review_mode") or "advisory"
+        )
+        use_agentic_reviewer = bool(
+            body.run_agentic_review
+            or body.auto_revise
+            or (
+                effective_review_mode == "gate"
+                and bool(valency_cfg.get("agentic_review_on_gate", True))
+            )
+        )
+        if (
+            body.action == "draft"
+            and body.auto_revise
+            and body.draft_override is None
+            and effective_review_mode != "off"
+        ):
+            draft, pre_review = await IOLoop.current().run_in_executor(
+                None,
+                lambda: review_and_revise_draft(
+                    body.review_channel,
+                    draft,
+                    facts,
+                    assistant_cfg=assistant_cfg,
+                    max_revisions=1,
+                ),
+            )
+        else:
+            pre_review = None
+
         try:
             bundle = await IOLoop.current().run_in_executor(
                 None,
@@ -1262,6 +1305,31 @@ class ValencyAnalysisHandler(BaseHandler):
             log(f"Valency bundle build failed for {obj_id}: {exc}")
             return self.error(f"Failed to build Valency bundle: {exc}", status=400)
 
+        if effective_review_mode != "off":
+            review = await IOLoop.current().run_in_executor(
+                None,
+                lambda: review_publication(
+                    body.review_channel,
+                    draft,
+                    facts,
+                    assistant_cfg=assistant_cfg,
+                    use_agentic_reviewer=use_agentic_reviewer and pre_review is None,
+                    n_tables=bundle.get("n_tables", 0),
+                    n_figures=bundle.get("n_figures", 0),
+                ),
+            )
+            if pre_review is not None:
+                review["revisions_applied"] = pre_review.get("revisions_applied", 0)
+                review["review_history"] = pre_review.get("review_history") or []
+        else:
+            review = None
+        review_gate = evaluate_review_gate(
+            review,
+            mode=effective_review_mode,
+            override_review=body.override_review,
+            override_reason=body.override_reason,
+        )
+
         publisher = get_valency_publisher(
             cfg,
             token_override=body.hub_token,
@@ -1285,6 +1353,8 @@ class ValencyAnalysisHandler(BaseHandler):
             "valency_toml": bundle["valency_toml"],
             "metadata": bundle["metadata"],
             "verification": bundle["verification"],
+            "review": review,
+            "review_gate": review_gate,
             "filename": bundle["filename"],
             "dir_name": bundle["dir_name"],
             "size_bytes": bundle["size_bytes"],
@@ -1308,6 +1378,12 @@ class ValencyAnalysisHandler(BaseHandler):
             ).decode("ascii")
 
         if body.action in ("dry_run", "publish", "resolve_integrity"):
+            if body.action == "publish" and not review_gate["allowed"]:
+                return self.error(
+                    review_gate["reason"],
+                    status=422,
+                    data={"review": review, "review_gate": review_gate},
+                )
             is_dry_run = body.action == "dry_run"
             if (
                 body.action in ("dry_run", "resolve_integrity")

@@ -1,0 +1,290 @@
+"""Standalone unit tests for curated_references and publication_review.
+
+Exercises both modules without importing Valency-specific code, covering:
+- Curated Tier 1 (method/instrument/software) & Tier 2 (transient class) citations
+- Deduplication against dynamic literature hits and cite-used bibliography pruning
+- Deterministic pre-flight + adversarial agentic referee + bounded revision loop
+  across Valency, TNS AstroNote, GCN Circular, TNS discovery, and TNS classification
+- Gate policy enforcement (off | advisory | gate + human override audit)
+"""
+
+from __future__ import annotations
+
+import json
+
+from skyportal.utils.curated_references import (
+    format_curated_reference_block,
+    load_curated_references,
+    merge_literature_references,
+    prune_and_renumber_references,
+    select_curated_references,
+)
+from skyportal.utils.publication_review import (
+    evaluate_review_gate,
+    review_and_revise_draft,
+    review_publication,
+    run_deterministic_preflight,
+)
+
+
+def test_curated_references_tier1_tier2_selection_dedup_and_pruning():
+    """Method triggers, transient-class packs, deduplication, and cite-used pruning work end-to-end."""
+    catalog = load_curated_references()
+    assert len(catalog) >= 25
+    assert all(entry.get("title") and entry.get("summary") for entry in catalog)
+
+    # TDE source with SMBH sigma_*, [O III], AllWISE, Fundamental Plane, and ZTF phot.
+    tde_facts = {
+        "ebv": 0.02,
+        "instruments": ["ZTF"],
+        "bands": [{"filter": "ztfg"}],
+        "classifications": [{"classification": "TDE"}],
+        "smbh": {"log_mbh_sigma": 8.76, "log_mbh_mgal": 8.81},
+        "host_spectroscopy": {
+            "oiii_5007_limit_erg_s": 1.2e40,
+            "wise_w1_minus_w2": 0.29,
+        },
+        "xray_radio_diagnostics": {
+            "radio_jet_constraints": {
+                "fp_predicted_log_lr": 39.2,
+                "j1644_like_jet_disfavored": True,
+            }
+        },
+    }
+    selected = select_curated_references(tde_facts)
+    keys = {r["curated_key"] for r in selected}
+    # Tier 1 method/survey citations triggered automatically
+    assert "kormendy_ho_2013" in keys
+    assert "yao_2023_tde" in keys
+    assert "heckman_2004_oiii_agn" in keys
+    assert "stern_2012_wise_agn" in keys
+    assert "gultekin_2019_fp" in keys
+    assert "bellm_2019_ztf" in keys
+    assert "coughlin_2023_skyportal" in keys
+    # Tier 2 TDE canonical pack included (and FBOT/SN Ia packs NOT included)
+    assert "yao_2026_featureless_tde" in keys
+    assert "hammerstein_2023_ztf_tde" in keys
+    assert "perley_2026_2024wpp" not in keys
+    assert "phillips_1993_snia" not in keys
+
+    # Merge with dynamic hit duplicating Yao et al. (2026) by arXiv ID -> deduplicated cleanly.
+    dynamic = [
+        {
+            "title": "AT2024lhc and AT2024kmq in the Landscape of Featureless TDEs",
+            "year": "2026",
+            "arxiv_id": "2602.21624v1",
+            "authors": ["Y. Yao"],
+            "source": "valency",
+        }
+    ]
+    merged = merge_literature_references(dynamic, selected)
+    arxiv_2602 = [r for r in merged if "2602.21624" in str(r.get("arxiv_id") or "")]
+    assert len(arxiv_2602) == 1
+
+    block = format_curated_reference_block(merged)
+    assert "[1]" in block and "[method]" in block
+
+    # Prune unused Tier 2 class papers while keeping cited [1] and Tier 1 methods, renumbering cleanly.
+    draft = {
+        "abstract": "We report a luminous featureless TDE consistent with [1].",
+        "sections": {"interpretation": "The black hole mass follows [2]."},
+    }
+    pruned_draft, pruned_lit = prune_and_renumber_references(
+        draft, merged, keep_method_refs=True
+    )
+    assert len(pruned_lit) < len(merged)
+    assert "[1]" in pruned_draft["abstract"]
+    assert all(
+        r["source"] == "curated_method" or r["arxiv_id"] == "2602.21624v1"
+        for r in pruned_lit
+    )
+
+
+def test_deterministic_preflight_across_valency_astronote_gcn_and_tns():
+    """Deterministic Stage-1 pre-flight catches channel-specific blockers across all 5 channels."""
+    # 1. Valency draft with out-of-range citation and bad redshift -> blockers
+    val_findings = run_deterministic_preflight(
+        "valency",
+        {
+            "title": "Analysis of ZTF24test",
+            "abstract": "At z = 1.950 we observe [9] in Figure 4.",
+            "sections": {
+                "discovery_and_observations": "Detected by ZTF.",
+                "interpretation": "",
+            },
+        },
+        {
+            "obj_id": "ZTF24test",
+            "redshift": 0.15,
+            "literature": [{"title": "Ref 1", "year": "2024"}],
+        },
+        n_tables=1,
+        n_figures=1,
+    )
+    cats = {(f["severity"], f["category"]) for f in val_findings}
+    assert ("blocker", "citation") in cats
+    assert ("blocker", "data_integrity") in cats
+    assert ("major", "figure") in cats
+    assert ("major", "policy") in cats
+
+    # 2. TNS AstroNote missing object identifier -> major finding
+    an_findings = run_deterministic_preflight(
+        "astronote",
+        {
+            "title": "Optical Follow-up",
+            "body": "We observed a blue transient at z = 0.087.",
+        },
+        {"obj_id": "ZTF24wpp", "tns_name": "AT 2024wpp", "redshift": 0.0868},
+    )
+    assert any("Missing transient identifier" in f["claim"] for f in an_findings)
+
+    # 3. GCN Circular clean pass
+    gcn_findings = run_deterministic_preflight(
+        "gcn_circular",
+        {
+            "title": "LIGO/Virgo/KAGRA S240501a: ZTF optical follow-up",
+            "abstract": "We observed 82% of the localization probability.",
+            "sections": {"event_overview": "No viable kilonova counterpart found."},
+        },
+        {"dateobs": "2024-05-01T12:00:00", "literature": []},
+    )
+    assert gcn_findings == []
+
+    # 4. TNS AT discovery report contaminated by pre-outburst forced-photometry spike -> blocker
+    tns_rep_findings = run_deterministic_preflight(
+        "tns_report",
+        {
+            "ra": 180.5,
+            "dec": 35.4,
+            "discovery_mjd": 58522.5,
+            "photometry": [{"mjd": 58522.5, "mag": 21.4}],
+        },
+        {
+            "diagnostics": {"n_pre_outburst_filtered": 3},
+            "first_detection": {"mjd": 60470.0},
+        },
+    )
+    assert any(
+        f["severity"] == "blocker" and "predates real outburst" in f["claim"]
+        for f in tns_rep_findings
+    )
+
+    # 5. TNS classification claiming normal SN Ia at M = -22.1 -> physics blocker
+    tns_cls_findings = run_deterministic_preflight(
+        "tns_classification",
+        {
+            "classification": "SN Ia",
+            "redshift": 0.25,
+            "spectrum": {"filename": "spec.ascii"},
+        },
+        {"redshift": 0.25, "peak_abs_mag": -22.1},
+    )
+    assert any(
+        f["severity"] == "blocker" and f["category"] == "physics"
+        for f in tns_cls_findings
+    )
+
+
+def test_agentic_referee_bounded_revision_and_gate_policy():
+    """Adversarial referee, 1-pass auto-revision, and off/advisory/gate + human override work."""
+    facts = {
+        "obj_id": "ZTF24lhc",
+        "redshift": 0.2045,
+        "facts_text": "Object ZTF24lhc (AT 2024lhc) at z = 0.2045, nuclear featureless blue flare.",
+        "literature": [
+            {"title": "Yao et al. 2026", "year": "2026", "arxiv_id": "2602.21624"}
+        ],
+    }
+    initial_draft = {
+        "title": "ZTF24lhc: Featureless TDE",
+        "abstract": "ZTF24lhc at z = 0.2045 is definitely a TDE [1].",
+        "sections": {
+            "discovery_and_observations": "Detected by ZTF.",
+            "interpretation": "It must be a TDE.",
+        },
+    }
+
+    # Mock adversarial referee: pass 1 asks for revision (caveat AGN/SLSN), pass 2 approves.
+    calls = {"rev": 0}
+
+    def _mock_referee(_messages):
+        calls["rev"] += 1
+        if calls["rev"] == 1:
+            return json.dumps(
+                {
+                    "verdict": "revise",
+                    "summary": "Draft overstates certainty without mentioning AGN/SLSN caveats.",
+                    "findings": [
+                        {
+                            "severity": "major",
+                            "category": "physics",
+                            "claim": "definitely a TDE",
+                            "evidence": "Featureless nuclear transients require noting AGN/SLSN alternatives.",
+                            "suggested_fix": "Qualify as candidate featureless TDE and note [O III]/WISE AGN limits.",
+                        }
+                    ],
+                    "auto_fixable": True,
+                    "revision_instructions": "Temper certainty and note AGN/SLSN caveats.",
+                }
+            )
+        return json.dumps(
+            {
+                "verdict": "approve",
+                "summary": "Caveats addressed cleanly; all claims grounded in facts.",
+                "findings": [],
+                "auto_fixable": False,
+                "revision_instructions": "",
+            }
+        )
+
+    def _mock_reviser(_messages):
+        return json.dumps(
+            {
+                "title": "ZTF24lhc: Luminous Featureless TDE Candidate",
+                "abstract": "ZTF24lhc at z = 0.2045 is a candidate featureless TDE [1]; AGN and SLSN alternatives are discussed.",
+                "sections": {
+                    "discovery_and_observations": "Detected by ZTF.",
+                    "interpretation": "Consistent with a featureless TDE [1], with archival AGN limits disfavoring a radiative AGN.",
+                },
+            }
+        )
+
+    revised_draft, final_review = review_and_revise_draft(
+        "astronote",
+        initial_draft,
+        facts,
+        max_revisions=1,
+        reviewer_callable=_mock_referee,
+        reviser_callable=_mock_reviser,
+    )
+    assert final_review["verdict"] == "approve"
+    assert final_review["revisions_applied"] == 1
+    assert len(final_review["review_history"]) == 2
+    assert "Candidate" in revised_draft["title"]
+
+    # Gate policy enforcement on a blocked TNS classification review
+    blocked_review = review_publication(
+        "tns_classification",
+        {"classification": "SN Ia", "redshift": 0.25, "spectrum": {"id": 1}},
+        {"redshift": 0.25, "peak_abs_mag": -22.2},
+        use_agentic_reviewer=False,
+    )
+    assert blocked_review["verdict"] == "block"
+    assert evaluate_review_gate(blocked_review, mode="off")["allowed"] is True
+    assert evaluate_review_gate(blocked_review, mode="advisory")["allowed"] is True
+    assert evaluate_review_gate(blocked_review, mode="gate")["allowed"] is False
+    # Override without reason is still rejected; override with logged reason is allowed
+    assert (
+        evaluate_review_gate(blocked_review, mode="gate", override_review=True)[
+            "allowed"
+        ]
+        is False
+    )
+    overridden = evaluate_review_gate(
+        blocked_review,
+        mode="gate",
+        override_review=True,
+        override_reason="Confirmed super-Chandrasekhar SN Ia-CSM by spectroscopic team.",
+    )
+    assert overridden["allowed"] is True
+    assert overridden["overridden"] is True

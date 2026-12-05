@@ -27,6 +27,12 @@ from baselayer.log import make_log
 
 from .assistant import chat_payload
 from .cosmology import establish_cosmology
+from .curated_references import (
+    format_curated_reference_block,
+    merge_literature_references,
+    prune_and_renumber_references,
+    select_curated_references,
+)
 from .transient_diagnostics import (
     TDE_COMPARISON_SAMPLE,
     _extinction_a_over_ebv,
@@ -2428,6 +2434,7 @@ def extract_source_facts(
     annotations: list[dict[str, Any]] | None = None,
     host_properties: dict[str, Any] | None = None,
     include_summary: bool = True,
+    include_curated_references: bool = True,
     public_page_url: str | None = None,
 ) -> dict[str, Any]:
     """Compute verified, public-scoped facts about a source for drafting."""
@@ -3115,29 +3122,31 @@ def extract_source_facts(
         for cmt in agent_comment_summaries:
             lines.append(f"  - [{cmt['origin']}]: {cmt['text']}")
 
-    if literature_summaries:
-        lines.append(
-            "Related Literature retrieved via Valency Bond (cite inline as [1], [2], ... if relevant):"
+    if include_curated_references:
+        curated_probe = {
+            "ebv": ebv,
+            "diagnostics": diagnostics,
+            "multiwavelength": multiwavelength,
+            "grb_prompt": grb_prompt,
+            "smbh": smbh,
+            "xray_radio_diagnostics": xray_radio_diag,
+            "host_spectroscopy": host_spectroscopy,
+            "radio_ssa_evolution": radio_ssa_evolution,
+            "classifications": class_summaries,
+            "gcn_events": gcn_summaries,
+            "analyses": analysis_summaries,
+            "instruments": sorted(instruments),
+            "bands": band_summaries,
+        }
+        curated_refs = select_curated_references(curated_probe)
+        literature_summaries = merge_literature_references(
+            literature_summaries, curated_refs
         )
-        for idx, paper in enumerate(literature_summaries, start=1):
-            auth = ", ".join(paper["authors"]) if paper["authors"] else "et al."
-            yr = f" ({paper['year']})" if paper.get("year") else ""
-            ref_id = (
-                f"arXiv:{paper['arxiv_id']}"
-                if paper.get("arxiv_id")
-                else (
-                    paper.get("bibcode")
-                    or paper.get("valency_id")
-                    or paper.get("url")
-                    or ""
-                )
-            )
-            abs_part = (
-                f" — Abstract: {paper['abstract']}" if paper.get("abstract") else ""
-            )
-            lines.append(
-                f'  [{idx}] {auth}{yr}: "{paper["title"]}" {ref_id}{abs_part}'.strip()
-            )
+
+    if literature_summaries:
+        ref_block = format_curated_reference_block(literature_summaries)
+        if ref_block:
+            lines.extend(ref_block.splitlines())
 
     if diagnostics.get("characteristic_duration"):
         cd = diagnostics["characteristic_duration"]
@@ -6839,9 +6848,33 @@ def build_valency_bundle(
         analysis_figure_bytes[fig_path] = bytes(raw_bytes)
         analysis_figures.append({"path": fig_path, "caption": caption})
 
+    # Prune unused Tier-2 canonical references while preserving all cited refs,
+    # dynamic literature hits, and Tier-1 method citations actually used.
+    render_draft = draft
+    render_facts = facts
+    lit_in = facts.get("literature") or []
+    if any(p.get("source") == "curated_class" for p in lit_in):
+        render_draft, pruned_lit = prune_and_renumber_references(
+            draft, lit_in, keep_method_refs=True
+        )
+        # Also retain any explicitly supplied dynamic literature hits when no
+        # inline citations were written yet (e.g. template fallback drafts).
+        if not any(
+            p.get("source") not in ("curated_method", "curated_class")
+            for p in pruned_lit
+        ):
+            dyn_hits = [
+                p
+                for p in lit_in
+                if p.get("source") not in ("curated_method", "curated_class")
+            ]
+            if dyn_hits:
+                pruned_lit = merge_literature_references(dyn_hits, pruned_lit)
+        render_facts = {**facts, "literature": pruned_lit}
+
     latex = render_valency_latex(
-        draft,
-        facts,
+        render_draft,
+        render_facts,
         authors=authors,
         license_name=norm_license,
         acknowledgments=acknowledgments,
@@ -6885,7 +6918,7 @@ def build_valency_bundle(
         + len(analysis_figures)
     )
     verification = verify_valency_draft(
-        draft, facts, n_tables=n_tables, n_figures=n_figures
+        render_draft, render_facts, n_tables=n_tables, n_figures=n_figures
     )
     answers = build_cli_v1_answers(
         draft,
@@ -7002,6 +7035,8 @@ def build_valency_bundle(
         "answers": answers,
         "metadata": metadata,
         "verification": verification,
+        "n_tables": n_tables,
+        "n_figures": n_figures,
         "has_lightcurve_plot": plot_bytes is not None,
         "has_spectra_plot": spectra_plot_bytes is not None,
         "has_cutout_plot": cutout_plot_bytes is not None,

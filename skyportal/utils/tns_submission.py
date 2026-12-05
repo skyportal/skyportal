@@ -950,3 +950,46 @@ def check_classification_report(submission_id, sharing_service):
         return None, response, f"Classification report not accepted: {feedback}"
 
     return None, response, None
+
+
+def review_tns_submission(
+    channel,
+    payload,
+    facts=None,
+    *,
+    assistant_cfg=None,
+    mode="advisory",
+    use_agentic_reviewer=False,
+    override_review=False,
+    override_reason=None,
+):
+    """Run deterministic + optional agentic pre-flight review for a TNS report,
+    TNS classification, or TNS AstroNote before outbound dispatch."""
+    from skyportal.utils.publication_review import (
+        evaluate_review_gate,
+        review_publication,
+    )
+
+    if channel not in ("tns_report", "tns_classification", "astronote"):
+        raise ValueError(
+            f"Invalid TNS review channel {channel!r}; expected 'tns_report', "
+            "'tns_classification', or 'astronote'."
+        )
+
+    eff_cfg = (
+        assistant_cfg if assistant_cfg is not None else (cfg.get("app.assistant") or {})
+    )
+    review = review_publication(
+        channel,
+        payload,
+        facts,
+        assistant_cfg=eff_cfg,
+        use_agentic_reviewer=bool(use_agentic_reviewer),
+    )
+    gate = evaluate_review_gate(
+        review,
+        mode=mode,
+        override_review=override_review,
+        override_reason=override_reason,
+    )
+    return {"review": review, "gate": gate}

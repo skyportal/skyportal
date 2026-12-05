@@ -10,6 +10,11 @@ import zipfile
 from datetime import UTC, datetime
 from typing import Any
 
+from .curated_references import (
+    format_curated_reference_block,
+    merge_literature_references,
+    select_curated_references,
+)
 from .valency import (
     DEFAULT_AI_CREDIT_ROLES,
     MAX_ARCHIVE_BYTES,
@@ -167,6 +172,7 @@ def extract_gcn_event_facts(
     candidates: list[dict[str, Any]] | None = None,
     candidate_status_counts: dict[str, int] | None = None,
     literature: list[dict[str, Any]] | None = None,
+    include_curated_references: bool = True,
 ) -> dict[str, Any]:
     """Compile verified multi-messenger trigger, localization, coverage, and candidate facts."""
     dateobs_raw = gcn_event.get("dateobs")
@@ -330,12 +336,13 @@ def extract_gcn_event_facts(
         lines.append("  - " + " ".join(bits))
     if summary_text:
         lines.append(f"Existing Event Summary: {summary_text}")
+    if include_curated_references:
+        curated_refs = select_curated_references({"dateobs": dateobs, "tags": tags})
+        lit_summaries = merge_literature_references(lit_summaries, curated_refs)
     if lit_summaries:
-        lines.append("Related Literature (cite inline as [1], [2], ...):")
-        for idx, paper in enumerate(lit_summaries, start=1):
-            auth = ", ".join(paper["authors"]) if paper["authors"] else "et al."
-            yr = f" ({paper['year']})" if paper.get("year") else ""
-            lines.append(f'  [{idx}] {auth}{yr}: "{paper["title"]}"')
+        ref_block = format_curated_reference_block(lit_summaries)
+        if ref_block:
+            lines.extend(ref_block.splitlines())
 
     return {
         "scope": "gcn_event",
