@@ -8,6 +8,7 @@ import Dialog from "@mui/material/Dialog";
 import DialogActions from "@mui/material/DialogActions";
 import DialogContent from "@mui/material/DialogContent";
 import DialogTitle from "@mui/material/DialogTitle";
+import Typography from "@mui/material/Typography";
 
 import {
   TrackAnalysis,
@@ -18,6 +19,7 @@ import {
   useMeasureTrackCutoutsMutation,
   useMeasureTrackGeometryMutation,
 } from "../../ducks/moving_object_track";
+import KnownObjectChip, { sbdbUrl } from "./KnownObjectChip";
 import TrackMPCSubmit from "./TrackMPCSubmit";
 import TrackVettingPanel from "./TrackVettingPanel";
 
@@ -51,9 +53,9 @@ const TrackCandidateSummary = ({
     survey,
   });
   const [measureGeometry] = useMeasureTrackGeometryMutation();
-  const [measureCutouts, { isLoading: measuring }] =
-    useMeasureTrackCutoutsMutation();
+  const [measureCutouts] = useMeasureTrackCutoutsMutation();
   const [geometry, setGeometry] = useState<TrackAnalysis | null>(null);
+  const [vettingOpen, setVettingOpen] = useState(false);
   const [vetting, setVetting] = useState<TrackMeasurement | null>(null);
   const { data: known } = useGetTrackKnownObjectQuery(trackId);
   const [checkKnown] = useCheckTrackKnownObjectMutation();
@@ -84,7 +86,14 @@ const TrackCandidateSummary = ({
 
   if (!track) return null;
 
+  const closeVetting = () => {
+    setVettingOpen(false);
+    setVetting(null);
+  };
+
   const openVetting = async () => {
+    setVetting(null);
+    setVettingOpen(true);
     if (!known && !checking) {
       setChecking(true);
       checkKnown({ trackId, broker_id: brokerId, survey })
@@ -100,7 +109,7 @@ const TrackCandidateSummary = ({
         }).unwrap(),
       );
     } catch {
-      setVetting(null);
+      closeVetting();
     }
   };
 
@@ -136,6 +145,11 @@ const TrackCandidateSummary = ({
         <Chip
           size="small"
           color="error"
+          component="a"
+          href={sbdbUrl(track.designation)}
+          target="_blank"
+          rel="noopener noreferrer"
+          clickable
           label={`known: ${track.designation}`}
         />
       )}
@@ -208,35 +222,15 @@ const TrackCandidateSummary = ({
           title="Detections your streams do not cover, so this arc is partial"
         />
       )}
-      {known && (
-        <Chip
-          size="small"
-          color={
-            !known.verified ? "warning" : known.known ? "error" : "success"
-          }
-          label={
-            !known.verified
-              ? "check failed"
-              : known.known
-                ? `known: ${known.matches[0]?.name ?? "yes"}`
-                : "nothing known"
-          }
-          title={known.reason}
-        />
-      )}
-      <Button size="small" onClick={openVetting} disabled={measuring}>
-        {measuring ? <CircularProgress size="0.9rem" /> : "Vet cutouts"}
+      <KnownObjectChip verdict={known} checking={checking} />
+      <Button size="small" onClick={openVetting}>
+        Vet cutouts
       </Button>
 
-      <Dialog
-        open={vetting != null}
-        onClose={() => setVetting(null)}
-        maxWidth="lg"
-        fullWidth
-      >
+      <Dialog open={vettingOpen} onClose={closeVetting} maxWidth="lg" fullWidth>
         <DialogTitle>Vetting {track.id}</DialogTitle>
         <DialogContent>
-          {vetting && (
+          {vetting ? (
             <TrackVettingPanel
               track={track}
               measurement={vetting}
@@ -251,9 +245,24 @@ const TrackCandidateSummary = ({
                 )
               }
             />
+          ) : (
+            <Box
+              sx={{
+                display: "flex",
+                flexDirection: "column",
+                alignItems: "center",
+                gap: "0.75rem",
+                paddingY: "4rem",
+              }}
+            >
+              <CircularProgress />
+              <Typography sx={{ fontSize: "0.8rem", color: "text.secondary" }}>
+                Measuring {track.detections.length} cutouts
+              </Typography>
+            </Box>
           )}
         </DialogContent>
-        {MPC_SURVEYS.includes(survey) && (
+        {vetting && MPC_SURVEYS.includes(survey) && (
           <DialogActions>
             <TrackMPCSubmit
               trackId={track.id}
