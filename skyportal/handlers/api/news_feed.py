@@ -18,6 +18,7 @@ from ...models import (
     Photometry,
     Source,
     Spectrum,
+    User,
     basic_user_display_info,
 )
 from ...utils.data_access import team_scoped_group_ids
@@ -28,6 +29,9 @@ from ..base import BaseHandler
 # costs about a second on a large instance. Widened only when a window comes
 # up short, so a quiet group still fills its feed.
 FEED_WINDOWS_DAYS = (30, 365, None)
+
+# The account TNS retrieval and broker auto-saves run as.
+SYSTEM_USER_ID = 1
 
 
 class NewsFeedHandler(BaseHandler):
@@ -130,11 +134,20 @@ class NewsFeedHandler(BaseHandler):
                 window_days,
                 include_bot_comments,
                 include_ml_classifications,
+                include_automatic_saves,
             ):
                 stmt = model.select(self.associated_user_object).options(
                     *loader_options.get(model, [])
                 )
-                if model == Photometry:
+                if model == Source and not include_automatic_saves:
+                    stmt = stmt.where(
+                        Source.saved_by_id.not_in(
+                            sa.select(User.id).where(
+                                or_(User.id == SYSTEM_USER_ID, User.is_bot.is_(True))
+                            )
+                        )
+                    )
+                elif model == Photometry:
                     stmt = stmt.where(
                         or_(
                             Photometry.followup_request_id.isnot(None),
@@ -203,7 +216,10 @@ class NewsFeedHandler(BaseHandler):
                     classifications_by_obj[c.obj_id].append(c)
 
             async def fetch_newest(
-                model, include_bot_comments=False, include_ml_classifications=False
+                model,
+                include_bot_comments=False,
+                include_ml_classifications=False,
+                include_automatic_saves=False,
             ):
                 newest = []
                 windows = list(FEED_WINDOWS_DAYS)
@@ -214,6 +230,7 @@ class NewsFeedHandler(BaseHandler):
                         window_days,
                         include_bot_comments,
                         include_ml_classifications,
+                        include_automatic_saves,
                     )
                     fetch_result = await session.scalars(stmt)
                     newest = fetch_result.unique().all()
@@ -258,7 +275,14 @@ class NewsFeedHandler(BaseHandler):
                 .get("categories", {})
                 .get("sources", True)
             ):
-                sources = await fetch_newest(Source)
+                include_automatic_saves = (
+                    preferences.get("newsFeed", {})
+                    .get("categories", {})
+                    .get("includeAutomaticSaves", False)
+                )
+                sources = await fetch_newest(
+                    Source, include_automatic_saves=include_automatic_saves
+                )
                 source_seen = set()
                 # Iterate in reverse so that we arrive at re-saved sources second
                 for s in reversed(sources):
