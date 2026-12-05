@@ -52,10 +52,12 @@ from ...utils.valency_reports import (
 from ..base import BaseHandler
 from .public_pages.public_source_page import get_classifications
 from .valency import (
+    PUBLICATION_DRAFT_PREFIX,
     VALENCY_ANNOTATION_PREFIX,
     ValencyAuthor,
     ValencyDraftOverrides,
     _default_authors,
+    _derive_draft_status,
     _get_public_group,
     peak_photometry,
     top_classification,
@@ -68,9 +70,9 @@ log = make_log("api/gcn_valency")
 class GcnValencyPostBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    action: Literal["draft", "export", "dry_run", "publish", "resolve_integrity"] = (
-        "draft"
-    )
+    action: Literal[
+        "draft", "review", "export", "dry_run", "publish", "resolve_integrity"
+    ] = "draft"
     group_ids: list[int] = Field(default_factory=list)
     include_rejected: bool = True
     include_literature: bool = False
@@ -143,6 +145,77 @@ def _normalize_gcn_override(override: ValencyDraftOverrides) -> dict[str, Any]:
         "assistant_model": override.assistant_model,
         "machine_contribution": mc,
     }
+
+
+def _save_gcn_draft_record(
+    session,
+    user,
+    dateobs: datetime,
+    draft: dict[str, Any],
+    review: dict[str, Any] | None,
+    review_gate: dict[str, Any] | None,
+    *,
+    status: str,
+    group_id: int | None = None,
+    work_id: str | None = None,
+    url: str | None = None,
+) -> dict[str, Any] | None:
+    report_name = f"{PUBLICATION_DRAFT_PREFIX}gcn_circular"
+    target_gid = group_id
+    if target_gid is None:
+        pub = _get_public_group(session)
+        if pub is not None:
+            target_gid = pub.id
+        elif user.single_user_group is not None:
+            target_gid = user.single_user_group.id
+    if target_gid is None:
+        return None
+
+    now_iso = datetime.now(UTC).isoformat()
+    dateobs_iso = dateobs.isoformat()
+    record = {
+        "scope": "gcn_event",
+        "resource_id": dateobs_iso,
+        "dateobs": dateobs_iso,
+        "channel": "gcn_circular",
+        "title": draft.get("title") or dateobs_iso,
+        "status": status,
+        "draft": draft,
+        "review": review,
+        "review_gate": review_gate,
+        "work_id": work_id,
+        "url": url,
+        "updated_by": user.username,
+        "updated_at": now_iso,
+    }
+    existing = session.scalar(
+        sa.select(GcnReport).where(
+            GcnReport.dateobs == dateobs,
+            GcnReport.report_name == report_name,
+        )
+    )
+    if existing is not None:
+        prev = existing.data if isinstance(existing.data, dict) else {}
+        record = {
+            **prev,
+            **record,
+            "work_id": work_id or prev.get("work_id"),
+            "url": url or prev.get("url"),
+        }
+        existing.data = record
+    else:
+        session.add(
+            GcnReport(
+                dateobs=dateobs,
+                group_id=target_gid,
+                sent_by_id=user.id,
+                report_name=report_name,
+                data=record,
+                published=False,
+            )
+        )
+    session.commit()
+    return record
 
 
 def _record_gcn_publication(
@@ -543,15 +616,15 @@ class GcnValencyAnalysisHandler(BaseHandler):
         use_agentic_reviewer = bool(
             body.run_agentic_review
             or body.auto_revise
+            or body.action == "review"
             or (
                 effective_review_mode == "gate"
                 and bool(valency_cfg.get("agentic_review_on_gate", True))
             )
         )
         if (
-            body.action == "draft"
+            body.action in ("draft", "review")
             and body.auto_revise
-            and body.draft_override is None
             and effective_review_mode != "off"
         ):
             draft, pre_review = await IOLoop.current().run_in_executor(
@@ -741,6 +814,28 @@ class GcnValencyAnalysisHandler(BaseHandler):
                         submission_id=publish_result.get("submission_id"),
                         status=publish_result.get("status"),
                     )
+
+        if body.action in ("draft", "review", "export", "publish"):
+            pub_rec = response_data.get("recorded_publication") or {}
+            pub_status = (response_data.get("publish_result") or {}).get("status")
+            try:
+                with self.Session() as session:
+                    _save_gcn_draft_record(
+                        session,
+                        self.associated_user_object,
+                        dateobs_dt,
+                        draft,
+                        review,
+                        review_gate,
+                        status=_derive_draft_status(
+                            review, published_status=pub_status
+                        ),
+                        group_id=body.group_ids[0] if body.group_ids else None,
+                        work_id=pub_rec.get("work_id"),
+                        url=pub_rec.get("url"),
+                    )
+            except Exception as exc:
+                log(f"Failed to persist GCN draft record for {dateobs}: {exc}")
 
         return self.success(data=response_data)
 

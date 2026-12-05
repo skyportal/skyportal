@@ -1003,3 +1003,72 @@ def evaluate_review_gate(
             else "Blocked by pre-publication review gate."
         ),
     }
+
+
+def _report_row_timestamp(row: dict[str, Any]) -> str:
+    return str(
+        row.get("updated_at")
+        or row.get("recorded_at")
+        or row.get("modified")
+        or row.get("created_at")
+        or ""
+    )
+
+
+def normalize_publication_report_rows(
+    source_records: list[dict[str, Any]],
+    gcn_records: list[dict[str, Any]],
+    *,
+    channel: str | None = None,
+) -> list[dict[str, Any]]:
+    """Merge and deduplicate source and GCN draft/publication rows newest-first."""
+    by_key: dict[tuple[str, str, str], dict[str, Any]] = {}
+
+    def _upsert(row: dict[str, Any]) -> None:
+        ch = str(row.get("channel") or "valency")
+        if channel and ch != channel:
+            return
+        key = (str(row.get("scope") or "source"), str(row.get("resource_id") or ""), ch)
+        prev = by_key.get(key)
+        if prev is None:
+            by_key[key] = dict(row)
+            return
+        prev_has_draft = bool(prev.get("draft"))
+        new_has_draft = bool(row.get("draft"))
+        if new_has_draft and not prev_has_draft:
+            by_key[key] = {
+                **prev,
+                **row,
+                "work_id": row.get("work_id") or prev.get("work_id"),
+                "url": row.get("url") or prev.get("url"),
+                "status": (
+                    "published"
+                    if prev.get("status") == "published"
+                    or row.get("status") == "published"
+                    else row.get("status") or prev.get("status")
+                ),
+            }
+        elif _report_row_timestamp(row) >= _report_row_timestamp(prev):
+            by_key[key] = {
+                **prev,
+                **row,
+                "draft": row.get("draft") or prev.get("draft"),
+                "review": row.get("review") or prev.get("review"),
+                "review_gate": row.get("review_gate") or prev.get("review_gate"),
+                "work_id": row.get("work_id") or prev.get("work_id"),
+                "url": row.get("url") or prev.get("url"),
+            }
+        else:
+            prev["work_id"] = prev.get("work_id") or row.get("work_id")
+            prev["url"] = prev.get("url") or row.get("url")
+            if row.get("status") == "published":
+                prev["status"] = "published"
+
+    for rec in source_records:
+        _upsert(rec)
+    for rec in gcn_records:
+        _upsert(rec)
+
+    rows = list(by_key.values())
+    rows.sort(key=_report_row_timestamp, reverse=True)
+    return rows

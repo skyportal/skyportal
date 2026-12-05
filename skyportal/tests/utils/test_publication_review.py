@@ -288,3 +288,80 @@ def test_agentic_referee_bounded_revision_and_gate_policy():
     )
     assert overridden["allowed"] is True
     assert overridden["overridden"] is True
+
+
+def test_publication_report_row_normalization_and_channel_filtering():
+    """Status-page row merger combines draft + published records cleanly across channels."""
+    from skyportal.utils.publication_review import normalize_publication_report_rows
+
+    source_rows = [
+        {
+            "id": "source:ZTF24lhc:valency",
+            "scope": "source",
+            "resource_id": "ZTF24lhc",
+            "channel": "valency",
+            "title": "AT 2024lhc Draft",
+            "status": "needs_revision",
+            "draft": {"title": "AT 2024lhc Draft", "abstract": "...", "sections": {}},
+            "review": {
+                "verdict": "revise",
+                "counts": {"blocker": 0, "major": 1, "minor": 0},
+            },
+            "updated_at": "2026-12-05T10:00:00+00:00",
+        },
+        {
+            "id": "source:ZTF24lhc:valency",
+            "scope": "source",
+            "resource_id": "ZTF24lhc",
+            "channel": "valency",
+            "title": "AT 2024lhc Published",
+            "status": "published",
+            "work_id": "W_123",
+            "url": "https://hub.valency.io/works/W_123",
+            "updated_at": "2026-12-05T11:00:00+00:00",
+        },
+        {
+            "id": "source:ZTF24wpp:astronote",
+            "scope": "source",
+            "resource_id": "ZTF24wpp",
+            "channel": "astronote",
+            "title": "AT 2024wpp AstroNote",
+            "status": "approved",
+            "draft": {
+                "title": "AT 2024wpp AstroNote",
+                "abstract": "...",
+                "sections": {},
+            },
+            "updated_at": "2026-12-05T12:00:00+00:00",
+        },
+    ]
+    gcn_rows = [
+        {
+            "id": "gcn:2026-12-05T08:00:00:gcn_circular",
+            "scope": "gcn_event",
+            "resource_id": "2026-12-05T08:00:00",
+            "channel": "gcn_circular",
+            "title": "S261205a Circular",
+            "status": "draft",
+            "updated_at": "2026-12-05T09:00:00+00:00",
+        }
+    ]
+
+    all_rows = normalize_publication_report_rows(source_rows, gcn_rows)
+    assert [r["resource_id"] for r in all_rows] == [
+        "ZTF24wpp",
+        "ZTF24lhc",
+        "2026-12-05T08:00:00",
+    ]
+    # Merged ZTF24lhc row keeps BOTH the published work URL and the editable draft + review!
+    lhc = all_rows[1]
+    assert lhc["status"] == "published"
+    assert lhc["url"] == "https://hub.valency.io/works/W_123"
+    assert lhc["draft"] is not None
+    assert lhc["review"]["verdict"] == "revise"
+
+    astro_only = normalize_publication_report_rows(
+        source_rows, gcn_rows, channel="astronote"
+    )
+    assert len(astro_only) == 1
+    assert astro_only[0]["resource_id"] == "ZTF24wpp"

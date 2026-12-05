@@ -29,12 +29,15 @@ import {
   useGetValencyStatusQuery,
   useRecordValencyWorkMutation,
   useRunValencyAnalysisMutation,
+  type PublicationReviewChannel,
+  type PublicationReviewMode,
   type ValencyActionPayload,
   type ValencyDraft,
   type ValencyDraftResponse,
   type ValencyRecordPayload,
 } from "../../../ducks/valency";
 import Button from "../../Button";
+import PublicationReviewPanel from "../../valency/PublicationReviewPanel";
 
 interface ValencyPublishProps {
   sourceId: string;
@@ -98,6 +101,13 @@ const ValencyPublish = ({
   const [includeAnalysisPlots, setIncludeAnalysisPlots] = useState(true);
   const [includeAgentComments, setIncludeAgentComments] = useState(true);
   const [includeLiterature, setIncludeLiterature] = useState(false);
+  const [includeCuratedRefs, setIncludeCuratedRefs] = useState(true);
+  const [reviewChannel, setReviewChannel] =
+    useState<PublicationReviewChannel>("valency");
+  const [reviewMode, setReviewMode] =
+    useState<PublicationReviewMode>("advisory");
+  const [overrideReview, setOverrideReview] = useState(false);
+  const [overrideReason, setOverrideReason] = useState("");
   const [analogQuery, setAnalogQuery] = useState("");
   const [includeLightcurvePlot, setIncludeLightcurvePlot] = useState(true);
   const [includeColorPanel, setIncludeColorPanel] = useState(true);
@@ -154,8 +164,15 @@ const ValencyPublish = ({
     Boolean(statusData?.direct_publish_enabled) || Boolean(hubToken.trim());
 
   const buildBasePayload = (
-    action: "draft" | "export" | "dry_run" | "publish" | "resolve_integrity",
+    action:
+      | "draft"
+      | "review"
+      | "export"
+      | "dry_run"
+      | "publish"
+      | "resolve_integrity",
     includeEditedDraft: boolean,
+    options: { runAgenticReview?: boolean; autoRevise?: boolean } = {},
   ): ValencyActionPayload => {
     const payload: ValencyActionPayload = {
       action,
@@ -169,6 +186,14 @@ const ValencyPublish = ({
       include_analysis_plots: includeAnalysisPlots,
       include_agent_comments: includeAgentComments,
       include_literature: includeLiterature,
+      include_curated_references: includeCuratedRefs,
+      review_channel: reviewChannel,
+      review_mode: reviewMode,
+      run_agentic_review: Boolean(
+        options.runAgenticReview || action === "review",
+      ),
+      auto_revise: Boolean(options.autoRevise),
+      override_review: overrideReview,
       include_lightcurve_plot: includeLightcurvePlot,
       include_color_panel: includeColorPanel,
       include_cutout_plot: includeCutoutPlot,
@@ -177,6 +202,9 @@ const ValencyPublish = ({
       license,
       primary_field: primaryField.trim() || "physics-and-astronomy",
     };
+    if (overrideReason.trim()) {
+      payload.override_reason = overrideReason.trim();
+    }
     if (includeLiterature && analogQuery.trim()) {
       payload.analog_query = analogQuery.trim();
     }
@@ -232,6 +260,29 @@ const ValencyPublish = ({
       setTab(1);
     } catch {
       // skyportalBaseQuery dispatches the error notification
+    }
+  };
+
+  const handleRunReview = async (autoRevise = false) => {
+    setFeedback(null);
+    try {
+      const res = await runValencyAnalysis({
+        sourceId,
+        payload: buildBasePayload("review", true, {
+          runAgenticReview: true,
+          autoRevise,
+        }),
+      }).unwrap();
+      setResult(res);
+      setEditedDraft(res.draft);
+      setKeywordsText(res.draft.keywords.join(", "));
+      setFeedback(
+        autoRevise
+          ? `Auto-revision complete (verdict: ${res.review?.verdict ?? "done"}).`
+          : `Referee review complete (verdict: ${res.review?.verdict ?? "done"}).`,
+      );
+    } catch {
+      // notification handled centrally
     }
   };
 
@@ -678,6 +729,54 @@ const ValencyPublish = ({
 
               <Stack direction={{ xs: "column", sm: "row" }} spacing={2}>
                 <FormControl size="small" sx={{ minWidth: 160 }}>
+                  <InputLabel id="valency-channel-label">Channel</InputLabel>
+                  <Select
+                    labelId="valency-channel-label"
+                    value={reviewChannel}
+                    label="Channel"
+                    onChange={(e) =>
+                      setReviewChannel(
+                        e.target.value as PublicationReviewChannel,
+                      )
+                    }
+                  >
+                    <MenuItem value="valency">Valency Note</MenuItem>
+                    <MenuItem value="astronote">TNS AstroNote</MenuItem>
+                    <MenuItem value="gcn_circular">GCN Circular</MenuItem>
+                  </Select>
+                </FormControl>
+
+                <FormControl size="small" sx={{ minWidth: 170 }}>
+                  <InputLabel id="valency-review-mode-label">
+                    Review Gate
+                  </InputLabel>
+                  <Select
+                    labelId="valency-review-mode-label"
+                    value={reviewMode}
+                    label="Review Gate"
+                    onChange={(e) =>
+                      setReviewMode(e.target.value as PublicationReviewMode)
+                    }
+                  >
+                    <MenuItem value="advisory">Advisory (warn only)</MenuItem>
+                    <MenuItem value="gate">Strict Gate</MenuItem>
+                    <MenuItem value="off">Off</MenuItem>
+                  </Select>
+                </FormControl>
+
+                <FormControlLabel
+                  control={
+                    <Checkbox
+                      checked={includeCuratedRefs}
+                      onChange={(e) => setIncludeCuratedRefs(e.target.checked)}
+                    />
+                  }
+                  label="Curated citations & paper summaries"
+                />
+              </Stack>
+
+              <Stack direction={{ xs: "column", sm: "row" }} spacing={2}>
+                <FormControl size="small" sx={{ minWidth: 160 }}>
                   <InputLabel id="valency-license-label">License</InputLabel>
                   <Select
                     labelId="valency-license-label"
@@ -838,6 +937,19 @@ const ValencyPublish = ({
                   />
                 )}
               </Box>
+
+              <PublicationReviewPanel
+                review={result.review}
+                reviewGate={result.review_gate}
+                reviewMode={reviewMode}
+                isRunning={isRunning}
+                onRunReview={() => handleRunReview(false)}
+                onAutoRevise={() => handleRunReview(true)}
+                overrideReview={overrideReview}
+                onOverrideReviewChange={setOverrideReview}
+                overrideReason={overrideReason}
+                onOverrideReasonChange={setOverrideReason}
+              />
 
               {result.verification &&
                 (result.verification.passed ? (

@@ -7,8 +7,12 @@ import CircularProgress from "@mui/material/CircularProgress";
 import Dialog from "@mui/material/Dialog";
 import DialogContent from "@mui/material/DialogContent";
 import DialogTitle from "@mui/material/DialogTitle";
+import FormControl from "@mui/material/FormControl";
 import FormControlLabel from "@mui/material/FormControlLabel";
+import InputLabel from "@mui/material/InputLabel";
 import Link from "@mui/material/Link";
+import MenuItem from "@mui/material/MenuItem";
+import Select from "@mui/material/Select";
 import Stack from "@mui/material/Stack";
 import Tab from "@mui/material/Tab";
 import Tabs from "@mui/material/Tabs";
@@ -18,11 +22,13 @@ import DownloadIcon from "@mui/icons-material/Download";
 import OpenInNewIcon from "@mui/icons-material/OpenInNew";
 
 import Button from "../Button";
+import PublicationReviewPanel from "./PublicationReviewPanel";
 import {
   useGetGcnValencyStatusQuery,
   useGetGroupValencyStatusQuery,
   useRunGcnValencyReportMutation,
   useRunGroupValencyReportMutation,
+  type PublicationReviewMode,
   type ValencyReportDraft,
   type ValencyReportPayload,
   type ValencyReportResponse,
@@ -98,6 +104,11 @@ const ValencyReportDialog = ({
 
   const [useAssistant, setUseAssistant] = useState(true);
   const [includeLiterature, setIncludeLiterature] = useState(false);
+  const [includeCuratedRefs, setIncludeCuratedRefs] = useState(true);
+  const [reviewMode, setReviewMode] =
+    useState<PublicationReviewMode>("advisory");
+  const [overrideReview, setOverrideReview] = useState(false);
+  const [overrideReason, setOverrideReason] = useState("");
   const [includeRejected, setIncludeRejected] = useState(true);
   const [includeSampleGrid, setIncludeSampleGrid] = useState(true);
   const [maxSources, setMaxSources] = useState(12);
@@ -116,8 +127,9 @@ const ValencyReportDialog = ({
     Boolean(statusData?.direct_publish_enabled) || Boolean(hubToken.trim());
 
   const runAction = async (
-    action: "draft" | "export" | "dry_run" | "publish",
+    action: "draft" | "review" | "export" | "dry_run" | "publish",
     includeEdited: boolean,
+    options: { autoRevise?: boolean } = {},
   ) => {
     setFeedback(null);
     const payload: ValencyReportPayload = {
@@ -127,6 +139,16 @@ const ValencyReportDialog = ({
     };
     if (scope === "gcn") {
       payload.include_rejected = includeRejected;
+      payload.include_curated_references = includeCuratedRefs;
+      payload.review_mode = reviewMode;
+      payload.run_agentic_review = Boolean(
+        action === "review" || options.autoRevise,
+      );
+      payload.auto_revise = Boolean(options.autoRevise);
+      payload.override_review = overrideReview;
+      if (overrideReason.trim()) {
+        payload.override_reason = overrideReason.trim();
+      }
     } else {
       payload.include_sample_grid = includeSampleGrid;
       payload.max_sources = maxSources;
@@ -159,9 +181,16 @@ const ValencyReportDialog = ({
           ? await runGcnReport({ dateobs: resourceId, payload }).unwrap()
           : await runGroupReport({ groupId: resourceId, payload }).unwrap();
       setResult(res);
-      if (action === "draft") {
+      if (action === "draft" || action === "review") {
         setEditedDraft(res.draft);
         setTab(1);
+        if (action === "review") {
+          setFeedback(
+            options.autoRevise
+              ? `Auto-revision complete (verdict: ${res.review?.verdict ?? "done"}).`
+              : `Referee review complete (verdict: ${res.review?.verdict ?? "done"}).`,
+          );
+        }
       } else if (action === "export" && res.bundle_base64) {
         downloadBase64Zip(res.bundle_base64, res.filename);
         setFeedback(`Downloaded ${res.filename}.`);
@@ -240,15 +269,28 @@ const ValencyReportDialog = ({
                   />
                 )}
                 {scope === "gcn" ? (
-                  <FormControlLabel
-                    control={
-                      <Checkbox
-                        checked={includeRejected}
-                        onChange={(e) => setIncludeRejected(e.target.checked)}
-                      />
-                    }
-                    label="Include rejected candidates & vetting reasons"
-                  />
+                  <>
+                    <FormControlLabel
+                      control={
+                        <Checkbox
+                          checked={includeRejected}
+                          onChange={(e) => setIncludeRejected(e.target.checked)}
+                        />
+                      }
+                      label="Include rejected candidates & vetting reasons"
+                    />
+                    <FormControlLabel
+                      control={
+                        <Checkbox
+                          checked={includeCuratedRefs}
+                          onChange={(e) =>
+                            setIncludeCuratedRefs(e.target.checked)
+                          }
+                        />
+                      }
+                      label="Curated citations & paper summaries"
+                    />
+                  </>
                 ) : (
                   <FormControlLabel
                     control={
@@ -261,6 +303,26 @@ const ValencyReportDialog = ({
                   />
                 )}
               </Box>
+
+              {scope === "gcn" && (
+                <FormControl size="small" sx={{ maxWidth: 220 }}>
+                  <InputLabel id="gcn-review-mode-label">
+                    Review Gate
+                  </InputLabel>
+                  <Select
+                    labelId="gcn-review-mode-label"
+                    value={reviewMode}
+                    label="Review Gate"
+                    onChange={(e) =>
+                      setReviewMode(e.target.value as PublicationReviewMode)
+                    }
+                  >
+                    <MenuItem value="advisory">Advisory (warn only)</MenuItem>
+                    <MenuItem value="gate">Strict Gate</MenuItem>
+                    <MenuItem value="off">Off</MenuItem>
+                  </Select>
+                </FormControl>
+              )}
 
               {scope === "group" && (
                 <Stack direction={{ xs: "column", sm: "row" }} spacing={2}>
@@ -331,6 +393,23 @@ const ValencyReportDialog = ({
                   />
                 )}
               </Box>
+
+              {scope === "gcn" && (
+                <PublicationReviewPanel
+                  review={result.review}
+                  reviewGate={result.review_gate}
+                  reviewMode={reviewMode}
+                  isRunning={isRunning}
+                  onRunReview={() => runAction("review", true)}
+                  onAutoRevise={() =>
+                    runAction("review", true, { autoRevise: true })
+                  }
+                  overrideReview={overrideReview}
+                  onOverrideReviewChange={setOverrideReview}
+                  overrideReason={overrideReason}
+                  onOverrideReasonChange={setOverrideReason}
+                />
+              )}
 
               {result.verification &&
                 (result.verification.passed ? (

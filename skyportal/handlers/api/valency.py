@@ -73,6 +73,7 @@ _, cfg = load_env()
 log = make_log("api/valency")
 
 VALENCY_ANNOTATION_PREFIX = "valency:"
+PUBLICATION_DRAFT_PREFIX = "publication_draft:"
 
 
 def peak_photometry(session, obj_id, group_ids):
@@ -131,9 +132,9 @@ class ValencyDraftOverrides(BaseModel):
 class ValencyDraftPostBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    action: Literal["draft", "export", "dry_run", "publish", "resolve_integrity"] = (
-        "draft"
-    )
+    action: Literal[
+        "draft", "review", "export", "dry_run", "publish", "resolve_integrity"
+    ] = "draft"
     group_ids: list[int] = Field(default_factory=list)
     stream_ids: list[int] = Field(default_factory=list)
     include_photometry: bool = True
@@ -765,6 +766,103 @@ def _resolve_target_groups(
     )
 
 
+def _derive_draft_status(
+    review: dict[str, Any] | None,
+    *,
+    published_status: str | None = None,
+) -> str:
+    if published_status == "finalized":
+        return "published"
+    if not review:
+        return "draft"
+    verdict = str(review.get("verdict") or "").lower()
+    if verdict == "block":
+        return "blocked"
+    if verdict == "revise":
+        return "needs_revision"
+    return "approved"
+
+
+def _save_publication_draft_record(
+    session,
+    user: User,
+    obj_id: str,
+    channel: str,
+    draft: dict[str, Any],
+    review: dict[str, Any] | None,
+    review_gate: dict[str, Any] | None,
+    *,
+    status: str,
+    group_ids: list[int] | None = None,
+    work_id: str | None = None,
+    url: str | None = None,
+) -> dict[str, Any] | None:
+    """Persist the latest source draft and review state on an Annotation for the status page."""
+    target_groups = _resolve_target_groups(session, obj_id, group_ids or [])
+    target_group_ids = [g.id for g in target_groups]
+    if not target_group_ids:
+        return None
+
+    origin = f"{PUBLICATION_DRAFT_PREFIX}{channel}"
+    now_iso = datetime.now(UTC).isoformat()
+    record = {
+        "scope": "source",
+        "resource_id": obj_id,
+        "obj_id": obj_id,
+        "channel": channel,
+        "title": draft.get("title") or obj_id,
+        "status": status,
+        "draft": draft,
+        "review": review,
+        "review_gate": review_gate,
+        "work_id": work_id,
+        "url": url,
+        "updated_by": user.username,
+        "updated_at": now_iso,
+    }
+
+    ann_session = new_session()
+    try:
+        existing = ann_session.scalar(
+            sa.select(Annotation).where(
+                Annotation.obj_id == obj_id,
+                Annotation.origin == origin,
+            )
+        )
+        new_groups = (
+            ann_session.scalars(sa.select(Group).where(Group.id.in_(target_group_ids)))
+            .unique()
+            .all()
+        )
+        if existing is not None:
+            prev = existing.data if isinstance(existing.data, dict) else {}
+            merged = {
+                **prev,
+                **record,
+                "work_id": work_id or prev.get("work_id"),
+                "url": url or prev.get("url"),
+            }
+            existing.data = merged
+            existing.groups = list(
+                {g.id: g for g in [*existing.groups, *new_groups]}.values()
+            )
+            record = merged
+        else:
+            ann_session.add(
+                Annotation(
+                    obj_id=obj_id,
+                    origin=origin,
+                    data=record,
+                    author_id=user.id,
+                    groups=new_groups,
+                )
+            )
+        ann_session.commit()
+    finally:
+        ann_session.close()
+    return record
+
+
 def _find_publication_annotation(session, obj_id: str, work_id: str):
     return session.scalar(
         sa.select(Annotation).where(
@@ -1253,15 +1351,15 @@ class ValencyAnalysisHandler(BaseHandler):
         use_agentic_reviewer = bool(
             body.run_agentic_review
             or body.auto_revise
+            or body.action == "review"
             or (
                 effective_review_mode == "gate"
                 and bool(valency_cfg.get("agentic_review_on_gate", True))
             )
         )
         if (
-            body.action == "draft"
+            body.action in ("draft", "review")
             and body.auto_revise
-            and body.draft_override is None
             and effective_review_mode != "off"
         ):
             draft, pre_review = await IOLoop.current().run_in_executor(
@@ -1473,6 +1571,29 @@ class ValencyAnalysisHandler(BaseHandler):
                         group_ids=body.group_ids,
                         post_comment=body.post_comment,
                     )
+
+        if body.action in ("draft", "review", "export", "publish"):
+            pub_rec = response_data.get("recorded_publication") or {}
+            pub_status = (response_data.get("publish_result") or {}).get("status")
+            try:
+                with self.Session() as session:
+                    _save_publication_draft_record(
+                        session,
+                        self.associated_user_object,
+                        obj_id,
+                        body.review_channel,
+                        draft,
+                        review,
+                        review_gate,
+                        status=_derive_draft_status(
+                            review, published_status=pub_status
+                        ),
+                        group_ids=body.group_ids,
+                        work_id=pub_rec.get("work_id"),
+                        url=pub_rec.get("url"),
+                    )
+            except Exception as exc:
+                log(f"Failed to persist publication draft record for {obj_id}: {exc}")
 
         return self.success(data=response_data)
 
