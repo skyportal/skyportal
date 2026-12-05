@@ -17,6 +17,8 @@ import Button from "../Button";
 import withRouter from "../withRouter";
 import AnalysisCornerPlot from "../analysis/AnalysisCornerPlot";
 import AnalysisClassification from "../analysis/AnalysisClassification";
+import AnalysisSummaryCard from "../analysis/AnalysisSummaryCard";
+import { parseSummaryCard } from "../analysis/summaryCard";
 
 import {
   useGetAnalysisQuery,
@@ -116,13 +118,14 @@ const AnalysisPage = ({
   const { data: analysisData } = useGetAnalysisQuery({
     analysis_id: route.analysis_id,
     analysis_resource_type: analysisResourceType,
-    params: isObj ? { objID: resourceId } : {},
+    params: isObj ? { objID: resourceId, includeSummaryCard: true } : {},
   });
   const { data: analysisResults } = useGetAnalysisResultsQuery({
     analysis_id: route.analysis_id,
     analysis_resource_type: analysisResourceType,
   });
   const analysis = analysisData as any;
+  const summaryCard = parseSummaryCard(analysis?.summary_card);
 
   let chip_color: any = "warning";
   if (analysis?.status === "completed") {
@@ -218,7 +221,17 @@ const AnalysisPage = ({
                 )}
               </div>
             )}
-          {analysisResults &&
+          {summaryCard && analysis?.status === "completed" && (
+            <AnalysisSummaryCard
+              card={summaryCard}
+              analysis={analysis}
+              analysisResourceType={analysisResourceType}
+              defaultOpen
+            />
+          )}
+          {/* a card sent by the service replaces the classification view */}
+          {(!summaryCard || summaryCard.isDefault) &&
+            analysisResults &&
             analysis?.status === "completed" &&
             (analysisResults as any)?.classification && (
               <AnalysisClassification results={analysisResults} />

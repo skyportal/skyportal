@@ -789,6 +789,8 @@ export interface paths {
                     objID?: string | null;
                     /** @description Boolean indicating whether to include the data associated with the analysis in the response. Could be a large amount of data. Only works for single analysis requests. Defaults to false. */
                     includeAnalysisData?: boolean;
+                    /** @description Boolean indicating whether to include the summary card of the analysis (built from its data) in the response. Only works for single analysis requests; source lists always include it. Defaults to false. */
+                    includeSummaryCard?: boolean;
                     /** @description Boolean indicating whether to include the filename of the data associated with the analysis in the response. Defaults to false. */
                     includeFilename?: boolean;
                 };
@@ -850,6 +852,8 @@ export interface paths {
                     analysisServiceID?: number | null;
                     /** @description Boolean indicating whether to include the data associated with the analysis in the response. Could be a large amount of data. Only works for single analysis requests. Defaults to false. */
                     includeAnalysisData?: boolean;
+                    /** @description Boolean indicating whether to include the summary card of the analysis (built from its data) in the response. Only works for single analysis requests; source lists always include it. Defaults to false. */
+                    includeSummaryCard?: boolean;
                     /** @description Boolean indicating whether to return only analyses that use analysis services with `is_summary` set to true. Defaults to false. */
                     summaryOnly?: boolean;
                     /** @description Boolean indicating whether to include the filename of the data associated with the analysis in the response. Defaults to false. */
@@ -1062,6 +1066,8 @@ export interface paths {
                     objID?: string | null;
                     /** @description Boolean indicating whether to include the data associated with the analysis in the response. Could be a large amount of data. Only works for single analysis requests. Defaults to false. */
                     includeAnalysisData?: boolean;
+                    /** @description Boolean indicating whether to include the summary card of the analysis (built from its data) in the response. Only works for single analysis requests; source lists always include it. Defaults to false. */
+                    includeSummaryCard?: boolean;
                     /** @description Boolean indicating whether to include the filename of the data associated with the analysis in the response. Defaults to false. */
                     includeFilename?: boolean;
                 };
@@ -1121,6 +1127,8 @@ export interface paths {
                     analysisServiceID?: number | null;
                     /** @description Boolean indicating whether to include the data associated with the analysis in the response. Could be a large amount of data. Only works for single analysis requests. Defaults to false. */
                     includeAnalysisData?: boolean;
+                    /** @description Boolean indicating whether to include the summary card of the analysis (built from its data) in the response. Only works for single analysis requests; source lists always include it. Defaults to false. */
+                    includeSummaryCard?: boolean;
                     /** @description Boolean indicating whether to return only analyses that use analysis services with `is_summary` set to true. Defaults to false. */
                     summaryOnly?: boolean;
                     /** @description Boolean indicating whether to include the filename of the data associated with the analysis in the response. Defaults to false. */

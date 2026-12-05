@@ -68,6 +68,7 @@ from ...utils.app import get_app_base_url
 from ...utils.extinction import calculate_extinction
 from ...utils.naive_datetime import utcnow_naive
 from ...utils.parse import get_page_and_n_per_page, str_to_bool
+from ...utils.summary_card import analysis_summary_card
 from ..base import BaseHandler, format_doc
 from .photometry import serialize
 
@@ -88,6 +89,19 @@ ResourceId = Annotated[
 ]
 
 log = make_log("app/analysis")
+
+
+def summary_card_or_none(analysis, service_name):
+    """The summary card of an analysis; None (logged) when it cannot be built."""
+    try:
+        return analysis_summary_card(
+            analysis.data, service_name, analysis.number_of_analysis_plots
+        )
+    except Exception as e:
+        log(f"Could not build the summary card of analysis {analysis.id}: {e}")
+        return None
+
+
 _analysis_executor = ThreadPoolExecutor(max_workers=8)
 
 _, cfg = load_env()
@@ -1715,6 +1729,10 @@ class AnalysisHandler(BaseHandler):
                     if query.includeFilename:
                         analysis_dict["filename"] = analysis._full_name
                     analysis_dict["groups"] = analysis.groups
+                    if query.includeSummaryCard:
+                        analysis_dict["summary_card"] = summary_card_or_none(
+                            analysis, analysis_dict.get("analysis_service_name")
+                        )
                     if query.includeAnalysisData:
                         analysis_dict["data"] = analysis.data
 
@@ -1862,6 +1880,7 @@ class AnalysisHandler(BaseHandler):
                         analysis_dict["model_spectrum_source"] = None
                         analysis_dict["model_name"] = None
                         analysis_dict["n_detections"] = None
+                        analysis_dict["summary_card"] = None
                         try:
                             adata = a.data or {}
                             analysis_dict["model_lightcurve"] = adata.get(
@@ -1907,6 +1926,10 @@ class AnalysisHandler(BaseHandler):
                         analysis_dict["analysis_service_description"] = service_info[
                             "analysis_service_description"
                         ]
+                    if obj_id:
+                        analysis_dict["summary_card"] = summary_card_or_none(
+                            a, analysis_dict.get("analysis_service_name")
+                        )
 
                     if query.summaryOnly and (
                         service_info is None
