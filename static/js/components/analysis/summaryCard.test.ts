@@ -103,7 +103,7 @@ describe("parseSummaryCard", () => {
 
 describe("service colours", () => {
   it("keeps a colour on flags and on the alert, and drops a malformed one", () => {
-    const card = parseSummaryCard({
+    const parsed = parseSummaryCard({
       title: "M",
       alert: { text: "anomaly", level: "warning", color: "#e11d6a" },
       blocks: [
@@ -116,8 +116,8 @@ describe("service colours", () => {
         },
       ],
     })!;
-    expect(card.alert?.color).toBe("#e11d6a");
-    const [flags] = card.blocks as any[];
+    expect(parsed.alert?.color).toBe("#e11d6a");
+    const [flags] = parsed.blocks as any[];
     expect(flags.items.map((i: any) => i.color)).toEqual([
       "#e11d6a",
       undefined,
