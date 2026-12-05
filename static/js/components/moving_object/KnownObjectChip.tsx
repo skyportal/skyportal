@@ -2,6 +2,7 @@ import Box from "@mui/material/Box";
 import Chip from "@mui/material/Chip";
 import CircularProgress from "@mui/material/CircularProgress";
 import Tooltip from "@mui/material/Tooltip";
+import { lightBlue } from "@mui/material/colors";
 
 import {
   KnownObjectMatch,
@@ -85,9 +86,16 @@ const KnownObjectChip = ({
     return (
       <Chip
         size="small"
-        icon={<CircularProgress size="0.7rem" sx={{ marginLeft: "0.4rem" }} />}
+        icon={
+          <CircularProgress
+            size="0.7rem"
+            color="inherit"
+            sx={{ marginLeft: "0.4rem" }}
+          />
+        }
         label="checking JPL"
         title="JPL takes a few minutes to answer"
+        sx={{ bgcolor: lightBlue[100], color: lightBlue[900] }}
       />
     );
   }
