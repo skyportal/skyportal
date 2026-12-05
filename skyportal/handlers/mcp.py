@@ -2006,6 +2006,9 @@ async def get_broker_filter(handler, args):
         path += f"/{filter_id}"
     record = await handler.api("GET", path, query=args)
     if filter_id is not None and isinstance(record, dict):
+        # Ingestion reads the autosave column; altdata.autoSave is never read.
+        if isinstance(record.get("altdata"), dict):
+            record["altdata"].pop("autoSave", None)
         broker = await handler.api("GET", f"/api/brokers/{broker_id}")
         record["broker"] = {
             "name": broker.get("name"),
