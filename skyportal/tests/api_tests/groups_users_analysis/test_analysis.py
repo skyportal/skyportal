@@ -1253,8 +1253,17 @@ def test_upload_analysis(
     assert data["status"] == "success"
     analysis_id = data["data"]["id"]
 
-    # the summary card comes back with the analysis and with the source's list
+    # the summary card comes back with the analysis on request and with the
+    # source's list
     status, data = api("GET", f"obj/analysis/{analysis_id}", token=analysis_token)
+    assert status == 200
+    assert "summary_card" not in data["data"]
+    status, data = api(
+        "GET",
+        f"obj/analysis/{analysis_id}",
+        params={"includeSummaryCard": True},
+        token=analysis_token,
+    )
     assert status == 200
     assert data["data"]["summary_card"] == summary_card
     status, data = api(

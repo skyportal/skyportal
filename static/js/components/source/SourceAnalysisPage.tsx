@@ -118,7 +118,7 @@ const AnalysisPage = ({
   const { data: analysisData } = useGetAnalysisQuery({
     analysis_id: route.analysis_id,
     analysis_resource_type: analysisResourceType,
-    params: isObj ? { objID: resourceId } : {},
+    params: isObj ? { objID: resourceId, includeSummaryCard: true } : {},
   });
   const { data: analysisResults } = useGetAnalysisResultsQuery({
     analysis_id: route.analysis_id,

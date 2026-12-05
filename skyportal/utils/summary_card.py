@@ -1,9 +1,16 @@
 """The `summary_card` of an analysis (doc/analysis.md): the one its service sent,
 or a default one built from what the service returned."""
 
+import json
 import math
 import re
 
+from baselayer.log import make_log
+
+log = make_log("summary_card")
+
+# Cards go to every API and MCP client of a source; a FLARE card is about 50 kB.
+MAX_CARD_BYTES = 256_000
 MAX_ROWS = 12
 MAX_TILES = 8
 MAX_SPECTRUM_POINTS = 600
@@ -309,8 +316,29 @@ def default_summary_card(data, service_name, num_plots=0):
     return card
 
 
+def card_problem(card):
+    """Why a card a service sent cannot be served as is, or None."""
+    if card.get("version") != 1:
+        return f"unsupported version {card.get('version')!r}"
+    blocks = card.get("blocks", [])
+    if not isinstance(blocks, list) or not all(
+        isinstance(b, dict) and isinstance(b.get("type"), str) for b in blocks
+    ):
+        return "blocks must be a list of objects with a type"
+    try:
+        size = len(json.dumps(card, allow_nan=False))
+    except (TypeError, ValueError) as e:
+        return f"not JSON serializable ({e})"
+    if size > MAX_CARD_BYTES:
+        return f"{size} bytes, above the {MAX_CARD_BYTES} byte limit"
+    return None
+
+
 def analysis_summary_card(data, service_name, num_plots=0):
     """The card a service sent, else the default one."""
     if isinstance(data, dict) and isinstance(data.get("summary_card"), dict):
-        return data["summary_card"]
+        problem = card_problem(data["summary_card"])
+        if problem is None:
+            return data["summary_card"]
+        log(f"summary_card of {service_name} replaced by the default card: {problem}")
     return default_summary_card(data, service_name, num_plots)

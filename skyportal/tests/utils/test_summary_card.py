@@ -1,6 +1,10 @@
 """The default summary card of an analysis whose service sent none."""
 
-from skyportal.utils.summary_card import analysis_summary_card, default_summary_card
+from skyportal.utils.summary_card import (
+    MAX_CARD_BYTES,
+    analysis_summary_card,
+    default_summary_card,
+)
 
 
 def blocks_by_type(card):
@@ -8,9 +12,24 @@ def blocks_by_type(card):
 
 
 def test_card_sent_by_the_service_wins():
-    sent = {"title": "Mine", "blocks": []}
+    sent = {"version": 1, "title": "Mine", "blocks": []}
     data = {"summary_card": sent, "annotations": {"a": 1}}
     assert analysis_summary_card(data, "svc") is sent
+
+
+def test_unusable_card_falls_back_to_the_default():
+    big = {"type": "text", "text": "x" * MAX_CARD_BYTES}
+    for sent in (
+        {"title": "No version", "blocks": []},
+        {"version": 1, "blocks": [{"text": "no type"}]},
+        {"version": 1, "blocks": "scores"},
+        {"version": 1, "blocks": [{"type": "meter", "value": float("nan")}]},
+        {"version": 1, "blocks": [big]},
+    ):
+        card = analysis_summary_card(
+            {"summary_card": sent, "annotations": {"a": 1}}, "svc"
+        )
+        assert card["default"] is True
 
 
 def test_nothing_to_show():
