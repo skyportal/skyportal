@@ -122,7 +122,26 @@ present, so it fails every comparison rather than passing them. get_alert_schema
 says which fields those are.
 - prv_candidates and fp_hists describe the sky position, not the object. For a \
 mover, whose objectId changes almost every detection, they are somebody else's \
-history."""
+history.
+
+Drafting and reviewing publication reports (GCN Circulars, TNS AstroNotes, Valency notes):
+
+- Before drafting or revising a GCN Circular, inspect other teams' reports with \
+get_gcn_circulars and get_gcn_event_extractions so you cite prior GCN numbers and \
+do not miss candidates, classifications, or vetting already reported.
+- Before drafting a single-source AstroNote or Valency report, check \
+get_curated_references and (when enabled) search_literature / find_similar_papers / \
+get_citing_papers (including hub_works_only=true for Valency Hub notes), then pass \
+any papers you want cited via extra_references on draft_or_review_source_report or \
+draft_or_review_gcn_circular.
+- TNS AstroNotes should be concise (250-600 words, clean prose paragraphs without \
+Markdown section headings), state J2000 sexagesimal + decimal coordinates and \
+Galactic latitude, note AB mag / Milky Way extinction convention, quote \
+pre-detection upper limits for fast-rise claims, qualify photo-z peak absolute \
+magnitudes conditionally, and include a foreground dwarf nova / CV caveat when a \
+spectrum is featureless without a spectroscopic redshift.
+- Always iterate with action='review' (with run_agentic_review=true when polishing) \
+until blocker/major findings are resolved; external publishing stays human-triggered."""
 
 
 # JSON-RPC / MCP error codes
@@ -1335,7 +1354,13 @@ def _compact_publication_response(data: dict) -> dict:
         "review_gate": data.get("review_gate"),
         "verification": data.get("verification"),
         "gcn_circular": data.get("gcn_circular"),
+        "tns_astronote": data.get("tns_astronote"),
         "circular_archetype": facts.get("circular_archetype"),
+        "prior_gcn_circulars": (
+            facts.get("prior_circulars") or facts.get("prior_gcn_circulars") or []
+        )[:12],
+        "circular_extractions": (facts.get("circular_extractions") or [])[:10],
+        "prior_astronotes": (facts.get("prior_astronotes") or [])[:8],
         "facts_text": str(facts.get("facts_text") or "")[:6000],
     }
 
@@ -1432,6 +1457,19 @@ async def get_curated_references(handler, args):
         "include_curated_references": _prop(
             "boolean", "Attach curated O4/IceCube citations (default true)."
         ),
+        "include_literature": _prop(
+            "boolean",
+            "Search Valency Bond / arXiv for related papers (defaults to true when configured).",
+        ),
+        "hub_works_only": _prop(
+            "boolean",
+            "Restrict Valency literature lookup to Valency Hub papers (default false).",
+        ),
+        "extra_references": _prop(
+            "array",
+            "Optional list of extra verified paper dicts {title, authors, year, arxiv_id, bibcode, url, abstract} to merge into the bibliography.",
+            items={"type": "object"},
+        ),
         "review_mode": _prop(
             "string",
             "Review gate mode: advisory, gate, or off (default advisory).",
@@ -1482,8 +1520,34 @@ async def draft_or_review_gcn_circular(handler, args):
             enum=["valency", "astronote", "gcn_circular"],
         ),
         "author_notes": _prop("string", "Guidance or focus points for drafting."),
+        "astronote_archetype": _prop(
+            "string",
+            "TNS AstroNote archetype when review_channel='astronote': auto, fast_transient, classification, or followup.",
+            enum=["auto", "fast_transient", "classification", "followup"],
+        ),
+        "source_group": _prop(
+            "string",
+            "Optional TNS Source Group attribution (e.g. 'ZTF') for TNS AstroNote formatting.",
+        ),
         "include_curated_references": _prop(
             "boolean", "Attach curated method & class citations (default true)."
+        ),
+        "include_literature": _prop(
+            "boolean",
+            "Search Valency Bond / arXiv for direct and analog papers (defaults to true when configured).",
+        ),
+        "analog_query": _prop(
+            "string",
+            "Optional physical-analog literature query (e.g. 'AT2018cow AT2024wpp luminous fast blue optical transient').",
+        ),
+        "hub_works_only": _prop(
+            "boolean",
+            "Restrict Valency literature lookup to Valency Hub papers (default false).",
+        ),
+        "extra_references": _prop(
+            "array",
+            "Optional list of extra verified paper dicts {title, authors, year, arxiv_id, bibcode, url, abstract} to merge into the bibliography.",
+            items={"type": "object"},
         ),
         "review_mode": _prop(
             "string",

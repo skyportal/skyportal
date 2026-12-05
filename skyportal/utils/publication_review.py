@@ -326,9 +326,14 @@ def run_deterministic_preflight(
                 if z_p is not None:
                     known_z.append(z_p)
             for m_pz in re.finditer(
-                r"photo-z\s*=\s*(\d+(?:\.\d+)?)", str(facts.get("facts_text") or "")
+                r"photo-?z\s*=\s*(\d+(?:\.\d+)?)", str(facts.get("facts_text") or "")
             ):
                 known_z.append(float(m_pz.group(1)))
+            for cm in (facts.get("host_context") or {}).get(
+                "catalog_crossmatches"
+            ) or []:
+                for m_pz in re.finditer(r"photo-?z\s*=\s*(\d+(?:\.\d+)?)", str(cm)):
+                    known_z.append(float(m_pz.group(1)))
 
             for m_z in _REDSHIFT_CLAIM_RE.finditer(full_text):
                 cz = _finite(m_z.group(1))
@@ -469,6 +474,114 @@ def run_deterministic_preflight(
                         "Missing transient identifier in AstroNote text",
                         f"Neither {tns_name or obj_id} nor {obj_id} appears in the AstroNote body.",
                         "Explicitly identify the TNS IAU name / internal ID in the AstroNote title and body.",
+                    )
+                )
+            # Anna Ho TNS AstroNote best-practice checks:
+            # 1. Conditional absolute-magnitude phrasing when no spectroscopic z exists
+            z_spec_known = _finite(facts.get("redshift")) is not None
+            if (
+                not z_spec_known
+                and re.search(
+                    r"\bM(?:_[a-zA-Z]+)?\s*(?:=|~|<)\s*-\d{2}(?:\.\d+)?", full_text
+                )
+                and not re.search(
+                    r"\b(?:if\b|assuming|photometric\s+redshift|photo-?z|implies|would\s+be)\b",
+                    full_text,
+                    re.IGNORECASE,
+                )
+            ):
+                findings.append(
+                    _make_finding(
+                        "major",
+                        "physics",
+                        "Unconditional absolute magnitude without spectroscopic redshift",
+                        "AstroNote quotes an absolute magnitude without a spectroscopic redshift or conditional phrasing.",
+                        "Qualify the luminosity explicitly (e.g., 'If the transient is at the photometric redshift of the nearby galaxy, this implies M ~ ...').",
+                    )
+                )
+            # 2. Foreground dwarf nova / CV caveat when spectrum is featureless and z_spec is absent
+            host_spec = facts.get("host_spectroscopy") or {}
+            is_featureless_note = bool(host_spec.get("is_featureless")) or bool(
+                re.search(r"\bfeatureless\b", full_text, re.IGNORECASE)
+            )
+            if (
+                not z_spec_known
+                and is_featureless_note
+                and not re.search(
+                    r"\b(?:dwarf\s+nova|cataclysmic\s+variable|\bCV\b|foreground|Galactic)\b",
+                    full_text,
+                    re.IGNORECASE,
+                )
+            ):
+                findings.append(
+                    _make_finding(
+                        "minor",
+                        "physics",
+                        "Missing foreground CV / dwarf nova caveat",
+                        "Spectrum is featureless with no spectroscopic redshift, yet a foreground Galactic CV/dwarf-nova origin is not discussed.",
+                        "State whether Balmer features are absent and note that a foreground dwarf nova / CV cannot be definitively ruled out without host redshift.",
+                    )
+                )
+            # 3. Fast-rise claim should cite pre-detection upper limit or rise rate
+            if re.search(
+                r"\b(?:fast[- ]rising|rapid(?:ly)?\s+ris(?:e|ing))\b",
+                full_text,
+                re.IGNORECASE,
+            ) and not re.search(
+                r"\b(?:upper\s+limit|non-?detection|forced\s+photometry|brightened\s+by|mag/day|>\s*\d{2}\.\d)\b",
+                full_text,
+                re.IGNORECASE,
+            ):
+                findings.append(
+                    _make_finding(
+                        "minor",
+                        "data_integrity",
+                        "Fast-rise claim without quantitative limit or brightening rate",
+                        "AstroNote calls the transient fast-rising without quoting a pre-detection upper limit or brightening rate.",
+                        "Quote the last pre-detection upper limit (date/MJD and mag) or measured brightening rate (mag/day).",
+                    )
+                )
+            # 4. Clarify AB mag / Galactic extinction convention when reporting magnitudes
+            if re.search(
+                r"\b[ugrizco]\s*(?:=|~)\s*\d{2}\.\d+", full_text
+            ) and not re.search(
+                r"\b(?:AB\b|extinction|E\(B-V\)|reddening)\b",
+                full_text,
+                re.IGNORECASE,
+            ):
+                findings.append(
+                    _make_finding(
+                        "minor",
+                        "completeness",
+                        "Magnitude system / Milky Way extinction status not stated",
+                        "Optical magnitudes are reported without stating AB system or Milky Way extinction correction status.",
+                        "State once whether magnitudes are AB and whether they are corrected for Milky Way extinction.",
+                    )
+                )
+            # 5. Concise AstroNote length & format (no multi-page LaTeX paper headers)
+            an_words = len(full_text.split())
+            if an_words > 900:
+                findings.append(
+                    _make_finding(
+                        "minor",
+                        "policy",
+                        f"AstroNote length ({an_words} words)",
+                        "TNS AstroNotes are typically concise 250-600 word observational notes.",
+                        "Tighten the prose to essential discovery, host/redshift, follow-up, and caveat paragraphs.",
+                    )
+                )
+            if re.search(
+                r"^#{1,3}\s+(?:Introduction|Discussion|Methods)\b",
+                full_text,
+                re.MULTILINE,
+            ):
+                findings.append(
+                    _make_finding(
+                        "minor",
+                        "policy",
+                        "Paper-style Markdown headings in TNS AstroNote",
+                        "TNS AstroNotes use clean prose paragraphs rather than full-paper Markdown section headers.",
+                        "Remove Markdown section headings (## Introduction / ## Discussion) for TNS submission.",
                     )
                 )
 

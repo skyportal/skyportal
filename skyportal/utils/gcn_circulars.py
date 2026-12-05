@@ -484,6 +484,67 @@ def _infer_circular_archetype(
     return "discovery"
 
 
+def _summarize_circular_extractions(
+    extractions: list[dict[str, Any]] | None,
+) -> list[dict[str, Any]]:
+    """Summarize GcnEventExtraction rows from other teams' circulars for cross-referencing."""
+    summaries: list[dict[str, Any]] = []
+    for ext in (extractions or [])[:25]:
+        if not isinstance(ext, dict):
+            continue
+        data = ext.get("data")
+        if not isinstance(data, dict) or not data:
+            continue
+        cid = ext.get("circular_id")
+        try:
+            cid_int = int(cid) if cid is not None else None
+        except (TypeError, ValueError):
+            cid_int = None
+        origin = str(ext.get("origin") or "extractor").strip()
+        bits: list[str] = []
+        # Common extraction shapes: candidates/sources list, instrument/telescope, summary/notes, scalar metrics
+        for list_k in ("candidates", "sources", "objects", "transients"):
+            items = data.get(list_k)
+            if isinstance(items, list) and items:
+                names = []
+                for it in items[:6]:
+                    if isinstance(it, dict):
+                        nm = (
+                            it.get("name")
+                            or it.get("tns_name")
+                            or it.get("obj_id")
+                            or it.get("id")
+                        )
+                        if nm:
+                            names.append(str(nm))
+                    elif isinstance(it, str):
+                        names.append(it)
+                if names:
+                    bits.append(f"{list_k}={', '.join(names)}")
+        for k, v in list(data.items())[:10]:
+            if k in ("candidates", "sources", "objects", "transients"):
+                continue
+            if v is None or v == "":
+                continue
+            if isinstance(v, (str, int, float, bool)):
+                s_val = str(v).strip()
+                if s_val:
+                    bits.append(f"{k}={s_val[:100]}")
+            elif isinstance(v, dict) and "value" in v:
+                bits.append(f"{k}={v['value']}")
+        if not bits:
+            continue
+        summaries.append(
+            {
+                "circular_id": cid_int,
+                "origin": origin,
+                "summary": "; ".join(bits[:6])[:320],
+            }
+        )
+    summaries.sort(key=lambda x: (x["circular_id"] is None, x["circular_id"] or 0))
+    return summaries
+
+
 def extract_gcn_event_facts(
     gcn_event: dict[str, Any],
     *,
@@ -491,6 +552,7 @@ def extract_gcn_event_facts(
     observation_plans: list[dict[str, Any]] | None = None,
     executed_observations: list[dict[str, Any]] | None = None,
     prior_circulars: dict[str, str] | list[dict[str, Any]] | None = None,
+    extractions: list[dict[str, Any]] | None = None,
     candidates: list[dict[str, Any]] | None = None,
     candidate_status_counts: dict[str, int] | None = None,
     literature: list[dict[str, Any]] | None = None,
@@ -543,6 +605,10 @@ def extract_gcn_event_facts(
                 }
             )
     circular_summaries.sort(key=lambda c: c["circular_id"])
+    raw_extractions = (
+        extractions if extractions is not None else gcn_event.get("extractions")
+    )
+    extraction_summaries = _summarize_circular_extractions(raw_extractions)
 
     loc_summaries: list[dict[str, Any]] = []
     for loc in localizations or []:
@@ -676,7 +742,7 @@ def extract_gcn_event_facts(
     )
 
     lit_summaries: list[dict[str, Any]] = []
-    for paper in (literature or [])[:5]:
+    for paper in (literature or [])[:10]:
         title = (paper.get("title") or "").strip()
         if not title:
             continue
@@ -711,6 +777,17 @@ def extract_gcn_event_facts(
         lines.append(f"Prior GCN Circulars ({len(circular_summaries)}):")
         for c in circular_summaries[:12]:
             lines.append(f"  - GCN {c['circular_id']}: {c['subject']}")
+    if extraction_summaries:
+        lines.append(
+            f"Parsed Circular Extractions from Other Teams ({len(extraction_summaries)}):"
+        )
+        for ex_c in extraction_summaries[:10]:
+            cid_lbl = (
+                f"GCN {ex_c['circular_id']}"
+                if ex_c.get("circular_id") is not None
+                else "Event extraction"
+            )
+            lines.append(f"  - {cid_lbl} [{ex_c['origin']}]: {ex_c['summary']}")
     if loc_summaries:
         lines.append(f"Localizations ({len(loc_summaries)}):")
         for loc in loc_summaries[:4]:
@@ -833,6 +910,7 @@ def extract_gcn_event_facts(
         "circular_archetype": archetype,
         "properties": properties,
         "prior_circulars": circular_summaries,
+        "circular_extractions": extraction_summaries,
         "localizations": loc_summaries,
         "executed_observations": exec_summaries,
         "observation_plans": plan_summaries,

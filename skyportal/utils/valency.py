@@ -26,6 +26,7 @@ from astropy.time import Time
 from baselayer.log import make_log
 
 from .assistant import chat_payload
+from .astronotes import extract_tns_astronote_context
 from .cosmology import establish_cosmology
 from .curated_references import (
     format_curated_reference_block,
@@ -2691,10 +2692,33 @@ def extract_source_facts(
             "properties": dict(g.get("properties") or {})
             if isinstance(g.get("properties"), dict)
             else {},
+            "circulars": dict(g.get("circulars") or {})
+            if isinstance(g.get("circulars"), dict)
+            else {},
+            "extractions": list(g.get("extractions") or [])[:10],
         }
         for g in (gcn_events or [])
         if g.get("dateobs")
     ]
+    prior_gcn_circulars_map: dict[int, str] = {}
+    for g in gcn_summaries:
+        for cid_k, subj in (g.get("circulars") or {}).items():
+            try:
+                cid_int = int(cid_k)
+            except (TypeError, ValueError):
+                continue
+            prior_gcn_circulars_map.setdefault(cid_int, str(subj or "").strip())
+    prior_gcn_circulars = [
+        {"circular_id": cid, "subject": subj}
+        for cid, subj in sorted(prior_gcn_circulars_map.items())
+    ]
+    tns_astronote_ctx = extract_tns_astronote_context(
+        source,
+        comments=agent_comments,
+        annotations=annotations,
+    )
+    prior_astronotes = tns_astronote_ctx["prior_astronotes"]
+    tns_remarks = tns_astronote_ctx["tns_remarks"]
 
     summary_text = (source.get("summary") or "").strip() if include_summary else ""
 
@@ -2755,7 +2779,7 @@ def extract_source_facts(
         )
 
     literature_summaries: list[dict[str, Any]] = []
-    for paper in (literature or [])[:5]:
+    for paper in (literature or [])[:10]:
         title = (paper.get("title") or "").strip()
         if not title:
             continue
@@ -3122,12 +3146,25 @@ def extract_source_facts(
         for cmt in agent_comment_summaries:
             lines.append(f"  - [{cmt['origin']}]: {cmt['text']}")
 
+    if prior_gcn_circulars:
+        lines.append(f"Prior GCN Circulars ({len(prior_gcn_circulars)}):")
+        for circ in prior_gcn_circulars[:10]:
+            lines.append(f"  - GCN {circ['circular_id']}: {circ['subject']}")
+    if prior_astronotes:
+        lines.append(f"Prior TNS AstroNotes ({len(prior_astronotes)}):")
+        for an in prior_astronotes[:8]:
+            t_bit = f" — {an['title']}" if an.get("title") else ""
+            lines.append(f"  - AstroNote {an['astronote_id']}{t_bit} ({an['url']})")
+    if tns_remarks:
+        lines.append("TNS Remarks: " + " | ".join(tns_remarks[:3]))
+
     if include_curated_references:
         curated_probe = {
             "ebv": ebv,
             "diagnostics": diagnostics,
             "multiwavelength": multiwavelength,
             "grb_prompt": grb_prompt,
+            "host_context": host_context,
             "smbh": smbh,
             "xray_radio_diagnostics": xray_radio_diag,
             "host_spectroscopy": host_spectroscopy,
@@ -3394,6 +3431,9 @@ def extract_source_facts(
         "spectroscopy": spec_summaries,
         "classifications": class_summaries,
         "gcn_events": gcn_summaries,
+        "prior_gcn_circulars": prior_gcn_circulars,
+        "prior_astronotes": prior_astronotes,
+        "tns_remarks": tns_remarks,
         "analyses": analysis_summaries,
         "agent_comments": agent_comment_summaries,
         "literature": literature_summaries,

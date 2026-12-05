@@ -622,6 +622,19 @@ const PublicationReportsPage = () => {
               Open in GCN Web Form
             </Button>
           )}
+          {editedDraft && activeReport?.scope === "source" && (
+            <Button
+              secondary
+              size="small"
+              component="a"
+              href="https://www.wis-tns.org/astronotes/add"
+              target="_blank"
+              rel="noopener noreferrer"
+              endIcon={<OpenInNewIcon />}
+            >
+              Open TNS AstroNote Form
+            </Button>
+          )}
           <Button
             primary
             size="small"

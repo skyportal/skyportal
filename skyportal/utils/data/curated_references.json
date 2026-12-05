@@ -502,5 +502,113 @@
     "bibcode": "2020JOSS....5.2308P",
     "arxiv_id": "2005.06505",
     "summary": "Open-source Python spectroscopic reduction pipeline widely used for DBSP, LRIS, and Kast follow-up classification spectra."
+  },
+  {
+    "key": "ho_2019_18cow",
+    "tier": "class",
+    "tags": ["class:fbot"],
+    "authors": ["A. Y. Q. Ho", "E. S. Phinney", "V. Ravi", "S. R. Kulkarni"],
+    "year": "2019",
+    "title": "AT2018cow: A Luminous Millimeter Transient",
+    "journal": "ApJ, 871, 73",
+    "bibcode": "2019ApJ...871...73H",
+    "arxiv_id": "1810.10880",
+    "summary": "Submillimeter and radio observations of AT2018cow demonstrating a dense CSM and mildly relativistic (v ~ 0.1c) shock driven by a central engine."
+  },
+  {
+    "key": "margutti_2019_18cow",
+    "tier": "class",
+    "tags": ["class:fbot"],
+    "authors": ["R. Margutti", "B. D. Metzger", "R. Chornock", "I. Vurm"],
+    "year": "2019",
+    "title": "An Embedded X-Ray Source Shines through the Aspherical AT 2018cow: Revealing the Inner Workings of the Most Luminous Fast-evolving Optical Transients",
+    "journal": "ApJ, 872, 18",
+    "bibcode": "2019ApJ...872...18M",
+    "arxiv_id": "1810.10720",
+    "summary": "Broadband X-ray to radio analysis of AT2018cow revealing a luminous, variable hard X-ray central engine (L_X ~ 1e43 erg/s)."
+  },
+  {
+    "key": "rivera_sandoval_2018_18cow",
+    "tier": "class",
+    "tags": ["class:fbot"],
+    "authors": ["L. E. Rivera Sandoval", "T. J. Maccarone", "A. Corsi", "P. J. Brown"],
+    "year": "2018",
+    "title": "X-ray and UV observations of the very fast optical transient AT2018cow",
+    "journal": "MNRAS, 480, L146",
+    "bibcode": "2018MNRAS.480L.146R",
+    "arxiv_id": "1807.06369",
+    "summary": "Early Swift XRT and UVOT observations of AT2018cow establishing its high X-ray luminosity and hot, rapidly fading UV emission."
+  },
+  {
+    "key": "ho_2022_20xnd",
+    "tier": "class",
+    "tags": ["class:fbot"],
+    "authors": ["A. Y. Q. Ho", "R. Margutti", "I. Andreoni", "M. M. Kasliwal"],
+    "year": "2022",
+    "title": "Luminous Millimeter, Radio, and X-Ray Emission from ZTF20acigmel (AT2020xnd)",
+    "journal": "ApJ, 932, 116",
+    "bibcode": "2022ApJ...932..116H",
+    "arxiv_id": "2110.05490",
+    "summary": "ZTF discovery and multi-wavelength follow-up of AT2020xnd (z = 0.243), establishing high-redshift AT2018cow-like LFBOT optical, radio, and X-ray benchmarks."
+  },
+  {
+    "key": "yao_2022_20mrf",
+    "tier": "class",
+    "tags": ["class:fbot"],
+    "authors": ["Y. Yao", "A. Y. Q. Ho", "P. Medvedev", "A. J. Nayana"],
+    "year": "2022",
+    "title": "The X-Ray and Radio Loud Fast Blue Optical Transient AT2020mrf: Implications for an Emerging Class of Engine-driven Massive Star Explosions",
+    "journal": "ApJ, 934, 104",
+    "bibcode": "2022ApJ...934..104Y",
+    "arxiv_id": "2112.00751",
+    "summary": "Optical, SRG/eROSITA X-ray (L_X ~ 2e43 erg/s), and radio study of AT2020mrf, a key LFBOT luminosity benchmark for rapid ZTF transients."
+  },
+  {
+    "key": "ho_2023_22tsd",
+    "tier": "class",
+    "tags": ["class:fbot"],
+    "authors": ["A. Y. Q. Ho", "D. A. Perley", "P. Chen", "S. Schulze"],
+    "year": "2023",
+    "title": "Minutes-duration optical flares with supernova luminosities",
+    "journal": "Nature, 623, 927",
+    "bibcode": "2023Natur.623..927H",
+    "arxiv_id": "2311.10195",
+    "summary": "Discovery of repeated, minutes-duration optical flares with supernova luminosities in LFBOT AT2022tsd (z = 0.256), confirming a long-lived compact central engine."
+  },
+  {
+    "key": "fremling_2020_bts",
+    "tier": "method",
+    "tags": ["method:ztf_bts"],
+    "authors": ["C. Fremling", "A. A. Miller", "Y. Sharma", "A. Dugas"],
+    "year": "2020",
+    "title": "The Zwicky Transient Facility Bright Transient Survey. I. Spectroscopic Classification and the Redshift Completeness of Local Galaxy Catalogs",
+    "journal": "ApJ, 895, 32",
+    "bibcode": "2020ApJ...895...32F",
+    "arxiv_id": "1910.12973",
+    "summary": "Overview of the ZTF Bright Transient Survey (BTS) magnitude-limited spectroscopic classification program."
+  },
+  {
+    "key": "perley_2020_bts",
+    "tier": "method",
+    "tags": ["method:ztf_bts"],
+    "authors": ["D. A. Perley", "C. Fremling", "J. Sollerman", "A. A. Miller"],
+    "year": "2020",
+    "title": "The Zwicky Transient Facility Bright Transient Survey. II. A Public Statistical Sample for Exploring Supernova Demographics",
+    "journal": "ApJ, 904, 35",
+    "bibcode": "2020ApJ...904...35P",
+    "arxiv_id": "2009.01242",
+    "summary": "Public statistical sample and completeness analysis of the ZTF Bright Transient Survey."
+  },
+  {
+    "key": "zhou_2023_ls_photoz",
+    "tier": "method",
+    "tags": ["method:legacy_photoz"],
+    "authors": ["R. Zhou", "B. Dey", "J. A. Newman", "D. J. Schlegel"],
+    "year": "2023",
+    "title": "DESI luminous red galaxy samples for cross-correlations",
+    "journal": "JCAP, 11, 097",
+    "bibcode": "2023JCAP...11..097Z",
+    "arxiv_id": "2309.06443",
+    "summary": "DESI Legacy Imaging Surveys DR9 photometric redshift catalogs widely used to estimate putative host redshifts and implied luminosities in rapid transient AstroNotes."
   }
 ]

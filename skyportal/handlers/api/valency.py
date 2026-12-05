@@ -9,7 +9,7 @@ from typing import Any, Literal
 
 import sqlalchemy as sa
 from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy.orm import selectinload
+from sqlalchemy.orm import selectinload, undefer
 from tornado.ioloop import IOLoop
 
 from baselayer.app.access import auth_or_token, permissions
@@ -35,6 +35,10 @@ from ...models import (
 )
 from ...utils.app import get_app_base_url
 from ...utils.assistant import is_enabled as assistant_enabled
+from ...utils.astronotes import (
+    build_astronote_template_draft,
+    format_tns_astronote,
+)
 from ...utils.gcn_circulars import (
     DEFAULT_GCN_BASE_URL,
     GcnCircularError,
@@ -158,10 +162,22 @@ class ValencyDraftPostBody(BaseModel):
     include_analyses: bool = True
     include_analysis_plots: bool = True
     include_agent_comments: bool = True
-    include_literature: bool = False
+    include_literature: bool | None = None
+    hub_works_only: bool = False
+    extra_references: list[dict[str, Any]] = Field(
+        default_factory=list,
+        description="Optional extra verified papers (e.g. from search_literature / find_similar_papers) to merge into the bibliography.",
+    )
     analog_query: str | None = Field(
         default=None,
         description="Optional physical-analog literature query (e.g. 'relativistic jetted TDE fast blue optical transient').",
+    )
+    astronote_archetype: Literal[
+        "auto", "fast_transient", "classification", "followup"
+    ] = "auto"
+    source_group: str | None = Field(
+        default=None,
+        description="Optional TNS Source Group attribution (e.g. 'ZTF') when formatting a TNS AstroNote.",
     )
     include_lightcurve_plot: bool = True
     include_color_panel: bool = True
@@ -530,6 +546,7 @@ def _get_confirmed_gcn_events(
         session.scalars(
             GcnEvent.select(session.user_or_token, mode="read")
             .options(
+                undefer(GcnEvent.circulars),
                 selectinload(GcnEvent.properties),
                 selectinload(GcnEvent.extractions),
                 selectinload(GcnEvent._tags),
@@ -569,6 +586,7 @@ def _get_confirmed_gcn_events(
                 "tags": tags,
                 "aliases": aliases,
                 "properties": merged_props,
+                "circulars": dict(ev.circulars or {}),
                 "extractions": extractions_list,
             }
         )
@@ -679,6 +697,7 @@ def _fetch_literature_with_analogs(
     classifications: list[dict[str, Any]],
     *,
     analog_query: str | None = None,
+    hub_works_only: bool = False,
 ) -> list[dict[str, Any]]:
     """Retrieve direct object papers + physical-analog literature via Valency Bond."""
     top_cls = classifications[0].get("classification") if classifications else None
@@ -706,6 +725,7 @@ def _fetch_literature_with_analogs(
                 direct_query,
                 mode="semantic",
                 limit=5,
+                hub_works_only=hub_works_only,
                 include_abstract=True,
             )
         )
@@ -725,6 +745,7 @@ def _fetch_literature_with_analogs(
                     eff_analog,
                     mode="semantic",
                     limit=4,
+                    hub_works_only=hub_works_only,
                     include_abstract=True,
                 )
             )
@@ -1281,18 +1302,27 @@ class ValencyAnalysisHandler(BaseHandler):
                 else []
             )
 
-        literature: list[dict[str, Any]] = []
-        if body.include_literature and valency_search_enabled(cfg):
+        literature: list[dict[str, Any]] = [
+            dict(ref) for ref in body.extra_references if isinstance(ref, dict)
+        ]
+        should_fetch_lit = (
+            valency_search_enabled(cfg)
+            if body.include_literature is None
+            else bool(body.include_literature and valency_search_enabled(cfg))
+        )
+        if should_fetch_lit:
             try:
-                literature = await IOLoop.current().run_in_executor(
+                fetched_lit = await IOLoop.current().run_in_executor(
                     None,
                     lambda: _fetch_literature_with_analogs(
                         obj_id,
                         source,
                         classifications,
                         analog_query=body.analog_query,
+                        hub_works_only=body.hub_works_only,
                     ),
                 )
+                literature.extend(fetched_lit or [])
             except Exception as exc:
                 log(f"Valency literature lookup skipped for {obj_id}: {exc}")
 
@@ -1346,7 +1376,32 @@ class ValencyAnalysisHandler(BaseHandler):
 
         if body.draft_override is not None:
             draft = _normalize_override(body.draft_override)
+        elif body.review_channel == "astronote" and (
+            not body.use_assistant or not assistant_enabled(assistant_cfg)
+        ):
+            draft = build_astronote_template_draft(
+                facts,
+                archetype=body.astronote_archetype,
+                author_notes=body.author_notes,
+            )
         else:
+            effective_notes = body.author_notes
+            if body.review_channel == "astronote":
+                an_guidance = (
+                    "Format as a concise TNS AstroNote (250-550 words, clean prose paragraphs, "
+                    "no paper-style Markdown section headers): state discovery UT/MJD, J2000 "
+                    "sexagesimal & decimal coordinates + Galactic latitude, AB mag / Milky Way "
+                    "extinction convention, last pre-detection upper limit, rise/fade rates & "
+                    "duration above half-max, host offset & conditional peak absolute magnitude "
+                    "if only photo-z is known, spectroscopic/multi-wavelength follow-up, analog "
+                    "comparison (e.g. AT2018cow/AT2020xnd/AT2020mrf/AT2022tsd when relevant), "
+                    "and an explicit foreground CV / dwarf nova caveat if featureless without z_spec."
+                )
+                effective_notes = (
+                    f"{an_guidance}\n{body.author_notes}"
+                    if body.author_notes
+                    else an_guidance
+                )
             try:
                 draft = await IOLoop.current().run_in_executor(
                     None,
@@ -1354,7 +1409,7 @@ class ValencyAnalysisHandler(BaseHandler):
                         facts,
                         assistant_cfg,
                         use_assistant=body.use_assistant,
-                        author_notes=body.author_notes,
+                        author_notes=effective_notes,
                         updating_work=updating_work,
                     ),
                 )
@@ -1470,6 +1525,13 @@ class ValencyAnalysisHandler(BaseHandler):
             base_url=gcn_base_url,
         )
         gcn_circular_payload = {**gcn_formatted, **gcn_webform}
+        tns_astronote_payload = format_tns_astronote(
+            draft,
+            facts,
+            authors=authors,
+            source_group=body.source_group,
+            acknowledgments=body.acknowledgments,
+        )
 
         response_data: dict[str, Any] = {
             "obj_id": obj_id,
@@ -1483,6 +1545,7 @@ class ValencyAnalysisHandler(BaseHandler):
             "review": review,
             "review_gate": review_gate,
             "gcn_circular": gcn_circular_payload,
+            "tns_astronote": tns_astronote_payload,
             "filename": bundle["filename"],
             "dir_name": bundle["dir_name"],
             "size_bytes": bundle["size_bytes"],

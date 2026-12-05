@@ -240,6 +240,11 @@ def detect_reference_tags(facts: dict[str, Any]) -> tuple[list[str], list[str]]:
     )
     if "ztf" in insts or "ztf" in filts:
         _add_m("instrument:ztf")
+    host_ctx = facts.get("host_context") or {}
+    for cm in host_ctx.get("catalog_crossmatches") or []:
+        cm_l = str(cm).lower()
+        if "photo-z" in cm_l and ("legacy" in cm_l or "ls" in cm_l or "desi" in cm_l):
+            _add_m("method:legacy_photoz")
     for obs in facts.get("executed_observations") or []:
         if "ztf" in str(obs.get("instrument") or "").lower():
             _add_m("instrument:ztf")

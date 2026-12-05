@@ -4,6 +4,8 @@ export type PublicationReviewChannel = "valency" | "astronote" | "gcn_circular";
 export type PublicationReviewMode = "off" | "advisory" | "gate";
 export type GcnCircularArchetype =
   "auto" | "discovery" | "vetting" | "spectroscopy" | "icecube";
+export type AstroNoteArchetype =
+  "auto" | "fast_transient" | "classification" | "followup";
 
 export interface PublicationMachineContribution {
   used_ai: boolean;
@@ -63,6 +65,26 @@ export interface GcnCircularPayload {
   truncated: boolean;
 }
 
+export interface TnsAstroNotePayload {
+  title: string;
+  astronote_type: string;
+  source_group: string;
+  keywords: string[];
+  authors?: string | null;
+  abstract: string;
+  body: string;
+  related_objects: Array<{
+    catalog: string;
+    name: string;
+    ra?: string | null;
+    dec?: string | null;
+    obj_type?: string | null;
+    redshift?: number | null;
+  }>;
+  webform_url: string;
+  copy_text: string;
+}
+
 export interface PublicationReportDraft {
   title: string;
   abstract: string;
@@ -114,6 +136,12 @@ export interface PublicationReportActionPayload {
   override_review?: boolean;
   override_reason?: string;
   include_curated_references?: boolean;
+  include_literature?: boolean;
+  hub_works_only?: boolean;
+  analog_query?: string;
+  extra_references?: Array<Record<string, unknown>>;
+  astronote_archetype?: AstroNoteArchetype;
+  source_group?: string;
   include_executed_observations?: boolean;
   circular_archetype?: GcnCircularArchetype;
   collaboration_name?: string;
@@ -135,6 +163,7 @@ export interface PublicationReportActionResponse {
   review?: PublicationReview | null;
   review_gate?: PublicationReviewGate | null;
   gcn_circular?: GcnCircularPayload | null;
+  tns_astronote?: TnsAstroNotePayload | null;
   filename: string;
   bundle_base64?: string;
   publish_result?: {

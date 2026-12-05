@@ -562,3 +562,177 @@ def test_o4_gw_and_icecube_gcn_circular_reproduction_and_preflight_rules():
     assert any("pre-trigger detection" in c for c in claims)
     assert any("sigma from skymap distance" in c for c in claims)
     assert any("without ingested ExecutedObservations" in c for c in claims)
+
+
+def test_gcn_circular_extractions_cross_referencing():
+    """Other teams' GcnEventExtraction rows are summarized into facts and facts_lines."""
+    from skyportal.utils.gcn_circulars import extract_gcn_event_facts
+
+    facts = extract_gcn_event_facts(
+        {
+            "dateobs": "2024-04-22T21:35:13",
+            "aliases": ["S240422ed"],
+            "tags": ["BNS", "LVC"],
+            "circulars": {
+                "36236": "LIGO/Virgo/KAGRA S240422ed: Identification of a GW compact binary merger candidate",
+                "36303": "LIGO/Virgo/KAGRA S240422ed: Pan-STARRS optical candidates",
+            },
+        },
+        extractions=[
+            {
+                "origin": "gcn_parser",
+                "circular_id": 36303,
+                "data": {
+                    "telescope": "Pan-STARRS",
+                    "candidates": [{"name": "AT2024hfu"}, {"name": "AT2024hfv"}],
+                    "note": "Classified AT2024hfu as unrelated SN",
+                },
+            }
+        ],
+    )
+    assert len(facts["circular_extractions"]) == 1
+    assert facts["circular_extractions"][0]["circular_id"] == 36303
+    assert "AT2024hfu" in facts["circular_extractions"][0]["summary"]
+    assert "GCN 36303 [gcn_parser]" in facts["facts_text"]
+    assert "AT2024hfu" in facts["facts_text"]
+
+
+def test_anna_ho_style_tns_astronote_reproduction_and_referee():
+    """Reproduce Anna Ho ZTF TNS AstroNotes (fast transient + classification + review checks)."""
+    import inspect
+
+    from skyportal.utils import astronotes
+    from skyportal.utils.astronotes import (
+        build_astronote_template_draft,
+        extract_tns_astronote_context,
+        format_tns_astronote,
+        parse_tns_astronote_links_from_html,
+    )
+
+    # Channel-neutral guarantee: zero Valency references in astronotes.py
+    assert "valency" not in inspect.getsource(astronotes).lower()
+
+    # 1. Context extraction from tns_info, comments, annotations, and public TNS HTML
+    an_ctx = extract_tns_astronote_context(
+        {
+            "tns_info": {
+                "remarks": "Follow-up reported in AstroNote 2024-272 (2024TNSAN.272....1H).",
+                "classification_reports": [
+                    {
+                        "remarks": "See https://www.wis-tns.org/astronotes/astronote/2024-280"
+                    }
+                ],
+            }
+        },
+        comments=[{"text": "Compare with TNSAN 2025-66 for ZTF25aaftbug."}],
+    )
+    an_ids = [a["astronote_id"] for a in an_ctx["prior_astronotes"]]
+    assert an_ids == ["2024-272", "2024-280", "2025-66"]
+    assert len(an_ctx["tns_remarks"]) == 2
+
+    html_links = parse_tns_astronote_links_from_html(
+        '<a href="/astronotes/astronote/2023-93">ZTF, Gemini, and P200 Observations of AT2023fhn</a>'
+    )
+    assert len(html_links) == 1
+    assert html_links[0]["astronote_id"] == "2023-93"
+    assert "AT2023fhn" in html_links[0]["title"]
+
+    # 2. Fast-transient AstroNote (modeled on AstroNote 2025-66 / 2024-272 / 2023-93)
+    fast_facts = {
+        "obj_id": "ZTF25aaftbug",
+        "tns_name": "AT2025cez",
+        "ra": 176.69825,
+        "dec": 41.77892,
+        "ebv": 0.021,
+        "redshift": None,
+        "instruments": ["ZTF"],
+        "first_detection": {
+            "mjd": 60723.32,
+            "utc": "2025-02-17T07:40:48Z",
+            "filter": "ztfr",
+            "mag": 18.98,
+        },
+        "last_nondetection": {
+            "mjd": 60721.30,
+            "filter": "ztfr",
+            "limiting_mag": 20.6,
+        },
+        "bands": [{"filter": "ztfr", "brightest_mag": 18.98}],
+        "host_context": {
+            "host_offset_arcsec": 3.0,
+            "catalog_crossmatches": ["LegacySurveyDR9: photo-z=0.380"],
+            "tns_metadata": {"reporting_group": "ZTF"},
+        },
+        "diagnostics": {
+            "characteristic_duration": {"t_half_rest_days": 5.5},
+            "rise_decline_rates": {"decline_mag_per_day": 0.2},
+            "color_evolution": {"peak_g_minus_r": -0.4},
+        },
+        "host_spectroscopy": {"is_featureless": True},
+        "spectroscopy": [
+            {"instrument": "GMOS-N", "observed_at": "2025-02-18T10:15:00"},
+            {"instrument": "SPRAT", "observed_at": "2025-02-22T02:00:00"},
+        ],
+        "classifications": [],
+        "prior_astronotes": an_ctx["prior_astronotes"][:1],
+        "prior_gcn_circulars": [],
+        "literature": [],
+    }
+    # Legacy Survey photo-z & Anna Ho FBOT citations trigger cleanly
+    curated_fbot = select_curated_references(
+        {
+            **fast_facts,
+            "classifications": [{"classification": "FBOT"}],
+        }
+    )
+    fbot_keys = {r["curated_key"] for r in curated_fbot}
+    assert "zhou_2023_ls_photoz" in fbot_keys
+    assert any(
+        k in fbot_keys
+        for k in ("ho_2019_18cow", "ho_2022_20xnd", "yao_2022_20mrf", "ho_2023_22tsd")
+    )
+
+    draft = build_astronote_template_draft(fast_facts, archetype="fast_transient")
+    formatted = format_tns_astronote(
+        draft,
+        fast_facts,
+        authors=[{"name": "Anna Ho", "affiliation": "Cornell"}],
+        source_group="ZTF",
+    )
+    assert formatted["source_group"] == "ZTF"
+    assert formatted["webform_url"] == "https://www.wis-tns.org/astronotes/add"
+    assert "AT2025cez" in formatted["body"]
+    assert "Galactic latitude" in formatted["body"]
+    assert "pre-detection upper limit" in formatted["body"]
+    assert "If the transient is at the redshift of this galaxy" in formatted["body"]
+    assert "dwarf nova" in formatted["body"].lower()
+    assert "## " not in formatted["body"]
+    related_names = {r["name"] for r in formatted["related_objects"]}
+    assert "2025cez" in related_names
+    assert "2018cow" in related_names
+
+    # Well-formed Anna Ho-style AstroNote passes deterministic pre-flight with 0 blockers/majors
+    ok_findings = run_deterministic_preflight("astronote", draft, fast_facts)
+    assert not any(f["severity"] in ("blocker", "major") for f in ok_findings)
+
+    # 3. Referee catches Anna Ho AstroNote pitfalls:
+    #    unconditional M without z_spec, missing CV caveat, fast-rise without limit,
+    #    missing AB/extinction convention, and Markdown paper headers.
+    bad_an = {
+        "title": "AT2025cez: A Fast-Rising Transient",
+        "abstract": "AT2025cez is a fast-rising blue transient at r = 18.98 with M_g = -21.2 mag.",
+        "sections": {
+            "discovery_and_observations": (
+                "## Introduction\n"
+                "ZTF detected AT2025cez (ZTF25aaftbug) at r = 18.98. "
+                "A Gemini spectrum shows a featureless blue continuum."
+            )
+        },
+    }
+    bad_findings = run_deterministic_preflight("astronote", bad_an, fast_facts)
+    bad_claims = [f["claim"] for f in bad_findings]
+    assert any("Unconditional absolute magnitude" in c for c in bad_claims)
+    assert any("foreground CV / dwarf nova caveat" in c for c in bad_claims)
+    assert any("Fast-rise claim without quantitative limit" in c for c in bad_claims)
+    assert any("Magnitude system / Milky Way extinction" in c for c in bad_claims)
+    assert any("Paper-style Markdown headings" in c for c in bad_claims)
