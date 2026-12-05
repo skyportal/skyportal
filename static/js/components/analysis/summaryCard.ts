@@ -29,7 +29,12 @@ export type CardBlock =
   | { type: "scores"; title?: string | undefined; scores: CardScore[] }
   | {
       type: "flags";
-      items: { label: string; level: Level; hint?: string | undefined }[];
+      items: {
+        label: string;
+        level: Level;
+        hint?: string | undefined;
+        color?: string | undefined;
+      }[];
     }
   | {
       type: "meter";
@@ -40,6 +45,8 @@ export type CardBlock =
       log: boolean;
       marks: { value: number; label: string }[];
       level: Level;
+      // the service's own colour for the strip, in place of the colour of the level
+      color?: string | undefined;
       caption?: string | undefined;
     }
   | {
@@ -62,6 +69,11 @@ export type CardBlock =
       rows: string[];
       columns: string[];
       values: (number | null)[][];
+      // text of a cell, in place of its value
+      labels?: (string | null)[][] | undefined;
+      // colour of the cells: that of the level, or the service's own
+      level: Level;
+      color?: string | undefined;
       max: number;
       xLabel?: string | undefined;
       showValues: boolean;
@@ -112,9 +124,13 @@ export interface SummaryCard {
   version: number;
   title: string;
   subtitle?: string | undefined;
-  alert?: { text: string; level: Level } | undefined;
+  alert?:
+    | { text: string; level: Level; color?: string | undefined }
+    | undefined;
   prediction?: CardPrediction | undefined;
   blocks: CardBlock[];
+  // built by SkyPortal for a service that sent no card
+  isDefault: boolean;
 }
 
 const MAX_TEXT = 300;
@@ -136,6 +152,9 @@ const text = (x: unknown): string | undefined =>
     : typeof x === "number" && Number.isFinite(x)
       ? String(x)
       : undefined;
+
+const hex = (x: unknown): string | undefined =>
+  typeof x === "string" && /^#[0-9a-fA-F]{6}$/.test(x) ? x : undefined;
 
 const level = (x: unknown): Level =>
   LEVELS.includes(x as Level) ? (x as Level) : "default";
@@ -189,10 +208,7 @@ const parseSeries = (raw: unknown): CurveSeries | null => {
   return {
     name: text(raw.name),
     filter: text(raw.filter),
-    color:
-      typeof raw.color === "string" && /^#[0-9a-fA-F]{6}$/.test(raw.color)
-        ? raw.color
-        : undefined,
+    color: hex(raw.color),
     mode: raw.mode === "line" ? "line" : "points",
     dash: raw.dash === true,
     x: rows.map((i) => x[i]),
@@ -216,7 +232,14 @@ const parseBlock = (raw: unknown): CardBlock | null => {
         .flatMap((i: any) => {
           const label = text(i?.label);
           return label
-            ? [{ label, level: level(i.level), hint: text(i.hint) }]
+            ? [
+                {
+                  label,
+                  level: level(i.level),
+                  hint: text(i.hint),
+                  color: hex(i.color),
+                },
+              ]
             : [];
         })
         .slice(0, MAX_ITEMS);
@@ -248,6 +271,7 @@ const parseBlock = (raw: unknown): CardBlock | null => {
         log,
         marks,
         level: level(raw.level),
+        color: hex(raw.color),
         caption: text(raw.caption),
       };
     }
@@ -303,6 +327,13 @@ const parseBlock = (raw: unknown): CardBlock | null => {
         rows,
         columns,
         values,
+        labels: Array.isArray(raw.labels)
+          ? rows.map((_, r) =>
+              columns.map((_c, c) => text(raw.labels[r]?.[c]) ?? null),
+            )
+          : undefined,
+        level: level(raw.level),
+        color: hex(raw.color),
         max: num(raw.max) ?? (top || 1),
         xLabel: text(raw.x_label),
         showValues: raw.show_values === true,
@@ -373,10 +404,15 @@ export const parseSummaryCard = (raw: unknown): SummaryCard | null => {
     subtitle: text(raw.subtitle),
     alert:
       isObject(raw.alert) && text(raw.alert.text)
-        ? { text: text(raw.alert.text)!, level: level(raw.alert.level) }
+        ? {
+            text: text(raw.alert.text)!,
+            level: level(raw.alert.level),
+            color: hex(raw.alert.color),
+          }
         : undefined,
     prediction,
     blocks,
+    isDefault: raw.default === true,
   };
 };
 
@@ -423,10 +459,12 @@ const MAX_RUNS = 12;
 const MAX_HISTORY_CLASSES = 8;
 
 // Class probabilities of a card: the bars or tiles that hold its predicted class,
+// else its first bars or tiles (a class named "SN" over tiles "SN_Ia", "SN_CC"),
 // else that class alone.
 const classScores = (card: SummaryCard): Map<string, number> => {
-  const label = card.prediction?.label;
-  if (!label) return new Map();
+  if (!card.prediction) return new Map();
+  const label = card.prediction.label;
+  const found: [string, number][][] = [];
   for (const type of ["bars", "scores"] as const) {
     for (const b of card.blocks) {
       const pairs: [string, number][] =
@@ -435,23 +473,26 @@ const classScores = (card: SummaryCard): Map<string, number> => {
           : b.type === "scores" && type === "scores"
             ? b.scores.map((i) => [i.name, i.score])
             : [];
-      if (pairs.some(([name]) => name === label)) return new Map(pairs);
+      if (pairs.length) found.push(pairs);
     }
   }
-  const p = card.prediction?.probability;
-  return p === undefined ? new Map() : new Map([[label, p]]);
+  const pairs =
+    found.find((f) => f.some(([name]) => name === label)) ?? found[0];
+  if (pairs) return new Map(pairs);
+  const p = card.prediction.probability;
+  return !label || p === undefined ? new Map() : new Map([[label, p]]);
 };
 
-// Heatmap of the class probabilities of a service over its runs on one source, up
-// to the run that is shown. Null with fewer than two runs that carry probabilities.
-export const runHistory = <T extends AnalysisRow>(
+// Completed runs of the service of a card on its source, oldest first, up to the
+// run that is shown.
+const serviceRuns = <T extends AnalysisRow>(
   analyses: T[] | undefined,
   shown: AnalysisCard<T>,
-): Extract<CardBlock, { type: "heatmap" }> | null => {
+): { at: string; card: SummaryCard }[] => {
   const service = (a: AnalysisRow) =>
     a.analysis_service_id ?? a.analysis_service_name;
   const at = (a: AnalysisRow) => a.created_at ?? "";
-  const runs = (analyses ?? [])
+  return (analyses ?? [])
     .filter(
       (a) =>
         a.status === "completed" &&
@@ -465,9 +506,21 @@ export const runHistory = <T extends AnalysisRow>(
         a.id === shown.analysis.id
           ? shown.card
           : parseSummaryCard(a.summary_card);
-      const scores = card ? classScores(card) : new Map<string, number>();
-      return scores.size ? [{ at: at(a), scores }] : [];
+      return card ? [{ at: at(a), card }] : [];
     });
+};
+
+const runDate = (at: string) => `${at.slice(5, 7)}/${at.slice(8, 10)}`;
+
+// Heatmap of the class probabilities of a service over its runs on one source, up
+// to the run that is shown. Null with fewer than two runs that carry probabilities.
+export const runHistory = <T extends AnalysisRow>(
+  analyses: T[] | undefined,
+  shown: AnalysisCard<T>,
+): Extract<CardBlock, { type: "heatmap" }> | null => {
+  const runs = serviceRuns(analyses, shown)
+    .map((run) => ({ at: run.at, scores: classScores(run.card) }))
+    .filter((run) => run.scores.size);
   if (runs.length < 2) return null;
   // Classes of the shown run first, by probability; then those of earlier runs.
   const best = new Map<string, number>();
@@ -484,13 +537,14 @@ export const runHistory = <T extends AnalysisRow>(
     type: "heatmap",
     title: "Class probability across runs",
     rows,
-    columns: runs.map((run) => `${run.at.slice(5, 7)}/${run.at.slice(8, 10)}`),
+    columns: runs.map((run) => runDate(run.at)),
     values: rows.map((name) =>
       runs.map((run) => {
         const p = run.scores.get(name);
         return p === undefined ? null : Math.round(100 * p) / 100;
       }),
     ),
+    level: "default",
     max: 1,
     xLabel: "date of the run",
     showValues: runs.length <= 6,
@@ -500,6 +554,7 @@ export const runHistory = <T extends AnalysisRow>(
 const CURVE_COLORS = ["#457b9d", "#e63946", "#f4a261", "#2a9d8f", "#6d597a"];
 
 const DATA_COLOR = "#6b7280";
+const MAX_MAG_ERROR = 1;
 
 const stride = <T>(rows: T[]): T[] => {
   const step = Math.ceil(rows.length / MAX_POINTS);
@@ -510,10 +565,19 @@ const stride = <T>(rows: T[]): T[] => {
 export const withSourceData = (
   block: Extract<CardBlock, { type: "curves" }>,
   source: { photometry?: any[] | undefined; spectra?: any[] | undefined },
+  // filter -> [r, g, b] (config.bandpassesColors), the colours of the photometry plot
+  filterColors?: Record<string, number[]>,
 ): Extract<CardBlock, { type: "curves" }> => {
+  const filterColor = (filter?: string) => {
+    const rgb = filter ? filterColors?.[filter] : undefined;
+    return rgb?.length === 3
+      ? `#${rgb.map((v) => Math.round(v).toString(16).padStart(2, "0")).join("")}`
+      : undefined;
+  };
   const series = block.series.map((s, i) => ({
     ...s,
-    color: s.color ?? CURVE_COLORS[i % CURVE_COLORS.length],
+    color:
+      s.color ?? filterColor(s.filter) ?? CURVE_COLORS[i % CURVE_COLORS.length],
   }));
   if (block.overlay === "photometry") {
     const xs = series.flatMap((s) => s.x);
@@ -524,6 +588,8 @@ export const withSourceData = (
     const byFilter = new Map<string, any[]>();
     (source.photometry ?? []).forEach((p) => {
       if (num(p?.mjd) === undefined || num(p.mag) === undefined) return;
+      // An error above a magnitude carries no shape and stretches the axis.
+      if ((num(p.magerr) ?? 0) > MAX_MAG_ERROR) return;
       if (p.mjd < lo - pad || p.mjd > hi + pad) return;
       const filter = String(p.filter ?? "");
       byFilter.set(filter, [...(byFilter.get(filter) ?? []), p]);
@@ -534,7 +600,10 @@ export const withSourceData = (
         const rows = stride(all);
         return {
           name: `${filter} (data)`,
-          color: series.find((s) => s.filter === filter)?.color ?? DATA_COLOR,
+          color:
+            series.find((s) => s.filter === filter)?.color ??
+            filterColor(filter) ??
+            DATA_COLOR,
           mode: "points",
           dash: false,
           x: rows.map((p) => p.mjd),
@@ -639,13 +708,14 @@ export const curveFigure = (
       autosize: true,
       height: 380,
       margin: { l: 55, r: 10, t: 10, b: 45 },
+      // an MJD reads 59150, not 59,150
+      separators: ".",
       paper_bgcolor: "rgba(0,0,0,0)",
       plot_bgcolor: "rgba(0,0,0,0)",
       legend: { orientation: "h", x: 1, xanchor: "right", y: 1 },
       xaxis: {
         title: { text: block.xLabel ?? "" },
         zeroline: false,
-        // an MJD reads 59150, not 59.15k
         exponentformat: "none",
       },
       yaxis: {
@@ -674,6 +744,51 @@ export const curveFigure = (
           font: { size: 10 },
         })),
     },
+  };
+};
+
+// Heatmap of the meters of a service over its runs: each cell names the furthest
+// mark the run reached ("10%", "1/week"). Null with fewer than two runs with a meter.
+export const meterHistory = <T extends AnalysisRow>(
+  analyses: T[] | undefined,
+  shown: AnalysisCard<T>,
+): Extract<CardBlock, { type: "heatmap" }> | null => {
+  type Meter = Extract<CardBlock, { type: "meter" }>;
+  const meters = (card: SummaryCard) =>
+    card.blocks.filter(
+      (b): b is Meter => b.type === "meter" && !!b.title && b.marks.length > 0,
+    );
+  const runs = serviceRuns(analyses, shown).filter(
+    (run) => meters(run.card).length,
+  );
+  const rows = meters(shown.card).map((m) => m.title!);
+  if (runs.length < 2 || !rows.length) return null;
+  const cells = rows.map((title) =>
+    runs.map((run) => {
+      const m = meters(run.card).find((b) => b.title === title);
+      if (!m) return null;
+      const at = (v: number) => meterPosition(v, m.min, m.max, m.log);
+      const reached = m.marks
+        .filter((mark) => at(mark.value) <= at(m.value))
+        .sort((a, b) => at(a.value) - at(b.value));
+      return {
+        share: reached.length / m.marks.length,
+        label: reached[reached.length - 1]?.label ?? null,
+      };
+    }),
+  );
+  return {
+    type: "heatmap",
+    title: "Level reached in each run",
+    rows,
+    columns: runs.map((run) => runDate(run.at)),
+    values: cells.map((row) => row.map((c) => c?.share ?? null)),
+    labels: cells.map((row) => row.map((c) => c?.label ?? null)),
+    level: "warning",
+    color: meters(shown.card).find((m) => m.color)?.color,
+    max: 1,
+    xLabel: "date of the run",
+    showValues: true,
   };
 };
 

@@ -5,6 +5,7 @@ import {
   curveFigure,
   withSourceData,
   latestSummaryCards,
+  meterHistory,
   meterPosition,
   parseSummaryCard,
   runHistory,
@@ -33,6 +34,9 @@ describe("parseSummaryCard", () => {
     ).toBeNull();
     expect(parseSummaryCard({ title: "M" })).toBeNull();
     expect(parseSummaryCard({ title: "M", blocks: "no" })).toBeNull();
+    const one = { title: "M", blocks: [{ type: "text", text: "x" }] };
+    expect(parseSummaryCard(one)?.isDefault).toBe(false);
+    expect(parseSummaryCard({ ...one, default: true })?.isDefault).toBe(true);
   });
 
   it("keeps the blocks that follow the contract and drops the rest", () => {
@@ -94,6 +98,30 @@ describe("parseSummaryCard", () => {
       set: ["Ia", "II", "3"],
       coverage: 0.9,
     });
+  });
+});
+
+describe("service colours", () => {
+  it("keeps a colour on flags and on the alert, and drops a malformed one", () => {
+    const card = parseSummaryCard({
+      title: "M",
+      alert: { text: "anomaly", level: "warning", color: "#e11d6a" },
+      blocks: [
+        {
+          type: "flags",
+          items: [
+            { label: "a", level: "warning", color: "#e11d6a" },
+            { label: "b", level: "warning", color: "pink" },
+          ],
+        },
+      ],
+    })!;
+    expect(card.alert?.color).toBe("#e11d6a");
+    const [flags] = card.blocks as any[];
+    expect(flags.items.map((i: any) => i.color)).toEqual([
+      "#e11d6a",
+      undefined,
+    ]);
   });
 });
 
@@ -220,6 +248,7 @@ describe("report blocks", () => {
     expect(data[1]).toMatchObject({ mode: "lines", name: "r" });
     expect(layout.yaxis.autorange).toBe("reversed");
     expect(layout.xaxis.exponentformat).toBe("none");
+    expect(layout.separators).toBe(".");
     expect(layout.shapes).toHaveLength(1);
   });
 });
@@ -252,6 +281,31 @@ describe("withSourceData", () => {
     expect(series[0]!.color).toBe(series[2]!.color);
     expect(series[1]!.yErr).toEqual([0]);
     expect(withSourceData(curves, {}).series).toHaveLength(1);
+  });
+
+  it("takes the filter colours of the photometry plot and drops noisy points", () => {
+    const curves = block({
+      overlay: "photometry",
+      series: [{ filter: "ztfr", mode: "line", x: [100, 110], y: [19, 20] }],
+    });
+    const photometry = [
+      { mjd: 101, mag: 19.1, magerr: 0.1, filter: "ztfr" },
+      { mjd: 102, mag: 25, magerr: 9, filter: "ztfr" },
+      { mjd: 105, mag: 19.4, magerr: 0.2, filter: "ztfg" },
+      { mjd: 106, mag: 19.6, magerr: 0.2, filter: "ztfi" },
+    ];
+    const { series } = withSourceData(
+      curves,
+      { photometry },
+      { ztfr: [255, 0, 0], ztfg: [0, 128, 0] },
+    );
+    expect(series.map((s) => [s.name, s.color])).toEqual([
+      ["ztfr (data)", "#ff0000"],
+      ["ztfg (data)", "#008000"],
+      ["ztfi (data)", "#6b7280"],
+      [undefined, "#ff0000"],
+    ]);
+    expect(series[0]!.x).toEqual([101]);
   });
 
   it("finds the fitted spectrum and scales it and the model alike", () => {
@@ -344,6 +398,113 @@ describe("runHistory", () => {
   it("needs two runs with probabilities", () => {
     const runs = [run(1, "1", { Ia: 0.5 }), row(2, "clf", card(null), "2")];
     expect(runHistory(runs, latestSummaryCards(runs)[0]!)).toBeNull();
+  });
+
+  it("keeps the probabilities of a run that gave no class", () => {
+    const noClass = (id: number, at: string, scores: Record<string, number>) =>
+      row(
+        id,
+        "clf",
+        {
+          title: "clf",
+          prediction: { label: null },
+          blocks: [{ type: "scores", scores }],
+        },
+        at,
+      );
+    const runs = [
+      noClass(1, "1", { AGN: 0.6, Ia: 0.4 }),
+      noClass(2, "2", { AGN: 0.7, Ia: 0.3 }),
+    ];
+    const history = runHistory(runs, latestSummaryCards(runs)[0]!)!;
+    expect(history.rows).toEqual(["AGN", "Ia"]);
+    expect(history.values).toEqual([
+      [0.6, 0.7],
+      [0.4, 0.3],
+    ]);
+  });
+
+  it("reads the tiles when the class is named differently", () => {
+    const coarse = (id: number, at: string, scores: Record<string, number>) =>
+      row(
+        id,
+        "clf",
+        {
+          title: "clf",
+          prediction: { label: "SN" },
+          blocks: [{ type: "scores", scores }],
+        },
+        at,
+      );
+    const runs = [
+      coarse(1, "1", { SN_Ia: 0.6, SN_CC: 0.4 }),
+      coarse(2, "2", { SN_Ia: 0.8, SN_CC: 0.2 }),
+    ];
+    const history = runHistory(runs, latestSummaryCards(runs)[0]!)!;
+    expect(history.rows).toEqual(["SN_Ia", "SN_CC"]);
+    expect(history.values).toEqual([
+      [0.6, 0.8],
+      [0.4, 0.2],
+    ]);
+  });
+});
+
+describe("meterHistory", () => {
+  const withMeter = (id: number, at: string, value: number) =>
+    row(
+      id,
+      "clf",
+      {
+        title: "clf",
+        blocks: [
+          {
+            type: "meter",
+            title: "Anomaly",
+            value,
+            min: 1,
+            max: 0.001,
+            log: true,
+            marks: [
+              { value: 0.1, label: "10%" },
+              { value: 0.05, label: "5%" },
+              { value: 0.01, label: "1%" },
+            ],
+          },
+        ],
+      },
+      at,
+    );
+
+  it("names the furthest mark each run reached", () => {
+    const runs = [
+      withMeter(1, "1", 0.4),
+      withMeter(2, "2", 0.08),
+      withMeter(3, "3", 0.02),
+    ];
+    const history = meterHistory(runs, latestSummaryCards(runs)[0]!)!;
+    expect(history.rows).toEqual(["Anomaly"]);
+    expect(history.columns).toEqual(["01/01", "01/02", "01/03"]);
+    expect(history.labels).toEqual([[null, "10%", "5%"]]);
+    expect(history.level).toBe("warning");
+    expect(history.color).toBeUndefined();
+    expect(history.values[0]![0]).toBe(0);
+    expect(history.values[0]![2]).toBeCloseTo(2 / 3);
+  });
+
+  it("takes the colour of the meter", () => {
+    const pink = (id: number, at: string) => {
+      const r = withMeter(id, at, 0.08);
+      (r.summary_card as any).blocks[0].color = "#e11d6a";
+      return r;
+    };
+    const runs = [pink(1, "1"), pink(2, "2")];
+    const history = meterHistory(runs, latestSummaryCards(runs)[0]!)!;
+    expect(history.color).toBe("#e11d6a");
+  });
+
+  it("needs two runs with a meter", () => {
+    const runs = [withMeter(1, "1", 0.4), row(2, "clf", card("Ia"), "2")];
+    expect(meterHistory(runs, latestSummaryCards(runs)[0]!)).toBeNull();
   });
 });
 

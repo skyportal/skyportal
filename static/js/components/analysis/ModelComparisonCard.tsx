@@ -33,7 +33,7 @@ const useStyles = makeStyles()((theme) => ({
 
 const AGREEMENT: Record<Agreement, { label: string; color: any }> = {
   agree: { label: "Models agree", color: "success" },
-  consistent: { label: "Models consistent", color: "info" },
+  consistent: { label: "Models consistent", color: "primary" },
   disagree: { label: "Models disagree", color: "warning" },
 };
 

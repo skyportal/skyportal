@@ -125,12 +125,22 @@ const useStyles = makeStyles()((theme) => ({
   plot: { maxWidth: "100%", marginTop: theme.spacing(0.5) },
 }));
 
+// Palette of a level. `info` takes the primary colour: the info colour of the
+// theme is close to its background.
+const palette = (level: Exclude<Level, "default">) =>
+  level === "info" ? "primary" : level;
+
 const chipColor = (level: Level): any =>
-  level === "default" ? "default" : level;
+  level === "default" ? "default" : palette(level);
 
 const Title = ({ children }: { children?: string | undefined }) =>
   children ? (
-    <Typography variant="caption" color="text.secondary" component="div">
+    <Typography
+      variant="caption"
+      color="text.secondary"
+      component="div"
+      sx={{ fontWeight: 700 }}
+    >
       {children}
     </Typography>
   ) : null;
@@ -141,9 +151,10 @@ const Meter = ({ block }: { block: Extract<CardBlock, { type: "meter" }> }) => {
   const at = (v: number) =>
     100 * meterPosition(v, block.min, block.max, block.log);
   const tone =
-    block.level === "default"
+    block.color ??
+    (block.level === "default"
       ? theme.palette.primary.main
-      : theme.palette[block.level].main;
+      : theme.palette[palette(block.level)].main);
   const marks = [...block.marks].sort((a, b) => at(a.value) - at(b.value));
   // The strip is for an alarm; a quiet value takes one line.
   if (block.level === "default" || block.level === "success")
@@ -238,6 +249,10 @@ const Heatmap = ({
 }) => {
   const { classes, theme } = useStyles();
   const n = block.columns.length;
+  const tone =
+    block.color ??
+    theme.palette[block.level === "default" ? "primary" : palette(block.level)]
+      .main;
   // Few enough column names to stay readable.
   const every = Math.ceil(n / 8);
   return (
@@ -258,30 +273,29 @@ const Heatmap = ({
             </span>
             {(block.values[r] ?? []).map((v, c) => {
               const share = v === null ? 0 : Math.min(1, v / block.max);
+              const label = block.labels?.[r]?.[c];
               return (
                 <Tooltip
                   key={`cell_${r}_${c}`}
                   title={
                     v === null
                       ? ""
-                      : `${name}, ${block.columns[c]}: ${shown(v, block.max) || v}`
+                      : `${name}, ${block.columns[c]}: ${label ?? (shown(v, block.max) || v)}`
                   }
                 >
                   <span
                     className={classes.cell}
                     style={{
                       // A faint floor keeps empty cells visible as a grid.
-                      backgroundColor: alpha(
-                        theme.palette.primary.main,
-                        0.06 + 0.94 * share,
-                      ),
+                      backgroundColor: alpha(tone, 0.06 + 0.94 * share),
                       color:
                         share > 0.6
-                          ? theme.palette.primary.contrastText
+                          ? theme.palette.getContrastText(tone)
                           : theme.palette.text.primary,
                     }}
                   >
-                    {block.showValues && v ? shown(v, block.max) : ""}
+                    {label ??
+                      (block.showValues && v ? shown(v, block.max) : "")}
                   </span>
                 </Tooltip>
               );
@@ -326,7 +340,7 @@ const AnalysisSummaryCard = ({
   detailsUrl,
   defaultOpen = false,
 }: AnalysisSummaryCardProps) => {
-  const { classes } = useStyles();
+  const { classes, theme } = useStyles();
   const [open, setOpen] = useState(defaultOpen);
   const p = card.prediction;
   const hasReport = card.blocks.some((b) => REPORT_BLOCKS.includes(b.type));
@@ -344,13 +358,16 @@ const AnalysisSummaryCard = ({
     switch (block.type) {
       case "scores":
         return (
-          <ScoreTiles
-            label={block.title ?? ""}
-            scores={block.scores.map((s) => ({
-              ...s,
-              name: s.name.replace(/_/g, " "),
-            }))}
-          />
+          <>
+            <Title>{block.title}</Title>
+            <ScoreTiles
+              label=""
+              scores={block.scores.map((s) => ({
+                ...s,
+                name: s.name.replace(/_/g, " "),
+              }))}
+            />
+          </>
         );
       case "flags":
         return block.items.map((item) => (
@@ -361,6 +378,14 @@ const AnalysisSummaryCard = ({
               color={chipColor(item.level)}
               variant={item.level === "default" ? "outlined" : "filled"}
               className={classes.chip}
+              sx={
+                item.color && item.level !== "default"
+                  ? {
+                      bgcolor: item.color,
+                      color: theme.palette.getContrastText(item.color),
+                    }
+                  : undefined
+              }
             />
           </Tooltip>
         ));
@@ -424,7 +449,7 @@ const AnalysisSummaryCard = ({
             color={
               block.level === "default"
                 ? "text.secondary"
-                : `${block.level}.main`
+                : `${palette(block.level)}.main`
             }
           >
             {block.text}
@@ -494,9 +519,10 @@ const AnalysisSummaryCard = ({
             <Typography
               className={classes.alert}
               color={
-                card.alert.level === "default"
+                card.alert.color ??
+                (card.alert.level === "default"
                   ? "text.primary"
-                  : `${card.alert.level}.main`
+                  : `${palette(card.alert.level)}.main`)
               }
             >
               {card.alert.text}

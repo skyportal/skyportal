@@ -5,6 +5,7 @@ import ModelComparisonCard from "./ModelComparisonCard";
 import {
   compareModels,
   latestSummaryCards,
+  meterHistory,
   runHistory,
   taxonomyAncestors,
 } from "./summaryCard";
@@ -40,13 +41,18 @@ const AnalysisSummaryCards = ({ obj_id }: { obj_id: string }) => {
       {cards.map(({ analysis, card }) => {
         // A service that sends its own heatmap keeps it.
         const history = card.blocks.some((b) => b.type === "heatmap")
-          ? null
-          : runHistory(runs, { analysis, card });
+          ? []
+          : [
+              runHistory(runs, { analysis, card }),
+              meterHistory(runs, { analysis, card }),
+            ].filter((b) => b !== null);
         return (
           <AnalysisSummaryCard
             key={analysis.id}
             card={
-              history ? { ...card, blocks: [...card.blocks, history] } : card
+              history.length
+                ? { ...card, blocks: [...card.blocks, ...history] }
+                : card
             }
             analysis={analysis}
             detailsUrl={`${resourceUrl}/analysis/${analysis.id}`}

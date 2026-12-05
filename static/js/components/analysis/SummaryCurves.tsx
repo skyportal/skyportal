@@ -1,6 +1,7 @@
 import Plotly from "plotly.js-basic-dist";
 import createPlotlyComponent from "react-plotly.js/factory";
 
+import { useGetConfigQuery } from "../../ducks/config";
 import { useGetSourcePhotometryMinimalQuery } from "../../ducks/photometry_minimal";
 import { useFetchSourceSpectraQuery } from "../../ducks/spectra";
 import { curveFigure, withSourceData } from "./summaryCard";
@@ -26,8 +27,9 @@ const SummaryCurves = ({
     { id: objId as string },
     { skip: !objId || block.overlay !== "spectrum" },
   );
+  const { data: config } = useGetConfigQuery() as { data: any };
   const { data, layout } = curveFigure(
-    withSourceData(block, { photometry, spectra }),
+    withSourceData(block, { photometry, spectra }, config?.bandpassesColors),
   );
   return (
     <Plot

@@ -229,7 +229,8 @@ const AnalysisPage = ({
               defaultOpen
             />
           )}
-          {!summaryCard &&
+          {/* a card sent by the service replaces the classification view */}
+          {(!summaryCard || summaryCard.isDefault) &&
             analysisResults &&
             analysis?.status === "completed" &&
             (analysisResults as any)?.classification && (

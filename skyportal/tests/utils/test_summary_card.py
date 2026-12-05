@@ -33,6 +33,7 @@ def test_classification_and_annotations():
     }
     card = default_summary_card(data, "SNID")
     assert card["title"] == "SNID"
+    assert card["default"] is True
     assert card["subtitle"] == "templates-2.0 · 12 detections"
     assert card["prediction"] == {
         "label": "Ia",
@@ -154,3 +155,24 @@ def test_class_probabilities_in_json_results():
     }
     card = default_summary_card({"results": {"format": "json", "data": nested}}, "clf")
     assert card["prediction"] == {"label": None, "set": ["SN_Ia", "CV"]}
+
+
+def test_status_when_no_class_is_given():
+    results = {
+        "predicted": None,
+        "probabilities": {"AGN": 0.99, "SN-Ia": 0.01},
+        "triage": {"verdict": "insufficient_data", "priority": 0},
+        "forecast": {"status": "skipped", "reason": "span over 90 d"},
+    }
+    data = {"results": {"format": "json", "data": results}}
+    status = default_summary_card(data, "clf")["blocks"][1]
+    assert status["title"] == "Status"
+    assert status["rows"] == [
+        ["triage verdict", "insufficient_data"],
+        ["forecast status", "skipped"],
+        ["forecast reason", "span over 90 d"],
+    ]
+
+    results["predicted"] = "AGN"
+    titles = [b.get("title") for b in default_summary_card(data, "clf")["blocks"]]
+    assert "Status" not in titles

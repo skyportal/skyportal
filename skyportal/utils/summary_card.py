@@ -38,6 +38,17 @@ def _annotation_rows(annotations):
     return rows
 
 
+def _status_rows(results):
+    """What the parts of JSON results say about themselves: the `verdict`, `status`
+    and `reason` one level down, e.g. `forecast: {status: skipped, reason: ...}`."""
+    rows = []
+    for part, value in results.items():
+        for key in ("verdict", "status", "reason"):
+            if isinstance(value, dict) and isinstance(value.get(key), str):
+                rows.append([f"{part} {key}", value[key]])
+    return rows[:MAX_ROWS]
+
+
 def _table_rows(rows, service_name, scores, shown):
     """Rows for the table of a card: without those the card already shows (a class
     probability, the class) and without the name of the service in front
@@ -192,6 +203,11 @@ def default_summary_card(data, service_name, num_plots=0):
             prediction["probability"] = scores[predicted]
     if prediction and members:
         prediction["set"] = members
+    if scores and not prediction["label"] and _status_rows(results):
+        # Probabilities without a class: show why the service gave none.
+        blocks.append(
+            {"type": "table", "title": "Status", "rows": _status_rows(results)}
+        )
 
     if isinstance(data.get("model_spectrum_summary"), str):
         blocks.append({"type": "text", "text": data["model_spectrum_summary"]})
@@ -280,7 +296,12 @@ def default_summary_card(data, service_name, num_plots=0):
         model if isinstance(model, str) else None,
         f"{n_detections} detections" if _number(n_detections) else None,
     ]
-    card = {"version": 1, "title": service_name or "Analysis", "blocks": blocks}
+    card = {
+        "version": 1,
+        "title": service_name or "Analysis",
+        "default": True,
+        "blocks": blocks,
+    }
     if any(details):
         card["subtitle"] = " · ".join(d for d in details if d)
     if prediction:
