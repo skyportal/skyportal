@@ -1737,7 +1737,7 @@ async def get_sources(
                     )
                     classifications_query.append(
                         f"""
-                        (classifications.taxonomy_id IN {taxonomy_query_str} AND classifications.classification = :classification_text_{i})
+                        (classifications.taxonomy_id IN {taxonomy_query_str} AND lower(classifications.classification) = lower(:classification_text_{i}))
                         """
                     )
 
@@ -1782,7 +1782,7 @@ async def get_sources(
                     )
                     nonclassifications_query.append(
                         f"""
-                        (classifications.taxonomy_id IN {taxonomy_query_str} AND classifications.classification = :nonclassification_text_{i})
+                        (classifications.taxonomy_id IN {taxonomy_query_str} AND lower(classifications.classification) = lower(:nonclassification_text_{i}))
                         """
                     )
                 # a left outer join was the fastest way to do this
