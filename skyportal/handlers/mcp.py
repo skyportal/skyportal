@@ -560,7 +560,6 @@ def _taxonomy_classes(node):
 
 
 async def _similar_classifications(handler, labels):
-    """Labels of the user's taxonomies sharing a word with the ones searched."""
     words = set().union(*(_words(str(label).split(":")[-1]) for label in labels))
     try:
         taxonomies = await handler.api("GET", "/api/taxonomy")
