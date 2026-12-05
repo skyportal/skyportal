@@ -125,8 +125,7 @@ export interface SummaryCard {
   title: string;
   subtitle?: string | undefined;
   alert?:
-    | { text: string; level: Level; color?: string | undefined }
-    | undefined;
+    { text: string; level: Level; color?: string | undefined } | undefined;
   prediction?: CardPrediction | undefined;
   blocks: CardBlock[];
   // built by SkyPortal for a service that sent no card
