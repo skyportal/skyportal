@@ -1075,6 +1075,29 @@ const ValencyPublish = ({
                   <Button
                     secondary
                     size="small"
+                    component="a"
+                    href={`https://gcn.nasa.gov/circulars/new?${new URLSearchParams(
+                      {
+                        subject: (editedDraft.title || "").trim(),
+                        body: [
+                          editedDraft.abstract,
+                          ...Object.values(editedDraft.sections ?? {}),
+                        ]
+                          .map((s) => (s || "").trim())
+                          .filter(Boolean)
+                          .join("\n\n")
+                          .slice(0, 5500),
+                      },
+                    ).toString()}`}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    endIcon={<OpenInNewIcon />}
+                  >
+                    Open in GCN Web Form
+                  </Button>
+                  <Button
+                    secondary
+                    size="small"
                     onClick={() =>
                       setPreviewKind((k) => (k === "toml" ? "none" : "toml"))
                     }

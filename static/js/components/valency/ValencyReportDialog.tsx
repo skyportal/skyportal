@@ -395,20 +395,47 @@ const ValencyReportDialog = ({
               </Box>
 
               {scope === "gcn" && (
-                <PublicationReviewPanel
-                  review={result.review}
-                  reviewGate={result.review_gate}
-                  reviewMode={reviewMode}
-                  isRunning={isRunning}
-                  onRunReview={() => runAction("review", true)}
-                  onAutoRevise={() =>
-                    runAction("review", true, { autoRevise: true })
-                  }
-                  overrideReview={overrideReview}
-                  onOverrideReviewChange={setOverrideReview}
-                  overrideReason={overrideReason}
-                  onOverrideReasonChange={setOverrideReason}
-                />
+                <>
+                  <PublicationReviewPanel
+                    review={result.review}
+                    reviewGate={result.review_gate}
+                    reviewMode={reviewMode}
+                    isRunning={isRunning}
+                    onRunReview={() => runAction("review", true)}
+                    onAutoRevise={() =>
+                      runAction("review", true, { autoRevise: true })
+                    }
+                    overrideReview={overrideReview}
+                    onOverrideReviewChange={setOverrideReview}
+                    overrideReason={overrideReason}
+                    onOverrideReasonChange={setOverrideReason}
+                  />
+                  <Box sx={{ display: "flex", justifyContent: "flex-end" }}>
+                    <Button
+                      secondary
+                      size="small"
+                      component="a"
+                      href={`https://gcn.nasa.gov/circulars/new?${new URLSearchParams(
+                        {
+                          subject: (editedDraft.title || "").trim(),
+                          body: [
+                            editedDraft.abstract,
+                            ...Object.values(editedDraft.sections ?? {}),
+                          ]
+                            .map((s) => (s || "").trim())
+                            .filter(Boolean)
+                            .join("\n\n")
+                            .slice(0, 5500),
+                        },
+                      ).toString()}`}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      endIcon={<OpenInNewIcon />}
+                    >
+                      Open in GCN Web Form
+                    </Button>
+                  </Box>
+                </>
               )}
 
               {result.verification &&

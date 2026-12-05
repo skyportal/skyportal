@@ -69,6 +69,18 @@ const VERDICT_COLOR: Record<
   block: "error",
 };
 
+function buildGcnWebformUrl(draft: ValencyReportDraft): string {
+  const parts = [draft.abstract, ...Object.values(draft.sections ?? {})]
+    .map((s) => (s || "").trim())
+    .filter(Boolean);
+  const body = parts.join("\n\n").slice(0, 5500);
+  const params = new URLSearchParams({
+    subject: (draft.title || "").trim(),
+    body,
+  });
+  return `https://gcn.nasa.gov/circulars/new?${params.toString()}`;
+}
+
 function downloadBase64Zip(base64Data: string, filename: string) {
   const binary = window.atob(base64Data);
   const bytes = new Uint8Array(binary.length);
@@ -597,6 +609,19 @@ const PublicationReportsPage = () => {
           >
             Export ZIP
           </Button>
+          {editedDraft && (
+            <Button
+              secondary
+              size="small"
+              component="a"
+              href={buildGcnWebformUrl(editedDraft)}
+              target="_blank"
+              rel="noopener noreferrer"
+              endIcon={<OpenInNewIcon />}
+            >
+              Open in GCN Web Form
+            </Button>
+          )}
           <Button
             primary
             size="small"

@@ -26,6 +26,13 @@ from ...models import (
     ObservationPlanRequest,
 )
 from ...utils.assistant import is_enabled as assistant_enabled
+from ...utils.gcn_circulars import (
+    DEFAULT_GCN_BASE_URL,
+    GcnCircularError,
+    build_gcn_webform_url,
+    format_gcn_circular,
+    submit_gcn_circular,
+)
 from ...utils.paper_corner import search_valency_papers, valency_search_enabled
 from ...utils.publication_review import (
     evaluate_review_gate,
@@ -71,7 +78,13 @@ class GcnValencyPostBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     action: Literal[
-        "draft", "review", "export", "dry_run", "publish", "resolve_integrity"
+        "draft",
+        "review",
+        "export",
+        "dry_run",
+        "publish",
+        "submit_gcn",
+        "resolve_integrity",
     ] = "draft"
     group_ids: list[int] = Field(default_factory=list)
     include_rejected: bool = True
@@ -91,6 +104,7 @@ class GcnValencyPostBody(BaseModel):
     integrity_answer: Literal["new_version", "different_work"] | None = None
     integrity_note: str | None = None
     hub_token: str | None = None
+    gcn_access_token: str | None = None
     include_curated_references: bool = True
     review_mode: Literal["off", "advisory", "gate"] | None = None
     run_agentic_review: bool = False
@@ -701,6 +715,18 @@ class GcnValencyAnalysisHandler(BaseHandler):
             except ValueError:
                 normalized_target = body.target_work_id.strip()
 
+        gcn_base_url = str(
+            (cfg.get("gcn.circular_submitter") or {}).get("base_url")
+            or DEFAULT_GCN_BASE_URL
+        )
+        gcn_formatted = format_gcn_circular(draft, facts, authors=authors)
+        gcn_webform = build_gcn_webform_url(
+            gcn_formatted["subject"],
+            gcn_formatted["body"],
+            base_url=gcn_base_url,
+        )
+        gcn_circular_payload = {**gcn_formatted, **gcn_webform}
+
         target_flag = f" --target {normalized_target}" if normalized_target else ""
         response_data: dict[str, Any] = {
             "dateobs": facts["dateobs"],
@@ -713,6 +739,7 @@ class GcnValencyAnalysisHandler(BaseHandler):
             "verification": bundle["verification"],
             "review": review,
             "review_gate": review_gate,
+            "gcn_circular": gcn_circular_payload,
             "filename": bundle["filename"],
             "dir_name": bundle["dir_name"],
             "size_bytes": bundle["size_bytes"],
@@ -729,6 +756,30 @@ class GcnValencyAnalysisHandler(BaseHandler):
             response_data["bundle_base64"] = base64.b64encode(
                 bundle["bundle_bytes"]
             ).decode("ascii")
+
+        if body.action == "submit_gcn":
+            if not review_gate["allowed"]:
+                return self.error(
+                    review_gate["reason"],
+                    status=422,
+                    data={"review": review, "review_gate": review_gate},
+                )
+            token = (body.gcn_access_token or "").strip()
+            try:
+                gcn_result = await IOLoop.current().run_in_executor(
+                    None,
+                    lambda: submit_gcn_circular(
+                        gcn_circular_payload["subject"],
+                        gcn_circular_payload["body"],
+                        access_token=token,
+                        event_id=gcn_circular_payload.get("event_id"),
+                        base_url=gcn_base_url,
+                    ),
+                )
+            except GcnCircularError as exc:
+                status = exc.status_code if 400 <= exc.status_code < 600 else 502
+                return self.error(str(exc), status=status)
+            response_data["gcn_submit_result"] = gcn_result
 
         if body.action in ("dry_run", "publish", "resolve_integrity"):
             if body.action == "publish" and not review_gate["allowed"]:

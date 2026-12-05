@@ -365,3 +365,80 @@ def test_publication_report_row_normalization_and_channel_filtering():
     )
     assert len(astro_only) == 1
     assert astro_only[0]["resource_id"] == "ZTF24wpp"
+
+
+def test_gcn_circular_formatting_webform_url_and_token_validation():
+    """GCN Circular formatter, pre-filled webform URL, and JWT username/scope validation work."""
+    import base64
+
+    import pytest
+
+    from skyportal.utils.gcn_circulars import (
+        GCN_SUBMITTER_SCOPE,
+        GcnCircularError,
+        build_gcn_webform_url,
+        format_gcn_circular,
+        submit_gcn_circular,
+        validate_gcn_submitter_token,
+    )
+
+    def _fake_jwt(claims: dict) -> str:
+        hdr = base64.urlsafe_b64encode(b'{"alg":"RS256"}').decode().rstrip("=")
+        pay = base64.urlsafe_b64encode(json.dumps(claims).encode()).decode().rstrip("=")
+        return f"{hdr}.{pay}.sig"
+
+    formatted = format_gcn_circular(
+        {
+            "title": "LIGO/Virgo/KAGRA S261205a: ZTF Optical Follow-up",
+            "abstract": "We observed 84% of the localization probability with ZTF.",
+            "sections": {
+                "counterpart_candidates": "No viable kilonova candidate found."
+            },
+        },
+        {
+            "primary_alias": "S261205a",
+            "literature": [
+                {
+                    "authors": ["E. C. Bellm"],
+                    "year": "2019",
+                    "title": "ZTF Overview",
+                    "arxiv_id": "1902.01932",
+                }
+            ],
+        },
+        authors=[{"name": "M. Coughlin"}],
+    )
+    assert formatted["subject"] == "LIGO/Virgo/KAGRA S261205a: ZTF Optical Follow-up"
+    assert formatted["event_id"] == "S261205a"
+    assert "M. Coughlin report:" in formatted["body"]
+    assert "arXiv:1902.01932" in formatted["body"]
+
+    wf = build_gcn_webform_url(formatted["subject"], formatted["body"])
+    assert wf["truncated"] is False
+    assert wf["webform_url"].startswith("https://gcn.nasa.gov/circulars/new?")
+    assert "S261205a" in wf["webform_url"]
+
+    # Very long circular body truncates safely under URL limit.
+    wf_long = build_gcn_webform_url("Long Subject", "A" * 12000, max_url_chars=1200)
+    assert wf_long["truncated"] is True
+    assert len(wf_long["webform_url"]) <= 1200
+
+    # Machine client_credentials JWT (lacking 'username') is rejected cleanly pre-flight.
+    machine_tok = _fake_jwt({"sub": "cid123", "scope": GCN_SUBMITTER_SCOPE})
+    with pytest.raises(GcnCircularError, match="username"):
+        validate_gcn_submitter_token(machine_tok)
+
+    # User OAuth2 Authorization Code JWT (with 'username' + scope) passes dry-run.
+    user_tok = _fake_jwt(
+        {"sub": "u1", "username": "mcoughlin", "scope": f"openid {GCN_SUBMITTER_SCOPE}"}
+    )
+    res = submit_gcn_circular(
+        formatted["subject"],
+        formatted["body"],
+        access_token=user_tok,
+        event_id=formatted["event_id"],
+        dry_run=True,
+    )
+    assert res["status"] == "dry_run_ok"
+    assert res["username"] == "mcoughlin"
+    assert res["payload"]["eventId"] == "S261205a"

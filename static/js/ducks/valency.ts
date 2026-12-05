@@ -225,10 +225,24 @@ export interface PublicationReportsResponse {
   reports: PublicationReportItem[];
 }
 
+export interface GcnCircularPayload {
+  subject: string;
+  body: string;
+  event_id?: string | null;
+  webform_url: string;
+  truncated: boolean;
+}
+
 export interface ValencyDraftResponse {
   obj_id: string;
   action:
-    "draft" | "review" | "export" | "dry_run" | "publish" | "resolve_integrity";
+    | "draft"
+    | "review"
+    | "export"
+    | "dry_run"
+    | "publish"
+    | "submit_gcn"
+    | "resolve_integrity";
   draft: ValencyDraft;
   facts: {
     obj_id: string;
@@ -243,6 +257,7 @@ export interface ValencyDraftResponse {
   verification?: ValencyVerification;
   review?: PublicationReview | null;
   review_gate?: PublicationReviewGate | null;
+  gcn_circular?: GcnCircularPayload | null;
   filename: string;
   dir_name: string;
   size_bytes: number;
@@ -404,6 +419,7 @@ export interface ValencyReportResponse {
   verification?: ValencyVerification;
   review?: PublicationReview | null;
   review_gate?: PublicationReviewGate | null;
+  gcn_circular?: GcnCircularPayload | null;
   has_sample_grid?: boolean;
   filename: string;
   dir_name: string;
