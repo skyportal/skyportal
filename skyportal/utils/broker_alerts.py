@@ -4,6 +4,7 @@
 _ALERT_SUMMARY_FIELDS = (
     "jd",
     "fid",
+    "band",
     "magpsf",
     "sigmapsf",
     "diffmaglim",
@@ -11,6 +12,7 @@ _ALERT_SUMMARY_FIELDS = (
     "dec",
     "rb",
     "drb",
+    "reliability",
     "isdiffpos",
     "ndethist",
     "jdstarthist",
@@ -27,9 +29,10 @@ def summarize_alert(record):
     if not isinstance(record, dict):
         return record
     candidate = record.get("candidate") or {}
+    candid = record.get("candid") or candidate.get("candid") or record.get("_id")
     summary = {
         "objectId": record.get("objectId"),
-        "candid": record.get("candid"),
+        "candid": None if candid is None else str(candid),
     }
     summary.update({k: candidate[k] for k in _ALERT_SUMMARY_FIELDS if k in candidate})
     history = record.get("prv_candidates")
