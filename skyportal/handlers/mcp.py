@@ -485,7 +485,9 @@ async def get_forced_photometry_request(handler, args):
         ),
         "classifications": _prop(
             "array",
-            'Classifications to filter on, e.g. ["Sitewide Taxonomy: Ia"].',
+            'Classifications to filter on, e.g. ["Sitewide Taxonomy: Ia"]. '
+            "When none match, existing_classifications lists the labels of the "
+            "user's taxonomies that share a word with them.",
             items={"type": "string"},
         ),
         "hasSpectrum": _prop("boolean", "Only sources with at least one spectrum."),
@@ -533,7 +535,45 @@ async def get_sources(handler, args):
         data["groups_note"] = (
             "None of the user's groups saved it; other groups may have."
         )
+    if (
+        not obj_id
+        and args.get("classifications")
+        and isinstance(data, dict)
+        and data.get("totalMatches") == 0
+    ):
+        data["existing_classifications"] = await _similar_classifications(
+            handler, args["classifications"]
+        )
     return data
+
+
+def _words(label):
+    return set(re.findall(r"[a-z0-9]+", str(label).lower()))
+
+
+def _taxonomy_classes(node):
+    if isinstance(node, dict):
+        if node.get("class"):
+            yield node["class"]
+        for child in node.get("subclasses") or []:
+            yield from _taxonomy_classes(child)
+
+
+async def _similar_classifications(handler, labels):
+    """Labels of the user's taxonomies sharing a word with the ones searched."""
+    words = set().union(*(_words(str(label).split(":")[-1]) for label in labels))
+    try:
+        taxonomies = await handler.api("GET", "/api/taxonomy")
+    except APIError:
+        return []
+    return sorted(
+        {
+            f"{taxonomy['name']}: {name}"
+            for taxonomy in taxonomies or []
+            for name in _taxonomy_classes(taxonomy.get("hierarchy"))
+            if words & _words(name)
+        }
+    )[:20]
 
 
 @tool(
