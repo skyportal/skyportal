@@ -6,6 +6,7 @@ OBJECT_ID_PATTERNS = {
     "LSST": r"LSST-P-DO-\d+$",  # LSST-P-DO- + diaObjectId (int64)
     "ARGUS": r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
     "ASKAP": r"ASKAP-\d+$",
+    "ROMAN": r"ROMAN-\d+$",
 }
 
 # Surveys whose instrument is not named after the survey.

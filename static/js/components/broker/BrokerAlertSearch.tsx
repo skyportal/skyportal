@@ -45,6 +45,7 @@ const guessSurvey = (objectId: string) => {
   if (/^(sso)?\d+$/.test(id)) return "LSST";
   if (ARGUS_OBJECT_ID.test(id)) return "ARGUS";
   if (/^ASKAP-\d+$/.test(id)) return "ASKAP";
+  if (/^ROMAN-\d+$/.test(id)) return "ROMAN";
   return undefined;
 };
 

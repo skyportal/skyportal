@@ -45,7 +45,8 @@ const COLUMNS = (survey: string): Column[] => {
   const isDECAM = survey === "DECAM";
   const isARGUS = survey === "ARGUS";
   const isASKAP = survey === "ASKAP";
-  const hasProgramid = !isLSST && !isDECAM && !isARGUS && !isASKAP;
+  const isROMAN = survey === "ROMAN";
+  const hasProgramid = !isLSST && !isDECAM && !isARGUS && !isASKAP && !isROMAN;
   const [magLabel, magErrLabel] = MAG_LABELS[survey] ?? ["magpsf", "sigmapsf"];
   const signField = isARGUS ? "isFluxPositive" : "isdiffpos";
   const realBogusField = hasProgramid

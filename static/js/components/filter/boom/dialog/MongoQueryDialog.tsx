@@ -70,6 +70,7 @@ const ALERT_COLLECTIONS: Record<string, string> = {
   DECAM: "DECAM_alerts",
   ARGUS: "ARGUS_alerts",
   ASKAP: "ASKAP_alerts",
+  ROMAN: "ROMAN_alerts",
 };
 
 const useStyles = makeStyles()((_theme) => ({
