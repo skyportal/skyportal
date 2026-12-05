@@ -164,17 +164,66 @@ def _run_assistant_json(
 # ---------------------------------------------------------------------------
 
 
+def _approx_dl_mpc(z: float | None) -> float | None:
+    """Fast flat-LCDM luminosity distance (Mpc) for O4 candidate distance-tension vetting."""
+    if z is None or z <= 0.0 or z > 5.0:
+        return None
+    # H0 = 67.4 km/s/Mpc, Omega_m = 0.315 (Planck18) via 2-point Simpson integral.
+    c_over_h0 = 299792.458 / 67.4
+    om, ol = 0.315, 0.685
+    n_steps = 20
+    dz = z / n_steps
+    total = 0.0
+    for i in range(n_steps + 1):
+        zi = i * dz
+        w = 1.0 if i in (0, n_steps) else (4.0 if i % 2 == 1 else 2.0)
+        total += w / ((om * ((1.0 + zi) ** 3) + ol) ** 0.5)
+    dc = c_over_h0 * (dz / 3.0) * total
+    return dc * (1.0 + z)
+
+
+def _infer_circular_archetype(
+    requested: str,
+    *,
+    aliases: list[str],
+    tags: list[str],
+    candidates: list[dict[str, Any]],
+) -> str:
+    req = (requested or "auto").strip().lower()
+    if req in ("discovery", "vetting", "spectroscopy", "icecube"):
+        return req
+    joined_meta = " ".join([*aliases, *tags]).lower()
+    if "icecube" in joined_meta or "neutrino" in joined_meta:
+        return "icecube"
+    if (
+        candidates
+        and all(
+            c.get("spec_instrument")
+            or (c.get("redshift") is not None and not c.get("host_photoz"))
+            for c in candidates
+        )
+        and any(c.get("spec_instrument") for c in candidates)
+    ):
+        return "spectroscopy"
+    if candidates and all(c.get("status") == "rejected" for c in candidates):
+        return "vetting"
+    return "discovery"
+
+
 def extract_gcn_event_facts(
     gcn_event: dict[str, Any],
     *,
     localizations: list[dict[str, Any]] | None = None,
     observation_plans: list[dict[str, Any]] | None = None,
+    executed_observations: list[dict[str, Any]] | None = None,
+    prior_circulars: dict[str, str] | list[dict[str, Any]] | None = None,
     candidates: list[dict[str, Any]] | None = None,
     candidate_status_counts: dict[str, int] | None = None,
     literature: list[dict[str, Any]] | None = None,
     include_curated_references: bool = True,
+    circular_archetype: str = "auto",
 ) -> dict[str, Any]:
-    """Compile verified multi-messenger trigger, localization, coverage, and candidate facts."""
+    """Compile verified multi-messenger trigger, localization, executed coverage, and candidate facts."""
     dateobs_raw = gcn_event.get("dateobs")
     dateobs = (
         dateobs_raw.isoformat()
@@ -190,6 +239,37 @@ def extract_gcn_event_facts(
     )
     summary_text = (gcn_event.get("summary") or "").strip()
 
+    # Normalize prior GCN circulars cited on this event (e.g. trigger notice, Bilby map, other teams).
+    raw_circs = (
+        prior_circulars if prior_circulars is not None else gcn_event.get("circulars")
+    )
+    circular_summaries: list[dict[str, Any]] = []
+    if isinstance(raw_circs, dict):
+        for cid_k, subj in raw_circs.items():
+            try:
+                cid_int = int(cid_k)
+            except (TypeError, ValueError):
+                continue
+            circular_summaries.append(
+                {"circular_id": cid_int, "subject": str(subj or "").strip()}
+            )
+    elif isinstance(raw_circs, list):
+        for item in raw_circs:
+            if not isinstance(item, dict):
+                continue
+            cid = item.get("circular_id") or item.get("circularId")
+            try:
+                cid_int = int(cid)
+            except (TypeError, ValueError):
+                continue
+            circular_summaries.append(
+                {
+                    "circular_id": cid_int,
+                    "subject": str(item.get("subject") or "").strip(),
+                }
+            )
+    circular_summaries.sort(key=lambda c: c["circular_id"])
+
     loc_summaries: list[dict[str, Any]] = []
     for loc in localizations or []:
         props = loc.get("properties") if isinstance(loc.get("properties"), dict) else {}
@@ -202,6 +282,33 @@ def extract_gcn_event_facts(
                 "distmean_mpc": _finite(props.get("distmean") or loc.get("distmean")),
                 "diststd_mpc": _finite(props.get("diststd") or loc.get("diststd")),
                 "tags": list(loc.get("tags") or []),
+            }
+        )
+    primary_distmean = loc_summaries[0]["distmean_mpc"] if loc_summaries else None
+    primary_diststd = loc_summaries[0]["diststd_mpc"] if loc_summaries else None
+
+    exec_summaries: list[dict[str, Any]] = []
+    for obs in (executed_observations or [])[:12]:
+        if not isinstance(obs, dict):
+            continue
+        depths_raw = obs.get("median_depth_by_filter") or {}
+        depths = {
+            str(k): round(float(v), 2)
+            for k, v in depths_raw.items()
+            if _finite(v) is not None
+        }
+        exec_summaries.append(
+            {
+                "instrument": str(obs.get("instrument") or "unknown"),
+                "start_utc": obs.get("start_utc"),
+                "delay_hours": _finite(obs.get("delay_hours")),
+                "probability": _finite(obs.get("probability")),
+                "area_deg2": _finite(obs.get("area_deg2") or obs.get("area")),
+                "n_observations": obs.get("n_observations"),
+                "n_fields_multi_visit": obs.get("n_fields_multi_visit"),
+                "exposure_s": _finite(obs.get("exposure_s")),
+                "median_depth_by_filter": depths,
+                "reported_to_treasuremap": bool(obs.get("reported_to_treasuremap")),
             }
         )
 
@@ -235,6 +342,29 @@ def extract_gcn_event_facts(
     for cand in candidates or []:
         st = str(cand.get("status") or "pending").lower()
         status_counts[st] = status_counts.get(st, 0) + 1
+        z_spec = _finite(cand.get("redshift"))
+        z_phot = _finite(cand.get("host_photoz"))
+        z_eff = z_spec if z_spec is not None else z_phot
+        dl_mpc = _approx_dl_mpc(z_eff)
+        dist_tension_sigma = None
+        if (
+            dl_mpc is not None
+            and primary_distmean is not None
+            and primary_diststd is not None
+            and primary_diststd > 0.0
+        ):
+            dist_tension_sigma = round((dl_mpc - primary_distmean) / primary_diststd, 2)
+        peak_mag = _finite(cand.get("peak_mag") or cand.get("mag"))
+        implied_abs_mag = None
+        if peak_mag is not None and dl_mpc is not None and dl_mpc > 0.0:
+            import math
+
+            mu = 5.0 * math.log10(dl_mpc * 1e6) - 5.0
+            implied_abs_mag = round(peak_mag - mu, 2)
+
+        pre_dets = cand.get("pre_trigger_detections")
+        has_pre = bool(cand.get("has_pre_trigger_detection") or pre_dets)
+
         cand_summaries.append(
             {
                 "obj_id": str(cand.get("obj_id") or cand.get("id") or "unknown"),
@@ -242,10 +372,21 @@ def extract_gcn_event_facts(
                 "status": st,
                 "ra": _finite(cand.get("ra")),
                 "dec": _finite(cand.get("dec")),
-                "redshift": _finite(cand.get("redshift")),
-                "peak_mag": _finite(cand.get("peak_mag")),
-                "peak_filter": cand.get("peak_filter"),
+                "mjd": _finite(cand.get("mjd")),
+                "redshift": z_spec,
+                "host_photoz": z_phot,
+                "distance_mpc": round(dl_mpc, 1) if dl_mpc is not None else None,
+                "distance_tension_sigma": dist_tension_sigma,
+                "peak_mag": peak_mag,
+                "magerr": _finite(cand.get("magerr")),
+                "peak_filter": cand.get("peak_filter") or cand.get("filter"),
+                "implied_abs_mag": implied_abs_mag,
                 "classification": cand.get("classification"),
+                "pre_trigger_detections": pre_dets,
+                "has_pre_trigger_detection": has_pre,
+                "catalog_flags": list(cand.get("catalog_flags") or []),
+                "spec_instrument": cand.get("spec_instrument"),
+                "spec_line": cand.get("spec_line"),
                 "explanation": (cand.get("explanation") or "").strip()[:240] or None,
                 "notes": (cand.get("notes") or "").strip()[:240] or None,
             }
@@ -255,6 +396,10 @@ def extract_gcn_event_facts(
     if candidate_status_counts is not None:
         status_counts = {**dict.fromkeys(status_counts, 0), **candidate_status_counts}
     n_candidates = sum(status_counts.values())
+
+    archetype = _infer_circular_archetype(
+        circular_archetype, aliases=aliases, tags=tags, candidates=cand_summaries
+    )
 
     lit_summaries: list[dict[str, Any]] = []
     for paper in (literature or [])[:5]:
@@ -275,7 +420,7 @@ def extract_gcn_event_facts(
         )
 
     primary_alias = aliases[0] if aliases else dateobs
-    lines = [f"GCN Event: {dateobs}"]
+    lines = [f"GCN Event: {dateobs} (archetype: {archetype})"]
     if aliases:
         lines.append(f"Aliases: {', '.join(aliases)}")
     if tags:
@@ -288,6 +433,10 @@ def extract_gcn_event_facts(
         ]
         if prop_bits:
             lines.append("Trigger Properties: " + ", ".join(prop_bits))
+    if circular_summaries:
+        lines.append(f"Prior GCN Circulars ({len(circular_summaries)}):")
+        for c in circular_summaries[:12]:
+            lines.append(f"  - GCN {c['circular_id']}: {c['subject']}")
     if loc_summaries:
         lines.append(f"Localizations ({len(loc_summaries)}):")
         for loc in loc_summaries[:4]:
@@ -302,8 +451,38 @@ def extract_gcn_event_facts(
                     d_str += f" +/- {loc['diststd_mpc']:.0f}"
                 bits.append(d_str + " Mpc")
             lines.append("  - " + ", ".join(bits))
+    if exec_summaries:
+        lines.append(
+            f"Executed Follow-up Observations ({len(exec_summaries)} instrument(s)):"
+        )
+        for ex in exec_summaries:
+            bits = [ex["instrument"]]
+            if ex.get("start_utc"):
+                delay_txt = (
+                    f" (+{ex['delay_hours']:.1f} hr)"
+                    if ex.get("delay_hours") is not None
+                    else ""
+                )
+                bits.append(f"start={ex['start_utc']}{delay_txt}")
+            if ex.get("probability") is not None:
+                bits.append(f"covered={ex['probability'] * 100:.1f}%")
+            if ex.get("area_deg2") is not None:
+                bits.append(f"area={ex['area_deg2']:.1f} deg^2")
+            if ex.get("n_observations") is not None:
+                bits.append(f"{ex['n_observations']} exposures")
+            if ex.get("n_fields_multi_visit"):
+                bits.append(f"{ex['n_fields_multi_visit']} fields >=2 visits")
+            if ex.get("exposure_s") is not None:
+                bits.append(f"exp={ex['exposure_s']:.0f}s")
+            if ex.get("median_depth_by_filter"):
+                d_bits = ", ".join(
+                    f"{f}={m:.2f}"
+                    for f, m in sorted(ex["median_depth_by_filter"].items())
+                )
+                bits.append(f"median depth: {d_bits}")
+            lines.append("  - " + "; ".join(bits))
     if plan_summaries:
-        lines.append(f"Follow-up Observation Plans ({len(plan_summaries)}):")
+        lines.append(f"Planned Observation Plans ({len(plan_summaries)}):")
         for pl in plan_summaries[:8]:
             bits = [f"{pl['instrument']} ({pl['status']})"]
             if pl["probability"] is not None:
@@ -327,17 +506,44 @@ def extract_gcn_event_facts(
         if cand.get("classification"):
             bits.append(f"class={cand['classification']}")
         if cand.get("redshift") is not None:
-            bits.append(f"z={cand['redshift']:.4f}")
+            bits.append(f"z_spec={cand['redshift']:.4f}")
+        elif cand.get("host_photoz") is not None:
+            bits.append(f"photo-z={cand['host_photoz']:.4f}")
+        if cand.get("distance_mpc") is not None:
+            t_txt = (
+                f" ({cand['distance_tension_sigma']:+.1f} sigma vs LVK)"
+                if cand.get("distance_tension_sigma") is not None
+                else ""
+            )
+            bits.append(f"d_L={cand['distance_mpc']:.0f} Mpc{t_txt}")
         if cand.get("peak_mag") is not None:
             f_txt = f" ({cand['peak_filter']})" if cand.get("peak_filter") else ""
-            bits.append(f"peak={cand['peak_mag']:.2f}{f_txt}")
+            m_txt = (
+                f", M={cand['implied_abs_mag']:.1f}"
+                if cand.get("implied_abs_mag") is not None
+                else ""
+            )
+            bits.append(f"mag={cand['peak_mag']:.2f}{f_txt}{m_txt}")
+        if cand.get("has_pre_trigger_detection"):
+            bits.append(f"PRE-TRIGGER FP: {cand['pre_trigger_detections']}")
+        if cand.get("catalog_flags"):
+            bits.append(f"flags={','.join(cand['catalog_flags'])}")
         if cand.get("explanation"):
             bits.append(f"reason: {cand['explanation']}")
         lines.append("  - " + " ".join(bits))
     if summary_text:
         lines.append(f"Existing Event Summary: {summary_text}")
     if include_curated_references:
-        curated_refs = select_curated_references({"dateobs": dateobs, "tags": tags})
+        curated_refs = select_curated_references(
+            {
+                "dateobs": dateobs,
+                "aliases": aliases,
+                "tags": tags,
+                "executed_observations": exec_summaries,
+                "candidates": cand_summaries,
+                "circular_archetype": archetype,
+            }
+        )
         lit_summaries = merge_literature_references(lit_summaries, curated_refs)
     if lit_summaries:
         ref_block = format_curated_reference_block(lit_summaries)
@@ -350,8 +556,11 @@ def extract_gcn_event_facts(
         "primary_alias": primary_alias,
         "aliases": aliases,
         "tags": tags,
+        "circular_archetype": archetype,
         "properties": properties,
+        "prior_circulars": circular_summaries,
         "localizations": loc_summaries,
+        "executed_observations": exec_summaries,
         "observation_plans": plan_summaries,
         "candidates": cand_summaries,
         "n_candidates": n_candidates,
@@ -366,20 +575,60 @@ def extract_gcn_event_facts(
 def build_gcn_template_draft(
     facts: dict[str, Any], *, author_notes: str | None = None
 ) -> dict[str, Any]:
-    """Build a deterministic multi-messenger follow-up report from verified GCN facts."""
+    """Build an O4 GW / IceCube-aware multi-messenger follow-up report from verified GCN facts."""
     alias = facts["primary_alias"]
     dateobs = facts["dateobs"]
+    archetype = facts.get("circular_archetype") or "discovery"
     n_cands = facts.get("n_candidates", len(facts.get("candidates") or []))
     counts = facts.get("status_counts") or {}
     locs = facts.get("localizations") or []
+    exec_obs = facts.get("executed_observations") or []
     plans = facts.get("observation_plans") or []
+    prior_circs = facts.get("prior_circulars") or []
 
-    title = (
-        f"Optical Follow-up Report for {alias} ({dateobs[:10]})"
-        if alias != dateobs
-        else f"Optical Follow-up Report for GCN Event {dateobs}"
+    active_cands = [
+        c for c in (facts.get("candidates") or []) if c.get("status") != "rejected"
+    ]
+    rejected_cands = [
+        c for c in (facts.get("candidates") or []) if c.get("status") == "rejected"
+    ]
+
+    inst_label = (
+        exec_obs[0]["instrument"]
+        if exec_obs
+        else (plans[0]["instrument"] if plans else "Optical Follow-up")
     )
+    prefix = (
+        alias
+        if archetype == "icecube" or alias.lower().startswith("icecube")
+        else f"LIGO/Virgo/KAGRA {alias}"
+        if alias.startswith(("S2", "GW"))
+        else alias
+    )
+    if archetype == "spectroscopy":
+        names = ", ".join(
+            c.get("tns_name") or c["obj_id"]
+            for c in (facts.get("candidates") or [])[:4]
+        )
+        title = (
+            f"{prefix}: Spectroscopic Redshifts and Vetting of {names or 'Candidates'}"
+        )
+    elif archetype == "vetting":
+        title = f"{prefix}: Continued {inst_label} Observations and Candidate Vetting"
+    elif archetype == "icecube":
+        title = (
+            f"{prefix}: Candidate Transients from {inst_label}"
+            if active_cands
+            else f"{prefix}: No Candidate Transients from {inst_label}"
+        )
+    else:
+        title = (
+            f"{prefix}: Candidates from {inst_label}"
+            if active_cands
+            else f"{prefix}: {inst_label} Observations"
+        )
 
+    trig_gcn = f" (GCN {prior_circs[0]['circular_id']})" if prior_circs else ""
     loc_bit = ""
     if locs and locs[0].get("area_90_deg2") is not None:
         loc_bit = (
@@ -387,74 +636,126 @@ def build_gcn_template_draft(
             f"credible area of {locs[0]['area_90_deg2']:.1f} deg^2"
         )
         if locs[0].get("distmean_mpc") is not None:
-            loc_bit += f" at an estimated distance of {locs[0]['distmean_mpc']:.0f} Mpc"
+            dist_txt = f"{locs[0]['distmean_mpc']:.0f}"
+            if locs[0].get("diststd_mpc") is not None:
+                dist_txt += f" +/- {locs[0]['diststd_mpc']:.0f}"
+            loc_bit += f" at an estimated distance of {dist_txt} Mpc"
         loc_bit += "."
 
+    if exec_obs:
+        ex0 = exec_obs[0]
+        cov_bits = []
+        if ex0.get("start_utc"):
+            d_txt = (
+                f" (~{ex0['delay_hours']:.1f} hr after trigger)"
+                if ex0.get("delay_hours") is not None
+                else ""
+            )
+            cov_bits.append(f"beginning at {ex0['start_utc']} UTC{d_txt}")
+        if ex0.get("probability") is not None:
+            area_t = (
+                f" ({ex0['area_deg2']:.1f} deg^2)"
+                if ex0.get("area_deg2") is not None
+                else ""
+            )
+            cov_bits.append(
+                f"covering {ex0['probability'] * 100:.1f}%{area_t} of the localization"
+            )
+        if ex0.get("median_depth_by_filter"):
+            depth_t = ", ".join(
+                f"{f}={m:.1f}" for f, m in sorted(ex0["median_depth_by_filter"].items())
+            )
+            cov_bits.append(f"reaching median depths of {depth_t} mag")
+        exec_sentence = (
+            f"We observed the localization region of {alias}{trig_gcn} with "
+            f"{ex0['instrument']}, " + ", ".join(cov_bits) + "."
+            if cov_bits
+            else f"We observed the localization region of {alias}{trig_gcn} with {ex0['instrument']}."
+        )
+    else:
+        exec_sentence = (
+            f"We report public optical follow-up and candidate vetting for "
+            f"{alias}{trig_gcn} (UTC {dateobs})."
+        )
+
     abstract = (
-        f"We report public optical follow-up observations and candidate vetting for "
-        f"multi-messenger trigger {alias} (UTC {dateobs}).{loc_bit} "
-        f"Across {len(plans)} follow-up observation plan(s), we summarize {n_cands} "
-        f"crossmatched optical candidate(s): {counts.get('confirmed', 0)} confirmed, "
-        f"{counts.get('ambiguous', 0)} ambiguous, {counts.get('pending', 0)} pending, "
-        f"and {counts.get('rejected', 0)} rejected."
+        f"{exec_sentence}{loc_bit} "
+        f"We summarize {n_cands} crossmatched optical candidate(s): "
+        f"{len(active_cands)} active ({counts.get('confirmed', 0)} confirmed, "
+        f"{counts.get('ambiguous', 0)} ambiguous, {counts.get('pending', 0)} pending) "
+        f"and {len(rejected_cands)} rejected."
     )
 
     overview = [
-        f"Trigger {alias} occurred at {dateobs} UTC."
+        f"Trigger {alias}{trig_gcn} occurred at {dateobs} UTC."
         + (
             f" Recorded event tags: {', '.join(facts['tags'][:8])}."
             if facts.get("tags")
             else ""
         )
     ]
-    if locs:
-        overview.append(
-            f"{len(locs)} sky localization map(s) are ingested in SkyPortal; "
-            f"key localization parameters are summarized in Table 1."
-        )
+    if len(prior_circs) > 1:
+        gcn_refs = ", ".join(f"GCN {c['circular_id']}" for c in prior_circs[:8])
+        overview.append(f"Prior related circulars: {gcn_refs}.")
     if facts.get("existing_summary"):
         overview.append(facts["existing_summary"])
 
     followup = []
-    if plans:
+    if exec_obs:
+        for ex in exec_obs:
+            bits = [f"{ex['instrument']}"]
+            if ex.get("n_observations") is not None:
+                bits.append(f"{ex['n_observations']} executed exposures")
+            if ex.get("exposure_s") is not None:
+                bits.append(f"{ex['exposure_s']:.0f}s exposure time")
+            if ex.get("n_fields_multi_visit"):
+                bits.append(f"{ex['n_fields_multi_visit']} fields observed >=2 times")
+            if ex.get("median_depth_by_filter"):
+                bits.append(
+                    "median depths "
+                    + ", ".join(
+                        f"{f}={m:.2f} mag"
+                        for f, m in sorted(ex["median_depth_by_filter"].items())
+                    )
+                )
+            followup.append("; ".join(bits) + ".")
+    elif plans:
         insts = sorted({p["instrument"] for p in plans if p.get("instrument")})
         followup.append(
-            f"Follow-up campaigns were coordinated across {', '.join(insts)} "
-            f"comprising {len(plans)} observation plan(s) (see Table 2)."
+            f"Planned follow-up campaigns were coordinated across {', '.join(insts)} "
+            f"comprising {len(plans)} observation plan(s) (executed coverage not yet ingested)."
         )
     else:
         followup.append(
-            "No formal observation plan coverage statistics were included in this report."
+            "No executed observation coverage statistics have been ingested for this event yet."
         )
 
     cand_lines = []
-    if n_cands:
+    if active_cands:
         cand_lines.append(
-            f"A total of {n_cands} optical counterpart candidates were crossmatched against "
-            f"the localization region: {counts.get('confirmed', 0)} confirmed, "
-            f"{counts.get('ambiguous', 0)} ambiguous, {counts.get('pending', 0)} pending, "
-            f"and {counts.get('rejected', 0)} rejected."
+            f"{len(active_cands)} active optical counterpart candidate(s) remain inside the "
+            f"localization region ({', '.join(c.get('tns_name') or c['obj_id'] for c in active_cands[:6])})."
         )
-        confirmed = [c for c in facts["candidates"] if c["status"] == "confirmed"]
-        if confirmed:
-            cand_lines.append(
-                "Confirmed counterpart(s): "
-                + ", ".join(c["obj_id"] for c in confirmed[:5])
-                + "."
-            )
     else:
         cand_lines.append(
-            "No optical counterpart candidates have been associated with this event yet."
+            "No viable new optical counterpart candidates remain after alert filtering and forced-photometry vetting."
+        )
+    if rejected_cands:
+        cand_lines.append(
+            f"{len(rejected_cands)} candidate(s) were disfavored based on pre-trigger forced photometry, "
+            f"host/spectroscopic distance tension against the localization, or catalog crossmatches."
         )
     if author_notes and author_notes.strip():
         cand_lines.append(author_notes.strip())
 
     conclusions = (
-        "Continued photometric and spectroscopic follow-up of remaining pending and "
-        "ambiguous candidates is encouraged to establish or rule out an electromagnetic counterpart."
+        "Continued photometric and spectroscopic follow-up of remaining active candidates "
+        "is encouraged to establish or rule out an electromagnetic counterpart."
+        if active_cands
+        else "Based on our executed coverage and vetting, we disfavor the listed rejected candidates as counterparts."
     )
 
-    keywords = ["multi-messenger astronomy", "GCN follow-up", alias]
+    keywords = ["multi-messenger astronomy", "GCN follow-up", alias, archetype]
     for tag in (facts.get("tags") or [])[:3]:
         if tag not in keywords:
             keywords.append(tag)
@@ -469,7 +770,7 @@ def build_gcn_template_draft(
             "conclusions_and_followup": conclusions,
         },
         "keywords": keywords[:6],
-        "version_notes": f"Initial GCN follow-up report for {alias} exported from SkyPortal.",
+        "version_notes": f"Initial GCN {archetype} report for {alias} exported from SkyPortal.",
         "draft_mode": "template",
         "assistant_model": None,
         "machine_contribution": {

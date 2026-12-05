@@ -1321,6 +1321,195 @@ async def post_gcn_event_comment(handler, args):
     return await handler.api("POST", f"/api/gcn_event/{dateobs}/comments", body=args)
 
 
+def _compact_publication_response(data: dict) -> dict:
+    """Trim large LaTeX/bundle fields so MCP draft-iteration replies stay concise."""
+    if not isinstance(data, dict):
+        return data
+    facts = data.get("facts") if isinstance(data.get("facts"), dict) else {}
+    return {
+        "action": data.get("action"),
+        "obj_id": data.get("obj_id"),
+        "dateobs": data.get("dateobs"),
+        "draft": data.get("draft"),
+        "review": data.get("review"),
+        "review_gate": data.get("review_gate"),
+        "verification": data.get("verification"),
+        "gcn_circular": data.get("gcn_circular"),
+        "circular_archetype": facts.get("circular_archetype"),
+        "facts_text": str(facts.get("facts_text") or "")[:6000],
+    }
+
+
+@tool(
+    "get_publication_reports",
+    "List recent Valency, TNS AstroNote, and GCN Circular drafts and published "
+    "reports along with their referee review verdicts, findings, and editable draft text.",
+    {
+        "days": _prop(
+            "integer", "How many days back (default 30).", minimum=1, maximum=365
+        ),
+        "channel": _prop(
+            "string",
+            "Filter by channel: valency, astronote, or gcn_circular.",
+            enum=["valency", "astronote", "gcn_circular"],
+        ),
+    },
+)
+async def get_publication_reports(handler, args):
+    return await handler.api(
+        "GET", "/api/sharing_service/publication_reports", query=args
+    )
+
+
+@tool(
+    "get_curated_references",
+    "Search SkyPortal's verified curated astrophysics citation and paper-summary "
+    "catalog (ZTF O4 GW, IceCube, TDE, LFBOT, GRB, SMBH, radio SSA, pipelines) "
+    "so drafts cite accurate arXiv IDs, bibcodes, and physical takeaways.",
+    {
+        "query": _prop(
+            "string", "Keyword filter (e.g., 'icecube', 'treasuremap', 'tde', 'ssa')."
+        ),
+        "tag": _prop(
+            "string",
+            "Tag filter (e.g., 'class:gw', 'class:icecube', 'class:tde', 'instrument:ztf').",
+        ),
+        "tier": _prop(
+            "string", "Filter by tier: 'method' or 'class'.", enum=["method", "class"]
+        ),
+        "limit": _prop("integer", "Max results (default 15).", minimum=1, maximum=50),
+    },
+)
+async def get_curated_references(handler, args):
+    from ..utils.curated_references import search_curated_references
+
+    refs = search_curated_references(
+        query=args.get("query"),
+        tag=args.get("tag"),
+        tier=args.get("tier"),
+        limit=int(args.get("limit") or 15),
+    )
+    return {"count": len(refs), "references": refs}
+
+
+@tool(
+    "draft_or_review_gcn_circular",
+    "Generate, edit, or run pre-publication referee review on a GCN Circular draft "
+    "for a GCN event (LVK O4 GW or IceCube neutrino). Pulls executed observations, "
+    "prior GCN circulars, pre-trigger forced-photometry checks, and 3D skymap "
+    "distance tension, saves the latest draft to /sharing_services/publication_reports, "
+    "and returns the formatted circular + pre-filled gcn.nasa.gov/circulars/new URL. "
+    "Never submits externally (draft/review only).",
+    {
+        "dateobs": _prop("string", "GCN event dateobs (ISO timestamp)."),
+        "action": _prop(
+            "string",
+            "'draft' to generate from facts, or 'review' to referee/revise draft_override.",
+            enum=["draft", "review"],
+        ),
+        "circular_archetype": _prop(
+            "string",
+            "Circular template: auto, discovery, vetting, spectroscopy, or icecube.",
+            enum=["auto", "discovery", "vetting", "spectroscopy", "icecube"],
+        ),
+        "collaboration_name": _prop(
+            "string",
+            "Optional collaboration attribution (e.g., 'the ZTF and GROWTH collaborations').",
+        ),
+        "author_notes": _prop(
+            "string", "Guidance or edits to incorporate when generating a draft."
+        ),
+        "acknowledgments": _prop(
+            "string", "Optional facility/grant acknowledgments footer."
+        ),
+        "include_rejected": _prop(
+            "boolean", "Include rejected candidates and vetting reasons (default true)."
+        ),
+        "include_executed_observations": _prop(
+            "boolean",
+            "Pull ExecutedObservation coverage/depth stats (default true).",
+        ),
+        "include_curated_references": _prop(
+            "boolean", "Attach curated O4/IceCube citations (default true)."
+        ),
+        "review_mode": _prop(
+            "string",
+            "Review gate mode: advisory, gate, or off (default advisory).",
+            enum=["off", "advisory", "gate"],
+        ),
+        "run_agentic_review": _prop(
+            "boolean", "Run adversarial agentic referee pass in addition to pre-flight."
+        ),
+        "auto_revise": _prop(
+            "boolean", "Run 1 bounded LLM revision pass to fix referee findings."
+        ),
+        "draft_override": _prop(
+            "object",
+            "Edited draft object {title, abstract, sections, keywords, version_notes, draft_mode} to review/save.",
+        ),
+    },
+    required=("dateobs",),
+    writes=True,
+)
+async def draft_or_review_gcn_circular(handler, args):
+    dateobs = args.pop("dateobs")
+    action = args.get("action") or "draft"
+    if action not in ("draft", "review"):
+        return {"error": "MCP tool only permits action='draft' or action='review'."}
+    payload = {**args, "action": action}
+    data = await handler.api("POST", f"/api/gcn_event/{dateobs}/valency", body=payload)
+    return _compact_publication_response(data)
+
+
+@tool(
+    "draft_or_review_source_report",
+    "Generate, edit, or run pre-publication referee review on a single-source "
+    "Valency note, TNS AstroNote, or GCN Circular draft. Persists the draft and "
+    "review verdict to /sharing_services/publication_reports and returns the "
+    "referee findings and pre-filled GCN Web Form URL. Never publishes externally.",
+    {
+        "obj_id": _prop("string", "Source ID."),
+        "action": _prop(
+            "string",
+            "'draft' to generate from facts, or 'review' to referee/revise draft_override.",
+            enum=["draft", "review"],
+        ),
+        "review_channel": _prop(
+            "string",
+            "Target channel: valency, astronote, or gcn_circular (default valency).",
+            enum=["valency", "astronote", "gcn_circular"],
+        ),
+        "author_notes": _prop("string", "Guidance or focus points for drafting."),
+        "include_curated_references": _prop(
+            "boolean", "Attach curated method & class citations (default true)."
+        ),
+        "review_mode": _prop(
+            "string",
+            "Review gate mode: advisory, gate, or off (default advisory).",
+            enum=["off", "advisory", "gate"],
+        ),
+        "run_agentic_review": _prop("boolean", "Run adversarial agentic referee pass."),
+        "auto_revise": _prop(
+            "boolean", "Run 1 bounded LLM revision pass to address referee findings."
+        ),
+        "draft_override": _prop(
+            "object",
+            "Edited draft object {title, abstract, sections, keywords, version_notes, draft_mode} to review/save.",
+        ),
+    },
+    required=("obj_id",),
+    writes=True,
+)
+async def draft_or_review_source_report(handler, args):
+    obj_id = args.pop("obj_id")
+    action = args.get("action") or "draft"
+    if action not in ("draft", "review"):
+        return {"error": "MCP tool only permits action='draft' or action='review'."}
+    payload = {**args, "action": action}
+    data = await handler.api("POST", f"/api/sources/{obj_id}/valency", body=payload)
+    return _compact_publication_response(data)
+
+
 @tool(
     "get_observation_plan_allocations",
     "List the allocations that can generate observation plans, i.e. the "

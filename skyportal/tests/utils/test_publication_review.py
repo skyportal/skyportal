@@ -442,3 +442,123 @@ def test_gcn_circular_formatting_webform_url_and_token_validation():
     assert res["status"] == "dry_run_ok"
     assert res["username"] == "mcoughlin"
     assert res["payload"]["eventId"] == "S261205a"
+
+
+def test_o4_gw_and_icecube_gcn_circular_reproduction_and_preflight_rules():
+    """O4 GW & IceCube executed obs, distance tension, tables, curated refs, and GCN review rules work."""
+    from skyportal.utils.curated_references import search_curated_references
+    from skyportal.utils.gcn_circulars import format_gcn_circular
+    from skyportal.utils.valency_reports import (
+        build_gcn_template_draft,
+        extract_gcn_event_facts,
+    )
+
+    # Curated catalog search finds ZTF O4 / IceCube references for MCP callers.
+    ic_refs = search_curated_references(tag="class:icecube")
+    assert any(r["curated_key"] == "stein_2023_ztf_neutrino" for r in ic_refs)
+    tm_refs = search_curated_references(query="treasuremap")
+    assert any(r["curated_key"] == "wyatt_2020_treasuremap" for r in tm_refs)
+
+    # 1. O4 GW continued observations + cross-team vetting circular (modeled on GCN 36310 / 36367)
+    gw_facts = extract_gcn_event_facts(
+        {
+            "dateobs": "2024-04-22T21:35:13",
+            "aliases": ["S240422ed"],
+            "tags": ["GW", "NSBH", "LVC"],
+            "circulars": {
+                "36236": "LIGO/Virgo/KAGRA S240422ed: Identification of a GW compact binary merger",
+                "36303": "Pan-STARRS candidates",
+            },
+        },
+        localizations=[
+            {
+                "localization_name": "Bilby.fits.gz",
+                "area_90": 318.0,
+                "distmean": 188.0,
+                "diststd": 43.0,
+            }
+        ],
+        executed_observations=[
+            {
+                "instrument": "ZTF",
+                "start_utc": "2024-04-23T03:00:00",
+                "delay_hours": 5.4,
+                "probability": 0.596,
+                "area_deg2": 189.5,
+                "n_observations": 48,
+                "n_fields_multi_visit": 18,
+                "exposure_s": 300.0,
+                "median_depth_by_filter": {"ztfg": 19.2, "ztfr": 19.7, "ztfi": 20.3},
+            }
+        ],
+        candidates=[
+            {
+                "obj_id": "ZTF24aakvqha",
+                "tns_name": "AT 2024hfu",
+                "status": "rejected",
+                "host_photoz": 0.0927,
+                "peak_mag": 19.9,
+                "peak_filter": "ztfr",
+                "has_pre_trigger_detection": True,
+                "pre_trigger_detections": "ATLAS FP SNR 4-50",
+                "explanation": "Pre-trigger ATLAS FP + beyond 5 sigma of LVK distance",
+            }
+        ],
+    )
+    assert gw_facts["circular_archetype"] == "vetting"
+    assert gw_facts["candidates"][0]["distance_tension_sigma"] > 4.0
+    assert gw_facts["candidates"][0]["implied_abs_mag"] is not None
+    gw_keys = {r.get("curated_key") for r in gw_facts["literature"]}
+    assert "wyatt_2020_treasuremap" in gw_keys
+    assert "shingles_2021_atlas_fp" in gw_keys
+
+    gw_draft = build_gcn_template_draft(gw_facts)
+    assert "LIGO/Virgo/KAGRA S240422ed" in gw_draft["title"]
+    assert "GCN 36236" in gw_draft["abstract"]
+    assert "59.6%" in gw_draft["abstract"]
+
+    gw_circ = format_gcn_circular(
+        gw_draft,
+        gw_facts,
+        authors=[{"name": "M. Coughlin", "affiliation": "UMN"}],
+        collaboration_name="the ZTF and GROWTH collaborations",
+    )
+    assert "report on behalf of the ZTF and GROWTH collaborations:" in gw_circ["body"]
+    assert "| TNS Name | Object ID | Status | Pre-Trigger FP |" in gw_circ["body"]
+    assert "ATLAS FP SNR 4-50" in gw_circ["body"]
+
+    # 2. GCN pre-flight rules catch:
+    #    (a) "No Candidate Transients" subject contradicting an active candidate (GCN 41055 bug)
+    #    (b) active candidate with pre-trigger FP detection (blocker)
+    #    (c) active candidate >3 sigma from LVK distance (major)
+    #    (d) claiming executed coverage with no ExecutedObservations (major)
+    bad_gcn_facts = {
+        "scope": "gcn_event",
+        "dateobs": "2025-07-08T14:00:00",
+        "executed_observations": [],
+        "candidates": [
+            {
+                "obj_id": "ZTF25abanmjp",
+                "status": "pending",
+                "has_pre_trigger_detection": True,
+                "pre_trigger_detections": "2 pre-trigger detections",
+                "distance_mpc": 620.0,
+                "distance_tension_sigma": 5.2,
+            }
+        ],
+        "literature": [],
+    }
+    gcn_findings = run_deterministic_preflight(
+        "gcn_circular",
+        {
+            "title": "IceCube-250708A: No Candidate Transients from ZTF",
+            "abstract": "We covered 82.2% of the localization region.",
+            "sections": {"counterpart_candidates": "ZTF25abanmjp detected."},
+        },
+        bad_gcn_facts,
+    )
+    claims = [f["claim"] for f in gcn_findings]
+    assert any("No candidate(s)" in c for c in claims)
+    assert any("pre-trigger detection" in c for c in claims)
+    assert any("sigma from skymap distance" in c for c in claims)
+    assert any("without ingested ExecutedObservations" in c for c in claims)

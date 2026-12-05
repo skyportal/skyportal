@@ -131,11 +131,21 @@ def _classify_tags_from_facts(facts: dict[str, Any]) -> list[str]:
     # GCN-event report facts (extract_gcn_event_facts)
     if facts.get("dateobs") and not facts.get("obj_id"):
         g_tags = " ".join(str(t).lower() for t in (facts.get("tags") or []))
-        if "gw" in g_tags or "bns" in g_tags or "nsbh" in g_tags:
+        aliases_txt = " ".join(str(a).lower() for a in (facts.get("aliases") or []))
+        if (
+            "gw" in g_tags
+            or "bns" in g_tags
+            or "nsbh" in g_tags
+            or "lvc" in g_tags
+            or "lvk" in g_tags
+        ):
             _add("class:gw")
             _add("class:kn")
         if "grb" in g_tags or "fermi" in g_tags:
             _add("class:grb")
+        if "icecube" in g_tags or "neutrino" in g_tags or "icecube" in aliases_txt:
+            _add("class:neutrino")
+            _add("class:icecube")
 
     # Fallback inference from diagnostics when unclassified
     if not tags:
@@ -230,6 +240,16 @@ def detect_reference_tags(facts: dict[str, Any]) -> tuple[list[str], list[str]]:
     )
     if "ztf" in insts or "ztf" in filts:
         _add_m("instrument:ztf")
+    for obs in facts.get("executed_observations") or []:
+        if "ztf" in str(obs.get("instrument") or "").lower():
+            _add_m("instrument:ztf")
+            _add_m("method:ztf_vetting")
+    if facts.get("circular_archetype") == "spectroscopy":
+        _add_m("method:spectroscopy_reduction")
+    for cand in facts.get("candidates") or []:
+        if cand.get("pre_trigger_detections"):
+            _add_m("method:ztf_fp")
+            _add_m("method:atlas_fp")
 
     for anl in facts.get("analyses") or []:
         sname = str(anl.get("service_name") or "").lower()
@@ -465,3 +485,43 @@ def format_curated_reference_block(literature: list[dict[str, Any]]) -> str:
             f'  [{idx}]{src_tag} {auth}{yr}: "{paper.get("title", "")}" {ref_id}{summary_part}'.strip()
         )
     return "\n".join(lines)
+
+
+def search_curated_references(
+    *,
+    query: str | None = None,
+    tag: str | None = None,
+    tier: str | None = None,
+    limit: int = 15,
+) -> list[dict[str, Any]]:
+    """Search the curated citation & summary catalog by keyword, tag, or tier."""
+    catalog = load_curated_references()
+    q = (query or "").strip().lower()
+    t = (tag or "").strip().lower()
+    ti = (tier or "").strip().lower()
+
+    results: list[dict[str, Any]] = []
+    for entry in catalog:
+        if ti and str(entry.get("tier") or "").lower() != ti:
+            continue
+        tags_lower = [str(x).lower() for x in (entry.get("tags") or [])]
+        if t and not any(t in tg for tg in tags_lower):
+            continue
+        if q:
+            hay = " ".join(
+                [
+                    str(entry.get("key") or ""),
+                    str(entry.get("title") or ""),
+                    str(entry.get("summary") or ""),
+                    " ".join(str(a) for a in (entry.get("authors") or [])),
+                    str(entry.get("year") or ""),
+                    str(entry.get("arxiv_id") or ""),
+                    " ".join(tags_lower),
+                ]
+            ).lower()
+            if q not in hay:
+                continue
+        results.append(_to_literature_item(entry))
+        if len(results) >= max(1, min(limit, 50)):
+            break
+    return results

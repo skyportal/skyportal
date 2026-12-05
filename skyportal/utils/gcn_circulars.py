@@ -36,13 +36,111 @@ class GcnCircularError(RuntimeError):
         self.status_code = status_code
 
 
+def _render_candidate_table(
+    candidates: list[dict[str, Any]], *, archetype: str = "discovery"
+) -> str:
+    """Render an authentic ZTF/GCN Markdown candidate or vetting table."""
+    if not candidates:
+        return ""
+
+    if archetype == "spectroscopy":
+        lines = [
+            "| AT Name | Object ID | Redshift | d_L (Mpc) | LVK Offset | Notes |",
+            "|---|---|---|---|---|---|",
+        ]
+        for c in candidates[:25]:
+            z_val = f"{c['redshift']:.4f}" if c.get("redshift") is not None else "--"
+            dl_val = (
+                f"{c['distance_mpc']:.0f}"
+                if c.get("distance_mpc") is not None
+                else "--"
+            )
+            off_val = (
+                f"{c['distance_tension_sigma']:+.1f} sigma"
+                if c.get("distance_tension_sigma") is not None
+                else "--"
+            )
+            note = c.get("explanation") or c.get("notes") or c.get("spec_line") or ""
+            lines.append(
+                f"| {c.get('tns_name') or '--'} | {c.get('obj_id', '--')} | {z_val} | {dl_val} | {off_val} | {note} |"
+            )
+        return "\n".join(lines)
+
+    if archetype == "vetting":
+        lines = [
+            "| TNS Name | Object ID | Status | Pre-Trigger FP | z / Distance | Comment |",
+            "|---|---|---|---|---|---|",
+        ]
+        for c in candidates[:25]:
+            fp_txt = (
+                str(c["pre_trigger_detections"])
+                if c.get("has_pre_trigger_detection")
+                else "none"
+            )
+            z_bits = []
+            if c.get("redshift") is not None:
+                z_bits.append(f"z={c['redshift']:.4f}")
+            elif c.get("host_photoz") is not None:
+                z_bits.append(f"photo-z={c['host_photoz']:.4f}")
+            if c.get("distance_tension_sigma") is not None:
+                z_bits.append(f"({c['distance_tension_sigma']:+.1f} sigma)")
+            if c.get("implied_abs_mag") is not None:
+                z_bits.append(f"M={c['implied_abs_mag']:.1f}")
+            comment = c.get("explanation") or c.get("notes") or ""
+            if c.get("catalog_flags"):
+                comment = f"{comment}; flags: {', '.join(c['catalog_flags'])}".lstrip(
+                    "; "
+                )
+            lines.append(
+                f"| {c.get('tns_name') or '--'} | {c.get('obj_id', '--')} | "
+                f"{c.get('status', 'pending')} | {fp_txt} | {' '.join(z_bits) or '--'} | {comment} |"
+            )
+        return "\n".join(lines)
+
+    # Discovery / IceCube candidate table
+    active = [c for c in candidates if c.get("status") != "rejected"]
+    rows = active if active else candidates
+    lines = [
+        "| Object ID | IAU Name | RA (deg) | Dec (deg) | MJD | Filter | Mag | Comment |",
+        "|---|---|---|---|---|---|---|---|",
+    ]
+    for c in rows[:25]:
+        ra_s = f"{c['ra']:.6f}" if c.get("ra") is not None else "--"
+        dec_s = f"{c['dec']:+.6f}" if c.get("dec") is not None else "--"
+        mjd_s = f"{c['mjd']:.4f}" if c.get("mjd") is not None else "--"
+        mag_s = (
+            f"{c['peak_mag']:.2f}"
+            + (f" +/- {c['magerr']:.2f}" if c.get("magerr") is not None else "")
+            if c.get("peak_mag") is not None
+            else "--"
+        )
+        note_bits = []
+        if c.get("classification"):
+            note_bits.append(str(c["classification"]))
+        if c.get("redshift") is not None:
+            note_bits.append(f"z={c['redshift']:.4f}")
+        elif c.get("host_photoz") is not None:
+            note_bits.append(f"photo-z={c['host_photoz']:.4f}")
+        if c.get("explanation"):
+            note_bits.append(str(c["explanation"]))
+        elif c.get("notes"):
+            note_bits.append(str(c["notes"]))
+        lines.append(
+            f"| {c.get('obj_id', '--')} | {c.get('tns_name') or '--'} | {ra_s} | {dec_s} | "
+            f"{mjd_s} | {c.get('peak_filter') or '--'} | {mag_s} | {'; '.join(note_bits) or '--'} |"
+        )
+    return "\n".join(lines)
+
+
 def format_gcn_circular(
     draft: dict[str, Any],
     facts: dict[str, Any] | None = None,
     *,
     authors: list[dict[str, Any]] | None = None,
+    collaboration_name: str | None = None,
+    acknowledgments: str | None = None,
 ) -> dict[str, Any]:
-    """Render a structured SkyPortal draft into a plain-text/Markdown GCN Circular."""
+    """Render a structured SkyPortal draft into an authentic plain-text/Markdown GCN Circular."""
     facts = facts or {}
     subject = str(draft.get("title") or draft.get("subject") or "").strip()
     if not subject:
@@ -57,16 +155,23 @@ def format_gcn_circular(
 
     blocks: list[str] = []
     if authors:
-        names = [
-            str(
+        formatted_authors = []
+        for a in authors:
+            name = str(
                 a.get("name")
                 or f"{a.get('given_names', '')} {a.get('family_name', '')}".strip()
             ).strip()
-            for a in authors
-        ]
-        names = [n for n in names if n]
-        if names:
-            blocks.append(f"{', '.join(names)} report:")
+            if not name:
+                continue
+            aff = str(a.get("affiliation") or "").strip()
+            formatted_authors.append(f"{name} ({aff})" if aff else name)
+        if formatted_authors:
+            collab_bit = (
+                f" on behalf of {collaboration_name.strip()}"
+                if collaboration_name and collaboration_name.strip()
+                else ""
+            )
+            blocks.append(f"{', '.join(formatted_authors)} report{collab_bit}:")
 
     abstract = str(draft.get("abstract") or "").strip()
     if abstract:
@@ -80,6 +185,15 @@ def format_gcn_circular(
                 blocks.append(txt)
     elif isinstance(draft.get("body"), str) and draft["body"].strip():
         blocks.append(draft["body"].strip())
+
+    # Append formatted candidate/vetting/spectroscopy table for GCN event reports.
+    cands = facts.get("candidates") or []
+    if cands and "|---" not in "\n".join(blocks):
+        table_md = _render_candidate_table(
+            cands, archetype=str(facts.get("circular_archetype") or "discovery")
+        )
+        if table_md:
+            blocks.append(table_md)
 
     lit = facts.get("literature") or []
     if lit:
@@ -96,6 +210,9 @@ def format_gcn_circular(
                 f"[{idx}] {auth}{yr}, {paper.get('title', '')} {ref_id}".strip()
             )
         blocks.append("\n".join(ref_lines))
+
+    if acknowledgments and acknowledgments.strip():
+        blocks.append(acknowledgments.strip())
 
     body = "\n\n".join(blocks).strip()
     event_id = facts.get("primary_alias") or None

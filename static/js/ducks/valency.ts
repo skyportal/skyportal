@@ -365,12 +365,24 @@ export interface ValencyReportStatus {
   submit_url?: string;
 }
 
+export type GcnCircularArchetype =
+  "auto" | "discovery" | "vetting" | "spectroscopy" | "icecube";
+
 export interface ValencyReportPayload {
   action:
-    "draft" | "review" | "export" | "dry_run" | "publish" | "resolve_integrity";
+    | "draft"
+    | "review"
+    | "export"
+    | "dry_run"
+    | "publish"
+    | "submit_gcn"
+    | "resolve_integrity";
   use_assistant?: boolean;
   include_literature?: boolean;
   include_curated_references?: boolean;
+  include_executed_observations?: boolean;
+  circular_archetype?: GcnCircularArchetype;
+  collaboration_name?: string;
   review_mode?: PublicationReviewMode;
   run_agentic_review?: boolean;
   auto_revise?: boolean;

@@ -28,6 +28,7 @@ import {
   useGetGroupValencyStatusQuery,
   useRunGcnValencyReportMutation,
   useRunGroupValencyReportMutation,
+  type GcnCircularArchetype,
   type PublicationReviewMode,
   type ValencyReportDraft,
   type ValencyReportPayload,
@@ -105,6 +106,9 @@ const ValencyReportDialog = ({
   const [useAssistant, setUseAssistant] = useState(true);
   const [includeLiterature, setIncludeLiterature] = useState(false);
   const [includeCuratedRefs, setIncludeCuratedRefs] = useState(true);
+  const [circularArchetype, setCircularArchetype] =
+    useState<GcnCircularArchetype>("auto");
+  const [collaborationName, setCollaborationName] = useState("");
   const [reviewMode, setReviewMode] =
     useState<PublicationReviewMode>("advisory");
   const [overrideReview, setOverrideReview] = useState(false);
@@ -140,6 +144,11 @@ const ValencyReportDialog = ({
     if (scope === "gcn") {
       payload.include_rejected = includeRejected;
       payload.include_curated_references = includeCuratedRefs;
+      payload.include_executed_observations = true;
+      payload.circular_archetype = circularArchetype;
+      if (collaborationName.trim()) {
+        payload.collaboration_name = collaborationName.trim();
+      }
       payload.review_mode = reviewMode;
       payload.run_agentic_review = Boolean(
         action === "review" || options.autoRevise,
@@ -305,23 +314,62 @@ const ValencyReportDialog = ({
               </Box>
 
               {scope === "gcn" && (
-                <FormControl size="small" sx={{ maxWidth: 220 }}>
-                  <InputLabel id="gcn-review-mode-label">
-                    Review Gate
-                  </InputLabel>
-                  <Select
-                    labelId="gcn-review-mode-label"
-                    value={reviewMode}
-                    label="Review Gate"
-                    onChange={(e) =>
-                      setReviewMode(e.target.value as PublicationReviewMode)
-                    }
-                  >
-                    <MenuItem value="advisory">Advisory (warn only)</MenuItem>
-                    <MenuItem value="gate">Strict Gate</MenuItem>
-                    <MenuItem value="off">Off</MenuItem>
-                  </Select>
-                </FormControl>
+                <Stack direction={{ xs: "column", sm: "row" }} spacing={2}>
+                  <FormControl size="small" sx={{ minWidth: 185 }}>
+                    <InputLabel id="gcn-archetype-label">
+                      Circular Type
+                    </InputLabel>
+                    <Select
+                      labelId="gcn-archetype-label"
+                      value={circularArchetype}
+                      label="Circular Type"
+                      onChange={(e) =>
+                        setCircularArchetype(
+                          e.target.value as GcnCircularArchetype,
+                        )
+                      }
+                    >
+                      <MenuItem value="auto">Auto-detect</MenuItem>
+                      <MenuItem value="discovery">
+                        GW Observations / Discovery
+                      </MenuItem>
+                      <MenuItem value="vetting">
+                        Continued Obs / Vetting
+                      </MenuItem>
+                      <MenuItem value="spectroscopy">
+                        Spectroscopic Redshifts
+                      </MenuItem>
+                      <MenuItem value="icecube">IceCube Neutrino</MenuItem>
+                    </Select>
+                  </FormControl>
+
+                  <FormControl size="small" sx={{ minWidth: 175 }}>
+                    <InputLabel id="gcn-review-mode-label">
+                      Review Gate
+                    </InputLabel>
+                    <Select
+                      labelId="gcn-review-mode-label"
+                      value={reviewMode}
+                      label="Review Gate"
+                      onChange={(e) =>
+                        setReviewMode(e.target.value as PublicationReviewMode)
+                      }
+                    >
+                      <MenuItem value="advisory">Advisory (warn only)</MenuItem>
+                      <MenuItem value="gate">Strict Gate</MenuItem>
+                      <MenuItem value="off">Off</MenuItem>
+                    </Select>
+                  </FormControl>
+
+                  <TextField
+                    size="small"
+                    label="Collaboration (optional)"
+                    placeholder="e.g., the ZTF and GROWTH collaborations"
+                    value={collaborationName}
+                    onChange={(e) => setCollaborationName(e.target.value)}
+                    fullWidth
+                  />
+                </Stack>
               )}
 
               {scope === "group" && (

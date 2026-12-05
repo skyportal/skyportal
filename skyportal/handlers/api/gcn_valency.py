@@ -3,13 +3,15 @@
 from __future__ import annotations
 
 import base64
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
+from statistics import median
 from typing import Any, Literal
 
 import arrow
 import sqlalchemy as sa
+from astropy.time import Time
 from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy.orm import selectinload
+from sqlalchemy.orm import selectinload, undefer
 from tornado.ioloop import IOLoop
 
 from baselayer.app.access import auth_or_token, permissions
@@ -17,6 +19,7 @@ from baselayer.app.env import load_env
 from baselayer.log import make_log
 
 from ...models import (
+    ExecutedObservation,
     GcnEvent,
     GcnEventObj,
     GcnReport,
@@ -24,6 +27,8 @@ from ...models import (
     Localization,
     Obj,
     ObservationPlanRequest,
+    Photometry,
+    SurveyEfficiencyForObservations,
 )
 from ...utils.assistant import is_enabled as assistant_enabled
 from ...utils.gcn_circulars import (
@@ -88,6 +93,11 @@ class GcnValencyPostBody(BaseModel):
     ] = "draft"
     group_ids: list[int] = Field(default_factory=list)
     include_rejected: bool = True
+    include_executed_observations: bool = True
+    circular_archetype: Literal[
+        "auto", "discovery", "vetting", "spectroscopy", "icecube"
+    ] = "auto"
+    collaboration_name: str | None = None
     include_literature: bool = False
     use_assistant: bool = True
     author_notes: str | None = None
@@ -400,6 +410,7 @@ class GcnValencyAnalysisHandler(BaseHandler):
                     session.user_or_token,
                     mode="read",
                     options=[
+                        undefer(GcnEvent.circulars),
                         selectinload(GcnEvent.properties),
                         selectinload(GcnEvent._tags),
                         selectinload(GcnEvent.localizations).selectinload(
@@ -432,6 +443,7 @@ class GcnValencyAnalysisHandler(BaseHandler):
                     t.text for t in (event._tags or []) if getattr(t, "text", None)
                 ],
                 "properties": merged_props,
+                "circulars": dict(event.circulars or {}),
                 "summary": event.summary,
             }
 
@@ -543,6 +555,99 @@ class GcnValencyAnalysisHandler(BaseHandler):
                 ):
                     obj_map[o.id] = o
 
+            exec_obs_dicts: list[dict[str, Any]] = []
+            if body.include_executed_observations:
+                try:
+                    obs_rows = (
+                        session.scalars(
+                            ExecutedObservation.select(
+                                session.user_or_token,
+                                mode="read",
+                                options=[selectinload(ExecutedObservation.instrument)],
+                            )
+                            .where(
+                                ExecutedObservation.obstime >= dateobs_dt,
+                                ExecutedObservation.obstime
+                                <= dateobs_dt + timedelta(days=7),
+                            )
+                            .order_by(ExecutedObservation.obstime.asc())
+                            .limit(2000)
+                        )
+                        .unique()
+                        .all()
+                    )
+                    by_inst: dict[str, list[ExecutedObservation]] = {}
+                    for o in obs_rows:
+                        iname = (
+                            o.instrument.name
+                            if getattr(o, "instrument", None) is not None
+                            else "unknown"
+                        )
+                        by_inst.setdefault(iname, []).append(o)
+
+                    eff_by_inst: dict[str, dict[str, Any]] = {}
+                    eff_rows = (
+                        session.scalars(
+                            SurveyEfficiencyForObservations.select(
+                                session.user_or_token, mode="read"
+                            ).where(
+                                SurveyEfficiencyForObservations.gcnevent_id == event.id
+                            )
+                        )
+                        .unique()
+                        .all()
+                    )
+                    for er in eff_rows:
+                        payload_e = er.payload if isinstance(er.payload, dict) else {}
+                        iname_e = str(payload_e.get("instrument_name") or "")
+                        if iname_e and iname_e not in eff_by_inst:
+                            eff_by_inst[iname_e] = payload_e
+
+                    for iname, items in by_inst.items():
+                        first_t = items[0].obstime
+                        delay_hr = (
+                            round((first_t - dateobs_dt).total_seconds() / 3600.0, 2)
+                            if first_t is not None
+                            else None
+                        )
+                        by_filt_lim: dict[str, list[float]] = {}
+                        field_counts: dict[int, int] = {}
+                        exps: list[float] = []
+                        for o in items:
+                            if o.limmag is not None and o.filt:
+                                by_filt_lim.setdefault(str(o.filt), []).append(
+                                    float(o.limmag)
+                                )
+                            if o.instrument_field_id is not None:
+                                field_counts[o.instrument_field_id] = (
+                                    field_counts.get(o.instrument_field_id, 0) + 1
+                                )
+                            if o.exposure_time is not None:
+                                exps.append(float(o.exposure_time))
+                        eff_meta = eff_by_inst.get(iname) or {}
+                        exec_obs_dicts.append(
+                            {
+                                "instrument": iname,
+                                "start_utc": first_t.isoformat() if first_t else None,
+                                "delay_hours": delay_hr,
+                                "probability": eff_meta.get("probability"),
+                                "area_deg2": eff_meta.get("area"),
+                                "n_observations": len(items),
+                                "n_fields_multi_visit": sum(
+                                    1 for cnt in field_counts.values() if cnt >= 2
+                                ),
+                                "exposure_s": round(median(exps), 1) if exps else None,
+                                "median_depth_by_filter": {
+                                    f: round(median(vals), 2)
+                                    for f, vals in by_filt_lim.items()
+                                    if vals
+                                },
+                            }
+                        )
+                except Exception as exc:
+                    log(f"Executed observations lookup skipped for {dateobs}: {exc}")
+
+            event_mjd = float(Time(dateobs_dt, scale="utc").mjd)
             cand_dicts: list[dict[str, Any]] = []
             for crow in cand_rows:
                 obj = obj_map.get(crow.obj_id)
@@ -552,6 +657,20 @@ class GcnValencyAnalysisHandler(BaseHandler):
                 top_cls = top_classification(
                     get_classifications(crow.obj_id, effective_group_ids, session)
                 )
+                n_pre_trig = 0
+                try:
+                    n_pre_trig = int(
+                        session.scalar(
+                            sa.select(sa.func.count(Photometry.id)).where(
+                                Photometry.obj_id == crow.obj_id,
+                                Photometry.mag.isnot(None),
+                                Photometry.mjd < event_mjd,
+                            )
+                        )
+                        or 0
+                    )
+                except Exception:
+                    n_pre_trig = 0
                 cand_dicts.append(
                     {
                         "obj_id": crow.obj_id,
@@ -563,6 +682,12 @@ class GcnValencyAnalysisHandler(BaseHandler):
                         "peak_mag": peak_mag,
                         "peak_filter": peak_filter,
                         "classification": top_cls,
+                        "has_pre_trigger_detection": n_pre_trig > 0,
+                        "pre_trigger_detections": (
+                            f"{n_pre_trig} pre-trigger detection(s)"
+                            if n_pre_trig > 0
+                            else None
+                        ),
                         "explanation": crow.explanation,
                         "notes": crow.notes,
                     }
@@ -593,10 +718,13 @@ class GcnValencyAnalysisHandler(BaseHandler):
             event_dict,
             localizations=loc_dicts,
             observation_plans=plan_dicts,
+            executed_observations=exec_obs_dicts,
+            prior_circulars=event_dict.get("circulars"),
             candidates=cand_dicts,
             candidate_status_counts=cand_status_counts,
             literature=literature,
             include_curated_references=body.include_curated_references,
+            circular_archetype=body.circular_archetype,
         )
         authors = (
             [a.model_dump(exclude_none=True) for a in body.authors]
@@ -719,7 +847,13 @@ class GcnValencyAnalysisHandler(BaseHandler):
             (cfg.get("gcn.circular_submitter") or {}).get("base_url")
             or DEFAULT_GCN_BASE_URL
         )
-        gcn_formatted = format_gcn_circular(draft, facts, authors=authors)
+        gcn_formatted = format_gcn_circular(
+            draft,
+            facts,
+            authors=authors,
+            collaboration_name=body.collaboration_name,
+            acknowledgments=body.acknowledgments,
+        )
         gcn_webform = build_gcn_webform_url(
             gcn_formatted["subject"],
             gcn_formatted["body"],

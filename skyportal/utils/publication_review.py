@@ -382,6 +382,76 @@ def run_deterministic_preflight(
                         "Trim prose to essential discovery, measurements, and follow-up summary.",
                     )
                 )
+            # 1. Subject vs. body contradiction (e.g. "No Candidate Transients" while listing active candidates)
+            active_cands = [
+                c
+                for c in (facts.get("candidates") or [])
+                if str(c.get("status") or "").lower() != "rejected"
+            ]
+            if (
+                re.search(
+                    r"\bno\s+(?:new\s+)?candidate(?:s|\s+transients|\s+counterparts)\b",
+                    title,
+                    re.IGNORECASE,
+                )
+                and active_cands
+            ):
+                findings.append(
+                    _make_finding(
+                        "blocker",
+                        "data_integrity",
+                        "Subject says 'No candidate(s)' while active candidates are listed",
+                        f"Title '{title}' claims no candidates, but {len(active_cands)} non-rejected candidate(s) "
+                        f"({', '.join(c.get('obj_id', '') for c in active_cands[:4])}) are present.",
+                        "Update the subject line to reflect the active candidate(s), or mark them rejected with vetting reasons.",
+                    )
+                )
+            # 2. Pre-trigger detection leak on active GW/neutrino candidates
+            for cand in active_cands:
+                if cand.get("has_pre_trigger_detection"):
+                    cid_lbl = cand.get("tns_name") or cand.get("obj_id") or "candidate"
+                    findings.append(
+                        _make_finding(
+                            "blocker",
+                            "data_integrity",
+                            f"Active candidate {cid_lbl} has pre-trigger detection(s)",
+                            f"{cid_lbl} is listed as '{cand.get('status')}' despite pre-trigger photometry "
+                            f"({cand.get('pre_trigger_detections') or 'detected prior to dateobs'}).",
+                            "Reject this candidate as unrelated to the trigger or explain the pre-trigger flux.",
+                        )
+                    )
+                # 3. Unflagged >3-sigma LVK distance tension on active GW candidates
+                tension = _finite(cand.get("distance_tension_sigma"))
+                if tension is not None and abs(tension) >= 3.0:
+                    cid_lbl = cand.get("tns_name") or cand.get("obj_id") or "candidate"
+                    findings.append(
+                        _make_finding(
+                            "major",
+                            "physics",
+                            f"Active candidate {cid_lbl} is {tension:+.1f} sigma from skymap distance",
+                            f"{cid_lbl} implies d_L = {cand.get('distance_mpc')} Mpc, outside 3 sigma of the localization distance.",
+                            "Re-evaluate association or move to the rejected/disfavored candidates table.",
+                        )
+                    )
+            # 4. Planned vs. executed coverage claim when no ExecutedObservation exists
+            if (
+                facts.get("scope") == "gcn_event"
+                and not (facts.get("executed_observations") or [])
+                and re.search(
+                    r"\bwe\s+(?:covered|observed)\s+~?\d+(?:\.\d+)?%",
+                    full_text,
+                    re.IGNORECASE,
+                )
+            ):
+                findings.append(
+                    _make_finding(
+                        "major",
+                        "data_integrity",
+                        "Draft claims executed sky coverage without ingested ExecutedObservations",
+                        "Text reports a covered percentage, but no executed observation statistics are in facts.",
+                        "Ingest executed observations before claiming coverage, or clarify that numbers are planned.",
+                    )
+                )
         elif channel == "astronote":
             obj_id = str(facts.get("obj_id") or "").strip()
             tns_name = str(facts.get("tns_name") or "").strip()
