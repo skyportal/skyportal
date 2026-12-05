@@ -2209,7 +2209,8 @@ def _with_sorted_preview_fields(pipeline, sort_by):
     "window_has_alerts, false when the stream has no alerts at all in the "
     "window, which no cut explains. Pass sort_by to get the alerts "
     "themselves, each with its main candidate fields unless the pipeline ends "
-    "in its own $project. A pipeline broker needs both start_jd and end_jd. "
+    "in its own $project. A pipeline broker needs both start_jd and end_jd, "
+    "unless object_ids is given. "
     "Pass dateobs to bound the search by a GCN event's credible region, as the "
     "crossmatch service does; a counterpart filter previewed without it runs "
     "against the whole sky and passes far more than it would in production.",
@@ -2238,6 +2239,16 @@ def _with_sorted_preview_fields(pipeline, sort_by):
             "recent day, which is usually what you want.",
         ),
         "end_jd": _prop("number", "Latest alert JD. Defaults to now."),
+        "object_ids": _prop(
+            "array",
+            "Objects to run the pipeline on, over every alert they ever had "
+            "when start_jd and end_jd are left out: the way to check whether "
+            "a filter would have found known transients. With sort_by "
+            "candidate.jd and sort_order Ascending, the first passing alerts "
+            "come first.",
+            items={"type": "string"},
+            maxItems=100,
+        ),
         "limit": _prop("integer", "Maximum alerts to return."),
         "dateobs": _prop(
             "string",
@@ -2263,7 +2274,11 @@ async def run_broker_filter(handler, args):
     # A window nobody chose is the last day, rather than one guessed from
     # memory: a stale JD is rejected by the broker as an opaque 400, and the
     # caller cannot tell that from a pipeline that matches nothing.
-    if args.get("end_jd") is None and args.get("start_jd") is None:
+    if (
+        args.get("end_jd") is None
+        and args.get("start_jd") is None
+        and not args.get("object_ids")
+    ):
         from astropy.time import Time
 
         now = Time.now().jd

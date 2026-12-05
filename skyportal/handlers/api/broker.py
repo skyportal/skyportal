@@ -1204,8 +1204,10 @@ class BrokerFilterTestHandler(BaseHandler):
                     f"Broker {broker.name} does not support filter preview."
                 )
             # A windowless preview is rejected upstream as an opaque 400.
-            if broker.broker_class.filter_kind not in ("query", "tags") and (
-                params.get("start_jd") is None or params.get("end_jd") is None
+            if (
+                broker.broker_class.filter_kind not in ("query", "tags")
+                and not params.get("object_ids")
+                and (params.get("start_jd") is None or params.get("end_jd") is None)
             ):
                 return self.error("A filter preview needs both start_jd and end_jd.")
             params["permissions"] = alert_permissions(self.current_user, session)
