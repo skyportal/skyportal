@@ -2316,7 +2316,6 @@ async def _stream_has_alerts(handler, broker_id, args, start_jd, end_jd):
 
 
 async def _quiet_nights(handler, broker_id, args):
-    """Starts of the window's days on which the stream has no alert at all."""
     start, end = float(args["start_jd"]), float(args["end_jd"])
     days = _days(start, end)
     if not 0 < days <= MAX_PROBED_NIGHTS:
