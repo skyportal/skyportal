@@ -43,7 +43,25 @@ const BAND_COLOR_SCALE = {
   ],
 };
 
+const bandColor = (values: any): any => {
+  const color: any = {
+    field: "band",
+    type: "nominal",
+    scale: BAND_COLOR_SCALE,
+  };
+  if (!Array.isArray(values)) return color;
+  const bands = new Set(values.map((v: any) => v.band).filter(Boolean));
+  color.legend = {
+    values: [
+      ...BAND_COLOR_SCALE.domain.filter((band) => bands.has(band)),
+      ...[...bands].filter((band) => !BAND_COLOR_SCALE.domain.includes(band)),
+    ],
+  };
+  return color;
+};
+
 const spec = (url: any, values: any, jd: any): any => {
+  const color = bandColor(values);
   const specJSON: any = {
     $schema: "https://vega.github.io/schema/vega-lite/v6.2.0.json",
     width: "container",
@@ -87,11 +105,7 @@ const spec = (url: any, values: any, jd: any): any => {
             field: "magMax",
             type: "quantitative",
           },
-          color: {
-            field: "band",
-            type: "nominal",
-            scale: BAND_COLOR_SCALE,
-          },
+          color,
           opacity: {
             condition: { selection: "filterErrBars", value: 1 },
             value: 0,
@@ -138,11 +152,7 @@ const spec = (url: any, values: any, jd: any): any => {
             scale: { zero: false, reverse: true },
             axis: { title: "mag" },
           },
-          color: {
-            field: "band",
-            type: "nominal",
-            scale: BAND_COLOR_SCALE,
-          },
+          color,
           tooltip: [
             { field: "magAndErr", title: "mag", type: "nominal" },
             { field: "band", type: "nominal" },
@@ -182,11 +192,7 @@ const spec = (url: any, values: any, jd: any): any => {
             field: "diffmaglim",
             type: "quantitative",
           },
-          color: {
-            field: "band",
-            type: "nominal",
-            scale: BAND_COLOR_SCALE,
-          },
+          color,
           tooltip: [
             { field: "band", type: "nominal" },
             { field: "jd", type: "quantitative" },
