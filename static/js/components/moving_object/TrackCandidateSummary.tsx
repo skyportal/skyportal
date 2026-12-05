@@ -57,6 +57,7 @@ const TrackCandidateSummary = ({
   const [geometry, setGeometry] = useState<TrackAnalysis | null>(null);
   const [vettingOpen, setVettingOpen] = useState(false);
   const [vetting, setVetting] = useState<TrackMeasurement | null>(null);
+  const [measurementFailed, setMeasurementFailed] = useState(false);
   const { data: known } = useGetTrackKnownObjectQuery(trackId);
   const [checkKnown] = useCheckTrackKnownObjectMutation();
   const [checking, setChecking] = useState(false);
@@ -93,6 +94,7 @@ const TrackCandidateSummary = ({
 
   const openVetting = async () => {
     setVetting(null);
+    setMeasurementFailed(false);
     setVettingOpen(true);
     if (!known && !checking) {
       setChecking(true);
@@ -109,9 +111,12 @@ const TrackCandidateSummary = ({
         }).unwrap(),
       );
     } catch {
-      closeVetting();
+      if (geometry) setMeasurementFailed(true);
+      else closeVetting();
     }
   };
+
+  const analysis = vetting ?? geometry;
 
   const turn =
     geometry && geometry.position_angles.length > 1
@@ -230,10 +235,12 @@ const TrackCandidateSummary = ({
       <Dialog open={vettingOpen} onClose={closeVetting} maxWidth="lg" fullWidth>
         <DialogTitle>Vetting {track.id}</DialogTitle>
         <DialogContent>
-          {vetting ? (
+          {analysis ? (
             <TrackVettingPanel
               track={track}
+              analysis={analysis}
               measurement={vetting}
+              measurementFailed={measurementFailed}
               knownObject={known}
               checkingKnown={checking}
               excluded={excluded}
