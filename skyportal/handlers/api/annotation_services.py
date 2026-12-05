@@ -156,7 +156,7 @@ class GaiaQueryHandler(BaseHandler):
         summary: Add Gaia annotations
         description: |
             get Gaia parallax and magnitudes and post them as an annotation,
-            based on cross-match to the Gaia DR3.
+            based on cross-match to the Gaia DR4.
         tags:
             - annotations
         responses:
@@ -289,6 +289,16 @@ class GaiaQueryHandler(BaseHandler):
 
             if len(matches) == 0:
                 return self.error("No Gaia Photometry available.")
+
+            if catalog != "gaiadr3.gaia_source":
+                dr3_annotation = await session.scalar(
+                    sa.select(Annotation).where(
+                        Annotation.obj_id == obj_id,
+                        Annotation.origin == "gaiadr3.gaia_source",
+                    )
+                )
+                if dr3_annotation is not None:
+                    await session.delete(dr3_annotation)
 
             session.add(
                 Annotation(

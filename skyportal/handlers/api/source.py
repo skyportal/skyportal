@@ -2154,7 +2154,7 @@ class SourceOffsetsGetQuery(BaseModel):
     )
     use_ztfref: bool = Field(
         default=True,
-        description="Use ZTFref catalog for offset star positions, otherwise Gaia DR3",
+        description="Use ZTFref catalog for offset star positions, otherwise Gaia DR4",
     )
     observing_run_id: int | None = Field(
         default=None,
@@ -2643,7 +2643,7 @@ class SourceFinderGetQuery(BaseModel):
     )
     use_ztfref: bool = Field(
         default=True,
-        description="Use ZTFref catalog for offset star positions, otherwise DR3",
+        description="Use ZTFref catalog for offset star positions, otherwise Gaia DR4",
     )
     obstime: str | None = Field(
         default=None,

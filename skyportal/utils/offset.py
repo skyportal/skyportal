@@ -808,7 +808,7 @@ class GaiaUnavailable(Exception):
     pass
 
 
-GAIA_DR3_EPOCH = 2016.0
+GAIA_DR4_EPOCH = 2017.5
 GAIA_UNITS = {
     "ra": u.deg,
     "dec": u.deg,
@@ -846,7 +846,7 @@ def _gaia_table_from_broker(stars, source_ra, source_dec, columns):
         {
             "dist": MaskedColumn(distance.deg, unit=u.deg),
             "source_id": np.array([int(s["_id"]) for s in stars], dtype=np.int64),
-            "ref_epoch": MaskedColumn(np.full(len(stars), GAIA_DR3_EPOCH), unit=u.yr),
+            "ref_epoch": MaskedColumn(np.full(len(stars), GAIA_DR4_EPOCH), unit=u.yr),
             **gaia_columns,
         }
     )
@@ -1682,7 +1682,7 @@ def get_finding_chart(
     colors = sns.color_palette("colorblind", ncolors)
 
     start_text = [-0.45, 0.99]
-    origin = "GaiaDR3" if not used_ztfref else "ZTFref"
+    origin = "GaiaDR4" if not used_ztfref else "ZTFref"
     starlist_url = urllib.parse.urljoin(
         HOST,
         f"/api/sources/{source_name}/offsets?"

@@ -81,7 +81,11 @@ def check_mmt_payload(payload):
     if payload.get("include_finder_chart"):
         if payload.get("primary_image_source") not in image_source_dict:
             raise ValueError(f"A valid primary image source must be provided")
-        if payload.get("offset_position_origin") not in ["ZTF Ref", "Gaia DR3"]:
+        if payload.get("offset_position_origin") not in [
+            "ZTF Ref",
+            "Gaia DR4",
+            "Gaia DR3",
+        ]:
             raise ValueError("A valid offset position origin must be provided")
         if (
             not isinstance(payload["number_offset_Stars"], int)
@@ -494,8 +498,8 @@ mmt_dependencies = {
                     "offset_position_origin": {
                         "type": "string",
                         "title": "Offset Position Origin",
-                        "enum": ["ZTF Ref", "Gaia DR3"],
-                        "default": "Gaia DR3",
+                        "enum": ["ZTF Ref", "Gaia DR4"],
+                        "default": "Gaia DR4",
                     },
                     "number_offset_Stars": {
                         "type": "integer",

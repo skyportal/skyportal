@@ -321,7 +321,7 @@ def _gaia_tap_table(stars, ra, dec):
             "source_id": np.array([s["_id"] for s in stars], dtype=np.int64),
             "ra": [s["ra"] for s in stars],
             "dec": [s["dec"] for s in stars],
-            "ref_epoch": np.full(len(stars), 2016.0),
+            "ref_epoch": np.full(len(stars), 2017.5),
             "phot_rp_mean_mag": [s["phot_rp_mean_mag"] for s in stars],
             "pmra": [s["pmra"] for s in stars],
             "pmdec": [s["pmdec"] for s in stars],

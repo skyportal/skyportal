@@ -17202,7 +17202,7 @@ export interface paths {
                     num_offset_stars?: number;
                     /** @description datetime of observation in isoformat (e.g. 2020-12-30T12:34:10). Defaults to now. */
                     obstime?: string | null;
-                    /** @description Use ZTFref catalog for offset star positions, otherwise Gaia DR3 */
+                    /** @description Use ZTFref catalog for offset star positions, otherwise Gaia DR4 */
                     use_ztfref?: boolean;
                     /** @description ID of an observing run the source is assigned to. Only used by the P200-NGPS starlist, to retrieve the assignment's priority and comment. */
                     observing_run_id?: number | null;
@@ -17320,7 +17320,7 @@ export interface paths {
                     facility?: "Keck" | "P200" | "P200-NGPS" | "Shane";
                     /** @description Source of the image used in the finding chart. Defaults to ps1 */
                     image_source?: "desi" | "dss" | "ztfref" | "ps1" | "ps1_cds";
-                    /** @description Use ZTFref catalog for offset star positions, otherwise DR3 */
+                    /** @description Use ZTFref catalog for offset star positions, otherwise Gaia DR4 */
                     use_ztfref?: boolean;
                     /** @description datetime of observation in isoformat (e.g. 2020-12-30T12:34:10). Defaults to now. */
                     obstime?: string | null;
@@ -18976,7 +18976,7 @@ export interface paths {
         /**
          * Add Gaia annotations
          * @description get Gaia parallax and magnitudes and post them as an annotation,
-         *     based on cross-match to the Gaia DR3.
+         *     based on cross-match to the Gaia DR4.
          */
         post: {
             parameters: {
@@ -25579,7 +25579,7 @@ export interface paths {
                     facility?: "Keck" | "P200" | "P200-NGPS" | "Shane";
                     /** @description Source of the image used in the finding chart. Defaults to ps1 */
                     image_source?: "desi" | "dss" | "ztfref" | "ps1" | "ps1_cds";
-                    /** @description Use ZTFref catalog for offset star positions, otherwise DR3. Defaults to True. */
+                    /** @description Use ZTFref catalog for offset star positions, otherwise Gaia DR4. Defaults to True. */
                     use_ztfref?: boolean;
                     /** @description datetime of observation in isoformat (e.g. 2020-12-30T12:34:10). Defaults to now. */
                     obstime?: string | null;
@@ -52344,7 +52344,7 @@ export interface components {
             /**
              * Catalog
              * @description The name of the catalog key, associated with a catalog cross match, from which the data should be retrieved. Defaults to `cross_match.gaia.catalog` in the config.
-             * @default gaiadr3.gaia_source
+             * @default gaiadr4.gaia_source
              */
             catalog: string;
             /**

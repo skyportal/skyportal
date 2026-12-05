@@ -1384,7 +1384,7 @@ class BOOMBROKER(BrokerAPI):
             "POST",
             "queries/cone_search",
             json={
-                "catalog_name": "Gaia_DR3",
+                "catalog_name": "Gaia_DR4",
                 "object_coordinates": {"query": [ra, dec]},
                 "radius": radius_degrees,
                 "unit": "Degrees",

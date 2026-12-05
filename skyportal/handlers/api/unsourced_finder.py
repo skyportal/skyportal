@@ -75,7 +75,7 @@ class UnsourcedFinderGetQuery(BaseModel):
     use_ztfref: bool = Field(
         default=True,
         description=(
-            "Use ZTFref catalog for offset star positions, otherwise DR3. "
+            "Use ZTFref catalog for offset star positions, otherwise Gaia DR4. "
             "Defaults to True."
         ),
     )
