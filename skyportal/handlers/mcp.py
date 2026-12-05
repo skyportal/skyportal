@@ -2239,6 +2239,9 @@ def _with_sorted_preview_fields(pipeline, sort_by):
     return [*pipeline, {"$project": fields}]
 
 
+MAX_PROBED_NIGHTS = 31
+
+
 @tool(
     "run_broker_filter",
     "Preview which alerts a pipeline passes, without saving anything. The way "
@@ -2246,7 +2249,10 @@ def _with_sorted_preview_fields(pipeline, sort_by):
     "here will pass nothing in production. Returns a count on its own, which "
     "is what to tune a threshold against; a count of 0 comes with "
     "window_has_alerts, false when the stream has no alerts at all in the "
-    "window, which no cut explains. Pass sort_by to get the alerts "
+    f"window, which no cut explains. A window of up to {MAX_PROBED_NIGHTS} "
+    "nights says how many of them hold any alert, lists the empty ones, and "
+    "divides count_per_night by the nights with alerts only: a survey that "
+    "sent nothing for a few nights is not a low rate. Pass sort_by to get the alerts "
     "themselves, each with its main candidate fields unless the pipeline ends "
     "in its own $project. A pipeline broker needs both start_jd and end_jd, "
     "unless object_ids is given. "
@@ -2326,34 +2332,62 @@ async def run_broker_filter(handler, args):
     result = await handler.api(
         "POST", f"/api/brokers/{broker_id}/filter/test", body=args
     )
-    if (
-        isinstance(result, dict)
-        and result.get("count") == 0
-        and not args.get("sort_by")
-    ):
-        try:
-            probe = await handler.api(
-                "POST",
-                f"/api/brokers/{broker_id}/filter/test",
-                body={
-                    **args,
-                    "pipeline": [{"$match": {}}],
-                    "unsorted": True,
-                    "limit": 1,
-                },
+    start_jd, end_jd = args.get("start_jd"), args.get("end_jd")
+    if not isinstance(result, dict) or start_jd is None or end_jd is None:
+        return result
+    quiet = await _quiet_nights(handler, broker_id, args)
+    if result.get("count") == 0 or result.get("results") == []:
+        if quiet is not None:
+            result["window_has_alerts"] = len(quiet) < _days(start_jd, end_jd)
+        else:
+            try:
+                result["window_has_alerts"] = await _stream_has_alerts(
+                    handler, broker_id, args, start_jd, end_jd
+                )
+            except APIError:
+                pass
+    return _with_window(result, start_jd, end_jd, quiet)
+
+
+def _days(start_jd, end_jd):
+    return math.ceil(round(float(end_jd) - float(start_jd), 3))
+
+
+async def _stream_has_alerts(handler, broker_id, args, start_jd, end_jd):
+    probe = await handler.api(
+        "POST",
+        f"/api/brokers/{broker_id}/filter/test",
+        body={
+            **args,
+            "pipeline": [{"$match": {}}],
+            "unsorted": True,
+            "limit": 1,
+            "start_jd": start_jd,
+            "end_jd": end_jd,
+        },
+    )
+    return bool(isinstance(probe, dict) and probe.get("results"))
+
+
+async def _quiet_nights(handler, broker_id, args):
+    start, end = float(args["start_jd"]), float(args["end_jd"])
+    days = _days(start, end)
+    if not 0 < days <= MAX_PROBED_NIGHTS:
+        return None
+    starts = [start + day for day in range(days)]
+    try:
+        found = await asyncio.gather(
+            *(
+                _stream_has_alerts(handler, broker_id, args, lo, min(lo + 1, end))
+                for lo in starts
             )
-            result = {
-                **result,
-                "window_has_alerts": bool(
-                    isinstance(probe, dict) and probe.get("results")
-                ),
-            }
-        except APIError:
-            pass
-    return _with_window(result, args.get("start_jd"), args.get("end_jd"))
+        )
+    except APIError:
+        return None
+    return [lo for lo, has_alerts in zip(starts, found) if not has_alerts]
 
 
-def _with_window(result, start_jd, end_jd):
+def _with_window(result, start_jd, end_jd, quiet=None):
     """State the window the count covers, in days and in dates.
 
     A count means nothing without the span it was taken over, and the span is
@@ -2372,8 +2406,14 @@ def _with_window(result, start_jd, end_jd):
         "start": _iso_for_jd(start_jd),
         "end": _iso_for_jd(end_jd),
     }
-    if nights > 0 and isinstance(result.get("count"), int):
-        window["count_per_night"] = round(result["count"] / nights, 2)
+    per_night = nights
+    if quiet is not None:
+        per_night = _days(start_jd, end_jd) - len(quiet)
+        window["nights_with_alerts"] = per_night
+        if quiet:
+            window["nights_without_alerts"] = [_iso_for_jd(jd) for jd in quiet]
+    if per_night > 0 and isinstance(result.get("count"), int):
+        window["count_per_night"] = round(result["count"] / per_night, 2)
     return {**result, "window": window}
 
 
