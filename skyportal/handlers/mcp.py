@@ -2333,7 +2333,12 @@ async def run_broker_filter(handler, args):
         "POST", f"/api/brokers/{broker_id}/filter/test", body=args
     )
     start_jd, end_jd = args.get("start_jd"), args.get("end_jd")
-    if not isinstance(result, dict) or start_jd is None or end_jd is None:
+    if (
+        not isinstance(result, dict)
+        or start_jd is None
+        or end_jd is None
+        or args.get("object_ids")
+    ):
         return result
     quiet = await _quiet_nights(handler, broker_id, args)
     if result.get("count") == 0 or result.get("results") == []:

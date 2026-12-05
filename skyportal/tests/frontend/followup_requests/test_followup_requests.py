@@ -55,6 +55,17 @@ def show_followup_columns(page, instrument_id, *columns):
     page.keyboard.press("Escape")
 
 
+def click_delete_request(page, instrument_id):
+    # A click that scrolls the grid to the actions column races its re-render and is lost.
+    table = page.locator(
+        f"//div[contains(@data-testid, '{instrument_id}_followupRequestsTable')]"
+    ).first
+    table.locator(".MuiDataGrid-virtualScroller").first.evaluate(
+        "el => { el.scrollLeft = el.scrollWidth; }"
+    )
+    table.locator('[data-testid^="deleteRequest_"]').first.click()
+
+
 def select_followup_allocation(page, user, source, instrument_name, group):
     """Open `source` as `user` and pick the allocation in the follow-up form.
 
@@ -917,7 +928,7 @@ def test_delete_followup_request_SEDMv2(
         page, super_admin_user, public_source, super_admin_token, public_group
     )
 
-    page.locator('//button[contains(@data-testid, "deleteRequest")]').first.click()
+    click_delete_request(page, instrument_id)
 
     expect(
         page.locator(
@@ -943,12 +954,7 @@ def test_delete_followup_request_ZTF(
         page, super_admin_user, public_source, super_admin_token, public_group
     )
 
-    # The delete button is in the actions column, which the DataGrid virtualizes
-    # off-screen on ZTF's wide table; scroll the grid fully right to render it.
-    page.locator(
-        f"//div[contains(@data-testid, '{instrument_id}_followupRequestsTable')]//div[contains(@class, 'MuiDataGrid-virtualScroller')]"
-    ).first.evaluate("el => { el.scrollLeft = el.scrollWidth; }")
-    page.locator('//button[contains(@data-testid, "deleteRequest")]').first.click()
+    click_delete_request(page, instrument_id)
 
     expect(
         page.locator(
