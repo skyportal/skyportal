@@ -32,6 +32,8 @@ import requests
 
 from .curated_references import format_curated_reference_block
 
+PUBLICATION_DRAFT_PREFIX = "publication_draft:"
+
 VALID_CHANNELS = (
     "valency",
     "astronote",

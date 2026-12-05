@@ -22,7 +22,7 @@ import DownloadIcon from "@mui/icons-material/Download";
 import OpenInNewIcon from "@mui/icons-material/OpenInNew";
 
 import Button from "../Button";
-import PublicationReviewPanel from "./PublicationReviewPanel";
+import PublicationReviewPanel from "../sharing_service/PublicationReviewPanel";
 import {
   useGetGcnValencyStatusQuery,
   useGetGroupValencyStatusQuery,

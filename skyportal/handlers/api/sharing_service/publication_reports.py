@@ -17,9 +17,12 @@ from baselayer.app.access import auth_or_token
 
 from ....models import Annotation, GcnReport
 from ....utils.naive_datetime import utcnow_naive
-from ....utils.publication_review import normalize_publication_report_rows
+from ....utils.publication_review import (
+    PUBLICATION_DRAFT_PREFIX,
+    normalize_publication_report_rows,
+)
 from ...base import BaseHandler
-from ..valency import PUBLICATION_DRAFT_PREFIX, VALENCY_ANNOTATION_PREFIX
+from ..valency import VALENCY_ANNOTATION_PREFIX
 
 
 class PublicationReportsHandler(BaseHandler):

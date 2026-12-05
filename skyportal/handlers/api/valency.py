@@ -48,6 +48,7 @@ from ...utils.paper_corner import (
     valency_search_enabled,
 )
 from ...utils.publication_review import (
+    PUBLICATION_DRAFT_PREFIX,
     evaluate_review_gate,
     review_and_revise_draft,
     review_publication,
@@ -80,7 +81,6 @@ _, cfg = load_env()
 log = make_log("api/valency")
 
 VALENCY_ANNOTATION_PREFIX = "valency:"
-PUBLICATION_DRAFT_PREFIX = "publication_draft:"
 
 
 def peak_photometry(session, obj_id, group_ids):

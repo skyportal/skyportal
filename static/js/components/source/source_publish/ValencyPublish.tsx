@@ -37,7 +37,7 @@ import {
   type ValencyRecordPayload,
 } from "../../../ducks/valency";
 import Button from "../../Button";
-import PublicationReviewPanel from "../../valency/PublicationReviewPanel";
+import PublicationReviewPanel from "../../sharing_service/PublicationReviewPanel";
 
 interface ValencyPublishProps {
   sourceId: string;

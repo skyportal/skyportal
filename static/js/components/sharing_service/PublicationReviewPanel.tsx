@@ -13,7 +13,7 @@ import type {
   PublicationReview,
   PublicationReviewGate,
   PublicationReviewMode,
-} from "../../ducks/valency";
+} from "../../ducks/publicationReports";
 
 interface PublicationReviewPanelProps {
   review?: PublicationReview | null | undefined;

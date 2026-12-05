@@ -447,10 +447,10 @@ def test_gcn_circular_formatting_webform_url_and_token_validation():
 def test_o4_gw_and_icecube_gcn_circular_reproduction_and_preflight_rules():
     """O4 GW & IceCube executed obs, distance tension, tables, curated refs, and GCN review rules work."""
     from skyportal.utils.curated_references import search_curated_references
-    from skyportal.utils.gcn_circulars import format_gcn_circular
-    from skyportal.utils.valency_reports import (
+    from skyportal.utils.gcn_circulars import (
         build_gcn_template_draft,
         extract_gcn_event_facts,
+        format_gcn_circular,
     )
 
     # Curated catalog search finds ZTF O4 / IceCube references for MCP callers.

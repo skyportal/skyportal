@@ -3,6 +3,27 @@
  * GCN-style Valency Hub analyses via CLI API v1 (/api/cli/v1/*).
  */
 import { skyportalApi } from "../api/skyportalApi";
+import type {
+  GcnCircularArchetype,
+  GcnCircularPayload,
+  PublicationReview,
+  PublicationReviewChannel,
+  PublicationReviewGate,
+  PublicationReviewMode,
+} from "./publicationReports";
+
+export type {
+  GcnCircularArchetype,
+  GcnCircularPayload,
+  PublicationReportDraft,
+  PublicationReportItem,
+  PublicationReportsResponse,
+  PublicationReview,
+  PublicationReviewChannel,
+  PublicationReviewFinding,
+  PublicationReviewGate,
+  PublicationReviewMode,
+} from "./publicationReports";
 
 export interface ValencyRevision {
   version?: number;
@@ -154,85 +175,6 @@ export interface ValencyPublishResult {
   message?: string;
 }
 
-export type PublicationReviewChannel = "valency" | "astronote" | "gcn_circular";
-export type PublicationReviewMode = "off" | "advisory" | "gate";
-
-export interface PublicationReviewFinding {
-  severity: "blocker" | "major" | "minor";
-  category:
-    | "data_integrity"
-    | "physics"
-    | "classification"
-    | "citation"
-    | "figure"
-    | "policy";
-  claim: string;
-  evidence: string;
-  suggested_fix: string;
-  source?: "deterministic" | "agentic";
-}
-
-export interface PublicationReview {
-  channel: string;
-  verdict: "approve" | "revise" | "block";
-  passed: boolean;
-  deterministic_passed: boolean;
-  agentic_ran: boolean;
-  agentic_error?: string | null;
-  reviewer_model?: string | null;
-  summary: string;
-  counts: {
-    blocker: number;
-    major: number;
-    minor: number;
-  };
-  findings: PublicationReviewFinding[];
-  auto_fixable?: boolean;
-  revision_instructions?: string;
-  revisions_applied?: number;
-  reviewed_at?: string;
-}
-
-export interface PublicationReviewGate {
-  allowed: boolean;
-  mode: PublicationReviewMode;
-  overridden: boolean;
-  override_reason?: string;
-  reason: string;
-}
-
-export interface PublicationReportItem {
-  id: string;
-  scope: "source" | "gcn_event";
-  resource_id: string;
-  obj_id?: string;
-  dateobs?: string;
-  channel: PublicationReviewChannel;
-  title: string;
-  status: "draft" | "approved" | "needs_revision" | "blocked" | "published";
-  draft?: ValencyReportDraft | null;
-  review?: PublicationReview | null;
-  review_gate?: PublicationReviewGate | null;
-  work_id?: string | null;
-  url?: string | null;
-  updated_by?: string | null;
-  updated_at?: string | null;
-}
-
-export interface PublicationReportsResponse {
-  days: number;
-  channel?: PublicationReviewChannel | null;
-  reports: PublicationReportItem[];
-}
-
-export interface GcnCircularPayload {
-  subject: string;
-  body: string;
-  event_id?: string | null;
-  webform_url: string;
-  truncated: boolean;
-}
-
 export interface ValencyDraftResponse {
   obj_id: string;
   action:
@@ -365,9 +307,6 @@ export interface ValencyReportStatus {
   submit_url?: string;
 }
 
-export type GcnCircularArchetype =
-  "auto" | "discovery" | "vetting" | "spectroscopy" | "icecube";
-
 export interface ValencyReportPayload {
   action:
     | "draft"
@@ -447,23 +386,6 @@ export interface ValencyReportResponse {
 
 export const valencyApi = skyportalApi.injectEndpoints({
   endpoints: (build) => ({
-    getPublicationReports: build.query<
-      PublicationReportsResponse,
-      { days?: number; channel?: PublicationReviewChannel | "" } | void
-    >({
-      query: (params) => {
-        const search = new URLSearchParams();
-        if (params && params.days) {
-          search.set("days", String(params.days));
-        }
-        if (params && params.channel) {
-          search.set("channel", params.channel);
-        }
-        const qs = search.toString();
-        return `api/sharing_service/publication_reports${qs ? `?${qs}` : ""}`;
-      },
-      providesTags: [{ type: "Valency", id: "LIST" }],
-    }),
     getValencyStatus: build.query<ValencyStatusData, string>({
       query: (sourceId) => `api/sources/${sourceId}/valency`,
       providesTags: (_result, _error, sourceId) => [
@@ -535,7 +457,6 @@ export const valencyApi = skyportalApi.injectEndpoints({
 });
 
 export const {
-  useGetPublicationReportsQuery,
   useGetValencyStatusQuery,
   useRunValencyAnalysisMutation,
   useRecordValencyWorkMutation,

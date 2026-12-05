@@ -35,11 +35,13 @@ from ...utils.gcn_circulars import (
     DEFAULT_GCN_BASE_URL,
     GcnCircularError,
     build_gcn_webform_url,
+    extract_gcn_event_facts,
     format_gcn_circular,
     submit_gcn_circular,
 )
 from ...utils.paper_corner import search_valency_papers, valency_search_enabled
 from ...utils.publication_review import (
+    PUBLICATION_DRAFT_PREFIX,
     evaluate_review_gate,
     review_and_revise_draft,
     review_publication,
@@ -59,12 +61,10 @@ from ...utils.valency_reports import (
     GCN_SECTION_ORDER,
     build_gcn_valency_bundle,
     draft_gcn_valency_analysis,
-    extract_gcn_event_facts,
 )
 from ..base import BaseHandler
 from .public_pages.public_source_page import get_classifications
 from .valency import (
-    PUBLICATION_DRAFT_PREFIX,
     VALENCY_ANNOTATION_PREFIX,
     ValencyAuthor,
     ValencyDraftOverrides,

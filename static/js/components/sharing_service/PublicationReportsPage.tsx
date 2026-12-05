@@ -26,19 +26,19 @@ import StyledDataGridBase, {
   FULL_PAGE_HEIGHT,
 } from "../StyledDataGrid";
 import Button from "../Button";
-import PublicationReviewPanel from "../valency/PublicationReviewPanel";
+import PublicationReviewPanel from "./PublicationReviewPanel";
 import { emptyCell } from "./SharingServiceSubmissionsPage";
 import {
   useGetPublicationReportsQuery,
-  useRunGcnValencyReportMutation,
-  useRunValencyAnalysisMutation,
+  useRunGcnPublicationReportMutation,
+  useRunSourcePublicationReportMutation,
+  type PublicationReportDraft,
   type PublicationReportItem,
   type PublicationReview,
   type PublicationReviewChannel,
   type PublicationReviewGate,
   type PublicationReviewMode,
-  type ValencyReportDraft,
-} from "../../ducks/valency";
+} from "../../ducks/publicationReports";
 
 const StyledDataGrid: any = StyledDataGridBase;
 const PERIODS = [7, 30, 90, 365];
@@ -69,7 +69,7 @@ const VERDICT_COLOR: Record<
   block: "error",
 };
 
-function buildGcnWebformUrl(draft: ValencyReportDraft): string {
+function buildGcnWebformUrl(draft: PublicationReportDraft): string {
   const parts = [draft.abstract, ...Object.values(draft.sections ?? {})]
     .map((s) => (s || "").trim())
     .filter(Boolean);
@@ -151,15 +151,15 @@ const PublicationReportsPage = () => {
     channel,
   });
   const [runSourceAction, { isLoading: isSourceRunning }] =
-    useRunValencyAnalysisMutation();
+    useRunSourcePublicationReportMutation();
   const [runGcnAction, { isLoading: isGcnRunning }] =
-    useRunGcnValencyReportMutation();
+    useRunGcnPublicationReportMutation();
   const isRunning = isSourceRunning || isGcnRunning;
 
   // Active editor dialog state
   const [activeReport, setActiveReport] =
     useState<PublicationReportItem | null>(null);
-  const [editedDraft, setEditedDraft] = useState<ValencyReportDraft | null>(
+  const [editedDraft, setEditedDraft] = useState<PublicationReportDraft | null>(
     null,
   );
   const [keywordsText, setKeywordsText] = useState("");

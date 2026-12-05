@@ -1457,7 +1457,9 @@ async def draft_or_review_gcn_circular(handler, args):
     if action not in ("draft", "review"):
         return {"error": "MCP tool only permits action='draft' or action='review'."}
     payload = {**args, "action": action}
-    data = await handler.api("POST", f"/api/gcn_event/{dateobs}/valency", body=payload)
+    data = await handler.api(
+        "POST", f"/api/gcn_event/{dateobs}/publication_report", body=payload
+    )
     return _compact_publication_response(data)
 
 
@@ -1506,7 +1508,9 @@ async def draft_or_review_source_report(handler, args):
     if action not in ("draft", "review"):
         return {"error": "MCP tool only permits action='draft' or action='review'."}
     payload = {**args, "action": action}
-    data = await handler.api("POST", f"/api/sources/{obj_id}/valency", body=payload)
+    data = await handler.api(
+        "POST", f"/api/sources/{obj_id}/publication_report", body=payload
+    )
     return _compact_publication_response(data)
 
 
