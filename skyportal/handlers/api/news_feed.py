@@ -92,6 +92,7 @@ class NewsFeedHandler(BaseHandler):
         # to be loaded explicitly under async; otherwise SQLAlchemy raises
         # MissingGreenlet when the iteration touches the attribute.
         loader_options = {
+            Source: [selectinload(Source.saved_by), selectinload(Source.group)],
             Comment: [selectinload(Comment.author)],
             Classification: [selectinload(Classification.author)],
             Spectrum: [
@@ -269,6 +270,10 @@ class NewsFeedHandler(BaseHandler):
                     pass
                 return classification
 
+            def saver_name(user):
+                full_name = f"{user.first_name or ''} {user.last_name or ''}".strip()
+                return full_name or user.username
+
             news_feed_items = []
             if (
                 preferences.get("newsFeed", {})
@@ -283,25 +288,23 @@ class NewsFeedHandler(BaseHandler):
                 sources = await fetch_newest(
                     Source, include_automatic_saves=include_automatic_saves
                 )
-                source_seen = set()
-                # Iterate in reverse so that we arrive at re-saved sources second
-                for s in reversed(sources):
-                    if s.obj_id in source_seen:
-                        message = "Source saved to new group"
-                    else:
-                        message = "New source saved"
-                        source_seen.add(s.obj_id)
-
-                    # Prepend since we are iterating in reverse
-                    news_feed_items.insert(
-                        0,
+                for s in sources:
+                    saver = s.saved_by
+                    news_feed_items.append(
                         {
                             "type": "source",
                             "time": s.created_at,
-                            "message": message,
+                            "message": (
+                                f"{saver_name(saver)} saved to {s.group.name}"
+                                if saver
+                                else f"Saved to {s.group.name}"
+                            ),
                             "source_id": s.obj_id,
+                            "author_info": basic_user_display_info(saver)
+                            if saver
+                            else None,
                             "classification": latest_classification(s.obj_id),
-                        },
+                        }
                     )
             if (
                 preferences.get("newsFeed", {})
