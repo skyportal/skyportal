@@ -1817,6 +1817,8 @@ class BOOMBROKER(BrokerAPI):
             "start_jd": kwargs.get("start_jd"),
             "end_jd": kwargs.get("end_jd"),
         }
+        if kwargs.get("object_ids"):
+            payload["object_ids"] = [str(obj_id) for obj_id in kwargs["object_ids"]]
         # A region search: BOOM matches the MOC against the alerts' HEALPix
         # index and prepends the match itself, so the pipeline stays the
         # caller's own cuts.
