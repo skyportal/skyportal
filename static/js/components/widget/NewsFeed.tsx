@@ -34,12 +34,13 @@ const defaultPrefs = {
     sources: true,
     spectra: true,
     includeCommentsFromBots: false,
+    includeAutomaticSaves: false,
   },
 };
 
 const NewsFeedItem = ({ item }: { item: any }) => {
   const avatar =
-    item.type === "source" ? (
+    item.type === "source" && !item.author_info ? (
       <Tooltip title="New source" arrow placement="top-start">
         <Avatar
           sx={{
