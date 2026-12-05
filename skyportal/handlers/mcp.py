@@ -2239,6 +2239,12 @@ def _with_sorted_preview_fields(pipeline, sort_by):
         ),
         "end_jd": _prop("number", "Latest alert JD. Defaults to now."),
         "limit": _prop("integer", "Maximum alerts to return."),
+        "propose": _prop(
+            "boolean",
+            "Set on the preview of the pipeline you recommend: the app offers "
+            "it under your answer as a filter to create. Leave it off on "
+            "comparison previews.",
+        ),
         "dateobs": _prop(
             "string",
             "GCN event whose credible region bounds the search, e.g. "
@@ -2255,6 +2261,7 @@ def _with_sorted_preview_fields(pipeline, sort_by):
 )
 async def run_broker_filter(handler, args):
     broker_id = args.pop("broker_id")
+    args.pop("propose", None)
     _reject_expr_comparisons(args.get("pipeline"))
     if args.get("sort_by"):
         args["pipeline"] = _with_sorted_preview_fields(
