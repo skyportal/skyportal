@@ -499,6 +499,8 @@ app:
       component: sharing_service/SharingServiceSubmissionsPage
     - path: "/sharing_services/tns_classifications"
       component: sharing_service/TNSClassificationsPage
+    - path: "/sharing_services/publication_reports"
+      component: sharing_service/PublicationReportsPage
     - path: "/moving_objects/obsplan"
       component: moving_object/MovingObjectObsPlanPage
 

@@ -218,6 +218,7 @@ from skyportal.handlers.api import (
     PhotStatUpdateHandler,
     PriorityMetricHandler,
     PS1QueryHandler,
+    PublicationReportsHandler,
     PublicGroupHandler,
     PublicReleaseHandler,
     PublicSourcePageHandler,
@@ -546,6 +547,7 @@ skyportal_handlers = [
     (r"/api/gcn_event/circulars", GcnEventCircularsHandler),
     (r"/api/gcn_event/(.*)/summarize", GcnEventSummarizeHandler),
     (r"/api/gcn_event/(.*)/valency", GcnValencyAnalysisHandler),
+    (r"/api/gcn_event/(.*)/publication_report", GcnValencyAnalysisHandler),
     (r"/api/gcn_event(/.*)?", GcnEventHandler),
     (r"/api/sources_in_gcn/([0-9T\\:\\.\\-]+)(/.*)?", GcnEventObjHandler),
     (r"/api/associated_gcns/(.*)", GCNsAssociatedWithSourceHandler),
@@ -814,6 +816,7 @@ skyportal_handlers = [
         SharingServiceSubmissionHandler,
     ),
     (r"/api/sharing_service/tns_classifications", TNSClassificationsHandler),
+    (r"/api/sharing_service/publication_reports", PublicationReportsHandler),
     (
         r"/api/sharing_service(/[0-9]+)/coauthor(/[0-9]+)?",
         SharingServiceCoauthorHandler,
@@ -844,6 +847,7 @@ skyportal_handlers = [
     (r"/api/public_pages/source(/[0-9A-Za-z-_\.\+]+)", PublicSourcePageHandler),
     (r"/api/public_pages/release(/[0-9]+)?", PublicReleaseHandler),
     (r"/api/sources/([0-9A-Za-z-_\.\+]+)/valency", ValencyAnalysisHandler),
+    (r"/api/sources/([0-9A-Za-z-_\.\+]+)/publication_report", ValencyAnalysisHandler),
     # Internal API endpoints
     (r"/api/internal/tokens(/[0-9A-Za-z-]+)?", TokenHandler),
     (r"/api/internal/profile(/[0-9]+)?", ProfileHandler),

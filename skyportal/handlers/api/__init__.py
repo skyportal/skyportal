@@ -254,6 +254,7 @@ from .reminder import ReminderHandler
 from .roles import RoleHandler, UserRoleHandler
 from .scout import ScoutEphemerisHandler  # noqa: F401
 from .sharing import SharingHandler
+from .sharing_service.publication_reports import PublicationReportsHandler
 from .sharing_service.sharing_service import SharingServiceHandler
 from .sharing_service.sharing_service_coauthor import (
     SharingServiceCoauthorHandler,

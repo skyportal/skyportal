@@ -35,10 +35,23 @@ from ...models import (
 )
 from ...utils.app import get_app_base_url
 from ...utils.assistant import is_enabled as assistant_enabled
+from ...utils.gcn_circulars import (
+    DEFAULT_GCN_BASE_URL,
+    GcnCircularError,
+    build_gcn_webform_url,
+    format_gcn_circular,
+    submit_gcn_circular,
+)
 from ...utils.paper_corner import (
     find_similar_valency_papers,
     search_valency_papers,
     valency_search_enabled,
+)
+from ...utils.publication_review import (
+    PUBLICATION_DRAFT_PREFIX,
+    evaluate_review_gate,
+    review_and_revise_draft,
+    review_publication,
 )
 from ...utils.valency import (
     DEFAULT_AI_CREDIT_ROLES,
@@ -126,9 +139,15 @@ class ValencyDraftOverrides(BaseModel):
 class ValencyDraftPostBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    action: Literal["draft", "export", "dry_run", "publish", "resolve_integrity"] = (
-        "draft"
-    )
+    action: Literal[
+        "draft",
+        "review",
+        "export",
+        "dry_run",
+        "publish",
+        "submit_gcn",
+        "resolve_integrity",
+    ] = "draft"
     group_ids: list[int] = Field(default_factory=list)
     stream_ids: list[int] = Field(default_factory=list)
     include_photometry: bool = True
@@ -185,6 +204,17 @@ class ValencyDraftPostBody(BaseModel):
         default=None,
         description="Optional per-request Valency Hub CLI personal access token (never logged or stored).",
     )
+    gcn_access_token: str | None = Field(
+        default=None,
+        description="Optional per-request NASA GCN OAuth2 user Bearer token (scope gcn.nasa.gov/circular-submitter; never logged or stored).",
+    )
+    include_curated_references: bool = True
+    review_channel: Literal["valency", "astronote", "gcn_circular"] = "valency"
+    review_mode: Literal["off", "advisory", "gate"] | None = None
+    run_agentic_review: bool = False
+    auto_revise: bool = False
+    override_review: bool = False
+    override_reason: str | None = None
     post_comment: bool = True
 
 
@@ -753,6 +783,103 @@ def _resolve_target_groups(
     )
 
 
+def _derive_draft_status(
+    review: dict[str, Any] | None,
+    *,
+    published_status: str | None = None,
+) -> str:
+    if published_status == "finalized":
+        return "published"
+    if not review:
+        return "draft"
+    verdict = str(review.get("verdict") or "").lower()
+    if verdict == "block":
+        return "blocked"
+    if verdict == "revise":
+        return "needs_revision"
+    return "approved"
+
+
+def _save_publication_draft_record(
+    session,
+    user: User,
+    obj_id: str,
+    channel: str,
+    draft: dict[str, Any],
+    review: dict[str, Any] | None,
+    review_gate: dict[str, Any] | None,
+    *,
+    status: str,
+    group_ids: list[int] | None = None,
+    work_id: str | None = None,
+    url: str | None = None,
+) -> dict[str, Any] | None:
+    """Persist the latest source draft and review state on an Annotation for the status page."""
+    target_groups = _resolve_target_groups(session, obj_id, group_ids or [])
+    target_group_ids = [g.id for g in target_groups]
+    if not target_group_ids:
+        return None
+
+    origin = f"{PUBLICATION_DRAFT_PREFIX}{channel}"
+    now_iso = datetime.now(UTC).isoformat()
+    record = {
+        "scope": "source",
+        "resource_id": obj_id,
+        "obj_id": obj_id,
+        "channel": channel,
+        "title": draft.get("title") or obj_id,
+        "status": status,
+        "draft": draft,
+        "review": review,
+        "review_gate": review_gate,
+        "work_id": work_id,
+        "url": url,
+        "updated_by": user.username,
+        "updated_at": now_iso,
+    }
+
+    ann_session = new_session()
+    try:
+        existing = ann_session.scalar(
+            sa.select(Annotation).where(
+                Annotation.obj_id == obj_id,
+                Annotation.origin == origin,
+            )
+        )
+        new_groups = (
+            ann_session.scalars(sa.select(Group).where(Group.id.in_(target_group_ids)))
+            .unique()
+            .all()
+        )
+        if existing is not None:
+            prev = existing.data if isinstance(existing.data, dict) else {}
+            merged = {
+                **prev,
+                **record,
+                "work_id": work_id or prev.get("work_id"),
+                "url": url or prev.get("url"),
+            }
+            existing.data = merged
+            existing.groups = list(
+                {g.id: g for g in [*existing.groups, *new_groups]}.values()
+            )
+            record = merged
+        else:
+            ann_session.add(
+                Annotation(
+                    obj_id=obj_id,
+                    origin=origin,
+                    data=record,
+                    author_id=user.id,
+                    groups=new_groups,
+                )
+            )
+        ann_session.commit()
+    finally:
+        ann_session.close()
+    return record
+
+
 def _find_publication_annotation(session, obj_id: str, work_id: str):
     return session.scalar(
         sa.select(Annotation).where(
@@ -1169,18 +1296,22 @@ class ValencyAnalysisHandler(BaseHandler):
             except Exception as exc:
                 log(f"Valency literature lookup skipped for {obj_id}: {exc}")
 
-        facts = extract_source_facts(
-            source,
-            photometry=photometry,
-            spectroscopy=spectroscopy,
-            classifications=classifications,
-            gcn_events=gcn_events,
-            analyses=analyses,
-            agent_comments=agent_comments,
-            literature=literature,
-            annotations=catalog_annotations,
-            include_summary=body.include_summary,
-            public_page_url=public_page_url,
+        facts = await IOLoop.current().run_in_executor(
+            None,
+            lambda: extract_source_facts(
+                source,
+                photometry=photometry,
+                spectroscopy=spectroscopy,
+                classifications=classifications,
+                gcn_events=gcn_events,
+                analyses=analyses,
+                agent_comments=agent_comments,
+                literature=literature,
+                annotations=catalog_annotations,
+                include_summary=body.include_summary,
+                include_curated_references=body.include_curated_references,
+                public_page_url=public_page_url,
+            ),
         )
 
         authors = (
@@ -1231,6 +1362,36 @@ class ValencyAnalysisHandler(BaseHandler):
                 log(f"Valency assistant drafting failed for {obj_id}: {exc}")
                 return self.error(f"Assistant drafting failed: {exc}", status=502)
 
+        effective_review_mode = str(
+            body.review_mode or valency_cfg.get("review_mode") or "advisory"
+        )
+        use_agentic_reviewer = bool(
+            body.run_agentic_review
+            or body.auto_revise
+            or body.action == "review"
+            or (
+                effective_review_mode == "gate"
+                and bool(valency_cfg.get("agentic_review_on_gate", True))
+            )
+        )
+        if (
+            body.action in ("draft", "review")
+            and body.auto_revise
+            and effective_review_mode != "off"
+        ):
+            draft, pre_review = await IOLoop.current().run_in_executor(
+                None,
+                lambda: review_and_revise_draft(
+                    body.review_channel,
+                    draft,
+                    facts,
+                    assistant_cfg=assistant_cfg,
+                    max_revisions=1,
+                ),
+            )
+        else:
+            pre_review = None
+
         try:
             bundle = await IOLoop.current().run_in_executor(
                 None,
@@ -1259,6 +1420,31 @@ class ValencyAnalysisHandler(BaseHandler):
             log(f"Valency bundle build failed for {obj_id}: {exc}")
             return self.error(f"Failed to build Valency bundle: {exc}", status=400)
 
+        if effective_review_mode != "off":
+            review = await IOLoop.current().run_in_executor(
+                None,
+                lambda: review_publication(
+                    body.review_channel,
+                    draft,
+                    facts,
+                    assistant_cfg=assistant_cfg,
+                    use_agentic_reviewer=use_agentic_reviewer and pre_review is None,
+                    n_tables=bundle.get("n_tables", 0),
+                    n_figures=bundle.get("n_figures", 0),
+                ),
+            )
+            if pre_review is not None:
+                review["revisions_applied"] = pre_review.get("revisions_applied", 0)
+                review["review_history"] = pre_review.get("review_history") or []
+        else:
+            review = None
+        review_gate = evaluate_review_gate(
+            review,
+            mode=effective_review_mode,
+            override_review=body.override_review,
+            override_reason=body.override_reason,
+        )
+
         publisher = get_valency_publisher(
             cfg,
             token_override=body.hub_token,
@@ -1273,15 +1459,30 @@ class ValencyAnalysisHandler(BaseHandler):
             f"unzip {bundle['filename']} -d {bundle['dir_name']} && "
             f"valency submit {bundle['dir_name']}{target_flag}"
         )
+        gcn_base_url = str(
+            (cfg.get("gcn.circular_submitter") or {}).get("base_url")
+            or DEFAULT_GCN_BASE_URL
+        )
+        gcn_formatted = format_gcn_circular(draft, facts, authors=authors)
+        gcn_webform = build_gcn_webform_url(
+            gcn_formatted["subject"],
+            gcn_formatted["body"],
+            base_url=gcn_base_url,
+        )
+        gcn_circular_payload = {**gcn_formatted, **gcn_webform}
+
         response_data: dict[str, Any] = {
             "obj_id": obj_id,
             "action": body.action,
             "draft": draft,
-            "facts": facts,
+            "facts": {k: v for k, v in facts.items() if not k.startswith("_")},
             "latex": bundle["latex"],
             "valency_toml": bundle["valency_toml"],
             "metadata": bundle["metadata"],
             "verification": bundle["verification"],
+            "review": review,
+            "review_gate": review_gate,
+            "gcn_circular": gcn_circular_payload,
             "filename": bundle["filename"],
             "dir_name": bundle["dir_name"],
             "size_bytes": bundle["size_bytes"],
@@ -1304,7 +1505,37 @@ class ValencyAnalysisHandler(BaseHandler):
                 bundle["bundle_bytes"]
             ).decode("ascii")
 
+        if body.action == "submit_gcn":
+            if not review_gate["allowed"]:
+                return self.error(
+                    review_gate["reason"],
+                    status=422,
+                    data={"review": review, "review_gate": review_gate},
+                )
+            token = (body.gcn_access_token or "").strip()
+            try:
+                gcn_result = await IOLoop.current().run_in_executor(
+                    None,
+                    lambda: submit_gcn_circular(
+                        gcn_circular_payload["subject"],
+                        gcn_circular_payload["body"],
+                        access_token=token,
+                        event_id=gcn_circular_payload.get("event_id"),
+                        base_url=gcn_base_url,
+                    ),
+                )
+            except GcnCircularError as exc:
+                status = exc.status_code if 400 <= exc.status_code < 600 else 502
+                return self.error(str(exc), status=status)
+            response_data["gcn_submit_result"] = gcn_result
+
         if body.action in ("dry_run", "publish", "resolve_integrity"):
+            if body.action == "publish" and not review_gate["allowed"]:
+                return self.error(
+                    review_gate["reason"],
+                    status=422,
+                    data={"review": review, "review_gate": review_gate},
+                )
             is_dry_run = body.action == "dry_run"
             if (
                 body.action in ("dry_run", "resolve_integrity")
@@ -1394,6 +1625,29 @@ class ValencyAnalysisHandler(BaseHandler):
                         group_ids=body.group_ids,
                         post_comment=body.post_comment,
                     )
+
+        if body.action in ("draft", "review", "export", "publish"):
+            pub_rec = response_data.get("recorded_publication") or {}
+            pub_status = (response_data.get("publish_result") or {}).get("status")
+            try:
+                with self.Session() as session:
+                    _save_publication_draft_record(
+                        session,
+                        self.associated_user_object,
+                        obj_id,
+                        body.review_channel,
+                        draft,
+                        review,
+                        review_gate,
+                        status=_derive_draft_status(
+                            review, published_status=pub_status
+                        ),
+                        group_ids=body.group_ids,
+                        work_id=pub_rec.get("work_id"),
+                        url=pub_rec.get("url"),
+                    )
+            except Exception as exc:
+                log(f"Failed to persist publication draft record for {obj_id}: {exc}")
 
         return self.success(data=response_data)
 
