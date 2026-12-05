@@ -1515,6 +1515,63 @@ async def draft_or_review_source_report(handler, args):
 
 
 @tool(
+    "review_tns_submission",
+    "Run deterministic + optional agentic pre-publication review on a candidate "
+    "TNS AT discovery report, TNS spectroscopic classification, or TNS AstroNote "
+    "before submission. Read-only: never submits to TNS.",
+    {
+        "channel": _prop(
+            "string",
+            "TNS submission type: tns_report, tns_classification, or astronote.",
+            enum=["tns_report", "tns_classification", "astronote"],
+        ),
+        "payload": _prop(
+            "object",
+            "Candidate TNS payload (e.g. {ra, dec, discovery_mjd, photometry} or "
+            "{classification, redshift, spectrum} or {title, body}).",
+        ),
+        "obj_id": _prop(
+            "string",
+            "Optional SkyPortal source ID to fetch verified redshift/coordinates for cross-checking.",
+        ),
+        "facts": _prop(
+            "object",
+            "Optional pre-extracted source facts dict to cross-check against.",
+        ),
+        "mode": _prop(
+            "string",
+            "Gate enforcement mode: advisory, gate, or off (default gate).",
+            enum=["off", "advisory", "gate"],
+        ),
+        "use_agentic_reviewer": _prop(
+            "boolean",
+            "Run adversarial agentic referee in addition to deterministic pre-flight (default false).",
+        ),
+    },
+    required=("channel", "payload"),
+)
+async def review_tns_submission(handler, args):
+    from ..utils.tns_submission import review_tns_submission as _review_tns
+
+    facts = dict(args.get("facts") or {})
+    obj_id = args.get("obj_id")
+    if obj_id and not facts.get("obj_id"):
+        src = await handler.api("GET", f"/api/sources/{obj_id}")
+        if isinstance(src, dict):
+            facts.setdefault("obj_id", src.get("id") or obj_id)
+            facts.setdefault("tns_name", src.get("tns_name"))
+            if src.get("redshift") is not None:
+                facts.setdefault("redshift", src.get("redshift"))
+    return _review_tns(
+        args["channel"],
+        args["payload"],
+        facts=facts or None,
+        mode=str(args.get("mode") or "gate"),
+        use_agentic_reviewer=bool(args.get("use_agentic_reviewer", False)),
+    )
+
+
+@tool(
     "get_observation_plan_allocations",
     "List the allocations that can generate observation plans, i.e. the "
     "instruments a plan may be scheduled on. Use this to find the allocation_id "
