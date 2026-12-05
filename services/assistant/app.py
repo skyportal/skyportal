@@ -104,6 +104,12 @@ SWITCH_ERRORS = (
     requests.exceptions.ChunkedEncodingError,
 )
 _skipped_until = [0.0] * len(ENDPOINTS)
+
+
+class RoundOutOfTime(requests.exceptions.Timeout):
+    pass
+
+
 OUT_OF_TIME = (
     "I ran out of time working that out. Please ask again, or narrow the question."
 )
@@ -247,9 +253,7 @@ def stream_round(endpoint, messages, tools, budget):
         deltas, usage = [], None
         for line in response.iter_lines():
             if time.monotonic() > deadline:
-                raise requests.exceptions.Timeout(
-                    f"no full answer within {budget:.0f}s"
-                )
+                raise RoundOutOfTime(f"no full answer within {budget:.0f}s")
             if not line.startswith(b"data:"):
                 continue
             data = line[len(b"data:") :].strip()
@@ -309,7 +313,10 @@ def chat(messages, tools, timeout=None, *, preferred_model=None):
         except SWITCH_ERRORS as exc:
             last = exc
         log(f"model at {endpoint['base_url']} failed: {last}")
-        if len(ENDPOINTS) > 1:
+        out_of_time = isinstance(last, RoundOutOfTime) or (
+            isinstance(last, SWITCH_ERRORS) and left < STALL_TIMEOUT
+        )
+        if len(ENDPOINTS) > 1 and not out_of_time:
             _skipped_until[index] = time.monotonic() + FALLBACK_PERIOD
 
     if preferred_model is not None:
