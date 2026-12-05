@@ -2045,6 +2045,9 @@ async def get_broker_filter(handler, args):
         path += f"/{filter_id}"
     record = await handler.api("GET", path, query=args)
     if filter_id is not None and isinstance(record, dict):
+        # Ingestion reads the autosave column; altdata.autoSave is never read.
+        if isinstance(record.get("altdata"), dict):
+            record["altdata"].pop("autoSave", None)
         broker = await handler.api("GET", f"/api/brokers/{broker_id}")
         record["broker"] = {
             "name": broker.get("name"),
@@ -2459,7 +2462,10 @@ async def preview_lasair_filter(handler, args):
     "post_broker_filter_version",
     "Add a version to a broker filter, from a compiled pipeline. The new "
     "version is not active until activate_broker_filter_version is called with "
-    "the fid this returns.",
+    "the fid this returns. The first version of a filter is its active_fid, but "
+    "active says whether the filter runs at all. Also says whether the broker's "
+    "required terminal $project was appended, and whether the version opens as "
+    "blocks in the filter builder, which needs a filters tree.",
     {
         "broker_id": _prop("integer", "Broker ID."),
         "filter_id": _prop("integer", "Filter ID."),
@@ -2489,13 +2495,35 @@ async def post_broker_filter_version(handler, args):
     record = await handler.api("GET", f"/api/brokers/{broker_id}/filters/{filter_id}")
     versions = _versions(record)
     fid = versions[-1][0] if versions else None
-    boom = ((record or {}).get("altdata") or {}).get("boom") or {}
+    altdata = (record or {}).get("altdata") or {}
+    boom = altdata.get("boom") or {}
+    stored = _stages(versions[-1][1]) if versions else []
+    sent = _stages(args.get("altdata"))
+    trees = {
+        tree.get("fid"): tree.get("version")
+        for tree in altdata.get("filters") or []
+        if isinstance(tree, dict)
+    }
     return {
         "id": (result or {}).get("id", filter_id),
         "fid": fid,
         "active_fid": (record or {}).get("active_fid"),
+        "active": (record or {}).get("active"),
         "validation": (boom.get("validations") or {}).get(fid),
+        "project_appended": bool(stored)
+        and "$project" in stored[-1]
+        and not (sent and "$project" in sent[-1]),
+        "opens_as_blocks": bool(trees.get(fid)),
     }
+
+
+def _stages(pipeline):
+    if isinstance(pipeline, str):
+        try:
+            pipeline = json.loads(pipeline)
+        except ValueError:
+            return []
+    return [stage for stage in pipeline or [] if isinstance(stage, dict)]
 
 
 @tool(
