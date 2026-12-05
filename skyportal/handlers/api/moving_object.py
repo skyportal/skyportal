@@ -1,3 +1,4 @@
+import asyncio
 import traceback
 from typing import Annotated
 
@@ -251,20 +252,27 @@ class MovingObjectTrackHandler(BaseHandler):
             ):
                 return self.error(f"Broker {broker.name} does not serve cutouts.")
 
+            detections.sort(key=lambda d: d["jd"])
             measured, failures = [], []
-            for detection in sorted(detections, key=lambda d: d["jd"]):
-                # Geometry alone needs no pixels, so no broker call either.
-                if not body.measure_cutouts:
-                    measured.append(dict(detection))
-                    continue
-                try:
-                    row = await self._measure(broker, detection, body, session)
-                except Exception as e:
-                    failures.append(
-                        {"candid": str(detection["candid"]), "error": str(e)}
-                    )
-                    continue
-                measured.append(row)
+            # Geometry alone needs no pixels, so no broker call either.
+            if not body.measure_cutouts:
+                measured = [dict(d) for d in detections]
+            else:
+                permissions = await alert_permissions_async(self.current_user, session)
+                rows = await asyncio.gather(
+                    *(
+                        self._measure(broker, d, body, session, permissions)
+                        for d in detections
+                    ),
+                    return_exceptions=True,
+                )
+                for detection, row in zip(detections, rows):
+                    if isinstance(row, Exception):
+                        failures.append(
+                            {"candid": str(detection["candid"]), "error": str(row)}
+                        )
+                    else:
+                        measured.append(row)
 
             if not measured:
                 return self.error(
@@ -300,11 +308,10 @@ class MovingObjectTrackHandler(BaseHandler):
         )
         return await IOLoop.current().run_in_executor(None, check)
 
-    async def _measure(self, broker, detection, body, session):
+    async def _measure(self, broker, detection, body, session, permissions):
         """One detection measured in its difference cutout."""
         from ...broker_apis._thumbnails import decode_cutout
 
-        permissions = await alert_permissions_async(self.current_user, session)
         cutouts = await IOLoop.current().run_in_executor(
             None,
             lambda: broker.broker_class.get_cutouts(
