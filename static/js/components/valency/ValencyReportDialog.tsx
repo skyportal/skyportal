@@ -158,6 +158,9 @@ const ValencyReportDialog = ({
       if (overrideReason.trim()) {
         payload.override_reason = overrideReason.trim();
       }
+      if (action === "publish") {
+        payload.review_channel = "valency";
+      }
     } else {
       payload.include_sample_grid = includeSampleGrid;
       payload.max_sources = maxSources;

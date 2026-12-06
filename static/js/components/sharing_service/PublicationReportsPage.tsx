@@ -247,7 +247,10 @@ const PublicationReportsPage = () => {
         activeReport.scope === "gcn_event"
           ? await runGcnAction({
               dateobs: activeReport.resource_id,
-              payload: commonPayload,
+              payload: {
+                ...commonPayload,
+                review_channel: activeReport.channel,
+              },
             }).unwrap()
           : await runSourceAction({
               sourceId: activeReport.resource_id,

@@ -327,6 +327,7 @@ export interface ValencyReportPayload {
   auto_revise?: boolean;
   override_review?: boolean;
   override_reason?: string;
+  review_channel?: PublicationReviewChannel;
   include_rejected?: boolean;
   include_sample_grid?: boolean;
   max_sources?: number;
