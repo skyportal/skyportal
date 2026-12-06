@@ -97,6 +97,7 @@ class PublicationReportsHandler(BaseHandler):
                         PUBLICATION_DRAFT_PREFIX
                     )
                     status = data.get("status") or "draft"
+                    row_id = f"source:{ann.obj_id}:{ch}"
                 else:
                     ch = data.get("channel") or "valency"
                     status = (
@@ -105,9 +106,13 @@ class PublicationReportsHandler(BaseHandler):
                         or data.get("url")
                         else (data.get("status") or "published")
                     )
+                    work_id = data.get("work_id") or origin.removeprefix(
+                        VALENCY_ANNOTATION_PREFIX
+                    )
+                    row_id = f"source:{ann.obj_id}:{ch}:{work_id}"
                 source_records.append(
                     {
-                        "id": f"source:{ann.obj_id}:{ch}",
+                        "id": row_id,
                         "scope": "source",
                         "resource_id": ann.obj_id,
                         "obj_id": ann.obj_id,
@@ -153,6 +158,7 @@ class PublicationReportsHandler(BaseHandler):
                         PUBLICATION_DRAFT_PREFIX
                     )
                     status = data.get("status") or "draft"
+                    row_id = f"gcn:{dateobs_iso}:{ch}"
                 else:
                     ch = data.get("channel") or "gcn_circular"
                     status = (
@@ -161,9 +167,13 @@ class PublicationReportsHandler(BaseHandler):
                         or data.get("url")
                         else (data.get("status") or "published")
                     )
+                    work_id = data.get("work_id") or rname.removeprefix(
+                        VALENCY_ANNOTATION_PREFIX
+                    )
+                    row_id = f"gcn:{dateobs_iso}:{ch}:{work_id}"
                 gcn_records.append(
                     {
-                        "id": f"gcn:{dateobs_iso}:{ch}",
+                        "id": row_id,
                         "scope": "gcn_event",
                         "resource_id": dateobs_iso,
                         "dateobs": dateobs_iso,
