@@ -508,7 +508,7 @@ class AnalysisGetQuery(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     single_fields: ClassVar[frozenset[str]] = frozenset(
-        {"objID", "includeFilename", "includeAnalysisData"}
+        {"objID", "includeFilename", "includeAnalysisData", "includeSummaryCard"}
     )
 
     objID: str | None = Field(
@@ -528,6 +528,15 @@ class AnalysisGetQuery(BaseModel):
             "Boolean indicating whether to include the data associated with the "
             "analysis in the response. Could be a large amount of data. Only "
             "works for single analysis requests. Defaults to false."
+        ),
+    )
+    includeSummaryCard: bool = Field(
+        default=False,
+        description=(
+            "Boolean indicating whether to include the summary card of the "
+            "analysis (built from its data) in the response. Only works for "
+            "single analysis requests; source lists always include it. "
+            "Defaults to false."
         ),
     )
     summaryOnly: bool = Field(

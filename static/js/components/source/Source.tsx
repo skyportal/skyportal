@@ -94,6 +94,7 @@ import ShowSummaryHistory from "../summary/ShowSummaryHistory";
 import AnnotationsTable from "./AnnotationsTable";
 import GcnNotesTable from "../gcn/GcnNotesTable";
 import AnalysisList from "../analysis/AnalysisList";
+import AnalysisSummaryCards from "../analysis/AnalysisSummaryCards";
 import AnalysisForm from "../analysis/AnalysisForm";
 import SourceSaveHistory from "./SourceSaveHistory";
 import PhotometryTable from "../photometry/PhotometryTable";
@@ -1570,6 +1571,7 @@ const SourceContent = ({ source }: SourceContentProps) => {
             >
               External Analysis
             </Typography>
+            <AnalysisSummaryCards obj_id={source.id} />
             <AnalysisList
               obj_id={source.id}
               onAdd={isReadOnly ? undefined : () => setAnalysisDialogOpen(true)}

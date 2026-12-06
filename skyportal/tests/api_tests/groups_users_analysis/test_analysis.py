@@ -1227,13 +1227,23 @@ def test_upload_analysis(
 
     # this should succeed as the correct endpoint is being used for an
     # upload_only service
+    summary_card = {
+        "version": 1,
+        "title": "Test classifier",
+        "prediction": {"label": "Ia", "probability": 0.9},
+        "blocks": [
+            {"type": "scores", "scores": {"Ia": 0.9, "II": 0.1}},
+            {"type": "text", "text": "a note"},
+        ],
+    }
     params = {
         "show_parameters": True,
         "analysis": {
             "results": {
                 "format": "json",
                 "data": {"external_provenance_id": str(uuid.uuid4())},
-            }
+            },
+            "summary_card": summary_card,
         },
     }
     status, data = api(
@@ -1244,6 +1254,51 @@ def test_upload_analysis(
     )
     assert status == 200
     assert data["status"] == "success"
+    analysis_id = data["data"]["id"]
+
+    # the summary card comes back with the analysis on request and with the
+    # source's list
+    status, data = api("GET", f"obj/analysis/{analysis_id}", token=analysis_token)
+    assert status == 200
+    assert "summary_card" not in data["data"]
+    status, data = api(
+        "GET",
+        f"obj/analysis/{analysis_id}",
+        params={"includeSummaryCard": True},
+        token=analysis_token,
+    )
+    assert status == 200
+    assert data["data"]["summary_card"] == summary_card
+    status, data = api(
+        "GET",
+        "obj/analysis",
+        params={"objID": public_source.id},
+        token=analysis_token,
+    )
+    assert status == 200
+    assert [a["summary_card"] for a in data["data"] if a["id"] == analysis_id] == [
+        summary_card
+    ]
+
+    # a newer run gets the full card; the older one keeps what its history reads
+    status, data = api(
+        "POST",
+        f"obj/{public_source.id}/analysis_upload/{analysis_service_id}",
+        token=analysis_token,
+        data=params,
+    )
+    assert status == 200
+    newer_id = data["data"]["id"]
+    status, data = api(
+        "GET",
+        "obj/analysis",
+        params={"objID": public_source.id},
+        token=analysis_token,
+    )
+    assert status == 200
+    cards = {a["id"]: a["summary_card"] for a in data["data"]}
+    assert cards[newer_id] == summary_card
+    assert cards[analysis_id] == {**summary_card, "blocks": summary_card["blocks"][:1]}
 
     # this should succeed but we should be warned that we didn't
     # provide any analysis results
