@@ -95,6 +95,7 @@ class GcnPublicationReportPostBody(BaseModel):
         "resolve_integrity",
     ] = "draft"
     group_ids: list[int] = Field(default_factory=list)
+    review_channel: Literal["valency", "gcn_circular"] = "gcn_circular"
     include_rejected: bool = True
     include_executed_observations: bool = True
     circular_archetype: Literal[
@@ -190,6 +191,7 @@ def _save_gcn_draft_record(
     session,
     user,
     dateobs: datetime,
+    channel: str,
     draft: dict[str, Any],
     review: dict[str, Any] | None,
     review_gate: dict[str, Any] | None,
@@ -199,13 +201,13 @@ def _save_gcn_draft_record(
     work_id: str | None = None,
     url: str | None = None,
 ) -> dict[str, Any]:
-    report_name = f"{PUBLICATION_DRAFT_PREFIX}gcn_circular"
+    report_name = f"{PUBLICATION_DRAFT_PREFIX}{channel}"
     dateobs_iso = dateobs.isoformat()
     record = {
         "scope": "gcn_event",
         "resource_id": dateobs_iso,
         "dateobs": dateobs_iso,
-        "channel": "gcn_circular",
+        "channel": channel,
         "title": draft.get("title") or dateobs_iso,
         "status": status,
         "draft": draft,
@@ -489,6 +491,14 @@ class GcnPublicationReportHandler(BaseHandler):
                 schema: Success
         """
         body = self.parse_body(GcnPublicationReportPostBody)
+        if (
+            body.action in ("publish", "resolve_integrity")
+            and body.review_channel != "valency"
+        ):
+            return self.error(
+                f"action='{body.action}' submits to Valency Hub and requires review_channel='valency'.",
+                status=400,
+            )
         try:
             dateobs_dt = arrow.get(dateobs).naive
         except Exception as exc:
@@ -1062,6 +1072,7 @@ class GcnPublicationReportHandler(BaseHandler):
                         session,
                         self.associated_user_object,
                         dateobs_dt,
+                        body.review_channel,
                         draft,
                         review,
                         review_gate,

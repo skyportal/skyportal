@@ -160,7 +160,7 @@ class PublicationReportsHandler(BaseHandler):
                     status = data.get("status") or "draft"
                     row_id = f"gcn:{dateobs_iso}:{ch}"
                 else:
-                    ch = data.get("channel") or "gcn_circular"
+                    ch = data.get("channel") or "valency"
                     status = (
                         "published"
                         if data.get("status") in ("finalized", "published")

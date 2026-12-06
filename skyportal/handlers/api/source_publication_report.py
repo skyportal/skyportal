@@ -1248,6 +1248,14 @@ class SourcePublicationReportHandler(BaseHandler):
                 schema: Success
         """
         body = self.parse_body(SourcePublicationReportPostBody)
+        if (
+            body.action in ("publish", "resolve_integrity")
+            and body.review_channel != "valency"
+        ):
+            return self.error(
+                f"action='{body.action}' submits to Valency Hub and requires review_channel='valency'.",
+                status=400,
+            )
         try:
             norm_license = normalize_license(body.license)
         except ValueError as exc:
