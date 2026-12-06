@@ -206,8 +206,19 @@ const ValencyReportDialog = ({
       } else if (res.publish_result?.message) {
         setFeedback(res.publish_result.message);
       }
-    } catch {
-      // handled by skyportalBaseQuery
+    } catch (err: any) {
+      const gated = err?.data?.data;
+      if (gated?.review || gated?.review_gate) {
+        setResult(
+          (prev) =>
+            prev && {
+              ...prev,
+              review: gated.review ?? prev.review,
+              review_gate: gated.review_gate ?? prev.review_gate,
+            },
+        );
+        setTab(1);
+      }
     }
   };
 
