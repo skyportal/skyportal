@@ -282,6 +282,15 @@ const PublicationReportsPage = () => {
             ? `Auto-revision finished (${resp.review?.verdict ?? "reviewed"}).`
             : `Review completed: ${resp.review?.verdict ?? "done"}.`,
         );
+      } else if (
+        action === "publish" &&
+        resp.publish_result?.status === "ready_for_terminal" &&
+        resp.bundle_base64
+      ) {
+        downloadBase64Zip(resp.bundle_base64, resp.filename);
+        setFeedback(
+          `Downloaded ${resp.filename}. Submit it with: ${resp.publish_result.cli_command}`,
+        );
       } else if (action === "publish") {
         setFeedback(
           resp.publish_result?.review_url

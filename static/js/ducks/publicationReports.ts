@@ -172,6 +172,7 @@ export interface PublicationReportActionResponse {
     review_url?: string;
     url?: string;
     message?: string;
+    cli_command?: string;
   };
 }
 
