@@ -255,10 +255,10 @@
     "key": "yao_2026_featureless_tde",
     "tier": "class",
     "tags": ["class:tde"],
-    "authors": ["Y. Yao", "R. Chornock", "C. Ward", "E. Hammerstein"],
+    "authors": ["Y. Yao", "R. Chornock", "A. Mummery", "R. Margutti"],
     "year": "2026",
     "title": "AT2024lhc and AT2024kmq in the Landscape of Featureless Tidal Disruption Events",
-    "journal": "arXiv e-prints",
+    "journal": "MNRAS, 549, stag920",
     "bibcode": null,
     "arxiv_id": "2602.21624",
     "summary": "Characterizes luminous featureless TDEs (log L_bb ~ 44.3-45.3, M_BH up to ~10^8.8 M_sun), showing a bimodal luminosity distribution, early precursors/rebrightenings, and coronal X-ray variability without J1644-like radio jets."
@@ -327,13 +327,13 @@
     "key": "perley_2026_2024wpp",
     "tier": "class",
     "tags": ["class:fbot"],
-    "authors": ["D. A. Perley", "A. Y. Q. Ho", "Y. Yao", "M. Bulla"],
+    "authors": ["D. A. Perley", "A. Y. Q. Ho", "Z. McGrath", "M. Camilo"],
     "year": "2026",
-    "title": "AT 2024wpp: The Most Luminous Fast Blue Optical Transient Yet Discovered",
-    "journal": "arXiv e-prints",
+    "title": "AT2024wpp: An Extremely Luminous Fast Ultraviolet Transient Powered by Accretion onto a Black Hole",
+    "journal": "MNRAS, 549, stag678",
     "bibcode": null,
     "arxiv_id": "2601.03337",
-    "summary": "Benchmark ultra-luminous LFBOT at z = 0.0868 (E_rad > 10^51 erg), showing late-time NIR excess, double-peaked Halpha/He I emission (~6600 km/s separation), and ~0.1-0.3c radio SSA shock."
+    "summary": "18cow-like LFBOT at z = 0.0868 observed in the UV-optical before peak (L_bol,peak ~ 2x10^45 erg/s, R_ph ~ 10^15 cm, E_rad ~ 10^51 erg), modelled as an accreting central engine driving a ~0.2c X-ray-irradiated wind; weak double-peaked H/He lines separated by ~6600 km/s appear after 35 days."
   },
   {
     "key": "cano_2017_grb_sn",
@@ -462,8 +462,8 @@
     "authors": ["I. Andreoni", "M. W. Coughlin", "E. C. Kool", "M. M. Kasliwal"],
     "year": "2021",
     "title": "Fast-transient Searches in Real Time with ZTFReST: Identification of Three Optically Discovered Gamma-Ray Burst Afterglows and New Constraints on the Kilonova Rate",
-    "journal": "ApJ, 918, 82",
-    "bibcode": "2021ApJ...918...82A",
+    "journal": "ApJ, 918, 63",
+    "bibcode": "2021ApJ...918...63A",
     "arxiv_id": "2104.06352",
     "summary": "ZTFReST real-time fast-transient vetting pipeline for kilonovae and orphan afterglows using forced photometry and color/fade rate cuts."
   },
