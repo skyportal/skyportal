@@ -42,6 +42,7 @@ import { dec_to_dms, ra_to_hours } from "../../units";
 import { MAIN_CHANNEL } from "../comment/channels";
 import ThumbnailList from "../thumbnail/ThumbnailList";
 import EditSourceGroups from "../source/EditSourceGroups";
+import type { FoundByEntry } from "../source/originUtils";
 import SavedGroupChips from "../group/SavedGroupChips";
 import UpdateSourceMPC from "../source/UpdateSourceMPC";
 import SourceGCNCrossmatchList from "../source/SourceGCNCrossmatchList";
@@ -103,17 +104,19 @@ const stackShadow = (theme: Theme, size: number) =>
 const InfoRow = ({
   label,
   tooltip,
+  alignItems = "center",
   children,
 }: {
   label: string;
   tooltip?: string;
+  alignItems?: "center" | "baseline";
   children: ReactNode;
 }) => (
   <Box
     sx={{
       display: "flex",
       flexWrap: "wrap",
-      alignItems: "center",
+      alignItems,
       gap: 0.5,
     }}
   >
@@ -241,6 +244,87 @@ const CandidateTabs = ({ candidate, filterGroups }: CandidateTabsProps) => {
         </Typography>
       )}
     </Box>
+  );
+};
+
+const FoundBy = ({ credits }: { credits: FoundByEntry[] }) => {
+  const byBroker = new Map<string, FoundByEntry[]>();
+  for (const credit of credits) {
+    const matches = byBroker.get(credit.broker);
+    if (matches) matches.push(credit);
+    else byBroker.set(credit.broker, [credit]);
+  }
+  if (byBroker.size === 0) return null;
+
+  const filterLink = (credit: FoundByEntry) =>
+    credit.filter_id != null ? (
+      <MuiLink component={Link} to={`/filter/${credit.filter_id}`}>
+        {credit.filter}
+      </MuiLink>
+    ) : (
+      credit.filter
+    );
+
+  const brokerLink = (broker: string, url: string) => (
+    <a href={url} target="_blank" rel="noopener noreferrer">
+      View on {broker}
+    </a>
+  );
+
+  return (
+    <InfoRow label="Found by:" alignItems="baseline">
+      {[...byBroker].map(([broker, matches]) => {
+        const filters = matches.filter((credit) => credit.filter);
+        const urls = [
+          ...new Set(matches.map((credit) => credit.url).filter(Boolean)),
+        ];
+        const brokerUrl = urls.length === 1 ? urls[0] : null;
+        const showDetails = filters.length > 1 || urls.length > 1;
+
+        return (
+          <Box
+            key={broker}
+            sx={{
+              display: "flex",
+              alignItems: "baseline",
+              flexWrap: "wrap",
+              gap: 0.5,
+              mr: 0.5,
+              minWidth: 0,
+              overflowWrap: "anywhere",
+            }}
+          >
+            {showDetails ? (
+              <Box component="details">
+                <Box component="summary" sx={{ cursor: "pointer" }}>
+                  <b>{broker}</b> ({filters.length}{" "}
+                  {filters.length === 1 ? "filter" : "filters"})
+                </Box>
+                <Box component="ul" sx={{ my: 0.5, pl: 2 }}>
+                  {(urls.length > 1 ? matches : filters).map((credit) => (
+                    <li key={`${credit.filter_id ?? ""}-${credit.filter ?? ""}`}>
+                      {credit.filter && filterLink(credit)}
+                      {!brokerUrl && credit.url && (
+                        <>
+                          {credit.filter && " · "}
+                          {brokerLink(broker, credit.url)}
+                        </>
+                      )}
+                    </li>
+                  ))}
+                </Box>
+              </Box>
+            ) : (
+              <>
+                <b>{broker}</b>
+                {filters.length === 1 && filterLink(filters[0])}
+              </>
+            )}
+            {brokerUrl && brokerLink(broker, brokerUrl)}
+          </Box>
+        );
+      })}
+    </InfoRow>
   );
 };
 
@@ -386,27 +470,7 @@ const CandidateInfo = ({
           />
         </InfoRow>
       )}
-      {(candidate.found_by ?? []).map((credit: any) => (
-        <InfoRow
-          key={`${credit.broker}-${credit.filter ?? ""}-${credit.filter_id ?? ""}`}
-          label="Found by:"
-        >
-          <b>{credit.broker}</b>
-          {credit.filter &&
-            (credit.filter_id != null ? (
-              <MuiLink component={Link} to={`/filter/${credit.filter_id}`}>
-                {credit.filter}
-              </MuiLink>
-            ) : (
-              <span>{credit.filter}</span>
-            ))}
-          {credit.url && (
-            <a href={credit.url} target="_blank" rel="noopener noreferrer">
-              View on {credit.broker}
-            </a>
-          )}
-        </InfoRow>
-      ))}
+      <FoundBy key={candidate.id} credits={candidate.found_by ?? []} />
       {candidate.gcn_matches?.length > 0 && (
         <InfoRow
           label="GCN matches:"
