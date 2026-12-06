@@ -28,6 +28,7 @@ import requests
 from .curated_references import (
     format_curated_reference_block,
     merge_literature_references,
+    prune_and_renumber_references,
     select_curated_references,
 )
 
@@ -187,6 +188,9 @@ def format_gcn_circular(
 ) -> dict[str, Any]:
     """Render a structured SkyPortal draft into an authentic plain-text/Markdown GCN Circular."""
     facts = facts or {}
+    draft, lit = prune_and_renumber_references(
+        draft, facts.get("literature") or [], keep_method_refs=False
+    )
     subject = str(draft.get("title") or draft.get("subject") or "").strip()
     if not subject:
         target = (
@@ -239,7 +243,6 @@ def format_gcn_circular(
         if table_md:
             blocks.append(table_md)
 
-    lit = facts.get("literature") or []
     if lit:
         ref_lines = ["References:"]
         for idx, paper in enumerate(lit, start=1):

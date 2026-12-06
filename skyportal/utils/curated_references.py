@@ -254,7 +254,11 @@ def detect_reference_tags(facts: dict[str, Any]) -> tuple[list[str], list[str]]:
     for cand in facts.get("candidates") or []:
         if cand.get("pre_trigger_detections"):
             _add_m("method:ztf_fp")
-            _add_m("method:atlas_fp")
+            evidence = (
+                f"{cand['pre_trigger_detections']} {cand.get('explanation') or ''}"
+            )
+            if "atlas" in evidence.lower():
+                _add_m("method:atlas_fp")
 
     for anl in facts.get("analyses") or []:
         sname = str(anl.get("service_name") or "").lower()
@@ -412,7 +416,7 @@ def prune_and_renumber_references(
         return copy.deepcopy(draft), []
 
     updated = copy.deepcopy(draft)
-    texts = [str(updated.get("abstract") or "")]
+    texts = [str(updated.get("abstract") or ""), str(updated.get("body") or "")]
     for v in (updated.get("sections") or {}).values():
         texts.append(str(v or ""))
     full_text = "\n".join(texts)
@@ -447,8 +451,9 @@ def prune_and_renumber_references(
 
         return _CITE_BRACKET_RE.sub(_repl, text)
 
-    if isinstance(updated.get("abstract"), str):
-        updated["abstract"] = _remap_text(updated["abstract"])
+    for key in ("abstract", "body"):
+        if isinstance(updated.get(key), str):
+            updated[key] = _remap_text(updated[key])
     if isinstance(updated.get("sections"), dict):
         updated["sections"] = {
             k: _remap_text(v) if isinstance(v, str) else v

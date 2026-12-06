@@ -390,7 +390,7 @@ def test_gcn_circular_formatting_webform_url_and_token_validation():
     formatted = format_gcn_circular(
         {
             "title": "LIGO/Virgo/KAGRA S261205a: ZTF Optical Follow-up",
-            "abstract": "We observed 84% of the localization probability with ZTF.",
+            "abstract": "We observed 84% of the localization probability with ZTF [1].",
             "sections": {
                 "counterpart_candidates": "No viable kilonova candidate found."
             },

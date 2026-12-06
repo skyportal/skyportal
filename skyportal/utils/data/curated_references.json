@@ -470,7 +470,7 @@
   {
     "key": "shingles_2021_atlas_fp",
     "tier": "method",
-    "tags": ["method:atlas_fp", "class:gw"],
+    "tags": ["method:atlas_fp"],
     "authors": ["L. Shingles", "K. W. Smith", "D. R. Young", "S. J. Smartt"],
     "year": "2021",
     "title": "Release of the ATLAS Forced Photometry server for public use",
