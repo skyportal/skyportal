@@ -159,6 +159,7 @@ from ...utils.notifications import (
     post_notification_in_background,
 )
 from ...utils.parse import get_page_and_n_per_page
+from ...utils.publication_review import PUBLICATION_DRAFT_PREFIX
 from ...utils.summarize import summarize, summarizer_configured, user_summarizer
 from ..base import BaseHandler
 from .candidate.candidate import update_summary_history_if_relevant
@@ -5447,6 +5448,7 @@ class GcnReportHandler(BaseHandler):
                 ).where(
                     GcnReport.dateobs == dateobs_parsed,
                     GcnReport.report_name.not_like("valency:%"),
+                    GcnReport.report_name.not_like(f"{PUBLICATION_DRAFT_PREFIX}%"),
                 )
                 result = await session.scalars(stmt)
                 reports = result.all()
