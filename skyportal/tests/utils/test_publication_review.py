@@ -12,6 +12,8 @@ from __future__ import annotations
 
 import json
 
+import pytest
+
 from skyportal.utils.curated_references import (
     format_curated_reference_block,
     load_curated_references,
@@ -738,3 +740,140 @@ def test_anna_ho_style_tns_astronote_reproduction_and_referee():
     assert any("Fast-rise claim without quantitative limit" in c for c in bad_claims)
     assert any("Magnitude system / Milky Way extinction" in c for c in bad_claims)
     assert any("Paper-style Markdown headings" in c for c in bad_claims)
+
+
+def test_gcn_oauth2_pkce_state_exchange_and_auto_refresh():
+    """Verify NASA GCN OAuth2 Authorization Code + PKCE S256 flow and transparent refresh."""
+    import base64
+    import hashlib
+    import json
+    from unittest.mock import MagicMock, patch
+
+    from skyportal.utils.gcn_circulars import (
+        GCN_SUBMITTER_SCOPE,
+        GcnCircularError,
+        build_gcn_authorize_url,
+        exchange_gcn_authorization_code,
+        generate_pkce_pair,
+        resolve_valid_gcn_access_token,
+        sign_oauth_state,
+        verify_oauth_state,
+    )
+
+    def _fake_jwt(claims: dict) -> str:
+        hdr = base64.urlsafe_b64encode(b'{"alg":"RS256"}').decode().rstrip("=")
+        pl = base64.urlsafe_b64encode(json.dumps(claims).encode()).decode().rstrip("=")
+        return f"{hdr}.{pl}.sig"
+
+    # 1. PKCE S256 verifier/challenge consistency
+    verifier, challenge = generate_pkce_pair()
+    assert len(verifier) >= 43
+    expected_challenge = (
+        base64.urlsafe_b64encode(hashlib.sha256(verifier.encode("ascii")).digest())
+        .decode("ascii")
+        .rstrip("=")
+    )
+    assert challenge == expected_challenge
+
+    # 2. Signed OAuth2 state validation, tamper resistance, and expiry
+    state = sign_oauth_state(
+        42, "nonce123", "secret-xyz", now_ts=1000, lifetime_seconds=300
+    )
+    verified = verify_oauth_state(state, "secret-xyz", now_ts=1100)
+    assert verified == {"user_id": 42, "expires": 1300, "nonce": "nonce123"}
+    assert verify_oauth_state(state, "wrong-secret", now_ts=1100) is None
+    assert verify_oauth_state(state, "secret-xyz", now_ts=1400) is None
+    assert verify_oauth_state("tampered.state", "secret-xyz", now_ts=1100) is None
+
+    # 3. Authorize URL includes required circular-submitter scope and S256 PKCE
+    auth_url = build_gcn_authorize_url(
+        client_id="cid-123",
+        redirect_uri="https://fritz.science/api/gcn_circulars/auth/callback",
+        state=state,
+        code_challenge=challenge,
+        scopes=["openid"],
+    )
+    assert "response_type=code" in auth_url
+    assert "code_challenge_method=S256" in auth_url
+    assert "gcn.nasa.gov%2Fcircular-submitter" in auth_url
+
+    # 4. Authorization code exchange validates username + scope
+    good_tok = _fake_jwt(
+        {
+            "username": "mcoughlin",
+            "scope": f"openid {GCN_SUBMITTER_SCOPE}",
+            "exp": 2000,
+        }
+    )
+    mock_resp = MagicMock(status_code=200)
+    mock_resp.json.return_value = {
+        "access_token": good_tok,
+        "refresh_token": "rt-initial",
+        "expires_in": 3600,
+    }
+    with patch(
+        "skyportal.utils.gcn_circulars.requests.post", return_value=mock_resp
+    ) as m_post:
+        exchanged = exchange_gcn_authorization_code(
+            "auth-code-1",
+            client_id="cid-123",
+            redirect_uri="https://fritz.science/api/gcn_circulars/auth/callback",
+            code_verifier=verifier,
+        )
+    assert exchanged["username"] == "mcoughlin"
+    assert exchanged["refresh_token"] == "rt-initial"
+    assert exchanged["expires_at"] == 2000
+    assert m_post.call_args.kwargs["data"]["client_id"] == "cid-123"
+    assert "Authorization" not in m_post.call_args.kwargs["headers"]
+
+    # 5. Token resolution reuses valid token, transparently refreshes expired token
+    tok, updated = resolve_valid_gcn_access_token(exchanged, now_ts=1500)
+    assert tok == good_tok
+    assert updated is None
+
+    refreshed_tok = _fake_jwt(
+        {
+            "username": "mcoughlin",
+            "scope": f"openid {GCN_SUBMITTER_SCOPE}",
+            "exp": 5600,
+        }
+    )
+    mock_ref = MagicMock(status_code=200)
+    mock_ref.json.return_value = {"access_token": refreshed_tok, "expires_in": 3600}
+    with patch("skyportal.utils.gcn_circulars.requests.post", return_value=mock_ref):
+        tok2, updated2 = resolve_valid_gcn_access_token(
+            exchanged,
+            client_id="cid-123",
+            client_secret="csec-456",
+            now_ts=1990,
+        )
+    assert tok2 == refreshed_tok
+    assert updated2 is not None
+    assert updated2["expires_at"] == 5600
+    assert updated2["refresh_token"] == "rt-initial"
+
+    with pytest.raises(GcnCircularError):
+        resolve_valid_gcn_access_token(
+            {"access_token": good_tok, "expires_at": 1000}, now_ts=1500
+        )
+
+
+def test_parse_tns_astronote_ref():
+    """Normalize TNS AstroNote IDs, bibcodes, and wis-tns.org URLs."""
+    from skyportal.utils.astronotes import parse_tns_astronote_ref
+
+    for sample in (
+        "2026-142",
+        "AstroNote 2026-142",
+        "TNSAN 2026-142",
+        "2026TNSAN.142....1H",
+        "https://www.wis-tns.org/astronotes/astronote/2026-142",
+    ):
+        parsed = parse_tns_astronote_ref(sample)
+        assert parsed == {
+            "astronote_id": "2026-142",
+            "url": "https://www.wis-tns.org/astronotes/astronote/2026-142",
+        }
+
+    with pytest.raises(ValueError):
+        parse_tns_astronote_ref("not-an-astronote")
