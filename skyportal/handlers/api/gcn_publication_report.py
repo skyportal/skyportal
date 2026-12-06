@@ -179,6 +179,13 @@ def _normalize_gcn_override(override: PublicationDraftOverrides) -> dict[str, An
     }
 
 
+def _gcn_draft_record_group_id(user, group_ids: list[int]) -> int | None:
+    if len(set(group_ids)) == 1:
+        return group_ids[0]
+    single_user_group = user.single_user_group
+    return single_user_group.id if single_user_group is not None else None
+
+
 def _save_gcn_draft_record(
     session,
     user,
@@ -188,22 +195,11 @@ def _save_gcn_draft_record(
     review_gate: dict[str, Any] | None,
     *,
     status: str,
-    group_id: int | None = None,
+    group_id: int,
     work_id: str | None = None,
     url: str | None = None,
-) -> dict[str, Any] | None:
+) -> dict[str, Any]:
     report_name = f"{PUBLICATION_DRAFT_PREFIX}gcn_circular"
-    target_gid = group_id
-    if target_gid is None:
-        pub = _get_public_group(session)
-        if pub is not None:
-            target_gid = pub.id
-        elif user.single_user_group is not None:
-            target_gid = user.single_user_group.id
-    if target_gid is None:
-        return None
-
-    now_iso = datetime.now(UTC).isoformat()
     dateobs_iso = dateobs.isoformat()
     record = {
         "scope": "gcn_event",
@@ -218,12 +214,13 @@ def _save_gcn_draft_record(
         "work_id": work_id,
         "url": url,
         "updated_by": user.username,
-        "updated_at": now_iso,
+        "updated_at": datetime.now(UTC).isoformat(),
     }
     existing = session.scalar(
-        sa.select(GcnReport).where(
+        GcnReport.select(session.user_or_token, mode="update").where(
             GcnReport.dateobs == dateobs,
             GcnReport.report_name == report_name,
+            GcnReport.sent_by_id == user.id,
         )
     )
     if existing is not None:
@@ -235,11 +232,12 @@ def _save_gcn_draft_record(
             "url": url or prev.get("url"),
         }
         existing.data = record
+        existing.group_id = group_id
     else:
         session.add(
             GcnReport(
                 dateobs=dateobs,
-                group_id=target_gid,
+                group_id=group_id,
                 sent_by_id=user.id,
                 report_name=report_name,
                 data=record,
@@ -527,6 +525,16 @@ class GcnPublicationReportHandler(BaseHandler):
                 pub = _get_public_group(session)
                 if pub is not None:
                     effective_group_ids = [pub.id]
+            record_group_id = _gcn_draft_record_group_id(
+                self.associated_user_object, body.group_ids
+            )
+            if record_group_id not in {
+                g.id for g in self.current_user.accessible_groups
+            }:
+                return self.error(
+                    f"Cannot save the draft record to group {record_group_id}.",
+                    status=400,
+                )
 
             merged_props: dict[str, Any] = {}
             for prop in event.properties or []:
@@ -1060,12 +1068,18 @@ class GcnPublicationReportHandler(BaseHandler):
                         status=_derive_draft_status(
                             review, published_status=pub_status
                         ),
-                        group_id=body.group_ids[0] if body.group_ids else None,
+                        group_id=record_group_id,
                         work_id=pub_rec.get("work_id"),
                         url=pub_rec.get("url"),
                     )
             except Exception as exc:
-                log(f"Failed to persist GCN draft record for {dateobs}: {exc}")
+                log(
+                    f"Failed to persist GCN draft record for {dateobs} "
+                    f"(user {self.associated_user_object.id}): {exc}"
+                )
+                return self.error(
+                    f"Failed to save the draft record: {exc}", data=response_data
+                )
 
         return self.success(data=response_data)
 
