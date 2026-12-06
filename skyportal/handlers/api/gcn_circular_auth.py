@@ -67,39 +67,78 @@ def get_gcn_submitter_config() -> dict[str, Any]:
     }
 
 
-def load_or_refresh_user_gcn_token(session, user_id: int) -> tuple[str, str | None]:
-    """Load and transparently refresh the stored GCN OAuth2 access token for ``user_id``.
-
-    Returns ``(access_token, username)`` or raises ``GcnCircularError``.
-    """
-    cred = session.scalar(
+def _select_gcn_credential(session, user_id: int):
+    return session.scalar(
         sa.select(PublicationCredential).where(
             PublicationCredential.user_id == user_id,
             PublicationCredential.provider == GCN_CREDENTIAL_PROVIDER,
         )
     )
-    if cred is None:
+
+
+def _gcn_credential_usable(cred) -> bool:
+    alt = cred.altdata if cred is not None else {}
+    if not alt.get("access_token"):
+        return False
+    if alt.get("refresh_token") or cred.expires_at is None:
+        return True
+    return cred.expires_at > datetime.now(UTC).replace(tzinfo=None)
+
+
+async def load_or_refresh_user_gcn_token(
+    Session, user_id: int
+) -> tuple[str, str | None]:
+    """Load and transparently refresh the stored GCN OAuth2 access token for ``user_id``.
+
+    Returns ``(access_token, username)`` or raises ``GcnCircularError``.
+    """
+    with Session() as session:
+        cred = _select_gcn_credential(session, user_id)
+        stored = cred.altdata if cred is not None else None
+        username = cred.account_username if cred is not None else None
+    if not stored or not stored.get("access_token"):
         raise GcnCircularError(
             "No linked NASA GCN account found. Connect NASA GCN on the Publication Reports page "
             "or use the zero-credential GCN Web Form link.",
             status_code=401,
         )
     gcn_cfg = get_gcn_submitter_config()
-    access_token, updated = resolve_valid_gcn_access_token(
-        cred.altdata,
-        client_id=gcn_cfg["client_id"],
-        client_secret=gcn_cfg["client_secret"],
-        token_url=gcn_cfg["token_url"],
-    )
+    try:
+        access_token, updated = await IOLoop.current().run_in_executor(
+            None,
+            lambda: resolve_valid_gcn_access_token(
+                stored,
+                client_id=gcn_cfg["client_id"],
+                client_secret=gcn_cfg["client_secret"],
+                token_url=gcn_cfg["token_url"],
+            ),
+        )
+    except GcnCircularError as exc:
+        if exc.status_code not in (400, 401, 403):
+            raise
+        with Session() as session:
+            cred = _select_gcn_credential(session, user_id)
+            if cred is not None:
+                session.delete(cred)
+                session.commit()
+        raise GcnCircularError(
+            f"The linked NASA GCN account can no longer be used ({exc}). "
+            "Connect NASA GCN again on the Publication Reports page.",
+            status_code=401,
+        ) from exc
     if updated is not None:
-        cred.altdata = updated
-        cred.account_username = updated.get("username") or cred.account_username
-        if updated.get("expires_at") is not None:
-            cred.expires_at = datetime.fromtimestamp(
-                float(updated["expires_at"]), tz=UTC
-            ).replace(tzinfo=None)
-        session.commit()
-    return access_token, cred.account_username
+        with Session() as session:
+            cred = _select_gcn_credential(session, user_id)
+            if cred is not None:
+                cred.altdata = updated
+                cred.account_username = updated.get("username") or cred.account_username
+                if updated.get("expires_at") is not None:
+                    cred.expires_at = datetime.fromtimestamp(
+                        float(updated["expires_at"]), tz=UTC
+                    ).replace(tzinfo=None)
+                username = cred.account_username
+                session.commit()
+    return access_token, username
 
 
 class GcnCircularAuthHandler(BaseHandler):
@@ -126,7 +165,7 @@ class GcnCircularAuthHandler(BaseHandler):
                 )
             )
             alt = cred.altdata if cred is not None else {}
-            connected = bool(cred is not None and alt.get("access_token"))
+            connected = _gcn_credential_usable(cred)
             expires_at = (
                 cred.expires_at.replace(tzinfo=UTC).isoformat()
                 if cred is not None and cred.expires_at is not None

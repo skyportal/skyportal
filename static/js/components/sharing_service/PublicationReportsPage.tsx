@@ -390,6 +390,9 @@ const PublicationReportsPage = () => {
       if (err?.data?.data?.review_gate) {
         setActiveGate(err.data.data.review_gate);
       }
+      if (action === "submit_gcn") {
+        refetchGcnAuth();
+      }
       setFeedback(msg);
     }
   };

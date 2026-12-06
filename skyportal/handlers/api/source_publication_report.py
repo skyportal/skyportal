@@ -1697,8 +1697,9 @@ class SourcePublicationReportHandler(BaseHandler):
             token = (body.gcn_access_token or "").strip()
             if not token:
                 try:
-                    with self.Session() as session:
-                        token, _ = load_or_refresh_user_gcn_token(session, user.id)
+                    token, _ = await load_or_refresh_user_gcn_token(
+                        self.Session, user.id
+                    )
                 except GcnCircularError as exc:
                     status = exc.status_code if 400 <= exc.status_code < 600 else 401
                     return self.error(str(exc), status=status)
