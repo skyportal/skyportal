@@ -1,6 +1,8 @@
 import Plotly from "plotly.js-basic-dist";
 import createPlotlyComponent from "react-plotly.js/factory";
+import { useTheme } from "@mui/material/styles";
 
+import { plotAxisTheme, plotCanvasTheme } from "../../utils";
 import { useGetConfigQuery } from "../../ducks/config";
 import { useGetSourcePhotometryMinimalQuery } from "../../ducks/photometry_minimal";
 import { useFetchSourceSpectraQuery } from "../../ducks/spectra";
@@ -28,13 +30,19 @@ const SummaryCurves = ({
     { skip: !objId || block.overlay !== "spectrum" },
   );
   const { data: config } = useGetConfigQuery() as { data: any };
+  const theme = useTheme();
   const { data, layout } = curveFigure(
     withSourceData(block, { photometry, spectra }, config?.bandpassesColors),
   );
   return (
     <Plot
       data={data}
-      layout={layout}
+      layout={{
+        ...layout,
+        ...plotCanvasTheme(theme),
+        xaxis: { ...layout.xaxis, ...plotAxisTheme(theme) },
+        yaxis: { ...layout.yaxis, ...plotAxisTheme(theme) },
+      }}
       useResizeHandler
       style={{ width: "100%" }}
       config={{ displaylogo: false, responsive: true } as any}

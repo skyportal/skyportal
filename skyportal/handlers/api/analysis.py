@@ -1880,7 +1880,6 @@ class AnalysisHandler(BaseHandler):
                         analysis_dict["model_spectrum_source"] = None
                         analysis_dict["model_name"] = None
                         analysis_dict["n_detections"] = None
-                        analysis_dict["summary_card"] = None
                         try:
                             adata = a.data or {}
                             analysis_dict["model_lightcurve"] = adata.get(
