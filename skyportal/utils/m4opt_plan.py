@@ -18,6 +18,7 @@ __all__ = [
     "publish_plan",
     "run_m4opt",
     "schedule_rows",
+    "supports_ztf_settings",
 ]
 
 import base64
@@ -63,6 +64,43 @@ def mission_for(instrument_name):
     """
     missions = _config().get("missions") or {}
     return missions.get(instrument_name)
+
+
+def supports_ztf_settings(mission):
+    return mission == "ztf" and _config().get("deployment") == "remote"
+
+
+def eligible_ztf_field_ids(fields, payload, bandpasses):
+    primary = payload.get("use_primary")
+    secondary = payload.get("use_secondary")
+    references = payload.get("use_references")
+    selected = set(payload.get("field_ids") or [])
+    if not (primary or secondary or references or selected):
+        return None
+    if primary and secondary:
+        raise M4OPTError("Choose only one ZTF grid or leave both grid filters off.")
+    required_bands = set(bandpasses[: int(payload.get("visits") or 2)])
+    if references and not required_bands:
+        raise M4OPTError("Select filters to require ZTF reference images.")
+
+    # Match gwemopt's ZTF grid cutoffs using native field IDs.
+    eligible = sorted(
+        {
+            field.field_id
+            for field in fields
+            if (not primary or field.field_id <= 880)
+            and (not secondary or field.field_id >= 1000)
+            and (not selected or field.field_id in selected)
+            and (
+                not references or required_bands.issubset(field.reference_filters or [])
+            )
+        }
+    )
+    if not eligible:
+        raise M4OPTError(
+            "No ZTF fields match the requested field and reference selection."
+        )
+    return eligible
 
 
 def write_skymap(skymap, path, event_time):
@@ -154,6 +192,8 @@ def run_m4opt(
     max_fields=None,
     integrated_probability=None,
     galactic_latitude=None,
+    maximum_airmass=None,
+    allowed_field_ids=None,
     workdir=None,
 ):
     """Run `m4opt schedule` and return the schedule table it wrote.
@@ -163,6 +203,16 @@ def run_m4opt(
     upper bound: fewer are scheduled when the window cannot hold that many.
     """
     config = _config()
+    mission_settings = {
+        key: value
+        for key, value in {
+            "maximum_airmass": maximum_airmass,
+            "allowed_field_ids": allowed_field_ids,
+        }.items()
+        if value is not None
+    }
+    if mission_settings and not supports_ztf_settings(mission):
+        raise M4OPTError("ZTF airmass and field settings require a remote ZTF worker.")
     delay = (start_time - event_time).to(u.s)
     deadline = (end_time - event_time).to(u.s)
     if deadline <= delay:
@@ -228,6 +278,7 @@ def run_m4opt(
                     "exposure_time": float(exposure_time) if exposure_time else None,
                     "extra_args": config.get("extra_args") or [],
                     "timeout_seconds": int(config.get("subprocess_timeout", 3600)),
+                    **mission_settings,
                 }
                 try:
                     response = requests.post(
@@ -237,6 +288,13 @@ def run_m4opt(
                     )
                     response.raise_for_status()
                     response_data = response.json()
+                    if mission_settings and not mission_settings.keys() <= set(
+                        response_data.get("applied_settings") or []
+                    ):
+                        raise M4OPTError(
+                            "The M4OPT worker did not apply the requested ZTF "
+                            "settings. Check the deployed worker image."
+                        )
                     schedule_path.write_bytes(
                         base64.b64decode(response_data["schedule"], validate=True)
                     )
@@ -455,17 +513,23 @@ def generate_m4opt_plan(session, plans, requests):
 
         for job in jobs:
             payload = job["payload"]
+            bandpasses = [
+                band.strip()
+                for band in (payload.get("filters") or "").split(",")
+                if band.strip()
+            ]
+            allowed_field_ids = (
+                eligible_ztf_field_ids(job["fields"], payload, bandpasses)
+                if supports_ztf_settings(job["mission"])
+                else None
+            )
             job["table"] = run_m4opt(
                 job["localization"].table,
                 job["mission"],
                 start_time=Time(payload["start_date"], format="iso", scale="utc"),
                 end_time=Time(payload["end_date"], format="iso", scale="utc"),
                 event_time=Time(job["dateobs"], format="datetime", scale="utc"),
-                bandpasses=[
-                    f.strip()
-                    for f in (payload.get("filters") or "").split(",")
-                    if f.strip()
-                ],
+                bandpasses=bandpasses,
                 visits=payload.get("visits"),
                 max_fields=payload.get("max_fields"),
                 exposure_time=payload.get("exposure_time"),
@@ -473,6 +537,8 @@ def generate_m4opt_plan(session, plans, requests):
                 galactic_latitude=payload.get("galactic_latitude", 10)
                 if payload.get("galactic_plane")
                 else None,
+                maximum_airmass=payload.get("maximum_airmass"),
+                allowed_field_ids=allowed_field_ids,
             )
 
         for job in jobs:

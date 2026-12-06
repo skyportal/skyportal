@@ -332,6 +332,30 @@ class MMAAPI(FollowUpAPI):
             }
             if scheduler == "m4opt":
                 required_parameters.add("visits")
+                from ..utils.m4opt_plan import mission_for, supports_ztf_settings
+
+                maximum_airmass = request.payload.get("maximum_airmass")
+                primary = request.payload.get("use_primary")
+                secondary = request.payload.get("use_secondary")
+                if maximum_airmass is not None and (
+                    isinstance(maximum_airmass, bool)
+                    or not isinstance(maximum_airmass, (int, float))
+                    or not 1 <= maximum_airmass <= 3
+                ):
+                    raise ValueError("maximum_airmass must be between 1 and 3")
+                if primary and secondary:
+                    raise ValueError(
+                        "Choose only one ZTF grid or leave both filters off"
+                    )
+                if (
+                    maximum_airmass is not None
+                    or primary
+                    or secondary
+                    or request.payload.get("use_references")
+                ) and not supports_ztf_settings(mission_for(request.instrument.name)):
+                    raise ValueError(
+                        "ZTF airmass and field settings require a remote ZTF worker"
+                    )
             else:
                 required_parameters |= {
                     "maximum_airmass",
@@ -761,9 +785,10 @@ class MMAAPI(FollowUpAPI):
 
         # Only offered where M4OPT is configured and knows this telescope;
         # elsewhere the choice would be one that cannot succeed.
-        from ..utils.m4opt_plan import m4opt_enabled, mission_for
+        from ..utils.m4opt_plan import m4opt_enabled, mission_for, supports_ztf_settings
 
-        if m4opt_enabled() and mission_for(instrument.name):
+        mission = mission_for(instrument.name)
+        if m4opt_enabled() and mission:
             form_json_schema["properties"]["scheduler"] = {
                 "title": "Scheduler",
                 "type": "string",
@@ -793,6 +818,17 @@ class MMAAPI(FollowUpAPI):
             gwemopt_required = [
                 key for key in form_json_schema["required"] if key in gwemopt_only
             ]
+            m4opt_settings = {}
+            if supports_ztf_settings(mission):
+                m4opt_settings["maximum_airmass"] = {
+                    **gwemopt_only["maximum_airmass"],
+                    "description": "ZTF's built-in 2.5 limit still applies.",
+                }
+                if has_references:
+                    m4opt_settings["use_references"] = {
+                        **gwemopt_only["use_references"],
+                        "description": "Require a reference image for every scheduled filter.",
+                    }
             form_json_schema["required"] = [
                 key for key in form_json_schema["required"] if key not in gwemopt_only
             ]
@@ -808,6 +844,7 @@ class MMAAPI(FollowUpAPI):
                     {
                         "properties": {
                             "scheduler": {"enum": ["m4opt"]},
+                            **m4opt_settings,
                             "visits": {
                                 "title": "Visits per field",
                                 "type": "integer",
