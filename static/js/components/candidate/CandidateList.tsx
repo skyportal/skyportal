@@ -275,6 +275,7 @@ const FoundBy = ({ credits }: { credits: FoundByEntry[] }) => {
     <InfoRow label="Found by:" alignItems="baseline">
       {[...byBroker].map(([broker, matches]) => {
         const filters = matches.filter((credit) => credit.filter);
+        const [firstFilter] = filters;
         const urls = [
           ...new Set(matches.map((credit) => credit.url).filter(Boolean)),
         ];
@@ -302,7 +303,9 @@ const FoundBy = ({ credits }: { credits: FoundByEntry[] }) => {
                 </Box>
                 <Box component="ul" sx={{ my: 0.5, pl: 2 }}>
                   {(urls.length > 1 ? matches : filters).map((credit) => (
-                    <li key={`${credit.filter_id ?? ""}-${credit.filter ?? ""}`}>
+                    <li
+                      key={`${credit.filter_id ?? ""}-${credit.filter ?? ""}`}
+                    >
                       {credit.filter && filterLink(credit)}
                       {!brokerUrl && credit.url && (
                         <>
@@ -317,7 +320,7 @@ const FoundBy = ({ credits }: { credits: FoundByEntry[] }) => {
             ) : (
               <>
                 <b>{broker}</b>
-                {filters.length === 1 && filterLink(filters[0])}
+                {firstFilter && filterLink(firstFilter)}
               </>
             )}
             {brokerUrl && brokerLink(broker, brokerUrl)}
