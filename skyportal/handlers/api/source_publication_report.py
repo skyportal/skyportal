@@ -38,7 +38,9 @@ from ...utils.app import get_app_base_url
 from ...utils.assistant import is_enabled as assistant_enabled
 from ...utils.astronotes import (
     build_astronote_template_draft,
+    fetch_tns_astronotes_for_object,
     format_tns_astronote,
+    parse_tns_astronote_ref,
 )
 from ...utils.gcn_circulars import (
     DEFAULT_GCN_BASE_URL,
@@ -75,6 +77,7 @@ from ...utils.valency import (
 )
 from ..base import BaseHandler
 from .analysis import post_analysis
+from .gcn_circular_auth import load_or_refresh_user_gcn_token
 from .public_pages.public_source_page import (
     get_classifications,
     get_photometry,
@@ -151,6 +154,7 @@ class SourcePublicationReportPostBody(BaseModel):
         "dry_run",
         "publish",
         "submit_gcn",
+        "record_astronote",
         "resolve_integrity",
     ] = "draft"
     group_ids: list[int] = Field(default_factory=list)
@@ -179,6 +183,14 @@ class SourcePublicationReportPostBody(BaseModel):
     source_group: str | None = Field(
         default=None,
         description="Optional TNS Source Group attribution (e.g. 'ZTF') when formatting a TNS AstroNote.",
+    )
+    fetch_live_tns_astronotes: bool = Field(
+        default=False,
+        description="Fetch public TNS AstroNotes linked on wis-tns.org for this source's IAU TNS name.",
+    )
+    astronote_ref: str | None = Field(
+        default=None,
+        description="Published TNS AstroNote ID or URL (e.g. '2026-142' or 'https://www.wis-tns.org/astronotes/astronote/2026-142') for action='record_astronote'.",
     )
     include_lightcurve_plot: bool = True
     include_color_panel: bool = True
@@ -903,6 +915,7 @@ def _save_publication_draft_record(
     work_id: str | None = None,
     url: str | None = None,
     gcn_submission: dict[str, Any] | None = None,
+    astronote_submission: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Persist the user's latest source draft and review state on an Annotation for the status page."""
     groups = _draft_record_groups(session, group_ids)
@@ -923,6 +936,8 @@ def _save_publication_draft_record(
     }
     if gcn_submission is not None:
         record["gcn_submission"] = gcn_submission
+    if astronote_submission is not None:
+        record["astronote_submission"] = astronote_submission
 
     existing = _publication_draft_annotation(session, user, obj_id, channel)
     if existing is not None:
@@ -1397,6 +1412,16 @@ class SourcePublicationReportHandler(BaseHandler):
             except Exception as exc:
                 log(f"Valency literature lookup skipped for {obj_id}: {exc}")
 
+        external_astronotes: list[dict[str, Any]] = []
+        if body.fetch_live_tns_astronotes and source.get("tns_name"):
+            try:
+                external_astronotes = await IOLoop.current().run_in_executor(
+                    None,
+                    lambda: fetch_tns_astronotes_for_object(source.get("tns_name")),
+                )
+            except Exception as exc:
+                log(f"Live TNS AstroNote lookup skipped for {obj_id}: {exc}")
+
         facts = await IOLoop.current().run_in_executor(
             None,
             lambda: extract_source_facts(
@@ -1409,6 +1434,7 @@ class SourcePublicationReportHandler(BaseHandler):
                 agent_comments=agent_comments,
                 literature=literature,
                 annotations=catalog_annotations,
+                external_astronotes=external_astronotes,
                 include_summary=body.include_summary,
                 include_curated_references=body.include_curated_references,
                 public_page_url=public_page_url,
@@ -1669,6 +1695,13 @@ class SourcePublicationReportHandler(BaseHandler):
                     f"by {user.username} (user {user.id}): {review_gate.get('override_reason')}"
                 )
             token = (body.gcn_access_token or "").strip()
+            if not token:
+                try:
+                    with self.Session() as session:
+                        token, _ = load_or_refresh_user_gcn_token(session, user.id)
+                except GcnCircularError as exc:
+                    status = exc.status_code if 400 <= exc.status_code < 600 else 401
+                    return self.error(str(exc), status=status)
             try:
                 gcn_result = await IOLoop.current().run_in_executor(
                     None,
@@ -1719,6 +1752,59 @@ class SourcePublicationReportHandler(BaseHandler):
                     f"but saving the draft record failed: {exc}",
                     data=response_data,
                 )
+
+        if body.action == "record_astronote":
+            if not body.astronote_ref or not body.astronote_ref.strip():
+                return self.error(
+                    "action='record_astronote' requires astronote_ref (e.g. '2026-142' or wis-tns.org URL).",
+                    status=400,
+                )
+            try:
+                parsed_an = parse_tns_astronote_ref(body.astronote_ref)
+            except ValueError as exc:
+                return self.error(str(exc), status=400)
+            user = self.associated_user_object
+            an_record = {
+                "astronote_id": parsed_an["astronote_id"],
+                "url": parsed_an["url"],
+                "title": tns_astronote_payload["title"],
+                "source_group": tns_astronote_payload["source_group"],
+                "recorded_by": user.username,
+                "recorded_at": datetime.now(UTC).isoformat(),
+            }
+            with self.Session() as session:
+                _save_publication_draft_record(
+                    session,
+                    user,
+                    obj_id,
+                    "astronote",
+                    draft,
+                    review,
+                    review_gate,
+                    status="published",
+                    group_ids=record_group_ids,
+                    work_id=f"AstroNote {parsed_an['astronote_id']}",
+                    url=parsed_an["url"],
+                    astronote_submission=an_record,
+                )
+                if body.post_comment:
+                    comment_groups = _resolve_target_groups(
+                        session, obj_id, record_group_ids
+                    )
+                    if comment_groups:
+                        session.add(
+                            Comment(
+                                text=(
+                                    f"Published TNS AstroNote {parsed_an['astronote_id']}: "
+                                    f"{tns_astronote_payload['title']} — {parsed_an['url']}"
+                                ),
+                                obj_id=obj_id,
+                                author=user,
+                                groups=comment_groups,
+                            )
+                        )
+                        session.commit()
+            response_data["recorded_astronote"] = an_record
 
         if body.action in ("dry_run", "publish", "resolve_integrity"):
             if body.action == "publish" and not review_gate["allowed"]:

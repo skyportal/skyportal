@@ -1619,6 +1619,17 @@ gcn:
   client_group_id:
   client_id:
   client_secret:
+  # Optional NASA GCN Circular submitter OAuth2 Authorization Code client
+  # Register callback URL: <app_base_url>/api/gcn_circulars/auth/callback
+  circular_submitter:
+    base_url: https://gcn.nasa.gov
+    authorize_url: https://auth.gcn.nasa.gov/oauth2/authorize
+    token_url: https://auth.gcn.nasa.gov/oauth2/token
+    client_id:
+    client_secret:
+    scopes:
+      - openid
+      - gcn.nasa.gov/circular-submitter
   notice_types:
     # notices come in 2 formats: VOEVENT and JSON
     # You can get the notice types from the GCN website

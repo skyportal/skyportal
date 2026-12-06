@@ -65,6 +65,7 @@ from ...utils.valency_reports import (
     draft_gcn_valency_analysis,
 )
 from ..base import BaseHandler
+from .gcn_circular_auth import load_or_refresh_user_gcn_token
 from .observation import get_observations
 from .public_pages.public_source_page import get_classifications
 from .source_publication_report import (
@@ -1014,6 +1015,13 @@ class GcnPublicationReportHandler(BaseHandler):
                     f"by {user.username} (user {user.id}): {review_gate.get('override_reason')}"
                 )
             token = (body.gcn_access_token or "").strip()
+            if not token:
+                try:
+                    with self.Session() as session:
+                        token, _ = load_or_refresh_user_gcn_token(session, user.id)
+                except GcnCircularError as exc:
+                    status = exc.status_code if 400 <= exc.status_code < 600 else 401
+                    return self.error(str(exc), status=status)
             try:
                 gcn_result = await IOLoop.current().run_in_executor(
                     None,

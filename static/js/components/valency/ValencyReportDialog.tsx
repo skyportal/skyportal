@@ -104,7 +104,7 @@ const ValencyReportDialog = ({
   const isRunning = isGcnRunning || isGroupRunning;
 
   const [useAssistant, setUseAssistant] = useState(true);
-  const [includeLiterature, setIncludeLiterature] = useState(false);
+  const [includeLiterature, setIncludeLiterature] = useState(true);
   const [includeCuratedRefs, setIncludeCuratedRefs] = useState(true);
   const [circularArchetype, setCircularArchetype] =
     useState<GcnCircularArchetype>("auto");
@@ -226,7 +226,8 @@ const ValencyReportDialog = ({
   };
 
   const buttonLabel =
-    label ?? (scope === "gcn" ? "Valency GCN Report" : "Valency Sample Digest");
+    label ??
+    (scope === "gcn" ? "Draft GCN Circular / Report" : "Valency Sample Digest");
 
   return (
     <>
@@ -246,14 +247,14 @@ const ValencyReportDialog = ({
       >
         <DialogTitle>
           {scope === "gcn"
-            ? `Valency Multi-Messenger Report — ${resourceId}`
+            ? `Multi-Messenger Publication Report — ${resourceId}`
             : `Valency Sample Digest — ${String(statusData?.group_name ?? `Group ${resourceId}`)}`}
         </DialogTitle>
         <DialogContent dividers>
           <Tabs value={tab} onChange={(_e, v) => setTab(v)} sx={{ mb: 2 }}>
             <Tab label="1. Configure & Draft" />
             <Tab label="2. Review & Edit" disabled={!editedDraft} />
-            <Tab label="3. Export / Submit" disabled={!result} />
+            <Tab label="3. Publish / Export" disabled={!result} />
           </Tabs>
 
           {feedback && (
@@ -266,7 +267,7 @@ const ValencyReportDialog = ({
             <Stack spacing={2}>
               <Typography variant="body2" color="text.secondary">
                 {scope === "gcn"
-                  ? "Drafts a public GCN-style multi-messenger follow-up report summarizing localizations, follow-up observation plans, and crossmatched optical candidates."
+                  ? "Drafts a multi-messenger follow-up report (GCN Circular or Valency Hub note) summarizing localizations, executed follow-up coverage, prior GCN circulars/extractions, and vetted optical candidates."
                   : "Drafts a public sample digest summarizing population demographics, individual catalog entries, and a comparative multi-object light-curve grid."}
               </Typography>
 

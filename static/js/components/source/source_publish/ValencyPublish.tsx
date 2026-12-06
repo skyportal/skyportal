@@ -100,10 +100,15 @@ const ValencyPublish = ({
   const [includeAnalyses, setIncludeAnalyses] = useState(true);
   const [includeAnalysisPlots, setIncludeAnalysisPlots] = useState(true);
   const [includeAgentComments, setIncludeAgentComments] = useState(true);
-  const [includeLiterature, setIncludeLiterature] = useState(false);
+  const [includeLiterature, setIncludeLiterature] = useState(true);
   const [includeCuratedRefs, setIncludeCuratedRefs] = useState(true);
   const [reviewChannel, setReviewChannel] =
-    useState<PublicationReviewChannel>("valency");
+    useState<PublicationReviewChannel>("astronote");
+  const [astronoteArchetype, setAstronoteArchetype] = useState<
+    "auto" | "fast_transient" | "classification" | "followup"
+  >("auto");
+  const [sourceGroup, setSourceGroup] = useState("");
+  const [fetchLiveTnsAstronotes, setFetchLiveTnsAstronotes] = useState(false);
   const [reviewMode, setReviewMode] =
     useState<PublicationReviewMode>("advisory");
   const [overrideReview, setOverrideReview] = useState(false);
@@ -207,6 +212,15 @@ const ValencyPublish = ({
     }
     if (includeLiterature && analogQuery.trim()) {
       payload.analog_query = analogQuery.trim();
+    }
+    if (reviewChannel === "astronote") {
+      payload.astronote_archetype = astronoteArchetype;
+      if (sourceGroup.trim()) {
+        payload.source_group = sourceGroup.trim();
+      }
+      if (fetchLiveTnsAstronotes) {
+        payload.fetch_live_tns_astronotes = true;
+      }
     }
     if (action === "draft" && triggerServiceIds.length > 0) {
       payload.trigger_service_ids = triggerServiceIds;
@@ -458,8 +472,8 @@ const ValencyPublish = ({
   return (
     <div>
       <Button secondary size="small" onClick={() => setOpen(true)}>
-        <Tooltip title="Draft and submit a public GCN-style analysis to Valency Hub">
-          <span>Valency</span>
+        <Tooltip title="Draft, review, and publish a TNS AstroNote, GCN Circular, or Valency Hub note">
+          <span>Draft Report</span>
         </Tooltip>
       </Button>
       <Dialog
@@ -468,9 +482,7 @@ const ValencyPublish = ({
         maxWidth="md"
         fullWidth
       >
-        <DialogTitle>
-          Submit GCN-Style Analysis to Valency Hub ({sourceId})
-        </DialogTitle>
+        <DialogTitle>Draft &amp; Publish Report ({sourceId})</DialogTitle>
         <DialogContent>
           <Tabs
             value={tab}
@@ -479,7 +491,7 @@ const ValencyPublish = ({
           >
             <Tab label="1. Scope & Draft" />
             <Tab label="2. Review & Edit" disabled={!editedDraft} />
-            <Tab label="3. Submit / Terminal" />
+            <Tab label="3. Publish / Export" />
           </Tabs>
 
           {feedback && (
@@ -497,12 +509,112 @@ const ValencyPublish = ({
               <Typography variant="body2" color="text.secondary">
                 By default, SkyPortal scopes inputs strictly to public data in{" "}
                 <strong>{publicGroupName}</strong> (matching TNS/GCN reporting),
-                computes verified light-curve diagnostics, and uses the
-                Assistant to draft an AstroNote-style interpretation with{" "}
-                <code>valency.toml</code> + <code>main.tex</code> + figures.
+                computes verified diagnostics, and drafts a publication-ready{" "}
+                <strong>TNS AstroNote</strong>, <strong>GCN Circular</strong>,
+                or <strong>Valency Hub</strong> note.
               </Typography>
 
-              {updatableWorks.length > 0 && (
+              <Stack direction={{ xs: "column", sm: "row" }} spacing={2}>
+                <FormControl size="small" sx={{ minWidth: 175 }}>
+                  <InputLabel id="pub-channel-label">Target Channel</InputLabel>
+                  <Select
+                    labelId="pub-channel-label"
+                    value={reviewChannel}
+                    label="Target Channel"
+                    onChange={(e) =>
+                      setReviewChannel(
+                        e.target.value as PublicationReviewChannel,
+                      )
+                    }
+                  >
+                    <MenuItem value="astronote">TNS AstroNote</MenuItem>
+                    <MenuItem value="gcn_circular">GCN Circular</MenuItem>
+                    <MenuItem value="valency">Valency Hub Note</MenuItem>
+                  </Select>
+                </FormControl>
+
+                <FormControl size="small" sx={{ minWidth: 175 }}>
+                  <InputLabel id="pub-review-mode-label">
+                    Review Gate
+                  </InputLabel>
+                  <Select
+                    labelId="pub-review-mode-label"
+                    value={reviewMode}
+                    label="Review Gate"
+                    onChange={(e) =>
+                      setReviewMode(e.target.value as PublicationReviewMode)
+                    }
+                  >
+                    <MenuItem value="advisory">Advisory (warn only)</MenuItem>
+                    <MenuItem value="gate">Strict Gate</MenuItem>
+                    <MenuItem value="off">Off</MenuItem>
+                  </Select>
+                </FormControl>
+
+                <FormControlLabel
+                  control={
+                    <Checkbox
+                      checked={includeCuratedRefs}
+                      onChange={(e) => setIncludeCuratedRefs(e.target.checked)}
+                    />
+                  }
+                  label="Curated citations & paper summaries"
+                />
+              </Stack>
+
+              {reviewChannel === "astronote" && (
+                <Stack direction={{ xs: "column", sm: "row" }} spacing={2}>
+                  <FormControl size="small" sx={{ minWidth: 195 }}>
+                    <InputLabel id="astronote-archetype-label">
+                      AstroNote Style
+                    </InputLabel>
+                    <Select
+                      labelId="astronote-archetype-label"
+                      value={astronoteArchetype}
+                      label="AstroNote Style"
+                      onChange={(e) =>
+                        setAstronoteArchetype(
+                          e.target.value as
+                            | "auto"
+                            | "fast_transient"
+                            | "classification"
+                            | "followup",
+                        )
+                      }
+                    >
+                      <MenuItem value="auto">Auto-detect</MenuItem>
+                      <MenuItem value="fast_transient">
+                        Fast Transient / LFBOT
+                      </MenuItem>
+                      <MenuItem value="classification">
+                        Discovery &amp; Classification
+                      </MenuItem>
+                      <MenuItem value="followup">Follow-up Update</MenuItem>
+                    </Select>
+                  </FormControl>
+                  <TextField
+                    size="small"
+                    label="TNS Source Group (optional)"
+                    placeholder="e.g., ZTF"
+                    value={sourceGroup}
+                    onChange={(e) => setSourceGroup(e.target.value)}
+                    sx={{ minWidth: 180 }}
+                  />
+                  <FormControlLabel
+                    control={
+                      <Checkbox
+                        checked={fetchLiveTnsAstronotes}
+                        onChange={(e) =>
+                          setFetchLiveTnsAstronotes(e.target.checked)
+                        }
+                      />
+                    }
+                    label="Check wis-tns.org for prior AstroNotes"
+                  />
+                </Stack>
+              )}
+
+              {reviewChannel === "valency" && updatableWorks.length > 0 && (
                 <FormControl size="small" fullWidth>
                   <InputLabel id="valency-target-work-label">
                     Submission Target
@@ -739,76 +851,36 @@ const ValencyPublish = ({
               )}
 
               <Stack direction={{ xs: "column", sm: "row" }} spacing={2}>
-                <FormControl size="small" sx={{ minWidth: 160 }}>
-                  <InputLabel id="valency-channel-label">Channel</InputLabel>
-                  <Select
-                    labelId="valency-channel-label"
-                    value={reviewChannel}
-                    label="Channel"
-                    onChange={(e) =>
-                      setReviewChannel(
-                        e.target.value as PublicationReviewChannel,
-                      )
-                    }
-                  >
-                    <MenuItem value="valency">Valency Note</MenuItem>
-                    <MenuItem value="astronote">TNS AstroNote</MenuItem>
-                    <MenuItem value="gcn_circular">GCN Circular</MenuItem>
-                  </Select>
-                </FormControl>
+                {reviewChannel === "valency" && (
+                  <>
+                    <FormControl size="small" sx={{ minWidth: 160 }}>
+                      <InputLabel id="valency-license-label">
+                        License
+                      </InputLabel>
+                      <Select
+                        labelId="valency-license-label"
+                        value={license}
+                        label="License"
+                        onChange={(e) =>
+                          setLicense(
+                            e.target.value as "CC-BY-4.0" | "CC-BY-SA-4.0",
+                          )
+                        }
+                      >
+                        <MenuItem value="CC-BY-4.0">CC-BY-4.0</MenuItem>
+                        <MenuItem value="CC-BY-SA-4.0">CC-BY-SA-4.0</MenuItem>
+                      </Select>
+                    </FormControl>
 
-                <FormControl size="small" sx={{ minWidth: 170 }}>
-                  <InputLabel id="valency-review-mode-label">
-                    Review Gate
-                  </InputLabel>
-                  <Select
-                    labelId="valency-review-mode-label"
-                    value={reviewMode}
-                    label="Review Gate"
-                    onChange={(e) =>
-                      setReviewMode(e.target.value as PublicationReviewMode)
-                    }
-                  >
-                    <MenuItem value="advisory">Advisory (warn only)</MenuItem>
-                    <MenuItem value="gate">Strict Gate</MenuItem>
-                    <MenuItem value="off">Off</MenuItem>
-                  </Select>
-                </FormControl>
-
-                <FormControlLabel
-                  control={
-                    <Checkbox
-                      checked={includeCuratedRefs}
-                      onChange={(e) => setIncludeCuratedRefs(e.target.checked)}
+                    <TextField
+                      size="small"
+                      label="Valency Primary Field Slug"
+                      value={primaryField}
+                      onChange={(e) => setPrimaryField(e.target.value)}
+                      sx={{ minWidth: 240 }}
                     />
-                  }
-                  label="Curated citations & paper summaries"
-                />
-              </Stack>
-
-              <Stack direction={{ xs: "column", sm: "row" }} spacing={2}>
-                <FormControl size="small" sx={{ minWidth: 160 }}>
-                  <InputLabel id="valency-license-label">License</InputLabel>
-                  <Select
-                    labelId="valency-license-label"
-                    value={license}
-                    label="License"
-                    onChange={(e) =>
-                      setLicense(e.target.value as "CC-BY-4.0" | "CC-BY-SA-4.0")
-                    }
-                  >
-                    <MenuItem value="CC-BY-4.0">CC-BY-4.0</MenuItem>
-                    <MenuItem value="CC-BY-SA-4.0">CC-BY-SA-4.0</MenuItem>
-                  </Select>
-                </FormControl>
-
-                <TextField
-                  size="small"
-                  label="Valency Primary Field Slug"
-                  value={primaryField}
-                  onChange={(e) => setPrimaryField(e.target.value)}
-                  sx={{ minWidth: 240 }}
-                />
+                  </>
+                )}
 
                 <FormControlLabel
                   control={
@@ -860,8 +932,12 @@ const ValencyPublish = ({
                     >
                       {isRunning ? (
                         <CircularProgress size={18} color="inherit" />
+                      ) : reviewChannel === "astronote" ? (
+                        "Generate TNS AstroNote Draft"
+                      ) : reviewChannel === "gcn_circular" ? (
+                        "Generate GCN Circular Draft"
                       ) : (
-                        "Generate GCN-Style Draft"
+                        "Generate Valency Draft"
                       )}
                     </Button>
                   </span>

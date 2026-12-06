@@ -190,6 +190,43 @@ def _strip_tns_prefix(name: str | None) -> str:
     return re.sub(r"^(?:AT|SN)\s*", "", raw, flags=re.IGNORECASE).strip()
 
 
+def parse_tns_astronote_ref(ref: str) -> dict[str, str]:
+    """Parse a TNS AstroNote identifier, ADS bibcode, or wis-tns.org URL.
+
+    Accepts forms such as ``"2026-142"``, ``"AstroNote 2026-142"``,
+    ``"TNSAN 2026-142"``, ``"2026TNSAN.142....1H"``, or
+    ``"https://www.wis-tns.org/astronotes/astronote/2026-142"``.
+    """
+    raw = str(ref or "").strip()
+    if not raw:
+        raise ValueError("AstroNote reference cannot be empty.")
+
+    an_id: str | None = None
+    m_bare = re.fullmatch(r"((?:19|20)\d{2})-(\d{1,4})", raw)
+    if m_bare:
+        an_id = f"{m_bare.group(1)}-{int(m_bare.group(2))}"
+    if an_id is None:
+        for regex in (_ASTRONOTE_URL_RE, _ASTRONOTE_ID_RE):
+            m = regex.search(raw)
+            if m:
+                yr, num = m.group(1).split("-", 1)
+                an_id = f"{yr}-{int(num)}"
+                break
+    if an_id is None:
+        m_bib = _ASTRONOTE_BIBCODE_RE.search(raw)
+        if m_bib:
+            an_id = f"{m_bib.group(1)}-{int(m_bib.group(2))}"
+    if not an_id:
+        raise ValueError(
+            "Invalid TNS AstroNote reference. Provide an ID like '2026-142', "
+            "'AstroNote 2026-142', or a wis-tns.org/astronotes/astronote/... URL."
+        )
+    return {
+        "astronote_id": an_id,
+        "url": f"{TNS_BASE_URL}/astronotes/astronote/{an_id}",
+    }
+
+
 def _extract_astronote_refs_from_text(
     text: str, *, source_label: str
 ) -> list[dict[str, Any]]:
