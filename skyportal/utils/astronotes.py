@@ -108,6 +108,9 @@ _ASTRONOTE_URL_RE = re.compile(
     re.IGNORECASE,
 )
 _ASTRONOTE_BIBCODE_RE = re.compile(r"\b((?:19|20)\d{2})TNSAN\.+(\d{1,4})\.{4}1[A-Z]\b")
+_SN_CLASS_TOKENS = frozenset(
+    "sn sne supernova supernovae slsn ia iax ib ibc ibn ic icn ii iib iil iin iip".split()
+)
 _TNS_OBJ_MENTION_RE = re.compile(r"\b(?:AT|SN)\s*(20\d{2}[a-z]{2,4})\b", re.IGNORECASE)
 
 
@@ -447,10 +450,7 @@ def _infer_astronote_keywords(facts: dict[str, Any]) -> list[str]:
         str(c.get("classification") or "").lower()
         for c in (facts.get("classifications") or [])
     )
-    if any(
-        tok in cls_text
-        for tok in ("sn", "supernova", "ibn", "icn", "ia", "ib", "ic", "ii")
-    ):
+    if _SN_CLASS_TOKENS & set(re.findall(r"[a-z0-9]+", cls_text)):
         kws.append("Supernova")
     mw = (
         facts.get("multiwavelength")
