@@ -119,6 +119,18 @@ def _finite(val: Any) -> float | None:
         return None
 
 
+def _g_minus_r(diag: dict[str, Any]) -> float | None:
+    evo = diag.get("color_evolution") or {}
+    for key in ("peak_g_minus_r", "median_g_minus_r"):
+        if (val := _finite(evo.get(key))) is not None:
+            return val
+    for col in diag.get("colors") or []:
+        if col.get("color") == "g-r":
+            val = _finite(col.get("first_mw_corrected_mag"))
+            return val if val is not None else _finite(col.get("first_mag"))
+    return None
+
+
 def _ra_dec_to_sexagesimal(ra_deg: float, dec_deg: float) -> tuple[str, str]:
     """Convert decimal J2000 RA/Dec (degrees) to standard TNS HH:MM:SS.ss +/-DD:MM:SS.s."""
     ra_h = (ra_deg % 360.0) / 15.0
@@ -407,9 +419,7 @@ def infer_astronote_archetype(facts: dict[str, Any], requested: str = "auto") ->
         return "fast_transient"
     if has_spec and cls_names and has_z:
         return "classification"
-    if has_spec or (facts.get("prior_astronotes")):
-        return "followup"
-    return "fast_transient"
+    return "followup"
 
 
 def _infer_source_group(facts: dict[str, Any], override: str | None = None) -> str:
@@ -547,7 +557,9 @@ def build_astronote_template_draft(
         diag.get("characteristic_duration") or {}
     ).get("t_half_obs_days")
     lc_rates = diag.get("rise_decline_rates") or {}
-    color_evo = diag.get("color_evolution") or {}
+    gr_peak = _g_minus_r(diag)
+    is_fast = t_half is not None and float(t_half) <= 12.0
+    is_blue = gr_peak is not None and gr_peak < 0.0
     abs_peak = facts.get("peak_abs_mag") or diag.get("peak_absolute_mag") or {}
     host_spec = facts.get("host_spectroscopy") or {}
     mw_ebv = _finite(
@@ -592,9 +604,14 @@ def build_astronote_template_draft(
         z_bit = f" at z = {z_spec:.3f}" if z_spec is not None else ""
         title = f"{inst_prefix} Observations of {primary_label}{z_bit}"
     else:
+        fast_desc = (
+            "Rapidly Evolving Blue Transient"
+            if is_blue
+            else "Rapidly Evolving Transient"
+        )
         title = (
-            f"{inst_prefix} Observations of the Rapidly Evolving Blue Transient {primary_label}"
-            if t_half is not None and float(t_half) <= 12.0
+            f"{inst_prefix} Observations of the {fast_desc} {primary_label}"
+            if is_fast
             else f"{inst_prefix} Observations of {primary_label}"
         )
 
@@ -673,9 +690,6 @@ def build_astronote_template_draft(
         evo_bits.append(
             f"a duration above half-maximum of t_1/2 = {float(t_half):.1f} days"
         )
-    gr_peak = _finite(
-        color_evo.get("peak_g_minus_r") or color_evo.get("median_g_minus_r")
-    )
     if gr_peak is not None:
         color_desc = "blue" if gr_peak < 0.0 else "red"
         evo_bits.append(f"{color_desc} optical color (g - r = {gr_peak:+.2f} mag)")
@@ -794,11 +808,14 @@ def build_astronote_template_draft(
     # Paragraph 4: Interpretation, analog comparison, and explicit caveats
     p4_sentences: list[str] = []
     lit = facts.get("literature") or []
-    if eff_archetype == "fast_transient" or (
-        t_half is not None and float(t_half) <= 12.0
-    ):
+    if is_fast and (gr_peak is None or is_blue):
+        traits = (
+            "fast optical timescale and blue colors resemble"
+            if is_blue
+            else "fast optical timescale resembles"
+        )
         p4_sentences.append(
-            "The fast optical timescale and blue colors resemble luminous fast blue optical transients "
+            f"The {traits} luminous fast blue optical transients "
             "(LFBOTs) such as AT2018cow, AT2020xnd, AT2020mrf, and AT2022tsd, as well as rapidly evolving "
             "interacting supernovae (Type Ibn/Icn)."
         )
@@ -834,7 +851,7 @@ def build_astronote_template_draft(
     abs_bits = [f"We report {inst_prefix} observations of {display_name}"]
     if top_cls:
         abs_bits.append(f"classified as {top_cls}")
-    elif t_half is not None and float(t_half) <= 12.0:
+    elif is_fast:
         abs_bits.append(
             f"a rapidly evolving optical transient (t_1/2 = {float(t_half):.1f} days)"
         )
