@@ -560,7 +560,9 @@ def build_astronote_template_draft(
     gr_peak = _g_minus_r(diag)
     is_fast = t_half is not None and float(t_half) <= 12.0
     is_blue = gr_peak is not None and gr_peak < 0.0
-    abs_peak = facts.get("peak_abs_mag") or diag.get("peak_absolute_mag") or {}
+    abs_peak = facts.get("peak_abs_mag")
+    if abs_peak is None:
+        abs_peak = diag.get("peak_absolute_mag")
     host_spec = facts.get("host_spectroscopy") or {}
     mw_ebv = _finite(
         facts.get("ebv") if facts.get("ebv") is not None else facts.get("ebv_mw")
@@ -569,14 +571,15 @@ def build_astronote_template_draft(
     first_det = facts.get("first_detection") or {}
     last_nondet = facts.get("last_nondetection") or {}
     bands = facts.get("bands") or []
-    brightest_band = (
-        min(
-            (b for b in bands if _finite(b.get("brightest_mag")) is not None),
-            key=lambda b: float(b["brightest_mag"]),
-            default=None,
-        )
-        if bands
-        else None
+
+    def _band_peak(band: dict[str, Any]) -> float | None:
+        val = _finite(band.get("brightest_mag"))
+        return val if val is not None else _finite(band.get("peak_mag"))
+
+    brightest_band = min(
+        (b for b in bands if _band_peak(b) is not None),
+        key=_band_peak,
+        default=None,
     )
 
     # Extract host photo-z if present in catalog_crossmatches
@@ -622,8 +625,7 @@ def build_astronote_template_draft(
     first_mag = _finite(first_det.get("mag") or phot.get("first_detection_mag"))
     first_filt = first_det.get("filter") or phot.get("first_detection_filter")
     peak_mag = _finite(
-        phot.get("peak_mag")
-        or (brightest_band.get("brightest_mag") if brightest_band else None)
+        phot.get("peak_mag") or (_band_peak(brightest_band) if brightest_band else None)
     )
     peak_filt = phot.get("peak_filter") or (
         brightest_band.get("filter") if brightest_band else None
@@ -676,7 +678,12 @@ def build_astronote_template_draft(
         )
 
     evo_bits: list[str] = []
-    if peak_mag is not None and first_mag is not None and first_mag - peak_mag >= 0.3:
+    if (
+        peak_mag is not None
+        and first_mag is not None
+        and first_filt == peak_filt
+        and first_mag - peak_mag >= 0.3
+    ):
         evo_bits.append(
             f"brightened by {first_mag - peak_mag:.2f} mag to peak {peak_filt or ''} = {peak_mag:.2f} mag".strip()
         )
@@ -709,20 +716,14 @@ def build_astronote_template_draft(
         )
         p2_sentences.append(f"The transient lies {off_str}{h_name}{h_cat}.")
     if z_spec is not None:
-        abs_m = _finite(
-            abs_peak.get("peak_abs_mag")
-            if isinstance(abs_peak, dict) and abs_peak.get("peak_abs_mag") is not None
-            else (abs_peak.get("abs_mag") if isinstance(abs_peak, dict) else None)
-        )
-        abs_f = (
-            (
-                (abs_peak.get("filter") or abs_peak.get("band"))
-                if isinstance(abs_peak, dict)
-                else None
-            )
-            or peak_filt
-            or "g"
-        )
+        if isinstance(abs_peak, dict):
+            abs_m = _finite(abs_peak.get("peak_abs_mag"))
+            if abs_m is None:
+                abs_m = _finite(abs_peak.get("abs_mag"))
+            abs_f = abs_peak.get("filter") or abs_peak.get("band") or peak_filt
+        else:
+            abs_m = _finite(abs_peak)
+            abs_f = peak_filt
         band_wl = _BAND_CENTRAL_WAVELENGTH_AA.get(str(abs_f).lower())
         rest_wl_bit = (
             f" (rest-frame effective wavelength {band_wl / (1.0 + z_spec):.0f} A)"
@@ -732,7 +733,7 @@ def build_astronote_template_draft(
         if abs_m is not None:
             p2_sentences.append(
                 f"At the spectroscopic redshift z = {z_spec:.4f}, the implied peak absolute magnitude is "
-                f"M_{abs_f} = {abs_m:.2f} mag{rest_wl_bit}."
+                f"{f'M_{abs_f}' if abs_f else 'M'} = {abs_m:.2f} mag{rest_wl_bit}."
             )
         else:
             p2_sentences.append(f"The measured redshift is z = {z_spec:.4f}.")
