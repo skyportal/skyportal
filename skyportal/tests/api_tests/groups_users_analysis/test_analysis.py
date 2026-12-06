@@ -1231,7 +1231,10 @@ def test_upload_analysis(
         "version": 1,
         "title": "Test classifier",
         "prediction": {"label": "Ia", "probability": 0.9},
-        "blocks": [{"type": "scores", "scores": {"Ia": 0.9, "II": 0.1}}],
+        "blocks": [
+            {"type": "scores", "scores": {"Ia": 0.9, "II": 0.1}},
+            {"type": "text", "text": "a note"},
+        ],
     }
     params = {
         "show_parameters": True,
@@ -1276,6 +1279,26 @@ def test_upload_analysis(
     assert [a["summary_card"] for a in data["data"] if a["id"] == analysis_id] == [
         summary_card
     ]
+
+    # a newer run gets the full card; the older one keeps what its history reads
+    status, data = api(
+        "POST",
+        f"obj/{public_source.id}/analysis_upload/{analysis_service_id}",
+        token=analysis_token,
+        data=params,
+    )
+    assert status == 200
+    newer_id = data["data"]["id"]
+    status, data = api(
+        "GET",
+        "obj/analysis",
+        params={"objID": public_source.id},
+        token=analysis_token,
+    )
+    assert status == 200
+    cards = {a["id"]: a["summary_card"] for a in data["data"]}
+    assert cards[newer_id] == summary_card
+    assert cards[analysis_id] == {**summary_card, "blocks": summary_card["blocks"][:1]}
 
     # this should succeed but we should be warned that we didn't
     # provide any analysis results

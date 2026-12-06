@@ -2,8 +2,10 @@
 
 from skyportal.utils.summary_card import (
     MAX_CARD_BYTES,
+    MAX_CURVE_POINTS,
     analysis_summary_card,
     default_summary_card,
+    served_card,
 )
 
 
@@ -12,7 +14,7 @@ def blocks_by_type(card):
 
 
 def test_card_sent_by_the_service_wins():
-    sent = {"version": 1, "title": "Mine", "blocks": []}
+    sent = {"version": 1, "title": "Mine", "prediction": {"label": "Ia"}}
     data = {"summary_card": sent, "annotations": {"a": 1}}
     assert analysis_summary_card(data, "svc") is sent
 
@@ -21,6 +23,8 @@ def test_unusable_card_falls_back_to_the_default():
     big = {"type": "text", "text": "x" * MAX_CARD_BYTES}
     for sent in (
         {"title": "No version", "blocks": []},
+        {"version": 1, "blocks": [{"type": "scores", "scores": {"Ia": 1}}]},
+        {"version": 1, "title": "Empty", "blocks": []},
         {"version": 1, "blocks": [{"text": "no type"}]},
         {"version": 1, "blocks": "scores"},
         {"version": 1, "blocks": [{"type": "meter", "value": float("nan")}]},
@@ -195,3 +199,32 @@ def test_status_when_no_class_is_given():
     results["predicted"] = "AGN"
     titles = [b.get("title") for b in default_summary_card(data, "clf")["blocks"]]
     assert "Status" not in titles
+
+
+def test_served_card():
+    card = {
+        "version": 1,
+        "title": "Mine",
+        "subtitle": "3 detections",
+        "prediction": {"label": "Ia"},
+        "blocks": [
+            {"type": "scores", "scores": {"Ia": 0.9}},
+            {"type": "meter", "value": 0.1},
+            {"type": "curves", "series": []},
+            {"type": "plot", "index": 0},
+        ],
+    }
+    types = lambda c: [b["type"] for b in c["blocks"]]  # noqa: E731
+    assert served_card(card) == card
+    assert types(served_card(card, show_plots=False)) == ["scores", "meter", "curves"]
+    older = served_card(card, full=False)
+    assert types(older) == ["scores", "meter"]
+    assert "subtitle" not in older and older["prediction"] == {"label": "Ia"}
+    assert served_card(None) is None
+
+
+def test_model_light_curve_is_thinned():
+    points = [[i, 18.0, 17.9, 18.1] for i in range(5 * MAX_CURVE_POINTS)]
+    card = default_summary_card({"model_lightcurve": {"ztfg": points}}, "svc")
+    (series,) = blocks_by_type(card)["curves"]["series"]
+    assert len(series["x"]) == MAX_CURVE_POINTS

@@ -14,6 +14,7 @@ MAX_CARD_BYTES = 256_000
 MAX_ROWS = 12
 MAX_TILES = 8
 MAX_SPECTRUM_POINTS = 600
+MAX_CURVE_POINTS = 300
 MAX_PLOTS = 4
 
 
@@ -114,6 +115,8 @@ def _curve_series(model_lightcurve, label=None):
         ]
         if not rows:
             continue
+        # The list endpoint also returns `model_lightcurve` itself, so keep this copy small.
+        rows = rows[:: max(1, -(-len(rows) // MAX_CURVE_POINTS))]
         one = {
             "name": f"{label} {band}" if label else str(band),
             "filter": str(band),
@@ -320,11 +323,15 @@ def card_problem(card):
     """Why a card a service sent cannot be served as is, or None."""
     if card.get("version") != 1:
         return f"unsupported version {card.get('version')!r}"
+    if not isinstance(card.get("title"), str) or not card["title"].strip():
+        return "no title"
     blocks = card.get("blocks", [])
     if not isinstance(blocks, list) or not all(
         isinstance(b, dict) and isinstance(b.get("type"), str) for b in blocks
     ):
         return "blocks must be a list of objects with a type"
+    if not blocks and not isinstance(card.get("prediction"), dict):
+        return "no blocks and no prediction"
     try:
         size = len(json.dumps(card, allow_nan=False))
     except (TypeError, ValueError) as e:
@@ -342,3 +349,22 @@ def analysis_summary_card(data, service_name, num_plots=0):
             return data["summary_card"]
         log(f"summary_card of {service_name} replaced by the default card: {problem}")
     return default_summary_card(data, service_name, num_plots)
+
+
+HISTORY_BLOCKS = ("scores", "bars", "meter")
+
+
+def served_card(card, show_plots=True, full=True):
+    """The card as the API returns it: without figures when the analysis hides its
+    plots, and for an older run only what the run history reads."""
+    if not card:
+        return card
+    blocks = [b for b in card.get("blocks", []) if show_plots or b["type"] != "plot"]
+    if not full:
+        blocks = [b for b in blocks if b["type"] in HISTORY_BLOCKS]
+        card = {
+            k: card[k]
+            for k in ("version", "title", "default", "prediction")
+            if k in card
+        }
+    return {**card, "blocks": blocks}

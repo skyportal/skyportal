@@ -223,7 +223,11 @@ const AnalysisPage = ({
             )}
           {summaryCard && analysis?.status === "completed" && (
             <AnalysisSummaryCard
-              card={summaryCard}
+              // the plots section below shows the figures
+              card={{
+                ...summaryCard,
+                blocks: summaryCard.blocks.filter((b) => b.type !== "plot"),
+              }}
               analysis={analysis}
               analysisResourceType={analysisResourceType}
               defaultOpen
