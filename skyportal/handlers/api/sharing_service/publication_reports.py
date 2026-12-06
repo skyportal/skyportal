@@ -92,12 +92,13 @@ class PublicationReportsHandler(BaseHandler):
             for ann in anns:
                 data = ann.data if isinstance(ann.data, dict) else {}
                 origin = str(ann.origin or "")
+                work_id = data.get("work_id")
                 if origin.startswith(PUBLICATION_DRAFT_PREFIX):
                     ch = data.get("channel") or origin.removeprefix(
                         PUBLICATION_DRAFT_PREFIX
                     )
                     status = data.get("status") or "draft"
-                    row_id = f"source:{ann.obj_id}:{ch}"
+                    row_id = f"source:{ann.obj_id}:{ch}:draft:{ann.author_id}"
                 else:
                     ch = data.get("channel") or "valency"
                     status = (
@@ -106,9 +107,7 @@ class PublicationReportsHandler(BaseHandler):
                         or data.get("url")
                         else (data.get("status") or "published")
                     )
-                    work_id = data.get("work_id") or origin.removeprefix(
-                        VALENCY_ANNOTATION_PREFIX
-                    )
+                    work_id = work_id or origin.removeprefix(VALENCY_ANNOTATION_PREFIX)
                     row_id = f"source:{ann.obj_id}:{ch}:{work_id}"
                 source_records.append(
                     {
@@ -122,7 +121,7 @@ class PublicationReportsHandler(BaseHandler):
                         "draft": data.get("draft"),
                         "review": data.get("review"),
                         "review_gate": data.get("review_gate"),
-                        "work_id": data.get("work_id"),
+                        "work_id": work_id,
                         "url": data.get("url"),
                         "updated_by": data.get("updated_by")
                         or data.get("recorded_by")
@@ -153,12 +152,13 @@ class PublicationReportsHandler(BaseHandler):
                 data = rep.data if isinstance(rep.data, dict) else {}
                 rname = str(rep.report_name or "")
                 dateobs_iso = rep.dateobs.isoformat() if rep.dateobs else ""
+                work_id = data.get("work_id")
                 if rname.startswith(PUBLICATION_DRAFT_PREFIX):
                     ch = data.get("channel") or rname.removeprefix(
                         PUBLICATION_DRAFT_PREFIX
                     )
                     status = data.get("status") or "draft"
-                    row_id = f"gcn:{dateobs_iso}:{ch}"
+                    row_id = f"gcn:{dateobs_iso}:{ch}:draft:{rep.sent_by_id}"
                 else:
                     ch = data.get("channel") or "valency"
                     status = (
@@ -167,9 +167,7 @@ class PublicationReportsHandler(BaseHandler):
                         or data.get("url")
                         else (data.get("status") or "published")
                     )
-                    work_id = data.get("work_id") or rname.removeprefix(
-                        VALENCY_ANNOTATION_PREFIX
-                    )
+                    work_id = work_id or rname.removeprefix(VALENCY_ANNOTATION_PREFIX)
                     row_id = f"gcn:{dateobs_iso}:{ch}:{work_id}"
                 gcn_records.append(
                     {
@@ -183,7 +181,7 @@ class PublicationReportsHandler(BaseHandler):
                         "draft": data.get("draft"),
                         "review": data.get("review"),
                         "review_gate": data.get("review_gate"),
-                        "work_id": data.get("work_id"),
+                        "work_id": work_id,
                         "url": data.get("url"),
                         "updated_by": data.get("updated_by")
                         or data.get("recorded_by")

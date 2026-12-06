@@ -296,12 +296,13 @@ def test_publication_report_row_normalization_and_channel_filtering():
 
     source_rows = [
         {
-            "id": "source:ZTF24lhc:valency",
+            "id": "source:ZTF24lhc:valency:draft:1",
             "scope": "source",
             "resource_id": "ZTF24lhc",
             "channel": "valency",
             "title": "AT 2024lhc Draft",
             "status": "needs_revision",
+            "work_id": "W_123",
             "draft": {"title": "AT 2024lhc Draft", "abstract": "...", "sections": {}},
             "review": {
                 "verdict": "revise",
@@ -310,7 +311,7 @@ def test_publication_report_row_normalization_and_channel_filtering():
             "updated_at": "2026-12-05T10:00:00+00:00",
         },
         {
-            "id": "source:ZTF24lhc:valency",
+            "id": "source:ZTF24lhc:valency:W_123",
             "scope": "source",
             "resource_id": "ZTF24lhc",
             "channel": "valency",

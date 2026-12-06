@@ -1271,13 +1271,19 @@ def normalize_publication_report_rows(
     channel: str | None = None,
 ) -> list[dict[str, Any]]:
     """Merge and deduplicate source and GCN draft/publication rows newest-first."""
-    by_key: dict[tuple[str, str, str], dict[str, Any]] = {}
+    by_key: dict[tuple[str, str, str, str], dict[str, Any]] = {}
 
     def _upsert(row: dict[str, Any]) -> None:
         ch = str(row.get("channel") or "valency")
         if channel and ch != channel:
             return
-        key = (str(row.get("scope") or "source"), str(row.get("resource_id") or ""), ch)
+        work_id = row.get("work_id")
+        key = (
+            str(row.get("scope") or "source"),
+            str(row.get("resource_id") or ""),
+            ch,
+            f"work:{work_id}" if work_id else str(row.get("id") or ""),
+        )
         prev = by_key.get(key)
         if prev is None:
             by_key[key] = dict(row)
