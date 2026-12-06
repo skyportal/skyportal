@@ -1377,7 +1377,7 @@ class SourcePublicationReportHandler(BaseHandler):
         if body.draft_override is not None:
             draft = _normalize_override(body.draft_override)
         elif body.review_channel == "astronote" and (
-            not body.use_assistant or not assistant_enabled(assistant_cfg)
+            not body.use_assistant or not assistant_enabled(cfg)
         ):
             draft = build_astronote_template_draft(
                 facts,
