@@ -474,19 +474,8 @@ const ValencyReportDialog = ({
                       secondary
                       size="small"
                       component="a"
-                      href={`https://gcn.nasa.gov/circulars/new?${new URLSearchParams(
-                        {
-                          subject: (editedDraft.title || "").trim(),
-                          body: [
-                            editedDraft.abstract,
-                            ...Object.values(editedDraft.sections ?? {}),
-                          ]
-                            .map((s) => (s || "").trim())
-                            .filter(Boolean)
-                            .join("\n\n")
-                            .slice(0, 5500),
-                        },
-                      ).toString()}`}
+                      href={result.gcn_circular?.webform_url}
+                      disabled={!result.gcn_circular?.webform_url}
                       target="_blank"
                       rel="noopener noreferrer"
                       endIcon={<OpenInNewIcon />}
