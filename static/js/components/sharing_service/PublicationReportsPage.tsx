@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { Link } from "react-router-dom";
 
 import Alert from "@mui/material/Alert";
@@ -177,8 +177,10 @@ const PublicationReportsPage = () => {
   const [overrideReason, setOverrideReason] = useState("");
   const [feedback, setFeedback] = useState<string | null>(null);
   const [confirmPublishOpen, setConfirmPublishOpen] = useState(false);
+  const activeReportIdRef = useRef<string | null>(null);
 
   const openEditor = (item: PublicationReportItem) => {
+    activeReportIdRef.current = item.id;
     setActiveReport(item);
     setEditedDraft(item.draft ? { ...item.draft } : null);
     setKeywordsText((item.draft?.keywords ?? []).join(", "));
@@ -191,6 +193,7 @@ const PublicationReportsPage = () => {
   };
 
   const closeEditor = () => {
+    activeReportIdRef.current = null;
     setActiveReport(null);
     setEditedDraft(null);
     setFeedback(null);
@@ -218,6 +221,7 @@ const PublicationReportsPage = () => {
     options: { autoRevise?: boolean } = {},
   ) => {
     if (!activeReport) return;
+    const reportId = activeReport.id;
     setFeedback(null);
     const commonPayload: {
       action: "draft" | "review" | "export" | "publish";
@@ -259,6 +263,7 @@ const PublicationReportsPage = () => {
               },
             }).unwrap();
 
+      if (activeReportIdRef.current !== reportId) return;
       setEditedDraft(resp.draft);
       setKeywordsText((resp.draft.keywords ?? []).join(", "));
       setActiveReview(resp.review ?? null);
@@ -284,6 +289,7 @@ const PublicationReportsPage = () => {
       }
       refetch();
     } catch (err: any) {
+      if (activeReportIdRef.current !== reportId) return;
       const msg =
         err?.data?.message || err?.message || `Failed to run ${action}.`;
       if (err?.data?.data?.review) {
