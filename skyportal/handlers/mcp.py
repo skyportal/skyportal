@@ -24,6 +24,7 @@ from urllib.parse import quote, urlencode, urlsplit
 import jsonschema
 from skyportal_py_models.brokers import MAX_ALERT_POSITIONS_RADIUS_ARCSEC
 from tornado.httpclient import AsyncHTTPClient, HTTPRequest
+from tornado.ioloop import IOLoop
 
 from baselayer.app.access import auth_or_token
 from baselayer.log import make_log
@@ -1626,12 +1627,15 @@ async def review_tns_submission(handler, args):
             facts.setdefault("tns_name", src.get("tns_name"))
             if src.get("redshift") is not None:
                 facts.setdefault("redshift", src.get("redshift"))
-    return _review_tns(
-        args["channel"],
-        args["payload"],
-        facts=facts or None,
-        mode=str(args.get("mode") or "gate"),
-        use_agentic_reviewer=bool(args.get("use_agentic_reviewer", False)),
+    return await IOLoop.current().run_in_executor(
+        None,
+        lambda: _review_tns(
+            args["channel"],
+            args["payload"],
+            facts=facts or None,
+            mode=str(args.get("mode") or "gate"),
+            use_agentic_reviewer=bool(args.get("use_agentic_reviewer", False)),
+        ),
     )
 
 
