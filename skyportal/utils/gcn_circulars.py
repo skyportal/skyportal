@@ -941,9 +941,12 @@ def build_gcn_template_draft(
     active_cands = [
         c for c in (facts.get("candidates") or []) if c.get("status") != "rejected"
     ]
-    rejected_cands = [
-        c for c in (facts.get("candidates") or []) if c.get("status") == "rejected"
-    ]
+    if counts:
+        n_active = sum(n for st, n in counts.items() if st != "rejected")
+        n_rejected = counts.get("rejected", 0)
+    else:
+        n_active = len(active_cands)
+        n_rejected = len(facts.get("candidates") or []) - n_active
 
     inst_label = (
         exec_obs[0]["instrument"]
@@ -970,13 +973,13 @@ def build_gcn_template_draft(
     elif archetype == "icecube":
         title = (
             f"{prefix}: Candidate Transients from {inst_label}"
-            if active_cands
+            if n_active
             else f"{prefix}: No Candidate Transients from {inst_label}"
         )
     else:
         title = (
             f"{prefix}: Candidates from {inst_label}"
-            if active_cands
+            if n_active
             else f"{prefix}: {inst_label} Observations"
         )
 
@@ -1033,9 +1036,9 @@ def build_gcn_template_draft(
     abstract = (
         f"{exec_sentence}{loc_bit} "
         f"We summarize {n_cands} crossmatched optical candidate(s): "
-        f"{len(active_cands)} active ({counts.get('confirmed', 0)} confirmed, "
+        f"{n_active} active ({counts.get('confirmed', 0)} confirmed, "
         f"{counts.get('ambiguous', 0)} ambiguous, {counts.get('pending', 0)} pending) "
-        f"and {len(rejected_cands)} rejected."
+        f"and {n_rejected} rejected."
     )
 
     overview = [
@@ -1083,18 +1086,22 @@ def build_gcn_template_draft(
         )
 
     cand_lines = []
-    if active_cands:
+    if n_active:
+        shown = active_cands[:6]
+        names = ", ".join(c.get("tns_name") or c["obj_id"] for c in shown)
+        if n_active > len(shown):
+            names = f"including {names}"
         cand_lines.append(
-            f"{len(active_cands)} active optical counterpart candidate(s) remain inside the "
-            f"localization region ({', '.join(c.get('tns_name') or c['obj_id'] for c in active_cands[:6])})."
+            f"{n_active} active optical counterpart candidate(s) remain inside the "
+            f"localization region ({names})."
         )
     else:
         cand_lines.append(
             "No viable new optical counterpart candidates remain after alert filtering and forced-photometry vetting."
         )
-    if rejected_cands:
+    if n_rejected:
         cand_lines.append(
-            f"{len(rejected_cands)} candidate(s) were disfavored based on pre-trigger forced photometry, "
+            f"{n_rejected} candidate(s) were disfavored based on pre-trigger forced photometry, "
             f"host/spectroscopic distance tension against the localization, or catalog crossmatches."
         )
     if author_notes and author_notes.strip():
@@ -1103,7 +1110,7 @@ def build_gcn_template_draft(
     conclusions = (
         "Continued photometric and spectroscopic follow-up of remaining active candidates "
         "is encouraged to establish or rule out an electromagnetic counterpart."
-        if active_cands
+        if n_active
         else "Based on our executed coverage and vetting, we disfavor the listed rejected candidates as counterparts."
     )
 
