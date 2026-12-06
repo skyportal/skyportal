@@ -604,7 +604,7 @@ const PublicationReportsPage = () => {
             secondary
             size="small"
             disabled={isRunning || !editedDraft}
-            startIcon={<DownloadIcon />}
+            endIcon={<DownloadIcon />}
             onClick={() => runEditorAction("export")}
           >
             Export ZIP
