@@ -136,6 +136,22 @@ const pillSx = {
   whiteSpace: "nowrap",
 } as const;
 
+export const ClassificationPill = ({ children }: { children: ReactNode }) => (
+  <Box
+    component="span"
+    sx={(theme) => ({
+      ...pillSx,
+      color:
+        theme.palette.mode === "dark"
+          ? lighten(theme.palette.primary.main, 0.5)
+          : theme.palette.primary.main,
+      bgcolor: alpha(theme.palette.primary.main, 0.12),
+    })}
+  >
+    {children}
+  </Box>
+);
+
 export const SourceRow = ({
   source,
   testId,
@@ -215,19 +231,7 @@ export const SourceRow = ({
           }}
         >
           {classification && (
-            <Box
-              component="span"
-              sx={(theme) => ({
-                ...pillSx,
-                color:
-                  theme.palette.mode === "dark"
-                    ? lighten(theme.palette.primary.main, 0.5)
-                    : theme.palette.primary.main,
-                bgcolor: alpha(theme.palette.primary.main, 0.12),
-              })}
-            >
-              {classification}
-            </Box>
+            <ClassificationPill>{classification}</ClassificationPill>
           )}
           <Typography
             variant="caption"
