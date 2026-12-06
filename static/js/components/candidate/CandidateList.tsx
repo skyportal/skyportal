@@ -1,4 +1,12 @@
-import { Suspense, lazy, useEffect, useMemo, useRef, useState } from "react";
+import {
+  Fragment,
+  Suspense,
+  lazy,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import type { ReactNode } from "react";
 import type { Theme } from "@mui/material/styles";
 import Box from "@mui/material/Box";
@@ -42,6 +50,7 @@ import { dec_to_dms, ra_to_hours } from "../../units";
 import { MAIN_CHANNEL } from "../comment/channels";
 import ThumbnailList from "../thumbnail/ThumbnailList";
 import EditSourceGroups from "../source/EditSourceGroups";
+import type { FoundByEntry } from "../source/originUtils";
 import SavedGroupChips from "../group/SavedGroupChips";
 import UpdateSourceMPC from "../source/UpdateSourceMPC";
 import SourceGCNCrossmatchList from "../source/SourceGCNCrossmatchList";
@@ -244,6 +253,69 @@ const CandidateTabs = ({ candidate, filterGroups }: CandidateTabsProps) => {
   );
 };
 
+const MAX_FOUND_BY_CHIPS = 3;
+
+const FoundBy = ({ credits }: { credits: FoundByEntry[] }) => {
+  const [expanded, setExpanded] = useState(false);
+  const byBroker = new Map<string, FoundByEntry[]>();
+  for (const credit of credits) {
+    const matches = byBroker.get(credit.broker);
+    if (matches) matches.push(credit);
+    else byBroker.set(credit.broker, [credit]);
+  }
+  if (byBroker.size === 0) return null;
+
+  return (
+    <InfoRow label="Found by:">
+      {[...byBroker].map(([broker, matches]) => {
+        const filters = matches.filter((credit) => credit.filter);
+        const hiddenCount = filters.length - MAX_FOUND_BY_CHIPS;
+        const urls = [
+          ...new Set(matches.map((credit) => credit.url).filter(Boolean)),
+        ] as string[];
+        return (
+          <Fragment key={broker}>
+            <b>{broker}</b>
+            {(expanded ? filters : filters.slice(0, MAX_FOUND_BY_CHIPS)).map(
+              (credit) =>
+                credit.filter_id != null ? (
+                  <Chip
+                    key={credit.filter_id}
+                    size="small"
+                    label={credit.filter}
+                    component={Link}
+                    to={`/filter/${credit.filter_id}`}
+                    clickable
+                  />
+                ) : (
+                  <Chip
+                    key={credit.filter}
+                    size="small"
+                    label={credit.filter}
+                  />
+                ),
+            )}
+            {hiddenCount > 0 && (
+              <Chip
+                size="small"
+                variant="outlined"
+                color="primary"
+                label={expanded ? "Show less" : `+${hiddenCount} more`}
+                onClick={() => setExpanded(!expanded)}
+              />
+            )}
+            {urls.map((url) => (
+              <a key={url} href={url} target="_blank" rel="noopener noreferrer">
+                View on {broker}
+              </a>
+            ))}
+          </Fragment>
+        );
+      })}
+    </InfoRow>
+  );
+};
+
 const CandidateLink = ({ candidate }: { candidate: any }) => (
   <MuiLink
     href={`/source/${candidate.id}`}
@@ -386,27 +458,7 @@ const CandidateInfo = ({
           />
         </InfoRow>
       )}
-      {(candidate.found_by ?? []).map((credit: any) => (
-        <InfoRow
-          key={`${credit.broker}-${credit.filter ?? ""}-${credit.filter_id ?? ""}`}
-          label="Found by:"
-        >
-          <b>{credit.broker}</b>
-          {credit.filter &&
-            (credit.filter_id != null ? (
-              <MuiLink component={Link} to={`/filter/${credit.filter_id}`}>
-                {credit.filter}
-              </MuiLink>
-            ) : (
-              <span>{credit.filter}</span>
-            ))}
-          {credit.url && (
-            <a href={credit.url} target="_blank" rel="noopener noreferrer">
-              View on {credit.broker}
-            </a>
-          )}
-        </InfoRow>
-      ))}
+      <FoundBy key={candidate.id} credits={candidate.found_by ?? []} />
       {candidate.gcn_matches?.length > 0 && (
         <InfoRow
           label="GCN matches:"
