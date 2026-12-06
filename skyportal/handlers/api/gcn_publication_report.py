@@ -708,6 +708,7 @@ class GcnPublicationReportHandler(BaseHandler):
                     get_classifications(crow.obj_id, effective_group_ids, session)
                 )
                 n_pre_trig = 0
+                pre_trig_instruments: list[str] = []
                 try:
                     pre_trig_stmt = Photometry.select(
                         session.user_or_token, mode="read"
@@ -727,6 +728,16 @@ class GcnPublicationReportHandler(BaseHandler):
                         )
                         or 0
                     )
+                    pre_trig_instruments = sorted(
+                        session.scalars(
+                            sa.select(Instrument.name)
+                            .join(
+                                pre_trig_sub,
+                                pre_trig_sub.c.instrument_id == Instrument.id,
+                            )
+                            .distinct()
+                        ).all()
+                    )
                 except Exception:
                     n_pre_trig = 0
                 cand_dicts.append(
@@ -743,6 +754,11 @@ class GcnPublicationReportHandler(BaseHandler):
                         "has_pre_trigger_detection": n_pre_trig > 0,
                         "pre_trigger_detections": (
                             f"{n_pre_trig} pre-trigger detection(s)"
+                            + (
+                                f" ({', '.join(pre_trig_instruments)})"
+                                if pre_trig_instruments
+                                else ""
+                            )
                             if n_pre_trig > 0
                             else None
                         ),
