@@ -389,7 +389,7 @@ def _issue_fields(request, script):
     ]
 
     return {
-        "subject": f"{name} (SkyPortal request {request.id})",
+        "subject": f"{name} ({cfg['app.title']} request {request.id})",
         "description": "\n".join(lines),
         "start_date": Time(payload["start_date"]).datetime.date().isoformat(),
         "due_date": Time(payload["end_date"]).datetime.date().isoformat(),
