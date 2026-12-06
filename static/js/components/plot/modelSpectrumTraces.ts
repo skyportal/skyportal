@@ -31,7 +31,7 @@ export const spectrumKey = (
 
 // Not every service reports the instrument, so the observation time alone
 // finds the spectrum when it is missing.
-const findSourceSpectrum = (source: any, spectra: any[]) => {
+export const findSourceSpectrum = (source: any, spectra: any[]) => {
   const minute = minuteOf(source.observed_at);
   if (!minute) return undefined;
   return spectra.find(
@@ -87,7 +87,7 @@ export interface ModelSpectrumFit {
 }
 
 // |median flux|, used to put a model on the plot's per-spectrum normalized scale.
-const medianAbs = (ys: number[]): number => {
+export const medianAbs = (ys: number[]): number => {
   const finite = ys.filter((y) => Number.isFinite(y));
   if (!finite.length) return 1;
   const sorted = [...finite].sort((a, b) => a - b);
