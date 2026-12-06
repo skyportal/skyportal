@@ -155,7 +155,7 @@ def _make_finding(
     *,
     source: str = "deterministic",
 ) -> dict[str, Any]:
-    sev = severity if severity in VALID_SEVERITIES else "minor"
+    sev = severity if severity in VALID_SEVERITIES else "blocker"
     cat = category if category in VALID_CATEGORIES else "data_integrity"
     return {
         "severity": sev,
@@ -901,6 +901,8 @@ def review_publication(
     revision_instructions = ""
 
     endpoints = _resolve_reviewer_endpoints(assistant_cfg)
+    if use_agentic_reviewer and llm_callable is None and not endpoints:
+        agentic_error = "No reviewer endpoint is configured."
     if use_agentic_reviewer and (llm_callable is not None or endpoints):
         messages = _build_referee_messages(
             channel,
@@ -933,11 +935,16 @@ def review_publication(
         if raw_reply:
             try:
                 parsed = json.loads(_strip_json_fences(raw_reply))
-                if isinstance(parsed, dict):
+                if not isinstance(parsed, dict):
+                    agentic_error = "Reviewer reply is not a JSON object."
+                else:
                     agentic_ran = True
                     v = str(parsed.get("verdict") or "").strip().lower()
                     if v in VALID_VERDICTS:
                         llm_verdict = v
+                    else:
+                        llm_verdict = "revise"
+                        agentic_error = f"Reviewer returned an unknown verdict {v!r}."
                     if (
                         isinstance(parsed.get("summary"), str)
                         and parsed["summary"].strip()
@@ -951,7 +958,7 @@ def review_publication(
                             continue
                         findings.append(
                             _make_finding(
-                                str(item.get("severity") or "minor").lower(),
+                                str(item.get("severity") or "").lower(),
                                 str(item.get("category") or "physics").lower(),
                                 str(item.get("claim") or ""),
                                 str(item.get("evidence") or ""),
@@ -961,6 +968,8 @@ def review_publication(
                         )
             except Exception as exc:
                 agentic_error = f"Failed to parse reviewer JSON: {exc}"
+        elif agentic_error is None:
+            agentic_error = "Reviewer returned an empty reply."
 
     verdict = _derive_verdict(findings, llm_verdict)
     n_blockers = sum(1 for f in findings if f["severity"] == "blocker")
@@ -972,6 +981,7 @@ def review_publication(
         "verdict": verdict,
         "passed": verdict == "approve",
         "deterministic_passed": len(det_blockers) == 0 and len(det_findings) == 0,
+        "agentic_requested": bool(use_agentic_reviewer),
         "agentic_ran": agentic_ran,
         "agentic_error": agentic_error,
         "reviewer_model": reviewer_model,
@@ -1133,12 +1143,16 @@ def evaluate_review_gate(
             else "No review attached.",
         }
 
-    verdict = review.get("verdict") or "approve"
+    verdict = review.get("verdict")
     has_blockers = (
-        verdict == "block" or int((review.get("counts") or {}).get("blocker") or 0) > 0
+        verdict not in ("approve", "revise")
+        or int((review.get("counts") or {}).get("blocker") or 0) > 0
+    )
+    referee_failed = bool(review.get("agentic_requested")) and (
+        not review.get("agentic_ran") or bool(review.get("agentic_error"))
     )
 
-    if not has_blockers:
+    if not has_blockers and not referee_failed:
         return {
             "allowed": True,
             "mode": eff_mode,
@@ -1151,7 +1165,11 @@ def evaluate_review_gate(
             "allowed": True,
             "mode": eff_mode,
             "overridden": False,
-            "reason": "Advisory mode: blocking findings logged as warnings only.",
+            "reason": (
+                "Advisory mode: blocking findings logged as warnings only."
+                if has_blockers
+                else "Advisory mode: the agentic referee did not complete; proceeding on deterministic checks."
+            ),
         }
 
     # Strict gate mode with blocking findings
@@ -1178,6 +1196,12 @@ def evaluate_review_gate(
         for f in (review.get("findings") or [])
         if f.get("severity") == "blocker"
     ]
+    if referee_failed:
+        blocker_claims.insert(
+            0,
+            "agentic referee did not complete"
+            + (f" ({review['agentic_error']})" if review.get("agentic_error") else ""),
+        )
     return {
         "allowed": False,
         "mode": eff_mode,
