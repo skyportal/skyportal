@@ -231,6 +231,7 @@ const PublicationReportsPage = () => {
       auto_revise: boolean;
       override_review: boolean;
       override_reason?: string;
+      target_work_id?: string;
       draft_override?: NonNullable<ReturnType<typeof buildDraftOverride>>;
     } = {
       action,
@@ -242,6 +243,9 @@ const PublicationReportsPage = () => {
     };
     if (overrideReason.trim()) {
       commonPayload.override_reason = overrideReason.trim();
+    }
+    if (activeReport.work_id) {
+      commonPayload.target_work_id = activeReport.work_id;
     }
     const overrideObj = action === "draft" ? undefined : buildDraftOverride();
     if (overrideObj) {

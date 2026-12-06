@@ -145,6 +145,7 @@ export interface PublicationReportActionPayload {
   include_executed_observations?: boolean;
   circular_archetype?: GcnCircularArchetype;
   collaboration_name?: string;
+  target_work_id?: string;
   draft_override?: {
     title: string;
     abstract: string;
