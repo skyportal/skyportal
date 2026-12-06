@@ -73,6 +73,7 @@ from .source_publication_report import (
     _default_authors,
     _derive_draft_status,
     _get_public_group,
+    _merge_referee_review,
     peak_photometry,
     top_classification,
 )
@@ -863,8 +864,7 @@ class GcnPublicationReportHandler(BaseHandler):
                 ),
             )
             if pre_review is not None:
-                review["revisions_applied"] = pre_review.get("revisions_applied", 0)
-                review["review_history"] = pre_review.get("review_history") or []
+                review = _merge_referee_review(review, pre_review)
         else:
             review = None
         review_gate = evaluate_review_gate(

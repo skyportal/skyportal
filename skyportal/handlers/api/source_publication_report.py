@@ -821,6 +821,42 @@ def _derive_draft_status(
     return "approved"
 
 
+_VERDICT_RANK = {"approve": 0, "revise": 1, "block": 2}
+
+
+def _merge_referee_review(
+    review: dict[str, Any], referee_review: dict[str, Any]
+) -> dict[str, Any]:
+    merged = {
+        **review,
+        "agentic_error": referee_review.get("agentic_error"),
+        "revisions_applied": referee_review.get("revisions_applied", 0),
+        "review_history": referee_review.get("review_history") or [],
+    }
+    if not referee_review.get("agentic_ran"):
+        return merged
+    findings = [
+        *review["findings"],
+        *(f for f in referee_review["findings"] if f.get("source") == "agentic"),
+    ]
+    verdict = max(review["verdict"], referee_review["verdict"], key=_VERDICT_RANK.get)
+    return {
+        **merged,
+        "verdict": verdict,
+        "passed": verdict == "approve",
+        "agentic_ran": True,
+        "reviewer_model": referee_review.get("reviewer_model"),
+        "summary": referee_review.get("summary") or review.get("summary"),
+        "counts": {
+            sev: sum(1 for f in findings if f.get("severity") == sev)
+            for sev in ("blocker", "major", "minor")
+        },
+        "findings": findings,
+        "auto_fixable": referee_review.get("auto_fixable", False),
+        "revision_instructions": referee_review.get("revision_instructions") or "",
+    }
+
+
 def _save_publication_draft_record(
     session,
     user: User,
@@ -1489,8 +1525,7 @@ class SourcePublicationReportHandler(BaseHandler):
                 ),
             )
             if pre_review is not None:
-                review["revisions_applied"] = pre_review.get("revisions_applied", 0)
-                review["review_history"] = pre_review.get("review_history") or []
+                review = _merge_referee_review(review, pre_review)
         else:
             review = None
         review_gate = evaluate_review_gate(
