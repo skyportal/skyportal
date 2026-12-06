@@ -677,13 +677,21 @@ class GcnPublicationReportHandler(BaseHandler):
                 )
                 n_pre_trig = 0
                 try:
+                    pre_trig_stmt = Photometry.select(
+                        session.user_or_token, mode="read"
+                    ).where(
+                        Photometry.obj_id == crow.obj_id,
+                        Photometry.mag.isnot(None),
+                        Photometry.mjd < event_mjd,
+                    )
+                    if effective_group_ids:
+                        pre_trig_stmt = pre_trig_stmt.where(
+                            Photometry.groups.any(Group.id.in_(effective_group_ids))
+                        )
+                    pre_trig_sub = pre_trig_stmt.subquery()
                     n_pre_trig = int(
                         session.scalar(
-                            sa.select(sa.func.count(Photometry.id)).where(
-                                Photometry.obj_id == crow.obj_id,
-                                Photometry.mag.isnot(None),
-                                Photometry.mjd < event_mjd,
-                            )
+                            sa.select(sa.func.count(sa.distinct(pre_trig_sub.c.id)))
                         )
                         or 0
                     )
