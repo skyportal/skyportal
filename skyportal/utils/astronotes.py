@@ -583,18 +583,22 @@ def build_astronote_template_draft(
     )
 
     # Extract host photo-z if present in catalog_crossmatches
-    host_photoz: float | None = None
+    host_z: float | None = None
+    host_z_desc = host_z_short = host_z_caveat = ""
     for cm in host_ctx.get("catalog_crossmatches") or []:
         m_pz = re.search(r"photo-z\s*=\s*(\d+(?:\.\d+)?)", str(cm))
         if m_pz:
-            host_photoz = _finite(m_pz.group(1))
+            host_z = float(m_pz.group(1))
+            host_z_short = f"photometric redshift z_phot = {host_z:.3f}"
+            host_z_desc = f"The nearby galaxy has a photometric redshift of z_phot = {host_z:.3f}."
+            host_z_caveat = "photometric-redshift uncertainty"
             break
-    if (
-        host_photoz is None
-        and _finite(host_gal.get("redshift")) is not None
-        and z_spec is None
-    ):
-        host_photoz = _finite(host_gal.get("redshift"))
+    if host_z is None and z_spec is None:
+        host_z = _finite(host_gal.get("redshift"))
+        if host_z is not None:
+            host_z_short = f"catalogued redshift z = {host_z:.4f}"
+            host_z_desc = f"This galaxy has a catalogued redshift of z = {host_z:.4f}."
+            host_z_caveat = "catalogued-redshift uncertainty"
 
     # Title in Anna Ho's concise, informative AstroNote style
     spec_insts = sorted(
@@ -737,20 +741,18 @@ def build_astronote_template_draft(
             )
         else:
             p2_sentences.append(f"The measured redshift is z = {z_spec:.4f}.")
-    elif host_photoz is not None:
-        dl_mpc = (299792.458 / 67.4) * host_photoz * (1.0 + 0.5 * host_photoz)
+    elif host_z is not None:
+        dl_mpc = (299792.458 / 67.4) * host_z * (1.0 + 0.5 * host_z)
         mu = 5.0 * math.log10(max(dl_mpc, 1e-3) * 1e6) - 5.0
         if peak_mag is not None:
             m_imp = peak_mag - mu
             p2_sentences.append(
-                f"The nearby galaxy has a photometric redshift of z_phot = {host_photoz:.3f}. "
+                f"{host_z_desc} "
                 f"If the transient is at the redshift of this galaxy, this implies a peak absolute magnitude "
-                f"of approximately M = {m_imp:.1f} mag (subject to photometric-redshift uncertainty and any observing gaps)."
+                f"of approximately M = {m_imp:.1f} mag (subject to {host_z_caveat} and any observing gaps)."
             )
         else:
-            p2_sentences.append(
-                f"The nearby galaxy has a photometric redshift of z_phot = {host_photoz:.3f}."
-            )
+            p2_sentences.append(host_z_desc)
     else:
         p2_sentences.append(
             "No spectroscopic or catalogued photometric redshift is currently available for a host galaxy."
@@ -858,10 +860,8 @@ def build_astronote_template_draft(
         )
     if z_spec is not None:
         abs_bits.append(f"at z = {z_spec:.4f}")
-    elif host_photoz is not None:
-        abs_bits.append(
-            f"near a galaxy with photometric redshift z_phot = {host_photoz:.3f}"
-        )
+    elif host_z is not None:
+        abs_bits.append(f"near a galaxy with {host_z_short}")
     abstract = ", ".join(abs_bits) + "."
     if host_spec.get("is_featureless"):
         abstract += " Follow-up spectroscopy shows a featureless blue continuum."
