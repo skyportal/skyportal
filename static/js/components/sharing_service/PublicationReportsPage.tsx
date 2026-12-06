@@ -26,6 +26,7 @@ import StyledDataGridBase, {
   FULL_PAGE_HEIGHT,
 } from "../StyledDataGrid";
 import Button from "../Button";
+import ConfirmDeletionDialog from "../ConfirmDeletionDialog";
 import PublicationReviewPanel from "./PublicationReviewPanel";
 import { emptyCell } from "./SharingServiceSubmissionsPage";
 import {
@@ -175,6 +176,7 @@ const PublicationReportsPage = () => {
   const [overrideReview, setOverrideReview] = useState(false);
   const [overrideReason, setOverrideReason] = useState("");
   const [feedback, setFeedback] = useState<string | null>(null);
+  const [confirmPublishOpen, setConfirmPublishOpen] = useState(false);
 
   const openEditor = (item: PublicationReportItem) => {
     setActiveReport(item);
@@ -635,23 +637,36 @@ const PublicationReportsPage = () => {
               Open TNS AstroNote Form
             </Button>
           )}
-          <Button
-            primary
-            size="small"
-            disabled={isRunning || !editedDraft}
-            onClick={() => runEditorAction("publish")}
-          >
-            {isRunning ? (
-              <CircularProgress size={16} color="inherit" />
-            ) : (
-              "Publish"
-            )}
-          </Button>
+          {activeReport?.channel === "valency" && (
+            <Button
+              primary
+              size="small"
+              disabled={isRunning || !editedDraft}
+              onClick={() => setConfirmPublishOpen(true)}
+            >
+              {isRunning ? (
+                <CircularProgress size={16} color="inherit" />
+              ) : (
+                "Publish"
+              )}
+            </Button>
+          )}
           <Button secondary size="small" onClick={closeEditor}>
             Close
           </Button>
         </DialogActions>
       </Dialog>
+      <ConfirmDeletionDialog
+        dialogOpen={confirmPublishOpen}
+        closeDialog={() => setConfirmPublishOpen(false)}
+        deleteFunction={() => {
+          setConfirmPublishOpen(false);
+          runEditorAction("publish");
+        }}
+        resourceName="report"
+        title="Publish to Valency Hub?"
+        message="The edited report is submitted to Valency Hub."
+      />
     </Box>
   );
 };
