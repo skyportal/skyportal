@@ -857,6 +857,28 @@ def _merge_referee_review(
     }
 
 
+def _draft_record_group_ids(user: User, group_ids: list[int]) -> list[int]:
+    if group_ids:
+        return list(dict.fromkeys(group_ids))
+    single_user_group = user.single_user_group
+    return [single_user_group.id] if single_user_group is not None else []
+
+
+def _draft_record_groups(session, group_ids: list[int]) -> list[Group]:
+    groups = (
+        session.scalars(
+            Group.select(session.user_or_token, mode="read").where(
+                Group.id.in_(group_ids)
+            )
+        )
+        .unique()
+        .all()
+    )
+    if not groups or {g.id for g in groups} != set(group_ids):
+        raise ValueError(f"Cannot find one or more groups with IDs: {group_ids}.")
+    return list(groups)
+
+
 def _save_publication_draft_record(
     session,
     user: User,
@@ -867,18 +889,13 @@ def _save_publication_draft_record(
     review_gate: dict[str, Any] | None,
     *,
     status: str,
-    group_ids: list[int] | None = None,
+    group_ids: list[int],
     work_id: str | None = None,
     url: str | None = None,
-) -> dict[str, Any] | None:
-    """Persist the latest source draft and review state on an Annotation for the status page."""
-    target_groups = _resolve_target_groups(session, obj_id, group_ids or [])
-    target_group_ids = [g.id for g in target_groups]
-    if not target_group_ids:
-        return None
-
-    origin = f"{PUBLICATION_DRAFT_PREFIX}{channel}"
-    now_iso = datetime.now(UTC).isoformat()
+) -> dict[str, Any]:
+    """Persist the user's latest source draft and review state on an Annotation for the status page."""
+    groups = _draft_record_groups(session, group_ids)
+    origin = f"{PUBLICATION_DRAFT_PREFIX}{channel}:{user.id}"
     record = {
         "scope": "source",
         "resource_id": obj_id,
@@ -892,48 +909,36 @@ def _save_publication_draft_record(
         "work_id": work_id,
         "url": url,
         "updated_by": user.username,
-        "updated_at": now_iso,
+        "updated_at": datetime.now(UTC).isoformat(),
     }
 
-    ann_session = new_session()
-    try:
-        existing = ann_session.scalar(
-            sa.select(Annotation).where(
-                Annotation.obj_id == obj_id,
-                Annotation.origin == origin,
+    existing = session.scalar(
+        Annotation.select(session.user_or_token, mode="update").where(
+            Annotation.obj_id == obj_id,
+            Annotation.origin == origin,
+        )
+    )
+    if existing is not None:
+        prev = existing.data if isinstance(existing.data, dict) else {}
+        record = {
+            **prev,
+            **record,
+            "work_id": work_id or prev.get("work_id"),
+            "url": url or prev.get("url"),
+        }
+        existing.data = record
+        existing.groups = groups
+    else:
+        session.add(
+            Annotation(
+                obj_id=obj_id,
+                origin=origin,
+                data=record,
+                author_id=user.id,
+                groups=groups,
             )
         )
-        new_groups = (
-            ann_session.scalars(sa.select(Group).where(Group.id.in_(target_group_ids)))
-            .unique()
-            .all()
-        )
-        if existing is not None:
-            prev = existing.data if isinstance(existing.data, dict) else {}
-            merged = {
-                **prev,
-                **record,
-                "work_id": work_id or prev.get("work_id"),
-                "url": url or prev.get("url"),
-            }
-            existing.data = merged
-            existing.groups = list(
-                {g.id: g for g in [*existing.groups, *new_groups]}.values()
-            )
-            record = merged
-        else:
-            ann_session.add(
-                Annotation(
-                    obj_id=obj_id,
-                    origin=origin,
-                    data=record,
-                    author_id=user.id,
-                    groups=new_groups,
-                )
-            )
-        ann_session.commit()
-    finally:
-        ann_session.close()
+    session.commit()
     return record
 
 
@@ -1270,6 +1275,13 @@ class SourcePublicationReportHandler(BaseHandler):
                 public_group = _get_public_group(session)
                 if public_group is not None:
                     effective_group_ids = [public_group.id]
+            record_group_ids = _draft_record_group_ids(
+                self.associated_user_object, effective_group_ids
+            )
+            try:
+                _draft_record_groups(session, record_group_ids)
+            except ValueError as exc:
+                return self.error(str(exc), status=400)
 
             photometry = (
                 get_photometry(obj_id, effective_group_ids, body.stream_ids, session)
@@ -1740,12 +1752,18 @@ class SourcePublicationReportHandler(BaseHandler):
                         status=_derive_draft_status(
                             review, published_status=pub_status
                         ),
-                        group_ids=body.group_ids,
+                        group_ids=record_group_ids,
                         work_id=pub_rec.get("work_id"),
                         url=pub_rec.get("url"),
                     )
             except Exception as exc:
-                log(f"Failed to persist publication draft record for {obj_id}: {exc}")
+                log(
+                    f"Failed to persist publication draft record for {obj_id} "
+                    f"(user {self.associated_user_object.id}): {exc}"
+                )
+                return self.error(
+                    f"Failed to save the draft record: {exc}", data=response_data
+                )
 
         return self.success(data=response_data)
 
