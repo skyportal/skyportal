@@ -3,6 +3,7 @@ import relativeTime from "dayjs/plugin/relativeTime";
 import utc from "dayjs/plugin/utc";
 import Alert from "@mui/material/Alert";
 
+import type { InstrumentFormParams } from "../../ducks/instruments";
 import { statusCategory } from "../followup_request/status";
 
 dayjs.extend(relativeTime);
@@ -24,6 +25,7 @@ const by = (item: any) =>
 export const awaitingItems = (
   source: any,
   instrumentList: any[],
+  instrumentFormParams: InstrumentFormParams,
 ): AwaitingItem[] => {
   const lastHuman = (source.classifications ?? [])
     .filter((classification: any) => !classification.ml)
@@ -41,6 +43,14 @@ export const awaitingItems = (
 
   const requests = (source.followup_requests ?? [])
     .filter((request: any) => {
+      const forms = instrumentFormParams[request.allocation?.instrument_id];
+      if (
+        request.payload?.request_type === "forced_photometry" ||
+        (forms?.formSchemaForcedPhotometry != null && forms.formSchema == null)
+      ) {
+        return false;
+      }
+
       const category = statusCategory(request.status);
       return (
         utcDate(request.created_at).isAfter(

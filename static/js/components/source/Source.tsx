@@ -371,7 +371,7 @@ const SourceContent = ({ source }: SourceContentProps) => {
     [source.duplicates, source.associated_objs],
   );
 
-  const awaiting = awaitingItems(source, instrumentList);
+  const awaiting = awaitingItems(source, instrumentList, instrumentFormParams);
 
   const spectrumAnnotations: any[] = [];
   if (spectra) {
