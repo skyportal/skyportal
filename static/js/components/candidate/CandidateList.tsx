@@ -1,4 +1,12 @@
-import { Suspense, lazy, useEffect, useMemo, useRef, useState } from "react";
+import {
+  Fragment,
+  Suspense,
+  lazy,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import type { ReactNode } from "react";
 import type { Theme } from "@mui/material/styles";
 import Box from "@mui/material/Box";
@@ -104,19 +112,17 @@ const stackShadow = (theme: Theme, size: number) =>
 const InfoRow = ({
   label,
   tooltip,
-  alignItems = "center",
   children,
 }: {
   label: string;
   tooltip?: string;
-  alignItems?: "center" | "baseline";
   children: ReactNode;
 }) => (
   <Box
     sx={{
       display: "flex",
       flexWrap: "wrap",
-      alignItems,
+      alignItems: "center",
       gap: 0.5,
     }}
   >
@@ -247,7 +253,10 @@ const CandidateTabs = ({ candidate, filterGroups }: CandidateTabsProps) => {
   );
 };
 
+const MAX_FOUND_BY_CHIPS = 3;
+
 const FoundBy = ({ credits }: { credits: FoundByEntry[] }) => {
+  const [expanded, setExpanded] = useState(false);
   const byBroker = new Map<string, FoundByEntry[]>();
   for (const credit of credits) {
     const matches = byBroker.get(credit.broker);
@@ -256,75 +265,51 @@ const FoundBy = ({ credits }: { credits: FoundByEntry[] }) => {
   }
   if (byBroker.size === 0) return null;
 
-  const filterLink = (credit: FoundByEntry) =>
-    credit.filter_id != null ? (
-      <MuiLink component={Link} to={`/filter/${credit.filter_id}`}>
-        {credit.filter}
-      </MuiLink>
-    ) : (
-      credit.filter
-    );
-
-  const brokerLink = (broker: string, url: string) => (
-    <a href={url} target="_blank" rel="noopener noreferrer">
-      View on {broker}
-    </a>
-  );
-
   return (
-    <InfoRow label="Found by:" alignItems="baseline">
+    <InfoRow label="Found by:">
       {[...byBroker].map(([broker, matches]) => {
         const filters = matches.filter((credit) => credit.filter);
-        const [firstFilter] = filters;
+        const hiddenCount = filters.length - MAX_FOUND_BY_CHIPS;
         const urls = [
           ...new Set(matches.map((credit) => credit.url).filter(Boolean)),
-        ];
-        const brokerUrl = urls.length === 1 ? urls[0] : null;
-        const showDetails = filters.length > 1 || urls.length > 1;
-
+        ] as string[];
         return (
-          <Box
-            key={broker}
-            sx={{
-              display: "flex",
-              alignItems: "baseline",
-              flexWrap: "wrap",
-              gap: 0.5,
-              mr: 0.5,
-              minWidth: 0,
-              overflowWrap: "anywhere",
-            }}
-          >
-            {showDetails ? (
-              <Box component="details">
-                <Box component="summary" sx={{ cursor: "pointer" }}>
-                  <b>{broker}</b> ({filters.length}{" "}
-                  {filters.length === 1 ? "filter" : "filters"})
-                </Box>
-                <Box component="ul" sx={{ my: 0.5, pl: 2 }}>
-                  {(urls.length > 1 ? matches : filters).map((credit) => (
-                    <li
-                      key={`${credit.filter_id ?? ""}-${credit.filter ?? ""}`}
-                    >
-                      {credit.filter && filterLink(credit)}
-                      {!brokerUrl && credit.url && (
-                        <>
-                          {credit.filter && " · "}
-                          {brokerLink(broker, credit.url)}
-                        </>
-                      )}
-                    </li>
-                  ))}
-                </Box>
-              </Box>
-            ) : (
-              <>
-                <b>{broker}</b>
-                {firstFilter && filterLink(firstFilter)}
-              </>
+          <Fragment key={broker}>
+            <b>{broker}</b>
+            {(expanded ? filters : filters.slice(0, MAX_FOUND_BY_CHIPS)).map(
+              (credit) =>
+                credit.filter_id != null ? (
+                  <Chip
+                    key={credit.filter_id}
+                    size="small"
+                    label={credit.filter}
+                    component={Link}
+                    to={`/filter/${credit.filter_id}`}
+                    clickable
+                  />
+                ) : (
+                  <Chip
+                    key={credit.filter}
+                    size="small"
+                    label={credit.filter}
+                  />
+                ),
             )}
-            {brokerUrl && brokerLink(broker, brokerUrl)}
-          </Box>
+            {hiddenCount > 0 && (
+              <Chip
+                size="small"
+                variant="outlined"
+                color="primary"
+                label={expanded ? "Show less" : `+${hiddenCount} more`}
+                onClick={() => setExpanded(!expanded)}
+              />
+            )}
+            {urls.map((url) => (
+              <a key={url} href={url} target="_blank" rel="noopener noreferrer">
+                View on {broker}
+              </a>
+            ))}
+          </Fragment>
         );
       })}
     </InfoRow>
