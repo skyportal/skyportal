@@ -3,6 +3,27 @@
  * GCN-style Valency Hub analyses via CLI API v1 (/api/cli/v1/*).
  */
 import { skyportalApi } from "../api/skyportalApi";
+import type {
+  GcnCircularArchetype,
+  GcnCircularPayload,
+  PublicationReview,
+  PublicationReviewChannel,
+  PublicationReviewGate,
+  PublicationReviewMode,
+} from "./publicationReports";
+
+export type {
+  GcnCircularArchetype,
+  GcnCircularPayload,
+  PublicationReportDraft,
+  PublicationReportItem,
+  PublicationReportsResponse,
+  PublicationReview,
+  PublicationReviewChannel,
+  PublicationReviewFinding,
+  PublicationReviewGate,
+  PublicationReviewMode,
+} from "./publicationReports";
 
 export interface ValencyRevision {
   version?: number;
@@ -156,7 +177,14 @@ export interface ValencyPublishResult {
 
 export interface ValencyDraftResponse {
   obj_id: string;
-  action: "draft" | "export" | "dry_run" | "publish" | "resolve_integrity";
+  action:
+    | "draft"
+    | "review"
+    | "export"
+    | "dry_run"
+    | "publish"
+    | "submit_gcn"
+    | "resolve_integrity";
   draft: ValencyDraft;
   facts: {
     obj_id: string;
@@ -169,6 +197,9 @@ export interface ValencyDraftResponse {
   valency_toml: string;
   metadata: ValencyMetadata;
   verification?: ValencyVerification;
+  review?: PublicationReview | null;
+  review_gate?: PublicationReviewGate | null;
+  gcn_circular?: GcnCircularPayload | null;
   filename: string;
   dir_name: string;
   size_bytes: number;
@@ -191,7 +222,8 @@ export interface ValencyDraftResponse {
 }
 
 export interface ValencyActionPayload {
-  action: "draft" | "export" | "dry_run" | "publish" | "resolve_integrity";
+  action:
+    "draft" | "review" | "export" | "dry_run" | "publish" | "resolve_integrity";
   group_ids?: number[];
   stream_ids?: number[];
   include_photometry?: boolean;
@@ -203,6 +235,13 @@ export interface ValencyActionPayload {
   include_analysis_plots?: boolean;
   include_agent_comments?: boolean;
   include_literature?: boolean;
+  include_curated_references?: boolean;
+  review_channel?: PublicationReviewChannel;
+  review_mode?: PublicationReviewMode;
+  run_agentic_review?: boolean;
+  auto_revise?: boolean;
+  override_review?: boolean;
+  override_reason?: string;
   analog_query?: string;
   include_lightcurve_plot?: boolean;
   include_color_panel?: boolean;
@@ -269,9 +308,26 @@ export interface ValencyReportStatus {
 }
 
 export interface ValencyReportPayload {
-  action: "draft" | "export" | "dry_run" | "publish" | "resolve_integrity";
+  action:
+    | "draft"
+    | "review"
+    | "export"
+    | "dry_run"
+    | "publish"
+    | "submit_gcn"
+    | "resolve_integrity";
   use_assistant?: boolean;
   include_literature?: boolean;
+  include_curated_references?: boolean;
+  include_executed_observations?: boolean;
+  circular_archetype?: GcnCircularArchetype;
+  collaboration_name?: string;
+  review_mode?: PublicationReviewMode;
+  run_agentic_review?: boolean;
+  auto_revise?: boolean;
+  override_review?: boolean;
+  override_reason?: string;
+  review_channel?: PublicationReviewChannel;
   include_rejected?: boolean;
   include_sample_grid?: boolean;
   max_sources?: number;
@@ -302,7 +358,8 @@ export interface ValencyReportDraft {
 }
 
 export interface ValencyReportResponse {
-  action: "draft" | "export" | "dry_run" | "publish" | "resolve_integrity";
+  action:
+    "draft" | "review" | "export" | "dry_run" | "publish" | "resolve_integrity";
   draft: ValencyReportDraft;
   facts: {
     facts_lines: string[];
@@ -312,6 +369,9 @@ export interface ValencyReportResponse {
   valency_toml: string;
   metadata: ValencyMetadata;
   verification?: ValencyVerification;
+  review?: PublicationReview | null;
+  review_gate?: PublicationReviewGate | null;
+  gcn_circular?: GcnCircularPayload | null;
   has_sample_grid?: boolean;
   filename: string;
   dir_name: string;
@@ -346,9 +406,10 @@ export const valencyApi = skyportalApi.injectEndpoints({
         payload.action === "publish" || payload.action === "resolve_integrity"
           ? [
               { type: "Valency", id: sourceId },
+              { type: "Valency", id: "LIST" },
               { type: "Source", id: sourceId },
             ]
-          : [],
+          : [{ type: "Valency", id: "LIST" }],
     }),
     recordValencyWork: build.mutation<
       ValencyPublication,
@@ -361,6 +422,7 @@ export const valencyApi = skyportalApi.injectEndpoints({
       }),
       invalidatesTags: (_result, _error, { sourceId }) => [
         { type: "Valency", id: sourceId },
+        { type: "Valency", id: "LIST" },
         { type: "Source", id: sourceId },
       ],
     }),
@@ -377,6 +439,7 @@ export const valencyApi = skyportalApi.injectEndpoints({
         method: "POST",
         body: payload,
       }),
+      invalidatesTags: [{ type: "Valency", id: "LIST" }],
     }),
     getGroupValencyStatus: build.query<ValencyReportStatus, string | number>({
       query: (groupId) => `api/groups/${groupId}/valency`,

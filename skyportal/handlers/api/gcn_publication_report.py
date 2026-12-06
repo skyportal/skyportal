@@ -1,15 +1,19 @@
-"""API handler to draft, package, and submit GCN Event multi-messenger follow-up reports to Valency Hub."""
+"""API handler to draft, review, and publish multi-messenger GCN Event reports (GCN Circulars and Valency Hub)."""
 
 from __future__ import annotations
 
 import base64
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
+from statistics import median
 from typing import Any, Literal
 
 import arrow
+import requests
 import sqlalchemy as sa
+from astropy.time import Time
 from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy.orm import selectinload
+from skyportal_py_models.observations import MAX_OBSERVATIONS
+from sqlalchemy.orm import joinedload, selectinload, undefer
 from tornado.ioloop import IOLoop
 
 from baselayer.app.access import auth_or_token, permissions
@@ -17,16 +21,33 @@ from baselayer.app.env import load_env
 from baselayer.log import make_log
 
 from ...models import (
+    ExecutedObservation,
     GcnEvent,
     GcnEventObj,
     GcnReport,
     Group,
+    Instrument,
     Localization,
     Obj,
     ObservationPlanRequest,
+    Photometry,
 )
 from ...utils.assistant import is_enabled as assistant_enabled
+from ...utils.gcn_circulars import (
+    DEFAULT_GCN_BASE_URL,
+    GcnCircularError,
+    build_gcn_webform_url,
+    extract_gcn_event_facts,
+    format_gcn_circular,
+    submit_gcn_circular,
+)
 from ...utils.paper_corner import search_valency_papers, valency_search_enabled
+from ...utils.publication_review import (
+    PUBLICATION_DRAFT_PREFIX,
+    evaluate_review_gate,
+    review_and_revise_draft,
+    review_publication,
+)
 from ...utils.valency import (
     DEFAULT_AI_CREDIT_ROLES,
     VALENCY_DEFAULT_PRIMARY_FIELD,
@@ -42,33 +63,52 @@ from ...utils.valency_reports import (
     GCN_SECTION_ORDER,
     build_gcn_valency_bundle,
     draft_gcn_valency_analysis,
-    extract_gcn_event_facts,
 )
 from ..base import BaseHandler
+from .observation import get_observations
 from .public_pages.public_source_page import get_classifications
-from .valency import (
+from .source_publication_report import (
     VALENCY_ANNOTATION_PREFIX,
-    ValencyAuthor,
-    ValencyDraftOverrides,
+    PublicationAuthor,
+    PublicationDraftOverrides,
     _default_authors,
+    _derive_draft_status,
     _get_public_group,
+    _merge_referee_review,
     peak_photometry,
     top_classification,
 )
 
 _, cfg = load_env()
-log = make_log("api/gcn_valency")
+log = make_log("api/gcn_publication_report")
 
 
-class GcnValencyPostBody(BaseModel):
+class GcnPublicationReportPostBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    action: Literal["draft", "export", "dry_run", "publish", "resolve_integrity"] = (
-        "draft"
-    )
+    action: Literal[
+        "draft",
+        "review",
+        "export",
+        "dry_run",
+        "publish",
+        "submit_gcn",
+        "resolve_integrity",
+    ] = "draft"
     group_ids: list[int] = Field(default_factory=list)
+    review_channel: Literal["valency", "gcn_circular"] = "gcn_circular"
     include_rejected: bool = True
-    include_literature: bool = False
+    include_executed_observations: bool = True
+    circular_archetype: Literal[
+        "auto", "discovery", "vetting", "spectroscopy", "icecube"
+    ] = "auto"
+    collaboration_name: str | None = None
+    include_literature: bool | None = None
+    hub_works_only: bool = False
+    extra_references: list[dict[str, Any]] = Field(
+        default_factory=list,
+        description="Optional extra verified papers/circulars (e.g. from search_literature) to merge into the bibliography.",
+    )
     use_assistant: bool = True
     author_notes: str | None = None
     acknowledgments: str | None = None
@@ -76,17 +116,24 @@ class GcnValencyPostBody(BaseModel):
     primary_field: str = VALENCY_DEFAULT_PRIMARY_FIELD
     secondary_fields: list[str] = Field(default_factory=list)
     topics: list[str] = Field(default_factory=list)
-    authors: list[ValencyAuthor] = Field(default_factory=list)
-    draft_override: ValencyDraftOverrides | None = None
+    authors: list[PublicationAuthor] = Field(default_factory=list)
+    draft_override: PublicationDraftOverrides | None = None
     target_work_id: str | None = None
     submission_id: str | None = None
     finding_id: str | None = None
     integrity_answer: Literal["new_version", "different_work"] | None = None
     integrity_note: str | None = None
     hub_token: str | None = None
+    gcn_access_token: str | None = None
+    include_curated_references: bool = True
+    review_mode: Literal["off", "advisory", "gate"] | None = None
+    run_agentic_review: bool = False
+    auto_revise: bool = False
+    override_review: bool = False
+    override_reason: str | None = None
 
 
-class GcnValencyRecordPutBody(BaseModel):
+class GcnPublicationRecordPutBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     work_ref: str
@@ -95,7 +142,7 @@ class GcnValencyRecordPutBody(BaseModel):
     group_id: int | None = None
 
 
-def _normalize_gcn_override(override: ValencyDraftOverrides) -> dict[str, Any]:
+def _normalize_gcn_override(override: PublicationDraftOverrides) -> dict[str, Any]:
     sections = {
         key: (override.sections.get(key) or "").strip()
         for key, _heading in GCN_SECTION_ORDER
@@ -132,6 +179,82 @@ def _normalize_gcn_override(override: ValencyDraftOverrides) -> dict[str, Any]:
         "assistant_model": override.assistant_model,
         "machine_contribution": mc,
     }
+
+
+def _gcn_draft_record_group_id(user, group_ids: list[int]) -> int | None:
+    if len(set(group_ids)) == 1:
+        return group_ids[0]
+    single_user_group = user.single_user_group
+    return single_user_group.id if single_user_group is not None else None
+
+
+def _gcn_draft_report(session, user, dateobs: datetime, channel: str):
+    return session.scalar(
+        GcnReport.select(session.user_or_token, mode="update").where(
+            GcnReport.dateobs == dateobs,
+            GcnReport.report_name == f"{PUBLICATION_DRAFT_PREFIX}{channel}",
+            GcnReport.sent_by_id == user.id,
+        )
+    )
+
+
+def _save_gcn_draft_record(
+    session,
+    user,
+    dateobs: datetime,
+    channel: str,
+    draft: dict[str, Any],
+    review: dict[str, Any] | None,
+    review_gate: dict[str, Any] | None,
+    *,
+    status: str,
+    group_id: int,
+    work_id: str | None = None,
+    url: str | None = None,
+    gcn_submission: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    dateobs_iso = dateobs.isoformat()
+    record = {
+        "scope": "gcn_event",
+        "resource_id": dateobs_iso,
+        "dateobs": dateobs_iso,
+        "channel": channel,
+        "title": draft.get("title") or dateobs_iso,
+        "status": status,
+        "draft": draft,
+        "review": review,
+        "review_gate": review_gate,
+        "work_id": work_id,
+        "url": url,
+        "updated_by": user.username,
+        "updated_at": datetime.now(UTC).isoformat(),
+    }
+    if gcn_submission is not None:
+        record["gcn_submission"] = gcn_submission
+    existing = _gcn_draft_report(session, user, dateobs, channel)
+    if existing is not None:
+        prev = existing.data if isinstance(existing.data, dict) else {}
+        record = {
+            **prev,
+            **record,
+            "work_id": work_id or prev.get("work_id"),
+            "url": url or prev.get("url"),
+        }
+        existing.data = record
+        existing.group_id = group_id
+    else:
+        session.add(
+            GcnReport(
+                dateobs=dateobs,
+                group_id=group_id,
+                sent_by_id=user.id,
+                report_name=f"{PUBLICATION_DRAFT_PREFIX}{channel}",
+                data=record,
+                published=False,
+            )
+        )
+    session.commit()
+    return record
 
 
 def _record_gcn_publication(
@@ -194,7 +317,95 @@ def _record_gcn_publication(
     return record
 
 
-class GcnValencyAnalysisHandler(BaseHandler):
+async def _executed_observation_stats(
+    session, dateobs: datetime, localization_name: str
+) -> list[dict[str, Any]]:
+    end_date = dateobs + timedelta(days=7)
+    instrument_ids = (
+        ExecutedObservation.select(session.user_or_token, mode="read")
+        .with_only_columns(ExecutedObservation.instrument_id)
+        .where(
+            ExecutedObservation.obstime >= dateobs,
+            ExecutedObservation.obstime <= end_date,
+        )
+        .distinct()
+    )
+    instruments = (
+        (
+            await session.scalars(
+                Instrument.select(
+                    session.user_or_token,
+                    mode="read",
+                    options=[joinedload(Instrument.telescope)],
+                ).where(Instrument.id.in_(instrument_ids))
+            )
+        )
+        .unique()
+        .all()
+    )
+
+    stats: list[dict[str, Any]] = []
+    for instrument in instruments:
+        try:
+            data = await get_observations(
+                session,
+                dateobs,
+                end_date,
+                telescope_name=instrument.telescope.name,
+                instrument_name=instrument.name,
+                localization_dateobs=dateobs,
+                localization_name=localization_name,
+                localization_cumprob=0.9,
+                return_statistics=True,
+                n_per_page=MAX_OBSERVATIONS,
+                page_number=1,
+                sort_by="obstime",
+                sort_order="asc",
+            )
+        except Exception as exc:
+            log(
+                f"Executed observations lookup skipped for {dateobs} / {instrument.name}: {exc}"
+            )
+            continue
+        observations = data["observations"]
+        if not observations:
+            continue
+
+        first_t = min(o["obstime"] for o in observations)
+        by_filt_lim: dict[str, list[float]] = {}
+        field_counts: dict[int, int] = {}
+        exps: list[float] = []
+        for o in observations:
+            if o.get("limmag") is not None and o.get("filt"):
+                by_filt_lim.setdefault(str(o["filt"]), []).append(float(o["limmag"]))
+            if o.get("instrument_field_id") is not None:
+                field_counts[o["instrument_field_id"]] = (
+                    field_counts.get(o["instrument_field_id"], 0) + 1
+                )
+            if o.get("exposure_time") is not None:
+                exps.append(float(o["exposure_time"]))
+        stats.append(
+            {
+                "instrument": instrument.name,
+                "start_utc": first_t.isoformat(),
+                "delay_hours": round((first_t - dateobs).total_seconds() / 3600.0, 2),
+                "probability": data.get("probability"),
+                "area_deg2": data.get("area"),
+                "n_observations": data.get("totalMatches", len(observations)),
+                "n_fields_multi_visit": sum(
+                    1 for cnt in field_counts.values() if cnt >= 2
+                ),
+                "exposure_s": round(median(exps), 1) if exps else None,
+                "median_depth_by_filter": {
+                    f: round(median(vals), 2) for f, vals in by_filt_lim.items() if vals
+                },
+            }
+        )
+    stats.sort(key=lambda s: s["start_utc"])
+    return stats
+
+
+class GcnPublicationReportHandler(BaseHandler):
     @auth_or_token
     async def get(self, dateobs: str):
         """
@@ -274,7 +485,7 @@ class GcnValencyAnalysisHandler(BaseHandler):
         )
 
     @auth_or_token
-    async def post(self, dateobs: str, *, body: GcnValencyPostBody = None):
+    async def post(self, dateobs: str, *, body: GcnPublicationReportPostBody = None):
         """
         ---
         summary: Draft, export, dry-run validate, or submit a GCN Event follow-up report to Valency Hub
@@ -286,7 +497,23 @@ class GcnValencyAnalysisHandler(BaseHandler):
               application/json:
                 schema: Success
         """
-        body = self.parse_body(GcnValencyPostBody)
+        body = self.parse_body(GcnPublicationReportPostBody)
+        if (
+            body.action in ("publish", "resolve_integrity")
+            and body.review_channel != "valency"
+        ):
+            return self.error(
+                f"action='{body.action}' submits to Valency Hub and requires review_channel='valency'.",
+                status=400,
+            )
+        if body.action == "submit_gcn" and body.draft_override is None:
+            return self.error(
+                "action='submit_gcn' requires draft_override with the reviewed text to post.",
+                status=400,
+            )
+        record_channel = (
+            "gcn_circular" if body.action == "submit_gcn" else body.review_channel
+        )
         try:
             dateobs_dt = arrow.get(dateobs).naive
         except Exception as exc:
@@ -302,7 +529,9 @@ class GcnValencyAnalysisHandler(BaseHandler):
                     session.user_or_token,
                     mode="read",
                     options=[
+                        undefer(GcnEvent.circulars),
                         selectinload(GcnEvent.properties),
+                        selectinload(GcnEvent.extractions),
                         selectinload(GcnEvent._tags),
                         selectinload(GcnEvent.localizations).selectinload(
                             Localization.properties
@@ -321,11 +550,32 @@ class GcnValencyAnalysisHandler(BaseHandler):
                 pub = _get_public_group(session)
                 if pub is not None:
                     effective_group_ids = [pub.id]
+            record_group_id = _gcn_draft_record_group_id(
+                self.associated_user_object, body.group_ids
+            )
+            if record_group_id not in {
+                g.id for g in self.current_user.accessible_groups
+            }:
+                return self.error(
+                    f"Cannot save the draft record to group {record_group_id}.",
+                    status=400,
+                )
 
             merged_props: dict[str, Any] = {}
             for prop in event.properties or []:
                 if isinstance(prop.data, dict):
                     merged_props.update(prop.data)
+
+            extraction_dicts: list[dict[str, Any]] = []
+            for ext in event.extractions or []:
+                if isinstance(ext.data, dict):
+                    extraction_dicts.append(
+                        {
+                            "origin": ext.origin,
+                            "circular_id": ext.circular_id,
+                            "data": ext.data,
+                        }
+                    )
 
             event_dict = {
                 "dateobs": event.dateobs,
@@ -334,6 +584,8 @@ class GcnValencyAnalysisHandler(BaseHandler):
                     t.text for t in (event._tags or []) if getattr(t, "text", None)
                 ],
                 "properties": merged_props,
+                "circulars": dict(event.circulars or {}),
+                "extractions": extraction_dicts,
                 "summary": event.summary,
             }
 
@@ -445,6 +697,7 @@ class GcnValencyAnalysisHandler(BaseHandler):
                 ):
                     obj_map[o.id] = o
 
+            event_mjd = float(Time(dateobs_dt, scale="utc").mjd)
             cand_dicts: list[dict[str, Any]] = []
             for crow in cand_rows:
                 obj = obj_map.get(crow.obj_id)
@@ -454,6 +707,39 @@ class GcnValencyAnalysisHandler(BaseHandler):
                 top_cls = top_classification(
                     get_classifications(crow.obj_id, effective_group_ids, session)
                 )
+                n_pre_trig = 0
+                pre_trig_instruments: list[str] = []
+                try:
+                    pre_trig_stmt = Photometry.select(
+                        session.user_or_token, mode="read"
+                    ).where(
+                        Photometry.obj_id == crow.obj_id,
+                        Photometry.mag.isnot(None),
+                        Photometry.mjd < event_mjd,
+                    )
+                    if effective_group_ids:
+                        pre_trig_stmt = pre_trig_stmt.where(
+                            Photometry.groups.any(Group.id.in_(effective_group_ids))
+                        )
+                    pre_trig_sub = pre_trig_stmt.subquery()
+                    n_pre_trig = int(
+                        session.scalar(
+                            sa.select(sa.func.count(sa.distinct(pre_trig_sub.c.id)))
+                        )
+                        or 0
+                    )
+                    pre_trig_instruments = sorted(
+                        session.scalars(
+                            sa.select(Instrument.name)
+                            .join(
+                                pre_trig_sub,
+                                pre_trig_sub.c.instrument_id == Instrument.id,
+                            )
+                            .distinct()
+                        ).all()
+                    )
+                except Exception:
+                    n_pre_trig = 0
                 cand_dicts.append(
                     {
                         "obj_id": crow.obj_id,
@@ -465,13 +751,38 @@ class GcnValencyAnalysisHandler(BaseHandler):
                         "peak_mag": peak_mag,
                         "peak_filter": peak_filter,
                         "classification": top_cls,
+                        "has_pre_trigger_detection": n_pre_trig > 0,
+                        "pre_trigger_detections": (
+                            f"{n_pre_trig} pre-trigger detection(s)"
+                            + (
+                                f" ({', '.join(pre_trig_instruments)})"
+                                if pre_trig_instruments
+                                else ""
+                            )
+                            if n_pre_trig > 0
+                            else None
+                        ),
                         "explanation": crow.explanation,
                         "notes": crow.notes,
                     }
                 )
 
-        literature: list[dict[str, Any]] = []
-        if body.include_literature and valency_search_enabled(cfg):
+        exec_obs_dicts: list[dict[str, Any]] = []
+        if body.include_executed_observations and loc_dicts:
+            async with self.AsyncSession() as asession:
+                exec_obs_dicts = await _executed_observation_stats(
+                    asession, dateobs_dt, loc_dicts[0]["localization_name"]
+                )
+
+        literature: list[dict[str, Any]] = [
+            dict(ref) for ref in body.extra_references if isinstance(ref, dict)
+        ]
+        should_fetch_lit = (
+            valency_search_enabled(cfg)
+            if body.include_literature is None
+            else bool(body.include_literature and valency_search_enabled(cfg))
+        )
+        if should_fetch_lit:
             query = " ".join(
                 str(p)
                 for p in (
@@ -482,12 +793,18 @@ class GcnValencyAnalysisHandler(BaseHandler):
                 if p
             )
             try:
-                literature = await IOLoop.current().run_in_executor(
+                fetched_lit = await IOLoop.current().run_in_executor(
                     None,
                     lambda: search_valency_papers(
-                        cfg, query, mode="semantic", limit=5, include_abstract=True
+                        cfg,
+                        query,
+                        mode="semantic",
+                        limit=5,
+                        hub_works_only=body.hub_works_only,
+                        include_abstract=True,
                     ),
                 )
+                literature.extend(fetched_lit or [])
             except Exception as exc:
                 log(f"GCN literature search skipped for {dateobs}: {exc}")
 
@@ -495,9 +812,14 @@ class GcnValencyAnalysisHandler(BaseHandler):
             event_dict,
             localizations=loc_dicts,
             observation_plans=plan_dicts,
+            executed_observations=exec_obs_dicts,
+            prior_circulars=event_dict.get("circulars"),
+            extractions=extraction_dicts,
             candidates=cand_dicts,
             candidate_status_counts=cand_status_counts,
             literature=literature,
+            include_curated_references=body.include_curated_references,
+            circular_archetype=body.circular_archetype,
         )
         authors = (
             [a.model_dump(exclude_none=True) for a in body.authors]
@@ -525,6 +847,36 @@ class GcnValencyAnalysisHandler(BaseHandler):
                 log(f"GCN Valency assistant drafting failed for {dateobs}: {exc}")
                 return self.error(f"Assistant drafting failed: {exc}", status=502)
 
+        effective_review_mode = str(
+            body.review_mode or valency_cfg.get("review_mode") or "advisory"
+        )
+        use_agentic_reviewer = bool(
+            body.run_agentic_review
+            or body.auto_revise
+            or body.action == "review"
+            or (
+                effective_review_mode == "gate"
+                and bool(valency_cfg.get("agentic_review_on_gate", True))
+            )
+        )
+        if (
+            body.action in ("draft", "review")
+            and body.auto_revise
+            and effective_review_mode != "off"
+        ):
+            draft, pre_review = await IOLoop.current().run_in_executor(
+                None,
+                lambda: review_and_revise_draft(
+                    "gcn_circular",
+                    draft,
+                    facts,
+                    assistant_cfg=assistant_cfg,
+                    max_revisions=1,
+                ),
+            )
+        else:
+            pre_review = None
+
         try:
             bundle = await IOLoop.current().run_in_executor(
                 None,
@@ -543,6 +895,34 @@ class GcnValencyAnalysisHandler(BaseHandler):
         except Exception as exc:
             return self.error(f"Failed to build Valency bundle: {exc}", status=400)
 
+        if effective_review_mode != "off":
+            review = await IOLoop.current().run_in_executor(
+                None,
+                lambda: review_publication(
+                    "gcn_circular",
+                    draft,
+                    facts,
+                    assistant_cfg=assistant_cfg,
+                    use_agentic_reviewer=use_agentic_reviewer and pre_review is None,
+                    n_tables=int(
+                        (bundle.get("verification") or {}).get("n_tables") or 0
+                    ),
+                    n_figures=int(
+                        (bundle.get("verification") or {}).get("n_figures") or 0
+                    ),
+                ),
+            )
+            if pre_review is not None:
+                review = _merge_referee_review(review, pre_review)
+        else:
+            review = None
+        review_gate = evaluate_review_gate(
+            review,
+            mode=effective_review_mode,
+            override_review=body.override_review,
+            override_reason=body.override_reason,
+        )
+
         publisher = get_valency_publisher(
             cfg,
             token_override=body.hub_token,
@@ -557,6 +937,24 @@ class GcnValencyAnalysisHandler(BaseHandler):
             except ValueError:
                 normalized_target = body.target_work_id.strip()
 
+        gcn_base_url = str(
+            (cfg.get("gcn.circular_submitter") or {}).get("base_url")
+            or DEFAULT_GCN_BASE_URL
+        )
+        gcn_formatted = format_gcn_circular(
+            draft,
+            facts,
+            authors=authors,
+            collaboration_name=body.collaboration_name,
+            acknowledgments=body.acknowledgments,
+        )
+        gcn_webform = build_gcn_webform_url(
+            gcn_formatted["subject"],
+            gcn_formatted["body"],
+            base_url=gcn_base_url,
+        )
+        gcn_circular_payload = {**gcn_formatted, **gcn_webform}
+
         target_flag = f" --target {normalized_target}" if normalized_target else ""
         response_data: dict[str, Any] = {
             "dateobs": facts["dateobs"],
@@ -567,6 +965,9 @@ class GcnValencyAnalysisHandler(BaseHandler):
             "valency_toml": bundle["valency_toml"],
             "metadata": bundle["metadata"],
             "verification": bundle["verification"],
+            "review": review,
+            "review_gate": review_gate,
+            "gcn_circular": gcn_circular_payload,
             "filename": bundle["filename"],
             "dir_name": bundle["dir_name"],
             "size_bytes": bundle["size_bytes"],
@@ -584,7 +985,93 @@ class GcnValencyAnalysisHandler(BaseHandler):
                 bundle["bundle_bytes"]
             ).decode("ascii")
 
+        if body.action == "submit_gcn":
+            if not review_gate["allowed"]:
+                return self.error(
+                    review_gate["reason"],
+                    status=422,
+                    data={"review": review, "review_gate": review_gate},
+                )
+            user = self.associated_user_object
+            with self.Session() as session:
+                prior = _gcn_draft_report(session, user, dateobs_dt, record_channel)
+                prior_data = (
+                    prior.data
+                    if prior is not None and isinstance(prior.data, dict)
+                    else {}
+                )
+            prior_submission = prior_data.get("gcn_submission")
+            if prior_submission and prior_data.get("status") == "published":
+                return self.error(
+                    "This draft was already submitted as GCN Circular "
+                    f"{prior_submission.get('circular_id')}; draft or review it again "
+                    "before submitting a new circular.",
+                    status=409,
+                )
+            if review_gate.get("overridden"):
+                log(
+                    f"Review gate overridden for GCN Circular submission on {dateobs} "
+                    f"by {user.username} (user {user.id}): {review_gate.get('override_reason')}"
+                )
+            token = (body.gcn_access_token or "").strip()
+            try:
+                gcn_result = await IOLoop.current().run_in_executor(
+                    None,
+                    lambda: submit_gcn_circular(
+                        gcn_circular_payload["subject"],
+                        gcn_circular_payload["body"],
+                        access_token=token,
+                        event_id=gcn_circular_payload.get("event_id"),
+                        base_url=gcn_base_url,
+                    ),
+                )
+            except GcnCircularError as exc:
+                status = exc.status_code if 400 <= exc.status_code < 600 else 502
+                return self.error(str(exc), status=status)
+            except requests.exceptions.RequestException as exc:
+                log(f"GCN Circular submission failed for {dateobs}: {exc}")
+                return self.error(f"GCN Circular submission failed: {exc}", status=502)
+            response_data["gcn_submit_result"] = gcn_result
+            try:
+                with self.Session() as session:
+                    _save_gcn_draft_record(
+                        session,
+                        user,
+                        dateobs_dt,
+                        record_channel,
+                        draft,
+                        review,
+                        review_gate,
+                        status="published",
+                        group_id=record_group_id,
+                        url=gcn_result.get("url"),
+                        gcn_submission={
+                            "circular_id": gcn_result.get("circular_id"),
+                            "url": gcn_result.get("url"),
+                            "subject": gcn_circular_payload["subject"],
+                            "submitted_by": user.username,
+                            "submitted_at": datetime.now(UTC).isoformat(),
+                            "override_reason": review_gate.get("override_reason"),
+                        },
+                    )
+            except Exception as exc:
+                log(
+                    f"Failed to persist GCN Circular submission for {dateobs} "
+                    f"(user {user.id}): {exc}"
+                )
+                return self.error(
+                    f"GCN Circular {gcn_result.get('circular_id')} was submitted, "
+                    f"but saving the draft record failed: {exc}",
+                    data=response_data,
+                )
+
         if body.action in ("dry_run", "publish", "resolve_integrity"):
+            if body.action == "publish" and not review_gate["allowed"]:
+                return self.error(
+                    review_gate["reason"],
+                    status=422,
+                    data={"review": review, "review_gate": review_gate},
+                )
             is_dry_run = body.action == "dry_run"
             if (
                 body.action in ("dry_run", "resolve_integrity")
@@ -663,10 +1150,39 @@ class GcnValencyAnalysisHandler(BaseHandler):
                         status=publish_result.get("status"),
                     )
 
+        if body.action in ("draft", "review", "export", "publish"):
+            pub_rec = response_data.get("recorded_publication") or {}
+            pub_status = (response_data.get("publish_result") or {}).get("status")
+            try:
+                with self.Session() as session:
+                    _save_gcn_draft_record(
+                        session,
+                        self.associated_user_object,
+                        dateobs_dt,
+                        record_channel,
+                        draft,
+                        review,
+                        review_gate,
+                        status=_derive_draft_status(
+                            review, published_status=pub_status
+                        ),
+                        group_id=record_group_id,
+                        work_id=pub_rec.get("work_id"),
+                        url=pub_rec.get("url"),
+                    )
+            except Exception as exc:
+                log(
+                    f"Failed to persist GCN draft record for {dateobs} "
+                    f"(user {self.associated_user_object.id}): {exc}"
+                )
+                return self.error(
+                    f"Failed to save the draft record: {exc}", data=response_data
+                )
+
         return self.success(data=response_data)
 
     @permissions(["Manage GCNs"])
-    async def put(self, dateobs: str, *, body: GcnValencyRecordPutBody = None):
+    async def put(self, dateobs: str, *, body: GcnPublicationRecordPutBody = None):
         """
         ---
         summary: Record a Valency Hub work permalink on a GCN event
@@ -678,7 +1194,7 @@ class GcnValencyAnalysisHandler(BaseHandler):
               application/json:
                 schema: Success
         """
-        body = self.parse_body(GcnValencyRecordPutBody)
+        body = self.parse_body(GcnPublicationRecordPutBody)
         try:
             dateobs_dt = arrow.get(dateobs).naive
             parsed = parse_valency_work_ref(body.work_ref)

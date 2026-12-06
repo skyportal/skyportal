@@ -154,8 +154,8 @@ from .gcn_event_obj import (
     GCNsAssociatedWithSourceHandler,
 )
 from .gcn_gracedb import GcnGraceDBHandler
+from .gcn_publication_report import GcnPublicationReportHandler
 from .gcn_tach import GcnTachHandler
-from .gcn_valency import GcnValencyAnalysisHandler
 from .group import (
     GroupHandler,
     GroupStreamHandler,
@@ -254,6 +254,7 @@ from .reminder import ReminderHandler
 from .roles import RoleHandler, UserRoleHandler
 from .scout import ScoutEphemerisHandler  # noqa: F401
 from .sharing import SharingHandler
+from .sharing_service.publication_reports import PublicationReportsHandler
 from .sharing_service.sharing_service import SharingServiceHandler
 from .sharing_service.sharing_service_coauthor import (
     SharingServiceCoauthorHandler,
@@ -290,6 +291,7 @@ from .source_groups import SourceGroupsHandler
 from .source_interest import SourceInterestHandler, SourceInterestListHandler
 from .source_labels import SourceLabelsHandler
 from .source_position_search import SourcePositionSearchHandler
+from .source_publication_report import SourcePublicationReportHandler
 from .spatial_catalog import (
     SpatialCatalogASCIIFileHandler,
     SpatialCatalogContainmentHandler,
@@ -337,6 +339,5 @@ from .user import (
 )
 from .user_application import UserApplicationHandler
 from .user_obj_list import UserObjListHandler
-from .valency import ValencyAnalysisHandler
 from .weather import WeatherHandler
 from .webhook import AnalysisWebhookHandler

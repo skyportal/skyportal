@@ -26,6 +26,7 @@ import jsonschema
 import sqlalchemy as sa
 from skyportal_py_models.brokers import MAX_ALERT_POSITIONS_RADIUS_ARCSEC
 from tornado.httpclient import AsyncHTTPClient, HTTPRequest
+from tornado.ioloop import IOLoop
 
 from baselayer.app.access import auth_or_token
 from baselayer.app.models import Token, new_async_session
@@ -127,7 +128,26 @@ present, so it fails every comparison rather than passing them. get_alert_schema
 says which fields those are.
 - prv_candidates and fp_hists describe the sky position, not the object. For a \
 mover, whose objectId changes almost every detection, they are somebody else's \
-history."""
+history.
+
+Drafting and reviewing publication reports (GCN Circulars, TNS AstroNotes, Valency notes):
+
+- Before drafting or revising a GCN Circular, inspect other teams' reports with \
+get_gcn_circulars and get_gcn_event_extractions so you cite prior GCN numbers and \
+do not miss candidates, classifications, or vetting already reported.
+- Before drafting a single-source AstroNote or Valency report, check \
+get_curated_references and (when enabled) search_literature / find_similar_papers / \
+get_citing_papers (including hub_works_only=true for Valency Hub notes), then pass \
+any papers you want cited via extra_references on draft_or_review_source_report or \
+draft_or_review_gcn_circular.
+- TNS AstroNotes should be concise (250-600 words, clean prose paragraphs without \
+Markdown section headings), state J2000 sexagesimal + decimal coordinates and \
+Galactic latitude, note AB mag / Milky Way extinction convention, quote \
+pre-detection upper limits for fast-rise claims, qualify photo-z peak absolute \
+magnitudes conditionally, and include a foreground dwarf nova / CV caveat when a \
+spectrum is featureless without a spectroscopic redshift.
+- Always iterate with action='review' (with run_agentic_review=true when polishing) \
+until blocker/major findings are resolved; external publishing stays human-triggered."""
 
 
 # JSON-RPC / MCP error codes
@@ -1363,6 +1383,304 @@ async def get_gcn_event_comments(handler, args):
 async def post_gcn_event_comment(handler, args):
     dateobs = args.pop("dateobs")
     return await handler.api("POST", f"/api/gcn_event/{dateobs}/comments", body=args)
+
+
+def _compact_publication_response(data: dict) -> dict:
+    """Trim large LaTeX/bundle fields so MCP draft-iteration replies stay concise."""
+    if not isinstance(data, dict):
+        return data
+    facts = data.get("facts") if isinstance(data.get("facts"), dict) else {}
+    return {
+        "action": data.get("action"),
+        "obj_id": data.get("obj_id"),
+        "dateobs": data.get("dateobs"),
+        "draft": data.get("draft"),
+        "review": data.get("review"),
+        "review_gate": data.get("review_gate"),
+        "verification": data.get("verification"),
+        "gcn_circular": data.get("gcn_circular"),
+        "tns_astronote": data.get("tns_astronote"),
+        "circular_archetype": facts.get("circular_archetype"),
+        "prior_gcn_circulars": (
+            facts.get("prior_circulars") or facts.get("prior_gcn_circulars") or []
+        )[:12],
+        "circular_extractions": (facts.get("circular_extractions") or [])[:10],
+        "prior_astronotes": (facts.get("prior_astronotes") or [])[:8],
+        "facts_text": str(facts.get("facts_text") or "")[:6000],
+    }
+
+
+@tool(
+    "get_publication_reports",
+    "List recent Valency, TNS AstroNote, and GCN Circular drafts and published "
+    "reports along with their referee review verdicts, findings, and editable draft text.",
+    {
+        "days": _prop(
+            "integer", "How many days back (default 30).", minimum=1, maximum=365
+        ),
+        "channel": _prop(
+            "string",
+            "Filter by channel: valency, astronote, or gcn_circular.",
+            enum=["valency", "astronote", "gcn_circular"],
+        ),
+    },
+)
+async def get_publication_reports(handler, args):
+    return await handler.api(
+        "GET", "/api/sharing_service/publication_reports", query=args
+    )
+
+
+@tool(
+    "get_curated_references",
+    "Search SkyPortal's verified curated astrophysics citation and paper-summary "
+    "catalog (ZTF O4 GW, IceCube, TDE, LFBOT, GRB, SMBH, radio SSA, pipelines) "
+    "so drafts cite accurate arXiv IDs, bibcodes, and physical takeaways.",
+    {
+        "query": _prop(
+            "string", "Keyword filter (e.g., 'icecube', 'treasuremap', 'tde', 'ssa')."
+        ),
+        "tag": _prop(
+            "string",
+            "Tag filter (e.g., 'class:gw', 'class:icecube', 'class:tde', 'instrument:ztf').",
+        ),
+        "tier": _prop(
+            "string", "Filter by tier: 'method' or 'class'.", enum=["method", "class"]
+        ),
+        "limit": _prop("integer", "Max results (default 15).", minimum=1, maximum=50),
+    },
+)
+async def get_curated_references(handler, args):
+    from ..utils.curated_references import search_curated_references
+
+    refs = search_curated_references(
+        query=args.get("query"),
+        tag=args.get("tag"),
+        tier=args.get("tier"),
+        limit=int(args.get("limit") or 15),
+    )
+    return {"count": len(refs), "references": refs}
+
+
+@tool(
+    "draft_or_review_gcn_circular",
+    "Generate, edit, or run pre-publication referee review on a GCN Circular draft "
+    "for a GCN event (LVK O4 GW or IceCube neutrino). Pulls executed observations, "
+    "prior GCN circulars, pre-trigger forced-photometry checks, and 3D skymap "
+    "distance tension, saves the latest draft to /sharing_services/publication_reports, "
+    "and returns the formatted circular + pre-filled gcn.nasa.gov/circulars/new URL. "
+    "Never submits externally (draft/review only).",
+    {
+        "dateobs": _prop("string", "GCN event dateobs (ISO timestamp)."),
+        "action": _prop(
+            "string",
+            "'draft' to generate from facts, or 'review' to referee/revise draft_override.",
+            enum=["draft", "review"],
+        ),
+        "circular_archetype": _prop(
+            "string",
+            "Circular template: auto, discovery, vetting, spectroscopy, or icecube.",
+            enum=["auto", "discovery", "vetting", "spectroscopy", "icecube"],
+        ),
+        "collaboration_name": _prop(
+            "string",
+            "Optional collaboration attribution (e.g., 'the ZTF and GROWTH collaborations').",
+        ),
+        "author_notes": _prop(
+            "string", "Guidance or edits to incorporate when generating a draft."
+        ),
+        "acknowledgments": _prop(
+            "string", "Optional facility/grant acknowledgments footer."
+        ),
+        "include_rejected": _prop(
+            "boolean", "Include rejected candidates and vetting reasons (default true)."
+        ),
+        "include_executed_observations": _prop(
+            "boolean",
+            "Pull ExecutedObservation coverage/depth stats (default true).",
+        ),
+        "include_curated_references": _prop(
+            "boolean", "Attach curated O4/IceCube citations (default true)."
+        ),
+        "include_literature": _prop(
+            "boolean",
+            "Search Valency Bond / arXiv for related papers (defaults to true when configured).",
+        ),
+        "hub_works_only": _prop(
+            "boolean",
+            "Restrict Valency literature lookup to Valency Hub papers (default false).",
+        ),
+        "extra_references": _prop(
+            "array",
+            "Optional list of extra verified paper dicts {title, authors, year, arxiv_id, bibcode, url, abstract} to merge into the bibliography.",
+            items={"type": "object"},
+        ),
+        "review_mode": _prop(
+            "string",
+            "Review gate mode: advisory, gate, or off (default advisory).",
+            enum=["off", "advisory", "gate"],
+        ),
+        "run_agentic_review": _prop(
+            "boolean", "Run adversarial agentic referee pass in addition to pre-flight."
+        ),
+        "auto_revise": _prop(
+            "boolean", "Run 1 bounded LLM revision pass to fix referee findings."
+        ),
+        "draft_override": _prop(
+            "object",
+            "Edited draft object {title, abstract, sections, keywords, version_notes, draft_mode} to review/save.",
+        ),
+    },
+    required=("dateobs",),
+    writes=True,
+)
+async def draft_or_review_gcn_circular(handler, args):
+    dateobs = args.pop("dateobs")
+    action = args.get("action") or "draft"
+    if action not in ("draft", "review"):
+        return {"error": "MCP tool only permits action='draft' or action='review'."}
+    payload = {**args, "action": action}
+    data = await handler.api(
+        "POST", f"/api/gcn_event/{dateobs}/publication_report", body=payload
+    )
+    return _compact_publication_response(data)
+
+
+@tool(
+    "draft_or_review_source_report",
+    "Generate, edit, or run pre-publication referee review on a single-source "
+    "Valency note, TNS AstroNote, or GCN Circular draft. Persists the draft and "
+    "review verdict to /sharing_services/publication_reports and returns the "
+    "referee findings and pre-filled GCN Web Form URL. Never publishes externally.",
+    {
+        "obj_id": _prop("string", "Source ID."),
+        "action": _prop(
+            "string",
+            "'draft' to generate from facts, or 'review' to referee/revise draft_override.",
+            enum=["draft", "review"],
+        ),
+        "review_channel": _prop(
+            "string",
+            "Target channel: valency, astronote, or gcn_circular (default valency).",
+            enum=["valency", "astronote", "gcn_circular"],
+        ),
+        "author_notes": _prop("string", "Guidance or focus points for drafting."),
+        "astronote_archetype": _prop(
+            "string",
+            "TNS AstroNote archetype when review_channel='astronote': auto, fast_transient, classification, or followup.",
+            enum=["auto", "fast_transient", "classification", "followup"],
+        ),
+        "source_group": _prop(
+            "string",
+            "Optional TNS Source Group attribution (e.g. 'ZTF') for TNS AstroNote formatting.",
+        ),
+        "include_curated_references": _prop(
+            "boolean", "Attach curated method & class citations (default true)."
+        ),
+        "include_literature": _prop(
+            "boolean",
+            "Search Valency Bond / arXiv for direct and analog papers (defaults to true when configured).",
+        ),
+        "analog_query": _prop(
+            "string",
+            "Optional physical-analog literature query (e.g. 'AT2018cow AT2024wpp luminous fast blue optical transient').",
+        ),
+        "hub_works_only": _prop(
+            "boolean",
+            "Restrict Valency literature lookup to Valency Hub papers (default false).",
+        ),
+        "extra_references": _prop(
+            "array",
+            "Optional list of extra verified paper dicts {title, authors, year, arxiv_id, bibcode, url, abstract} to merge into the bibliography.",
+            items={"type": "object"},
+        ),
+        "review_mode": _prop(
+            "string",
+            "Review gate mode: advisory, gate, or off (default advisory).",
+            enum=["off", "advisory", "gate"],
+        ),
+        "run_agentic_review": _prop("boolean", "Run adversarial agentic referee pass."),
+        "auto_revise": _prop(
+            "boolean", "Run 1 bounded LLM revision pass to address referee findings."
+        ),
+        "draft_override": _prop(
+            "object",
+            "Edited draft object {title, abstract, sections, keywords, version_notes, draft_mode} to review/save.",
+        ),
+    },
+    required=("obj_id",),
+    writes=True,
+)
+async def draft_or_review_source_report(handler, args):
+    obj_id = args.pop("obj_id")
+    action = args.get("action") or "draft"
+    if action not in ("draft", "review"):
+        return {"error": "MCP tool only permits action='draft' or action='review'."}
+    payload = {**args, "action": action}
+    data = await handler.api(
+        "POST", f"/api/sources/{obj_id}/publication_report", body=payload
+    )
+    return _compact_publication_response(data)
+
+
+@tool(
+    "review_tns_submission",
+    "Run deterministic + optional agentic pre-publication review on a candidate "
+    "TNS AT discovery report, TNS spectroscopic classification, or TNS AstroNote "
+    "before submission. Read-only: never submits to TNS.",
+    {
+        "channel": _prop(
+            "string",
+            "TNS submission type: tns_report, tns_classification, or astronote.",
+            enum=["tns_report", "tns_classification", "astronote"],
+        ),
+        "payload": _prop(
+            "object",
+            "Candidate TNS payload (e.g. {ra, dec, discovery_mjd, photometry} or "
+            "{classification, redshift, spectrum} or {title, body}).",
+        ),
+        "obj_id": _prop(
+            "string",
+            "Optional SkyPortal source ID to fetch verified redshift/coordinates for cross-checking.",
+        ),
+        "facts": _prop(
+            "object",
+            "Optional pre-extracted source facts dict to cross-check against.",
+        ),
+        "mode": _prop(
+            "string",
+            "Gate enforcement mode: advisory, gate, or off (default gate).",
+            enum=["off", "advisory", "gate"],
+        ),
+        "use_agentic_reviewer": _prop(
+            "boolean",
+            "Run adversarial agentic referee in addition to deterministic pre-flight (default false).",
+        ),
+    },
+    required=("channel", "payload"),
+)
+async def review_tns_submission(handler, args):
+    from ..utils.tns_submission import review_tns_submission as _review_tns
+
+    facts = dict(args.get("facts") or {})
+    obj_id = args.get("obj_id")
+    if obj_id and not facts.get("obj_id"):
+        src = await handler.api("GET", f"/api/sources/{obj_id}")
+        if isinstance(src, dict):
+            facts.setdefault("obj_id", src.get("id") or obj_id)
+            facts.setdefault("tns_name", src.get("tns_name"))
+            if src.get("redshift") is not None:
+                facts.setdefault("redshift", src.get("redshift"))
+    return await IOLoop.current().run_in_executor(
+        None,
+        lambda: _review_tns(
+            args["channel"],
+            args["payload"],
+            facts=facts or None,
+            mode=str(args.get("mode") or "gate"),
+            use_agentic_reviewer=bool(args.get("use_agentic_reviewer", False)),
+        ),
+    )
 
 
 @tool(

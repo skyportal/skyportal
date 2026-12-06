@@ -1,5 +1,6 @@
 import io
 import json
+import math
 import tarfile
 import tomllib
 import zipfile
@@ -1561,3 +1562,463 @@ def test_ngsf_spectral_diagnostics_unpacking():
     assert "O I 7774 14570 km/s" in res["parameters"]["abs_lines"]
     assert "Halpha" in res["parameters"]["host_lines"]
     assert res["parameters"]["balmer_E(B-V)_host"] == "0.301 mag"
+
+
+def test_forced_photometry_outburst_filtering_and_characteristic_duration():
+    """Pre-flare forced-photometry noise spikes are stripped while preserving real outburst & t_1/2."""
+    # Pre-flare 2019-2022 isolated forced-photometry noise spikes.
+    phot = [
+        {"mjd": 58522.5, "mag": 21.5, "magerr": 0.35, "filter": "ztfr", "origin": "fp"},
+        {"mjd": 59309.2, "mag": 21.4, "magerr": 0.32, "filter": "ztfg", "origin": "fp"},
+        {"mjd": 59504.5, "mag": 18.2, "magerr": 0.25, "filter": "ztfr", "origin": "fp"},
+    ]
+    # Sustained 2024 TDE flare peaking at MJD 60500 (mag 18.0), FWHM ~ 60 d obs.
+    for dt in range(-30, 95, 5):
+        mag = 18.0 + 0.75 * ((dt / 30.0) ** 2)
+        phot.append(
+            {
+                "mjd": 60500.0 + dt,
+                "mag": round(mag, 3),
+                "magerr": 0.06,
+                "filter": "ztfg",
+                "instrument_name": "ZTF",
+            }
+        )
+    source = {
+        "id": "ZTF24tde01",
+        "ra": 180.0,
+        "dec": 35.0,
+        "redshift": 0.20,
+        "ebv": 0.02,
+    }
+    facts = extract_source_facts(source, photometry=phot)
+    assert facts["diagnostics"]["n_pre_outburst_filtered"] == 3
+    assert facts["first_detection"]["mjd"] == pytest.approx(60470.0, abs=0.5)
+    assert facts["diagnostics"]["obs_baseline_days"] < 150.0
+
+    cd = facts["diagnostics"]["characteristic_duration"]
+    assert cd is not None
+    assert cd["t_half_obs_days"] == pytest.approx(60.0, rel=0.15)
+    assert cd["t_half_rest_days"] == pytest.approx(50.0, rel=0.15)
+
+    # Phase space renders cleanly using t_1/2.
+    from skyportal.utils.valency import render_phase_space_png
+
+    png = render_phase_space_png("ZTF24tde01", facts)
+    assert png is not None and png[:8] == b"\x89PNG\r\n\x1a\n"
+
+
+def test_jet_break_rejects_rising_turnaround_and_spectra_handles_dict_instrument():
+    """Rising-to-falling peaks do not trigger false jet breaks; dict instruments render cleanly."""
+    from skyportal.utils.valency import _fit_single_band_bpl, render_spectra_png
+
+    # Rising-to-falling curve: alpha1 < 0 before peak, alpha2 > 0 after peak.
+    t0 = 60420.0
+    pts = [
+        (t0 + dt, 19.2 + 0.8 * ((math.log10(dt) - math.log10(60.0)) ** 2), 0.05)
+        for dt in [5, 10, 18, 30, 45, 60, 80, 110, 150, 200, 260, 320]
+    ]
+    assert _fit_single_band_bpl(pts, t0) is None
+
+    # Spectrum with SkyPortal API nested dict in sp["instrument"] must not dump dict text.
+    spec = {
+        "id": 101,
+        "instrument": {
+            "id": 3,
+            "name": "LRIS",
+            "telescope": {"id": 62, "name": "Keck I 10m"},
+        },
+        "observed_at": "2024-07-02T05:00:00",
+        "wavelengths": [3500.0 + 10.0 * i for i in range(400)],
+        "fluxes": [1.0 + 0.01 * math.sin(i / 5.0) for i in range(400)],
+    }
+    facts = extract_source_facts(
+        {"id": "ZTF24spec1", "ra": 250.0, "dec": 30.0, "redshift": 0.2},
+        spectroscopy=[spec],
+    )
+    assert facts["spectroscopy"][0]["instrument"] == "LRIS"
+    assert facts["spectroscopy"][0]["telescope"] == "Keck I 10m"
+    png = render_spectra_png("ZTF24spec1", [spec], redshift=0.2, first_mjd=60450.0)
+    assert png is not None and png[:8] == b"\x89PNG\r\n\x1a\n"
+
+
+def test_tde_blackbody_evolution_boom_thermal_and_substructure():
+    """Blackbody evolution, BOOM thermal ingestion, and precursor/rebrightening detection work end-to-end."""
+    z = 0.19
+    dl_cm = 950.0 * 3.0856775814913673e24
+    c_cgs, h_cgs, kb_cgs = 2.99792458e10, 6.62607015e-27, 1.380649e-16
+
+    def _bb_mag(wave_a: float, temp_k: float, r_cm: float) -> float:
+        nu_rest = (c_cgs / (wave_a * 1e-8)) * (1.0 + z)
+        x = (h_cgs * nu_rest) / (kb_cgs * temp_k)
+        b_nu = (2.0 * h_cgs * (nu_rest**3) / (c_cgs**2)) / math.expm1(x)
+        l_nu = 4.0 * (math.pi**2) * (r_cm**2) * b_nu
+        f_nu = l_nu * (1.0 + z) / (4.0 * math.pi * (dl_cm**2))
+        return -2.5 * math.log10(f_nu) - 48.6
+
+    phot = []
+    # Precursor (day +2 peaking at ~19.5 -> dipping to ~21.2 at day +8),
+    # main flare (day +45 peaking at ~18.0 with UVOT),
+    # decline (day +150), and late rebrightening (day +340).
+    schedule = [
+        (60462.0, 19.5, None),
+        (60465.0, 20.4, None),
+        (60469.0, 21.3, None),
+        (60485.0, 19.6, None),
+        (60495.0, 18.6, None),
+        (60505.0, 18.0, (20000.0, 2.0e15)),
+        (60520.0, 18.2, (19500.0, 1.8e15)),
+        (60550.0, 18.7, None),
+        (60600.0, 19.3, (18000.0, 1.3e15)),
+        (60720.0, 21.2, None),
+        (60750.0, 21.3, None),
+        (60810.0, 20.2, None),
+        (60830.0, 20.1, None),
+    ]
+    uv_bands = [
+        ("uvot::uvw2", 2030.0),
+        ("uvot::uvm2", 2231.0),
+        ("uvot::uvw1", 2634.0),
+        ("ztfg", 4770.0),
+        ("ztfr", 6231.0),
+    ]
+    for mjd, g_mag, bb_spec in schedule:
+        phot.append({"mjd": mjd, "mag": g_mag, "magerr": 0.06, "filter": "ztfg"})
+        if bb_spec is not None:
+            t_k, r_cm = bb_spec
+            for filt, wa in uv_bands:
+                if filt == "ztfg":
+                    continue
+                phot.append(
+                    {
+                        "mjd": mjd + 0.1,
+                        "mag": round(_bb_mag(wa, t_k, r_cm), 3),
+                        "magerr": 0.06,
+                        "filter": filt,
+                    }
+                )
+
+    annotations = [
+        {
+            "origin": "boom:lightcurve_fitting",
+            "data": {
+                "thermal_log_temp_peak": 4.30,
+                "thermal_cooling_rate": -0.0004,
+                "thermal_chi2": 1.2,
+            },
+        }
+    ]
+    source = {"id": "ZTF24kmq_syn", "ra": 180.6, "dec": 35.4, "redshift": z, "ebv": 0.0}
+    facts = extract_source_facts(source, photometry=phot, annotations=annotations)
+    diag = facts["diagnostics"]
+    bb_evo = diag["blackbody_evolution"]
+    assert bb_evo is not None
+    assert bb_evo["n_uv_epochs"] >= 3
+    assert bb_evo["n_fixed_tbb_epochs"] >= 2
+    assert bb_evo["peak_temperature_k"] == pytest.approx(20000.0, rel=0.25)
+    assert bb_evo["boom_thermal"]["temp_peak_k"] == pytest.approx(19952.6, rel=0.02)
+
+    sub = diag["substructure"]
+    assert sub["precursor"] is not None
+    assert sub["precursor"]["significance_sigma"] >= 3.0
+    assert sub["rebrightening"] is not None
+    assert sub["rebrightening"]["amplitude_mag"] >= 0.8
+
+    draft = build_template_draft(facts)
+    bundle = build_valency_bundle(draft, facts, photometry=phot)
+    assert bundle["has_blackbody_evolution_plot"] is True
+    assert bundle["has_precursor_plot"] is True
+    assert "figures/blackbody_evolution.png" in bundle["latex"]
+    assert "figures/precursor_flux.png" in bundle["latex"]
+
+
+def test_tde_host_decomposition_smbh_xray_variability_and_multi_source():
+    """Host+BB decomposition, SMBH scaling, rapid X-ray variability, FP check, and multi-source comparison."""
+    from skyportal.utils.valency import build_multi_source_comparison
+
+    z = 0.2045
+    w_rest = [3100.0 + 8.0 * i for i in range(520)]
+    w_obs = [w * (1.0 + z) for w in w_rest]
+    # Synthetic passive red host (flat-red continuum) + 20,000 K TDE blackbody at early epochs.
+    host_flux = [1e-16 * ((w / 5000.0) ** 0.7) for w in w_rest]
+
+    def _bb_flam(w: float, t_k: float) -> float:
+        x = 1.438776877e8 / (w * t_k)
+        xp = 1.438776877e8 / (5000.0 * t_k)
+        return math.exp(
+            -5.0 * math.log(w / 5000.0)
+            - math.log(math.expm1(x))
+            + math.log(math.expm1(xp))
+        )
+
+    specs = [
+        {
+            "id": 1,
+            "instrument_name": "LRIS",
+            "observed_at": "2024-07-02T05:00:00",
+            "wavelengths": w_obs,
+            "fluxes": [
+                h + 1.2e-16 * _bb_flam(w, 20000.0) for h, w in zip(host_flux, w_rest)
+            ],
+        },
+        {
+            "id": 2,
+            "instrument_name": "KAST",
+            "observed_at": "2024-08-28T05:00:00",
+            "wavelengths": w_obs,
+            "fluxes": [
+                h + 0.6e-16 * _bb_flam(w, 18000.0) for h, w in zip(host_flux, w_rest)
+            ],
+        },
+        {
+            "id": 3,
+            "instrument_name": "LRIS",
+            "observed_at": "2025-06-01T05:00:00",
+            "wavelengths": w_obs,
+            "fluxes": host_flux,
+        },
+    ]
+
+    # X-ray photometry showing a 3x change in 2 hours (0.083 d) + hard Gamma=2.1 + deep VLA radio limit.
+    # Convert 1e-12 erg/s/cm^2 at 2 keV (~4.84e17 Hz) to AB mag via f_nu = nu*F_nu / nu.
+    def _xray_mag(nu_f_nu_cgs: float) -> float:
+        f_nu = nu_f_nu_cgs / 4.835978e17
+        return -2.5 * math.log10(f_nu) - 48.6
+
+    phot = [
+        {"mjd": 60430.0, "mag": 19.2, "magerr": 0.05, "filter": "ztfg"},
+        {"mjd": 60500.0, "mag": 19.0, "magerr": 0.05, "filter": "ztfg"},
+        {
+            "mjd": 60510.00,
+            "mag": _xray_mag(5.0e-13),
+            "magerr": 0.12,
+            "filter": "swiftxrt",
+            "photon_index": 2.1,
+        },
+        {
+            "mjd": 60510.08,
+            "mag": _xray_mag(1.6e-12),
+            "magerr": 0.12,
+            "filter": "swiftxrt",
+            "photon_index": 2.0,
+        },
+        {
+            "mjd": 60520.0,
+            "mag": None,
+            "limiting_mag": 21.8,  # ~7 uJy at 6 GHz -> L_R << J1644
+            "filter": "radio-6GHz",
+        },
+    ]
+
+    source = {
+        "id": "ZTF24lhc_syn",
+        "tns_name": "AT 2024lhc",
+        "ra": 252.7,
+        "dec": 32.8,
+        "redshift": z,
+        "ebv": 0.02,
+    }
+    facts = extract_source_facts(
+        source,
+        photometry=phot,
+        spectroscopy=specs,
+        host_properties={
+            "sigma_star_km_s": 230.5,
+            "sigma_star_err_km_s": 19.8,
+            "log_m_gal": 11.39,
+        },
+        annotations=[{"origin": "allwise", "data": {"w1mpro": 14.28, "w2mpro": 13.99}}],
+    )
+
+    smbh = facts["smbh"]
+    assert smbh["log_mbh_sigma"] == pytest.approx(8.76, abs=0.02)
+    assert smbh["log_mbh_mgal"] == pytest.approx(8.81, abs=0.02)
+    assert smbh["exceeds_schwarzschild_hills_mass"] is True
+
+    host_spec = facts["host_spectroscopy"]
+    assert host_spec is not None
+    assert host_spec["is_featureless"] is True
+    assert host_spec["oiii_5007_detected"] is False
+    assert host_spec["radiative_agn_ruled_out"] is True
+
+    xrt = facts["xray_radio_diagnostics"]
+    assert xrt is not None
+    assert xrt["xray_variability"]["min_dt_rest_hours"] < 2.5
+    assert xrt["xray_variability"]["r_x_upper_limit_rg"] < 15.0
+    assert xrt["xray_spectral_state"]["state"] == "hard/coronal"
+    assert xrt["radio_jet_constraints"]["j1644_like_jet_disfavored"] is True
+
+    # Multi-source comparison bundle compiles cleanly and includes population plot.
+    facts2 = dict(facts)
+    facts2["obj_id"] = "ZTF24kmq_syn"
+    facts2["tns_name"] = "AT 2024kmq"
+    facts2["diagnostics"] = {
+        "blackbody_evolution": {
+            "peak_log_l_bb": 44.7,
+            "peak_log_r_bb": 15.25,
+            "peak_temperature_k": 20000.0,
+        },
+        "characteristic_duration": {"t_half_rest_days": 62.0},
+        "substructure": {
+            "precursor": {"filter": "ztfg"},
+            "rebrightening": {"filter": "sdssg"},
+        },
+    }
+    facts["diagnostics"]["blackbody_evolution"] = {
+        "peak_log_l_bb": 44.4,
+        "peak_log_r_bb": 15.0,
+        "peak_temperature_k": 21000.0,
+    }
+    comp = build_multi_source_comparison([facts2, facts])
+    assert comp["has_population_plot"] is True
+    assert "figures/tde_population.png" in comp["files"]
+    assert "AT 2024kmq" in comp["latex"] and "AT 2024lhc" in comp["latex"]
+    assert comp["bimodality"]["TDE-featureless_log_l_bb"]["is_bimodal"] is True
+
+
+def test_lfbot_uv_separation_double_peaked_emission_and_radio_ssa():
+    """UV/optical spectrum separation, E_rad/v_ph/NIR excess, double-peaked Halpha, SF host, and radio SSA."""
+    z = 0.0868
+    c_km_s = 299792.458
+
+    # 1. Optical + HST/COS FUV spectra + late-time double-peaked Halpha (0 & -6600 km/s) + SF host lines.
+    w_opt_rest = [3400.0 + 5.0 * i for i in range(900)]
+    w_opt_obs = [w * (1.0 + z) for w in w_opt_rest]
+    w_uv_obs = [1150.0 + 3.0 * i for i in range(400)]
+
+    def _gauss(w: float, center: float, sig: float, amp: float) -> float:
+        return amp * math.exp(-0.5 * ((w - center) / sig) ** 2)
+
+    ha_blue = 6562.8 * (1.0 - 6600.0 / c_km_s)
+    late_flux = [
+        1e-16
+        * (
+            1.0
+            + _gauss(w, 6562.8, 20.0, 0.35)
+            + _gauss(w, ha_blue, 20.0, 0.32)
+            + _gauss(w, 5875.6 * (1.0 - 6600.0 / c_km_s), 18.0, 0.25)
+        )
+        for w in w_opt_rest
+    ]
+    sf_host_flux = [
+        1e-16
+        * (
+            1.0
+            + _gauss(w, 4861.3, 2.2, 0.50)
+            + _gauss(w, 5006.8, 2.2, 1.40)
+            + _gauss(w, 6562.8, 2.5, 1.75)
+            + _gauss(w, 6583.5, 2.5, 0.45)
+        )
+        for w in w_opt_rest
+    ]
+    specs = [
+        {
+            "id": 10,
+            "instrument_name": "SEDM",
+            "observed_at": "2024-09-26T10:00:00",
+            "wavelengths": [3800.0 + 25.0 * i for i in range(200)],
+            "fluxes": [1e-15] * 200,
+        },
+        {
+            "id": 11,
+            "instrument_name": "COS",
+            "observed_at": "2024-10-16T10:00:00",
+            "wavelengths": w_uv_obs,
+            "fluxes": [2e-15 * ((w / 1500.0) ** -2.0) for w in w_uv_obs],
+        },
+        {
+            "id": 12,
+            "instrument_name": "LRIS",
+            "observed_at": "2024-11-08T10:00:00",
+            "wavelengths": w_opt_obs,
+            "fluxes": late_flux,
+        },
+        {
+            "id": 13,
+            "instrument_name": "FORS2_VLT",
+            "observed_at": "2024-11-21T10:00:00",
+            "wavelengths": w_opt_obs,
+            "fluxes": late_flux,
+        },
+        {
+            "id": 14,
+            "instrument_name": "KCWI",
+            "observed_at": "2025-01-01T10:00:00",
+            "wavelengths": w_opt_obs,
+            "fluxes": sf_host_flux,
+        },
+    ]
+
+    # 2. Multi-epoch VLA/ALMA radio SSA detections at +30 d (peak ~55 GHz, 1.8 mJy)
+    # and +70 d (peak ~18 GHz, 1.7 mJy), plus optical detections for t0.
+    def _mjy_to_ab(f_mjy: float) -> float:
+        return -2.5 * math.log10(f_mjy * 1e-26) - 48.6
+
+    def _ssa_mjy(nu_ghz: float, nup: float, fp: float) -> float:
+        return (
+            fp
+            * (((nu_ghz / nup) ** -3.75 + (nu_ghz / nup) ** 1.5) ** (-1.0 / 1.5))
+            * (2.0 ** (1.0 / 1.5))
+        )
+
+    phot = [
+        {"mjd": 60578.44, "mag": 20.8, "magerr": 0.1, "filter": "ztfg"},
+        {"mjd": 60580.65, "mag": 16.4, "magerr": 0.04, "filter": "ztfg"},
+    ]
+    for dt_obs, nup, fp in ((33.0, 55.0, 1.8), (72.0, 18.0, 1.7)):
+        for nu in (6.0, 15.0, 33.0, 100.0, 200.0):
+            phot.append(
+                {
+                    "mjd": 60578.44 + dt_obs,
+                    "mag": _mjy_to_ab(_ssa_mjy(nu * (1.0 + z), nup, fp)),
+                    "magerr": 0.08,
+                    "filter": f"radio-{nu:.0f}GHz",
+                }
+            )
+
+    source = {
+        "id": "ZTF24wpp_syn",
+        "tns_name": "AT 2024wpp",
+        "ra": 40.52,
+        "dec": -16.96,
+        "redshift": z,
+        "ebv": 0.026,
+    }
+    facts = extract_source_facts(
+        source,
+        photometry=phot,
+        spectroscopy=specs,
+        classifications=[{"classification": "FBOT", "probability": 1.0, "ml": False}],
+    )
+
+    # Nuclear AGN check is NOT misapplied to an FBOT; SF host diagnostics run instead.
+    host_spec = facts["host_spectroscopy"]
+    assert host_spec["is_nuclear_or_tde"] is False
+    assert host_spec["radiative_agn_ruled_out"] is None
+    hsf = host_spec["host_star_formation"]
+    assert hsf is not None
+    assert "Halpha" in hsf["lines_detected"]
+    assert hsf["balmer_av_mag"] is not None
+    assert hsf["metallicity_12_log_oh_o3n2"] is not None
+
+    # Double-peaked Halpha emission recovered at 0 & -6600 km/s.
+    lep = facts["late_emission_profiles"]
+    assert lep is not None
+    ha = next(line for line in lep["lines"] if line["line"] == "Halpha")
+    assert ha["double_peaked"] is True
+    assert ha["velocity_separation_km_s"] == pytest.approx(6600.0, abs=600.0)
+
+    # Multi-epoch Chevalier SSA radio shock evolution recovered (~0.1-0.3c, declining n_e(R)).
+    ssa = facts["radio_ssa_evolution"]
+    assert ssa is not None
+    assert ssa["n_epochs"] == 2
+    assert 0.05 <= ssa["median_beta_sh"] <= 0.6
+    assert ssa["csm_density_slope_s"] is not None and ssa["csm_density_slope_s"] > 1.0
+
+    # Dedicated UV spectrum & late emission profile figures generated and wired into LaTeX.
+    draft = build_template_draft(facts)
+    bundle = build_valency_bundle(draft, facts, photometry=phot, spectroscopy=specs)
+    assert bundle["has_uv_spectrum_plot"] is True
+    assert bundle["has_late_emission_profiles_plot"] is True
+    assert "figures/uv_spectrum.png" in bundle["latex"]
+    assert "figures/late_emission_profiles.png" in bundle["latex"]

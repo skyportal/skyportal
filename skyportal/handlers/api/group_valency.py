@@ -37,9 +37,13 @@ from ...utils.valency_reports import (
 )
 from ..base import BaseHandler
 from .public_pages.public_source_page import get_classifications, get_photometry
-from .valency import (
-    ValencyAuthor,
-    ValencyDraftOverrides,
+from .source_publication_report import (
+    PublicationAuthor as ValencyAuthor,
+)
+from .source_publication_report import (
+    PublicationDraftOverrides as ValencyDraftOverrides,
+)
+from .source_publication_report import (
     _default_authors,
     _get_public_group,
     peak_photometry,
