@@ -397,6 +397,7 @@ def test_gcn_circular_formatting_webform_url_and_token_validation():
         },
         {
             "primary_alias": "S261205a",
+            "event_name": "S261205a",
             "literature": [
                 {
                     "authors": ["E. C. Bellm"],

@@ -18,6 +18,7 @@ from __future__ import annotations
 import base64
 import json
 import math
+import re
 from datetime import datetime
 from typing import Any
 from urllib.parse import urlencode
@@ -34,6 +35,42 @@ DEFAULT_GCN_BASE_URL = "https://gcn.nasa.gov"
 DEFAULT_GCN_TOKEN_URL = "https://auth.gcn.nasa.gov/oauth2/token"
 GCN_SUBMITTER_SCOPE = "gcn.nasa.gov/circular-submitter"
 _MAX_WEBFORM_URL_CHARS = 7500
+_ICECUBE_ALIAS_RE = re.compile(r"^(?:IceCube-?|IC)(\d{6}[A-Z]{1,2})$", re.IGNORECASE)
+_ICECUBE_NAME_RE = re.compile(r"\bIceCube-(\d{6}[A-Z]{1,2})\b", re.IGNORECASE)
+_LVK_SUPEREVENT_RE = re.compile(r"^[MT]?S\d{6}[a-z]{1,3}$")
+
+
+def gcn_event_name(
+    aliases: list[str] | None,
+    *,
+    tags: list[str] | None = None,
+    circulars: dict[str, str] | list[dict[str, Any]] | None = None,
+) -> str | None:
+    """GCN designation of an event (S240422ed, IceCube-250708A, GRB 260604C), or None."""
+    names = [str(a).strip() for a in aliases or [] if a and str(a).strip()]
+    for alias in names:
+        if alias.upper().startswith("IGWN#"):
+            return alias.split("#", 1)[1]
+    for alias in names:
+        if m := _ICECUBE_ALIAS_RE.match(alias):
+            return f"IceCube-{m.group(1).upper()}"
+    if any(str(t).lower() in ("icecube", "neutrino") for t in tags or []):
+        subjects = (
+            circulars.values()
+            if isinstance(circulars, dict)
+            else [c.get("subject") for c in circulars or [] if isinstance(c, dict)]
+        )
+        for subject in subjects:
+            if m := _ICECUBE_NAME_RE.search(str(subject or "")):
+                return f"IceCube-{m.group(1).upper()}"
+    return next((a for a in names if "#" not in a), None)
+
+
+def gcn_event_label(name: str | None) -> str | None:
+    """Event name as it opens a GCN Circular subject (LIGO/Virgo/KAGRA S240422ed)."""
+    if name and _LVK_SUPEREVENT_RE.match(name):
+        return f"LIGO/Virgo/KAGRA {name}"
+    return name
 
 
 class GcnCircularError(RuntimeError):
@@ -155,8 +192,7 @@ def format_gcn_circular(
         target = (
             facts.get("tns_name")
             or facts.get("obj_id")
-            or facts.get("primary_alias")
-            or facts.get("dateobs")
+            or facts.get("event_label")
             or "Transient"
         )
         subject = f"{target}: SkyPortal Follow-up Observations"
@@ -223,12 +259,14 @@ def format_gcn_circular(
         blocks.append(acknowledgments.strip())
 
     body = "\n\n".join(blocks).strip()
-    event_id = facts.get("primary_alias") or None
+    event_id = facts.get("event_name")
     if not event_id and facts.get("gcn_events"):
         first_g = facts["gcn_events"][0]
-        aliases = first_g.get("aliases") or []
-        if aliases:
-            event_id = str(aliases[0])
+        event_id = gcn_event_name(
+            first_g.get("aliases"),
+            tags=first_g.get("tags"),
+            circulars=first_g.get("circulars"),
+        )
 
     return {
         "subject": subject,
@@ -759,8 +797,23 @@ def extract_gcn_event_facts(
             }
         )
 
-    primary_alias = aliases[0] if aliases else dateobs
-    lines = [f"GCN Event: {dateobs} (archetype: {archetype})"]
+    event_name = gcn_event_name(aliases, tags=tags, circulars=circular_summaries)
+    if event_name:
+        event_label = gcn_event_label(event_name)
+        lines = [f"GCN Event: {event_label} at {dateobs} UTC (archetype: {archetype})"]
+    else:
+        tag_set = {t.lower() for t in tags}
+        if archetype == "icecube":
+            kind = "IceCube neutrino alert"
+        elif tag_set & {"gw", "bns", "nsbh", "bbh", "lvc", "lvk"}:
+            kind = "LIGO/Virgo/KAGRA alert"
+        elif "grb" in tag_set:
+            kind = "GRB trigger"
+        else:
+            kind = "GCN trigger"
+        event_label = f"{kind} of {dateobs} UTC"
+        lines = [f"GCN Event: {event_label} (archetype: {archetype})"]
+    primary_alias = event_name or event_label
     if aliases:
         lines.append(f"Aliases: {', '.join(aliases)}")
     if tags:
@@ -905,6 +958,8 @@ def extract_gcn_event_facts(
         "scope": "gcn_event",
         "dateobs": dateobs,
         "primary_alias": primary_alias,
+        "event_name": event_name,
+        "event_label": event_label,
         "aliases": aliases,
         "tags": tags,
         "circular_archetype": archetype,
@@ -929,6 +984,8 @@ def build_gcn_template_draft(
 ) -> dict[str, Any]:
     """Build an O4 GW / IceCube-aware multi-messenger follow-up report from verified GCN facts."""
     alias = facts["primary_alias"]
+    named = bool(facts.get("event_name"))
+    ref = alias if named else f"the {alias}"
     dateobs = facts["dateobs"]
     archetype = facts.get("circular_archetype") or "discovery"
     n_cands = facts.get("n_candidates", len(facts.get("candidates") or []))
@@ -953,13 +1010,7 @@ def build_gcn_template_draft(
         if exec_obs
         else (plans[0]["instrument"] if plans else "Optical Follow-up")
     )
-    prefix = (
-        alias
-        if archetype == "icecube" or alias.lower().startswith("icecube")
-        else f"LIGO/Virgo/KAGRA {alias}"
-        if alias.startswith(("S2", "GW"))
-        else alias
-    )
+    prefix = facts.get("event_label") or alias
     if archetype == "spectroscopy":
         names = ", ".join(
             c.get("tns_name") or c["obj_id"]
@@ -1022,15 +1073,15 @@ def build_gcn_template_draft(
             )
             cov_bits.append(f"reaching median depths of {depth_t} mag")
         exec_sentence = (
-            f"We observed the localization region of {alias}{trig_gcn} with "
+            f"We observed the localization region of {ref}{trig_gcn} with "
             f"{ex0['instrument']}, " + ", ".join(cov_bits) + "."
             if cov_bits
-            else f"We observed the localization region of {alias}{trig_gcn} with {ex0['instrument']}."
+            else f"We observed the localization region of {ref}{trig_gcn} with {ex0['instrument']}."
         )
     else:
         exec_sentence = (
             f"We report public optical follow-up and candidate vetting for "
-            f"{alias}{trig_gcn} (UTC {dateobs})."
+            f"{ref}{trig_gcn}" + (f" (UTC {dateobs})." if named else ".")
         )
 
     abstract = (
@@ -1042,7 +1093,8 @@ def build_gcn_template_draft(
     )
 
     overview = [
-        f"Trigger {alias}{trig_gcn} occurred at {dateobs} UTC."
+        (f"Trigger {alias}" if named else "The trigger")
+        + f"{trig_gcn} occurred at {dateobs} UTC."
         + (
             f" Recorded event tags: {', '.join(facts['tags'][:8])}."
             if facts.get("tags")
@@ -1114,7 +1166,8 @@ def build_gcn_template_draft(
         else "Based on our executed coverage and vetting, we disfavor the listed rejected candidates as counterparts."
     )
 
-    keywords = ["multi-messenger astronomy", "GCN follow-up", alias, archetype]
+    keywords = ["multi-messenger astronomy", "GCN follow-up"]
+    keywords += [alias, archetype] if named else [archetype]
     for tag in (facts.get("tags") or [])[:3]:
         if tag not in keywords:
             keywords.append(tag)
