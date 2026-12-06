@@ -300,6 +300,7 @@ class NewsFeedHandler(BaseHandler):
                                 else f"Saved to {s.group.name}"
                             ),
                             "source_id": s.obj_id,
+                            "group": {"id": s.group.id, "name": s.group.name},
                             "author_info": basic_user_display_info(saver)
                             if saver
                             else None,
@@ -346,6 +347,7 @@ class NewsFeedHandler(BaseHandler):
                             "time": c.created_at,
                             "message": f"New classification for {c.obj_id} added by {c.author.username}: {c.classification}",
                             "source_id": c.obj_id,
+                            "classified_as": c.classification,
                             "author_info": basic_user_display_info(c.author),
                             "classification": latest_classification(c.obj_id),
                         }
@@ -366,6 +368,10 @@ class NewsFeedHandler(BaseHandler):
                             "time": s.created_at,
                             "message": f"{s.owner.first_name} {s.owner.last_name} uploaded a new spectrum taken with {s.instrument.name} for {s.obj_id}",
                             "source_id": s.obj_id,
+                            "instrument": {
+                                "id": s.instrument.id,
+                                "name": s.instrument.name,
+                            },
                             "author_info": basic_user_display_info(s.owner),
                             "classification": latest_classification(s.obj_id),
                         }
@@ -386,6 +392,10 @@ class NewsFeedHandler(BaseHandler):
                             "time": p.created_at,
                             "message": f"{p.owner.first_name} {p.owner.last_name} uploaded new follow-up photometry taken with {p.instrument.name} for {p.obj_id}",
                             "source_id": p.obj_id,
+                            "instrument": {
+                                "id": p.instrument.id,
+                                "name": p.instrument.name,
+                            },
                             "author_info": basic_user_display_info(p.owner),
                             "classification": latest_classification(p.obj_id),
                         }
