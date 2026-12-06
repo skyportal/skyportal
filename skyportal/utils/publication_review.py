@@ -58,6 +58,7 @@ _FLOAT_REF_RE = re.compile(r"\b(Table|Figure|Fig\.)\s+(\d+)\b")
 _REDSHIFT_CLAIM_RE = re.compile(
     r"(?<![A-Za-z0-9_])z\s*(?:=|\\approx|~|≈)\s*(\d+(?:\.\d+)?)"
 )
+_NORMAL_SN_IA_RE = re.compile(r"^(?:sn\s*)?ia(?:[\s-]*norm(?:al)?)?$")
 _AUTHOR_YEAR_RE = re.compile(
     r"\(([A-Z][A-Za-z\-]+(?:\s+(?:et\s+al\.|&\s+[A-Z][A-Za-z\-]+))?,?\s*(?:19|20)\d{2}[a-z]?)\)"
 )
@@ -696,12 +697,7 @@ def run_deterministic_preflight(
             else (facts.get("peak_detection") or {}).get("abs_mag")
         )
         cls_low = cls_label.lower()
-        if (
-            peak_abs is not None
-            and re.search(r"\bsn\s*ia\b", cls_low)
-            and "91t" not in cls_low
-            and "super" not in cls_low
-        ):
+        if peak_abs is not None and _NORMAL_SN_IA_RE.match(cls_low):
             if peak_abs < -20.8 or peak_abs > -16.0:
                 findings.append(
                     _make_finding(
