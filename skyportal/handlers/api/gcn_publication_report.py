@@ -11,7 +11,8 @@ import arrow
 import sqlalchemy as sa
 from astropy.time import Time
 from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy.orm import selectinload, undefer
+from skyportal_py_models.observations import MAX_OBSERVATIONS
+from sqlalchemy.orm import joinedload, selectinload, undefer
 from tornado.ioloop import IOLoop
 
 from baselayer.app.access import auth_or_token, permissions
@@ -24,11 +25,11 @@ from ...models import (
     GcnEventObj,
     GcnReport,
     Group,
+    Instrument,
     Localization,
     Obj,
     ObservationPlanRequest,
     Photometry,
-    SurveyEfficiencyForObservations,
 )
 from ...utils.assistant import is_enabled as assistant_enabled
 from ...utils.gcn_circulars import (
@@ -63,6 +64,7 @@ from ...utils.valency_reports import (
     draft_gcn_valency_analysis,
 )
 from ..base import BaseHandler
+from .observation import get_observations
 from .public_pages.public_source_page import get_classifications
 from .source_publication_report import (
     VALENCY_ANNOTATION_PREFIX,
@@ -305,6 +307,94 @@ def _record_gcn_publication(
             )
         session.commit()
     return record
+
+
+async def _executed_observation_stats(
+    session, dateobs: datetime, localization_name: str
+) -> list[dict[str, Any]]:
+    end_date = dateobs + timedelta(days=7)
+    instrument_ids = (
+        ExecutedObservation.select(session.user_or_token, mode="read")
+        .with_only_columns(ExecutedObservation.instrument_id)
+        .where(
+            ExecutedObservation.obstime >= dateobs,
+            ExecutedObservation.obstime <= end_date,
+        )
+        .distinct()
+    )
+    instruments = (
+        (
+            await session.scalars(
+                Instrument.select(
+                    session.user_or_token,
+                    mode="read",
+                    options=[joinedload(Instrument.telescope)],
+                ).where(Instrument.id.in_(instrument_ids))
+            )
+        )
+        .unique()
+        .all()
+    )
+
+    stats: list[dict[str, Any]] = []
+    for instrument in instruments:
+        try:
+            data = await get_observations(
+                session,
+                dateobs,
+                end_date,
+                telescope_name=instrument.telescope.name,
+                instrument_name=instrument.name,
+                localization_dateobs=dateobs,
+                localization_name=localization_name,
+                localization_cumprob=0.9,
+                return_statistics=True,
+                n_per_page=MAX_OBSERVATIONS,
+                page_number=1,
+                sort_by="obstime",
+                sort_order="asc",
+            )
+        except Exception as exc:
+            log(
+                f"Executed observations lookup skipped for {dateobs} / {instrument.name}: {exc}"
+            )
+            continue
+        observations = data["observations"]
+        if not observations:
+            continue
+
+        first_t = min(o["obstime"] for o in observations)
+        by_filt_lim: dict[str, list[float]] = {}
+        field_counts: dict[int, int] = {}
+        exps: list[float] = []
+        for o in observations:
+            if o.get("limmag") is not None and o.get("filt"):
+                by_filt_lim.setdefault(str(o["filt"]), []).append(float(o["limmag"]))
+            if o.get("instrument_field_id") is not None:
+                field_counts[o["instrument_field_id"]] = (
+                    field_counts.get(o["instrument_field_id"], 0) + 1
+                )
+            if o.get("exposure_time") is not None:
+                exps.append(float(o["exposure_time"]))
+        stats.append(
+            {
+                "instrument": instrument.name,
+                "start_utc": first_t.isoformat(),
+                "delay_hours": round((first_t - dateobs).total_seconds() / 3600.0, 2),
+                "probability": data.get("probability"),
+                "area_deg2": data.get("area"),
+                "n_observations": data.get("totalMatches", len(observations)),
+                "n_fields_multi_visit": sum(
+                    1 for cnt in field_counts.values() if cnt >= 2
+                ),
+                "exposure_s": round(median(exps), 1) if exps else None,
+                "median_depth_by_filter": {
+                    f: round(median(vals), 2) for f, vals in by_filt_lim.items() if vals
+                },
+            }
+        )
+    stats.sort(key=lambda s: s["start_utc"])
+    return stats
 
 
 class GcnPublicationReportHandler(BaseHandler):
@@ -573,98 +663,6 @@ class GcnPublicationReportHandler(BaseHandler):
                 ):
                     obj_map[o.id] = o
 
-            exec_obs_dicts: list[dict[str, Any]] = []
-            if body.include_executed_observations:
-                try:
-                    obs_rows = (
-                        session.scalars(
-                            ExecutedObservation.select(
-                                session.user_or_token,
-                                mode="read",
-                                options=[selectinload(ExecutedObservation.instrument)],
-                            )
-                            .where(
-                                ExecutedObservation.obstime >= dateobs_dt,
-                                ExecutedObservation.obstime
-                                <= dateobs_dt + timedelta(days=7),
-                            )
-                            .order_by(ExecutedObservation.obstime.asc())
-                            .limit(2000)
-                        )
-                        .unique()
-                        .all()
-                    )
-                    by_inst: dict[str, list[ExecutedObservation]] = {}
-                    for o in obs_rows:
-                        iname = (
-                            o.instrument.name
-                            if getattr(o, "instrument", None) is not None
-                            else "unknown"
-                        )
-                        by_inst.setdefault(iname, []).append(o)
-
-                    eff_by_inst: dict[str, dict[str, Any]] = {}
-                    eff_rows = (
-                        session.scalars(
-                            SurveyEfficiencyForObservations.select(
-                                session.user_or_token, mode="read"
-                            ).where(
-                                SurveyEfficiencyForObservations.gcnevent_id == event.id
-                            )
-                        )
-                        .unique()
-                        .all()
-                    )
-                    for er in eff_rows:
-                        payload_e = er.payload if isinstance(er.payload, dict) else {}
-                        iname_e = str(payload_e.get("instrument_name") or "")
-                        if iname_e and iname_e not in eff_by_inst:
-                            eff_by_inst[iname_e] = payload_e
-
-                    for iname, items in by_inst.items():
-                        first_t = items[0].obstime
-                        delay_hr = (
-                            round((first_t - dateobs_dt).total_seconds() / 3600.0, 2)
-                            if first_t is not None
-                            else None
-                        )
-                        by_filt_lim: dict[str, list[float]] = {}
-                        field_counts: dict[int, int] = {}
-                        exps: list[float] = []
-                        for o in items:
-                            if o.limmag is not None and o.filt:
-                                by_filt_lim.setdefault(str(o.filt), []).append(
-                                    float(o.limmag)
-                                )
-                            if o.instrument_field_id is not None:
-                                field_counts[o.instrument_field_id] = (
-                                    field_counts.get(o.instrument_field_id, 0) + 1
-                                )
-                            if o.exposure_time is not None:
-                                exps.append(float(o.exposure_time))
-                        eff_meta = eff_by_inst.get(iname) or {}
-                        exec_obs_dicts.append(
-                            {
-                                "instrument": iname,
-                                "start_utc": first_t.isoformat() if first_t else None,
-                                "delay_hours": delay_hr,
-                                "probability": eff_meta.get("probability"),
-                                "area_deg2": eff_meta.get("area"),
-                                "n_observations": len(items),
-                                "n_fields_multi_visit": sum(
-                                    1 for cnt in field_counts.values() if cnt >= 2
-                                ),
-                                "exposure_s": round(median(exps), 1) if exps else None,
-                                "median_depth_by_filter": {
-                                    f: round(median(vals), 2)
-                                    for f, vals in by_filt_lim.items()
-                                    if vals
-                                },
-                            }
-                        )
-                except Exception as exc:
-                    log(f"Executed observations lookup skipped for {dateobs}: {exc}")
-
             event_mjd = float(Time(dateobs_dt, scale="utc").mjd)
             cand_dicts: list[dict[str, Any]] = []
             for crow in cand_rows:
@@ -717,6 +715,13 @@ class GcnPublicationReportHandler(BaseHandler):
                         "explanation": crow.explanation,
                         "notes": crow.notes,
                     }
+                )
+
+        exec_obs_dicts: list[dict[str, Any]] = []
+        if body.include_executed_observations and loc_dicts:
+            async with self.AsyncSession() as asession:
+                exec_obs_dicts = await _executed_observation_stats(
+                    asession, dateobs_dt, loc_dicts[0]["localization_name"]
                 )
 
         literature: list[dict[str, Any]] = [
