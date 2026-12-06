@@ -7,6 +7,7 @@ import json
 from datetime import UTC, datetime, timezone
 from typing import Any, Literal
 
+import requests
 import sqlalchemy as sa
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.orm import selectinload, undefer
@@ -879,6 +880,15 @@ def _draft_record_groups(session, group_ids: list[int]) -> list[Group]:
     return list(groups)
 
 
+def _publication_draft_annotation(session, user: User, obj_id: str, channel: str):
+    return session.scalar(
+        Annotation.select(session.user_or_token, mode="update").where(
+            Annotation.obj_id == obj_id,
+            Annotation.origin == f"{PUBLICATION_DRAFT_PREFIX}{channel}:{user.id}",
+        )
+    )
+
+
 def _save_publication_draft_record(
     session,
     user: User,
@@ -892,10 +902,10 @@ def _save_publication_draft_record(
     group_ids: list[int],
     work_id: str | None = None,
     url: str | None = None,
+    gcn_submission: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Persist the user's latest source draft and review state on an Annotation for the status page."""
     groups = _draft_record_groups(session, group_ids)
-    origin = f"{PUBLICATION_DRAFT_PREFIX}{channel}:{user.id}"
     record = {
         "scope": "source",
         "resource_id": obj_id,
@@ -911,13 +921,10 @@ def _save_publication_draft_record(
         "updated_by": user.username,
         "updated_at": datetime.now(UTC).isoformat(),
     }
+    if gcn_submission is not None:
+        record["gcn_submission"] = gcn_submission
 
-    existing = session.scalar(
-        Annotation.select(session.user_or_token, mode="update").where(
-            Annotation.obj_id == obj_id,
-            Annotation.origin == origin,
-        )
-    )
+    existing = _publication_draft_annotation(session, user, obj_id, channel)
     if existing is not None:
         prev = existing.data if isinstance(existing.data, dict) else {}
         record = {
@@ -932,7 +939,7 @@ def _save_publication_draft_record(
         session.add(
             Annotation(
                 obj_id=obj_id,
-                origin=origin,
+                origin=f"{PUBLICATION_DRAFT_PREFIX}{channel}:{user.id}",
                 data=record,
                 author_id=user.id,
                 groups=groups,
@@ -1256,6 +1263,14 @@ class SourcePublicationReportHandler(BaseHandler):
                 f"action='{body.action}' submits to Valency Hub and requires review_channel='valency'.",
                 status=400,
             )
+        if body.action == "submit_gcn" and body.draft_override is None:
+            return self.error(
+                "action='submit_gcn' requires draft_override with the reviewed text to post.",
+                status=400,
+            )
+        review_channel = (
+            "gcn_circular" if body.action == "submit_gcn" else body.review_channel
+        )
         try:
             norm_license = normalize_license(body.license)
         except ValueError as exc:
@@ -1493,7 +1508,7 @@ class SourcePublicationReportHandler(BaseHandler):
             draft, pre_review = await IOLoop.current().run_in_executor(
                 None,
                 lambda: review_and_revise_draft(
-                    body.review_channel,
+                    review_channel,
                     draft,
                     facts,
                     assistant_cfg=assistant_cfg,
@@ -1535,7 +1550,7 @@ class SourcePublicationReportHandler(BaseHandler):
             review = await IOLoop.current().run_in_executor(
                 None,
                 lambda: review_publication(
-                    body.review_channel,
+                    review_channel,
                     draft,
                     facts,
                     assistant_cfg=assistant_cfg,
@@ -1630,6 +1645,29 @@ class SourcePublicationReportHandler(BaseHandler):
                     status=422,
                     data={"review": review, "review_gate": review_gate},
                 )
+            user = self.associated_user_object
+            with self.Session() as session:
+                prior = _publication_draft_annotation(
+                    session, user, obj_id, review_channel
+                )
+                prior_data = (
+                    prior.data
+                    if prior is not None and isinstance(prior.data, dict)
+                    else {}
+                )
+            prior_submission = prior_data.get("gcn_submission")
+            if prior_submission and prior_data.get("status") == "published":
+                return self.error(
+                    "This draft was already submitted as GCN Circular "
+                    f"{prior_submission.get('circular_id')}; draft or review it again "
+                    "before submitting a new circular.",
+                    status=409,
+                )
+            if review_gate.get("overridden"):
+                log(
+                    f"Review gate overridden for GCN Circular submission on {obj_id} "
+                    f"by {user.username} (user {user.id}): {review_gate.get('override_reason')}"
+                )
             token = (body.gcn_access_token or "").strip()
             try:
                 gcn_result = await IOLoop.current().run_in_executor(
@@ -1645,7 +1683,42 @@ class SourcePublicationReportHandler(BaseHandler):
             except GcnCircularError as exc:
                 status = exc.status_code if 400 <= exc.status_code < 600 else 502
                 return self.error(str(exc), status=status)
+            except requests.exceptions.RequestException as exc:
+                log(f"GCN Circular submission failed for {obj_id}: {exc}")
+                return self.error(f"GCN Circular submission failed: {exc}", status=502)
             response_data["gcn_submit_result"] = gcn_result
+            try:
+                with self.Session() as session:
+                    _save_publication_draft_record(
+                        session,
+                        user,
+                        obj_id,
+                        review_channel,
+                        draft,
+                        review,
+                        review_gate,
+                        status="published",
+                        group_ids=record_group_ids,
+                        url=gcn_result.get("url"),
+                        gcn_submission={
+                            "circular_id": gcn_result.get("circular_id"),
+                            "url": gcn_result.get("url"),
+                            "subject": gcn_circular_payload["subject"],
+                            "submitted_by": user.username,
+                            "submitted_at": datetime.now(UTC).isoformat(),
+                            "override_reason": review_gate.get("override_reason"),
+                        },
+                    )
+            except Exception as exc:
+                log(
+                    f"Failed to persist GCN Circular submission for {obj_id} "
+                    f"(user {user.id}): {exc}"
+                )
+                return self.error(
+                    f"GCN Circular {gcn_result.get('circular_id')} was submitted, "
+                    f"but saving the draft record failed: {exc}",
+                    data=response_data,
+                )
 
         if body.action in ("dry_run", "publish", "resolve_integrity"):
             if body.action == "publish" and not review_gate["allowed"]:
@@ -1753,7 +1826,7 @@ class SourcePublicationReportHandler(BaseHandler):
                         session,
                         self.associated_user_object,
                         obj_id,
-                        body.review_channel,
+                        review_channel,
                         draft,
                         review,
                         review_gate,

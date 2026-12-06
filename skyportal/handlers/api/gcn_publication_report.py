@@ -8,6 +8,7 @@ from statistics import median
 from typing import Any, Literal
 
 import arrow
+import requests
 import sqlalchemy as sa
 from astropy.time import Time
 from pydantic import BaseModel, ConfigDict, Field
@@ -187,6 +188,16 @@ def _gcn_draft_record_group_id(user, group_ids: list[int]) -> int | None:
     return single_user_group.id if single_user_group is not None else None
 
 
+def _gcn_draft_report(session, user, dateobs: datetime, channel: str):
+    return session.scalar(
+        GcnReport.select(session.user_or_token, mode="update").where(
+            GcnReport.dateobs == dateobs,
+            GcnReport.report_name == f"{PUBLICATION_DRAFT_PREFIX}{channel}",
+            GcnReport.sent_by_id == user.id,
+        )
+    )
+
+
 def _save_gcn_draft_record(
     session,
     user,
@@ -200,8 +211,8 @@ def _save_gcn_draft_record(
     group_id: int,
     work_id: str | None = None,
     url: str | None = None,
+    gcn_submission: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    report_name = f"{PUBLICATION_DRAFT_PREFIX}{channel}"
     dateobs_iso = dateobs.isoformat()
     record = {
         "scope": "gcn_event",
@@ -218,13 +229,9 @@ def _save_gcn_draft_record(
         "updated_by": user.username,
         "updated_at": datetime.now(UTC).isoformat(),
     }
-    existing = session.scalar(
-        GcnReport.select(session.user_or_token, mode="update").where(
-            GcnReport.dateobs == dateobs,
-            GcnReport.report_name == report_name,
-            GcnReport.sent_by_id == user.id,
-        )
-    )
+    if gcn_submission is not None:
+        record["gcn_submission"] = gcn_submission
+    existing = _gcn_draft_report(session, user, dateobs, channel)
     if existing is not None:
         prev = existing.data if isinstance(existing.data, dict) else {}
         record = {
@@ -241,7 +248,7 @@ def _save_gcn_draft_record(
                 dateobs=dateobs,
                 group_id=group_id,
                 sent_by_id=user.id,
-                report_name=report_name,
+                report_name=f"{PUBLICATION_DRAFT_PREFIX}{channel}",
                 data=record,
                 published=False,
             )
@@ -499,6 +506,14 @@ class GcnPublicationReportHandler(BaseHandler):
                 f"action='{body.action}' submits to Valency Hub and requires review_channel='valency'.",
                 status=400,
             )
+        if body.action == "submit_gcn" and body.draft_override is None:
+            return self.error(
+                "action='submit_gcn' requires draft_override with the reviewed text to post.",
+                status=400,
+            )
+        record_channel = (
+            "gcn_circular" if body.action == "submit_gcn" else body.review_channel
+        )
         try:
             dateobs_dt = arrow.get(dateobs).naive
         except Exception as exc:
@@ -961,6 +976,27 @@ class GcnPublicationReportHandler(BaseHandler):
                     status=422,
                     data={"review": review, "review_gate": review_gate},
                 )
+            user = self.associated_user_object
+            with self.Session() as session:
+                prior = _gcn_draft_report(session, user, dateobs_dt, record_channel)
+                prior_data = (
+                    prior.data
+                    if prior is not None and isinstance(prior.data, dict)
+                    else {}
+                )
+            prior_submission = prior_data.get("gcn_submission")
+            if prior_submission and prior_data.get("status") == "published":
+                return self.error(
+                    "This draft was already submitted as GCN Circular "
+                    f"{prior_submission.get('circular_id')}; draft or review it again "
+                    "before submitting a new circular.",
+                    status=409,
+                )
+            if review_gate.get("overridden"):
+                log(
+                    f"Review gate overridden for GCN Circular submission on {dateobs} "
+                    f"by {user.username} (user {user.id}): {review_gate.get('override_reason')}"
+                )
             token = (body.gcn_access_token or "").strip()
             try:
                 gcn_result = await IOLoop.current().run_in_executor(
@@ -976,7 +1012,42 @@ class GcnPublicationReportHandler(BaseHandler):
             except GcnCircularError as exc:
                 status = exc.status_code if 400 <= exc.status_code < 600 else 502
                 return self.error(str(exc), status=status)
+            except requests.exceptions.RequestException as exc:
+                log(f"GCN Circular submission failed for {dateobs}: {exc}")
+                return self.error(f"GCN Circular submission failed: {exc}", status=502)
             response_data["gcn_submit_result"] = gcn_result
+            try:
+                with self.Session() as session:
+                    _save_gcn_draft_record(
+                        session,
+                        user,
+                        dateobs_dt,
+                        record_channel,
+                        draft,
+                        review,
+                        review_gate,
+                        status="published",
+                        group_id=record_group_id,
+                        url=gcn_result.get("url"),
+                        gcn_submission={
+                            "circular_id": gcn_result.get("circular_id"),
+                            "url": gcn_result.get("url"),
+                            "subject": gcn_circular_payload["subject"],
+                            "submitted_by": user.username,
+                            "submitted_at": datetime.now(UTC).isoformat(),
+                            "override_reason": review_gate.get("override_reason"),
+                        },
+                    )
+            except Exception as exc:
+                log(
+                    f"Failed to persist GCN Circular submission for {dateobs} "
+                    f"(user {user.id}): {exc}"
+                )
+                return self.error(
+                    f"GCN Circular {gcn_result.get('circular_id')} was submitted, "
+                    f"but saving the draft record failed: {exc}",
+                    data=response_data,
+                )
 
         if body.action in ("dry_run", "publish", "resolve_integrity"):
             if body.action == "publish" and not review_gate["allowed"]:
@@ -1072,7 +1143,7 @@ class GcnPublicationReportHandler(BaseHandler):
                         session,
                         self.associated_user_object,
                         dateobs_dt,
-                        body.review_channel,
+                        record_channel,
                         draft,
                         review,
                         review_gate,
