@@ -11,7 +11,7 @@ from baselayer.app.access import auth_or_token, permissions
 from baselayer.app.env import load_env
 from baselayer.log import make_log
 
-from ...models import Broker, BrokerCredential, Filter
+from ...models import Broker, BrokerCredential, Filter, GroupStream
 from ...utils.gcn_crossmatch import (
     CROSSMATCH_ALTDATA_KEY,
     requeue_crossmatch_for_filter,
@@ -177,6 +177,17 @@ class FilterHandler(BaseHandler):
         """
         body = self.parse_body(FilterPostBody)
         async with self.AsyncSession() as session:
+            group_stream = await session.scalar(
+                GroupStream.select(session.user_or_token).where(
+                    GroupStream.group_id == body.group_id,
+                    GroupStream.stream_id == body.stream_id,
+                )
+            )
+            if group_stream is None:
+                return self.error(
+                    f"Stream {body.stream_id} is not one of group {body.group_id}'s "
+                    "streams: add it to the group before creating a filter on it."
+                )
             fil = Filter(
                 name=body.name,
                 stream_id=body.stream_id,
