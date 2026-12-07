@@ -22,6 +22,7 @@ import GroupAdmissionRequestsManagement from "./GroupAdmissionRequestsManagement
 import GroupFiltersStreams from "./GroupFiltersStreams";
 import GroupSources from "./GroupSources";
 import GroupSettingsForm from "./GroupSettingsForm";
+import GroupSyncLinks from "./GroupSyncLinks";
 import ValencyReportDialog from "../valency/ValencyReportDialog";
 
 import { useGetProfileQuery } from "../../ducks/profile";
@@ -56,7 +57,7 @@ const Group = () => {
     aUser.permissions?.includes("Manage groups");
   const canManage = currentUser != null && isAdmin(currentUser);
   const tabNames = canManage
-    ? ["members", "admissions", "sources", "filters"]
+    ? ["members", "admissions", "sources", "filters", "sync_links"]
     : ["members", "sources", "filters"];
   const [tab, setTab] = useTabParam(tabNames);
   const tabName = tabNames[tab];
@@ -189,6 +190,7 @@ const Group = () => {
         {canManage && <Tab label="Admissions" />}
         <Tab label="Sources" />
         <Tab label="Streams and filters" data-testid="tour-group-filters" />
+        {canManage && <Tab label="Sync with other groups" />}
       </Tabs>
       {tabName === "members" && (
         <GroupUsers group={group} currentUser={currentUser} isAdmin={isAdmin} />
@@ -208,6 +210,9 @@ const Group = () => {
           currentUser={currentUser}
           isAdmin={isAdmin}
         />
+      )}
+      {tabName === "sync_links" && canManage && (
+        <GroupSyncLinks groupID={groupID} />
       )}
       <ConfirmDeletionDialog
         deleteFunction={handleDeleteGroup}
