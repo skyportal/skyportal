@@ -42,7 +42,7 @@ const SETTINGS = [
   {
     key: "max_radius_deg",
     label: "Max radius (deg)",
-    help: "Skip localizations bounding larger than this",
+    help: "Search wider localizations by their skymap instead of a cone",
   },
   {
     key: "min_detections",
