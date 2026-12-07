@@ -999,6 +999,40 @@ def test_point_localization_offset_and_contradiction_blocker():
     ok_findings = run_deterministic_preflight("gcn_circular", good_draft, gcn_facts)
     assert not any(f["severity"] == "blocker" for f in ok_findings)
 
+    two_cand_facts = extract_gcn_event_facts(
+        {"dateobs": "2025-12-05T23:39:47", "aliases": [], "tags": ["SWIFT", "GRB"]},
+        localizations=[{"localization_name": loc_name, "properties": {}}],
+        candidates=[
+            {
+                "obj_id": "ZTF25inside",
+                "status": "highlighted",
+                "ra": 200.2724,
+                "dec": 29.9299,
+            },
+            {
+                "obj_id": "ZTF25acgbeof",
+                "status": "highlighted",
+                "ra": 200.272177,
+                "dec": 29.9288024,
+            },
+        ],
+        include_curated_references=False,
+    )
+    right_draft = {
+        "title": "ZTF observations",
+        "abstract": "ZTF25inside lies within the XRT error circle. ZTF25acgbeof is unrelated.",
+    }
+    findings = run_deterministic_preflight("gcn_circular", right_draft, two_cand_facts)
+    assert not any(f["severity"] == "blocker" for f in findings)
+    wrong_draft = {
+        "title": "ZTF observations",
+        "abstract": "ZTF25acgbeof lies within the XRT error circle.",
+    }
+    findings = run_deterministic_preflight("gcn_circular", wrong_draft, two_cand_facts)
+    assert any(
+        f["severity"] == "blocker" and "ZTF25acgbeof" in f["claim"] for f in findings
+    )
+
 
 def test_duplicate_source_grounding_and_human_gcn_comments():
     """Sparse duplicate drafting surfaces richer siblings and human comments ground GCN/GRB refs."""

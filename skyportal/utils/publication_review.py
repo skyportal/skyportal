@@ -589,23 +589,32 @@ def run_deterministic_preflight(
             for lo in facts.get("localization_offsets") or []:
                 if isinstance(lo, dict) and lo.get("within_error_radius") is False:
                     outside_offsets.append((str(facts.get("obj_id") or "source"), lo))
-            for cand in facts.get("candidates") or []:
-                if (
-                    not isinstance(cand, dict)
-                    or str(cand.get("status") or "").lower() == "rejected"
-                ):
-                    continue
-                lo = cand.get("localization_offset")
-                if isinstance(lo, dict) and lo.get("within_error_radius") is False:
+            cands = [
+                c
+                for c in facts.get("candidates") or []
+                if isinstance(c, dict)
+                and str(c.get("status") or "").lower() != "rejected"
+                and isinstance(c.get("localization_offset"), dict)
+            ]
+            claims = [
+                s
+                for s in re.split(r"(?<=[.!?])\s+", full_text)
+                if _has_affirmative_within_error_claim(s)
+            ]
+            named = [
+                c
+                for c in cands
+                if any(
+                    n and str(n) in s
+                    for s in claims
+                    for n in (c.get("obj_id"), c.get("tns_name"))
+                )
+            ]
+            for cand in named or (cands if len(cands) == 1 else []):
+                lo = cand["localization_offset"]
+                if lo.get("within_error_radius") is False:
                     outside_offsets.append(
-                        (
-                            str(
-                                cand.get("tns_name")
-                                or cand.get("obj_id")
-                                or "candidate"
-                            ),
-                            lo,
-                        )
+                        (str(cand.get("tns_name") or cand.get("obj_id")), lo)
                     )
             if outside_offsets:
                 label, lo = outside_offsets[0]
