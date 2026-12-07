@@ -145,9 +145,8 @@ and human GCN comments).
 - Never infer a GRB letter suffix (A/B/C) from trigger ordering when aliases, \
 prior circulars, and comments do not confirm the designation; use the verified \
 trigger UTC or alias, or mark the name [confirm].
-- Always compare exact angular separation against the localization error radius \
-before claiming a source lies "within" an XRT/BAT/UVOT error region (offset > r_err \
-is outside, not within).
+- Call get_localization_offsets before claiming a source lies "within" an \
+XRT/BAT/UVOT error region (offset > r_err is outside, not within).
 - For historical replay cutoffs (e.g. "as of T0 + 24h"), filter by database \
 ingestion time (created_before on get_photometry; as_of on \
 draft_or_review_source_report and draft_or_review_gcn_circular) in addition to \

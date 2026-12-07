@@ -31,9 +31,10 @@ record of the same transient: before saying a source has no redshift, \
 classification or comments, also look up the ids in its tns_info.internal_names \
 and duplicates. Never work out a GRB's letter (A, B, C) from the order of the \
 day's triggers: use a designation found in the event's aliases or a circular, or \
-write the name followed by [confirm]. Say a source lies within an error circle \
-only when its separation from the centre is no larger than the error radius; \
-otherwise give both and say it is outside. For a replay as of a given time, use \
+write the name followed by [confirm]. Before saying a source lies within or \
+outside an error circle, call get_localization_offsets: say within only when \
+within_error_radius is true, otherwise give the separation and the radius and say \
+it is outside. For a replay as of a given time, use \
 only what had been ingested by then: pass created_before to get_photometry, since \
 forced photometry of an earlier epoch can be ingested days later.
 
