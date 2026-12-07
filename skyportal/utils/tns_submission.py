@@ -506,7 +506,11 @@ def pick_spectrum(session, user, obj_id, spectrum_id=None):
     if spectrum_id is not None:
         return session.scalars(query.where(Spectrum.id == spectrum_id)).first()
     return session.scalars(
-        query.order_by((Spectrum.type == "source").desc(), Spectrum.observed_at.desc())
+        query.order_by(
+            (Spectrum.type == "source").desc(),
+            Spectrum.observed_at.desc(),
+            Spectrum.created_at.desc(),
+        )
     ).first()
 
 
