@@ -29,4 +29,4 @@ invalidateOnMessage("skyportal/REFRESH_GROUP", (payload) =>
   payload?.group_id != null ? [{ type: "Group", id: payload.group_id }] : null,
 );
 
-export const { useGetGroupQuery } = groupApi;
+export const { useGetGroupQuery, useLazyGetGroupQuery } = groupApi;
