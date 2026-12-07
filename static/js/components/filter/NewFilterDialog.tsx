@@ -1,5 +1,5 @@
 import { type FormEvent, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 
 import Button from "@mui/material/Button";
 import Dialog from "@mui/material/Dialog";
@@ -9,6 +9,7 @@ import DialogTitle from "@mui/material/DialogTitle";
 import MenuItem from "@mui/material/MenuItem";
 import Stack from "@mui/material/Stack";
 import TextField from "@mui/material/TextField";
+import Typography from "@mui/material/Typography";
 
 import { showNotification } from "baselayer/components/Notifications";
 
@@ -17,8 +18,8 @@ import {
   usePostBrokerFilterVersionMutation,
 } from "../../ducks/brokers";
 import { useAddGroupFilterMutation } from "../../ducks/filter";
+import { useGetGroupQuery } from "../../ducks/group";
 import { useGetGroupsQuery } from "../../ducks/groups";
-import { useGetStreamsQuery } from "../../ducks/streams";
 import { useAppDispatch } from "../../types/hooks";
 import SearchableValueSelect from "../SearchableValueSelect";
 
@@ -44,7 +45,6 @@ const NewFilterDialog = ({
   const [addGroupFilter] = useAddGroupFilterMutation();
   const [postVersion] = usePostBrokerFilterVersionMutation();
   const { data: groups } = useGetGroupsQuery();
-  const { data: streams } = useGetStreamsQuery();
   const { data: brokers = [] } = useGetBrokersQuery();
 
   const [name, setName] = useState("");
@@ -54,6 +54,10 @@ const NewFilterDialog = ({
   const group = groupId ?? selectedGroup;
   const stream = streamId ?? selectedStream;
   const broker = brokerId ?? selectedBroker;
+  const { currentData: groupData } = useGetGroupQuery(group, {
+    skip: group === "",
+  });
+  const groupStreams = groupData?.streams ?? [];
   const filterBrokers = brokers.filter(
     (b) => b.id === brokerId || (b.active && b.filter_kind !== "none"),
   );
@@ -107,16 +111,30 @@ const NewFilterDialog = ({
               options={groups?.userAccessible || []}
               value={group === "" ? null : group}
               disabled={groupId !== undefined}
-              onChange={(id: number | null) => setSelectedGroup(id ?? "")}
+              onChange={(id: number | null) => {
+                setSelectedGroup(id ?? "");
+                setSelectedStream("");
+              }}
             />
-            <SearchableValueSelect
-              size="small"
-              label="Stream"
-              options={(streams as { id: number; name: string }[]) || []}
-              value={stream === "" ? null : stream}
-              disabled={streamId !== undefined}
-              onChange={(id: number | null) => setSelectedStream(id ?? "")}
-            />
+            {groupData && !groupStreams.length ? (
+              <Typography variant="body2" color="text.secondary">
+                This group has no stream, so it cannot have a filter yet. Add
+                one on the{" "}
+                <Link to={`/group/${group}?tab=filters`} onClick={onClose}>
+                  group page
+                </Link>{" "}
+                first.
+              </Typography>
+            ) : (
+              <SearchableValueSelect
+                size="small"
+                label="Stream"
+                options={groupStreams}
+                value={stream === "" ? null : stream}
+                disabled={streamId !== undefined || group === ""}
+                onChange={(id: number | null) => setSelectedStream(id ?? "")}
+              />
+            )}
             {filterBrokers.length > 0 && (
               <TextField
                 select
