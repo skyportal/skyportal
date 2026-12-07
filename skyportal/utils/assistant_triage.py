@@ -265,7 +265,7 @@ async def task_message(
     )
 
 
-HOST_CATALOGS = ("LSDR9", "LSDR10", "NED", "DESI_DR1", "AllWISE", "Gaia_DR3", "LSPSC")
+HOST_CATALOGS = ("LSDR9", "LSDR10", "NED", "DESI_DR1", "AllWISE", "Gaia_DR4", "LSPSC")
 CROSSMATCH_RADIUS_ARCSEC = 10.0
 
 FACTS_PROMPT = (
@@ -488,11 +488,11 @@ def _host_facts(flare, source, catalogs, peak_mag):
                     else "(not AGN-like, below 0.8)."
                 )
             )
-        sep, gaia = _nearest(catalogs.get("Gaia_DR3"), source)
+        sep, gaia = _nearest(catalogs.get("Gaia_DR4"), source)
         if gaia is None:
-            facts.append(f"Gaia DR3: no source within {radius}.")
+            facts.append(f"Gaia DR4: no source within {radius}.")
         else:
-            line = f'Gaia DR3: source {sep:.2f}" away'
+            line = f'Gaia DR4: source {sep:.2f}" away'
             if gaia.get("phot_g_mean_mag") is not None:
                 line += f", G = {gaia['phot_g_mean_mag']:.2f}"
             if gaia.get("parallax") is not None and gaia.get("parallax_error"):

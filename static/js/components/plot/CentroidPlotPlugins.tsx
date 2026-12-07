@@ -11,7 +11,7 @@ const hiddenCrossMatches = ["PS1_PSC", "TNS"];
 const crossMatchesColors: Record<string, string> = {
   AllWISE: "#2f5492",
   CatWISE2020: "#d6de40",
-  Gaia_DR3: "#FF00FF",
+  Gaia_DR4: "#FF00FF",
   PS1_DR1: "#3bbed5",
   GALEX: "#6607c2",
   "2MASS_PSC": "#000000",
@@ -36,7 +36,7 @@ const crossMatchesLabels: Record<string, any> = {
     w1: "w1mpro",
     w2: "w2mpro",
   },
-  Gaia_DR3: {
+  Gaia_DR4: {
     name: "_id",
     ra_unc: "ra_error",
     dec_unc: "dec_error",
