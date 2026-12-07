@@ -209,11 +209,7 @@ const GroupSyncLinks = ({ groupID }: Props) => {
         <Typography variant="h6" sx={{ flex: 1 }}>
           Outgoing links (we send to partner groups)
         </Typography>
-        <Button
-          startIcon={<AddIcon />}
-          onClick={() => setOpenNew(true)}
-          primary
-        >
+        <Button endIcon={<AddIcon />} onClick={() => setOpenNew(true)} primary>
           New
         </Button>
       </Box>
