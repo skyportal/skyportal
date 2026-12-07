@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useMemo } from "react";
 import {
   Button,
   Box,
@@ -97,7 +97,7 @@ const AnnotationBuilderContent = ({
     }
   }, [store_schema]);
 
-  const getFieldOptions = () => {
+  const availableFields = useMemo(() => {
     if (!fieldOptions || fieldOptions.length === 0) {
       return [];
     }
@@ -161,7 +161,14 @@ const AnnotationBuilderContent = ({
         if (a.group > b.group) return 1;
         return a.name.localeCompare(b.name);
       });
-  };
+  }, [
+    fieldOptions,
+    schema,
+    filter_stream,
+    filterContext.customVariables,
+    filterContext.customListVariables,
+    filterContext.customSwitchCases,
+  ]);
 
   const addProjectionField = () => {
     setProjectionFields([
@@ -197,7 +204,7 @@ const AnnotationBuilderContent = ({
     }
   };
 
-  const availableFields = getFieldOptions();
+  const filterQueryValid = hasValidFilterQuery();
 
   React.useEffect(() => {
     const allGroups = [
@@ -244,7 +251,7 @@ const AnnotationBuilderContent = ({
         <Tooltip
           describeChild
           title={
-            hasValidFilterQuery()
+            filterQueryValid
               ? "See the MongoDB pipeline built from the filter and these annotations, and run it on past alerts to check the result. Nothing is saved."
               : "Add at least one complete condition to the filter to test it."
           }
@@ -254,17 +261,13 @@ const AnnotationBuilderContent = ({
               variant="outlined"
               startIcon={<CodeIcon />}
               onClick={() => filterContext.setMongoDialog({ open: true })}
-              disabled={!hasValidFilterQuery()}
+              disabled={!filterQueryValid}
               sx={{
-                borderColor: hasValidFilterQuery() ? "primary.main" : undefined,
-                color: hasValidFilterQuery() ? "primary.main" : undefined,
+                borderColor: filterQueryValid ? "primary.main" : undefined,
+                color: filterQueryValid ? "primary.main" : undefined,
                 "&:hover": {
-                  borderColor: hasValidFilterQuery()
-                    ? "primary.dark"
-                    : undefined,
-                  backgroundColor: hasValidFilterQuery()
-                    ? "primary.50"
-                    : undefined,
+                  borderColor: filterQueryValid ? "primary.dark" : undefined,
+                  backgroundColor: filterQueryValid ? "primary.50" : undefined,
                 },
               }}
             >
