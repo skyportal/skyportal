@@ -2351,6 +2351,10 @@ const PhotometryPlot = ({
     );
   };
 
+  const mobileLegendEntries = (plotData || []).filter(
+    (trace: any) => trace.showlegend !== false,
+  ).length;
+
   return (
     <div style={{ width: "100%", height: "100%" }} id="photometry-plot">
       <Tabs
@@ -2444,7 +2448,10 @@ const PhotometryPlot = ({
       <div
         style={{
           width: "100%",
-          height: plotStyle?.height || "70vh",
+          height:
+            mode === "desktop"
+              ? plotStyle?.height || "70vh"
+              : `calc(${plotStyle?.height || "70vh"} + ${mobileLegendEntries * 1.5}rem)`,
           overflowX: "scroll",
           display: isSolarSystemTab ? "none" : undefined,
         }}
