@@ -7,12 +7,12 @@ from skyportal_py_models.peer_instances import (
 from baselayer.app.access import auth_or_token, permissions
 
 from ...models import GroupSyncLink, PeerInstance
-from ...utils.peer_client import PeerCallError, peer_get
+from ...utils.peer_client import PeerCallError, peer_get, this_instance_name
 from ..base import BaseHandler
 
 
-def _verify_peer_credentials(peer: PeerInstance) -> str | None:
-    # Returns an error message, or None if the peer answered the groups call.
+def _verify_peer(peer: PeerInstance) -> str | None:
+    # Smoke-tests the URL + token by calling an authenticated peer endpoint.
     try:
         peer_get(peer, "/api/groups")
     except PeerCallError as exc:
@@ -61,6 +61,10 @@ class PeerInstanceHandler(BaseHandler):
     async def post(self, peer_id: str | None = None):
         if peer_id is not None and peer_id.strip("/"):
             return self.error("POST does not take a peer id.")
+        if not this_instance_name():
+            return self.error(
+                "This instance has no name; set app.title in config.yaml before plugging peers."
+            )
         body = PeerInstancePostBody(**self.get_json())
         async with self.AsyncSession() as session:
             existing = await session.scalar(
@@ -73,9 +77,9 @@ class PeerInstanceHandler(BaseHandler):
                 url=body.url.rstrip("/"),
                 _super_admin_token=body.super_admin_token,
             )
-            err = _verify_peer_credentials(peer)
+            err = _verify_peer(peer)
             if err is not None:
-                return self.error(f"Could not reach the peer with that token: {err}")
+                return self.error(err)
             session.add(peer)
             await session.commit()
             return self.success(data={"id": peer.id})
@@ -110,11 +114,9 @@ class PeerInstanceHandler(BaseHandler):
             if body.super_admin_token is not None:
                 peer._super_admin_token = body.super_admin_token
             if url_or_token_changed:
-                err = _verify_peer_credentials(peer)
+                err = _verify_peer(peer)
                 if err is not None:
-                    return self.error(
-                        f"Could not reach the peer with the new credentials: {err}"
-                    )
+                    return self.error(err)
             await session.commit()
             return self.success()
 
@@ -164,5 +166,16 @@ class PeerInstanceGroupsHandler(BaseHandler):
             data = peer_get(peer, "/api/groups")
         except PeerCallError as exc:
             return self.error(f"Peer call failed: {exc}")
-        # The peer returns the standard groups payload; the UI picks what it needs.
-        return self.success(data=data)
+        # /api/groups returns {user_groups, user_accessible_groups, all_groups};
+        # the picker only needs real multi-user groups the peer admin can see.
+        groups = (data or {}).get("all_groups") or []
+        trimmed = [
+            {
+                "id": g.get("id"),
+                "name": g.get("name"),
+                "nickname": g.get("nickname"),
+                "single_user_group": g.get("single_user_group", False),
+            }
+            for g in groups
+        ]
+        return self.success(data=trimmed)

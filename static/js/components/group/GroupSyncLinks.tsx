@@ -9,6 +9,9 @@ import TextField from "@mui/material/TextField";
 import MenuItem from "@mui/material/MenuItem";
 import Checkbox from "@mui/material/Checkbox";
 import ListItemText from "@mui/material/ListItemText";
+import FormControl from "@mui/material/FormControl";
+import InputLabel from "@mui/material/InputLabel";
+import Select from "@mui/material/Select";
 import Chip from "@mui/material/Chip";
 import IconButton from "@mui/material/IconButton";
 import Divider from "@mui/material/Divider";
@@ -76,13 +79,17 @@ const GroupSyncLinks = ({ groupID }: Props) => {
     { skip: typeof form.peer_instance_id !== "number" },
   );
 
-  const outgoing = useMemo(
-    () => (links || []).filter((l) => l.direction === "outgoing"),
+  const linkList: GroupSyncLink[] = useMemo(
+    () => (Array.isArray(links) ? links : []),
     [links],
   );
+  const outgoing = useMemo(
+    () => linkList.filter((l) => l.direction === "outgoing"),
+    [linkList],
+  );
   const incoming = useMemo(
-    () => (links || []).filter((l) => l.direction === "incoming"),
-    [links],
+    () => linkList.filter((l) => l.direction === "incoming"),
+    [linkList],
   );
 
   if (isLoading) return <Spinner />;
@@ -283,29 +290,29 @@ const GroupSyncLinks = ({ groupID }: Props) => {
                 ))}
             </TextField>
 
-            <TextField
-              label="Data types"
-              select
-              value={form.data_types}
-              SelectProps={{
-                multiple: true,
-                renderValue: (selected: any) =>
-                  (selected as string[]).join(", "),
-              }}
-              onChange={(e) =>
-                setForm({
-                  ...form,
-                  data_types: e.target.value as unknown as SyncDataType[],
-                })
-              }
-            >
-              {DATA_TYPES.map((d) => (
-                <MenuItem key={d} value={d}>
-                  <Checkbox checked={form.data_types.includes(d)} />
-                  <ListItemText primary={d} />
-                </MenuItem>
-              ))}
-            </TextField>
+            <FormControl fullWidth>
+              <InputLabel id="sync-data-types-label">Data types</InputLabel>
+              <Select
+                labelId="sync-data-types-label"
+                label="Data types"
+                multiple
+                value={form.data_types}
+                renderValue={(selected) => (selected as string[]).join(", ")}
+                onChange={(e) =>
+                  setForm({
+                    ...form,
+                    data_types: e.target.value as unknown as SyncDataType[],
+                  })
+                }
+              >
+                {DATA_TYPES.map((d) => (
+                  <MenuItem key={d} value={d}>
+                    <Checkbox checked={form.data_types.includes(d)} />
+                    <ListItemText primary={d} />
+                  </MenuItem>
+                ))}
+              </Select>
+            </FormControl>
 
             <TextField
               label="Label (optional)"

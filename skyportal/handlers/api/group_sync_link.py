@@ -22,25 +22,10 @@ from ...models import (
     Token,
     User,
 )
-from ...utils.peer_client import PeerCallError, peer_post
+from ...utils.peer_client import PeerCallError, peer_post, this_instance_name
 from ..base import BaseHandler
 
 _, cfg = load_env()
-
-
-def _this_instance_name() -> str | None:
-    """Return this instance's canonical name used in copy markers.
-
-    Set via ``app.group_sync.instance_name`` in config; falls back to a
-    lower-case, space-stripped ``app.title`` if absent.
-    """
-    name = (cfg.get("app.group_sync") or {}).get("instance_name")
-    if name:
-        return str(name)
-    title = cfg.get("app.title")
-    if title:
-        return "".join(str(title).lower().split())
-    return None
 
 
 async def _assert_group_admin(session, user_or_token, group_id: int) -> bool:
@@ -126,11 +111,9 @@ class GroupSyncLinkHandler(BaseHandler):
             return self.error("POST does not take a link id.")
         gid = int(group_id)
         body = GroupSyncLinkPostBody(**self.get_json())
-        instance_name = _this_instance_name()
+        instance_name = this_instance_name()
         if not instance_name:
-            return self.error(
-                "This instance has no name set; configure app.group_sync.instance_name."
-            )
+            return self.error("This instance has no name set; configure app.title.")
 
         async with self.AsyncSession() as session:
             if not await _assert_group_admin(session, session.user_or_token, gid):
