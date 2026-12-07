@@ -79,7 +79,7 @@ export const TimeWindowControl = ({
 
   return (
     <>
-      <Box ref={setAnchor} sx={{ display: "inline-flex" }}>
+      <Box ref={setAnchor} sx={{ display: "inline-flex", maxWidth: "100%" }}>
         <SegmentedControl
           value={value}
           options={options}
