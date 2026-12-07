@@ -2958,7 +2958,7 @@ export interface paths {
                     ra?: number | null;
                     /** @description Declination in degrees. */
                     dec?: number | null;
-                    /** @description Search radius. */
+                    /** @description Search radius, at most 3600 arcsec. */
                     radius?: number | null;
                     /** @description Units of `radius`. Defaults to arcsec. */
                     radius_units?: "deg" | "arcmin" | "arcsec" | null;
