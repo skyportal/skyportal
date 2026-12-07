@@ -1,8 +1,4 @@
-import {
-  ResponsiveGridLayout,
-  useContainerWidth,
-  verticalCompactor,
-} from "react-grid-layout";
+import { useContainerWidth, verticalCompactor } from "react-grid-layout";
 import "reactgridlayoutcss/styles.css";
 import "reactresizablecss/styles.css";
 
@@ -12,6 +8,8 @@ import IconButton from "@mui/material/IconButton";
 import CachedIcon from "@mui/icons-material/Cached";
 import Tooltip from "@mui/material/Tooltip";
 import convertLength from "convert-css-length";
+
+import HomeGrid from "../widget/HomeGrid";
 
 import {
   useGetProfileQuery,
@@ -226,7 +224,7 @@ const HomePage = () => {
     <>
       <Box ref={containerRef} sx={gridSx}>
       {profile?.username && mounted && (
-      <ResponsiveGridLayout
+      <HomeGrid
         key={String(onboardingDismissed)}
         width={width}
         className="layout"
@@ -279,7 +277,7 @@ const HomePage = () => {
         </div>
           {%- endif -%}
         {%- endfor %}
-      </ResponsiveGridLayout>
+      </HomeGrid>
       )}
       </Box>
       {profile?.username && !isDefaultLayout && (
