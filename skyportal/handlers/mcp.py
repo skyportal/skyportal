@@ -41,6 +41,7 @@ from ..utils import sso
 from ..utils.app import app_worker_urls, get_app_base_url
 from ..utils.broker_alerts import summarize_alerts
 from ..utils.paper_corner import valency_search_enabled
+from ..utils.publication_review import filter_records_as_of, parse_as_of_cutoff
 from .base import BaseHandler
 
 log = make_log("mcp")
@@ -135,6 +136,21 @@ Drafting and reviewing publication reports (GCN Circulars, TNS AstroNotes, Valen
 - Before drafting or revising a GCN Circular, inspect other teams' reports with \
 get_gcn_circulars and get_gcn_event_extractions so you cite prior GCN numbers and \
 do not miss candidates, classifications, or vetting already reported.
+- Before concluding a source lacks redshift, classifications, or comments, inspect \
+source.duplicates (a sparse TNS-ID record like 2025afws may have a co-located \
+survey sibling like ZTF25acgbeof carrying spectroscopic redshift, classifications, \
+and human GCN comments).
+- Never infer a GRB letter suffix (A/B/C) from trigger ordering when aliases, \
+prior circulars, and comments do not confirm the designation; use the verified \
+trigger UTC or alias, or mark the name [confirm].
+- Always compare exact angular separation against the localization error radius \
+before claiming a source lies "within" an XRT/BAT/UVOT error region (offset > r_err \
+is outside, not within).
+- For historical replay cutoffs (e.g. "as of T0 + 24h"), filter by database \
+ingestion time (created_before on get_photometry; as_of on \
+draft_or_review_source_report and draft_or_review_gcn_circular) in addition to \
+observation mjd, because forced photometry (origin="fp") of an earlier epoch can \
+be ingested days later.
 - Before drafting a single-source AstroNote or Valency report, check \
 get_curated_references and (when enabled) search_literature / find_similar_papers / \
 get_citing_papers (including hub_works_only=true for Valency Hub notes), then pass \
@@ -637,10 +653,19 @@ async def post_source(handler, args):
         "includeOwnerInfo": _prop("boolean", "Include who uploaded each point."),
         "start_mjd": _prop("number", "Only points at or after this MJD."),
         "end_mjd": _prop("number", "Only points at or before this MJD."),
+        "created_after": _prop(
+            "string",
+            "Only points ingested (created_at) at or after this ISO 8601 UTC timestamp.",
+        ),
+        "created_before": _prop(
+            "string",
+            "Only points ingested (created_at) at or before this ISO 8601 UTC timestamp "
+            "(essential for historical replays so later-ingested forced photometry is excluded).",
+        ),
         "columns": _prop(
             "array",
             "Only these fields, returned as a table with one row per point, e.g. "
-            '["mjd", "filter", "mag", "magerr", "limiting_mag", "ra", "dec"].',
+            '["mjd", "filter", "mag", "magerr", "limiting_mag", "origin", "created_at", "ra", "dec"].',
             items={"type": "string"},
         ),
     },
@@ -650,7 +675,23 @@ async def post_source(handler, args):
 async def get_photometry(handler, args):
     obj_id = args.pop("obj_id")
     start, end = args.pop("start_mjd", None), args.pop("end_mjd", None)
+    created_after_raw = args.pop("created_after", None)
+    created_before_raw = args.pop("created_before", None)
     columns = args.pop("columns", None)
+
+    created_after_dt = None
+    created_before_dt = None
+    if created_after_raw:
+        try:
+            created_after_dt, _, _ = parse_as_of_cutoff(str(created_after_raw))
+        except Exception as exc:
+            raise ToolError(f"Invalid created_after timestamp: {exc}") from exc
+    if created_before_raw:
+        try:
+            created_before_dt, _, _ = parse_as_of_cutoff(str(created_before_raw))
+        except Exception as exc:
+            raise ToolError(f"Invalid created_before timestamp: {exc}") from exc
+
     points = await handler.api("GET", f"/api/sources/{obj_id}/photometry", query=args)
     if start is not None or end is not None:
         points = [
@@ -660,6 +701,13 @@ async def get_photometry(handler, args):
             and (start is None or p["mjd"] >= start)
             and (end is None or p["mjd"] <= end)
         ]
+    if created_after_dt is not None or created_before_dt is not None:
+        points = filter_records_as_of(
+            points,
+            created_before_dt,
+            after_dt=created_after_dt,
+            allow_missing_timestamp=False,
+        )
     if columns:
         return {
             "columns": columns,
@@ -1406,6 +1454,9 @@ def _compact_publication_response(data: dict) -> dict:
         )[:12],
         "circular_extractions": (facts.get("circular_extractions") or [])[:10],
         "prior_astronotes": (facts.get("prior_astronotes") or [])[:8],
+        "duplicate_records": (facts.get("duplicate_records") or [])[:5],
+        "localization_offsets": (facts.get("localization_offsets") or [])[:6],
+        "as_of": facts.get("as_of"),
         "facts_text": str(facts.get("facts_text") or "")[:6000],
     }
 
@@ -1502,6 +1553,11 @@ async def get_curated_references(handler, args):
         "include_curated_references": _prop(
             "boolean", "Attach curated O4/IceCube citations (default true)."
         ),
+        "as_of": _prop(
+            "string",
+            "Optional ISO 8601 UTC historical-replay cutoff; excludes localizations, "
+            "observations, candidates, photometry, and classifications ingested after this timestamp.",
+        ),
         "include_literature": _prop(
             "boolean",
             "Search Valency Bond / arXiv for related papers (defaults to true when configured).",
@@ -1580,6 +1636,11 @@ async def draft_or_review_gcn_circular(handler, args):
         ),
         "include_curated_references": _prop(
             "boolean", "Attach curated method & class citations (default true)."
+        ),
+        "as_of": _prop(
+            "string",
+            "Optional ISO 8601 UTC historical-replay cutoff; excludes photometry, "
+            "spectroscopy, classifications, analyses, comments, and annotations ingested after this timestamp.",
         ),
         "include_literature": _prop(
             "boolean",

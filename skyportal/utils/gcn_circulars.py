@@ -46,6 +46,77 @@ _MAX_WEBFORM_URL_CHARS = 7500
 _ICECUBE_ALIAS_RE = re.compile(r"^(?:IceCube-?|IC)(\d{6}[A-Z]{1,2})$", re.IGNORECASE)
 _ICECUBE_NAME_RE = re.compile(r"\bIceCube-(\d{6}[A-Z]{1,2})\b", re.IGNORECASE)
 _LVK_SUPEREVENT_RE = re.compile(r"^[MT]?S\d{6}[a-z]{1,3}$")
+_POINT_LOC_RE = re.compile(
+    r"^([+-]?\d+(?:\.\d+)?)_([+-]?\d+(?:\.\d+)?)_(\d+(?:\.\d+)?)(?:\.fits(?:\.gz)?)?$"
+)
+
+
+def parse_point_localization(localization_name: str | None) -> dict[str, float] | None:
+    """Parse a SkyPortal point-source localization name ``RA_Dec_RadiusDeg``."""
+    raw = str(localization_name or "").strip()
+    if not raw:
+        return None
+    m = _POINT_LOC_RE.match(raw)
+    if not m:
+        return None
+    ra = _finite(m.group(1))
+    dec = _finite(m.group(2))
+    radius_deg = _finite(m.group(3))
+    if (
+        ra is None
+        or dec is None
+        or radius_deg is None
+        or not (0.0 <= ra <= 360.0 and -90.0 <= dec <= 90.0 and radius_deg > 0.0)
+    ):
+        return None
+    return {
+        "center_ra": round(ra, 6),
+        "center_dec": round(dec, 6),
+        "error_radius_deg": radius_deg,
+        "error_radius_arcsec": round(radius_deg * 3600.0, 3),
+    }
+
+
+def angular_separation_arcsec(
+    ra1_deg: float, dec1_deg: float, ra2_deg: float, dec2_deg: float
+) -> float:
+    """Compute exact spherical angular separation in arcseconds (Haversine)."""
+    ra1, dec1 = math.radians(ra1_deg), math.radians(dec1_deg)
+    ra2, dec2 = math.radians(ra2_deg), math.radians(dec2_deg)
+    d_ra = ra2 - ra1
+    d_dec = dec2 - dec1
+    a = (
+        math.sin(d_dec / 2.0) ** 2
+        + math.cos(dec1) * math.cos(dec2) * math.sin(d_ra / 2.0) ** 2
+    )
+    theta_rad = 2.0 * math.asin(min(1.0, math.sqrt(max(0.0, a))))
+    return math.degrees(theta_rad) * 3600.0
+
+
+def compute_localization_offset(
+    localization_name: str | None,
+    source_ra: float | None,
+    source_dec: float | None,
+) -> dict[str, Any] | None:
+    """Compute source-to-center offset and containment vs. a point-source localization."""
+    pt = parse_point_localization(localization_name)
+    ra = _finite(source_ra)
+    dec = _finite(source_dec)
+    if pt is None or ra is None or dec is None:
+        return None
+    sep_arcsec = angular_separation_arcsec(ra, dec, pt["center_ra"], pt["center_dec"])
+    err_arcsec = pt["error_radius_arcsec"]
+    within = sep_arcsec <= err_arcsec
+    return {
+        "localization_name": str(localization_name).strip(),
+        "center_ra": pt["center_ra"],
+        "center_dec": pt["center_dec"],
+        "error_radius_deg": pt["error_radius_deg"],
+        "error_radius_arcsec": round(err_arcsec, 3),
+        "separation_arcsec": round(sep_arcsec, 3),
+        "within_error_radius": within,
+        "excess_arcsec": 0.0 if within else round(sep_arcsec - err_arcsec, 3),
+    }
 
 
 def gcn_event_name(
@@ -844,6 +915,7 @@ def extract_gcn_event_facts(
     literature: list[dict[str, Any]] | None = None,
     include_curated_references: bool = True,
     circular_archetype: str = "auto",
+    as_of: str | None = None,
 ) -> dict[str, Any]:
     """Compile verified multi-messenger trigger, localization, executed coverage, and candidate facts."""
     dateobs_raw = gcn_event.get("dateobs")
@@ -899,10 +971,12 @@ def extract_gcn_event_facts(
     loc_summaries: list[dict[str, Any]] = []
     for loc in localizations or []:
         props = loc.get("properties") if isinstance(loc.get("properties"), dict) else {}
+        loc_name = str(loc.get("localization_name") or "skymap")
         loc_summaries.append(
             {
                 "id": loc.get("id"),
-                "localization_name": str(loc.get("localization_name") or "skymap"),
+                "localization_name": loc_name,
+                "point_localization": parse_point_localization(loc_name),
                 "area_50_deg2": _finite(props.get("area_50") or loc.get("area_50")),
                 "area_90_deg2": _finite(props.get("area_90") or loc.get("area_90")),
                 "distmean_mpc": _finite(props.get("distmean") or loc.get("distmean")),
@@ -910,6 +984,7 @@ def extract_gcn_event_facts(
                 "tags": list(loc.get("tags") or []),
             }
         )
+    primary_loc_name = loc_summaries[0]["localization_name"] if loc_summaries else None
     primary_distmean = loc_summaries[0]["distmean_mpc"] if loc_summaries else None
     primary_diststd = loc_summaries[0]["diststd_mpc"] if loc_summaries else None
 
@@ -990,14 +1065,17 @@ def extract_gcn_event_facts(
 
         pre_dets = cand.get("pre_trigger_detections")
         has_pre = bool(cand.get("has_pre_trigger_detection") or pre_dets)
+        cand_ra = _finite(cand.get("ra"))
+        cand_dec = _finite(cand.get("dec"))
+        loc_offset = compute_localization_offset(primary_loc_name, cand_ra, cand_dec)
 
         cand_summaries.append(
             {
                 "obj_id": str(cand.get("obj_id") or cand.get("id") or "unknown"),
                 "tns_name": cand.get("tns_name"),
                 "status": st,
-                "ra": _finite(cand.get("ra")),
-                "dec": _finite(cand.get("dec")),
+                "ra": cand_ra,
+                "dec": cand_dec,
                 "mjd": _finite(cand.get("mjd")),
                 "redshift": z_spec,
                 "host_photoz": z_phot,
@@ -1010,6 +1088,7 @@ def extract_gcn_event_facts(
                 "classification": cand.get("classification"),
                 "pre_trigger_detections": pre_dets,
                 "has_pre_trigger_detection": has_pre,
+                "localization_offset": loc_offset,
                 "catalog_flags": list(cand.get("catalog_flags") or []),
                 "spec_instrument": cand.get("spec_instrument"),
                 "spec_line": cand.get("spec_line"),
@@ -1093,6 +1172,12 @@ def extract_gcn_event_facts(
         lines.append(f"Localizations ({len(loc_summaries)}):")
         for loc in loc_summaries[:4]:
             bits = [loc["localization_name"]]
+            pt = loc.get("point_localization")
+            if pt:
+                bits.append(
+                    f"center=({pt['center_ra']:.5f}, {pt['center_dec']:+.5f}), "
+                    f'r_err={pt["error_radius_arcsec"]:.2f}"'
+                )
             if loc["area_50_deg2"] is not None:
                 bits.append(f"50% area={loc['area_50_deg2']:.1f} deg^2")
             if loc["area_90_deg2"] is not None:
@@ -1176,6 +1261,17 @@ def extract_gcn_event_facts(
                 else ""
             )
             bits.append(f"mag={cand['peak_mag']:.2f}{f_txt}{m_txt}")
+        loc_off = cand.get("localization_offset")
+        if loc_off:
+            status_lbl = (
+                "within error radius"
+                if loc_off["within_error_radius"]
+                else f'OUTSIDE error radius by {loc_off["excess_arcsec"]:.2f}"'
+            )
+            bits.append(
+                f'offset={loc_off["separation_arcsec"]:.2f}" vs '
+                f'r_err={loc_off["error_radius_arcsec"]:.2f}" ({status_lbl})'
+            )
         if cand.get("has_pre_trigger_detection"):
             bits.append(f"PRE-TRIGGER FP: {cand['pre_trigger_detections']}")
         if cand.get("catalog_flags"):
@@ -1183,6 +1279,11 @@ def extract_gcn_event_facts(
         if cand.get("explanation"):
             bits.append(f"reason: {cand['explanation']}")
         lines.append("  - " + " ".join(bits))
+    if as_of:
+        lines.append(
+            f"Historical Replay Cutoff (as_of): {as_of} "
+            "(records ingested after this UTC timestamp are excluded)."
+        )
     if summary_text:
         lines.append(f"Existing Event Summary: {summary_text}")
     if include_curated_references:
@@ -1222,6 +1323,7 @@ def extract_gcn_event_facts(
         "status_counts": status_counts,
         "literature": lit_summaries,
         "existing_summary": summary_text or None,
+        "as_of": as_of,
         "facts_lines": lines,
         "facts_text": "\n".join(f"- {line}" for line in lines),
     }

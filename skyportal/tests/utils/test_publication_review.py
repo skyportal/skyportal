@@ -877,3 +877,278 @@ def test_parse_tns_astronote_ref():
 
     with pytest.raises(ValueError):
         parse_tns_astronote_ref("not-an-astronote")
+
+
+def test_summarize_alerts_chronological_jd_sorting():
+    """Broker alert summaries sort chronologically by JD ascending so programid sequences stay accurate."""
+    from skyportal.utils.broker_alerts import summarize_alerts
+
+    unsorted = [
+        {"candidate": {"jd": 2461015.95, "fid": 1, "magpsf": 19.6, "programid": 1}},
+        {"candidate": {"jd": 2461016.05, "fid": 2, "magpsf": 19.8, "programid": 2}},
+        {"candidate": {"jd": 2461015.85, "fid": 2, "magpsf": 19.1, "programid": 2}},
+        {"candidate": {"jd": 2461015.90, "fid": 1, "magpsf": 19.4, "programid": 1}},
+    ]
+    trimmed = summarize_alerts(unsorted, full=False)
+    assert [a["programid"] for a in trimmed] == [2, 1, 1, 2]
+    assert [a["jd"] for a in trimmed] == sorted(a["jd"] for a in trimmed)
+
+    full = summarize_alerts(unsorted, full=True)
+    assert [a["candidate"]["programid"] for a in full] == [2, 1, 1, 2]
+
+
+def test_point_localization_offset_and_contradiction_blocker():
+    """Exact RA_Dec_RadiusDeg offset math catches 'within error region' contradictions as blockers."""
+    from skyportal.utils.gcn_circulars import (
+        compute_localization_offset,
+        extract_gcn_event_facts,
+        parse_point_localization,
+    )
+    from skyportal.utils.valency import extract_source_facts
+
+    # Swift-XRT point localization (r_err = 0.00100 deg = 3.60") vs ZTF25acgbeof
+    loc_name = "200.27240_29.92990_0.00100"
+    parsed = parse_point_localization(loc_name)
+    assert parsed is not None
+    assert parsed["error_radius_arcsec"] == pytest.approx(3.60, abs=1e-3)
+
+    off = compute_localization_offset(loc_name, 200.272177, 29.9288024)
+    assert off is not None
+    assert off["separation_arcsec"] == pytest.approx(4.012, abs=0.01)
+    assert off["within_error_radius"] is False
+    assert off["excess_arcsec"] == pytest.approx(0.412, abs=0.01)
+
+    # GCN event facts surface point_localization and candidate localization_offset
+    gcn_facts = extract_gcn_event_facts(
+        {"dateobs": "2025-12-05T23:39:47", "aliases": [], "tags": ["SWIFT", "GRB"]},
+        localizations=[{"localization_name": loc_name, "properties": {}}],
+        candidates=[
+            {
+                "obj_id": "ZTF25acgbeof",
+                "tns_name": "AT 2025afws",
+                "status": "confirmed",
+                "ra": 200.272177,
+                "dec": 29.9288024,
+            }
+        ],
+        include_curated_references=False,
+    )
+    assert (
+        gcn_facts["candidates"][0]["localization_offset"]["within_error_radius"]
+        is False
+    )
+    assert "OUTSIDE error radius" in gcn_facts["facts_text"]
+
+    # Source facts also compute localization_offsets from confirmed GCN localizations
+    src_facts = extract_source_facts(
+        {"id": "ZTF25acgbeof", "ra": 200.272177, "dec": 29.9288024},
+        gcn_events=[
+            {
+                "dateobs": "2025-12-05T23:39:47",
+                "aliases": ["GRB 251205A"],
+                "tags": ["SWIFT", "GRB"],
+                "localizations": [{"localization_name": loc_name}],
+            }
+        ],
+        include_curated_references=False,
+    )
+    assert len(src_facts["localization_offsets"]) == 1
+    assert src_facts["localization_offsets"][0]["within_error_radius"] is False
+
+    # Contradictory draft ("within the XRT error region") triggers a blocker
+    bad_draft = {
+        "title": "ZTF observations of Swift trigger 2025-12-05T23:39:47",
+        "abstract": 'ZTF25acgbeof lies within the 3.60" Swift-XRT error region.',
+        "sections": {
+            "summary": "The optical counterpart is located within the XRT error circle."
+        },
+    }
+    findings = run_deterministic_preflight("gcn_circular", bad_draft, gcn_facts)
+    assert any(
+        f["severity"] == "blocker"
+        and f["category"] == "data_integrity"
+        and "within the error region" in f["claim"].lower()
+        for f in findings
+    )
+
+    # Inline self-contradiction blocker works even without structured localization_offsets
+    inline_draft = {
+        "title": "ZTF observations",
+        "abstract": (
+            'The transient has an angular separation of 4.01" from the XRT center '
+            'and lies within the 3.60" XRT error radius.'
+        ),
+    }
+    inline_findings = run_deterministic_preflight("gcn_circular", inline_draft, {})
+    assert any(
+        f["severity"] == "blocker" and "contradictory" in f["claim"].lower()
+        for f in inline_findings
+    )
+
+    # Accurate phrasing ("marginally outside ... not within") passes without blocker
+    good_draft = {
+        "title": "ZTF observations of Swift trigger 2025-12-05T23:39:47",
+        "abstract": (
+            'ZTF25acgbeof is offset by 4.01" from the Swift-XRT position, marginally outside '
+            'the 3.60" error radius (not within the 90% XRT error circle).'
+        ),
+        "sections": {
+            "summary": 'Position lies 0.41" outside the XRT 90% error circle.'
+        },
+    }
+    ok_findings = run_deterministic_preflight("gcn_circular", good_draft, gcn_facts)
+    assert not any(f["severity"] == "blocker" for f in ok_findings)
+
+
+def test_duplicate_source_grounding_and_human_gcn_comments():
+    """Sparse duplicate drafting surfaces richer siblings and human comments ground GCN/GRB refs."""
+    from skyportal.utils.valency import extract_source_facts
+
+    sparse_facts = extract_source_facts(
+        {
+            "id": "2025afws",
+            "tns_name": "AT 2025afws",
+            "ra": 200.272177,
+            "dec": 29.9288024,
+        },
+        duplicate_records=[
+            {
+                "obj_id": "ZTF25acgbeof",
+                "separation_arcsec": 0.0,
+                "tns_name": "AT 2025afws",
+                "redshift": 1.1,
+                "n_classifications": 2,
+                "n_photometry": 24,
+                "n_comments": 2,
+            }
+        ],
+        include_curated_references=False,
+    )
+    assert sparse_facts["duplicate_records"][0]["is_richer"] is True
+    assert "ZTF25acgbeof" in sparse_facts["facts_text"]
+    assert "[RICHER RECORD]" in sparse_facts["facts_text"]
+
+    draft = {
+        "title": "AT 2025afws (2025afws) observations",
+        "abstract": "AT 2025afws has no recorded redshift or classification.",
+    }
+    findings = run_deterministic_preflight("valency", draft, sparse_facts)
+    assert any(
+        f["severity"] == "major"
+        and f["category"] == "data_integrity"
+        and "ZTF25acgbeof" in f["claim"]
+        for f in findings
+    )
+
+    # Human comment mentioning GCN 43020 & GRB 251205A grounds both in facts
+    rich_facts = extract_source_facts(
+        {"id": "ZTF25acgbeof", "tns_name": "AT 2025afws", "redshift": 1.1},
+        agent_comments=[
+            {
+                "origin": "human",
+                "text": "afterglow of GRB 251205A identified in ZTF public data: https://gcn.nasa.gov/circulars/43020",
+            }
+        ],
+        include_curated_references=False,
+    )
+    assert "GRB 251205A" in rich_facts["mentioned_event_names"]
+    assert any(c["circular_id"] == 43020 for c in rich_facts["prior_gcn_circulars"])
+
+
+def test_ungrounded_grb_designation_flagged_while_grounded_passes():
+    """Ungrounded GRB YYMMDDR suffixes are flagged; verified aliases, comments, and comparisons pass."""
+    gcn_facts_ungrounded = {
+        "scope": "gcn_event",
+        "dateobs": "2025-12-05T23:39:47",
+        "aliases": [],
+        "prior_circulars": [],
+        "facts_text": "Trigger 2025-12-05T23:39:47 [SWIFT, GRB]",
+    }
+    bad_draft = {
+        "title": "ZTF Optical Counterpart to GRB 251205B",
+        "abstract": "We observed the localization of GRB 251205B with ZTF.",
+    }
+    findings = run_deterministic_preflight(
+        "gcn_circular", bad_draft, gcn_facts_ungrounded
+    )
+    assert any(
+        f["severity"] == "major"
+        and f["category"] == "data_integrity"
+        and "GRB 251205B" in f["claim"]
+        for f in findings
+    )
+
+    # Provisional marker suppresses false positive
+    provisional_draft = {
+        "title": "ZTF Optical Counterpart to Swift trigger 2025-12-05T23:39:47",
+        "abstract": "Tentatively designated GRB 251205B [confirm] pending GCN notice.",
+    }
+    prov_findings = run_deterministic_preflight(
+        "gcn_circular", provisional_draft, gcn_facts_ungrounded
+    )
+    assert not any("Ungrounded GRB" in f["claim"] for f in prov_findings)
+
+    # Grounded GRB name + historical comparison pass cleanly
+    gcn_facts_grounded = {
+        **gcn_facts_ungrounded,
+        "aliases": ["GRB 251205A"],
+    }
+    good_draft = {
+        "title": "ZTF Optical Counterpart to GRB 251205A",
+        "abstract": (
+            "We observed GRB 251205A with ZTF. Its optical decay is similar to GRB 170817A."
+        ),
+    }
+    ok_findings = run_deterministic_preflight(
+        "gcn_circular", good_draft, gcn_facts_grounded
+    )
+    assert not any("Ungrounded GRB" in f["claim"] for f in ok_findings)
+
+
+def test_historical_replay_as_of_cutoff_filters_late_ingested_fp():
+    """as_of / created_before excludes forced photometry ingested after the historical cutoff."""
+    from skyportal.utils.publication_review import (
+        filter_records_as_of,
+        parse_as_of_cutoff,
+    )
+
+    phot_points = [
+        {
+            "mjd": 61356.357766,
+            "filter": "ztfr",
+            "mag": 19.8867,
+            "magerr": 0.1907,
+            "origin": None,
+            "created_at": "2026-11-12T08:46:29.395001",
+        },
+        {
+            "mjd": 61356.357766,
+            "filter": "ztfr",
+            "mag": 19.9060,
+            "magerr": 0.1199,
+            "origin": "fp",
+            "created_at": "2026-11-22T07:21:34.186511",
+        },
+    ]
+
+    cutoff_dt, cutoff_mjd, cutoff_iso = parse_as_of_cutoff("2026-11-12T11:27:07.948Z")
+    assert cutoff_dt is not None
+    assert cutoff_mjd == pytest.approx(61356.477175, abs=1e-4)
+    assert cutoff_iso is not None
+
+    kept = filter_records_as_of(phot_points, cutoff_dt, mjd_cutoff=cutoff_mjd)
+    assert len(kept) == 1
+    assert kept[0]["origin"] is None
+    assert kept[0]["mag"] == pytest.approx(19.8867)
+
+    # Strict created_before + created_after window (as used by MCP get_photometry)
+    after_dt, _, _ = parse_as_of_cutoff("2026-11-12T08:00:00Z")
+    windowed = filter_records_as_of(
+        phot_points
+        + [{"mjd": 61356.3, "mag": 20.0, "origin": None, "created_at": None}],
+        cutoff_dt,
+        after_dt=after_dt,
+        allow_missing_timestamp=False,
+    )
+    assert len(windowed) == 1
+    assert windowed[0]["mag"] == pytest.approx(19.8867)

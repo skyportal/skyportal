@@ -45,6 +45,9 @@ from ...utils.paper_corner import search_valency_papers, valency_search_enabled
 from ...utils.publication_review import (
     PUBLICATION_DRAFT_PREFIX,
     evaluate_review_gate,
+    filter_records_as_of,
+    is_record_at_or_before,
+    parse_as_of_cutoff,
     review_and_revise_draft,
     review_publication,
 )
@@ -127,6 +130,10 @@ class GcnPublicationReportPostBody(BaseModel):
     hub_token: str | None = None
     gcn_access_token: str | None = None
     include_curated_references: bool = True
+    as_of: str | None = Field(
+        default=None,
+        description="Optional ISO UTC historical-replay cutoff; excludes localizations, extractions, observations, candidates, photometry, and classifications ingested after this timestamp.",
+    )
     review_mode: Literal["off", "advisory", "gate"] | None = None
     run_agentic_review: bool = False
     auto_revise: bool = False
@@ -319,9 +326,17 @@ def _record_gcn_publication(
 
 
 async def _executed_observation_stats(
-    session, dateobs: datetime, localization_name: str
+    session,
+    dateobs: datetime,
+    localization_name: str,
+    *,
+    as_of_dt: datetime | None = None,
 ) -> list[dict[str, Any]]:
     end_date = dateobs + timedelta(days=7)
+    if as_of_dt is not None:
+        if as_of_dt < dateobs:
+            return []
+        end_date = min(end_date, as_of_dt)
     instrument_ids = (
         ExecutedObservation.select(session.user_or_token, mode="read")
         .with_only_columns(ExecutedObservation.instrument_id)
@@ -523,6 +538,10 @@ class GcnPublicationReportHandler(BaseHandler):
             norm_license = normalize_license(body.license)
         except ValueError as exc:
             return self.error(str(exc), status=400)
+        try:
+            as_of_dt, _as_of_mjd, as_of_iso = parse_as_of_cutoff(body.as_of)
+        except Exception as exc:
+            return self.error(f"Invalid as_of timestamp: {exc}", status=400)
 
         with self.Session() as session:
             event = session.scalar(
@@ -564,11 +583,19 @@ class GcnPublicationReportHandler(BaseHandler):
 
             merged_props: dict[str, Any] = {}
             for prop in event.properties or []:
+                if as_of_dt is not None and not is_record_at_or_before(
+                    getattr(prop, "created_at", None), as_of_dt
+                ):
+                    continue
                 if isinstance(prop.data, dict):
                     merged_props.update(prop.data)
 
             extraction_dicts: list[dict[str, Any]] = []
             for ext in event.extractions or []:
+                if as_of_dt is not None and not is_record_at_or_before(
+                    getattr(ext, "created_at", None), as_of_dt
+                ):
+                    continue
                 if isinstance(ext.data, dict):
                     extraction_dicts.append(
                         {
@@ -596,6 +623,10 @@ class GcnPublicationReportHandler(BaseHandler):
                 key=lambda x: x.created_at or datetime.min,
                 reverse=True,
             ):
+                if as_of_dt is not None and not is_record_at_or_before(
+                    getattr(loc, "created_at", None), as_of_dt
+                ):
+                    continue
                 lprops: dict[str, Any] = {}
                 for lp in loc.properties or []:
                     if isinstance(lp.data, dict):
@@ -611,19 +642,23 @@ class GcnPublicationReportHandler(BaseHandler):
                     }
                 )
 
+            plan_stmt = ObservationPlanRequest.select(
+                session.user_or_token,
+                mode="read",
+                options=[
+                    selectinload(ObservationPlanRequest.allocation),
+                    selectinload(ObservationPlanRequest.observation_plans),
+                ],
+            ).where(ObservationPlanRequest.gcnevent_id == event.id)
+            if as_of_dt is not None:
+                plan_stmt = plan_stmt.where(
+                    ObservationPlanRequest.created_at <= as_of_dt
+                )
             plan_rows = (
                 session.scalars(
-                    ObservationPlanRequest.select(
-                        session.user_or_token,
-                        mode="read",
-                        options=[
-                            selectinload(ObservationPlanRequest.allocation),
-                            selectinload(ObservationPlanRequest.observation_plans),
-                        ],
+                    plan_stmt.order_by(ObservationPlanRequest.created_at.desc()).limit(
+                        12
                     )
-                    .where(ObservationPlanRequest.gcnevent_id == event.id)
-                    .order_by(ObservationPlanRequest.created_at.desc())
-                    .limit(12)
                 )
                 .unique()
                 .all()
@@ -660,6 +695,8 @@ class GcnPublicationReportHandler(BaseHandler):
             )
             if not body.include_rejected:
                 cand_stmt = cand_stmt.where(GcnEventObj.status != "rejected")
+            if as_of_dt is not None:
+                cand_stmt = cand_stmt.where(GcnEventObj.created_at <= as_of_dt)
             cand_sub = cand_stmt.subquery()
             cand_status_counts = dict(
                 session.execute(
@@ -703,11 +740,14 @@ class GcnPublicationReportHandler(BaseHandler):
             for crow in cand_rows:
                 obj = obj_map.get(crow.obj_id)
                 peak_mag, peak_filter, _ = peak_photometry(
-                    session, crow.obj_id, effective_group_ids
+                    session, crow.obj_id, effective_group_ids, as_of_dt=as_of_dt
                 )
-                top_cls = top_classification(
-                    get_classifications(crow.obj_id, effective_group_ids, session)
+                cand_cls = get_classifications(
+                    crow.obj_id, effective_group_ids, session
                 )
+                if as_of_dt is not None:
+                    cand_cls = filter_records_as_of(cand_cls, as_of_dt)
+                top_cls = top_classification(cand_cls)
                 n_pre_trig = 0
                 pre_trig_instruments: list[str] = []
                 try:
@@ -721,6 +761,10 @@ class GcnPublicationReportHandler(BaseHandler):
                     if effective_group_ids:
                         pre_trig_stmt = pre_trig_stmt.where(
                             Photometry.groups.any(Group.id.in_(effective_group_ids))
+                        )
+                    if as_of_dt is not None:
+                        pre_trig_stmt = pre_trig_stmt.where(
+                            Photometry.created_at <= as_of_dt
                         )
                     pre_trig_sub = pre_trig_stmt.subquery()
                     n_pre_trig = int(
@@ -772,7 +816,10 @@ class GcnPublicationReportHandler(BaseHandler):
         if body.include_executed_observations and loc_dicts:
             async with self.AsyncSession() as asession:
                 exec_obs_dicts = await _executed_observation_stats(
-                    asession, dateobs_dt, loc_dicts[0]["localization_name"]
+                    asession,
+                    dateobs_dt,
+                    loc_dicts[0]["localization_name"],
+                    as_of_dt=as_of_dt,
                 )
 
         literature: list[dict[str, Any]] = [
@@ -821,6 +868,7 @@ class GcnPublicationReportHandler(BaseHandler):
             literature=literature,
             include_curated_references=body.include_curated_references,
             circular_archetype=body.circular_archetype,
+            as_of=as_of_iso,
         )
         authors = (
             [a.model_dump(exclude_none=True) for a in body.authors]
