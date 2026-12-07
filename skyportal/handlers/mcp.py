@@ -40,6 +40,7 @@ from ..openapi import public_reference, search_reference
 from ..utils import sso
 from ..utils.app import app_worker_urls, get_app_base_url
 from ..utils.broker_alerts import summarize_alerts
+from ..utils.gcn_circulars import compute_localization_offset
 from ..utils.paper_corner import valency_search_enabled
 from ..utils.publication_review import filter_records_as_of, parse_as_of_cutoff
 from .base import BaseHandler
@@ -144,9 +145,8 @@ and human GCN comments).
 - Never infer a GRB letter suffix (A/B/C) from trigger ordering when aliases, \
 prior circulars, and comments do not confirm the designation; use the verified \
 trigger UTC or alias, or mark the name [confirm].
-- Always compare exact angular separation against the localization error radius \
-before claiming a source lies "within" an XRT/BAT/UVOT error region (offset > r_err \
-is outside, not within).
+- Call get_localization_offsets before claiming a source lies "within" an \
+XRT/BAT/UVOT error region (offset > r_err is outside, not within).
 - For historical replay cutoffs (e.g. "as of T0 + 24h"), filter by database \
 ingestion time (created_before on get_photometry; as_of on \
 draft_or_review_source_report and draft_or_review_gcn_circular) in addition to \
@@ -1369,6 +1369,37 @@ async def get_gcn_events(handler, args):
 )
 async def get_gcn_event(handler, args):
     return await handler.api("GET", f"/api/gcn_event/{args['dateobs']}")
+
+
+@tool(
+    "get_localization_offsets",
+    "How far a source lies from the centre of each error circle of a GCN event "
+    "(BAT, XRT, UVOT and other circular localizations), against that circle's "
+    "radius. Call it before writing that a source lies within or outside an "
+    "error circle. Give obj_id, or ra and dec for a position that is not saved.",
+    {
+        "dateobs": _prop("string", "The event's dateobs, e.g. 2026-06-04T20:20:37."),
+        "obj_id": _prop("string", "Source ID."),
+        **_POSITION,
+    },
+    required=("dateobs",),
+)
+async def get_localization_offsets(handler, args):
+    if args.get("obj_id"):
+        source = await handler.api(
+            "GET", f"/api/sources/{quote(args['obj_id'], safe='+')}"
+        )
+        ra, dec = source.get("ra"), source.get("dec")
+    elif "ra" in args and "dec" in args:
+        ra, dec = args["ra"], args["dec"]
+    else:
+        raise ToolError("Give obj_id, or ra and dec.")
+    event = await handler.api("GET", f"/api/gcn_event/{args['dateobs']}")
+    offsets = [
+        compute_localization_offset(loc.get("localization_name"), ra, dec)
+        for loc in event.get("localizations") or []
+    ]
+    return [o for o in offsets if o] or "This event has no circular localization."
 
 
 @tool(

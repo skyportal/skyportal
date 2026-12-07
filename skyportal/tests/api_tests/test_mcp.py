@@ -147,6 +147,7 @@ def test_mcp_tools_list(view_only_token):
         "post_comment",
         "get_gcn_events",
         "get_gcn_event",
+        "get_localization_offsets",
         "get_gcn_circulars",
         "get_gcn_event_extractions",
         "get_gcn_event_comments",
