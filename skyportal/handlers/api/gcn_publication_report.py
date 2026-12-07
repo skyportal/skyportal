@@ -45,7 +45,6 @@ from ...utils.paper_corner import search_valency_papers, valency_search_enabled
 from ...utils.publication_review import (
     PUBLICATION_DRAFT_PREFIX,
     evaluate_review_gate,
-    filter_records_as_of,
     is_record_at_or_before,
     parse_as_of_cutoff,
     review_and_revise_draft,
@@ -742,12 +741,14 @@ class GcnPublicationReportHandler(BaseHandler):
                 peak_mag, peak_filter, _ = peak_photometry(
                     session, crow.obj_id, effective_group_ids, as_of_dt=as_of_dt
                 )
-                cand_cls = get_classifications(
-                    crow.obj_id, effective_group_ids, session
+                top_cls = top_classification(
+                    get_classifications(
+                        crow.obj_id,
+                        effective_group_ids,
+                        session,
+                        created_before=as_of_dt,
+                    )
                 )
-                if as_of_dt is not None:
-                    cand_cls = filter_records_as_of(cand_cls, as_of_dt)
-                top_cls = top_classification(cand_cls)
                 n_pre_trig = 0
                 pre_trig_instruments: list[str] = []
                 try:

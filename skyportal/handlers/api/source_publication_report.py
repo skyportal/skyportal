@@ -59,7 +59,6 @@ from ...utils.paper_corner import (
 from ...utils.publication_review import (
     PUBLICATION_DRAFT_PREFIX,
     evaluate_review_gate,
-    filter_records_as_of,
     is_record_at_or_before,
     parse_as_of_cutoff,
     review_and_revise_draft,
@@ -1491,7 +1490,7 @@ class SourcePublicationReportHandler(BaseHandler):
         except ValueError as exc:
             return self.error(str(exc), status=400)
         try:
-            as_of_dt, as_of_mjd, as_of_iso = parse_as_of_cutoff(body.as_of)
+            as_of_dt, _, as_of_iso = parse_as_of_cutoff(body.as_of)
         except Exception as exc:
             return self.error(f"Invalid as_of timestamp: {exc}", status=400)
 
@@ -1526,26 +1525,30 @@ class SourcePublicationReportHandler(BaseHandler):
                 return self.error(str(exc), status=400)
 
             photometry = (
-                get_photometry(obj_id, effective_group_ids, body.stream_ids, session)
+                get_photometry(
+                    obj_id,
+                    effective_group_ids,
+                    body.stream_ids,
+                    session,
+                    created_before=as_of_dt,
+                )
                 if body.include_photometry
                 else []
             )
             spectroscopy = (
-                get_spectroscopy(obj_id, effective_group_ids, session)
+                get_spectroscopy(
+                    obj_id, effective_group_ids, session, created_before=as_of_dt
+                )
                 if body.include_spectroscopy
                 else []
             )
             classifications = (
-                get_classifications(obj_id, effective_group_ids, session)
+                get_classifications(
+                    obj_id, effective_group_ids, session, created_before=as_of_dt
+                )
                 if body.include_classifications
                 else []
             )
-            if as_of_dt is not None:
-                photometry = filter_records_as_of(
-                    photometry, as_of_dt, mjd_cutoff=as_of_mjd
-                )
-                spectroscopy = filter_records_as_of(spectroscopy, as_of_dt)
-                classifications = filter_records_as_of(classifications, as_of_dt)
             if body.include_analyses:
                 analyses, analysis_plots = _get_completed_analyses(
                     obj_id,
