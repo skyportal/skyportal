@@ -395,7 +395,12 @@ const FilterBuilderContent = ({
     if (!noBlockTree) return null;
     const withTree = new Set(
       ((filter as any)?.filters || [])
-        .filter((v: any) => v?.version?.filters || Array.isArray(v?.version))
+        .filter((v: any) => {
+          const tree = Array.isArray(v?.version)
+            ? v.version
+            : v?.version?.filters;
+          return tree && !isRawMongoPipeline(tree);
+        })
         .map((v: any) => v.fid),
     );
     const candidates = ((filter as any)?.fv || []).filter((v: any) =>
