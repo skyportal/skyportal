@@ -374,6 +374,8 @@ const FollowupRequestForm = ({
       <Box
         sx={{
           display: "flex",
+          flexWrap: "wrap",
+          gap: 1,
           alignItems: "center",
           justifyContent: "space-between",
         }}
