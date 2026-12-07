@@ -13,9 +13,10 @@ For each one, and for each active broker:
 
 1. The localization is reduced to a **search cone**. Cone localizations (EP,
    Swift XRT) give this directly; skymaps are bounded using the stored 90%
-   credible contour. A localization wider than `max_radius_deg`, or that
-   cannot be bounded, is searched by its skymap region on brokers that accept
-   a Mongo pipeline, and skipped and logged on the others.
+   credible contour. A localization wider than `skip_radius_deg` is not
+   searched at all. One wider than `max_radius_deg`, or that cannot be
+   bounded, is searched by its skymap region on brokers that accept a Mongo
+   pipeline, and skipped and logged on the others.
 2. The broker is queried inside that cone, restricted to an alert-JD window
    around the event, with **quality cuts applied broker-side** (see below).
 3. Returned alerts are checked for **real containment** against the
@@ -109,6 +110,7 @@ in `config.yaml`. Any of them can be overridden per filter.
 | `delta_t_before` / `delta_t_after` | `1.0` / `31.0`  | Query window around the event, in days        |
 | `archival` / `archival_days`       | `True` / `31.0` | One-shot pre-event search                     |
 | `max_radius_deg`                   | `5.0`           | Search wider localizations by their skymap    |
+| `skip_radius_deg`                  | `None`          | Do not search localizations wider than this   |
 | `credible_level`                   | `90`            | Contour used to bound non-cone localizations  |
 | `cumprob`                          | `0.95`          | Cumulative probability defining "inside"      |
 | `max_alerts`                       | `500`           | Cap per event, per broker, per pass           |

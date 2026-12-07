@@ -1061,6 +1061,42 @@ def test_annotation_records_how_deep_in_the_localization_a_match_is(
     assert levels[edge] == pytest.approx(1 - np.exp(-0.5 * 0.81), abs=1e-3)
 
 
+def test_crossmatch_does_not_search_localizations_wider_than_the_skip_radius(
+    broker,
+    crossmatch_filter,
+    crossmatch_event,
+    monkeypatch,
+):
+    dateobs, _, ra, dec = crossmatch_event
+    obj_id = _unique_id("XM_wide")
+    recorded = {}
+    _stub_provider(
+        monkeypatch,
+        [_alert(obj_id, ra, dec, float(Time(dateobs).jd) + 0.5)],
+        recorded,
+        ra,
+        dec,
+    )
+
+    asyncio.run(run_cycle({"archival": False, "skip_radius_deg": ERROR / 2}))
+
+    assert not _calls_at(recorded, "query_kwargs", ra)
+    assert obj_id not in _objs_created([obj_id])
+    with models.DBSession() as session:
+        status = session.scalar(
+            sa.select(GcnEventCrossmatchState.status)
+            .join(
+                Localization,
+                Localization.id == GcnEventCrossmatchState.localization_id,
+            )
+            .where(
+                Localization.dateobs == dateobs,
+                GcnEventCrossmatchState.filter_id == crossmatch_filter.id,
+            )
+        )
+    assert status == "skipped", status
+
+
 def test_filter_can_cut_on_credible_level(
     broker,
     crossmatch_filter,

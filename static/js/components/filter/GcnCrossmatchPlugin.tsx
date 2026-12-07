@@ -45,6 +45,11 @@ const SETTINGS = [
     help: "Search wider localizations by their skymap instead of a cone",
   },
   {
+    key: "skip_radius_deg",
+    label: "Skip radius (deg)",
+    help: "Do not search localizations wider than this",
+  },
+  {
     key: "min_detections",
     label: "Min detections",
     help: "Detections an object needs, e.g. 2 from its second alert",
