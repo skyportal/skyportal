@@ -744,7 +744,8 @@ app:
   assistant:
     # Conversational assistant users chat with from any page. It answers through
     # an OpenAI-compatible endpoint, using SkyPortal's own MCP tools to look
-    # things up. Leave base_url unset to disable it and hide the panel.
+    # things up. Leave base_url unset to disable it and hide the panel. An
+    # api.anthropic.com base_url goes through Claude's own API, which caches the prompt.
     base_url: # e.g. https://babamul.umn.edu/llm/qwen3-27b/v1
     model: ""
     api_key: ""
@@ -773,6 +774,8 @@ app:
       claude-sonnet-5-5:
         input: 2
         output: 10
+        cache_read: 0.1
+        cache_write: 2.5
     # Master switch for autonomous triage: on completion
     analysis_triage:
       enabled: false

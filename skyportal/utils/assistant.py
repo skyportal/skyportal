@@ -1,5 +1,6 @@
 import json
 import re
+from urllib.parse import urlparse
 
 import requests
 
@@ -164,8 +165,12 @@ def instance_line():
     )
 
 
+def prompt_head():
+    return f"{SYSTEM_PROMPT}\n\n{instance_line()}"
+
+
 def system_prompt(context_type=None, context_id=None, user=None, detail=None):
-    lines = [SYSTEM_PROMPT, instance_line(), now_line()]
+    lines = [prompt_head(), now_line()]
     person = describe_user(user)
     if person:
         lines.append(f"The person asking is {person}, from their SkyPortal profile.")
@@ -582,6 +587,111 @@ def chat_payload(model, messages, tools, thinking=False, temperature=0):
     if not thinking:
         payload["chat_template_kwargs"] = {"enable_thinking": False}
     return payload
+
+
+def is_anthropic(endpoint):
+    return urlparse(endpoint.get("base_url") or "").hostname == "api.anthropic.com"
+
+
+def _arguments(text):
+    try:
+        value = json.loads(text or "{}")
+    except ValueError:
+        return {}
+    return value if isinstance(value, dict) else {}
+
+
+def anthropic_request(model, messages, tools, answer_only=False):
+    turns = []
+    for message in messages:
+        role = message["role"]
+        if role == "system" or (not turns and role != "user"):
+            continue
+        if role == "assistant":
+            blocks = message.get("blocks") or [
+                *(
+                    [{"type": "text", "text": message["content"]}]
+                    if message.get("content")
+                    else []
+                ),
+                *(
+                    {
+                        "type": "tool_use",
+                        "id": call["id"],
+                        "name": call["function"]["name"],
+                        "input": _arguments(call["function"]["arguments"]),
+                    }
+                    for call in message.get("tool_calls") or []
+                ),
+            ]
+        elif role == "tool":
+            role = "user"
+            blocks = [
+                {
+                    "type": "tool_result",
+                    "tool_use_id": message["tool_call_id"],
+                    "content": message["content"] or "",
+                }
+            ]
+        else:
+            blocks = (
+                [{"type": "text", "text": message["content"]}]
+                if message["content"]
+                else []
+            )
+        if not blocks:
+            continue
+        if turns and turns[-1]["role"] == role:
+            turns[-1]["content"].extend(blocks)
+        else:
+            turns.append({"role": role, "content": list(blocks)})
+
+    request = {"model": model, "max_tokens": 64000, "messages": turns}
+    system = "\n\n".join(m["content"] for m in messages if m["role"] == "system")
+    if system:
+        head = prompt_head()
+        request["system"] = (
+            [
+                {"type": "text", "text": head, "cache_control": {"type": "ephemeral"}},
+                {"type": "text", "text": system[len(head) :]},
+            ]
+            if system.startswith(head) and system != head
+            else [{"type": "text", "text": system}]
+        )
+    if tools:
+        request["cache_control"] = {"type": "ephemeral"}
+        request["tools"] = [
+            {
+                "name": tool["function"]["name"],
+                "description": tool["function"].get("description", ""),
+                "input_schema": tool["function"]["parameters"],
+            }
+            for tool in tools
+        ]
+        if answer_only:
+            request["tool_choice"] = {"type": "none"}
+    return request
+
+
+def anthropic_reply(message):
+    """A Messages API reply as a chat-completions message, keeping its blocks to send back."""
+    reply = {
+        "role": "assistant",
+        "content": "".join(b.text for b in message.content if b.type == "text") or None,
+        "blocks": [block.to_dict(exclude_none=True) for block in message.content],
+    }
+    calls = [
+        {
+            "id": block.id,
+            "type": "function",
+            "function": {"name": block.name, "arguments": json.dumps(block.input)},
+        }
+        for block in message.content
+        if block.type == "tool_use"
+    ]
+    if calls:
+        reply["tool_calls"] = calls
+    return reply
 
 
 def merge_deltas(deltas):
