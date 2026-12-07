@@ -39,7 +39,6 @@ class SyncLinkProposeBody(BaseModel):
     remote_link_id: int = Field(
         ..., description="The proposing instance's local link ID."
     )
-    sender_instance_name: str = Field(..., min_length=1, max_length=64)
     sender_url: str
     sender_group_id: int
     partner_group_id: int = Field(

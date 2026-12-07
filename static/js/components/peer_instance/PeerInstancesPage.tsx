@@ -124,10 +124,10 @@ const PeerInstancesPage = () => {
         <DialogContent dividers>
           <Box sx={{ display: "flex", flexDirection: "column", gap: 2, mt: 1 }}>
             <TextField
-              label="Name (e.g. fritz)"
+              label="Label"
               value={form.name}
               onChange={(e) => setForm({ ...form, name: e.target.value })}
-              helperText="Must match the peer's own instance name used in copy markers."
+              helperText="Free-form label shown in the UI; peers are identified by URL."
             />
             <TextField
               label="Base URL"

@@ -22,10 +22,17 @@ from ...models import (
     Token,
     User,
 )
-from ...utils.peer_client import PeerCallError, peer_post, this_instance_name
+from ...utils.peer_client import PeerCallError, peer_post
 from ..base import BaseHandler
 
 _, cfg = load_env()
+
+
+def _this_server_url() -> str:
+    scheme = "https" if cfg.get("server.ssl") else "http"
+    host = cfg.get("server.host") or "localhost"
+    port = cfg.get("server.port") or 5000
+    return f"{scheme}://{host}:{port}".rstrip("/")
 
 
 async def _assert_group_admin(session, user_or_token, group_id: int) -> bool:
@@ -111,9 +118,6 @@ class GroupSyncLinkHandler(BaseHandler):
             return self.error("POST does not take a link id.")
         gid = int(group_id)
         body = GroupSyncLinkPostBody(**self.get_json())
-        instance_name = this_instance_name()
-        if not instance_name:
-            return self.error("This instance has no name set; configure app.title.")
 
         async with self.AsyncSession() as session:
             if not await _assert_group_admin(session, session.user_or_token, gid):
@@ -157,8 +161,7 @@ class GroupSyncLinkHandler(BaseHandler):
                     "/api/sync_links/propose",
                     body={
                         "remote_link_id": link.id,
-                        "sender_instance_name": instance_name,
-                        "sender_url": cfg.get("server.url") or "",
+                        "sender_url": _this_server_url(),
                         "sender_group_id": gid,
                         "partner_group_id": body.partner_group_id,
                         "data_types": list(body.data_types),
@@ -341,13 +344,11 @@ class SyncLinkProposeHandler(BaseHandler):
         async with self.AsyncSession() as session:
             peer = await session.scalar(
                 sa.select(PeerInstance).where(
-                    PeerInstance.name == body.sender_instance_name
+                    PeerInstance.url == body.sender_url.rstrip("/")
                 )
             )
             if peer is None:
-                return self.error(
-                    f"No plugged peer named {body.sender_instance_name!r}."
-                )
+                return self.error(f"No plugged peer at URL {body.sender_url!r}.")
             group = await session.scalar(
                 sa.select(Group).where(Group.id == body.partner_group_id)
             )
