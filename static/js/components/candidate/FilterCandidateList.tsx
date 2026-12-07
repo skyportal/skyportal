@@ -484,7 +484,7 @@ const FilterCandidateList = ({
                   ) ?? null,
                 )
               }
-              sx={{ width: 170 }}
+              sx={{ width: { xs: "100%", sm: 170 } }}
             >
               <MenuItem value="">None</MenuItem>
               {scanningProfiles.map((profile: any) => (
@@ -516,7 +516,7 @@ const FilterCandidateList = ({
                     textField: {
                       size: "small",
                       error: Boolean(errors["startDate"] || errors["endDate"]),
-                      sx: { width: 225 },
+                      sx: { width: { xs: "100%", sm: 225 } },
                     },
                   }}
                 />
@@ -559,7 +559,7 @@ const FilterCandidateList = ({
             Search
           </Button>
         </Box>
-        <Box sx={{ display: "flex", gap: 1, mt: 0.5 }}>
+        <Box sx={{ display: "flex", flexWrap: "wrap", gap: 1, mt: 0.5 }}>
           <Button
             size="small"
             onClick={() => setMoreFiltersOpen(!moreFiltersOpen)}
