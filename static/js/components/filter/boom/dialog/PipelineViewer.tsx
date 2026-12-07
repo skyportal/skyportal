@@ -15,7 +15,6 @@ import {
   ExpandLess as ExpandLessIcon,
   ContentCopy as CopyIcon,
 } from "@mui/icons-material";
-import ReactJson from "react-json-view";
 
 const STAGE_DESCRIPTIONS: Record<string, string> = {
   $match:
@@ -145,7 +144,19 @@ const PipelineViewer = ({
                 overflow: "auto",
               }}
             >
-              <ReactJson src={pipeline} name={false} />
+              <Box
+                component="pre"
+                sx={{
+                  fontFamily: 'Monaco, Consolas, "Courier New", monospace',
+                  fontSize: "13px",
+                  lineHeight: 1.4,
+                  whiteSpace: "pre-wrap",
+                  wordBreak: "break-word",
+                  margin: 0,
+                }}
+              >
+                {JSON.stringify(pipeline, null, 2)}
+              </Box>
             </Box>
             <Typography
               variant="caption"
