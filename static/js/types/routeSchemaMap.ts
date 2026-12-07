@@ -37,7 +37,6 @@ export const ROUTE_SCHEMA_MAP = {
   "GET /api/candidates/scan_reports": { schema: "ScanReport" as const, list: true, wrapper: "reports" as const },
   "GET /api/candidates/scan_reports/{report_id}/items/{_}": { schema: "ScanReportItem" as const, list: true },
   "GET /api/candidates/{obj_id}": { schema: "Obj" as const, list: false },
-  "GET /api/catalog_crossmatch": { schema: "CatalogCrossmatchResponse" as const, list: false },
   "GET /api/catalogs": { schema: "LocalCatalogListResponse" as const, list: false },
   "GET /api/catalogs/crossmatch": { schema: "CatalogSearchResponse" as const, list: false },
   "GET /api/catalogs/resolve": { schema: "CatalogSearchResponse" as const, list: false },
@@ -161,6 +160,7 @@ export const ROUTE_SCHEMA_MAP = {
   "GET /api/{associated_resource_type}/{resource_id}/reminders/{reminder_id}": { schema: "Reminder" as const, list: false },
   "PATCH /api/photometric_series/{photometric_series_id}": { schema: "PhotometricSeriesResponse" as const, list: false },
   "PATCH /api/photometry/{photometry_id}/validation": { schema: "PhotometryValidationResponse" as const, list: false },
+  "PATCH /api/priority_metrics/{metric_id}": { schema: "PriorityMetricResponse" as const, list: false },
   "PATCH /api/sources/{obj_id}": { schema: "Obj" as const, list: false },
   "PATCH /api/sources_in_gcn/{dateobs}/{source_id}": { schema: "GcnEventObjIdResponse" as const, list: false },
   "POST /api/allocation": { schema: "AllocationPostResponse" as const, list: false },
@@ -202,6 +202,8 @@ export const ROUTE_SCHEMA_MAP = {
   "POST /api/photometric_series": { schema: "PhotometricSeriesResponse" as const, list: false },
   "POST /api/photometry": { schema: "PhotometryPostResponse" as const, list: false },
   "POST /api/photometry/{photometry_id}/validation": { schema: "PhotometryValidationResponse" as const, list: false },
+  "POST /api/priority_metrics": { schema: "PriorityMetricPostResponse" as const, list: false },
+  "POST /api/priority_scores/bulk": { schema: "ObjPriorityScoreBulkPostResponse" as const, list: false },
   "POST /api/public_pages/release": { schema: "PublicReleasePostResponse" as const, list: false },
   "POST /api/public_pages/source/{source_id}": { schema: "PublicSourcePagePostResponse" as const, list: false },
   "POST /api/recurring_api": { schema: "RecurringAPIPostResponse" as const, list: false },
@@ -237,6 +239,7 @@ export const ROUTE_SCHEMA_MAP = {
   "PUT /api/photometry": { schema: "PhotometryPutResponse" as const, list: false },
   "PUT /api/sharing_service/{existing_id}": { schema: "SharingServicePutResponse" as const, list: false },
   "PUT /api/sharing_service/{sharing_service_id}/group/{group_id}": { schema: "SharingServiceGroupPutResponse" as const, list: false },
+  "PUT /api/sources/{obj_id}/priority_scores": { schema: "ObjPriorityScoreResponse" as const, list: false },
   "PUT /api/teams/{team_id}": { schema: "TeamPutResponse" as const, list: false },
 } satisfies Record<string, { schema: SchemaName; list: boolean; wrapper?: string }>;
 

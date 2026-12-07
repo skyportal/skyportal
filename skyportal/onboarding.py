@@ -341,6 +341,10 @@ def setup_invited_user_permissions(strategy, uid, details, user, *args, **kwargs
         and public_group.id not in existing_group_ids
     ):
         session.add(GroupUser(group_id=public_group.id, user_id=user.id))
+        granted_stream_ids = existing_stream_ids | set(stream_ids)
+        for stream in public_group.streams:
+            if stream.id not in granted_stream_ids:
+                session.add(StreamUser(stream_id=stream.id, user_id=user.id))
 
     invitation.used = True
     session.commit()

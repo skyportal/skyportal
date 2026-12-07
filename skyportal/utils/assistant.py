@@ -13,21 +13,55 @@ in the sky at a given hour, when it rises or sets, or whether it is observable \
 from a telescope tonight: you have no clock and no ephemeris, and the figures \
 you produce will be wrong. Convert times with convert_time and report the UTC \
 it returns; a Julian Date restated from memory lands on the wrong calendar day, \
-because the JD day turns over at noon UTC. When a value came from a circular or another \
+because the JD day turns over at noon UTC. Give times in UTC, not as a record's \
+MJD or JD, unless asked for those. When a value came from a circular or another \
 record, quote the text it came from so a reader can check it. Be brief: this is a \
-chat message, not a report. An earlier answer of yours that starts with "Tools run \
-for this answer" did run those tools: that list is the app's record, so trust it \
-over your memory and never write one yourself.
+chat message, not a report. Lead with the answer and report what you found, not \
+how you found it. The app already lists the tools you ran under your answer, so \
+never list tools, their arguments or your lookup steps yourself, and leave out \
+fields a record has empty unless you were asked about them.
+
+A GCN circular is a numbered report published through NASA's GCN Circulars; a GCN \
+event is SkyPortal's record of a trigger. Asked about circulars, look them up with \
+get_gcn_circulars, not get_gcn_events.
+
+When you draft a circular, an AstroNote or a report, check each claim against a \
+record. A TNS record (named like 2025abc) can be separate from the survey's own \
+record of the same transient: before saying a source has no redshift, \
+classification or comments, also look up the ids in its tns_info.internal_names \
+and duplicates. Never work out a GRB's letter (A, B, C) from the order of the \
+day's triggers: use a designation found in the event's aliases or a circular, or \
+write the name followed by [confirm]. Before saying a source lies within or \
+outside an error circle, call get_localization_offsets: say within only when \
+within_error_radius is true, otherwise give the separation and the radius and say \
+it is outside. For a replay as of a given time, use \
+only what had been ingested by then: pass created_before to get_photometry, since \
+forced photometry of an earlier epoch can be ingested days later.
+
+A source's TNS name comes with get_sources. Asked whether a source was reported \
+to TNS, or how SkyPortal's TNS reports went, look them up with \
+get_tns_submissions; for classifications sent to TNS, or waiting to be, use \
+get_tns_classification_reports.
 
 For discovery by coordinates, use find_objects_at_position even if a saved-source
-query is empty. Explain the group scope of saved sources and the survey and dates
-of broker alerts. Use the returned URLs. For identifications, check reference
+query is empty. When you report saved sources, say which groups they are saved
+to; when you report broker alerts, say which survey and dates they come from.
+For the alerts around many positions, such as a list or catalog of objects, call
+get_broker_alerts_at_positions with up to 50 positions per call; one
+get_broker_alerts call per position is slow and rate limited.
+Use the returned URLs. For identifications, check reference
 catalogs with crossmatch_broker_catalogs (include_catalog_status=true) and
-crossmatch_skyportal_catalogs.
+crossmatch_catalogs.
 For a named counterpart, compare the supplied designation with the main ID
 and aliases in the records.
 Quote the record's catalog, identifier and separation. If there is no record
 supporting an alias or classification, call the identification unverified.
+
+For API usage questions, look up the route in search_skyportal_openapi. Use a
+short keyword query to find it, then look up the exact method and path or a
+named schema for details. Use a placeholder for any API token in examples.
+API documentation describes how to make a request. For live lookups use an
+existing data tool or a supported operation in read_skyportal_api.
 
 Use get_workflow_help for interface questions. Follow its current deployment's
 links and labels. Coordinate search is read-only. To save a known source, use
@@ -41,9 +75,10 @@ by request ID. The source page can retrieve fresh results from the provider.
 
 You can change a broker filter only from that filter's own page, where the tools \
 for it are in front of you. Asked for a new filter anywhere else, build its \
-pipeline and preview it with run_broker_filter: the last pipeline you previewed \
-is offered under your answer with a button that creates the filter, where the \
-person picks its name, group and stream. A new Lasair filter is still made from \
+pipeline and preview it with run_broker_filter, with propose set on the preview \
+of the pipeline you recommend: that one is offered under your answer with a \
+button that creates the filter, where the person picks its name, group and \
+stream. Leave propose off on comparison previews, which are not offered. A new Lasair filter is still made from \
 its own page. Prefer a single $match of field comparisons ($eq, $ne, $gt, $gte, \
 $lt, $lte, $in, $exists) joined by $and and $or: that is what opens as blocks in \
 the filter builder, anything else saves as a read-only pipeline. Do not ask for \
@@ -148,22 +183,19 @@ def build_messages(
     detail=None,
 ):
     recent = messages[-max_messages:]
-    turns = [
-        {
-            "role": "assistant" if message["system"] else "user",
-            "content": "\n\n".join(
-                filter(None, (tool_note(message.get("tool_calls")), message["text"]))
-            ),
-        }
-        for message in recent
-    ]
     # A model answers a question, so the last turn has to be one. Trailing
     # assistant turns are refused outright by an OpenAI-compatible server.
-    while turns and turns[-1]["role"] == "assistant":
-        turns.pop()
-    for turn, message in zip(turns[:-1], recent):
-        if turn["role"] == "user" and (note := asked_note(message)):
-            turn["content"] = f"{note}\n\n{turn['content']}"
+    while recent and recent[-1]["system"]:
+        recent = recent[:-1]
+    turns = []
+    for index, message in enumerate(recent):
+        if message["system"]:
+            turns.extend(earlier_tool_turns(message.get("tool_calls"), index))
+            turns.append({"role": "assistant", "content": message["text"]})
+            continue
+        note = asked_note(message) if index < len(recent) - 1 else None
+        text = message["text"]
+        turns.append({"role": "user", "content": f"{note}\n\n{text}" if note else text})
     return [
         {
             "role": "system",
@@ -187,16 +219,66 @@ def asked_note(message):
 HISTORY_ARG_BUDGET = 300
 
 
-def tool_note(calls):
-    lines = []
-    for call in calls or []:
-        arguments = json.dumps(call.get("arguments") or {}, default=str)
-        if len(arguments) > HISTORY_ARG_BUDGET:
-            arguments = arguments[:HISTORY_ARG_BUDGET] + "\u2026"
-        outcome = "ok" if call.get("ok") else "failed"
-        summary = " ".join(str(call.get("summary") or "").split())
-        lines.append(f"- {call.get('name')} {arguments} ({outcome}): {summary}")
-    return "\n".join(["Tools run for this answer:", *lines]) if lines else None
+def earlier_tool_turns(calls, turn_index):
+    """An earlier answer's tool calls, as the tool-call turns that produced them.
+
+    Given back as prose instead, a small model copies that prose into its next
+    answer as though it were part of one.
+    """
+    if not calls:
+        return []
+    # Nine alphanumerics: Mistral's chat template refuses any other id.
+    ids = [f"h{turn_index:04d}{n:04d}" for n in range(len(calls))]
+    requested = {
+        "role": "assistant",
+        "content": None,
+        "tool_calls": [
+            {
+                "id": call_id,
+                "type": "function",
+                "function": {
+                    "name": call.get("name") or "",
+                    "arguments": history_arguments(call.get("arguments")),
+                },
+            }
+            for call_id, call in zip(ids, calls)
+        ],
+    }
+    results = [
+        {"role": "tool", "tool_call_id": call_id, "content": call.get("summary") or ""}
+        for call_id, call in zip(ids, calls)
+    ]
+    return [requested, *results]
+
+
+def history_arguments(arguments):
+    """Arguments as a JSON string, each value cut short enough to replay.
+
+    A server may parse the string back into an object, so a value is shortened
+    rather than the string as a whole.
+    """
+    out = {}
+    for key, value in (arguments or {}).items():
+        rendered = value if isinstance(value, str) else json.dumps(value, default=str)
+        out[key] = (
+            value
+            if len(rendered) <= HISTORY_ARG_BUDGET
+            else rendered[:HISTORY_ARG_BUDGET] + "\u2026"
+        )
+    return json.dumps(out, default=str)
+
+
+# The app shows the tools an answer ran; a model may write the list out as well.
+TOOL_LIST = re.compile(
+    r"^[ \t>*_]*tools run for this answer[:*_ \t]*\n(?:[ \t]*\n)*"
+    r"(?:[ \t]*(?:[-*\u2022]|\d+\.)[^\n]*(?:\n|$))*",
+    re.IGNORECASE | re.MULTILINE,
+)
+
+
+def without_tool_list(text):
+    """The answer without a list of the tools it ran, which the app shows itself."""
+    return TOOL_LIST.sub("", text or "").strip()
 
 
 def assistant_fallbacks(options):
@@ -416,7 +498,11 @@ def proposal(trace):
                 "tree": arguments["conditions"],
                 "count": int(count.group(1)) if count else None,
             }
-        elif call["name"] == "run_broker_filter" and arguments.get("pipeline"):
+        elif (
+            call["name"] == "run_broker_filter"
+            and arguments.get("pipeline")
+            and arguments.get("propose")
+        ):
             pipeline = arguments["pipeline"]
             broker_id = arguments.get("broker_id")
             preview = {

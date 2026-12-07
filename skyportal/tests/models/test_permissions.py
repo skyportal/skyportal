@@ -22,6 +22,7 @@ import re
 import uuid
 
 import pytest
+import sqlalchemy as sa
 
 from skyportal import models
 
@@ -131,6 +132,69 @@ def catalog_permission_identifier(catalog_permission_point):
     return identifier
 
 
+@pytest.fixture
+def public_priority_metric(public_group, user_no_groups):
+    metric = models.PriorityMetric(
+        origin=f"al_{uuid.uuid4().hex[:8]}",
+        name=f"metric_{uuid.uuid4().hex[:8]}",
+        display_name="Active Learning Utility",
+        author_id=user_no_groups.id,
+        groups=[public_group],
+    )
+    models.DBSession.add(metric)
+    models.DBSession.commit()
+    yield metric
+    models.DBSession.delete(metric)
+    models.DBSession.commit()
+
+
+@pytest.fixture
+def public_group_priority_metric(public_priority_metric):
+    return (
+        models.DBSession()
+        .scalars(
+            sa.select(models.GroupPriorityMetric).where(
+                models.GroupPriorityMetric.group_id
+                == public_priority_metric.groups[0].id,
+                models.GroupPriorityMetric.priority_metric_id
+                == public_priority_metric.id,
+            )
+        )
+        .first()
+    )
+
+
+@pytest.fixture
+def public_obj_priority_score(public_source, public_priority_metric, user_no_groups):
+    score = models.ObjPriorityScore(
+        obj_id=public_source.id,
+        metric_id=public_priority_metric.id,
+        score=0.91,
+        reason="High model uncertainty",
+        author_id=user_no_groups.id,
+    )
+    models.DBSession.add(score)
+    models.DBSession.commit()
+    yield score
+    models.DBSession.delete(score)
+    models.DBSession.commit()
+
+
+@pytest.fixture
+def mcp_api_read_audit(user):
+    audit = models.MCPAPIReadAudit(
+        user_id=user.id,
+        operation="telescope.get",
+        parameters={"telescope_id": 1},
+        outcome="started",
+    )
+    models.DBSession.add(audit)
+    models.DBSession.commit()
+    yield audit
+    models.DBSession.delete(audit)
+    models.DBSession.commit()
+
+
 # Object fixture -> the model class it instantiates, verified at runtime rather
 # than guessed (e.g. ``public_source_object`` is a GroupObj and
 # ``public_candidate_object`` is a Candidate). Drives the coverage ratchet.
@@ -148,6 +212,7 @@ FIXTURE_MODEL = {
     "feedback": "Feedback",
     "feedback_reply": "FeedbackReply",
     "user_broker_credential": "BrokerCredential",
+    "user_publication_credential": "PublicationCredential",
     "invitation": "Invitation",
     "user_application": "UserApplication",
     "keck1_telescope": "Telescope",
@@ -157,6 +222,7 @@ FIXTURE_MODEL = {
     "public_assistant_query": "AssistantQuery",
     "public_assistant_query_subscription": "AssistantQuerySubscription",
     "assistant_usage": "AssistantUsage",
+    "mcp_api_read_audit": "MCPAPIReadAudit",
     "public_terms_of_service_acceptance": "TermsOfServiceAcceptance",
     "public_candidate_object": "Candidate",
     "public_classification": "Classification",
@@ -168,6 +234,7 @@ FIXTURE_MODEL = {
     "public_group_galaxycatalog": "GroupGalaxyCatalog",
     "public_group_gcnevent": "GroupGcnEvent",
     "public_group_observingrun": "GroupObservingRun",
+    "public_group_priority_metric": "GroupPriorityMetric",
     "public_group_spatialcatalog": "GroupSpatialCatalog",
     "public_group_taxonomy": "GroupTaxonomy",
     "public_groupannotation": "GroupAnnotation",
@@ -249,6 +316,8 @@ FIXTURE_MODEL = {
     "public_observation_plan_request_target_group": "ObservationPlanRequestTargetGroup",
     "public_photometric_series": "PhotometricSeries",
     "public_photometry_validation": "PhotometryValidation",
+    "public_priority_metric": "PriorityMetric",
+    "public_obj_priority_score": "ObjPriorityScore",
     "public_reminder_on_earthquake": "ReminderOnEarthquake",
     "public_reminder_on_gcn": "ReminderOnGCN",
     "public_reminder_on_shift": "ReminderOnShift",
@@ -538,6 +607,23 @@ CASES = [
     ("super_admin_user", "user_broker_credential", "read", True),
     ("super_admin_user", "user_broker_credential", "update", True),
     ("super_admin_user", "user_broker_credential", "delete", True),
+    # --- PublicationCredential (user_publication_credential) ---
+    ("user", "user_publication_credential", "create", True),
+    ("user", "user_publication_credential", "read", True),
+    ("user", "user_publication_credential", "update", True),
+    ("user", "user_publication_credential", "delete", True),
+    ("user_group2", "user_publication_credential", "create", False),
+    ("user_group2", "user_publication_credential", "read", False),
+    ("user_group2", "user_publication_credential", "update", False),
+    ("user_group2", "user_publication_credential", "delete", False),
+    ("group_admin_user", "user_publication_credential", "create", False),
+    ("group_admin_user", "user_publication_credential", "read", False),
+    ("group_admin_user", "user_publication_credential", "update", False),
+    ("group_admin_user", "user_publication_credential", "delete", False),
+    ("super_admin_user", "user_publication_credential", "create", True),
+    ("super_admin_user", "user_publication_credential", "read", True),
+    ("super_admin_user", "user_publication_credential", "update", True),
+    ("super_admin_user", "user_publication_credential", "delete", True),
     # --- Allocation  (public_group_sedm_allocation) ---
     ("user", "public_group_sedm_allocation", "create", True),
     ("user", "public_group_sedm_allocation", "read", True),
@@ -1996,6 +2082,23 @@ CASES = [
     ("super_admin_user", "assistant_usage", "read", True),
     ("super_admin_user", "assistant_usage", "update", True),
     ("super_admin_user", "assistant_usage", "delete", True),
+    # --- MCPAPIReadAudit  (mcp_api_read_audit) ---
+    ("user", "mcp_api_read_audit", "create", False),
+    ("user", "mcp_api_read_audit", "read", False),
+    ("user", "mcp_api_read_audit", "update", False),
+    ("user", "mcp_api_read_audit", "delete", False),
+    ("user_group2", "mcp_api_read_audit", "create", False),
+    ("user_group2", "mcp_api_read_audit", "read", False),
+    ("user_group2", "mcp_api_read_audit", "update", False),
+    ("user_group2", "mcp_api_read_audit", "delete", False),
+    ("group_admin_user", "mcp_api_read_audit", "create", False),
+    ("group_admin_user", "mcp_api_read_audit", "read", False),
+    ("group_admin_user", "mcp_api_read_audit", "update", False),
+    ("group_admin_user", "mcp_api_read_audit", "delete", False),
+    ("super_admin_user", "mcp_api_read_audit", "create", True),
+    ("super_admin_user", "mcp_api_read_audit", "read", True),
+    ("super_admin_user", "mcp_api_read_audit", "update", True),
+    ("super_admin_user", "mcp_api_read_audit", "delete", True),
     # --- AssistantQuery  (public_assistant_query) ---
     # Read/create for members of the tied group; update/delete for the owner only.
     ("user", "public_assistant_query", "create", True),
@@ -3458,6 +3561,57 @@ CASES = [
     ("super_admin_user", "public_event_observation_plan", "read", True),
     ("super_admin_user", "public_event_observation_plan", "update", True),
     ("super_admin_user", "public_event_observation_plan", "delete", True),
+    # --- PriorityMetric  (public_priority_metric) ---
+    ("user", "public_priority_metric", "create", True),
+    ("user", "public_priority_metric", "read", True),
+    ("user", "public_priority_metric", "update", False),
+    ("user", "public_priority_metric", "delete", False),
+    ("user_group2", "public_priority_metric", "create", True),
+    ("user_group2", "public_priority_metric", "read", False),
+    ("user_group2", "public_priority_metric", "update", False),
+    ("user_group2", "public_priority_metric", "delete", False),
+    ("group_admin_user", "public_priority_metric", "create", True),
+    ("group_admin_user", "public_priority_metric", "read", True),
+    ("group_admin_user", "public_priority_metric", "update", True),
+    ("group_admin_user", "public_priority_metric", "delete", True),
+    ("super_admin_user", "public_priority_metric", "create", True),
+    ("super_admin_user", "public_priority_metric", "read", True),
+    ("super_admin_user", "public_priority_metric", "update", True),
+    ("super_admin_user", "public_priority_metric", "delete", True),
+    # --- GroupPriorityMetric  (public_group_priority_metric) ---
+    ("user", "public_group_priority_metric", "create", True),
+    ("user", "public_group_priority_metric", "read", True),
+    ("user", "public_group_priority_metric", "update", False),
+    ("user", "public_group_priority_metric", "delete", False),
+    ("user_group2", "public_group_priority_metric", "create", False),
+    ("user_group2", "public_group_priority_metric", "read", False),
+    ("user_group2", "public_group_priority_metric", "update", False),
+    ("user_group2", "public_group_priority_metric", "delete", False),
+    ("group_admin_user", "public_group_priority_metric", "create", True),
+    ("group_admin_user", "public_group_priority_metric", "read", True),
+    ("group_admin_user", "public_group_priority_metric", "update", True),
+    ("group_admin_user", "public_group_priority_metric", "delete", True),
+    ("super_admin_user", "public_group_priority_metric", "create", True),
+    ("super_admin_user", "public_group_priority_metric", "read", True),
+    ("super_admin_user", "public_group_priority_metric", "update", True),
+    ("super_admin_user", "public_group_priority_metric", "delete", True),
+    # --- ObjPriorityScore  (public_obj_priority_score) ---
+    ("user", "public_obj_priority_score", "create", False),
+    ("user", "public_obj_priority_score", "read", True),
+    ("user", "public_obj_priority_score", "update", False),
+    ("user", "public_obj_priority_score", "delete", False),
+    ("user_group2", "public_obj_priority_score", "create", False),
+    ("user_group2", "public_obj_priority_score", "read", False),
+    ("user_group2", "public_obj_priority_score", "update", False),
+    ("user_group2", "public_obj_priority_score", "delete", False),
+    ("group_admin_user", "public_obj_priority_score", "create", True),
+    ("group_admin_user", "public_obj_priority_score", "read", True),
+    ("group_admin_user", "public_obj_priority_score", "update", True),
+    ("group_admin_user", "public_obj_priority_score", "delete", True),
+    ("super_admin_user", "public_obj_priority_score", "create", True),
+    ("super_admin_user", "public_obj_priority_score", "read", True),
+    ("super_admin_user", "public_obj_priority_score", "update", True),
+    ("super_admin_user", "public_obj_priority_score", "delete", True),
 ]
 
 

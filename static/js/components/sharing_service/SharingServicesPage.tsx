@@ -733,6 +733,14 @@ const SharingServicesToolbar = ({ onCreate }: { onCreate?: () => void }) => (
     >
       TNS classifications
     </Button>
+    <Button
+      component={Link}
+      to="/sharing_services/publication_reports"
+      size="small"
+      variant="outlined"
+    >
+      Publication reports
+    </Button>
     {onCreate && (
       <IconButton onClick={onCreate}>
         <AddIcon />

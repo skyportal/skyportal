@@ -61,7 +61,9 @@ without a filter no `Candidate` can be created, so nothing reaches the scanning
 page.
 
 > **Choose the filter's group deliberately.** A candidate is visible to the
-> filter's group. Annotations inherit the _event's_ groups, so the link between
+> filter's group, and so is the photometry the crossmatch ingests for it,
+> whether or not the group's members belong to the alert stream. Annotations
+> inherit the _event's_ groups, so the link between
 > an object and a restricted event stays restricted, but the candidate itself
 > does not. For a proprietary stream, use a filter whose group matches that
 > stream's audience.

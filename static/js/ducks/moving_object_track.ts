@@ -160,6 +160,7 @@ export const movingObjectTrackApi = skyportalApi.injectEndpoints({
       {
         trackId: string;
         brokerId: number;
+        survey: string;
         sharingServiceId?: number | undefined;
         submitter?: string | undefined;
         excludeCandids?: string[];
@@ -168,6 +169,7 @@ export const movingObjectTrackApi = skyportalApi.injectEndpoints({
       query: ({
         trackId,
         brokerId,
+        survey,
         sharingServiceId,
         submitter,
         excludeCandids,
@@ -175,6 +177,7 @@ export const movingObjectTrackApi = skyportalApi.injectEndpoints({
         url: `api/moving_object/track/${encodeURIComponent(trackId)}/mpc`,
         params: {
           broker_id: brokerId,
+          survey,
           ...(sharingServiceId != null
             ? { sharing_service_id: sharingServiceId }
             : {}),
@@ -196,6 +199,7 @@ export const movingObjectTrackApi = skyportalApi.injectEndpoints({
         sharing_service_id: number;
         obj_id: string;
         broker_id: number;
+        survey: string;
         submitter?: string | undefined;
         exclude_candids?: string[];
         psv?: string | undefined;

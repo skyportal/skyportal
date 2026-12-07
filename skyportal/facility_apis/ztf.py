@@ -1286,13 +1286,15 @@ class ZTFMMAAPI(MMAAPI):
 
         scheduler = form_json_schema.get("dependencies", {}).get("scheduler")
         if scheduler is not None:
-            gwemopt = next(
-                branch["properties"]
+            branches = {
+                branch["properties"]["scheduler"]["enum"][0]: branch["properties"]
                 for branch in scheduler["oneOf"]
-                if branch["properties"]["scheduler"]["enum"] == ["gwemopt"]
-            )
+            }
             for key in ("use_primary", "use_secondary"):
-                gwemopt[key] = form_json_schema["properties"].pop(key)
+                setting = form_json_schema["properties"].pop(key)
+                branches["gwemopt"][key] = setting
+                if "maximum_airmass" in branches["m4opt"]:
+                    branches["m4opt"][key] = setting
 
         return form_json_schema
 

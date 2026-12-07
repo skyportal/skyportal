@@ -28,7 +28,7 @@ import { Group } from "../../types";
 import WidgetCard, { muted } from "../widget/WidgetCard";
 
 const GroupListToolbar = ({ title, children }: any) => (
-  <DataGridToolbar title={title} showExport={false} showColumns={false}>
+  <DataGridToolbar title={title} showExport={false}>
     {children}
   </DataGridToolbar>
 );
@@ -201,6 +201,7 @@ const GroupList = ({
   const columns = [
     { field: "name", headerName: "Name", flex: 1, minWidth: 120 },
     { field: "nickname", headerName: "Nickname", flex: 1, minWidth: 120 },
+    { field: "id", headerName: "ID", width: 90, type: "number" as const },
     ...(showAdmission
       ? [
           {
@@ -226,17 +227,24 @@ const GroupList = ({
   return (
     <>
       <StyledDataGrid
-        data-testid="tour-groups-list"
         rows={multiUserGroups}
         columns={columns}
+        initialState={{ columns: { columnVisibilityModel: { id: false } } }}
         showToolbar
         onRowClick={(params: any) =>
           canOpen(params.row) && navigate(getLink(params.row))
         }
         getRowClassName={(params: any) => (canOpen(params.row) ? "open" : "")}
         slots={{ toolbar: GroupListToolbar }}
-        slotProps={{ toolbar: { title, children } as any }}
-        sx={{ height: FULL_PAGE_HEIGHT, "& .open": { cursor: "pointer" } }}
+        slotProps={{
+          root: { "data-testid": "tour-groups-list" },
+          toolbar: { title, children } as any,
+        }}
+        sx={{
+          height: FULL_PAGE_HEIGHT,
+          "& .open": { cursor: "pointer" },
+          "& .MuiDataGrid-toolbar": { flex: "none", flexWrap: "wrap" },
+        }}
       />
       <Dialog
         fullWidth

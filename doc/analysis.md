@@ -120,6 +120,60 @@ results = joblib.load(base64.b64decode(data["analysis"]["results"]["data"]))
 
 A valid POST will immediately invalidate the unique token so that analysis entry cannot be posted to again (the user can simply restart an analysis with different parameters if they wish).
 
+### Summary cards
+
+An analysis can carry a `summary_card` next to `results` and `plots` in its "analysis" object. SkyPortal draws it as a card on the source page, above the analysis table, and at the top of the analysis page, for the latest completed run of each service. The card is described as data, so a new model gets a card with no frontend change:
+
+```python
+"summary_card": {
+    "version": 1,
+    "title": "My classifier",                     # required
+    "subtitle": "model v2 · 12 detections over 8.3 d",
+    "prediction": {                               # optional
+        "label": "SN_Ia",                         # None when the model gives no class
+        "probability": 0.93,
+        "classification": "Ia",                   # the class on a SkyPortal taxonomy
+        "set": ["SN_Ia"], "coverage": 0.9,        # prediction set and its coverage
+        "note": "why no class was given",
+    },
+    "blocks": [
+        {"type": "scores", "title": "Class probabilities", "scores": {"SN_Ia": 0.93, "SN_CC": 0.05}},
+        {"type": "flags", "items": [{"label": "Anomaly: not flagged", "level": "default", "hint": "..."}]},
+        {"type": "meter", "title": "False alarms per year", "value": 3.2, "min": 400, "max": 0.3, "log": True,
+         "marks": [{"value": 365, "label": "1/day"}, {"value": 1, "label": "1/year"}], "level": "default"},
+        {"type": "table", "title": "Parameters", "columns": ["", "value", "68%"], "rows": [["x1", "0.3", "-0.1 to 0.7"]]},
+        {"type": "text", "text": "Forecast skipped: one band only", "level": "default"},
+    ],
+}
+```
+
+`level` is one of `default`, `info`, `success`, `warning`, `error`. A `scores` block takes values between 0 and 1. A `meter` places `value` on an axis from `min` (left) to `max` (right), linear or logarithmic, shaded more strongly after each of its labelled `marks`. The strip is drawn when the `level` of the meter is `info`, `warning` or `error`; a meter at `default` or `success` shows its title and `caption` on one line ("no alarm" without a caption), so a quiet score takes no room. Blocks of an unknown type and malformed blocks are ignored.
+
+The blocks above are always visible. A card can also carry a report, which opens from the card on the source page and is open on the analysis page. It is made of these blocks:
+
+```python
+{"type": "curves", "title": "Light curve and forecast", "x_label": "days from first detection", "y_label": "magnitude (AB)",
+ "y_reversed": True, "note": "free text under the panel", "vlines": [{"x": 26.9, "label": "last detection"}],
+ "series": [
+     {"name": "g", "color": "#008000", "mode": "points", "x": [...], "y": [...], "y_err": [...]},
+     {"color": "#008000", "mode": "line", "dash": True, "x": [...], "y": [...], "lower": [...], "upper": [...]},
+ ]},
+{"type": "bars", "title": "Class probability", "items": [{"name": "SN_Ia", "value": 0.93, "highlight": True}]},
+{"type": "heatmap", "title": "Class probability as the detections arrived", "rows": ["SN_Ia", "SN_CC"],
+ "columns": [3, 4, 5], "values": [[0.4, 0.6, 0.9], [0.6, 0.4, 0.1]], "x_label": "detections used", "show_values": False},
+{"type": "plot", "index": 0, "caption": "a plot from `plots`, by its index"},
+```
+
+A `curves` block is the data panel: each series is a set of points (with `y_err`) or a line (with a `lower`/`upper` band), such as a light curve with a forecast or a set of spectra. It is drawn on the left and the other blocks on its right. A series is thinned to 2000 points, so a service should send spectra at the resolution of the page. The `alert` of a card (`{"text": "anomaly: one a month", "level": "warning"}`) is written at the right of its header.
+
+A `curves` block can ask SkyPortal to draw the data of the source under its series, so a service sends only its model. With `"overlay": "photometry"` the detections of the source around the time span of the series are drawn as points, in AB magnitudes against MJD; a series that names its bandpass in `"filter"` shares its colour with the photometry of that filter, the colour of that filter on the photometry plot. With `"overlay": "spectrum"` the spectrum of the source is drawn under the series, and the spectrum and each series are divided by their median absolute flux; `"spectrum": {"observed_at": ..., "instrument_name": ...}` names the fitted spectrum, as in `model_spectrum_source`, and a source with one spectrum needs no name.
+
+A service that sends no `summary_card` still gets a default card, built from what it returned: its first entry of `classifications` (or an annotation named `..._classification`) as the prediction, the `probabilities` and `predicted` of its JSON results (at the top level or under `classification`) as tiles on the card (with more than eight classes, also as bars in the report), the `verdict`, `status` and `reason` of the parts of its JSON results when it gives probabilities and no class, its `annotations` (without the name of the service in front and without the class and probabilities the card already shows) and the median and 68% interval of its `posterior_samples` as tables, its `model_lightcurve` over the photometry of the source and its `model_spectrum` over the fitted spectrum as data panels, and its plots. Every analysis service therefore has a card and takes part in the model comparison; a service sends its own `summary_card` to choose what the card shows. SkyPortal marks the card it builds with `"default": true`.
+
+When a service has run more than once on a source, the report of its card also shows a heatmap of its class probabilities across the runs (up to the last 12), read from the cards of the earlier runs. A second heatmap follows the meters of the card across the same runs: each cell names the furthest mark the run reached ("10%", "1/week"), so the runs in which a score fired can be read at a glance. A card that carries its own `heatmap` keeps it. A `heatmap` can carry `labels`, a grid of the same shape as `values`, with the text of each cell, and a `level`, which sets the colour of its cells (the history of the meters is drawn at `warning`). A `meter` and a `heatmap` can also carry a `color` (`"#e11d6a"`), the service's own colour for the strip or the cells; the history of the meters takes the colour of the meter. A flag and the `alert` take a `color` in the same way, in place of the colour of their level.
+
+When two or more services on a source return a `prediction`, SkyPortal also shows a model comparison card with the class, probability and prediction set of each service, and marks the services whose classes are incompatible. Classes are compared by `classification` when given, else by `label`; two classes are compatible when they are equal or when one is an ancestor of the other on a taxonomy (`Ia` and `Supernova`). The card is returned as `summary_card` by `GET /api/obj/analysis/<id>?includeSummaryCard=true` and by `GET /api/obj/analysis?objID=<id>`. SkyPortal serves a card a service sent when it has `"version": 1`, a title, a list of typed blocks or a prediction, and at most 256 kB of JSON, and otherwise logs the reason and serves the default card. The source list returns the full card for the latest completed run of each service and, for older runs, only the `prediction` and the `scores`, `bars` and `meter` blocks that the run history reads. `plot` blocks are left out when the analysis has `show_plots` set to false.
+
 ### Upload an Analysis (non-webhook approach)
 
 If an analysis service is set up to be `upload_only` then users can POST analysis results directly SkyPortal using the `/api/obj/<source name>/analysis_upload` endpoint. The data uploaded should be in the same format expected from the webhook-method analysis services (see "What an Analysis Service Returns" above). The POST can also contain directives about whether to show the plots and results (similar to the webhook-based analysis request).

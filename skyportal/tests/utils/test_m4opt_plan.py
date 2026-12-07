@@ -167,6 +167,59 @@ def test_another_worker_error_is_reported_as_it_comes(monkeypatch):
     assert "/schedule" not in str(caught.value)
 
 
+@pytest.mark.parametrize("applied", [True, False])
+def test_remote_worker_must_apply_requested_ztf_settings(monkeypatch, applied):
+    import base64
+    from io import StringIO
+    from unittest.mock import Mock
+
+    import requests
+
+    _remote_worker(monkeypatch, 200, "")
+    table = schedule([("observe", 10.0, 0.0, 300.0)], field_ids=[880])
+    stream = StringIO()
+    table.write(stream, format="ascii.ecsv")
+    response_data = {"schedule": base64.b64encode(stream.getvalue().encode()).decode()}
+    if applied:
+        response_data["applied_settings"] = ["allowed_field_ids", "maximum_airmass"]
+    response = Mock()
+    response.json.return_value = response_data
+    post = Mock(return_value=response)
+    monkeypatch.setattr(requests, "post", post)
+
+    if applied:
+        result = _run(maximum_airmass=2, allowed_field_ids=[880])
+        assert list(result["field_id"]) == [880]
+    else:
+        with pytest.raises(m4opt_plan.M4OPTError, match="did not apply"):
+            _run(maximum_airmass=2, allowed_field_ids=[880])
+    assert post.call_args.kwargs["json"]["maximum_airmass"] == 2
+    assert post.call_args.kwargs["json"]["allowed_field_ids"] == [880]
+
+
+def test_ztf_field_selection_combines_the_grid_and_scheduled_references():
+    fields = [
+        SimpleNamespace(field_id=880, reference_filters=["ztfg", "ztfr"]),
+        SimpleNamespace(field_id=881, reference_filters=["ztfg", "ztfr"]),
+        SimpleNamespace(field_id=1001, reference_filters=["ztfg"]),
+        SimpleNamespace(field_id=1002, reference_filters=["ztfg", "ztfr"]),
+    ]
+    bandpasses = ["ztfg", "ztfr", "ztfi"]
+    assert m4opt_plan.eligible_ztf_field_ids(fields, {}, bandpasses) is None
+    assert m4opt_plan.eligible_ztf_field_ids(
+        fields, {"use_primary": True, "use_references": True, "visits": 2}, bandpasses
+    ) == [880]
+    assert m4opt_plan.eligible_ztf_field_ids(
+        fields, {"use_secondary": True, "use_references": True, "visits": 2}, bandpasses
+    ) == [1002]
+    with pytest.raises(m4opt_plan.M4OPTError, match="No ZTF fields"):
+        m4opt_plan.eligible_ztf_field_ids(
+            fields,
+            {"use_secondary": True, "use_references": True, "field_ids": [1001]},
+            bandpasses,
+        )
+
+
 def test_mission_lookup_is_configured_per_instrument(monkeypatch):
     monkeypatch.setattr(m4opt_plan, "_config", lambda: {"missions": {"ZTF": "ztf"}})
     assert m4opt_plan.mission_for("ZTF") == "ztf"
@@ -353,6 +406,26 @@ def test_driver_carries_the_bandpass_of_each_visit(planning):
     assert all(p.overhead_per_exposure == 8.0 for p in planned)
     assert all(p.observation_plan_id == 42 for p in planned)
     assert {p.field_id for p in planned} <= {f.id for f in planning.fields}
+
+
+def test_driver_forwards_airmass_and_fields_with_references(planning, monkeypatch):
+    from unittest.mock import Mock
+
+    for field in planning.fields:
+        field.reference_filters = ["ztfg"]
+    selected = planning.fields[0]
+    selected.reference_filters.append("ztfr")
+    planning.request.payload.update(maximum_airmass=2.0, use_references=True)
+    monkeypatch.setattr(m4opt_plan, "_config", lambda: {"deployment": "remote"})
+    runner = Mock(return_value=planning.table)
+    monkeypatch.setattr(m4opt_plan, "run_m4opt", runner)
+
+    m4opt_plan.generate_m4opt_plan(
+        planning.session, [planning.plan], [planning.request]
+    )
+
+    assert runner.call_args.kwargs["maximum_airmass"] == 2.0
+    assert runner.call_args.kwargs["allowed_field_ids"] == [selected.field_id]
 
 
 def test_an_unmapped_instrument_fails_the_request(planning, monkeypatch):

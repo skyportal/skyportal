@@ -73,6 +73,7 @@ from .classification import (
     ObjClassificationHandler,
     ObjClassificationQueryHandler,
 )
+from .classification_queue import ClassificationQueueHandler
 from .color_mag import ObjColorMagHandler
 from .comment import CommentAttachmentHandler, CommentChannelHandler, CommentHandler
 from .comment_attachment import CommentAttachmentUpdateHandler
@@ -124,6 +125,7 @@ from .gcn import (
     GcnEventAliasesHandler,
     GcnEventAssociationsHandler,
     GcnEventCatalogQueryHandler,
+    GcnEventCircularsHandler,
     GcnEventExtractionsHandler,
     GcnEventHandler,
     GcnEventInstrumentFieldHandler,
@@ -146,12 +148,18 @@ from .gcn import (
     ObjGcnEventHandler,
 )
 from .gcn_association_rule import GcnAssociationRuleHandler  # noqa: F401
+from .gcn_circular_auth import (
+    GcnCircularAuthAuthorizeHandler,
+    GcnCircularAuthCallbackHandler,
+    GcnCircularAuthHandler,
+)
 from .gcn_crossmatch import GcnEventCrossmatchHandler  # noqa: F401
 from .gcn_event_obj import (
     GcnEventObjHandler,
     GCNsAssociatedWithSourceHandler,
 )
 from .gcn_gracedb import GcnGraceDBHandler
+from .gcn_publication_report import GcnPublicationReportHandler
 from .gcn_tach import GcnTachHandler
 from .group import (
     GroupHandler,
@@ -161,6 +169,7 @@ from .group import (
     ObjGroupsHandler,
 )
 from .group_admission_request import GroupAdmissionRequestHandler
+from .group_valency import GroupValencyAnalysisHandler
 from .healpix import HealpixUpdateHandler
 from .instrument import InstrumentFieldHandler, InstrumentHandler
 from .instrument_log import (
@@ -237,6 +246,11 @@ from .photometry_request import (
     PhotometryRequestHandler,
 )
 from .photometry_validation import PhotometryValidationHandler
+from .priority_score import (
+    ObjPriorityScoreBulkHandler,
+    ObjPriorityScoreHandler,
+    PriorityMetricHandler,
+)
 from .public_group import PublicGroupHandler
 from .public_pages.public_release import PublicReleaseHandler
 from .public_pages.public_source_page import PublicSourcePageHandler
@@ -245,6 +259,7 @@ from .reminder import ReminderHandler
 from .roles import RoleHandler, UserRoleHandler
 from .scout import ScoutEphemerisHandler  # noqa: F401
 from .sharing import SharingHandler
+from .sharing_service.publication_reports import PublicationReportsHandler
 from .sharing_service.sharing_service import SharingServiceHandler
 from .sharing_service.sharing_service_coauthor import (
     SharingServiceCoauthorHandler,
@@ -281,8 +296,8 @@ from .source_groups import SourceGroupsHandler
 from .source_interest import SourceInterestHandler, SourceInterestListHandler
 from .source_labels import SourceLabelsHandler
 from .source_position_search import SourcePositionSearchHandler
+from .source_publication_report import SourcePublicationReportHandler
 from .spatial_catalog import (
-    CatalogCrossmatchHandler,
     SpatialCatalogASCIIFileHandler,
     SpatialCatalogContainmentHandler,
     SpatialCatalogHandler,

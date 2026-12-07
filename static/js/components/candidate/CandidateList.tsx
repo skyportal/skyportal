@@ -1,5 +1,5 @@
 import { Suspense, lazy, useEffect, useMemo, useRef, useState } from "react";
-import type { ReactNode } from "react";
+import type { MouseEvent, ReactNode } from "react";
 import type { Theme } from "@mui/material/styles";
 import Box from "@mui/material/Box";
 import Chip from "@mui/material/Chip";
@@ -15,6 +15,7 @@ import ArrowBackIcon from "@mui/icons-material/ArrowBack";
 import ArrowDownward from "@mui/icons-material/ArrowDownward";
 import ArrowForwardIcon from "@mui/icons-material/ArrowForward";
 import ArrowUpward from "@mui/icons-material/ArrowUpward";
+import FilterAltOutlinedIcon from "@mui/icons-material/FilterAltOutlined";
 import HelpOutlineIcon from "@mui/icons-material/HelpOutlineOutlined";
 import OpenInNewIcon from "@mui/icons-material/OpenInNew";
 import SortIcon from "@mui/icons-material/Sort";
@@ -42,6 +43,7 @@ import { dec_to_dms, ra_to_hours } from "../../units";
 import { MAIN_CHANNEL } from "../comment/channels";
 import ThumbnailList from "../thumbnail/ThumbnailList";
 import EditSourceGroups from "../source/EditSourceGroups";
+import type { FoundByEntry } from "../source/originUtils";
 import SavedGroupChips from "../group/SavedGroupChips";
 import UpdateSourceMPC from "../source/UpdateSourceMPC";
 import SourceGCNCrossmatchList from "../source/SourceGCNCrossmatchList";
@@ -244,6 +246,88 @@ const CandidateTabs = ({ candidate, filterGroups }: CandidateTabsProps) => {
   );
 };
 
+const filterLink = (credit: FoundByEntry) =>
+  credit.filter_id != null
+    ? { component: Link, to: `/filter/${credit.filter_id}`, clickable: true }
+    : {};
+
+type CreditGroup = [FoundByEntry, ...FoundByEntry[]];
+
+const BrokerCredit = ({ matches }: { matches: CreditGroup }) => {
+  const [expanded, setExpanded] = useState(false);
+  const { broker, url, broker_id } = matches[0];
+  const filters = matches.filter((credit) => credit.filter);
+  const single = filters.length === 1 ? filters[0] : null;
+
+  let label = broker;
+  let title = `Found by ${broker}`;
+  let action = {};
+  if (filters.length > 1) {
+    label = `${broker} · ${filters.length} filters`;
+    title = expanded ? "Hide filters" : `Show the ${broker} filters it passed`;
+    action = { onClick: () => setExpanded(!expanded) };
+  } else if (single) {
+    label = `${broker} · ${single.filter}`;
+    title = `Passed "${single.filter}" on ${broker}`;
+    action = filterLink(single);
+  } else if (broker_id != null) {
+    action = { component: Link, to: `/brokers/${broker_id}`, clickable: true };
+  }
+
+  return (
+    <>
+      <Tooltip title={title}>
+        <Chip
+          size="small"
+          variant="outlined"
+          color="primary"
+          icon={<FilterAltOutlinedIcon />}
+          label={label}
+          {...action}
+          {...(url && {
+            deleteIcon: (
+              <OpenInNewIcon sx={{ fontSize: "0.9rem !important" }} />
+            ),
+            onDelete: (event: MouseEvent) => {
+              event.preventDefault();
+              window.open(url, "_blank", "noopener,noreferrer");
+            },
+          })}
+        />
+      </Tooltip>
+      {expanded &&
+        filters.map((credit) => (
+          <Chip
+            key={credit.filter_id ?? credit.filter}
+            size="small"
+            variant="outlined"
+            label={credit.filter}
+            {...filterLink(credit)}
+          />
+        ))}
+    </>
+  );
+};
+
+const FoundBy = ({ credits }: { credits: FoundByEntry[] }) => {
+  const byBroker = new Map<string, CreditGroup>();
+  for (const credit of credits) {
+    const key = `${credit.broker}|${credit.url ?? ""}`;
+    const group = byBroker.get(key);
+    if (group) group.push(credit);
+    else byBroker.set(key, [credit]);
+  }
+  if (byBroker.size === 0) return null;
+
+  return (
+    <InfoRow label="Found by:">
+      {[...byBroker].map(([key, matches]) => (
+        <BrokerCredit key={key} matches={matches} />
+      ))}
+    </InfoRow>
+  );
+};
+
 const CandidateLink = ({ candidate }: { candidate: any }) => (
   <MuiLink
     href={`/source/${candidate.id}`}
@@ -376,15 +460,17 @@ const CandidateInfo = ({
           ))}
         </InfoRow>
       )}
-      {(candidate.found_by ?? []).map((credit: any) => (
-        <InfoRow key={credit.filter} label="Found by:">
-          <b>{credit.broker}</b>
-          <span>{credit.filter}</span>
-          <a href={credit.url} target="_blank" rel="noopener noreferrer">
-            View on {credit.broker}
-          </a>
+      {candidate.origin && (
+        <InfoRow label="Origin:">
+          <Chip
+            size="small"
+            variant="outlined"
+            label={candidate.origin}
+            data-testid="candidateOriginChip"
+          />
         </InfoRow>
-      ))}
+      )}
+      <FoundBy key={candidate.id} credits={candidate.found_by ?? []} />
       {candidate.gcn_matches?.length > 0 && (
         <InfoRow
           label="GCN matches:"

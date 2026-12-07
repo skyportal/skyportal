@@ -13,9 +13,11 @@ their original pages and API endpoints.
 - `GET /api/catalogs/crossmatch?ra=10.6847&dec=41.26875&radius_arcsec=30`
   finds nearby points and footprints containing the supplied position. Coordinates
   are in degrees. The radius applies to point matches. Results report the match
-  type and give angular separations in arcseconds for point matches.
+  type and give angular separations in arcseconds for point matches and the
+  region for footprint matches.
 
-Searches accept `limit` from 1 to 100 and return a `truncated` flag. The source
+Searches accept `limit` from 1 to 100 and return a `truncated` flag and the
+catalogs searched. The crossmatch limit applies per catalog. The source
 page uses the local crossmatch endpoint alongside its broker results. Assistant
 calls use the same access checks through the `resolve_catalog_object` and
 `crossmatch_catalogs` MCP tools.
@@ -39,7 +41,8 @@ prepared Galaxy CSVs and a matched pair of SIMBAD CSV exports.
   zero-based indexes. Only the last chunk can be shorter. Repeating the
   same bytes at the same index succeeds while the upload is open.
 - `GET /api/catalogs/uploads/<id>` reports progress and staged chunk
-  indexes while uploading. `POST /api/catalogs/uploads/<id>/finalize`
+  indexes while uploading, and `rows_loaded` while loading.
+  `POST /api/catalogs/uploads/<id>/finalize`
   starts publication once all chunks are present. Poll the status for
   `complete` or `failed`. Repeating finalization is safe.
 - `DELETE /api/catalogs/uploads/<id>` discards an upload that is not
@@ -49,9 +52,10 @@ prepared Galaxy CSVs and a matched pair of SIMBAD CSV exports.
 Use a whole-file gzip stream to reduce transfer and staging size. Chunks
 are stored in PostgreSQL so requests can resume across server workers and
 restarts. SkyPortal streams those bytes into the catalog loader, checks the
-manifest, and publishes a Galaxy import as one transaction. SIMBAD loads
-in committed batches into an inactive release that is activated only once
-every file checks out. The staging space contributes to database disk usage
+manifest, and loads in committed batches. A Galaxy import fills a hidden
+catalog that takes its name only once every file checks out, and SIMBAD
+fills an inactive release that is activated at the same point. A load
+interrupted by a restart resumes from its last committed batch. The staging space contributes to database disk usage
 during a large load.
 
 ## Importing SIMBAD

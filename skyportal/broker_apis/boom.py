@@ -29,6 +29,9 @@ VALIDATE_TIMEOUT = 480  # seconds
 # A filter test over a wide localization scans far more than a cone: a Fermi
 # GBM region takes minutes, where the default 30s is sized for a point query.
 TEST_TIMEOUT = 600  # seconds
+# BOOM runs a multi-position cone search one position at a time; stay under the
+# 60s proxy timeout in front of the SkyPortal API.
+BATCH_TIMEOUT = 55  # seconds
 RADIUS_UNIT_MAP = {"deg": "Degrees", "arcmin": "Arcminutes", "arcsec": "Arcseconds"}
 NO_CUTOUT_PROJECTION = {"cutoutScience": 0, "cutoutTemplate": 0, "cutoutDifference": 0}
 FILTER_LINKS_TTL = timedelta(minutes=1)
@@ -194,6 +197,17 @@ def _jd_windows(start_jd, end_jd, max_days):
     return windows
 
 
+def _whole_window(res, windows):
+    """A sliced test's response, without the last slice's pipeline: its JD cut
+    reads as the whole window having been narrowed."""
+    if len(windows) < 2:
+        return res
+    return {
+        **{key: value for key, value in res.items() if key != "pipeline"},
+        "slices": len(windows),
+    }
+
+
 def _programids(kwargs, survey):
     """The programids the requester may see for ``survey``.
 
@@ -207,7 +221,7 @@ def _programids(kwargs, survey):
     return list(permissions.get(survey) or [])
 
 
-NO_PROGRAMID_SURVEYS = {"LSST", "DECAM", "ARGUS", "ASKAP"}
+NO_PROGRAMID_SURVEYS = {"LSST", "DECAM", "ARGUS", "ASKAP", "ROMAN"}
 ALL_ZTF_PROGRAMIDS = [1, 2, 3]
 DENY_ALL = {"_id": {"$in": []}}
 
@@ -771,6 +785,37 @@ def _reference_catalogs(broker):
     return names
 
 
+def _cone_search_alerts(
+    broker, survey, positions, radius, kwargs, timeout=DEFAULT_TIMEOUT
+):
+    """``{name: [alert, ...]}`` within ``radius`` of each ``{name: (ra, dec)}``,
+    scoped to the requester's programids and JD window, in one BOOM request."""
+    unit = RADIUS_UNIT_MAP.get(
+        str(kwargs.get("radius_units") or "arcsec"), "Arcseconds"
+    )
+    result = _request(
+        broker,
+        "POST",
+        "queries/cone_search",
+        json={
+            "catalog_name": f"{survey}_alerts",
+            "filter": {**_scope_filter(kwargs, survey), **_epoch_filter(kwargs)},
+            "object_coordinates": {
+                name: [float(ra), float(dec)] for name, (ra, dec) in positions.items()
+            },
+            "radius": float(radius),
+            "unit": unit,
+            "max_time_ms": 10000,
+        },
+        timeout=timeout,
+    )
+    result = result if isinstance(result, dict) else {}
+    return {
+        name: [_to_standard(survey, r) for r in result.get(name) or []]
+        for name in positions
+    }
+
+
 def _cone_search_catalog(broker, catalog, ra, dec, radius, unit):
     """Cone-search one BOOM catalog; returns ``(catalog, [normalized sources])``."""
     try:
@@ -816,7 +861,7 @@ class BOOMBROKER(BrokerAPI):
 
     parallel_ingestion = True  # shared Kafka consumer group
 
-    surveys = ["ZTF", "LSST", "DECAM", "ARGUS", "ASKAP"]
+    surveys = ["ZTF", "LSST", "DECAM", "ARGUS", "ASKAP", "ROMAN"]
     filter_kind = "pipeline"
     # cone_search returns BOOM's reference catalogs (Gaia/PS1/AllWISE, ...).
     cross_match_catalogs = True
@@ -970,27 +1015,16 @@ class BOOMBROKER(BrokerAPI):
                 result = [_to_standard(survey, r) for r in result]
             return result
         if ra is not None and dec is not None and radius is not None:
-            unit = RADIUS_UNIT_MAP.get(
-                str(kwargs.get("radius_units") or "arcsec"), "Arcseconds"
-            )
-            result = _request(
-                broker,
-                "POST",
-                "queries/cone_search",
-                json={
-                    "catalog_name": catalog,
-                    "filter": scope,
-                    "object_coordinates": {"query": [float(ra), float(dec)]},
-                    "radius": float(radius),
-                    "unit": unit,
-                    "max_time_ms": 10000,
-                },
-            )
-            result = result.get("query", []) if isinstance(result, dict) else result
-            if isinstance(result, list):
-                result = [_to_standard(survey, r) for r in result]
-            return result
+            return _cone_search_alerts(
+                broker, survey, {"query": (ra, dec)}, radius, kwargs
+            )["query"]
         raise ValueError("Provide objectId, candid, designation, or ra+dec+radius.")
+
+    @staticmethod
+    def query_alerts_batch(broker, session, positions, radius, **kwargs):
+        return _cone_search_alerts(
+            broker, _survey(kwargs), positions, radius, kwargs, timeout=BATCH_TIMEOUT
+        )
 
     @staticmethod
     def get_alert(broker, alert_id, session, **kwargs):
@@ -1148,6 +1182,7 @@ class BOOMBROKER(BrokerAPI):
                         "candidate.ra": 1,
                         "candidate.dec": 1,
                         "candidate.magpsf": 1,
+                        "candidate.magap": 1,
                         "candidate.band": 1,
                         "candidate.ssnamenr": 1,
                         "candidate.fwhm": 1,
@@ -1169,6 +1204,8 @@ class BOOMBROKER(BrokerAPI):
             )
             if member_survey == survey and residual
         }
+        # ZTF's jd is the start of the exposure; the MPC wants its middle.
+        default_exptime = 30.0 if survey == "ZTF" else 0.0
         detections, candidates = [], {}
         for alert in alerts or []:
             candidate = alert.get("candidate") or {}
@@ -1181,13 +1218,12 @@ class BOOMBROKER(BrokerAPI):
                     # browser as a float and rounds; keep it a string.
                     "candid": str(alert.get("_id")),
                     "jd": jd,
-                    # ZTF's jd is the start of the exposure; the MPC wants its middle.
                     "obs_jd": None
                     if jd is None
-                    else jd + (candidate.get("exptime") or 30.0) / 2 / 86400,
+                    else jd + (candidate.get("exptime") or default_exptime) / 2 / 86400,
                     "ra": candidate.get("ra"),
                     "dec": candidate.get("dec"),
-                    "mag": candidate.get("magpsf"),
+                    "mag": candidate.get("magpsf", candidate.get("magap")),
                     "band": candidate.get("band"),
                     "ssnamenr": candidate.get("ssnamenr"),
                     "objectId": alert.get("objectId"),
@@ -1348,7 +1384,7 @@ class BOOMBROKER(BrokerAPI):
             "POST",
             "queries/cone_search",
             json={
-                "catalog_name": "Gaia_DR3",
+                "catalog_name": "Gaia_DR4",
                 "object_coordinates": {"query": [ra, dec]},
                 "radius": radius_degrees,
                 "unit": "Degrees",
@@ -1781,6 +1817,8 @@ class BOOMBROKER(BrokerAPI):
             "start_jd": kwargs.get("start_jd"),
             "end_jd": kwargs.get("end_jd"),
         }
+        if kwargs.get("object_ids"):
+            payload["object_ids"] = [str(obj_id) for obj_id in kwargs["object_ids"]]
         # A region search: BOOM matches the MOC against the alerts' HEALPix
         # index and prepends the match itself, so the pipeline stays the
         # caller's own cuts.
@@ -1791,11 +1829,10 @@ class BOOMBROKER(BrokerAPI):
             # makes even a capped preview scan everything; this stops early.
             limit = int(kwargs.get("limit") or 50)
             results, res = [], None
-            for start_jd, end_jd in reversed(
-                _jd_windows(
-                    payload["start_jd"], payload["end_jd"], MAX_TEST_WINDOW_DAYS
-                )
-            ):
+            windows = _jd_windows(
+                payload["start_jd"], payload["end_jd"], MAX_TEST_WINDOW_DAYS
+            )
+            for start_jd, end_jd in reversed(windows):
                 res = _request(
                     broker,
                     "POST",
@@ -1818,7 +1855,7 @@ class BOOMBROKER(BrokerAPI):
                 return res
             results = results[:limit]
             return {
-                **res,
+                **_whole_window(res, windows),
                 "results": results,
                 "alerts": _passing_alerts(broker, survey, results),
             }
@@ -1836,12 +1873,10 @@ class BOOMBROKER(BrokerAPI):
             res = None
             sort_order = kwargs.get("sort_order", "Descending")
             limit = kwargs.get("limit", 50)
-            window_args = (
-                payload["start_jd"],
-                payload["end_jd"],
-                MAX_TEST_WINDOW_DAYS,
+            windows = _jd_windows(
+                payload["start_jd"], payload["end_jd"], MAX_TEST_WINDOW_DAYS
             )
-            for start_jd, end_jd in _jd_windows(*window_args):
+            for start_jd, end_jd in windows:
                 res = _request(
                     broker,
                     "POST",
@@ -1857,18 +1892,19 @@ class BOOMBROKER(BrokerAPI):
             if isinstance(res, dict):
                 # limit is per request, so a sliced window would otherwise return
                 # slices x limit rows: re-sort the union and honour it once.
-                if len(_jd_windows(*window_args)) > 1:
+                if len(windows) > 1:
                     results = _top_n(results, payload["sort_by"], sort_order, limit)
-                return {**res, "results": results}
+                return {**_whole_window(res, windows), "results": results}
             return res
         # The same cap applies to a count, and BOOM rejects a wider window as a
         # bare 400: the caller sees a filter that will not preview and cannot
         # tell that from a pipeline it dislikes. Walk it in slices and add them
         # up, as the sorted branch above already does.
-        total, res = 0, None
-        for start_jd, end_jd in _jd_windows(
+        total, capped, res = 0, False, None
+        windows = _jd_windows(
             payload["start_jd"], payload["end_jd"], MAX_TEST_WINDOW_DAYS
-        ):
+        )
+        for start_jd, end_jd in windows:
             res = _request(
                 broker,
                 "POST",
@@ -1878,4 +1914,10 @@ class BOOMBROKER(BrokerAPI):
             )
             if isinstance(res, dict):
                 total += res.get("count") or 0
-        return {**res, "count": total} if isinstance(res, dict) else res
+                capped = capped or bool(res.get("capped"))
+        if not isinstance(res, dict):
+            return res
+        res = {**_whole_window(res, windows), "count": total}
+        if capped:
+            res["capped"] = True
+        return res

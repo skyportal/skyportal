@@ -1,3 +1,4 @@
+import { ReactNode } from "react";
 import ReactMarkdown from "react-markdown";
 import { Link as RouterLink } from "react-router-dom";
 
@@ -10,7 +11,7 @@ import dayjs from "dayjs";
 import utc from "dayjs/plugin/utc";
 import relativeTime from "dayjs/plugin/relativeTime";
 
-import UserAvatar from "../user/UserAvatar";
+import UserAvatar, { getUserRealName } from "../user/UserAvatar";
 import { rehypeEmoji } from "../comment/rehypeEmoji";
 import {
   useGetProfileQuery,
@@ -18,6 +19,7 @@ import {
 } from "../../ducks/profile";
 import { useGetNewsFeedQuery } from "../../ducks/newsFeed";
 import { useActiveTeam } from "../../ducks/teams";
+import { ClassificationPill } from "./SourceList";
 import WidgetCard, { WidgetEmpty, muted } from "./WidgetCard";
 import WidgetPrefsDialog from "./WidgetPrefsDialog";
 import WidgetLoading from "./WidgetLoading";
@@ -34,12 +36,79 @@ const defaultPrefs = {
     sources: true,
     spectra: true,
     includeCommentsFromBots: false,
+    includeAutomaticSaves: false,
   },
 };
 
+const EntityLink = ({ to, children }: { to: string; children: ReactNode }) => (
+  <Link
+    component={RouterLink}
+    to={to}
+    underline="none"
+    sx={{
+      color: "text.primary",
+      fontWeight: 600,
+      transition: "color 0.15s",
+      "&:hover": { color: "primary.main" },
+    }}
+  >
+    {children}
+  </Link>
+);
+
+const ItemSentence = ({ item }: { item: any }) => {
+  const author = item.author_info;
+  const actor = author && (
+    <EntityLink to={`/user/${author.id}`}>
+      {getUserRealName(author.first_name, author.last_name) || author.username}
+    </EntityLink>
+  );
+  const instrument = item.instrument && (
+    <EntityLink to={`/instrument/${item.instrument.id}`}>
+      {item.instrument.name}
+    </EntityLink>
+  );
+
+  switch (item.type) {
+    case "source":
+      return (
+        <>
+          {actor ? <>{actor} saved to </> : "Saved to "}
+          <EntityLink to={`/group/${item.group.id}`}>
+            {item.group.name}
+          </EntityLink>
+        </>
+      );
+    case "classification":
+      return (
+        <>
+          {actor} classified as{" "}
+          <ClassificationPill>{item.classified_as}</ClassificationPill>
+        </>
+      );
+    case "spectrum":
+      return (
+        <>
+          {actor} uploaded a {instrument} spectrum
+        </>
+      );
+    case "photometry":
+      return (
+        <>
+          {actor} uploaded {instrument} follow-up photometry
+        </>
+      );
+    case "comment":
+      return <>{actor} commented</>;
+    default:
+      return item.message;
+  }
+};
+
 const NewsFeedItem = ({ item }: { item: any }) => {
+  const time = dayjs.utc(`${item.time}Z`);
   const avatar =
-    item.type === "source" ? (
+    item.type === "source" && !item.author_info ? (
       <Tooltip title="New source" arrow placement="top-start">
         <Avatar
           sx={{
@@ -83,25 +152,49 @@ const NewsFeedItem = ({ item }: { item: any }) => {
     >
       <Box sx={{ flexShrink: 0, pt: 0.25 }}>{avatar}</Box>
       <Box sx={{ minWidth: 0, flex: 1 }}>
+        <Typography
+          variant="body2"
+          sx={{ color: "text.secondary", overflowWrap: "anywhere" }}
+        >
+          <ItemSentence item={item} />
+        </Typography>
+        {item.type === "comment" && (
+          <Box
+            sx={{
+              typography: "body2",
+              mt: 0.5,
+              px: 1.25,
+              py: 0.75,
+              borderRadius: 1.5,
+              bgcolor: muted(0.05),
+              overflowWrap: "anywhere",
+              display: "-webkit-box",
+              WebkitLineClamp: 3,
+              WebkitBoxOrient: "vertical",
+              overflow: "hidden",
+              "& p": { m: 0 },
+            }}
+          >
+            <ReactMarkdown rehypePlugins={[rehypeEmoji]}>
+              {item.message.replace(
+                /(?<!\w)([@#])([\w-@]+)/g,
+                (_match: string, symbol: string, username: string) =>
+                  `**${symbol}${username}**`,
+              )}
+            </ReactMarkdown>
+          </Box>
+        )}
         <Box
           sx={{
-            typography: "body2",
-            "& p": { m: 0 },
-            overflowWrap: "anywhere",
+            display: "flex",
+            alignItems: "center",
+            flexWrap: "wrap",
+            columnGap: 0.75,
+            rowGap: 0.25,
+            mt: 0.5,
+            typography: "caption",
+            color: "text.secondary",
           }}
-        >
-          <ReactMarkdown rehypePlugins={[rehypeEmoji]}>
-            {item.message.replace(
-              /(?<!\w)([@#])([\w-@]+)/g,
-              (_match: string, symbol: string, username: string) =>
-                `***${symbol}${username}***`,
-            )}
-          </ReactMarkdown>
-        </Box>
-        <Typography
-          variant="caption"
-          color="text.secondary"
-          sx={{ display: "flex", flexWrap: "wrap", columnGap: 0.75 }}
         >
           <Link
             component={RouterLink}
@@ -110,10 +203,20 @@ const NewsFeedItem = ({ item }: { item: any }) => {
           >
             {item.source_id}
           </Link>
-          {item.classification && <span>{item.classification}</span>}
-          <span>·</span>
-          <span>{dayjs().to(dayjs.utc(`${item.time}Z`))}</span>
-        </Typography>
+          {item.classification &&
+            item.classification !== item.classified_as && (
+              <ClassificationPill>{item.classification}</ClassificationPill>
+            )}
+          <Box component="span" sx={{ color: muted(0.3) }}>
+            ·
+          </Box>
+          <Tooltip
+            title={`${time.format("YYYY-MM-DD HH:mm:ss")} UTC`}
+            placement="top"
+          >
+            <span>{dayjs().to(time)}</span>
+          </Tooltip>
+        </Box>
       </Box>
     </Box>
   );

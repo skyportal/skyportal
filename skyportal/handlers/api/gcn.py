@@ -159,6 +159,7 @@ from ...utils.notifications import (
     post_notification_in_background,
 )
 from ...utils.parse import get_page_and_n_per_page
+from ...utils.publication_review import PUBLICATION_DRAFT_PREFIX
 from ...utils.summarize import summarize, summarizer_configured, user_summarizer
 from ..base import BaseHandler
 from .candidate.candidate import update_summary_history_if_relevant
@@ -584,7 +585,7 @@ async def post_gcn_circular(circular, session, window_hours=12):
 
 
 def _alias_present(event, event_id):
-    """Aliases are stored in several spellings (GRB 260604C, GRB260604C, LVC#S...)."""
+    """Aliases are stored in several spellings (GRB 260604C, GRB260604C, IGWN#S...)."""
     needle = event_id.replace(" ", "").lower()
     return any(
         needle in str(alias).replace(" ", "").lower() for alias in (event.aliases or [])
@@ -778,7 +779,7 @@ async def post_gcnevent_from_xml(
     gracedb_id = None
     aliases = event.aliases
     for alias in aliases:
-        if "LVC" in alias:
+        if alias.startswith("IGWN#"):
             gracedb_id = alias.split("#")[-1]
             break
 
@@ -964,7 +965,7 @@ async def post_gcnevent_from_json(
     if ref_ID is not None:
         # exact match: superevent ids are often prefixes of others (S240422e/ed)
         event = await session.scalar(
-            GcnEvent.select(user).where(GcnEvent.aliases.any(f"LVC#{ref_ID}"))
+            GcnEvent.select(user).where(GcnEvent.aliases.any(f"IGWN#{ref_ID}"))
         )
 
     if event is None and trigger_id is not None:
@@ -1012,7 +1013,7 @@ async def post_gcnevent_from_json(
             raise ValueError(
                 "Insufficient permissions: GCN event can only be updated by original poster"
             )
-        # add any new aliases (e.g. LVC#superevent) not already present
+        # add any new aliases (e.g. IGWN#superevent) not already present
         new_aliases = [a for a in aliases if a not in (event.aliases or [])]
         if new_aliases or (trigger_id is not None and event.trigger_id is None):
             if new_aliases:
@@ -1712,7 +1713,7 @@ class GcnEventAliasesHandler(BaseHandler):
         if alias is None:
             return self.error("alias must be present in data to remove")
 
-        forbidden_substrings = ["LVC#", "FERMI#"]
+        forbidden_substrings = ["IGWN#", "FERMI#"]
         for forbidden_substring in forbidden_substrings:
             if forbidden_substring in alias:
                 return self.error(
@@ -2122,6 +2123,72 @@ class GcnEventPropertiesHandler(BaseHandler):
             )
             properties = result.unique().all()
             return self.success(data=sorted(properties))
+
+
+class GcnCircularsGetQuery(BaseModel):
+    """Query parameters for the newest GCN circulars recorded on events."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    numPerPage: int = Field(
+        default=10, ge=1, le=100, description="How many circulars, newest first."
+    )
+
+
+class GcnEventCircularsHandler(BaseHandler):
+    @auth_or_token
+    async def get(self, *, query: GcnCircularsGetQuery = None):
+        """
+        ---
+        summary: Get the newest GCN circulars
+        description: |
+          The newest GCN circulars recorded on events the requester can read,
+          highest circular number first. A circular is recorded only once it
+          has been matched to an event in the database.
+        tags:
+          - gcn events
+        responses:
+          200:
+            content:
+              application/json:
+                schema: Success
+          400:
+            content:
+              application/json:
+                schema: Error
+        """
+        query = self.parse_query(GcnCircularsGetQuery)
+        entries = (
+            sa.func.jsonb_each_text(GcnEvent.circulars)
+            .table_valued("key", "value")
+            .render_derived()
+        )
+        async with self.AsyncSession() as session:
+            readable = GcnEvent.select(session.user_or_token, columns=[GcnEvent.id])
+            rows = await session.execute(
+                sa.select(
+                    entries.c.key, entries.c.value, GcnEvent.dateobs, GcnEvent.aliases
+                )
+                .select_from(GcnEvent)
+                .join(entries, sa.true())
+                .where(
+                    GcnEvent.id.in_(readable), entries.c.key.regexp_match("^[0-9]+$")
+                )
+                .order_by(sa.cast(entries.c.key, sa.BigInteger).desc())
+                .limit(query.numPerPage)
+            )
+            return self.success(
+                data=[
+                    {
+                        "circular_id": int(key),
+                        "subject": subject,
+                        "url": f"https://gcn.nasa.gov/circulars/{key}",
+                        "dateobs": dateobs,
+                        "aliases": aliases,
+                    }
+                    for key, subject, dateobs, aliases in rows
+                ]
+            )
 
 
 class GcnEventSurveyEfficiencyHandler(BaseHandler):
@@ -5142,7 +5209,7 @@ def add_gcn_report(
 
             name = None
             for alias in aliases:
-                if alias.startswith(("LVC#", "FERMI#")):
+                if alias.startswith(("IGWN#", "FERMI#")):
                     name = alias.split("#")[1]
                     break
 
@@ -5378,7 +5445,11 @@ class GcnReportHandler(BaseHandler):
                         selectinload(GcnReport.sent_by),
                         selectinload(GcnReport.group),
                     ],
-                ).where(GcnReport.dateobs == dateobs_parsed)
+                ).where(
+                    GcnReport.dateobs == dateobs_parsed,
+                    GcnReport.report_name.not_like("valency:%"),
+                    GcnReport.report_name.not_like(f"{PUBLICATION_DRAFT_PREFIX}%"),
+                )
                 result = await session.scalars(stmt)
                 reports = result.all()
                 reports = sorted(

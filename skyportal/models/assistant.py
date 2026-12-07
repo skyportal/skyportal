@@ -3,6 +3,7 @@ __all__ = [
     "AssistantQuery",
     "AssistantQuerySubscription",
     "AssistantUsage",
+    "MCPAPIReadAudit",
 ]
 
 import sqlalchemy as sa
@@ -91,6 +92,22 @@ class AssistantMessage(Base):
         nullable=True,
         doc="Model that wrote an answer, or the fallback model selected for a question.",
     )
+
+
+class MCPAPIReadAudit(Base):
+    """An API read attempted through the generic MCP tool."""
+
+    __openapi_exclude__ = True
+
+    create = read = update = delete = restricted
+
+    # Keep attribution after the account or its temporary token is deleted.
+    user_id = sa.Column(sa.Integer, nullable=False, index=True)
+    operation = sa.Column(sa.String, nullable=False)
+    parameters = sa.Column(JSONB, nullable=False)
+    outcome = sa.Column(sa.String, nullable=False)
+    http_status = sa.Column(sa.Integer, nullable=True)
+    duration_ms = sa.Column(sa.Integer, nullable=True)
 
 
 class AssistantUsage(Base):

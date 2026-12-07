@@ -453,7 +453,8 @@ export interface paths {
         };
         /**
          * Get all default analyses
-         * @description Retrieve all default analyses
+         * @description Retrieve the default analyses of an analysis service, or of every
+         *     service at /api/analysis_service/default_analysis.
          */
         get: {
             parameters: {
@@ -788,6 +789,8 @@ export interface paths {
                     objID?: string | null;
                     /** @description Boolean indicating whether to include the data associated with the analysis in the response. Could be a large amount of data. Only works for single analysis requests. Defaults to false. */
                     includeAnalysisData?: boolean;
+                    /** @description Boolean indicating whether to include the summary card of the analysis (built from its data) in the response. Only works for single analysis requests; source lists always include it. Defaults to false. */
+                    includeSummaryCard?: boolean;
                     /** @description Boolean indicating whether to include the filename of the data associated with the analysis in the response. Defaults to false. */
                     includeFilename?: boolean;
                 };
@@ -849,10 +852,30 @@ export interface paths {
                     analysisServiceID?: number | null;
                     /** @description Boolean indicating whether to include the data associated with the analysis in the response. Could be a large amount of data. Only works for single analysis requests. Defaults to false. */
                     includeAnalysisData?: boolean;
+                    /** @description Boolean indicating whether to include the summary card of the analysis (built from its data) in the response. Only works for single analysis requests; source lists always include it. Defaults to false. */
+                    includeSummaryCard?: boolean;
                     /** @description Boolean indicating whether to return only analyses that use analysis services with `is_summary` set to true. Defaults to false. */
                     summaryOnly?: boolean;
                     /** @description Boolean indicating whether to include the filename of the data associated with the analysis in the response. Defaults to false. */
                     includeFilename?: boolean;
+                    /** @description Arrow-parseable date string (e.g. 2020-01-01). If provided, filter by last activity (or created_at if none) >= startDate */
+                    startDate?: string | null;
+                    /** @description Arrow-parseable date string (e.g. 2020-01-01). If provided, filter by last activity (or created_at if none) <= endDate */
+                    endDate?: string | null;
+                    /** @description Keep only analyses with this status. */
+                    status?: string | null;
+                    /** @description Keep analyses whose summarized status message is this reason, or starts with it followed by ": ". */
+                    statusReason?: string | null;
+                    /** @description Return the number of matching analyses for each status and summarized status message, instead of the analyses. */
+                    statusCounts?: boolean;
+                    /** @description Field to sort paginated results by. Defaults to created_at. */
+                    sortBy?: "created_at" | "status" | "obj_id";
+                    /** @description Sort order of paginated results. Defaults to desc. */
+                    sortOrder?: "asc" | "desc";
+                    /** @description Page number for paginated query results. Defaults to 1. */
+                    pageNumber?: number;
+                    /** @description Number of analyses per page. If provided, return {analyses, totalMatches, pageNumber, numPerPage} instead of a list. Max 500. */
+                    numPerPage?: number | null;
                 };
                 header?: never;
                 path: {
@@ -1043,6 +1066,8 @@ export interface paths {
                     objID?: string | null;
                     /** @description Boolean indicating whether to include the data associated with the analysis in the response. Could be a large amount of data. Only works for single analysis requests. Defaults to false. */
                     includeAnalysisData?: boolean;
+                    /** @description Boolean indicating whether to include the summary card of the analysis (built from its data) in the response. Only works for single analysis requests; source lists always include it. Defaults to false. */
+                    includeSummaryCard?: boolean;
                     /** @description Boolean indicating whether to include the filename of the data associated with the analysis in the response. Defaults to false. */
                     includeFilename?: boolean;
                 };
@@ -1102,10 +1127,30 @@ export interface paths {
                     analysisServiceID?: number | null;
                     /** @description Boolean indicating whether to include the data associated with the analysis in the response. Could be a large amount of data. Only works for single analysis requests. Defaults to false. */
                     includeAnalysisData?: boolean;
+                    /** @description Boolean indicating whether to include the summary card of the analysis (built from its data) in the response. Only works for single analysis requests; source lists always include it. Defaults to false. */
+                    includeSummaryCard?: boolean;
                     /** @description Boolean indicating whether to return only analyses that use analysis services with `is_summary` set to true. Defaults to false. */
                     summaryOnly?: boolean;
                     /** @description Boolean indicating whether to include the filename of the data associated with the analysis in the response. Defaults to false. */
                     includeFilename?: boolean;
+                    /** @description Arrow-parseable date string (e.g. 2020-01-01). If provided, filter by last activity (or created_at if none) >= startDate */
+                    startDate?: string | null;
+                    /** @description Arrow-parseable date string (e.g. 2020-01-01). If provided, filter by last activity (or created_at if none) <= endDate */
+                    endDate?: string | null;
+                    /** @description Keep only analyses with this status. */
+                    status?: string | null;
+                    /** @description Keep analyses whose summarized status message is this reason, or starts with it followed by ": ". */
+                    statusReason?: string | null;
+                    /** @description Return the number of matching analyses for each status and summarized status message, instead of the analyses. */
+                    statusCounts?: boolean;
+                    /** @description Field to sort paginated results by. Defaults to created_at. */
+                    sortBy?: "created_at" | "status" | "obj_id";
+                    /** @description Sort order of paginated results. Defaults to desc. */
+                    sortOrder?: "asc" | "desc";
+                    /** @description Page number for paginated query results. Defaults to 1. */
+                    pageNumber?: number;
+                    /** @description Number of analyses per page. If provided, return {analyses, totalMatches, pageNumber, numPerPage} instead of a list. Max 500. */
+                    numPerPage?: number | null;
                 };
                 header?: never;
                 path: {
@@ -2951,7 +2996,43 @@ export interface paths {
             };
         };
         put?: never;
-        post?: never;
+        /**
+         * Query broker alerts around many positions
+         * @description Cone-search a broker's alerts around up to 1000 named positions in one request to the broker, scoped to the programids of the requester's streams. Returns the alerts keyed by position name, with an empty list for a position without alerts.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    broker_id: number;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["BrokerAlertsPostBody"];
+                };
+            };
+            responses: {
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Success"];
+                    };
+                };
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
         delete?: never;
         options?: never;
         head?: never;
@@ -4002,12 +4083,16 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Crossmatch a position against local catalogs */
+        /**
+         * Crossmatch a position against local catalogs
+         * @description Search visible Galaxy and point catalogs, such as SIMBAD, in a cone, and visible footprint catalogs for regions containing the position.
+         */
         get: {
             parameters: {
                 query: {
                     /** @description Optional catalog ID from GET /api/catalogs. */
                     catalog?: string | null;
+                    /** @description Maximum matches per catalog. */
                     limit?: number;
                     /** @description Right ascension in degrees. */
                     ra: number;
@@ -4282,6 +4367,74 @@ export interface paths {
                 };
             };
         };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/classification_queue": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get the sources awaiting classification
+         * @description Sources with a pending or submitted follow-up request, a pending
+         *     assignment on a current or upcoming observing run, or a recently
+         *     completed request or assignment, that no one has classified (non-ML
+         *     classification) since.
+         */
+        get: {
+            parameters: {
+                query?: {
+                    /** @description Only include follow-up requests created in the last `days` days. Defaults to 30. */
+                    days?: number;
+                    /** @description Keep completed requests and assignments changed in the last `completedDays` days. Defaults to 14. */
+                    completedDays?: number;
+                    /** @description Portion of the source ID to filter on */
+                    sourceID?: string | null;
+                    /** @description Comma-separated list of instrument IDs to filter on */
+                    instrumentIDs?: number[];
+                    /** @description Comma-separated list of group IDs the source must be saved to */
+                    groupIDs?: number[];
+                    /** @description Only keep observing run assignments with this purpose */
+                    purpose?: "classification" | "follow-up" | null;
+                    /** @description Only include sources awaiting on more than one instrument */
+                    multipleOnly?: boolean;
+                    /** @description Page number */
+                    pageNumber?: number;
+                    /** @description Number of sources per page */
+                    numPerPage?: number;
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Success"];
+                    };
+                };
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -5988,8 +6141,12 @@ export interface paths {
                     requesters?: number[];
                     /** @description Threshold on request priority to include. If provided, filter by payload.priority >= priorityThreshold */
                     priorityThreshold?: number | null;
-                    /** @description String to match status of request against */
+                    /** @description Status category to filter by (complete, submitted, pending, failed, deleted or other), or any other string to match the status against. */
                     status?: string | null;
+                    /** @description Keep requests whose status is this reason, or starts with it followed by ": " (e.g. "rejected" matches "rejected: invalid token"). */
+                    statusReason?: string | null;
+                    /** @description Return the number of matching requests for each status, with the status's category, instead of the requests. */
+                    statusCounts?: boolean;
                     /** @description Boolean indicating whether to include associated thumbnails. Defaults to True. */
                     includeObjThumbnails?: boolean;
                     /** @description Field to sort by. Defaults to created_at. */
@@ -6342,7 +6499,8 @@ export interface paths {
         post?: never;
         /**
          * Delete a galaxy catalog
-         * @description <b>Permission(s) required:</b> <em>System admin (or System admin)</em><br><br>Delete a galaxy catalog
+         * @description <b>Permission(s) required:</b> <em>System admin (or System admin)</em><br><br>Delete a galaxy catalog. Sources hosted by its galaxies are kept
+         *     and their host link is cleared.
          */
         delete: {
             parameters: {
@@ -7485,7 +7643,7 @@ export interface paths {
         };
         /**
          * Preview a track's MPC submission
-         * @description The MPC submissions already made for a ZTF track and, given a sharing
+         * @description The MPC submissions already made for a track and, given a sharing
          *     service, the ADES PSV it would be filed with now.
          */
         get: {
@@ -7519,7 +7677,7 @@ export interface paths {
         };
         put?: never;
         /**
-         * Submit a ZTF track to the MPC
+         * Submit a track to the MPC
          * @description Queue a vetted track for the Minor Planet Center, filed under the
          *     requester's name with the sharing service's MPC header. The PSV is
          *     fixed now, so the MPC receives what the reviewer previewed.
@@ -9123,6 +9281,57 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/gcn_event/circulars": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get the newest GCN circulars
+         * @description The newest GCN circulars recorded on events the requester can read,
+         *     highest circular number first. A circular is recorded only once it
+         *     has been matched to an event in the database.
+         */
+        get: {
+            parameters: {
+                query?: {
+                    /** @description How many circulars, newest first. */
+                    numPerPage?: number;
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Success"];
+                    };
+                };
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/gcn_event/{dateobs}/summarize": {
         parameters: {
             query?: never;
@@ -9166,6 +9375,307 @@ export interface paths {
                 };
             };
         };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/gcn_event/{dateobs}/valency": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Retrieve Valency Hub publishing status and recorded works for a GCN event */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    dateobs: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Success"];
+                    };
+                };
+            };
+        };
+        /**
+         * Record a Valency Hub work permalink on a GCN event
+         * @description <b>Permission(s) required:</b> <em>Manage GCNs (or System admin)</em><br><br>
+         */
+        put: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    dateobs: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Success"];
+                    };
+                };
+            };
+        };
+        /** Draft, export, dry-run validate, or submit a GCN Event follow-up report to Valency Hub */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    dateobs: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Success"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/gcn_event/{dateobs}/publication_report": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Retrieve Valency Hub publishing status and recorded works for a GCN event */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    dateobs: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Success"];
+                    };
+                };
+            };
+        };
+        /**
+         * Record a Valency Hub work permalink on a GCN event
+         * @description <b>Permission(s) required:</b> <em>Manage GCNs (or System admin)</em><br><br>
+         */
+        put: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    dateobs: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Success"];
+                    };
+                };
+            };
+        };
+        /** Draft, export, dry-run validate, or submit a GCN Event follow-up report to Valency Hub */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    dateobs: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Success"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/gcn_circulars/auth": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Retrieve current user's NASA GCN Circular OAuth2 connection status */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Success"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        /** Disconnect current user's stored NASA GCN Circular OAuth2 credentials */
+        delete: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Success"];
+                    };
+                };
+            };
+        };
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/gcn_circulars/auth/authorize": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Initiate NASA GCN OAuth2 Authorization Code (+ PKCE) login for circular submission */
+        get: {
+            parameters: {
+                query?: {
+                    format?: "redirect" | "json";
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Success"];
+                    };
+                };
+                /** @description Redirect to NASA GCN OAuth2 authorization screen */
+                302: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/gcn_circulars/auth/callback": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Complete NASA GCN OAuth2 Authorization Code callback and store encrypted user tokens */
+        get: {
+            parameters: {
+                query?: {
+                    code?: string;
+                    state?: string;
+                    error?: string;
+                    error_description?: string;
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Redirect back to the Publication Reports page with status */
+                302: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -11069,6 +11579,64 @@ export interface paths {
                     "application/json": components["schemas"]["GroupUsersFromGroupsPostBody"];
                 };
             };
+            responses: {
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Success"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/groups/{group_id}/valency": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Retrieve Valency Hub publishing status for a group sample digest */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    group_id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Success"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        /** Draft, export, dry-run validate, or submit a Group Sample Digest to Valency Hub */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    group_id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
             responses: {
                 200: {
                     headers: {
@@ -16861,7 +17429,7 @@ export interface paths {
                     num_offset_stars?: number;
                     /** @description datetime of observation in isoformat (e.g. 2020-12-30T12:34:10). Defaults to now. */
                     obstime?: string | null;
-                    /** @description Use ZTFref catalog for offset star positions, otherwise Gaia DR3 */
+                    /** @description Use ZTFref catalog for offset star positions, otherwise Gaia DR4 */
                     use_ztfref?: boolean;
                     /** @description ID of an observing run the source is assigned to. Only used by the P200-NGPS starlist, to retrieve the assignment's priority and comment. */
                     observing_run_id?: number | null;
@@ -16979,7 +17547,7 @@ export interface paths {
                     facility?: "Keck" | "P200" | "P200-NGPS" | "Shane";
                     /** @description Source of the image used in the finding chart. Defaults to ps1 */
                     image_source?: "desi" | "dss" | "ztfref" | "ps1" | "ps1_cds";
-                    /** @description Use ZTFref catalog for offset star positions, otherwise DR3 */
+                    /** @description Use ZTFref catalog for offset star positions, otherwise Gaia DR4 */
                     use_ztfref?: boolean;
                     /** @description datetime of observation in isoformat (e.g. 2020-12-30T12:34:10). Defaults to now. */
                     obstime?: string | null;
@@ -17641,6 +18209,371 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/priority_metrics/{metric_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get a priority metric
+         * @description Retrieve a registered science-priority metric by ID
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    metric_id: number;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Success"];
+                    };
+                };
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        /**
+         * Delete a priority metric
+         * @description <b>Permission(s) required:</b> <em>Annotate (or System admin)</em><br><br>Delete a priority metric and all scores associated with it
+         */
+        delete: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    metric_id: number;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Success"];
+                    };
+                };
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        options?: never;
+        head?: never;
+        /**
+         * Update a priority metric
+         * @description <b>Permission(s) required:</b> <em>Annotate (or System admin)</em><br><br>Update display metadata, sort direction, or group access of a priority metric
+         */
+        patch: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    metric_id: number;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["PriorityMetricPatchBody"];
+                };
+            };
+            responses: {
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Success"] & {
+                            data?: components["schemas"]["PriorityMetricResponse"];
+                        };
+                    };
+                };
+            };
+        };
+        trace?: never;
+    };
+    "/api/priority_metrics": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List priority metrics
+         * @description Retrieve all science-priority metrics accessible to the current user
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Success"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        /**
+         * Register a priority metric
+         * @description <b>Permission(s) required:</b> <em>Annotate (or System admin)</em><br><br>Register a named science-priority metric for ranking sources
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["PriorityMetricPostBody"];
+                };
+            };
+            responses: {
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Success"] & {
+                            data?: components["schemas"]["PriorityMetricPostResponse"];
+                        };
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/priority_scores/bulk": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Bulk upsert object priority scores
+         * @description <b>Permission(s) required:</b> <em>Annotate (or System admin)</em><br><br>Upsert priority scores for many objects under one metric in a single
+         *     request. Existing scores are shifted into prev_score automatically.
+         *     When (origin, name) is provided and not yet registered, the metric is
+         *     created automatically.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["ObjPriorityScoreBulkPostBody"];
+                };
+            };
+            responses: {
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Success"] & {
+                            data?: components["schemas"]["ObjPriorityScoreBulkPostResponse"];
+                        };
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sources/{obj_id}/priority_scores": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get priority scores for a source
+         * @description Retrieve all accessible priority scores attached to an object
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    obj_id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: never;
+        };
+        /**
+         * Upsert a priority score for a source
+         * @description <b>Permission(s) required:</b> <em>Annotate (or System admin)</em><br><br>Create or update one object's score under a priority metric
+         */
+        put: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    obj_id: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["ObjPriorityScorePutBody"];
+                };
+            };
+            responses: {
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Success"] & {
+                            data?: components["schemas"]["ObjPriorityScoreResponse"];
+                        };
+                    };
+                };
+            };
+        };
+        post?: never;
+        /**
+         * Delete a priority score for a source
+         * @description <b>Permission(s) required:</b> <em>Annotate (or System admin)</em><br><br>Delete an object's priority score for the given metric
+         */
+        delete: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    obj_id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Success"];
+                    };
+                };
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sources/{obj_id}/priority_scores/{metric_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Delete a priority score for a source
+         * @description <b>Permission(s) required:</b> <em>Annotate (or System admin)</em><br><br>Delete an object's priority score for the given metric
+         */
+        delete: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    obj_id: string;
+                    metric_id: number;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Success"];
+                    };
+                };
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/sources/{obj_id}/color_mag": {
         parameters: {
             query?: never;
@@ -17994,6 +18927,8 @@ export interface paths {
                     exclude_instrument_ids?: number[] | null;
                     /** @description Allocations not to cite. Omit to cite every one detected. */
                     exclude_allocation_ids?: number[] | null;
+                    /** @description When true, omit the object's origin from the assembled text. */
+                    exclude_origin?: boolean;
                 };
                 header?: never;
                 path: {
@@ -18268,7 +19203,7 @@ export interface paths {
         /**
          * Add Gaia annotations
          * @description get Gaia parallax and magnitudes and post them as an annotation,
-         *     based on cross-match to the Gaia DR3.
+         *     based on cross-match to the Gaia DR4.
          */
         post: {
             parameters: {
@@ -19247,6 +20182,12 @@ export interface paths {
                     hasNotBeenLabelled?: boolean;
                     /** @description If true and one of hasBeenLabelled or hasNotBeenLabelled is true, return only those objects which have been labelled/not labelled by the current user. Otherwise, return results for all users. */
                     currentUserLabeller?: boolean;
+                    /** @description If provided, rank and annotate sources using this PriorityMetric ID. Defaults sortBy to 'priority' and sortOrder to the metric's direction. */
+                    priorityMetricId?: number | null;
+                    /** @description When priorityMetricId is set, return only sources with a score for that metric. Defaults to true. */
+                    priorityScoredOnly?: boolean;
+                    /** @description When priorityMetricId is set, include scores whose expires_at timestamp has passed. Defaults to false. */
+                    includeExpiredPriorityScores?: boolean;
                 };
                 header?: never;
                 path?: never;
@@ -19511,55 +20452,6 @@ export interface paths {
                     content: {
                         "application/json": components["schemas"]["Success"] & {
                             data?: components["schemas"]["SourcePositionSearchResponse"];
-                        };
-                    };
-                };
-            };
-        };
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/catalog_crossmatch": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Crossmatch a position with SkyPortal's local catalogs
-         * @description Search visible galaxy catalogs in a cone and visible Spatial Catalog regions containing the position.
-         */
-        get: {
-            parameters: {
-                query: {
-                    /** @description ICRS RA in degrees. */
-                    ra: number;
-                    /** @description ICRS declination in degrees. */
-                    dec: number;
-                    /** @description Maximum number of matches. */
-                    limit?: number;
-                    /** @description Galaxy cone radius in arcseconds. */
-                    radius_arcsec: number;
-                };
-                header?: never;
-                path?: never;
-                cookie?: never;
-            };
-            requestBody?: never;
-            responses: {
-                200: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": components["schemas"]["Success"] & {
-                            data?: components["schemas"]["CatalogCrossmatchResponse"];
                         };
                     };
                 };
@@ -22798,6 +23690,11 @@ export interface paths {
                                  */
                                 canDecideUserApplications?: boolean;
                                 /**
+                                 * @description Boolean indicating whether the requesting user may
+                                 *     invite users and manage invitations.
+                                 */
+                                canManageInvitations?: boolean;
+                                /**
                                  * @description URL preamble used for forwarding slack notifications.
                                  *     The default is "https://hooks.slack.com/".
                                  */
@@ -24223,9 +25120,9 @@ export interface paths {
          */
         get: {
             parameters: {
-                query: {
-                    /** @description The ID of the external sharing service to which the submissions belong */
-                    sharing_service_id: number;
+                query?: {
+                    /** @description The ID of the external sharing service to which the submissions belong. Omitted, a list spans every sharing service you can read. */
+                    sharing_service_id?: number | null;
                 };
                 header?: never;
                 path: {
@@ -24275,9 +25172,9 @@ export interface paths {
          */
         get: {
             parameters: {
-                query: {
-                    /** @description The ID of the external sharing service to which the submissions belong */
-                    sharing_service_id: number;
+                query?: {
+                    /** @description The ID of the external sharing service to which the submissions belong. Omitted, a list spans every sharing service you can read. */
+                    sharing_service_id?: number | null;
                     /** @description The page number to retrieve, starting at 1 */
                     pageNumber?: number;
                     /** @description The number of results per page, defaults to 100 */
@@ -24396,6 +25293,44 @@ export interface paths {
                         "application/json": components["schemas"]["Success"] & {
                             data?: components["schemas"]["TNSClassificationsResponse"];
                         };
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sharing_service/publication_reports": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Retrieve status of generated, reviewed, and published Valency/AstroNote/GCN reports */
+        get: {
+            parameters: {
+                query?: {
+                    days?: number;
+                    channel?: "valency" | "astronote" | "gcn_circular";
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Success"];
                     };
                 };
             };
@@ -24909,7 +25844,7 @@ export interface paths {
                     facility?: "Keck" | "P200" | "P200-NGPS" | "Shane";
                     /** @description Source of the image used in the finding chart. Defaults to ps1 */
                     image_source?: "desi" | "dss" | "ztfref" | "ps1" | "ps1_cds";
-                    /** @description Use ZTFref catalog for offset star positions, otherwise DR3. Defaults to True. */
+                    /** @description Use ZTFref catalog for offset star positions, otherwise Gaia DR4. Defaults to True. */
                     use_ztfref?: boolean;
                     /** @description datetime of observation in isoformat (e.g. 2020-12-30T12:34:10). Defaults to now. */
                     obstime?: string | null;
@@ -26080,6 +27015,176 @@ export interface paths {
                 };
             };
         };
+        trace?: never;
+    };
+    "/api/sources/{obj_id}/valency": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Retrieve Valency Hub publishing status and recorded works for a source */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    obj_id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Success"];
+                    };
+                };
+            };
+        };
+        /**
+         * Record a published Valency Hub work permalink on a source
+         * @description <b>Permission(s) required:</b> <em>Manage sources (or System admin)</em><br><br>
+         */
+        put: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    obj_id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Success"];
+                    };
+                };
+            };
+        };
+        /**
+         * Draft, export, dry-run validate, or submit a GCN-style draft to Valency Hub (CLI v1)
+         * @description <b>Permission(s) required:</b> <em>Manage sources (or System admin)</em><br><br>
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    obj_id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Success"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sources/{obj_id}/publication_report": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Retrieve Valency Hub publishing status and recorded works for a source */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    obj_id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Success"];
+                    };
+                };
+            };
+        };
+        /**
+         * Record a published Valency Hub work permalink on a source
+         * @description <b>Permission(s) required:</b> <em>Manage sources (or System admin)</em><br><br>
+         */
+        put: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    obj_id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Success"];
+                    };
+                };
+            };
+        };
+        /**
+         * Draft, export, dry-run validate, or submit a GCN-style draft to Valency Hub (CLI v1)
+         * @description <b>Permission(s) required:</b> <em>Manage sources (or System admin)</em><br><br>
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    obj_id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Success"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/public/sources/{source_id}/{version_hash}///": {
@@ -28724,6 +29829,8 @@ export interface components {
             allocation_id: number;
             /** @description Default followup name */
             default_followup_name: string;
+            /** @description Whether this default follow-up request is triggered. */
+            active?: boolean;
             /** @description Source filter for default follow-up request. */
             source_filter: {
                 [key: string]: unknown;
@@ -28769,6 +29876,8 @@ export interface components {
             allocation_id: number;
             /** @description Default followup name */
             default_followup_name: string;
+            /** @description Whether this default follow-up request is triggered. */
+            active?: boolean;
             /** @description Source filter for default follow-up request. */
             source_filter: {
                 [key: string]: unknown;
@@ -32696,6 +33805,44 @@ export interface components {
             message?: string;
             data?: components["schemas"]["GroupPhotometryNoID"][];
         };
+        GroupPriorityMetric: {
+            readonly group?: components["schemas"]["Group"];
+            readonly prioritymetric?: components["schemas"]["PriorityMetric"];
+            group_id: number;
+            priority_metric_id: number;
+            /** @description Unique object identifier. */
+            id?: number;
+        };
+        SingleGroupPriorityMetric: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["GroupPriorityMetric"];
+        };
+        ArrayOfGroupPriorityMetrics: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["GroupPriorityMetric"][];
+        };
+        GroupPriorityMetricNoID: {
+            readonly group?: components["schemas"]["Group"];
+            readonly prioritymetric?: components["schemas"]["PriorityMetric"];
+            group_id: number;
+            priority_metric_id: number;
+        };
+        SingleGroupPriorityMetricNoID: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["GroupPriorityMetricNoID"];
+        };
+        ArrayOfGroupPriorityMetricNoIDs: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["GroupPriorityMetricNoID"][];
+        };
         GroupPublicRelease: {
             readonly group?: components["schemas"]["Group"];
             readonly publicrelease?: components["schemas"]["PublicRelease"];
@@ -33409,12 +34556,12 @@ export interface components {
              * @description Name of the instrument's API class.
              * @enum {string|null}
              */
-            api_classname?: "MMAAPI" | "GENERICAPI" | "SLACKAPI" | "ATLASAPI" | "COLIBRIAPI" | "GROWTHINDIAMMAAPI" | "KAITAPI" | "SEDMAPI" | "SEDMV2API" | "IOOAPI" | "IOIAPI" | "SPRATAPI" | "SINISTROAPI" | "SPECTRALAPI" | "FLOYDSAPI" | "MUSCATAPI" | "NICERAPI" | "PS1API" | "SOARGHTSAPI" | "SOARGHTSIMAGERAPI" | "SOARTSPECAPI" | "UVOTXRTAPI" | "UVOTXRTMMAAPI" | "TAROTAPI" | "TESSAPI" | "TRTAPI" | "WINTERAPI" | "SPRINGAPI" | "ZTFAPI" | "ZTFMMAAPI" | "GEMINIAPI" | "BINOSPECAPI" | "MMIRSAPI" | "TTTAPI" | "NEWFIRMAPI" | "RUBINMMAAPI" | "NGPSAPI" | "WENDELSTEINAPI" | "ATCAAPI" | "VLAAPI" | null;
+            api_classname?: "MMAAPI" | "GENERICAPI" | "SLACKAPI" | "ATLASAPI" | "COLIBRIAPI" | "GROWTHINDIAMMAAPI" | "KAITAPI" | "SEDMAPI" | "SEDMV2API" | "IOOAPI" | "IOIAPI" | "SPRATAPI" | "SINISTROAPI" | "SPECTRALAPI" | "FLOYDSAPI" | "MUSCATAPI" | "NICERAPI" | "PS1API" | "SOARGHTSAPI" | "SOARGHTSIMAGERAPI" | "SOARTSPECAPI" | "UVOTXRTAPI" | "UVOTXRTMMAAPI" | "TAROTAPI" | "TESSAPI" | "TRTAPI" | "WINTERAPI" | "SPRINGAPI" | "ZTFAPI" | "ZTFMMAAPI" | "GEMINIAPI" | "BINOSPECAPI" | "MMIRSAPI" | "TTTAPI" | "NEWFIRMAPI" | "RUBINMMAAPI" | "NGPSAPI" | "WENDELSTEINAPI" | "ATCAAPI" | "VLAAPI" | "MANUALAPI" | "SALTAPI" | null;
             /**
              * @description Name of the instrument's ObservationPlan API class.
              * @enum {string|null}
              */
-            api_classname_obsplan?: "MMAAPI" | "GENERICAPI" | "SLACKAPI" | "ATLASAPI" | "COLIBRIAPI" | "GROWTHINDIAMMAAPI" | "KAITAPI" | "SEDMAPI" | "SEDMV2API" | "IOOAPI" | "IOIAPI" | "SPRATAPI" | "SINISTROAPI" | "SPECTRALAPI" | "FLOYDSAPI" | "MUSCATAPI" | "NICERAPI" | "PS1API" | "SOARGHTSAPI" | "SOARGHTSIMAGERAPI" | "SOARTSPECAPI" | "UVOTXRTAPI" | "UVOTXRTMMAAPI" | "TAROTAPI" | "TESSAPI" | "TRTAPI" | "WINTERAPI" | "SPRINGAPI" | "ZTFAPI" | "ZTFMMAAPI" | "GEMINIAPI" | "BINOSPECAPI" | "MMIRSAPI" | "TTTAPI" | "NEWFIRMAPI" | "RUBINMMAAPI" | "NGPSAPI" | "WENDELSTEINAPI" | "ATCAAPI" | "VLAAPI" | null;
+            api_classname_obsplan?: "MMAAPI" | "GENERICAPI" | "SLACKAPI" | "ATLASAPI" | "COLIBRIAPI" | "GROWTHINDIAMMAAPI" | "KAITAPI" | "SEDMAPI" | "SEDMV2API" | "IOOAPI" | "IOIAPI" | "SPRATAPI" | "SINISTROAPI" | "SPECTRALAPI" | "FLOYDSAPI" | "MUSCATAPI" | "NICERAPI" | "PS1API" | "SOARGHTSAPI" | "SOARGHTSIMAGERAPI" | "SOARTSPECAPI" | "UVOTXRTAPI" | "UVOTXRTMMAAPI" | "TAROTAPI" | "TESSAPI" | "TRTAPI" | "WINTERAPI" | "SPRINGAPI" | "ZTFAPI" | "ZTFMMAAPI" | "GEMINIAPI" | "BINOSPECAPI" | "MMIRSAPI" | "TTTAPI" | "NEWFIRMAPI" | "RUBINMMAAPI" | "NGPSAPI" | "WENDELSTEINAPI" | "ATCAAPI" | "VLAAPI" | "MANUALAPI" | "SALTAPI" | null;
             /**
              * @description Name of the instrument's listener class.
              * @enum {string|null}
@@ -33688,12 +34835,12 @@ export interface components {
              * @description Name of the instrument's API class.
              * @enum {string|null}
              */
-            api_classname?: "MMAAPI" | "GENERICAPI" | "SLACKAPI" | "ATLASAPI" | "COLIBRIAPI" | "GROWTHINDIAMMAAPI" | "KAITAPI" | "SEDMAPI" | "SEDMV2API" | "IOOAPI" | "IOIAPI" | "SPRATAPI" | "SINISTROAPI" | "SPECTRALAPI" | "FLOYDSAPI" | "MUSCATAPI" | "NICERAPI" | "PS1API" | "SOARGHTSAPI" | "SOARGHTSIMAGERAPI" | "SOARTSPECAPI" | "UVOTXRTAPI" | "UVOTXRTMMAAPI" | "TAROTAPI" | "TESSAPI" | "TRTAPI" | "WINTERAPI" | "SPRINGAPI" | "ZTFAPI" | "ZTFMMAAPI" | "GEMINIAPI" | "BINOSPECAPI" | "MMIRSAPI" | "TTTAPI" | "NEWFIRMAPI" | "RUBINMMAAPI" | "NGPSAPI" | "WENDELSTEINAPI" | "ATCAAPI" | "VLAAPI" | null;
+            api_classname?: "MMAAPI" | "GENERICAPI" | "SLACKAPI" | "ATLASAPI" | "COLIBRIAPI" | "GROWTHINDIAMMAAPI" | "KAITAPI" | "SEDMAPI" | "SEDMV2API" | "IOOAPI" | "IOIAPI" | "SPRATAPI" | "SINISTROAPI" | "SPECTRALAPI" | "FLOYDSAPI" | "MUSCATAPI" | "NICERAPI" | "PS1API" | "SOARGHTSAPI" | "SOARGHTSIMAGERAPI" | "SOARTSPECAPI" | "UVOTXRTAPI" | "UVOTXRTMMAAPI" | "TAROTAPI" | "TESSAPI" | "TRTAPI" | "WINTERAPI" | "SPRINGAPI" | "ZTFAPI" | "ZTFMMAAPI" | "GEMINIAPI" | "BINOSPECAPI" | "MMIRSAPI" | "TTTAPI" | "NEWFIRMAPI" | "RUBINMMAAPI" | "NGPSAPI" | "WENDELSTEINAPI" | "ATCAAPI" | "VLAAPI" | "MANUALAPI" | "SALTAPI" | null;
             /**
              * @description Name of the instrument's ObservationPlan API class.
              * @enum {string|null}
              */
-            api_classname_obsplan?: "MMAAPI" | "GENERICAPI" | "SLACKAPI" | "ATLASAPI" | "COLIBRIAPI" | "GROWTHINDIAMMAAPI" | "KAITAPI" | "SEDMAPI" | "SEDMV2API" | "IOOAPI" | "IOIAPI" | "SPRATAPI" | "SINISTROAPI" | "SPECTRALAPI" | "FLOYDSAPI" | "MUSCATAPI" | "NICERAPI" | "PS1API" | "SOARGHTSAPI" | "SOARGHTSIMAGERAPI" | "SOARTSPECAPI" | "UVOTXRTAPI" | "UVOTXRTMMAAPI" | "TAROTAPI" | "TESSAPI" | "TRTAPI" | "WINTERAPI" | "SPRINGAPI" | "ZTFAPI" | "ZTFMMAAPI" | "GEMINIAPI" | "BINOSPECAPI" | "MMIRSAPI" | "TTTAPI" | "NEWFIRMAPI" | "RUBINMMAAPI" | "NGPSAPI" | "WENDELSTEINAPI" | "ATCAAPI" | "VLAAPI" | null;
+            api_classname_obsplan?: "MMAAPI" | "GENERICAPI" | "SLACKAPI" | "ATLASAPI" | "COLIBRIAPI" | "GROWTHINDIAMMAAPI" | "KAITAPI" | "SEDMAPI" | "SEDMV2API" | "IOOAPI" | "IOIAPI" | "SPRATAPI" | "SINISTROAPI" | "SPECTRALAPI" | "FLOYDSAPI" | "MUSCATAPI" | "NICERAPI" | "PS1API" | "SOARGHTSAPI" | "SOARGHTSIMAGERAPI" | "SOARTSPECAPI" | "UVOTXRTAPI" | "UVOTXRTMMAAPI" | "TAROTAPI" | "TESSAPI" | "TRTAPI" | "WINTERAPI" | "SPRINGAPI" | "ZTFAPI" | "ZTFMMAAPI" | "GEMINIAPI" | "BINOSPECAPI" | "MMIRSAPI" | "TTTAPI" | "NEWFIRMAPI" | "RUBINMMAAPI" | "NGPSAPI" | "WENDELSTEINAPI" | "ATCAAPI" | "VLAAPI" | "MANUALAPI" | "SALTAPI" | null;
             /**
              * @description Name of the instrument's listener class.
              * @enum {string|null}
@@ -37717,6 +38864,82 @@ export interface components {
             message?: string;
             data?: components["schemas"]["ObjPost"][];
         };
+        ObjPriorityScore: {
+            /** @description The scored Obj. */
+            readonly obj?: components["schemas"]["Obj"];
+            /** @description The PriorityMetric for this score. */
+            readonly metric?: components["schemas"]["PriorityMetric"];
+            /** @description User who posted this score. */
+            readonly author?: components["schemas"]["User"];
+            /** @description ID of the scored Obj. */
+            obj_id: string;
+            /** @description ID of the PriorityMetric this score belongs to. */
+            metric_id: number;
+            /** @description Numeric priority score used for ordering. */
+            score: number;
+            /** @description Previous score recorded before the latest update. */
+            prev_score?: number | null;
+            /** @description Short explanation of why the object received this score. */
+            reason?: string | null;
+            /**
+             * Format: date-time
+             * @description Optional UTC timestamp after which this score is considered stale.
+             */
+            expires_at?: string | null;
+            /** @description ID of the User who posted this score. */
+            author_id: number;
+            /** @description Unique object identifier. */
+            id?: number;
+        };
+        SingleObjPriorityScore: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["ObjPriorityScore"];
+        };
+        ArrayOfObjPriorityScores: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["ObjPriorityScore"][];
+        };
+        ObjPriorityScoreNoID: {
+            /** @description The scored Obj. */
+            readonly obj?: components["schemas"]["Obj"];
+            /** @description The PriorityMetric for this score. */
+            readonly metric?: components["schemas"]["PriorityMetric"];
+            /** @description User who posted this score. */
+            readonly author?: components["schemas"]["User"];
+            /** @description ID of the scored Obj. */
+            obj_id: string;
+            /** @description ID of the PriorityMetric this score belongs to. */
+            metric_id: number;
+            /** @description Numeric priority score used for ordering. */
+            score: number;
+            /** @description Previous score recorded before the latest update. */
+            prev_score?: number | null;
+            /** @description Short explanation of why the object received this score. */
+            reason?: string | null;
+            /**
+             * Format: date-time
+             * @description Optional UTC timestamp after which this score is considered stale.
+             */
+            expires_at?: string | null;
+            /** @description ID of the User who posted this score. */
+            author_id: number;
+        };
+        SingleObjPriorityScoreNoID: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["ObjPriorityScoreNoID"];
+        };
+        ArrayOfObjPriorityScoreNoIDs: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["ObjPriorityScoreNoID"][];
+        };
         ObjTag: {
             readonly obj?: components["schemas"]["Obj"];
             readonly objtagoption?: components["schemas"]["ObjTagOption"];
@@ -39357,6 +40580,66 @@ export interface components {
             message?: string;
             data?: components["schemas"]["PlannedObservationNoID"][];
         };
+        PriorityMetric: {
+            /** @description User who registered this metric. */
+            readonly author?: components["schemas"]["User"];
+            readonly groups?: components["schemas"]["Group"][];
+            /** @description Identifier of the model, script, or service that produces this metric. */
+            origin: string;
+            /** @description Machine-readable metric name, unique within an origin. */
+            name: string;
+            /** @description Human-readable label shown in the Source List priority selector. */
+            display_name: string;
+            /** @description Optional description of what this priority metric measures. */
+            description?: string | null;
+            /** @description Whether larger numeric scores indicate higher priority. */
+            higher_is_better?: boolean;
+            /** @description ID of the User who registered this metric. */
+            author_id: number;
+            /** @description Unique object identifier. */
+            id?: number;
+        };
+        SinglePriorityMetric: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["PriorityMetric"];
+        };
+        ArrayOfPriorityMetrics: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["PriorityMetric"][];
+        };
+        PriorityMetricNoID: {
+            /** @description User who registered this metric. */
+            readonly author?: components["schemas"]["User"];
+            readonly groups?: components["schemas"]["Group"][];
+            /** @description Identifier of the model, script, or service that produces this metric. */
+            origin: string;
+            /** @description Machine-readable metric name, unique within an origin. */
+            name: string;
+            /** @description Human-readable label shown in the Source List priority selector. */
+            display_name: string;
+            /** @description Optional description of what this priority metric measures. */
+            description?: string | null;
+            /** @description Whether larger numeric scores indicate higher priority. */
+            higher_is_better?: boolean;
+            /** @description ID of the User who registered this metric. */
+            author_id: number;
+        };
+        SinglePriorityMetricNoID: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["PriorityMetricNoID"];
+        };
+        ArrayOfPriorityMetricNoIDs: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["PriorityMetricNoID"][];
+        };
         PublicRelease: {
             readonly groups?: components["schemas"]["Group"][];
             readonly source_pages?: components["schemas"]["PublicSourcePage"][];
@@ -39486,6 +40769,66 @@ export interface components {
             status: "success";
             message?: string;
             data?: components["schemas"]["PublicSourcePageNoID"][];
+        };
+        PublicationCredential: {
+            /** @description The owner of these publication credentials. */
+            readonly user?: components["schemas"]["User"];
+            /** @description The user these outbound publication credentials belong to. */
+            user_id: number;
+            /** @description Outbound publication provider key (e.g. 'gcn'). */
+            provider: string;
+            /** @description Non-secret upstream account identifier shown in UI status badges. */
+            account_username?: string | null;
+            /**
+             * Format: date-time
+             * @description UTC timestamp when the cached access token expires, if known.
+             */
+            expires_at?: string | null;
+            /** @description Encrypted credential payload (access_token, refresh_token, PKCE state). Never serialized back to clients. */
+            _altdata?: string | null;
+            /** @description Unique object identifier. */
+            id?: number;
+        };
+        SinglePublicationCredential: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["PublicationCredential"];
+        };
+        ArrayOfPublicationCredentials: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["PublicationCredential"][];
+        };
+        PublicationCredentialNoID: {
+            /** @description The owner of these publication credentials. */
+            readonly user?: components["schemas"]["User"];
+            /** @description The user these outbound publication credentials belong to. */
+            user_id: number;
+            /** @description Outbound publication provider key (e.g. 'gcn'). */
+            provider: string;
+            /** @description Non-secret upstream account identifier shown in UI status badges. */
+            account_username?: string | null;
+            /**
+             * Format: date-time
+             * @description UTC timestamp when the cached access token expires, if known.
+             */
+            expires_at?: string | null;
+            /** @description Encrypted credential payload (access_token, refresh_token, PKCE state). Never serialized back to clients. */
+            _altdata?: string | null;
+        };
+        SinglePublicationCredentialNoID: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["PublicationCredentialNoID"];
+        };
+        ArrayOfPublicationCredentialNoIDs: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["PublicationCredentialNoID"][];
         };
         QueuedObservation: {
             /** @description The Instrument that executed the observation. */
@@ -44504,6 +45847,68 @@ export interface components {
             group_ids: number[] | null;
         };
         /**
+         * BrokerAlertPosition
+         * @description One named position of a multi-position alert search.
+         */
+        BrokerAlertPosition: {
+            /**
+             * Name
+             * @description Key the position's alerts are returned under.
+             */
+            name: string;
+            /**
+             * Ra
+             * @description RA in degrees.
+             */
+            ra: number;
+            /**
+             * Dec
+             * @description Declination in degrees.
+             */
+            dec: number;
+        };
+        /**
+         * BrokerAlertsPostBody
+         * @description Request body for searching a broker's alerts around many positions.
+         */
+        BrokerAlertsPostBody: {
+            /**
+             * Positions
+             * @description Up to 100 positions with unique names.
+             */
+            positions: components["schemas"]["BrokerAlertPosition"][];
+            /**
+             * Radius
+             * @description Search radius around each position, at most 60 arcsec.
+             */
+            radius: number;
+            /**
+             * Radius Units
+             * @description Units of `radius`. Defaults to arcsec.
+             * @default arcsec
+             * @enum {string}
+             */
+            radius_units: "deg" | "arcmin" | "arcsec";
+            /**
+             * Jd Start
+             * @description Earliest alert JD.
+             * @default null
+             */
+            jd_start: number | null;
+            /**
+             * Jd End
+             * @description Latest alert JD.
+             * @default null
+             */
+            jd_end: number | null;
+            /**
+             * Survey
+             * @description Survey to query.
+             * @default null
+             */
+            survey: string | null;
+        };
+        /**
          * BrokerPostBody
          * @description Request body for creating a broker.
          */
@@ -45020,9 +46425,24 @@ export interface components {
              * @default null
              */
             url: string | null;
+            /**
+             * Region
+             * @description Footprint shape in degrees: ra, dec, and radius or amaj, amin and phi.
+             * @default null
+             */
+            region: {
+                [key: string]: unknown;
+            } | null;
         };
         /** CatalogSearchResponse */
         CatalogSearchResponse: {
+            /**
+             * Url
+             * @description Catalogs page, which runs the same searches.
+             */
+            url: string;
+            /** Catalogs Searched */
+            catalogs_searched: components["schemas"]["LocalCatalogResponse"][];
             /** Matches */
             matches: components["schemas"]["CatalogMatchResponse"][];
             /** Truncated */
@@ -45101,6 +46521,11 @@ export interface components {
             result: components["schemas"]["CatalogUploadResult"];
             /** Error */
             error: string | null;
+            /**
+             * Rows Loaded
+             * @default null
+             */
+            rows_loaded: number | null;
         };
         /**
          * CatalogQueryPostBody
@@ -45452,6 +46877,12 @@ export interface components {
              * @default null
              */
             implements_update: boolean | null;
+            /**
+             * Active
+             * @description Whether this default follow-up request is triggered.
+             * @default true
+             */
+            active: boolean;
         };
         /**
          * DefaultFollowupRequestPostResponse
@@ -45578,6 +47009,12 @@ export interface components {
              * @default null
              */
             implements_update: boolean | null;
+            /**
+             * Active
+             * @description Whether this default follow-up request is triggered.
+             * @default null
+             */
+            active: boolean | null;
         };
         /** DefaultGcnTagPostBody */
         DefaultGcnTagPostBody: {
@@ -46678,6 +48115,12 @@ export interface components {
              * @description Broker the track is fetched from.
              */
             broker_id: number;
+            /**
+             * Survey
+             * @description Survey the track is from.
+             * @default ZTF
+             */
+            survey: string;
             /**
              * Submitter
              * @description Name the submission is filed under, as the MPC writes it ("Q. Ye"). Defaults to the sharing service's first MPC submitter, else the requester's.
@@ -50502,6 +51945,690 @@ export interface components {
              */
             link: string | null;
         };
+        /**
+         * PriorityMetricPostBody
+         * @description Request body for registering a priority metric.
+         */
+        PriorityMetricPostBody: {
+            /**
+             * Origin
+             * @description Identifier of the model, script, or service producing this metric.
+             */
+            origin: string;
+            /**
+             * Name
+             * @description Machine-readable metric name, unique within an origin.
+             */
+            name: string;
+            /**
+             * Display Name
+             * @description Human-readable label shown in the Source List dropdown. Defaults to '<origin>: <name>'.
+             * @default null
+             */
+            display_name: string | null;
+            /**
+             * Description
+             * @description Optional description of what this priority metric measures.
+             * @default null
+             */
+            description: string | null;
+            /**
+             * Higher Is Better
+             * @description Whether larger scores indicate higher priority. Defaults to true.
+             * @default true
+             */
+            higher_is_better: boolean;
+            /**
+             * Group Ids
+             * @description Groups allowed to view this metric.
+             */
+            group_ids: number[];
+        };
+        /**
+         * PriorityMetricPostResponse
+         * @description Data payload returned when registering a priority metric.
+         */
+        PriorityMetricPostResponse: {
+            /**
+             * Id
+             * @description New priority metric ID.
+             */
+            id: number;
+        };
+        /**
+         * PriorityMetricPatchBody
+         * @description Request body for updating a priority metric.
+         */
+        PriorityMetricPatchBody: {
+            /**
+             * Display Name
+             * @description Updated human-readable label.
+             * @default null
+             */
+            display_name: string | null;
+            /**
+             * Description
+             * @description Updated description.
+             * @default null
+             */
+            description: string | null;
+            /**
+             * Higher Is Better
+             * @description Whether larger scores indicate higher priority.
+             * @default null
+             */
+            higher_is_better: boolean | null;
+            /**
+             * Group Ids
+             * @description Updated list of group IDs allowed to view this metric.
+             * @default null
+             */
+            group_ids: number[] | null;
+        };
+        /**
+         * FilterResponse
+         * @description An alert-stream filter belonging to a group.
+         */
+        FilterResponse: {
+            /** Id */
+            id: number;
+            /**
+             * Created At
+             * Format: date-time
+             * @default null
+             */
+            created_at: string | null;
+            /**
+             * Modified
+             * Format: date-time
+             * @default null
+             */
+            modified: string | null;
+            /**
+             * Name
+             * @default null
+             */
+            name: string | null;
+            /**
+             * Stream Id
+             * @default null
+             */
+            stream_id: number | null;
+            /**
+             * Group Id
+             * @default null
+             */
+            group_id: number | null;
+            /**
+             * Broker Id
+             * @default null
+             */
+            broker_id: number | null;
+            /**
+             * Altdata
+             * @default null
+             */
+            altdata: {
+                [key: string]: unknown;
+            } | null;
+            /**
+             * Autosave
+             * @default null
+             */
+            autosave: boolean | null;
+            /** @default null */
+            stream: components["schemas"]["StreamResponse"];
+        };
+        /**
+         * GroupMemberResponse
+         * @description A group member as assembled by the ``GET /api/groups/{id}`` handler.
+         */
+        GroupMemberResponse: {
+            /** Id */
+            id: number;
+            /**
+             * Username
+             * @default null
+             */
+            username: string | null;
+            /**
+             * First Name
+             * @default null
+             */
+            first_name: string | null;
+            /**
+             * Last Name
+             * @default null
+             */
+            last_name: string | null;
+            /**
+             * Contact Email
+             * @default null
+             */
+            contact_email: string | null;
+            /**
+             * Contact Phone
+             * @default null
+             */
+            contact_phone: string | null;
+            /**
+             * Oauth Uid
+             * @default null
+             */
+            oauth_uid: string | null;
+            /**
+             * Admin
+             * @default null
+             */
+            admin: boolean | null;
+            /**
+             * Can Save
+             * @default null
+             */
+            can_save: boolean | null;
+            /**
+             * Can Share Photometry
+             * @default null
+             */
+            can_share_photometry: boolean | null;
+        };
+        /**
+         * GroupResponse
+         * @description A SkyPortal group.
+         */
+        GroupResponse: {
+            /** Id */
+            id: number;
+            /**
+             * Created At
+             * Format: date-time
+             * @default null
+             */
+            created_at: string | null;
+            /**
+             * Modified
+             * Format: date-time
+             * @default null
+             */
+            modified: string | null;
+            /** Name */
+            name: string;
+            /**
+             * Nickname
+             * @default null
+             */
+            nickname: string | null;
+            /**
+             * Description
+             * @default null
+             */
+            description: string | null;
+            /**
+             * Private
+             * @default null
+             */
+            private: boolean | null;
+            /**
+             * Auto Accept Requests
+             * @default null
+             */
+            auto_accept_requests: boolean | null;
+            /**
+             * Discoverable Data
+             * @default null
+             */
+            discoverable_data: boolean | null;
+            /**
+             * Single User Group
+             * @default false
+             */
+            single_user_group: boolean;
+            /**
+             * Streams
+             * @default null
+             */
+            streams: components["schemas"]["StreamResponse"][] | null;
+            /**
+             * Filters
+             * @default null
+             */
+            filters: components["schemas"]["FilterResponse"][] | null;
+            /**
+             * Group Users
+             * @default null
+             */
+            group_users: components["schemas"]["GroupUserResponse"][] | null;
+            /**
+             * Users
+             * @default null
+             */
+            users: components["schemas"]["GroupMemberResponse"][] | null;
+        };
+        /**
+         * GroupUserResponse
+         * @description A user's membership of a group (the ``GroupUser`` join model).
+         */
+        GroupUserResponse: {
+            /** Id */
+            id: number;
+            /**
+             * Created At
+             * Format: date-time
+             * @default null
+             */
+            created_at: string | null;
+            /**
+             * Modified
+             * Format: date-time
+             * @default null
+             */
+            modified: string | null;
+            /**
+             * Group Id
+             * @default null
+             */
+            group_id: number | null;
+            /**
+             * User Id
+             * @default null
+             */
+            user_id: number | null;
+            /**
+             * Admin
+             * @default null
+             */
+            admin: boolean | null;
+            /**
+             * Can Save
+             * @default null
+             */
+            can_save: boolean | null;
+            /**
+             * Can Share Photometry
+             * @default null
+             */
+            can_share_photometry: boolean | null;
+            /** @default null */
+            user: components["schemas"]["UserResponse"];
+            /** @default null */
+            group: components["schemas"]["GroupResponse"];
+        };
+        /**
+         * StreamResponse
+         * @description An alert stream, e.g. a survey's public alerts.
+         */
+        StreamResponse: {
+            /** Id */
+            id: number;
+            /**
+             * Created At
+             * Format: date-time
+             * @default null
+             */
+            created_at: string | null;
+            /**
+             * Modified
+             * Format: date-time
+             * @default null
+             */
+            modified: string | null;
+            /** Name */
+            name: string;
+            /**
+             * Altdata
+             * @default null
+             */
+            altdata: {
+                [key: string]: unknown;
+            } | null;
+            /**
+             * Auto Join
+             * @default null
+             */
+            auto_join: boolean | null;
+        };
+        /**
+         * UserResponse
+         * @description A SkyPortal user (baselayer ``User``).
+         */
+        UserResponse: {
+            /** Id */
+            id: number;
+            /**
+             * Created At
+             * Format: date-time
+             * @default null
+             */
+            created_at: string | null;
+            /**
+             * Modified
+             * Format: date-time
+             * @default null
+             */
+            modified: string | null;
+            /** Username */
+            username: string;
+            /**
+             * First Name
+             * @default null
+             */
+            first_name: string | null;
+            /**
+             * Last Name
+             * @default null
+             */
+            last_name: string | null;
+            /**
+             * Bio
+             * @default null
+             */
+            bio: string | null;
+            /** Affiliations */
+            affiliations?: string[];
+            /**
+             * Contact Email
+             * @default null
+             */
+            contact_email: string | null;
+            /**
+             * Contact Phone
+             * @default null
+             */
+            contact_phone: string | null;
+            /**
+             * Oauth Uid
+             * @default null
+             */
+            oauth_uid: string | null;
+            /**
+             * Is Bot
+             * @default null
+             */
+            is_bot: boolean | null;
+            /**
+             * Expiration Date
+             * Format: date-time
+             * @default null
+             */
+            expiration_date: string | null;
+            /** Permissions */
+            permissions?: string[];
+            /** Roles */
+            roles?: string[];
+            /** Acls */
+            acls?: string[];
+            /**
+             * Gravatar Url
+             * @default null
+             */
+            gravatar_url: string | null;
+            /**
+             * Groups
+             * @default null
+             */
+            groups: (components["schemas"]["GroupResponse"][] | string[]) | null;
+            /**
+             * Streams
+             * @default null
+             */
+            streams: components["schemas"]["StreamResponse"][] | null;
+        };
+        /**
+         * PriorityMetricResponse
+         * @description A registered science-priority metric.
+         */
+        PriorityMetricResponse: {
+            /** Id */
+            id: number;
+            /**
+             * Created At
+             * Format: date-time
+             * @default null
+             */
+            created_at: string | null;
+            /**
+             * Modified
+             * Format: date-time
+             * @default null
+             */
+            modified: string | null;
+            /** Origin */
+            origin: string;
+            /** Name */
+            name: string;
+            /** Display Name */
+            display_name: string;
+            /**
+             * Description
+             * @default null
+             */
+            description: string | null;
+            /**
+             * Higher Is Better
+             * @default true
+             */
+            higher_is_better: boolean;
+            /**
+             * Author Id
+             * @default null
+             */
+            author_id: number | null;
+            /** Groups */
+            groups?: components["schemas"]["GroupResponse"][];
+        };
+        /**
+         * ObjPriorityScoreItem
+         * @description A single object's priority score entry in a bulk upsert payload.
+         */
+        ObjPriorityScoreItem: {
+            /**
+             * Obj Id
+             * @description ID of the scored Obj.
+             */
+            obj_id: string;
+            /**
+             * Score
+             * @description Finite numeric priority score used for ordering.
+             */
+            score: number;
+            /**
+             * Reason
+             * @description Short explanation of why the object received this score.
+             * @default null
+             */
+            reason: string | null;
+            /**
+             * Expires At
+             * Format: date-time
+             * @description Optional UTC timestamp after which this score is treated as expired.
+             * @default null
+             */
+            expires_at: string | null;
+        };
+        /**
+         * ObjPriorityScoreBulkPostBody
+         * @description Request body for bulk-upserting priority scores for a metric.
+         */
+        ObjPriorityScoreBulkPostBody: {
+            /**
+             * Metric Id
+             * @description Existing PriorityMetric ID. Provide either metric_id or (origin, name).
+             * @default null
+             */
+            metric_id: number | null;
+            /**
+             * Origin
+             * @description Metric origin (used with name; auto-registers metric if absent).
+             * @default null
+             */
+            origin: string | null;
+            /**
+             * Name
+             * @description Metric name (used with origin; auto-registers metric if absent).
+             * @default null
+             */
+            name: string | null;
+            /**
+             * Display Name
+             * @description Human-readable label used if auto-registering the metric.
+             * @default null
+             */
+            display_name: string | null;
+            /**
+             * Description
+             * @description Description used if auto-registering the metric.
+             * @default null
+             */
+            description: string | null;
+            /**
+             * Higher Is Better
+             * @description Sort direction used if auto-registering the metric.
+             * @default true
+             */
+            higher_is_better: boolean;
+            /**
+             * Group Ids
+             * @description Group IDs allowed to view the metric, required if auto-registering it.
+             * @default null
+             */
+            group_ids: number[] | null;
+            /**
+             * Scores
+             * @description List of scores to upsert (1 to 5000).
+             */
+            scores: components["schemas"]["ObjPriorityScoreItem"][];
+        };
+        /**
+         * ObjPriorityScoreBulkPostResponse
+         * @description Summary returned after bulk-upserting priority scores.
+         */
+        ObjPriorityScoreBulkPostResponse: {
+            /**
+             * Metric Id
+             * @description ID of the PriorityMetric updated.
+             */
+            metric_id: number;
+            /**
+             * Upserted
+             * @description Number of object scores created or updated.
+             */
+            upserted: number;
+        };
+        /**
+         * ObjPriorityScorePutBody
+         * @description Request body for upserting a single object's priority score.
+         */
+        ObjPriorityScorePutBody: {
+            /**
+             * Metric Id
+             * @description Existing PriorityMetric ID. Provide either metric_id or (origin, name).
+             * @default null
+             */
+            metric_id: number | null;
+            /**
+             * Origin
+             * @description Metric origin (used with name; auto-registers metric if absent).
+             * @default null
+             */
+            origin: string | null;
+            /**
+             * Name
+             * @description Metric name (used with origin; auto-registers metric if absent).
+             * @default null
+             */
+            name: string | null;
+            /**
+             * Display Name
+             * @description Human-readable label used if auto-registering the metric.
+             * @default null
+             */
+            display_name: string | null;
+            /**
+             * Description
+             * @description Description used if auto-registering the metric.
+             * @default null
+             */
+            description: string | null;
+            /**
+             * Higher Is Better
+             * @description Sort direction used if auto-registering the metric.
+             * @default true
+             */
+            higher_is_better: boolean;
+            /**
+             * Group Ids
+             * @description Group IDs allowed to view the metric, required if auto-registering it.
+             * @default null
+             */
+            group_ids: number[] | null;
+            /**
+             * Score
+             * @description Finite numeric priority score used for ordering.
+             */
+            score: number;
+            /**
+             * Reason
+             * @description Short explanation of why the object received this score.
+             * @default null
+             */
+            reason: string | null;
+            /**
+             * Expires At
+             * Format: date-time
+             * @description Optional UTC timestamp after which this score is treated as expired.
+             * @default null
+             */
+            expires_at: string | null;
+        };
+        /**
+         * ObjPriorityScoreResponse
+         * @description A stored priority score for an object under a metric.
+         */
+        ObjPriorityScoreResponse: {
+            /** Id */
+            id: number;
+            /**
+             * Created At
+             * Format: date-time
+             * @default null
+             */
+            created_at: string | null;
+            /**
+             * Modified
+             * Format: date-time
+             * @default null
+             */
+            modified: string | null;
+            /** Obj Id */
+            obj_id: string;
+            /** Metric Id */
+            metric_id: number;
+            /** Score */
+            score: number;
+            /**
+             * Prev Score
+             * @default null
+             */
+            prev_score: number | null;
+            /**
+             * Reason
+             * @default null
+             */
+            reason: string | null;
+            /**
+             * Expires At
+             * Format: date-time
+             * @default null
+             */
+            expires_at: string | null;
+            /**
+             * Author Id
+             * @default null
+             */
+            author_id: number | null;
+            /** @default null */
+            metric: components["schemas"]["PriorityMetricResponse"];
+        };
         /** ObjGcnEventPostBody */
         ObjGcnEventPostBody: {
             /**
@@ -50627,7 +52754,7 @@ export interface components {
             /**
              * Catalog
              * @description The name of the catalog key, associated with a catalog cross match, from which the data should be retrieved. Defaults to `cross_match.gaia.catalog` in the config.
-             * @default gaiadr3.gaia_source
+             * @default gaiadr4.gaia_source
              */
             catalog: string;
             /**
@@ -51295,21 +53422,6 @@ export interface components {
             };
             /** Broker Alerts */
             broker_alerts: {
-                [key: string]: unknown;
-            };
-        };
-        /** CatalogCrossmatchResponse */
-        CatalogCrossmatchResponse: {
-            /** Position */
-            position: {
-                [key: string]: number;
-            };
-            /** Galaxy Catalogs */
-            galaxy_catalogs: {
-                [key: string]: unknown;
-            };
-            /** Spatial Catalogs */
-            spatial_catalogs: {
                 [key: string]: unknown;
             };
         };

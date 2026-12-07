@@ -58,6 +58,7 @@ import FollowupRequestForm from "../followup_request/FollowupRequestForm";
 import FollowupRequestLists from "../followup_request/FollowupRequestLists";
 import AssignmentForm from "../observing_run/AssignmentForm";
 import AssignmentList from "../observing_run/AssignmentList";
+import { awaitingItems } from "../classification_queue/AwaitingWarning";
 import SourceNotification from "./SourceNotification";
 import DisplayPhotStats from "./DisplayPhotStats";
 import DisplayTNSInfo from "./DisplayTNSInfo";
@@ -67,6 +68,7 @@ import SimilarSources from "./SimilarSources";
 import SimilarObjects from "./SimilarObjects";
 import SourceAcknowledgment from "./SourceAcknowledgment";
 import SourceAlias from "./SourceAlias";
+import SourceOrigin from "./SourceOrigin";
 import UpdateSourceGCNCrossmatch from "./UpdateSourceGCNCrossmatch";
 import UpdateSourceMPC from "./UpdateSourceMPC";
 import UpdateSourceSummary from "./UpdateSourceSummary";
@@ -92,6 +94,7 @@ import ShowSummaryHistory from "../summary/ShowSummaryHistory";
 import AnnotationsTable from "./AnnotationsTable";
 import GcnNotesTable from "../gcn/GcnNotesTable";
 import AnalysisList from "../analysis/AnalysisList";
+import AnalysisSummaryCards from "../analysis/AnalysisSummaryCards";
 import AnalysisForm from "../analysis/AnalysisForm";
 import SourceSaveHistory from "./SourceSaveHistory";
 import PhotometryTable from "../photometry/PhotometryTable";
@@ -115,6 +118,7 @@ import PhotometryPlot from "../plot/PhotometryPlot";
 import SpectraPlot from "../plot/SpectraPlot";
 import PhotometryMagsys from "../photometry/PhotometryMagsys";
 import SourcePublish from "./source_publish/SourcePublish";
+import ValencyPublish from "./source_publish/ValencyPublish";
 import SourceCoordinates from "./SourceCoordinates";
 import SharingServicesDialog from "../sharing_service/SharingServicesForm";
 import ThumbnailList from "../thumbnail/ThumbnailList";
@@ -367,6 +371,8 @@ const SourceContent = ({ source }: SourceContentProps) => {
       ) ?? [],
     [source.duplicates, source.associated_objs],
   );
+
+  const awaiting = awaitingItems(source, instrumentList, instrumentFormParams);
 
   const spectrumAnnotations: any[] = [];
   if (spectra) {
@@ -809,6 +815,7 @@ const SourceContent = ({ source }: SourceContentProps) => {
                 )}
               </Box>
             </Box>
+            <SourceOrigin source={source} readOnly={isReadOnly} />
             <SourceHost
               source={source}
               brokerHosts={brokerHosts}
@@ -998,6 +1005,10 @@ const SourceContent = ({ source }: SourceContentProps) => {
                       />
                     }
                   />
+                  <ValencyPublish
+                    sourceId={source.id}
+                    sourceGroups={source.groups ?? []}
+                  />
                 </>
               )}
               {alertBroker ? (
@@ -1056,9 +1067,7 @@ const SourceContent = ({ source }: SourceContentProps) => {
                 />
               )}
               {!isReadOnly && <RequestDataAccess sourceID={source.id} />}
-              {(!source.tns_name || source.withhold_from_tns) && (
-                <WithholdFromTNS source={source} readOnly={isReadOnly} />
-              )}
+              <WithholdFromTNS source={source} readOnly={isReadOnly} />
             </Box>
             {showStarList && <StarList sourceId={source.id} />}
             {showSummary &&
@@ -1443,6 +1452,7 @@ const SourceContent = ({ source }: SourceContentProps) => {
                     instrumentFormParams={instrumentFormParams}
                     vlaRubinAlert={source.vla_rubin_alert}
                     associatedRequests={source.associated_followup_requests}
+                    awaiting={awaiting}
                     {...({ action: "createNew" } as any)}
                   />
                 )}
@@ -1536,6 +1546,7 @@ const SourceContent = ({ source }: SourceContentProps) => {
                     obj_id={source.id}
                     observingRunList={observingRunList}
                     associatedAssignments={source.associated_assignments}
+                    awaiting={awaiting}
                   />
                 )}
                 <AssignmentList
@@ -1560,6 +1571,7 @@ const SourceContent = ({ source }: SourceContentProps) => {
             >
               External Analysis
             </Typography>
+            <AnalysisSummaryCards obj_id={source.id} />
             <AnalysisList
               obj_id={source.id}
               onAdd={isReadOnly ? undefined : () => setAnalysisDialogOpen(true)}

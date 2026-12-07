@@ -1,4 +1,3 @@
-import asyncio
 import time
 from io import StringIO
 
@@ -8,8 +7,6 @@ import pandas as pd
 import sqlalchemy as sa
 from astropy import units as u
 from skyportal_py_models.spatial_catalogs import (
-    CatalogCrossmatchQuery,
-    CatalogCrossmatchResponse,
     SpatialCatalogASCIIFilePostBody,
     SpatialCatalogASCIIFilePostResponse,
     SpatialCatalogContainmentQuery,
@@ -38,7 +35,6 @@ from ...utils.gcn import (
     from_ellipse,
 )
 from ..base import BaseHandler
-from .galaxy import get_galaxies
 
 log = make_log("api/spatial_catalog")
 
@@ -162,6 +158,23 @@ async def _validate_and_ingest_spatial_catalog(
     # check for required parameters
     if not {"name", "ra", "dec"}.issubset(set(catalog_data.keys())):
         return handler.error("name, ra, and dec required in field_data.")
+
+    # JSON clients may send numbers as strings
+    for key in {"ra", "dec", "radius", "amaj", "amin", "phi"} & catalog_data.keys():
+        try:
+            values = np.asarray(catalog_data[key], dtype=float)
+        except (TypeError, ValueError):
+            values = None
+        if values is None or values.ndim != 1 or not np.isfinite(values).all():
+            return handler.error(f"{key} must be a list of finite numbers.")
+        catalog_data[key] = values.tolist()
+
+    names = catalog_data["name"]
+    if not isinstance(names, list) or not all(
+        isinstance(name, str | int) and str(name).strip() for name in names
+    ):
+        return handler.error("name must be a list of non-empty names.")
+    catalog_data["name"] = [str(name) for name in names]
 
     # check RA bounds
     if any((x < 0) or (x >= 360) for x in catalog_data["ra"]):
@@ -439,80 +452,6 @@ class SpatialCatalogContainmentHandler(BaseHandler):
                 session, query.ra, query.dec, query.limit
             )
         return self.success(data=data)
-
-
-class CatalogCrossmatchHandler(BaseHandler):
-    @auth_or_token
-    async def get(
-        self, *, query: CatalogCrossmatchQuery = None
-    ) -> CatalogCrossmatchResponse:
-        """
-        ---
-        summary: Crossmatch a position with SkyPortal's local catalogs
-        description: Search visible galaxy catalogs in a cone and visible Spatial Catalog
-          regions containing the position.
-        tags:
-          - galaxies
-          - spatial catalogs
-        """
-        query = self.parse_query(CatalogCrossmatchQuery)
-        async with self.AsyncSession() as session:
-            spatial = await get_containing_regions(
-                session, query.ra, query.dec, query.limit
-            )
-        galaxies = await asyncio.to_thread(self.search_galaxies, query)
-        return self.success(
-            data={
-                "position": {
-                    "ra": query.ra,
-                    "dec": query.dec,
-                    "radius_arcsec": query.radius_arcsec,
-                },
-                "galaxy_catalogs": {"url": "/galaxies", **galaxies},
-                "spatial_catalogs": {
-                    "url": "/spatial_catalogs",
-                    "match_type": "position falls inside the catalog region",
-                    **spatial,
-                },
-            }
-        )
-
-    def search_galaxies(self, query):
-        with self.Session() as session:
-            data = get_galaxies(
-                session,
-                ra=str(query.ra),
-                dec=str(query.dec),
-                radius=str(query.radius_arcsec / 3600),
-                num_per_page=query.limit,
-                sort_by="separation",
-                sort_order="asc",
-            )
-            catalogs = get_galaxies(
-                session, catalog_names_only=True, include_catalog_info=True
-            )
-        catalog_by_id = {catalog["catalog_id"]: catalog for catalog in catalogs}
-        matches = []
-        for row in data["galaxies"]:
-            catalog = catalog_by_id.get(row["catalog_id"], {})
-            matches.append(
-                {
-                    "name": row["name"],
-                    "ra": row["ra"],
-                    "dec": row["dec"],
-                    "redshift": row.get("redshift"),
-                    "catalog": catalog.get("catalog_name"),
-                    "catalog_url": catalog.get("catalog_url"),
-                    "separation_arcsec": row["separation_arcsec"],
-                }
-            )
-        return {
-            "catalogs_searched": sorted(
-                catalog["catalog_name"] for catalog in catalogs
-            ),
-            "truncated": data["totalMatches"] > len(matches),
-            "matches": matches,
-        }
 
 
 class SpatialCatalogASCIIFileHandler(BaseHandler):

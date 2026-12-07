@@ -289,7 +289,7 @@ const FindingChart = () => {
                             style={{ minWidth: "100%" }}
                           >
                             <MenuItem value="ztfref">ZTF Ref</MenuItem>
-                            <MenuItem value="gaia">Gaia DR3</MenuItem>
+                            <MenuItem value="gaia">Gaia DR4</MenuItem>
                           </Select>
                         )}
                       />

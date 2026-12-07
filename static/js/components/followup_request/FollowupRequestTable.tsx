@@ -1,6 +1,5 @@
 import { useState } from "react";
-import dayjs from "dayjs";
-import utc from "dayjs/plugin/utc";
+import { Link } from "react-router-dom";
 import Box from "@mui/material/Box";
 import Tooltip from "@mui/material/Tooltip";
 import { ToolbarButton } from "@mui/x-data-grid";
@@ -15,19 +14,19 @@ import EditFollowupRequestDialog from "./EditFollowupRequestDialog";
 import FollowupPrioritizationDialog from "./FollowupPrioritizationDialog";
 import FollowupRequestActions from "./FollowupRequestActions";
 import FollowupScheduleDialog from "./FollowupScheduleDialog";
+import WatcherButton from "./WatcherButton";
 import JsonCell from "../JsonCell";
+import { matchingTableSx } from "../source/AssociatedObjs";
 import {
-  PLAIN_LINKS_SX,
+  actionsColumn,
   allocationColumn,
   groupColumn,
   objectColumn,
+  requestedColumn,
   requesterColumn,
   statusColumn,
   transactionsColumn,
-  watcherColumn,
 } from "./columns";
-
-dayjs.extend(utc);
 
 const CSV_FIRST_KEYS = ["start_date", "end_date", "priority"];
 
@@ -162,26 +161,52 @@ const FollowupRequestTable = ({
   const [requestIdToEdit, setRequestIdToEdit] = useState<number | null>(null);
   const requestToEdit = requests.find(({ id }) => id === requestIdToEdit);
 
+  const renderActions = (row: any, actions: "delete" | "update") => {
+    const instrumentParams = instrumentFormParams[row.allocation.instrument_id];
+    const methodsImplemented = instrumentParams?.methodsImplemented;
+    return (
+      <>
+        {actions === "delete" && (
+          <WatcherButton followupRequest={row} refresh />
+        )}
+        {methodsImplemented && (
+          <FollowupRequestActions
+            request={row}
+            methodsImplemented={methodsImplemented}
+            editable={
+              !!methodsImplemented.update && requestTypeOf(row) === "triggered"
+            }
+            manualStatus={!!instrumentParams.manualStatus}
+            refresh
+            onEdit={setRequestIdToEdit}
+            actions={actions}
+          />
+        )}
+      </>
+    );
+  };
+
   const columns: any[] = [
-    {
-      field: "created_at",
-      headerName: "Created",
-      minWidth: 150,
-      valueFormatter: (value: string) =>
-        dayjs.utc(value).format("YYYY-MM-DD HH:mm"),
-    },
+    actionsColumn("update", "Edit", 60, (row: any) =>
+      renderActions(row, "update"),
+    ),
     objectColumn,
     {
       field: "instrument",
       headerName: "Instrument",
-      flex: 1,
-      minWidth: 120,
+      minWidth: 110,
+      hideable: false,
       sortable: false,
       valueGetter: (_value: any, row: any) => row.allocation?.instrument?.name,
+      renderCell: ({ row, value }: any) => (
+        <Link to={`/instrument/${row.allocation?.instrument_id}`}>{value}</Link>
+      ),
     },
-    { ...allocationColumn, sortable: false },
-    { ...groupColumn, sortable: false },
+    statusColumn,
+    requestedColumn,
     { ...requesterColumn, sortable: false },
+    { ...groupColumn, sortable: false },
+    { ...allocationColumn, sortable: false },
     {
       field: "priority",
       headerName: "Priority",
@@ -193,7 +218,7 @@ const FollowupRequestTable = ({
       field: "payload",
       headerName: "Payload",
       flex: 2,
-      minWidth: 220,
+      minWidth: 160,
       sortable: false,
       valueGetter: (_value: any, row: any) => {
         const { priority, ...payload } = row.payload ?? {};
@@ -201,40 +226,19 @@ const FollowupRequestTable = ({
       },
       renderCell: ({ value }: any) => <JsonCell data={value} />,
     },
-    statusColumn,
     transactionsColumn,
-    {
-      field: "actions",
-      headerName: "Actions",
-      minWidth: 140,
-      sortable: false,
-      renderCell: ({ row }: any) => {
-        const methodsImplemented =
-          instrumentFormParams[row.allocation.instrument_id]
-            ?.methodsImplemented;
-        if (!methodsImplemented) return null;
-        return (
-          <FollowupRequestActions
-            request={row}
-            methodsImplemented={methodsImplemented}
-            editable={
-              methodsImplemented.update && requestTypeOf(row) === "triggered"
-            }
-            refresh
-            onEdit={setRequestIdToEdit}
-          />
-        );
-      },
-    },
-    watcherColumn(true),
+    actionsColumn("actions", "Follow and delete", 90, (row: any) =>
+      renderActions(row, "delete"),
+    ),
   ];
 
   return (
     <Box data-testid="followup-requests-table">
       <StyledDataGrid
         height="auto"
+        density="compact"
         getRowHeight={() => "auto"}
-        sx={PLAIN_LINKS_SX}
+        sx={matchingTableSx}
         rows={requests}
         columns={columns}
         loading={loading}

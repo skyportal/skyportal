@@ -33,6 +33,7 @@ from baselayer.app.env import load_env
 from baselayer.app.model_util import recursive_to_dict
 from baselayer.log import make_log
 
+from ....broker_apis.interface import collect_found_by
 from ....models import (
     Allocation,
     Annotation,
@@ -206,7 +207,13 @@ def serialize_comment(comment):
 
 
 async def include_requested_obj_data(
-    obj_id, candidate, query, session, include_phot_annotations, annotations=None
+    obj_id,
+    candidate,
+    query,
+    session,
+    include_phot_annotations,
+    annotations=None,
+    super_objs=None,
 ):
     """Add object data to the candidate dictionary based on the query
     parameters. Async equivalent of the previous sync version — uses
@@ -225,6 +232,9 @@ async def include_requested_obj_data(
         Whether to include photometry annotations
     annotations : list of `Annotation`, optional
         The object's annotations, when already loaded for a whole page
+    super_objs : list of `SuperObj`, optional
+        The object's super-objects with ``objs`` loaded, when already loaded
+        for a whole page
 
     Returns
     -------
@@ -291,12 +301,13 @@ async def include_requested_obj_data(
     if query.includeAssociatedObjs:
         # For each associated obj, we include the same info as for duplicates
         # (obj_id, ra, dec, separation), plus super_obj_{id,name}.
-        super_objs_result = await session.scalars(
-            sa.select(SuperObj)
-            .options(selectinload(SuperObj.objs))
-            .where(SuperObj.objs.any(Obj.id == obj_id))
-        )
-        super_objs = super_objs_result.unique().all()
+        if super_objs is None:
+            super_objs_result = await session.scalars(
+                sa.select(SuperObj)
+                .options(selectinload(SuperObj.objs))
+                .where(SuperObj.objs.any(Obj.id == obj_id))
+            )
+            super_objs = super_objs_result.unique().all()
         associated_objs = []
         for super_obj in super_objs:
             super_obj_id = super_obj.id
@@ -1511,6 +1522,35 @@ class CandidateHandler(BaseHandler):
                 for annotation in annotations_result.unique().all():
                     annotations_by_obj[annotation.obj_id].append(annotation)
 
+            saved_groups_by_obj = defaultdict(list)
+            if matching_source_ids:
+                source_subquery = (
+                    Source.select(session.user_or_token)
+                    .where(Source.obj_id.in_(matching_source_ids))
+                    .where(Source.active.is_(True))
+                    .subquery()
+                )
+                saved_groups_result = await session.execute(
+                    Group.select(session.user_or_token)
+                    .add_columns(source_subquery.c.obj_id)
+                    .join(source_subquery, Group.id == source_subquery.c.group_id)
+                )
+                for group, source_obj_id in saved_groups_result.unique().all():
+                    saved_groups_by_obj[source_obj_id].append(group)
+
+            super_objs_by_obj = defaultdict(list)
+            if query.includeAssociatedObjs and page_obj_ids:
+                super_objs_result = await session.scalars(
+                    sa.select(SuperObj)
+                    .options(selectinload(SuperObj.objs))
+                    .where(SuperObj.objs.any(Obj.id.in_(page_obj_ids)))
+                )
+                page_obj_id_set = set(page_obj_ids)
+                for super_obj in super_objs_result.unique().all():
+                    for member in super_obj.objs:
+                        if member.id in page_obj_id_set:
+                            super_objs_by_obj[member.id].append(super_obj)
+
             linked_by_obj = await linked_thumbnails(page_obj_ids, session)
             stack_of = query_results.pop("stacks", {})
 
@@ -1523,18 +1563,7 @@ class CandidateHandler(BaseHandler):
                 with session.sync_session.no_autoflush:
                     obj.is_source = obj.id in matching_source_ids
                     if obj.is_source:
-                        source_subquery = (
-                            Source.select(session.user_or_token)
-                            .where(Source.obj_id == obj.id)
-                            .where(Source.active.is_(True))
-                            .subquery()
-                        )
-                        saved_groups_result = await session.scalars(
-                            Group.select(session.user_or_token).join(
-                                source_subquery, Group.id == source_subquery.c.group_id
-                            )
-                        )
-                        obj.saved_groups = saved_groups_result.unique().all()
+                        obj.saved_groups = saved_groups_by_obj[obj.id]
                     # Direct assignment would lazy-load the existing
                     # `Obj.classifications` collection before replace,
                     # which trips MissingGreenlet under async. Use
@@ -1547,21 +1576,20 @@ class CandidateHandler(BaseHandler):
                         for filter_id in filter_ids_by_obj.get(obj.id, [])
                         if filter_id in group_id_by_filter_id
                     ]
-                    obj.found_by = []
+                    obj_filters = [
+                        filters_by_id[filter_id]
+                        for filter_id in filter_ids_by_obj.get(obj.id, [])
+                        if filter_id in filters_by_id
+                    ]
                     obj.broker_id = None
-                    for filter_id in filter_ids_by_obj.get(obj.id, []):
-                        f = filters_by_id.get(filter_id)
-                        broker = f and brokers_by_id.get(f.broker_id)
+                    for f in obj_filters:
+                        broker = brokers_by_id.get(f.broker_id)
                         if broker and (
                             obj.broker_id is None
                             or hasattr(broker.broker_class, "get_track")
                         ):
                             obj.broker_id = broker.id
-                        credit = broker and broker.broker_class.found_by(
-                            broker, f, obj.id
-                        )
-                        if credit:
-                            obj.found_by.append(credit)
+                    obj.found_by = collect_found_by(obj_filters, brokers_by_id, obj.id)
                     if autosave:
                         source = {
                             "id": obj.id,
@@ -1597,6 +1625,7 @@ class CandidateHandler(BaseHandler):
                         session,
                         include_phot_annotations=False,
                         annotations=annotations_by_obj[obj.id],
+                        super_objs=super_objs_by_obj[obj.id],
                     )
 
                     selected_groups_annotations = []

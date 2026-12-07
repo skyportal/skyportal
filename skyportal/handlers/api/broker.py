@@ -9,6 +9,7 @@ from skyportal_py_models.brokers import (
     _FILTER_MODULE_ELEMENTS,
     MAX_FILTERS_PER_PAGE,
     BrokerAlertsGetQuery,
+    BrokerAlertsPostBody,
     BrokerConeSearchGetQuery,
     BrokerCredentialBody,
     BrokerFilterAttachBody,
@@ -576,6 +577,57 @@ class BrokerAlertsHandler(BaseHandler):
             except NotImplementedError:
                 return self.error(
                     f"Broker {broker.name} does not support 'query_alerts'."
+                )
+            except Exception as e:
+                return self.error(f"Error querying broker {broker.name}: {e}")
+
+            return self.success(data=data)
+
+    @auth_or_token
+    async def post(self, broker_id: int, *, body: BrokerAlertsPostBody = None):
+        """
+        ---
+        summary: Query broker alerts around many positions
+        description: Cone-search a broker's alerts around up to 1000 named
+          positions in one request to the broker, scoped to the programids of
+          the requester's streams. Returns the alerts keyed by position name,
+          with an empty list for a position without alerts.
+        tags:
+          - brokers
+        responses:
+          200:
+            content:
+              application/json:
+                schema: Success
+          400:
+            content:
+              application/json:
+                schema: Error
+        """
+        body = self.parse_body(BrokerAlertsPostBody)
+        positions = {p.name: (p.ra, p.dec) for p in body.positions}
+        params = body.model_dump(exclude_none=True, exclude={"positions", "radius"})
+
+        with self.Session() as session:
+            broker = _get_broker(self, session, broker_id)
+            if broker is None:
+                return self.error(f"No broker with id {broker_id}")
+            if not broker.active:
+                return self.error(f"Broker {broker.name} is not active")
+            if not broker.broker_class.implements()["query_alerts_batch"]:
+                return self.error(
+                    f"Broker {broker.name} does not support multi-position alert searches."
+                )
+            try:
+                params["permissions"] = alert_permissions(self.current_user, session)
+                params.update(
+                    own_upstream_token(session, broker, self.associated_user_object.id)
+                )
+                data = await IOLoop.current().run_in_executor(
+                    None,
+                    lambda: broker.broker_class.query_alerts_batch(
+                        broker, session, positions, body.radius, **params
+                    ),
                 )
             except Exception as e:
                 return self.error(f"Error querying broker {broker.name}: {e}")
@@ -1152,8 +1204,10 @@ class BrokerFilterTestHandler(BaseHandler):
                     f"Broker {broker.name} does not support filter preview."
                 )
             # A windowless preview is rejected upstream as an opaque 400.
-            if broker.broker_class.filter_kind not in ("query", "tags") and (
-                params.get("start_jd") is None or params.get("end_jd") is None
+            if (
+                broker.broker_class.filter_kind not in ("query", "tags")
+                and not params.get("object_ids")
+                and (params.get("start_jd") is None or params.get("end_jd") is None)
             ):
                 return self.error("A filter preview needs both start_jd and end_jd.")
             params["permissions"] = alert_permissions(self.current_user, session)

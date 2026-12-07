@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useCallback, useState } from "react";
 import Box from "@mui/material/Box";
 import Tab from "@mui/material/Tab";
 import Tabs from "@mui/material/Tabs";
@@ -14,9 +14,9 @@ import {
 } from "../../ducks/followup_requests";
 import { DownloadProgressDialog } from "../ProgressIndicators";
 import DefaultFollowupRequestList from "./DefaultFollowupRequestList";
+import { windowMs } from "../StatusSummary";
 import FollowupRequestFilters, {
   FollowupRequestFiltersState,
-  WINDOWS,
 } from "./FollowupRequestFilters";
 import FollowupRequestTable from "./FollowupRequestTable";
 
@@ -24,8 +24,10 @@ const DOWNLOAD_PAGE_SIZE = 100;
 
 const FollowupRequestPage = () => {
   const dispatch = useAppDispatch();
-  const { data: defaultFollowupRequestList = [] } =
-    useGetDefaultFollowupRequestsQuery();
+  const {
+    data: defaultFollowupRequestList = [],
+    isLoading: defaultFollowupRequestsLoading,
+  } = useGetDefaultFollowupRequestsQuery();
   const { data: currentUser } = useGetProfileQuery();
   const [tabIndex, setTabIndex] = useState(0);
   const [downloadProgressCurrent, setDownloadProgressCurrent] = useState(0);
@@ -44,8 +46,15 @@ const FollowupRequestPage = () => {
   const sourceID = useDebounced(filters.sourceID, 400);
   const priorityThreshold = useDebounced(filters.priorityThreshold, 400);
 
-  const { windowKey, startDate, endDate, status, ...otherFilters } = filters;
-  const { ms } = WINDOWS.find(({ key }) => key === windowKey)!;
+  const {
+    windowKey,
+    startDate,
+    endDate,
+    status,
+    statusReason,
+    ...otherFilters
+  } = filters;
+  const ms = windowMs(windowKey);
   const countParams = {
     ...otherFilters,
     sourceID,
@@ -57,6 +66,7 @@ const FollowupRequestPage = () => {
   const listParams = {
     ...countParams,
     status,
+    statusReason,
     pageNumber: paginationModel.page + 1,
     numPerPage: paginationModel.pageSize,
     sortBy: sortModel[0]?.field ?? "created_at",
@@ -67,6 +77,18 @@ const FollowupRequestPage = () => {
   const totalMatches = data?.totalMatches ?? 0;
 
   const resetPage = () => setPaginationModel({ ...paginationModel, page: 0 });
+
+  const onFiltersChange = useCallback(
+    (changes: Partial<FollowupRequestFiltersState>) => {
+      setFilters((previous) => ({
+        ...previous,
+        ...("status" in changes && { statusReason: undefined }),
+        ...changes,
+      }));
+      setPaginationModel((previous) => ({ ...previous, page: 0 }));
+    },
+    [],
+  );
 
   const onDownload = async () => {
     let allFollowupRequests: any[] = [];
@@ -120,10 +142,7 @@ const FollowupRequestPage = () => {
         <>
           <FollowupRequestFilters
             filters={filters}
-            onChange={(changes) => {
-              setFilters({ ...filters, ...changes });
-              resetPage();
-            }}
+            onChange={onFiltersChange}
             countParams={countParams}
           />
           <FollowupRequestTable
@@ -144,7 +163,8 @@ const FollowupRequestPage = () => {
       {tabIndex === 1 && (
         <DefaultFollowupRequestList
           default_followup_requests={defaultFollowupRequestList}
-          deletePermission={
+          loading={defaultFollowupRequestsLoading}
+          managePermission={
             currentUser?.permissions?.includes("System admin") ||
             currentUser?.permissions?.includes("Manage allocations") ||
             false

@@ -74,7 +74,7 @@ def test_from_igwn_gwalert_normalization():
     }
     out = from_igwn_gwalert(payload)
     assert out["notice_type"] == "LVC_PRELIMINARY"
-    assert out["aliases"] == ["LVC#S260101a"]
+    assert out["aliases"] == ["IGWN#S260101a"]
     assert out["ref_ID"] == "S260101a"
     assert out["trigger_time"] == "2026-01-01T00:00:00.5"
     assert out["healpix_file"].startswith("name=S260101a-PRELIMINARY")

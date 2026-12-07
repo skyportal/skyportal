@@ -249,6 +249,10 @@ class ANTARESBROKER(BrokerAPI):
 
     surveys = ["ZTF", "LSST"]
 
+    @staticmethod
+    def object_url(broker, obj_id):
+        return f"https://antares.noirlab.edu/loci/lookup/{obj_id}"
+
     photometry_passthrough = False
 
     form_json_schema_config = {

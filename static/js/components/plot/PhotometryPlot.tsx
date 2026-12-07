@@ -87,16 +87,24 @@ import CornerPlot from "./CornerPlot";
 import RemovableChip from "../RemovableChip";
 import SearchableSelectWidget from "../SearchableSelectWidget";
 
-const BAND_GROUP_ORDER = ["u", "g", "r", "i", "z", "y", "other"];
+const BAND_GROUP_ORDER = ["u", "g", "r", "i", "z", "y", "other", "radio"];
+
+const isRadioFilter = (filter: string): boolean =>
+  /\d[MG]Hz$/i.test(filter || "");
 
 // Survey-specific Sloan-like bandpasses (e.g. ztfg, sdssg, lsstg, ps1::g,
 // hsc::r2) folded onto the band they sample. Johnson-Cousins, UV and NIR
 // filters, ATLAS c/o, Gaia, clear, etc. go under "other".
-const SLOAN_LIKE =
+export const SLOAN_LIKE =
   /^(?:sdss|ztf|ztf::|lsst|des|skymapper|goto|csp|ps1::|hsc::|megacam6::|keplercam::)([ugrizy])\d?$/;
 
 const bandGroup = (filter: string): string =>
-  (filter || "").toLowerCase().match(SLOAN_LIKE)?.[1] ?? "other";
+  isRadioFilter(filter)
+    ? "radio"
+    : ((filter || "").toLowerCase().match(SLOAN_LIKE)?.[1] ?? "other");
+
+const OPTICAL_PANEL_DOMAIN = [0.34, 1];
+const RADIO_PANEL_DOMAIN = [0, 0.28];
 
 // Dash styles cycled across overlaid model fits, with a glyph hint for the
 // toggle buttons so the button matches its line on the plot.
@@ -842,6 +850,12 @@ const PhotometryPlot = ({
 
     const now = mjdnow();
     const fluxUnitFactor = FLUX_UNIT_FACTORS[fluxUnit] ?? 1;
+    stats.hasRadio = photometryData.some((point) =>
+      isRadioFilter(point.filter),
+    );
+    stats.hasOptical = photometryData.some(
+      (point) => !isRadioFilter(point.filter),
+    );
 
     const newPhotometryData = photometryData.map((point) => {
       const newPoint = { ...point };
@@ -1013,14 +1027,25 @@ const PhotometryPlot = ({
           ? newPoint.flux_corr
           : newPoint.flux;
 
-      stats.mag.min = Math.min(
-        stats.mag.min,
-        newPoint.magDisplay || newPoint.limiting_mag,
-      );
-      stats.mag.max = Math.max(
-        stats.mag.max,
-        newPoint.magDisplay || newPoint.limiting_mag,
-      );
+      const inMainPanel = !stats.hasOptical || !isRadioFilter(newPoint.filter);
+      if (inMainPanel) {
+        stats.mag.min = Math.min(
+          stats.mag.min,
+          newPoint.magDisplay || newPoint.limiting_mag,
+        );
+        stats.mag.max = Math.max(
+          stats.mag.max,
+          newPoint.magDisplay || newPoint.limiting_mag,
+        );
+        stats.flux.min = Math.min(
+          stats.flux.min,
+          newPoint.fluxDisplay || newPoint.fluxerr,
+        );
+        stats.flux.max = Math.max(
+          stats.flux.max,
+          newPoint.fluxDisplay || newPoint.fluxerr,
+        );
+      }
       stats.mjd.min = Math.min(stats.mjd.min, newPoint.mjd);
       stats.mjd.max = Math.max(stats.mjd.max, newPoint.mjd);
       if (newPoint.days_ago) {
@@ -1036,14 +1061,6 @@ const PhotometryPlot = ({
           newPoint.sec_since_t0,
         );
       }
-      stats.flux.min = Math.min(
-        stats.flux.min,
-        newPoint.fluxDisplay || newPoint.fluxerr,
-      );
-      stats.flux.max = Math.max(
-        stats.flux.max,
-        newPoint.fluxDisplay || newPoint.fluxerr,
-      );
 
       return newPoint;
     });
@@ -1187,6 +1204,12 @@ const PhotometryPlot = ({
             ? existingTracesVisibilities[`${key}upperLimits`]
             : true;
 
+          const radio =
+            photometryStats?.hasRadio &&
+            isRadioFilter(groupedPhotometry[key][0].filter);
+          const onRadioPanel = radio && photometryStats.hasOptical;
+          const inMag = plotType === "mag" && !radio;
+
           const detectionisFP =
             detections?.length > 0 &&
             ["fp", "alert_fp"].includes(detections[0].origin);
@@ -1205,8 +1228,9 @@ const PhotometryPlot = ({
               t0 && displayXAxisInlog ? point.sec_since_t0 : point.mjd,
             ),
             y: upperLimits.map((point: any) =>
-              plotType === "mag" ? point.limiting_mag : point.fluxDisplay,
+              inMag ? point.limiting_mag : point.fluxDisplay,
             ),
+            ...(onRadioPanel && { yaxis: "y3" }),
             text: upperLimits.map((point: any) => point.text),
             mode: "markers",
             type: "scatter",
@@ -1255,12 +1279,13 @@ const PhotometryPlot = ({
               t0 && displayXAxisInlog ? point.sec_since_t0 : point.mjd,
             ),
             y: detections.map((point: any) =>
-              plotType === "mag" ? point.magDisplay : point.fluxDisplay,
+              inMag ? point.magDisplay : point.fluxDisplay,
             ),
+            ...(onRadioPanel && { yaxis: "y3" }),
             error_y: {
               type: "data",
               array: detections.map((point: any) =>
-                plotType === "mag" ? point.magerr : point.fluxerr,
+                inMag ? point.magerr : point.fluxerr,
               ),
               visible: true,
               color: colorError,
@@ -1369,6 +1394,11 @@ const PhotometryPlot = ({
     }
     if (plotType === "period") {
       const newPlotData = Object.keys(groupedPhotometry)
+        .filter(
+          (key) =>
+            !photometryStats?.hasOptical ||
+            !isRadioFilter(groupedPhotometry[key][0].filter),
+        )
         .sort()
         .map((key) => {
           // using the period state variable, calculate the phase of each point
@@ -1616,6 +1646,7 @@ const PhotometryPlot = ({
   ): any => {
     const photStats_value =
       plotType === "mag" ? withModelFitRanges(photStatsArg) : photStatsArg;
+    const radioOnly = photStats_value.hasRadio && !photStats_value.hasOptical;
     const newLayouts: any = {};
     if (plotType === "mag" || plotType === "flux") {
       if (t0 && displayXAxisInlog) {
@@ -1695,7 +1726,7 @@ const PhotometryPlot = ({
       };
     }
 
-    if (plotType === "mag" || plotType === "period") {
+    if (plotType === "period" || (plotType === "mag" && !radioOnly)) {
       const magLabel = showExtinctionCorrectionValue
         ? magsys.toUpperCase().concat(" Mag (Extinction-Corrected)")
         : magsys.toUpperCase().concat(" Mag");
@@ -1731,10 +1762,14 @@ const PhotometryPlot = ({
           ...axisTheme,
         };
       }
-    } else if (plotType === "flux") {
-      const fluxLabel = `${
-        showExtinctionCorrectionValue ? "Flux (Extinction-Corrected)" : "Flux"
-      } (${fluxUnit})`;
+    } else if (plotType === "flux" || plotType === "mag") {
+      const fluxLabel = radioOnly
+        ? `Flux density (${fluxUnit})`
+        : `${
+            showExtinctionCorrectionValue
+              ? "Flux (Extinction-Corrected)"
+              : "Flux"
+          } (${fluxUnit})`;
       if (displayFluxAxisInLog) {
         const [fluxMin, fluxMax] = photStats_value.flux.range;
         // A log axis can't show non-positive flux, so clamp the lower bound.
@@ -1755,11 +1790,42 @@ const PhotometryPlot = ({
           title: {
             text: fluxLabel,
           },
-          range: [...photStats_value.flux.range],
+          range: radioOnly
+            ? [
+                Math.min(0, photStats_value.flux.min),
+                photStats_value.flux.max * 1.1,
+              ]
+            : [...photStats_value.flux.range],
           ...BASE_LAYOUT,
           ...axisTheme,
         };
       }
+    }
+
+    if (
+      (plotType === "mag" || plotType === "flux") &&
+      photStats_value.hasRadio &&
+      photStats_value.hasOptical
+    ) {
+      newLayouts.yaxis.domain = OPTICAL_PANEL_DOMAIN;
+      newLayouts.yaxis3 = {
+        title: {
+          text: `Flux density (${fluxUnit})`,
+        },
+        domain: RADIO_PANEL_DOMAIN,
+        anchor: "x",
+        autorange: true,
+        zeroline: false,
+        ...(displayFluxAxisInLog && {
+          type: "log",
+          showexponent: "all",
+          exponentformat: "power",
+        }),
+        ...BASE_LAYOUT,
+        ...axisTheme,
+      };
+      const bottomAxis = newLayouts.xaxis2 ? "xaxis2" : "xaxis";
+      newLayouts[bottomAxis].anchor = "y3";
     }
     return newLayouts;
   };
@@ -2150,8 +2216,10 @@ const PhotometryPlot = ({
       tabToPlotType(tabIndex) === "mag"
         ? withModelFitRanges(photStats)
         : photStats;
+    const radioOnly = photStats.hasRadio && !photStats.hasOptical;
     yMarkers.push(
-      ["mag", "period"].includes(tabToPlotType(tabIndex) as string)
+      tabToPlotType(tabIndex) === "period" ||
+        (tabToPlotType(tabIndex) === "mag" && !radioOnly)
         ? markerStats.mag.range[1]
         : markerStats.flux.range[1],
     );
@@ -2405,22 +2473,22 @@ const PhotometryPlot = ({
               t: 80,
               pad: 0,
             },
-            shapes: [
-              {
-                // we use a shape to draw a box around the plot to add borders to it
-                type: "rect",
-                xref: "paper",
-                yref: "paper",
-                x0: 0,
-                y0: 0,
-                x1: 1,
-                y1: 1,
-                line: {
-                  color: muiTheme.palette.text.secondary,
-                  width: 1,
-                },
+            shapes: (layouts.yaxis3
+              ? [layouts.yaxis.domain, layouts.yaxis3.domain]
+              : [[0, 1]]
+            ).map(([y0, y1]: number[]) => ({
+              type: "rect",
+              xref: "paper",
+              yref: "paper",
+              x0: 0,
+              y0,
+              x1: 1,
+              y1,
+              line: {
+                color: muiTheme.palette.text.secondary,
+                width: 1,
               },
-            ],
+            })),
           }}
           config={{
             // scrollZoom: true, // this is not working properly, creating issues when we are around the default zooming level. TOFIX
@@ -2856,7 +2924,8 @@ const PhotometryPlot = ({
                 </div>
               </div>
             )}
-            {tabToPlotType(tabIndex) === "flux" && (
+            {(tabToPlotType(tabIndex) === "flux" ||
+              (tabToPlotType(tabIndex) === "mag" && photStats?.hasRadio)) && (
               <div
                 style={{
                   display: "flex",
@@ -2877,7 +2946,8 @@ const PhotometryPlot = ({
                 </div>
               </div>
             )}
-            {tabToPlotType(tabIndex) === "flux" && (
+            {(tabToPlotType(tabIndex) === "flux" ||
+              (tabToPlotType(tabIndex) === "mag" && photStats?.hasRadio)) && (
               <div
                 style={{
                   display: "flex",

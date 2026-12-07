@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, RootModel
+from pydantic import BaseModel, ConfigDict, Field, RootModel, model_validator
 
 from skyportal_py_models.streams import StreamResponse
 
@@ -18,6 +18,7 @@ class BrokerCapabilitiesResponse(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     query_alerts: bool | None = None
+    query_alerts_batch: bool | None = None
     get_alert: bool | None = None
     get_hosts: bool | None = None
     get_cutouts: bool | None = None
@@ -585,6 +586,64 @@ class BrokerAlertsGetQuery(BaseModel):
     survey: str | None = Field(default=None, description="Survey to query.")
 
 
+#: Positions one multi-position alert search may carry.
+MAX_ALERT_POSITIONS = 100
+#: Largest radius of a multi-position alert search, in arcseconds.
+MAX_ALERT_POSITIONS_RADIUS_ARCSEC = 60.0
+_ARCSEC_PER_UNIT = {"deg": 3600.0, "arcmin": 60.0, "arcsec": 1.0}
+
+
+class BrokerAlertPosition(BaseModel):
+    """One named position of a multi-position alert search."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    name: str = Field(
+        min_length=1, description="Key the position's alerts are returned under."
+    )
+    ra: float = Field(ge=0, lt=360, description="RA in degrees.")
+    dec: float = Field(ge=-90, le=90, description="Declination in degrees.")
+
+
+class BrokerAlertsPostBody(BaseModel):
+    """Request body for searching a broker's alerts around many positions."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    positions: list[BrokerAlertPosition] = Field(
+        min_length=1,
+        max_length=MAX_ALERT_POSITIONS,
+        description=f"Up to {MAX_ALERT_POSITIONS} positions with unique names.",
+    )
+    radius: float = Field(
+        gt=0,
+        description=(
+            "Search radius around each position, at most "
+            f"{MAX_ALERT_POSITIONS_RADIUS_ARCSEC:g} arcsec."
+        ),
+    )
+    radius_units: Literal["deg", "arcmin", "arcsec"] = Field(
+        default="arcsec", description="Units of `radius`. Defaults to arcsec."
+    )
+    jd_start: float | None = Field(default=None, description="Earliest alert JD.")
+    jd_end: float | None = Field(default=None, description="Latest alert JD.")
+    survey: str | None = Field(default=None, description="Survey to query.")
+
+    @model_validator(mode="after")
+    def _check_positions(self):
+        names = [p.name for p in self.positions]
+        if len(set(names)) != len(names):
+            raise ValueError("Position names must be unique.")
+        if (
+            self.radius * _ARCSEC_PER_UNIT[self.radius_units]
+            > MAX_ALERT_POSITIONS_RADIUS_ARCSEC
+        ):
+            raise ValueError(
+                f"radius must be at most {MAX_ALERT_POSITIONS_RADIUS_ARCSEC:g} arcsec."
+            )
+        return self
+
+
 class BrokerConeSearchGetQuery(BaseModel):
     """Query parameters for a broker cone search."""
 
@@ -705,8 +764,10 @@ class BrokerFilterCatalogGetQuery(BaseModel):
 
 
 __all__ = [
+    "BrokerAlertPosition",
     "BrokerAlertSaveResponse",
     "BrokerAlertsGetQuery",
+    "BrokerAlertsPostBody",
     "BrokerCapabilitiesResponse",
     "BrokerClassname",
     "BrokerConeSearchGetQuery",
@@ -741,5 +802,7 @@ __all__ = [
     "BrokerResponse",
     "BrokerSaveBody",
     "DEFAULT_FILTERS_PER_PAGE",
+    "MAX_ALERT_POSITIONS",
+    "MAX_ALERT_POSITIONS_RADIUS_ARCSEC",
     "MAX_FILTERS_PER_PAGE",
 ]

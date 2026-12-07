@@ -154,19 +154,13 @@ def test_mcp_catalog_crossmatch_makes_one_api_call():
     import asyncio
     from unittest.mock import AsyncMock
 
-    from skyportal.handlers.mcp import crossmatch_skyportal_catalogs
+    from skyportal.handlers.mcp import crossmatch_catalogs
 
     handler = AsyncMock()
-    handler.api.return_value = {
-        "galaxy_catalogs": {"matches": []},
-        "spatial_catalogs": {"matches": []},
-    }
+    handler.api.return_value = {"matches": [], "truncated": False}
     args = {"ra": 1, "dec": 2, "radius_arcsec": 36}
-    assert (
-        asyncio.run(crossmatch_skyportal_catalogs(handler, args))
-        == handler.api.return_value
-    )
-    handler.api.assert_awaited_once_with("GET", "/api/catalog_crossmatch", query=args)
+    assert asyncio.run(crossmatch_catalogs(handler, args)) == handler.api.return_value
+    handler.api.assert_awaited_once_with("GET", "/api/catalogs/crossmatch", query=args)
 
 
 def test_prepare_source_save_uses_api_save_permissions_and_active_membership():
@@ -238,3 +232,48 @@ def test_forced_photometry_reads_request_and_results_via_api():
         call("GET", "/api/followup_request/1/photometry", query={"limit": 50}),
     ]
     assert result["photometry"]["points"][0]["flux"] == -1.0
+
+
+def test_localization_offsets_compare_each_error_circle_with_its_radius():
+    import asyncio
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock, call
+
+    from skyportal.handlers.mcp import get_localization_offsets
+
+    event = {
+        "localizations": [
+            {"localization_name": "200.27240_29.92990_0.00100"},
+            {"localization_name": "200.27070_29.92960_0.00140"},
+            {"localization_name": "200.24340_29.96250_0.05000"},
+            {"localization_name": "glg_healpix_all_bn251205991.fit"},
+        ]
+    }
+    handler = SimpleNamespace(
+        api=AsyncMock(side_effect=[{"ra": 200.272177, "dec": 29.9288024}, event])
+    )
+    dateobs = "2025-12-05T23:39:47"
+    result = asyncio.run(
+        get_localization_offsets(
+            handler, {"dateobs": dateobs, "obj_id": "ZTF25acgbeof"}
+        )
+    )
+    assert handler.api.await_args_list == [
+        call("GET", "/api/sources/ZTF25acgbeof"),
+        call("GET", f"/api/gcn_event/{dateobs}"),
+    ]
+    assert [(o["within_error_radius"], o["error_radius_arcsec"]) for o in result] == [
+        (False, 3.6),
+        (False, 5.04),
+        (True, 180.0),
+    ]
+    assert result[0]["separation_arcsec"] == 4.012
+
+    handler = SimpleNamespace(api=AsyncMock(return_value={"localizations": []}))
+    assert (
+        asyncio.run(
+            get_localization_offsets(handler, {"dateobs": dateobs, "ra": 1, "dec": 2})
+        )
+        == "This event has no circular localization."
+    )
+    handler.api.assert_awaited_once_with("GET", f"/api/gcn_event/{dateobs}")

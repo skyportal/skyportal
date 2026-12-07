@@ -713,7 +713,9 @@ def match_cutouts(broker, data, session, survey, permissions):
         return None
 
 
-async def ingest_match_photometry(session, user, broker, obj_id, survey, permissions):
+async def ingest_match_photometry(
+    session, user, broker, obj_id, survey, permissions, group_ids=None
+):
     """Ingest the matched object's light curve and cutouts, so a scanner has
     something to judge it on.
 
@@ -724,6 +726,10 @@ async def ingest_match_photometry(session, user, broker, obj_id, survey, permiss
     ``permissions`` must be the same stream scope the alert query ran under.
     Brokers fail closed on it -- BOOM reads the accessible programids straight
     out of it -- so omitting it matches nothing instead of raising.
+
+    ``group_ids`` are the groups that scan the candidate. A scanner may belong
+    to the filter's group without being a member of the photometry's stream, so
+    the points are shared with those groups too.
 
     Best effort. A broker that cannot serve the history, or an object it no
     longer has, must not cost us the match itself.
@@ -741,7 +747,9 @@ async def ingest_match_photometry(session, user, broker, obj_id, survey, permiss
             log(f"No photometry for {obj_id}: {broker.name} returned no alert")
             return False
         cutouts = match_cutouts(broker, data, session, survey, permissions)
-        await save_object_photometry(data, survey, session, user, cutouts=cutouts)
+        await save_object_photometry(
+            data, survey, session, user, cutouts=cutouts, share_group_ids=group_ids
+        )
         return True
     except Exception as e:
         log(f"No photometry ingested for {obj_id}: {e}")
@@ -1122,6 +1130,7 @@ async def process_event_filter(
     user_id = user.id
     event_id = event.id
     filter_id = filter_.id
+    filter_group_id = filter_.group_id
     distance_at = distance_lookup(localization) if levels else None
     window_start = Time(
         event_jd - float(conf(config, "delta_t_before")), format="jd"
@@ -1166,7 +1175,13 @@ async def process_event_filter(
                 association_position=association_position,
             )
             await ingest_match_photometry(
-                session, user, broker, object_id, survey, permissions
+                session,
+                user,
+                broker,
+                object_id,
+                survey,
+                permissions,
+                group_ids=[filter_group_id],
             )
             annotated = await annotate_match(
                 session,

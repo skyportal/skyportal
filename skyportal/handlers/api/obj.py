@@ -253,5 +253,6 @@ class ObjAcknowledgmentHandler(BaseHandler):
                     exclude_filter_ids=query.exclude_filter_ids,
                     exclude_instrument_ids=query.exclude_instrument_ids,
                     exclude_allocation_ids=query.exclude_allocation_ids,
+                    exclude_origin=query.exclude_origin,
                 )
             )

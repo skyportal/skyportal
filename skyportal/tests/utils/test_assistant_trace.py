@@ -9,10 +9,16 @@ from skyportal.utils.assistant import proposal, record_call, trim
 PIPELINE = [{"$match": {"candidate.drb": {"$gt": 0.9}}}]
 
 
-def previewed(pipeline=PIPELINE, summary='{"count": 42}', ok=True):
+def previewed(pipeline=PIPELINE, summary='{"count": 42}', ok=True, propose=True):
     return record_call(
         "run_broker_filter",
-        {"broker_id": 1, "pipeline": pipeline, "start_jd": 1.0, "end_jd": 8.0},
+        {
+            "broker_id": 1,
+            "pipeline": pipeline,
+            "start_jd": 1.0,
+            "end_jd": 8.0,
+            "propose": propose,
+        },
         summary,
         ok,
     )
@@ -68,6 +74,13 @@ def test_a_failed_preview_is_not_offered():
 def test_the_last_preview_wins():
     first = [{"$match": {"candidate.drb": {"$gt": 0.5}}}]
     built = proposal([previewed(pipeline=first), previewed()])
+    assert built["pipeline"] == PIPELINE
+
+
+def test_a_comparison_preview_is_not_offered():
+    first = [{"$match": {"candidate.drb": {"$gt": 0.5}}}]
+    assert proposal([previewed(propose=False)]) is None
+    built = proposal([previewed(), previewed(pipeline=first, propose=False)])
     assert built["pipeline"] == PIPELINE
 
 

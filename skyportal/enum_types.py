@@ -25,7 +25,16 @@ if sncosmo_data_folder:
 
 existing_bandpasses_names = [val["name"] for val in _BANDPASSES.get_loaders_metadata()]
 additional_bandpasses_names = []
-BANDPASS_COLORS = {}
+BANDPASS_COLORS = {
+    "f062": "#3F51B5",
+    "f087": "#1E88E5",
+    "f106": "#00ACC1",
+    "f129": "#43A047",
+    "f146": "#9E9E9E",
+    "f158": "#FDD835",
+    "f184": "#FB8C00",
+    "f213": "#B71C1C",
+}
 for additional_bandpasses in cfg.get("additional_bandpasses", []):
     name = additional_bandpasses.get("name")
     if not name:
@@ -92,6 +101,15 @@ GCN_EVENT_OBJ_STATUSES = ("pending", "confirmed", "ambiguous", "rejected")
 INSTRUMENT_TYPES = ("imager", "spectrograph", "imaging spectrograph")
 MMA_DETECTOR_TYPES = ("gravitational-wave", "neutrino", "gamma-ray-burst", "x-ray")
 FOLLOWUP_PRIORITIES = ("1", "2", "3", "4", "5")
+# Follow-up statuses are free text set by each facility. A status belongs to the
+# first category with a word it contains (case-insensitive), else to "other".
+FOLLOWUP_STATUS_CATEGORIES = {
+    "failed": ("fail", "reject", "error", "throttl"),
+    "deleted": ("deleted",),
+    "complete": ("complete", "committed"),
+    "submitted": ("submitted",),
+    "pending": ("pending",),
+}
 ASSIGNMENT_PURPOSES = ("classification", "follow-up")
 
 ANALYSIS_TYPES = (

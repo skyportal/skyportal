@@ -29,7 +29,7 @@ class NewsFeedItemResponse(BaseModel):
     """One entry in the news feed (no database model; built by the handler).
 
     ``author`` is only set on comment items; ``author_info`` is absent on
-    source items.
+    source items whose saver is unknown.
     """
 
     model_config = ConfigDict(extra="forbid")

@@ -4,11 +4,8 @@ import { Link } from "react-router-dom";
 
 import Chip from "@mui/material/Chip";
 import Box from "@mui/material/Box";
-import Tab from "@mui/material/Tab";
-import Tabs from "@mui/material/Tabs";
 import { createFilterOptions } from "@mui/material/Autocomplete";
 import SearchableSelect from "../SearchableSelect";
-import AddIcon from "@mui/icons-material/Add";
 import AddCircleIcon from "@mui/icons-material/AddCircle";
 import HelpIcon from "@mui/icons-material/Help";
 import EditIcon from "@mui/icons-material/Edit";
@@ -30,12 +27,10 @@ import Button from "../Button";
 import StyledDataGrid, {
   DataGridToolbar,
   FULL_PAGE_HEIGHT,
-  FULL_PAGE_HEIGHT_WITH_TABS,
 } from "../StyledDataGrid";
 import ExpandableCell from "../ExpandableCell";
 import FormValidationError from "../FormValidationError";
 import Spinner from "../Spinner";
-import UserInvitations from "./UserInvitations";
 import UpdateUserParameter from "./UpdateUserParameter";
 import UserNotificationsDialog from "./UserNotificationsDialog";
 import {
@@ -45,7 +40,6 @@ import {
 } from "../../ducks/groups";
 import { usePatchUserMutation } from "../../ducks/users";
 import { useGetUsersManagementQuery } from "../../ducks/users_management";
-import { useGetConfigQuery } from "../../ducks/config";
 import {
   useGetStreamsQuery,
   useAddStreamUserMutation,
@@ -195,7 +189,6 @@ const AddEntitiesDialog = ({
 const UserManagement = () => {
   const dispatch = useAppDispatch();
   const { data: currentUser } = useGetProfileQuery();
-  const { invitationsEnabled } = (useGetConfigQuery().data as any) ?? {};
   const { data: acls } = useGetAclsQuery();
   const { data: roles } = useGetRolesQuery();
   const { data: streams } = useGetStreamsQuery();
@@ -210,11 +203,9 @@ const UserManagement = () => {
   const [deleteUserAcl] = useDeleteUserAclMutation();
   const [addUserRoles] = useAddUserRolesMutation();
   const [deleteUserRole] = useDeleteUserRoleMutation();
-  const [tab, setTab] = useState(0);
   const [includeExpired, setIncludeExpired] = useState(false);
   const [openDialog, setOpenDialog] = useState<string | null>(null);
   const [removeExpirationOpen, setRemoveExpirationOpen] = useState(false);
-  const [inviteOpen, setInviteOpen] = useState(false);
   const [clickedUser, setClickedUser] = useState<any>(null);
   const [notificationUser, setNotificationUser] = useState<any>(null);
   const {
@@ -688,62 +679,24 @@ const UserManagement = () => {
 
   return (
     <Box sx={{ display: "flex", flexDirection: "column", gap: 2 }}>
-      {invitationsEnabled && (
-        <Box
-          sx={{
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "space-between",
-            borderBottom: 1,
-            borderColor: "divider",
-          }}
-        >
-          <Tabs value={tab} onChange={(_event, value) => setTab(value)}>
-            <Tab label="Users" />
-            <Tab label="Invitations" />
-          </Tabs>
-          <Button
-            primary
-            size="small"
-            endIcon={<AddIcon />}
-            data-testid="inviteUsersButton"
-            onClick={() => {
-              setTab(1);
-              setInviteOpen(true);
-            }}
-          >
-            Invite
-          </Button>
-        </Box>
-      )}
-      {tab === 0 && (
-        <StyledDataGrid
-          height={
-            invitationsEnabled ? FULL_PAGE_HEIGHT_WITH_TABS : FULL_PAGE_HEIGHT
-          }
-          columns={columns}
-          rows={usersManagementData?.users || []}
-          getRowId={(row: any) => row.id}
-          getRowHeight={() => "auto"}
-          loading={usersManagementFetching}
-          columnBufferPx={3000}
-          slots={{ toolbar: UsersToolbar }}
-          slotProps={{
-            toolbar: {
-              includeExpired,
-              onToggleExpired: (event: any) =>
-                setIncludeExpired(event.target.checked),
-            },
-          }}
-          showToolbar
-        />
-      )}
-      {invitationsEnabled && tab === 1 && (
-        <UserInvitations
-          inviteOpen={inviteOpen}
-          onCloseInvite={() => setInviteOpen(false)}
-        />
-      )}
+      <StyledDataGrid
+        height={FULL_PAGE_HEIGHT}
+        columns={columns}
+        rows={usersManagementData?.users || []}
+        getRowId={(row: any) => row.id}
+        getRowHeight={() => "auto"}
+        loading={usersManagementFetching}
+        columnBufferPx={3000}
+        slots={{ toolbar: UsersToolbar }}
+        slotProps={{
+          toolbar: {
+            includeExpired,
+            onToggleExpired: (event: any) =>
+              setIncludeExpired(event.target.checked),
+          },
+        }}
+        showToolbar
+      />
       <UserNotificationsDialog
         user={notificationUser}
         onClose={() => setNotificationUser(null)}

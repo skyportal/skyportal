@@ -128,6 +128,7 @@ from skyportal.models import (
     Photometry,
     PhotometryValidation,
     PhotStat,
+    PublicationCredential,
     PublicRelease,
     PublicSourcePage,
     RecurringAPI,
@@ -758,6 +759,33 @@ def user_broker_credential(broker, user):
         DBSession()
         .execute(
             sa.select(BrokerCredential).filter(BrokerCredential.id == credential_id)
+        )
+        .scalars()
+        .first()
+    )
+    if obj is not None:
+        DBSession().delete(obj)
+        DBSession().commit()
+
+
+@pytest.fixture()
+def user_publication_credential(user):
+    c = PublicationCredential(
+        user_id=user.id,
+        provider="gcn",
+        account_username="test-gcn-user",
+    )
+    c.altdata = {"access_token": "not-a-real-token"}
+    DBSession.add(c)
+    DBSession.commit()
+    credential_id = c.id
+    yield c
+    obj = (
+        DBSession()
+        .execute(
+            sa.select(PublicationCredential).filter(
+                PublicationCredential.id == credential_id
+            )
         )
         .scalars()
         .first()
@@ -2102,7 +2130,7 @@ def gcn_GW190814(user_no_groups):
 
     gcnevent = GcnEventFactory(
         dateobs=dateobs,
-        aliases=["LVC#S190814bv"],
+        aliases=["IGWN#S190814bv"],
         gcn_notices=[notice_dict],
         properties={"test": "test"},
         localizations=[localization_dict],
@@ -2135,7 +2163,7 @@ def gcn_GW190425(user_no_groups):
 
     gcnevent = GcnEventFactory(
         dateobs=dateobs,
-        aliases=["LVC#S190425z"],
+        aliases=["IGWN#S190425z"],
         gcn_notices=[notice_dict],
         properties={"test": "test"},
         localizations=[localization_dict],

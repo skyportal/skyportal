@@ -16,10 +16,11 @@ def main():
     from skyportal.utils.galaxy_catalog_import import import_galaxies
 
     init_db(**cfg["database"])
-    with DBSession() as session, session.begin():
+    with DBSession() as session:
         count, blueshifted, skipped = import_galaxies(
             session, args.input, args.catalog_name, group_ids=args.group_ids
         )
+        session.commit()
     print(
         f"Imported {count:,} Galaxy rows into {args.catalog_name} "
         f"({blueshifted:,} with negative redshifts, {skipped:,} skipped)"

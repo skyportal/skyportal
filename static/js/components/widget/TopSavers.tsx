@@ -2,10 +2,12 @@ import { useState } from "react";
 import { Link as RouterLink } from "react-router-dom";
 
 import Box from "@mui/material/Box";
-import InputAdornment from "@mui/material/InputAdornment";
+import IconButton from "@mui/material/IconButton";
+import InputBase from "@mui/material/InputBase";
 import Link from "@mui/material/Link";
-import TextField from "@mui/material/TextField";
+import Tooltip from "@mui/material/Tooltip";
 import Typography from "@mui/material/Typography";
+import CloseIcon from "@mui/icons-material/Close";
 import SearchIcon from "@mui/icons-material/Search";
 
 import UserAvatar from "../user/UserAvatar";
@@ -66,34 +68,40 @@ const matches = (saver: any, query: string) =>
     (field) => field?.toLowerCase().includes(query),
   );
 
-const TopSaversList = ({ savers }: { savers: any[] }) => {
-  const [query, setQuery] = useState("");
+interface SaverSearchProps {
+  query: string;
+  onChange: (query: string) => void;
+  onClose: () => void;
+}
+
+const SaverSearch = ({ query, onChange, onClose }: SaverSearchProps) => (
+  <InputBase
+    id="topSaversSearch"
+    placeholder="Search users"
+    autoFocus
+    fullWidth
+    value={query}
+    onChange={(event) => onChange(event.target.value)}
+    onKeyDown={(event) => event.key === "Escape" && onClose()}
+    onBlur={() => !query && onClose()}
+    startAdornment={
+      <SearchIcon sx={{ fontSize: "1rem", color: muted(0.5), mr: 0.75 }} />
+    }
+    sx={{ fontSize: "0.875rem", cursor: "text" }}
+  />
+);
+
+const TopSaversList = ({ savers, query }: { savers: any[]; query: string }) => {
   const visible = savers.filter((saver) =>
     matches(saver, query.trim().toLowerCase()),
   );
 
+  if (!visible.length) {
+    return <WidgetEmpty>No matching users.</WidgetEmpty>;
+  }
+
   return (
     <>
-      <TextField
-        id="topSaversSearch"
-        placeholder="Search users"
-        type="search"
-        size="small"
-        fullWidth
-        value={query}
-        onChange={(event) => setQuery(event.target.value)}
-        slotProps={{
-          input: {
-            startAdornment: (
-              <InputAdornment position="start">
-                <SearchIcon fontSize="small" sx={{ color: muted(0.5) }} />
-              </InputAdornment>
-            ),
-            sx: { borderRadius: 2 },
-          },
-        }}
-        sx={{ mb: 1 }}
-      />
       {visible.map((saver: any) => (
         <Box
           key={saver.author.username}
@@ -164,13 +172,49 @@ const TopSavers = () => {
     ...((profile?.preferences as any)?.topSavers ?? {}),
   };
   const title = prefs.candidatesOnly ? "Top scanners" : "Top savers";
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [query, setQuery] = useState("");
+  const closeSearch = () => {
+    setSearchOpen(false);
+    setQuery("");
+  };
 
   return (
     <WidgetCard
       title={title}
-      teamScoped
+      heading={
+        searchOpen ? (
+          <SaverSearch
+            query={query}
+            onChange={setQuery}
+            onClose={closeSearch}
+          />
+        ) : undefined
+      }
+      teamScoped={!searchOpen}
       actions={
         <>
+          {searchOpen || savers?.length ? (
+            <Tooltip title={searchOpen ? "Close search" : "Search users"}>
+              <IconButton
+                id="topSaversSearchButton"
+                size="small"
+                aria-label={searchOpen ? "Close search" : "Search users"}
+                // Keep focus in the field so its blur doesn't close it first.
+                onMouseDown={(event) => event.preventDefault()}
+                onClick={() =>
+                  searchOpen ? closeSearch() : setSearchOpen(true)
+                }
+                sx={{ color: "text.secondary" }}
+              >
+                {searchOpen ? (
+                  <CloseIcon fontSize="small" />
+                ) : (
+                  <SearchIcon fontSize="small" />
+                )}
+              </IconButton>
+            </Tooltip>
+          ) : null}
           <TimespanSelect
             value={prefs.sinceDaysAgo}
             onChange={(sinceDaysAgo) =>
@@ -195,7 +239,7 @@ const TopSavers = () => {
       ) : !savers?.length ? (
         <WidgetEmpty>No saves in this period.</WidgetEmpty>
       ) : (
-        <TopSaversList savers={savers} />
+        <TopSaversList savers={savers} query={query} />
       )}
     </WidgetCard>
   );

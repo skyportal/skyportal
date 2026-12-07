@@ -105,6 +105,7 @@ class _Base:
             "methodsImplemented": cls.implements(),
             "formSchema": formSchema,
             "externalFollowupForm": cls.external_followup_form,
+            "manualStatus": cls.manual_status,
             "aliasLookup": cls.alias_lookup,
             "priorityOrder": priority_order,
             **cls.frontend_render_api_info(),

@@ -7,8 +7,14 @@ export interface InvitationsResult {
 
 export const invitationsApi = skyportalApi.injectEndpoints({
   endpoints: (build) => ({
-    getInvitations: build.query<InvitationsResult, void>({
-      query: () => "api/invitations",
+    getInvitations: build.query<
+      InvitationsResult,
+      { includeUsed?: boolean } | void
+    >({
+      query: (params) =>
+        params?.includeUsed
+          ? "api/invitations?includeUsed=true"
+          : "api/invitations",
       providesTags: ["Invitations"],
     }),
     inviteUser: build.mutation<unknown, any>({

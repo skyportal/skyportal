@@ -3,7 +3,7 @@
  *
  * RTK Query conversion of the old `FETCH_DEFAULT_FOLLOWUP_REQUESTS` duck.
  * Websocket-driven invalidation refetches the request list; mutations
- * submit/delete a default followup request.
+ * submit/update/delete a default followup request.
  */
 import { skyportalApi } from "../api/skyportalApi";
 import { invalidateOnMessage } from "../api/wsInvalidation";
@@ -29,6 +29,17 @@ export const defaultFollowupRequestsApi = skyportalApi.injectEndpoints({
       }),
       invalidatesTags: ["DefaultFollowupRequest"],
     }),
+    updateDefaultFollowupRequest: build.mutation<
+      unknown,
+      { id: number; active: boolean }
+    >({
+      query: ({ id, ...body }) => ({
+        url: `api/default_followup_request/${id}`,
+        method: "PATCH",
+        body,
+      }),
+      invalidatesTags: ["DefaultFollowupRequest"],
+    }),
     deleteDefaultFollowupRequest: build.mutation<unknown, number | string>({
       query: (id) => ({
         url: `api/default_followup_request/${id}`,
@@ -48,5 +59,6 @@ invalidateOnMessage("skyportal/REFRESH_DEFAULT_FOLLOWUP_REQUESTS", () => [
 export const {
   useGetDefaultFollowupRequestsQuery,
   useSubmitDefaultFollowupRequestMutation,
+  useUpdateDefaultFollowupRequestMutation,
   useDeleteDefaultFollowupRequestMutation,
 } = defaultFollowupRequestsApi;

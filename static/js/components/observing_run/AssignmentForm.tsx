@@ -17,6 +17,7 @@ import { useSubmitAssignmentMutation } from "../../ducks/source";
 import Button from "../Button";
 import { observingRunTitle } from "./ObservingRunTitle";
 import { MatchingSourceWarning } from "../source/AssociatedObjs";
+import AwaitingWarning from "../classification_queue/AwaitingWarning";
 import { useGetInstrumentsQuery } from "../../ducks/instruments";
 
 dayjs.extend(utc);
@@ -30,12 +31,14 @@ interface AssignmentFormProps {
   obj_id: string;
   observingRunList: any[];
   associatedAssignments?: any[];
+  awaiting?: { key: string; text: string }[];
 }
 
 const AssignmentForm = ({
   obj_id,
   observingRunList,
   associatedAssignments = [],
+  awaiting,
 }: AssignmentFormProps) => {
   const [submitAssignment] = useSubmitAssignmentMutation();
 
@@ -248,6 +251,7 @@ const AssignmentForm = ({
               }).`,
             }))}
         />
+        <AwaitingWarning items={awaiting} />
       </Box>
     </form>
   );

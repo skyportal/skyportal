@@ -128,6 +128,32 @@ const DialogContentDiv = ({
           {source.ra}, {source.dec} (&alpha;, &delta; =&nbsp;
           {ra_to_hours(source.ra)}, {dec_to_dms(source.dec)})
         </div>
+        {(source.origin || source.found_by?.length > 0) && (
+          <div className={classes.textContentItem}>
+            <b>Origin: &nbsp;</b>
+            {source.origin && (
+              <Chip
+                label={source.origin}
+                size="small"
+                className={classes.chip}
+              />
+            )}
+            {(source.found_by || []).map((credit: any) => (
+              <Chip
+                key={`${credit.broker}-${credit.filter ?? ""}`}
+                label={
+                  credit.filter
+                    ? `${credit.broker} · ${credit.filter}`
+                    : credit.broker
+                }
+                size="small"
+                variant="outlined"
+                color="primary"
+                className={classes.chip}
+              />
+            ))}
+          </div>
+        )}
         <div className={classes.textContentItem}>
           <b>Redshift: &nbsp;</b>
           {source.redshift}

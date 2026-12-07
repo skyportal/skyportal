@@ -213,6 +213,61 @@ def fetch_broker_alerts(  # noqa: PLR0913 -- mirrors the endpoint's query parame
     return list(unwrap(response))
 
 
+def post_broker_alerts_batch(  # noqa: PLR0913 -- mirrors the endpoint's body parameters
+    client: httpx.Client,
+    broker_id: int,
+    positions: dict[str, tuple[float, float]],
+    radius: float,
+    *,
+    radius_units: str = "arcsec",
+    jd_start: float | None = None,
+    jd_end: float | None = None,
+    survey: str | None = None,
+) -> dict[str, list[dict[str, Any]]]:
+    """Search a broker's alerts around many positions in one request.
+
+    The server injects the requester's stream-derived access scope and caps a
+    request at ``MAX_ALERT_POSITIONS`` positions and a radius of
+    ``MAX_ALERT_POSITIONS_RADIUS_ARCSEC``; split longer lists across calls. The
+    broker must be active and implement ``query_alerts_batch``.
+
+    Parameters
+    ----------
+    client : httpx.Client
+        Client from :func:`skyportal_py.create_client`.
+    broker_id : int
+        ID of the broker to query.
+    positions : dict
+        ``{name: (ra, dec)}`` in degrees; the names key the result.
+    radius : float
+        Search radius around each position, in ``radius_units``.
+    radius_units : str, optional
+        ``"arcsec"`` (default), ``"arcmin"`` or ``"deg"``.
+    jd_start, jd_end : float, optional
+        Bound the alert JD; either bound alone is valid.
+    survey : str, optional
+        Survey to query, e.g. ``"ZTF"``.
+
+    Returns
+    -------
+    dict
+        ``{name: [alert, ...]}``, with an empty list for a position without
+        alerts.
+    """
+    optional = {"jd_start": jd_start, "jd_end": jd_end, "survey": survey}
+    body: dict[str, Any] = {
+        "positions": [
+            {"name": name, "ra": ra, "dec": dec}
+            for name, (ra, dec) in positions.items()
+        ],
+        "radius": radius,
+        "radius_units": radius_units,
+        **{key: value for key, value in optional.items() if value is not None},
+    }
+    response = client.post(f"/api/brokers/{broker_id}/alerts", json=body)
+    return dict(unwrap(response))
+
+
 def fetch_broker_object(
     client: httpx.Client,
     broker_id: int,
