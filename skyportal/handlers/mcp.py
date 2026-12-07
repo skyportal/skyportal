@@ -137,7 +137,8 @@ Drafting and reviewing publication reports (GCN Circulars, TNS AstroNotes, Valen
 get_gcn_circulars and get_gcn_event_extractions so you cite prior GCN numbers and \
 do not miss candidates, classifications, or vetting already reported.
 - Before concluding a source lacks redshift, classifications, or comments, inspect \
-source.duplicates (a sparse TNS-ID record like 2025afws may have a co-located \
+source.duplicates and tns_info.internal_names (duplicates only lists sources saved \
+to your groups; a sparse TNS-ID record like 2025afws may have a co-located \
 survey sibling like ZTF25acgbeof carrying spectroscopic redshift, classifications, \
 and human GCN comments).
 - Never infer a GRB letter suffix (A/B/C) from trigger ordering when aliases, \

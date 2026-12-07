@@ -8,6 +8,7 @@ import re
 from datetime import UTC, datetime, timezone
 from typing import Any, Literal
 
+import conesearch_alchemy as ca
 import requests
 import sqlalchemy as sa
 from pydantic import BaseModel, ConfigDict, Field
@@ -44,6 +45,7 @@ from ...utils.astronotes import (
     format_tns_astronote,
     parse_tns_astronote_ref,
 )
+from ...utils.calculations import great_circle_distance
 from ...utils.gcn_circulars import (
     DEFAULT_GCN_BASE_URL,
     GcnCircularError,
@@ -584,44 +586,20 @@ def _inspect_duplicate_sources(
     as_of_dt: datetime | None = None,
 ) -> list[dict[str, Any]]:
     """Inspect co-located duplicate Obj records (< 5\") so sparse-record drafting surfaces richer siblings."""
-    raw_dups = source.get("duplicates") or []
-    candidates: list[tuple[str, float | None]] = []
-    seen: set[str] = {obj_id}
-    for dup in raw_dups:
-        if not isinstance(dup, dict):
-            continue
-        dup_id = str(dup.get("obj_id") or dup.get("id") or "").strip()
-        if not dup_id or dup_id in seen:
-            continue
-        sep_val = dup.get("separation")
-        try:
-            sep_f = float(sep_val) if sep_val is not None else None
-        except (TypeError, ValueError):
-            sep_f = None
-        if sep_f is not None and sep_f > 5.0:
-            continue
-        seen.add(dup_id)
-        candidates.append((dup_id, sep_f))
-        if len(candidates) >= 5:
-            break
-
-    if not candidates:
+    ra, dec = source.get("ra"), source.get("dec")
+    if ra is None or dec is None:
         return []
-
-    dup_ids = [cid for cid, _ in candidates]
-    objs = {
-        o.id: o
-        for o in session.scalars(
-            Obj.select(session.user_or_token, mode="read").where(Obj.id.in_(dup_ids))
-        )
-        .unique()
-        .all()
-    }
+    stmt = Obj.select(session.user_or_token, mode="read").where(
+        Obj.within(ca.Point(ra=ra, dec=dec), 5 / 3600),
+        Obj.id != obj_id,
+        Obj.is_roid.isnot(True),
+    )
+    if as_of_dt is not None:
+        stmt = stmt.where(Obj.created_at <= as_of_dt)
     out: list[dict[str, Any]] = []
-    for dup_id, sep_f in candidates:
-        obj = objs.get(dup_id)
-        if obj is None:
-            continue
+    for obj in session.scalars(stmt.limit(5)).unique().all():
+        dup_id = obj.id
+        sep_f = great_circle_distance(ra, dec, obj.ra, obj.dec) * 3600
         cls_stmt = Classification.select(session.user_or_token, mode="read").where(
             Classification.obj_id == dup_id
         )
