@@ -56,6 +56,7 @@ export const PAGE_TOURS: Record<string, TourStep[]> = {
       content:
         "Groups you belong to appear here. Data in SkyPortal is shared at the " +
         "group level.",
+      placement: "center",
     },
     {
       target: '[data-testid="tour-groups-new"]',
