@@ -81,20 +81,21 @@ def test_token_user_post_delete_filter(
     assert "Cannot find a filter with ID" in data["message"]
 
 
-def test_post_filter_with_unauthorized_stream(
-    manage_groups_token, group_with_stream, public_stream
+def test_post_filter_on_stream_not_in_group(
+    manage_groups_token, group_with_stream, public_stream2
 ):
     status, data = api(
         "POST",
         "filters",
         data={
             "name": str(uuid.uuid4()),
-            "stream_id": public_stream.id - 1,
+            "stream_id": public_stream2.id,
             "group_id": group_with_stream.id,
         },
         token=manage_groups_token,
     )
-    assert status in [403, 500]
+    assert status == 400
+    assert "is not one of group" in data["message"]
 
 
 def _force_active(broker_id):
