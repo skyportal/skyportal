@@ -240,7 +240,11 @@ const GroupList = ({
           root: { "data-testid": "tour-groups-list" },
           toolbar: { title, children } as any,
         }}
-        sx={{ height: FULL_PAGE_HEIGHT, "& .open": { cursor: "pointer" } }}
+        sx={{
+          height: FULL_PAGE_HEIGHT,
+          "& .open": { cursor: "pointer" },
+          "& .MuiDataGrid-toolbar": { flex: "none", flexWrap: "wrap" },
+        }}
       />
       <Dialog
         fullWidth
