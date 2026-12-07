@@ -41,6 +41,20 @@ const STAGE_DESCRIPTIONS: Record<string, string> = {
     "Applies an expression to each element in an array and combines them",
 };
 
+const codeSx = {
+  backgroundColor: "background.default",
+  border: "1px solid",
+  borderColor: "divider",
+  borderRadius: 1,
+  overflow: "auto",
+  fontFamily: 'Monaco, Consolas, "Courier New", monospace',
+  fontSize: "13px",
+  lineHeight: 1.4,
+  whiteSpace: "pre-wrap",
+  wordBreak: "break-word",
+  margin: 0,
+};
+
 interface PipelineViewerProps {
   pipeline: any[];
   showPipeline: boolean;
@@ -133,30 +147,8 @@ const PipelineViewer = ({
                 Copy to Clipboard
               </Button>
             </Box>
-            <Box
-              sx={{
-                backgroundColor: "background.default",
-                border: "1px solid",
-                borderColor: "divider",
-                borderRadius: 1,
-                p: 2,
-                maxHeight: "400px",
-                overflow: "auto",
-              }}
-            >
-              <Box
-                component="pre"
-                sx={{
-                  fontFamily: 'Monaco, Consolas, "Courier New", monospace',
-                  fontSize: "13px",
-                  lineHeight: 1.4,
-                  whiteSpace: "pre-wrap",
-                  wordBreak: "break-word",
-                  margin: 0,
-                }}
-              >
-                {JSON.stringify(pipeline, null, 2)}
-              </Box>
+            <Box component="pre" sx={{ ...codeSx, p: 2, maxHeight: "400px" }}>
+              {JSON.stringify(pipeline, null, 2)}
             </Box>
             <Typography
               variant="caption"
@@ -253,22 +245,7 @@ const PipelineViewer = ({
                     <Collapse in={isStageExpanded}>
                       <Box
                         component="pre"
-                        sx={{
-                          backgroundColor: "background.default",
-                          border: "1px solid",
-                          borderColor: "divider",
-                          borderRadius: 1,
-                          p: 1.5,
-                          overflow: "auto",
-                          maxHeight: "300px",
-                          fontFamily:
-                            'Monaco, Consolas, "Courier New", monospace',
-                          fontSize: "13px",
-                          lineHeight: 1.4,
-                          whiteSpace: "pre-wrap",
-                          wordBreak: "break-word",
-                          margin: 0,
-                        }}
+                        sx={{ ...codeSx, p: 1.5, maxHeight: "300px" }}
                       >
                         {JSON.stringify(stageContent, null, 2)}
                       </Box>
