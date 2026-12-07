@@ -1993,11 +1993,15 @@ def with_event_region(session, user, params):
     the same region the crossmatch sends.
 
     `credible_level` is a percentage and defaults to the crossmatch's own.
+    `max_radius_deg` mirrors the crossmatch service gate: if the localization
+    bounds to a radius larger than this, raise ValueError so the preview shows
+    the same "would be skipped" outcome instead of querying the whole sky.
     """
     from skyportal.utils.crossmatch import localization_moc, moc_ascii
 
     dateobs = params.pop("dateobs", None)
     credible_level = params.pop("credible_level", None)
+    max_radius_deg = params.pop("max_radius_deg", None)
     if not dateobs or params.get("moc_ascii"):
         return params
     dateobs = arrow.get(dateobs).naive
@@ -2022,6 +2026,26 @@ def with_event_region(session, user, params):
         if credible_level is not None
         else int(DEFAULTS["credible_level"])
     )
+
+    # Mirror the max_radius_deg gate that run_one_filter applies: if the
+    # localization is too broad the crossmatch service skips it entirely, so
+    # the preview should do the same rather than silently querying a huge MOC.
+    limit = (
+        float(max_radius_deg)
+        if max_radius_deg is not None
+        else float(DEFAULTS["max_radius_deg"])
+    )
+    uncapped_cone = search_cone(localization, credible_level=level)
+    if uncapped_cone is not None:
+        _, _, radius = uncapped_cone
+        if radius > limit:
+            raise ValueError(
+                f"Event {dateobs} localization bounds to {radius:.1f}° at the "
+                f"{level}% credible level, exceeding the {limit:.1f}° "
+                f"max_radius_deg limit — this event would be skipped by the "
+                f"crossmatch service."
+            )
+
     moc = localization_moc(localization, credible_level=level)
     if moc is None:
         raise ValueError(f"Event {dateobs} has a localization with no skymap.")

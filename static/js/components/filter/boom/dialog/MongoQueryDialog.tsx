@@ -42,6 +42,8 @@ import ReactJson from "react-json-view";
 import { makeStyles } from "tss-react/mui";
 import { useAppDispatch } from "../../../../types/hooks";
 import { useBoomFilterVersion } from "../../../../ducks/boom_filter";
+import { useGetFilterQuery } from "../../../../ducks/filter";
+import { useParams } from "react-router-dom";
 import {
   RunBoomFilterArg,
   useRunBoomFilterMutation,
@@ -165,6 +167,12 @@ const MongoQueryDialog = () => {
   const { classes } = useStyles();
 
   const { data: boomFilterVersion } = useBoomFilterVersion();
+  const { fid } = useParams();
+  const { data: spFilter } = useGetFilterQuery(fid ?? "", {
+    skip: !fid,
+  }) as any;
+  const gcnCrossmatchMaxRadius =
+    spFilter?.altdata?.gcn_crossmatch?.max_radius_deg;
   const filter_stream = boomFilterVersion?.stream?.name?.split(" ")[0];
   const survey = filter_stream?.toUpperCase() ?? "";
   const brokerId = Number(brokerFilterTargetId());
@@ -430,6 +438,12 @@ const MongoQueryDialog = () => {
         ? {
             dateobs: gcnEvent.dateobs,
             credible_level: credibleLevel ?? DEFAULT_CREDIBLE_LEVEL,
+            // Let the backend enforce the same max_radius_deg gate that
+            // the crossmatch service uses, so a broad localization shows
+            // as "would be skipped" instead of querying a huge MOC.
+            ...(gcnCrossmatchMaxRadius !== undefined
+              ? { max_radius_deg: gcnCrossmatchMaxRadius }
+              : {}),
           }
         : {}),
     };
