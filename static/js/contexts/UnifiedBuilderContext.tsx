@@ -1,4 +1,4 @@
-import React, { useState, createContext, useEffect } from "react";
+import React, { useState, createContext, useEffect, useMemo } from "react";
 import { useFilterManipulation, useFilterFactories } from "../hooks/useFilter";
 import { useDialogStates } from "../hooks/useDialog";
 import {
@@ -132,92 +132,143 @@ export const UnifiedBuilderProvider = ({
   const factories = useFilterFactories();
   const dialogs = useDialogStates();
 
-  const generateMongoQuery = () =>
-    compileFilterPipeline({
-      filters,
-      projectionFields,
-      schema,
-      fieldOptions,
-      customVariables,
-      customListVariables,
-      customSwitchCases,
-    });
-
-  const getFormattedMongoQuery = () => {
-    const pipeline = generateMongoQuery();
-    return formatMongoAggregation(pipeline);
-  };
-
-  const hasValidQuery = () => {
-    // Use localFilterData if it exists and has been modified, otherwise use filters
-    const dataToCheck =
-      hasBeenModified && localFilterData ? localFilterData : filters;
-    // Already a raw pipeline (active in boom); no need to re-run the
-    // block-tree validator over it.
-    if (isRawMongoPipeline(dataToCheck)) {
-      return true;
-    }
-    const pipeline = convertToMongoAggregation(
-      dataToCheck,
-      schema,
-      fieldOptions,
-      customVariables,
-      customListVariables,
-      customSwitchCases,
-      [], // No annotation fields for validation
-      false, // Not in annotation mode for validation
-    );
-    return isValidPipeline(pipeline);
-  };
-
-  const value = {
-    mode,
+  const generateMongoQuery = useMemo(() => {
+    let pipeline: any;
+    return () =>
+      (pipeline ??= compileFilterPipeline({
+        filters,
+        projectionFields,
+        schema,
+        fieldOptions,
+        customVariables,
+        customListVariables,
+        customSwitchCases,
+      }));
+  }, [
+    filters,
+    projectionFields,
     schema,
     fieldOptions,
-
-    filters: currentData,
-    setFilters: setCurrentData,
-    collapsedBlocks,
-    setCollapsedBlocks,
-    hasInitialized,
-    setHasInitialized,
-
-    // Local filter state management
-    localFilterData,
-    setLocalFilterData,
-    hasBeenModified,
-    setHasBeenModified,
-
-    // Projection fields state
-    projectionFields,
-    setProjectionFields,
-
-    // Custom data
-    customBlocks,
-    setCustomBlocks,
     customVariables,
-    setCustomVariables,
     customListVariables,
-    setCustomListVariables,
     customSwitchCases,
-    setCustomSwitchCases,
-    catalogLoaded,
-    catalogNames,
+  ]);
 
-    // Local filters updater (for filter mode)
-    localFiltersUpdater,
-    setLocalFiltersUpdater,
+  const getFormattedMongoQuery = useMemo(() => {
+    let text: string | undefined;
+    return () => (text ??= formatMongoAggregation(generateMongoQuery()));
+  }, [generateMongoQuery]);
 
-    // Spread hook functionalities
-    ...dataManipulation,
-    ...factories,
-    ...dialogs,
+  const hasValidQuery = useMemo(() => {
+    let valid: boolean | undefined;
+    const check = () => {
+      // Use localFilterData if it exists and has been modified, otherwise use filters
+      const dataToCheck =
+        hasBeenModified && localFilterData ? localFilterData : filters;
+      // Already a raw pipeline (active in boom); no need to re-run the
+      // block-tree validator over it.
+      if (isRawMongoPipeline(dataToCheck)) {
+        return true;
+      }
+      const pipeline = convertToMongoAggregation(
+        dataToCheck,
+        schema,
+        fieldOptions,
+        customVariables,
+        customListVariables,
+        customSwitchCases,
+        [], // No annotation fields for validation
+        false, // Not in annotation mode for validation
+      );
+      return isValidPipeline(pipeline);
+    };
+    return () => (valid ??= check());
+  }, [
+    hasBeenModified,
+    localFilterData,
+    filters,
+    schema,
+    fieldOptions,
+    customVariables,
+    customListVariables,
+    customSwitchCases,
+  ]);
 
-    // MongoDB aggregation functions
-    generateMongoQuery,
-    getFormattedMongoQuery,
-    hasValidQuery,
-  };
+  const value = useMemo(
+    () => ({
+      mode,
+      schema,
+      fieldOptions,
+
+      filters: currentData,
+      setFilters: setCurrentData,
+      collapsedBlocks,
+      setCollapsedBlocks,
+      hasInitialized,
+      setHasInitialized,
+
+      // Local filter state management
+      localFilterData,
+      setLocalFilterData,
+      hasBeenModified,
+      setHasBeenModified,
+
+      // Projection fields state
+      projectionFields,
+      setProjectionFields,
+
+      // Custom data
+      customBlocks,
+      setCustomBlocks,
+      customVariables,
+      setCustomVariables,
+      customListVariables,
+      setCustomListVariables,
+      customSwitchCases,
+      setCustomSwitchCases,
+      catalogLoaded,
+      catalogNames,
+
+      // Local filters updater (for filter mode)
+      localFiltersUpdater,
+      setLocalFiltersUpdater,
+
+      // Spread hook functionalities
+      ...dataManipulation,
+      ...factories,
+      ...dialogs,
+
+      // MongoDB aggregation functions
+      generateMongoQuery,
+      getFormattedMongoQuery,
+      hasValidQuery,
+    }),
+    [
+      mode,
+      schema,
+      fieldOptions,
+      currentData,
+      setCurrentData,
+      collapsedBlocks,
+      hasInitialized,
+      localFilterData,
+      hasBeenModified,
+      projectionFields,
+      customBlocks,
+      customVariables,
+      customListVariables,
+      customSwitchCases,
+      catalogLoaded,
+      catalogNames,
+      localFiltersUpdater,
+      dataManipulation,
+      factories,
+      dialogs,
+      generateMongoQuery,
+      getFormattedMongoQuery,
+      hasValidQuery,
+    ],
+  );
 
   return (
     <UnifiedBuilderContext.Provider value={value}>
