@@ -15,19 +15,18 @@ import DialogContent from "@mui/material/DialogContent";
 import DialogTitle from "@mui/material/DialogTitle";
 import IconButton from "@mui/material/IconButton";
 import Tooltip from "@mui/material/Tooltip";
-import Chip from "@mui/material/Chip";
 import CheckCircleIcon from "@mui/icons-material/CheckCircle";
 import RadioButtonUncheckedIcon from "@mui/icons-material/RadioButtonUnchecked";
 import TourIcon from "@mui/icons-material/Tour";
 import CloseIcon from "@mui/icons-material/Close";
+import ArrowForwardIcon from "@mui/icons-material/ArrowForward";
 
-import { showNotification } from "baselayer/components/Notifications";
 import {
   useGetProfileQuery,
   useUpdateUserPreferencesMutation,
 } from "../../ducks/profile";
 import { useGetGroupsQuery } from "../../ducks/groups";
-import { useRequestGroupAdmissionMutation } from "../../ducks/groupAdmissionRequests";
+import { useGetConfigQuery } from "../../ducks/config";
 import { useGetFiltersQuery } from "../../ducks/filter";
 import { useFetchSourcesQuery } from "../../ducks/sources";
 import { useGetRecentGcnEventsQuery } from "../../ducks/recentGcnEvents";
@@ -80,7 +79,6 @@ const useOnboardingTour = (steps: typeof TOUR_STEPS) => {
 };
 
 const useOnboarding = () => {
-  const dispatch = useAppDispatch();
   const { data: profile } = useGetProfileQuery();
   const { data: groups } = useGetGroupsQuery();
   const { data: filters } = useGetFiltersQuery();
@@ -90,12 +88,13 @@ const useOnboarding = () => {
     savedByCurrentUser: true,
   });
   const { data: recentGcnEvents } = useGetRecentGcnEventsQuery();
-  const [requestGroupAdmission, { isLoading: isJoining }] =
-    useRequestGroupAdmissionMutation();
 
   const profileDone =
     Boolean(profile?.first_name) && (profile?.affiliations?.length ?? 0) > 0;
-  const groupDone = (groups?.user ?? []).some((g: any) => !g.single_user_group);
+  const { data: config } = useGetConfigQuery();
+  const groupDone = (groups?.user ?? []).some(
+    (g: any) => !g.single_user_group && g.name !== config?.["publicGroupName"],
+  );
   const tokenDone = (profile?.tokens?.length ?? 0) > 0;
   const filterDone = ((filters as any[] | undefined)?.length ?? 0) > 0;
   const sourceDone = (sources?.totalMatches ?? 0) > 0;
@@ -119,34 +118,6 @@ const useOnboarding = () => {
   // The filter tour runs on a filter page; use the user's first filter.
   const firstFilterId = ((filters as any[] | undefined) ?? [])[0]?.id;
 
-  // Open groups to encourage joining: auto-accept (one click admits you),
-  // visible, not already a member, and whose required streams the user has.
-  const isSysadmin = permissions.includes("System admin");
-  const memberGroupIds = new Set((groups?.user ?? []).map((g: any) => g.id));
-  const userStreamIds = new Set(
-    ((profile as any)?.streams ?? []).map((s: any) => s.id),
-  );
-  const openGroups = ((groups?.all as any[] | null) ?? [])
-    .filter(
-      (g) =>
-        g.auto_accept_requests &&
-        !g.private &&
-        !g.single_user_group &&
-        !memberGroupIds.has(g.id) &&
-        (isSysadmin ||
-          (g.streams ?? []).every((s: any) => userStreamIds.has(s.id))),
-    )
-    .slice(0, 5);
-
-  const handleJoinGroup = async (group: any) => {
-    const { error } = await requestGroupAdmission({
-      userID: (profile as any)?.id,
-      groupID: group.id,
-    });
-    if (error) return;
-    dispatch(showNotification(`Joined ${group.name}.`));
-  };
-
   // `tour` names a PAGE_TOURS entry launched as a how-to on the destination.
   const checklist = [
     {
@@ -159,8 +130,9 @@ const useOnboarding = () => {
     {
       label: "Join a group",
       done: groupDone,
-      to: "/groups",
-      tour: "groups",
+      cta: true,
+      to: "/",
+      tour: "welcome",
       help: "Groups are how data is shared in SkyPortal — join or create one to see and share sources.",
     },
     {
@@ -265,9 +237,6 @@ const useOnboarding = () => {
     checklist: visibleChecklist,
     doneCount,
     total: tracked.length,
-    openGroups,
-    handleJoinGroup,
-    isJoining,
   };
 };
 
@@ -281,14 +250,14 @@ const OnboardingChecklist = ({
   onNavigate,
 }: OnboardingChecklistProps) => {
   const navigate = useNavigate();
-  const {
-    checklist,
-    doneCount,
-    total,
-    openGroups,
-    handleJoinGroup,
-    isJoining,
-  } = onboarding;
+  const { checklist, doneCount, total } = onboarding;
+  const cta = checklist.find(
+    (item) => (item as any).cta && !(item as any).done,
+  );
+  const open = (item: (typeof checklist)[number]) => {
+    onNavigate?.();
+    navigate(item.to, item.tour ? { state: { tour: item.tour } } : {});
+  };
 
   return (
     <>
@@ -308,30 +277,30 @@ const OnboardingChecklist = ({
           </Typography>
         </Box>
       )}
-      {openGroups.length > 0 && (
-        <Box sx={{ mb: 1.5 }} data-testid="tour-getting-started-open-groups">
-          <Typography variant="subtitle2" sx={{ mb: 0.75 }}>
-            Open groups to join
-          </Typography>
-          <Box sx={{ display: "flex", flexWrap: "wrap", gap: 0.75 }}>
-            {openGroups.map((group) => (
-              <Tooltip
-                key={group.id}
-                title={group.description || `Join ${group.name}`}
-              >
-                <Chip
-                  label={group.name}
-                  size="small"
-                  variant="outlined"
-                  clickable
-                  disabled={isJoining}
-                  onClick={() => handleJoinGroup(group)}
-                  data-testid={`join-open-group-${group.id}`}
-                />
-              </Tooltip>
-            ))}
+      {cta && (
+        <Button
+          fullWidth
+          variant="contained"
+          endIcon={<ArrowForwardIcon />}
+          onClick={() => open(cta)}
+          sx={{
+            mb: 1.5,
+            py: 1.25,
+            px: 2,
+            borderRadius: 2,
+            textTransform: "none",
+            justifyContent: "flex-start",
+            textAlign: "left",
+            "& .MuiButton-endIcon": { ml: "auto" },
+          }}
+        >
+          <Box>
+            <Box sx={{ fontWeight: 700 }}>{cta.label}</Box>
+            <Box sx={{ fontSize: "0.8rem", fontWeight: 400, opacity: 0.85 }}>
+              Required to access sources and candidates.
+            </Box>
           </Box>
-        </Box>
+        </Button>
       )}
       <List
         dense
@@ -339,47 +308,43 @@ const OnboardingChecklist = ({
         data-testid="tour-getting-started-checklist"
         sx={{ mx: -1 }}
       >
-        {checklist.map((item) => (
-          <ListItemButton
-            key={item.label}
-            alignItems="flex-start"
-            sx={{ px: 1, borderRadius: 2 }}
-            onClick={() => {
-              onNavigate?.();
-              navigate(
-                item.to,
-                item.tour ? { state: { tour: item.tour } } : {},
-              );
-            }}
-          >
-            <ListItemIcon sx={{ minWidth: 30, mt: 0.5 }}>
-              {(item as any).explore ? (
-                <TourIcon fontSize="small" sx={{ color: muted(0.54) }} />
-              ) : (item as any).done ? (
-                <CheckCircleIcon color="success" fontSize="small" />
-              ) : (
-                <RadioButtonUncheckedIcon
-                  fontSize="small"
-                  sx={{ color: muted(0.3) }}
-                />
-              )}
-            </ListItemIcon>
-            <ListItemText
-              primary={item.label}
-              secondary={item.help}
-              slotProps={{
-                primary: {
-                  sx: {
-                    fontWeight: 500,
-                    color: (item as any).done
-                      ? "text.secondary"
-                      : "text.primary",
+        {checklist
+          .filter((item) => item !== cta)
+          .map((item) => (
+            <ListItemButton
+              key={item.label}
+              alignItems="flex-start"
+              sx={{ px: 1, borderRadius: 2 }}
+              onClick={() => open(item)}
+            >
+              <ListItemIcon sx={{ minWidth: 30, mt: 0.5 }}>
+                {(item as any).explore ? (
+                  <TourIcon fontSize="small" sx={{ color: muted(0.54) }} />
+                ) : (item as any).done ? (
+                  <CheckCircleIcon color="success" fontSize="small" />
+                ) : (
+                  <RadioButtonUncheckedIcon
+                    fontSize="small"
+                    sx={{ color: muted(0.3) }}
+                  />
+                )}
+              </ListItemIcon>
+              <ListItemText
+                primary={item.label}
+                secondary={item.help}
+                slotProps={{
+                  primary: {
+                    sx: {
+                      fontWeight: 500,
+                      color: (item as any).done
+                        ? "text.secondary"
+                        : "text.primary",
+                    },
                   },
-                },
-              }}
-            />
-          </ListItemButton>
-        ))}
+                }}
+              />
+            </ListItemButton>
+          ))}
       </List>
     </>
   );

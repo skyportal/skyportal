@@ -31,6 +31,7 @@ import {
   useDeleteGroupUserMutation,
 } from "../../ducks/groups";
 import { useGetStreamsQuery } from "../../ducks/streams";
+import { useGetConfigQuery } from "../../ducks/config";
 
 const Group = () => {
   const [deleteGroup, { isLoading: isDeleting, isSuccess: isDeleted }] =
@@ -46,6 +47,7 @@ const Group = () => {
     skip: !id || isDeleting || isDeleted || isLeaving || hasLeft,
   });
   const { data: currentUser } = useGetProfileQuery();
+  const { data: config } = useGetConfigQuery();
   const { error: streamsError } = useGetStreamsQuery();
 
   const isAdmin = (aUser: any) =>
@@ -73,8 +75,8 @@ const Group = () => {
 
   const groupUsers: any[] = group["users"] ?? [];
   const membership = groupUsers.find((u) => u.id === currentUser.id);
-  const canLeave = membership != null && !group["single_user_group"];
-  const canScan = canLeave;
+  const canScan = membership != null && !group["single_user_group"];
+  const canLeave = canScan && group["name"] !== config?.["publicGroupName"];
   const isLastAdmin =
     membership?.admin && groupUsers.filter((u) => u.admin).length === 1;
 

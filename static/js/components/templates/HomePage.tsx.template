@@ -18,6 +18,7 @@ import {
   useUpdateUserPreferencesMutation,
 } from "../../ducks/profile";
 import { useGetGroupsQuery } from "../../ducks/groups";
+import WelcomeScreen from "../widget/WelcomeScreen";
 
 {# Only process widgets that are set to show on the homepage, or those that don't have a show property #}
 {%- set visible_widgets = {} -%}
@@ -225,6 +226,7 @@ const HomePage = () => {
   return (
     <>
       <Box ref={containerRef} sx={gridSx}>
+      <WelcomeScreen title="{{ app.title }}">
       {profile?.username && mounted && (
       <ResponsiveGridLayout
         key={String(onboardingDismissed)}
@@ -281,6 +283,7 @@ const HomePage = () => {
         {%- endfor %}
       </ResponsiveGridLayout>
       )}
+      </WelcomeScreen>
       </Box>
       {profile?.username && !isDefaultLayout && (
       <Tooltip title="Reset layout" placement="left">
