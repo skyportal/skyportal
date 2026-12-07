@@ -815,7 +815,7 @@ const CandidateList = () => {
             <Paper
               variant="outlined"
               sx={{
-                position: "sticky",
+                position: { xs: "static", sm: "sticky" },
                 top: appBarHeight,
                 zIndex: 3,
                 mb: 2,
@@ -917,6 +917,7 @@ const CandidateList = () => {
                   primary
                   size="small"
                   onClick={() => window.scrollTo({ top: 0 })}
+                  sx={{ display: { xs: "none", sm: "inline-flex" } }}
                 >
                   Back to top <ArrowUpward />
                 </Button>
