@@ -16,6 +16,7 @@ import DialogTitle from "@mui/material/DialogTitle";
 import { showNotification } from "baselayer/components/Notifications";
 import { useAppDispatch } from "../../types/hooks";
 import { useGetProfileQuery } from "../../ducks/profile";
+import { useGetConfigQuery } from "../../ducks/config";
 import { useLazyGetGroupQuery } from "../../ducks/group";
 import { useDeleteGroupUserMutation } from "../../ducks/groups";
 import {
@@ -70,9 +71,15 @@ const GroupList = ({
     permissions,
     groupAdmissionRequests,
   } = (useGetProfileQuery().data as any) ?? {};
+  const { data: config } = useGetConfigQuery();
 
   if (!groups?.length) return null;
-  const multiUserGroups = groups.filter((group) => !group.single_user_group);
+  const isSystemAdmin = (permissions ?? []).includes("System admin");
+  const multiUserGroups = groups.filter(
+    (group) =>
+      !group.single_user_group &&
+      (isSystemAdmin || group.name !== config?.["publicGroupName"]),
+  );
 
   const getLink = (group: Group) =>
     linkToGroupSources ? `/group_sources/${group.id}` : `/group/${group.id}`;
@@ -116,7 +123,6 @@ const GroupList = ({
       (request: any) =>
         request.group_id === group.id && request.status === status,
     );
-  const isSystemAdmin = (permissions ?? []).includes("System admin");
   const userStreamIDs = new Set(
     (userStreams ?? []).map((stream: any) => stream.id),
   );
