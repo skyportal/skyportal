@@ -1068,6 +1068,7 @@ def test_crossmatch_does_not_search_localizations_wider_than_the_skip_radius(
     monkeypatch,
 ):
     dateobs, _, ra, dec = crossmatch_event
+    filter_id = crossmatch_filter.id
     obj_id = _unique_id("XM_wide")
     recorded = {}
     _stub_provider(
@@ -1091,7 +1092,7 @@ def test_crossmatch_does_not_search_localizations_wider_than_the_skip_radius(
             )
             .where(
                 Localization.dateobs == dateobs,
-                GcnEventCrossmatchState.filter_id == crossmatch_filter.id,
+                GcnEventCrossmatchState.filter_id == filter_id,
             )
         )
     assert status == "skipped", status
