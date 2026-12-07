@@ -1144,7 +1144,8 @@ const SourceTable = ({
               .filter((group: any) => group.active)
               .map((group: any) => (
                 <Chip
-                  label={group.name.substring(0, 15)}
+                  label={group.name}
+                  title={group.name}
                   key={group.id}
                   size="small"
                   onClick={() => navigate(`/group/${group.id}`)}

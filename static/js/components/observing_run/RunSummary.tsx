@@ -443,7 +443,7 @@ const RunSummary = ({ route }: RunSummaryProps) => {
       renderCell: ({ row }: any) => (
         <Box sx={{ display: "flex", flexWrap: "wrap", gap: 0.5 }}>
           {row.accessible_group_names?.map((name: string) => (
-            <Chip label={name.substring(0, 15)} size="small" key={name} />
+            <Chip label={name} title={name} size="small" key={name} />
           ))}
         </Box>
       ),

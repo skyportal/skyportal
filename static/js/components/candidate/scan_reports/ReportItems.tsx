@@ -145,7 +145,8 @@ const ReportItem = ({ reportId, isMultiGroup }: ReportItemProps) => {
                     {reportItem.data.saved_info.map(
                       (info: any, index: number) => (
                         <Chip
-                          label={info.group.substring(0, 15)}
+                          label={info.group}
+                          title={info.group}
                           size="small"
                           key={index}
                         />
@@ -157,7 +158,8 @@ const ReportItem = ({ reportId, isMultiGroup }: ReportItemProps) => {
                   {reportItem.data.groups_saved_to?.map(
                     (groupName: string, index: number) => (
                       <Chip
-                        label={groupName.substring(0, 15)}
+                        label={groupName}
+                        title={groupName}
                         size="small"
                         key={index}
                       />
