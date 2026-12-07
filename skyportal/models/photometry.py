@@ -519,6 +519,7 @@ class Photometry(conesearch_alchemy.Point, Base):
             "notes": serialize_photometry["validations"][0].get("notes", "")
             if serialize_photometry.get("validations")
             else "",
+            "magsys": "ab"
         }
 
 
