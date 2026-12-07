@@ -6,6 +6,8 @@ import Plotly from "plotly.js-basic-dist";
 import createPlotlyComponent from "react-plotly.js/factory";
 
 import Slider from "@mui/material/Slider";
+import Switch from "@mui/material/Switch";
+import FormControlLabel from "@mui/material/FormControlLabel";
 import TextField from "@mui/material/TextField";
 import Typography from "@mui/material/Typography";
 import Tabs from "@mui/material/Tabs";
@@ -18,6 +20,7 @@ import { useGetAnalysesQuery } from "../../ducks/source";
 import {
   buildModelSpectrumTraces,
   describeFit,
+  fluxAxisTitle,
   formatObservedAt,
   ModelSpectrumFit,
   spectrumKey,
@@ -131,6 +134,7 @@ const SpectraPlot = ({
   const [vExpInput, setVExpInput] = useState<any>(0);
   const [redshiftInput, setRedshiftInput] = useState<any>(redshift || 0);
   const [smoothingInput, setSmoothingInput] = useState<any>(0);
+  const [rawFlux, setRawFlux] = useState(false);
   const [customWavelengthInput, setCustomWavelengthInput] = useState<any>(0);
 
   const [specStats, setSpecStats] = useState<any>(null);
@@ -248,7 +252,7 @@ const SpectraPlot = ({
   }, []);
 
   const prepareSpectra = useCallback(
-    (spectraData: any[], spectrumTypes: any[]) => {
+    (spectraData: any[], spectrumTypes: any[], raw = false) => {
       const stats: any = {};
       spectrumTypes.forEach((type) => {
         stats[type] = {
@@ -262,17 +266,17 @@ const SpectraPlot = ({
           let normfac = Math.abs(median(spectrum.fluxes));
           normfac = normfac !== 0.0 ? normfac : 1e-20;
 
-          const fluxes_normed = spectrum.fluxes.map(
-            (flux: number) => flux / normfac,
+          const fluxes_plotted = spectrum.fluxes.map(
+            (flux: number) => flux / (raw ? 1 : normfac),
           );
 
           // Filter out NaN values efficiently
           const validIndices = [];
-          for (let i = 0; i < fluxes_normed.length; i++) {
+          for (let i = 0; i < fluxes_plotted.length; i++) {
             if (
-              fluxes_normed[i] != null &&
+              fluxes_plotted[i] != null &&
               spectrum.wavelengths[i] != null &&
-              !Number.isNaN(fluxes_normed[i]) &&
+              !Number.isNaN(fluxes_plotted[i]) &&
               !Number.isNaN(spectrum.wavelengths[i])
             ) {
               validIndices.push(i);
@@ -282,16 +286,14 @@ const SpectraPlot = ({
           if (validIndices.length === 0) return null;
 
           const wavelengths = validIndices.map((i) => spectrum.wavelengths[i]);
-          const fluxes = validIndices.map((i) => fluxes_normed[i]);
+          const fluxes = validIndices.map((i) => fluxes_plotted[i]);
 
           // Pre-compute hover text
           const text = wavelengths.map(
             (wavelength, index) =>
-              `Wavelength: ${wavelength?.toFixed(3)}<br>Flux: ${fluxes[
-                index
-              ]?.toFixed(3)}<br>Telescope: ${
-                spectrum.telescope_name
-              }<br>Instrument: ${
+              `Wavelength: ${wavelength?.toFixed(3)}<br>Flux: ${
+                raw ? fluxes[index]?.toPrecision(4) : fluxes[index]?.toFixed(3)
+              }<br>Telescope: ${spectrum.telescope_name}<br>Instrument: ${
                 spectrum.instrument_name
               }<br>Observed at (UTC): ${spectrum.observed_at}<br>PI: ${
                 spectrum.pi || ""
@@ -340,7 +342,8 @@ const SpectraPlot = ({
 
           return {
             ...spectrum,
-            fluxes_normed: fluxes,
+            normfac,
+            fluxes_plotted: fluxes,
             wavelengths,
             text,
           };
@@ -430,8 +433,8 @@ const SpectraPlot = ({
           x: spectrum.wavelengths,
           y:
             smoothingValue === 0
-              ? spectrum.fluxes_normed
-              : smoothing_func([...spectrum.fluxes_normed], smoothingValue),
+              ? spectrum.fluxes_plotted
+              : smoothing_func([...spectrum.fluxes_plotted], smoothingValue),
           text: spectrum.text,
           name,
           legendgroup: `${spectrum.id}`,
@@ -469,7 +472,7 @@ const SpectraPlot = ({
           dataType: "SpectrumNoSmooth",
           spectrumId: spectrum.id,
           x: spectrum.wavelengths,
-          y: spectrum.fluxes_normed,
+          y: spectrum.fluxes_plotted,
           name,
           legendgroup: `${spectrum.id}`,
           line: {
@@ -592,10 +595,19 @@ const SpectraPlot = ({
   useEffect(() => {
     const spectrumTypes = findTypes(spectra);
     setTypes(spectrumTypes);
-    const [newSpectra, newSpecStats] = prepareSpectra(spectra, spectrumTypes);
+    const [newSpectra, newSpecStats] = prepareSpectra(
+      spectra,
+      spectrumTypes,
+      rawFlux,
+    );
     setSpecStats(newSpecStats);
     setData(newSpectra);
-  }, [spectra, findTypes, prepareSpectra]);
+  }, [spectra, findTypes, prepareSpectra, rawFlux]);
+
+  // The two flux scales differ by orders of magnitude, so refit the y range.
+  useEffect(() => {
+    setLayoutReset((prev) => prev + 1);
+  }, [rawFlux]);
 
   // Effect for updating spectrum traces and line traces (full recreation)
   useEffect(() => {
@@ -616,12 +628,28 @@ const SpectraPlot = ({
           dash: fitStyles.get(f.id as string | number)!.dash,
           width: f.id === highlightedFit ? 3 : 2,
         }));
-      const modelTraces = buildModelSpectrumTraces(shownFits, (i) => {
-        const { color } = fitStyles.get(shownFits[i]!.id as string | number)!;
-        return highlightedFit !== null && shownFits[i]!.id !== highlightedFit
-          ? alpha(color, 0.2)
-          : color;
-      });
+      // In raw mode a model returns to the flux of the spectrum it was fitted
+      // against, or to the median of the plotted spectra if that one is not shown.
+      const plotted = data.filter((s: any) => s.type === types[tabIndex]);
+      const scaleOf = rawFlux
+        ? (fit: ModelSpectrumFit) =>
+            plotted.find(
+              (s: any) =>
+                fit.sourceKey &&
+                spectrumKey(s.instrument_name, s.observed_at) === fit.sourceKey,
+            )?.normfac ??
+            (plotted.length ? median(plotted.map((s: any) => s.normfac)) : 1)
+        : undefined;
+      const modelTraces = buildModelSpectrumTraces(
+        shownFits,
+        (i) => {
+          const { color } = fitStyles.get(shownFits[i]!.id as string | number)!;
+          return highlightedFit !== null && shownFits[i]!.id !== highlightedFit
+            ? alpha(color, 0.2)
+            : color;
+        },
+        scaleOf,
+      );
       setPlotData([...traces, ...lineTraces, ...modelTraces]);
     }
   }, [
@@ -646,34 +674,35 @@ const SpectraPlot = ({
       // Create a Map for O(1) spectrum lookup instead of repeated O(n) find calls
       const spectrumMap = new Map(data.map((s: any) => [s.id, s]));
 
-      const updatedPlotData = plotData.map((trace: any) => {
-        if (trace.dataType === "Spectrum") {
-          const spectrum: any = spectrumMap.get(trace.spectrumId);
-          if (spectrum) {
+      const updatePlotData = (current: any[]) =>
+        current.map((trace: any) => {
+          if (trace.dataType === "Spectrum") {
+            const spectrum: any = spectrumMap.get(trace.spectrumId);
+            if (spectrum) {
+              return {
+                ...trace,
+                y: shouldSmooth
+                  ? smoothing_func([...spectrum.fluxes_plotted], smoothingValue)
+                  : spectrum.fluxes_plotted,
+              };
+            }
+          } else if (trace.dataType === "SpectrumNoSmooth") {
+            // Find the corresponding main spectrum trace to check visibility
+            const mainTrace = current.find(
+              (t: any) =>
+                t.dataType === "Spectrum" && t.spectrumId === trace.spectrumId,
+            );
             return {
               ...trace,
-              y: shouldSmooth
-                ? smoothing_func([...spectrum.fluxes_normed], smoothingValue)
-                : spectrum.fluxes_normed,
+              visible:
+                shouldSmooth &&
+                mainTrace?.visible !== "legendonly" &&
+                mainTrace?.visible !== false,
             };
           }
-        } else if (trace.dataType === "SpectrumNoSmooth") {
-          // Find the corresponding main spectrum trace to check visibility
-          const mainTrace = plotData.find(
-            (t: any) =>
-              t.dataType === "Spectrum" && t.spectrumId === trace.spectrumId,
-          );
-          return {
-            ...trace,
-            visible:
-              shouldSmooth &&
-              mainTrace?.visible !== "legendonly" &&
-              mainTrace?.visible !== false,
-          };
-        }
-        return trace;
-      });
-      setPlotData(updatedPlotData);
+          return trace;
+        });
+      setPlotData(updatePlotData);
     }
   }, [smoothingInput, data]);
 
@@ -683,55 +712,58 @@ const SpectraPlot = ({
       const redshift_val = parseFloat(redshiftInput) || 0;
       const vExp_val = parseFloat(vExpInput) || 0;
 
-      const updatedPlotData = plotData.map((trace: any) => {
-        if (trace.dataType !== "spectraLine") return trace;
+      const updatePlotData = (current: any[]) =>
+        current.map((trace: any) => {
+          if (trace.dataType !== "spectraLine") return trace;
 
-        if (trace.name === "Custom Wavelength") {
-          let value = parseFloat(customWavelengthInput) || 0;
-          const redshiftedX = value * (1 + redshift_val);
-          const shiftedX = redshiftedX / (1 + vExp_val / C);
+          if (trace.name === "Custom Wavelength") {
+            let value = parseFloat(customWavelengthInput) || 0;
+            const redshiftedX = value * (1 + redshift_val);
+            const shiftedX = redshiftedX / (1 + vExp_val / C);
 
-          return {
-            ...trace,
-            x: Array(100).fill(shiftedX),
-            visible: value !== 0,
-            hovertemplate: `Name: Custom Wavelength<br>Wavelength: ${value?.toFixed(
-              3,
-            )} Å<br>Redshifted Wavelength: ${(
-              value *
-              (1 + redshift_val)
-            )?.toFixed(3)} Å<extra></extra>`,
-          };
-        }
+            return {
+              ...trace,
+              x: Array(100).fill(shiftedX),
+              visible: value !== 0,
+              hovertemplate: `Name: Custom Wavelength<br>Wavelength: ${value?.toFixed(
+                3,
+              )} Å<br>Redshifted Wavelength: ${(
+                value *
+                (1 + redshift_val)
+              )?.toFixed(3)} Å<extra></extra>`,
+            };
+          }
 
-        const originalLine = allLines.find(
-          (line: any) => trace.name === line.name,
-        );
-        if (originalLine) {
-          const wavelength = parseFloat(trace.lineIdentifier.split("_").pop());
-          const redshiftedX =
-            (originalLine as any)?.fixed === true
-              ? wavelength
-              : wavelength * (1 + redshift_val);
-          const shiftedX =
-            (originalLine as any)?.fixed === true
-              ? wavelength
-              : redshiftedX / (1 + vExp_val / C);
+          const originalLine = allLines.find(
+            (line: any) => trace.name === line.name,
+          );
+          if (originalLine) {
+            const wavelength = parseFloat(
+              trace.lineIdentifier.split("_").pop(),
+            );
+            const redshiftedX =
+              (originalLine as any)?.fixed === true
+                ? wavelength
+                : wavelength * (1 + redshift_val);
+            const shiftedX =
+              (originalLine as any)?.fixed === true
+                ? wavelength
+                : redshiftedX / (1 + vExp_val / C);
 
-          return {
-            ...trace,
-            x: Array(100).fill(shiftedX),
-            hovertemplate: `Name: ${
-              originalLine.name
-            }<br>Rest Wavelength: ${wavelength?.toFixed(
-              3,
-            )} Å<br>Wavelength: ${redshiftedX?.toFixed(3)} Å<extra></extra>`,
-          };
-        }
+            return {
+              ...trace,
+              x: Array(100).fill(shiftedX),
+              hovertemplate: `Name: ${
+                originalLine.name
+              }<br>Rest Wavelength: ${wavelength?.toFixed(
+                3,
+              )} Å<br>Wavelength: ${redshiftedX?.toFixed(3)} Å<extra></extra>`,
+            };
+          }
 
-        return trace;
-      });
-      setPlotData(updatedPlotData);
+          return trace;
+        });
+      setPlotData(updatePlotData);
     }
   }, [vExpInput, redshiftInput, customWavelengthInput, specStats, types]);
 
@@ -776,7 +808,12 @@ const SpectraPlot = ({
         ...axisTheme,
       },
       yaxis: {
-        title: { text: "Flux" },
+        title: {
+          text: fluxAxisTitle(
+            (data || []).filter((s: any) => s.type === spectrumType),
+            rawFlux,
+          ),
+        },
         side: "left",
         range: [...specStats[spectrumType].flux.range],
         ...BASE_LAYOUT,
@@ -837,6 +874,8 @@ const SpectraPlot = ({
     layoutReset,
     muiTheme,
     axisTheme,
+    data,
+    rawFlux,
   ]);
   /* eslint-enable react-hooks/exhaustive-deps */
 
@@ -1292,6 +1331,17 @@ const SpectraPlot = ({
               size="small"
             />
           </div>
+        </div>
+        <div className={classes.gridItem}>
+          <FormControlLabel
+            control={
+              <Switch
+                checked={rawFlux}
+                onChange={(e) => setRawFlux(e.target.checked)}
+              />
+            }
+            label="Raw flux (not normalized)"
+          />
         </div>
         <div className={classes.gridItem}>
           <Typography id="input-slider">Custom Wavelength</Typography>
