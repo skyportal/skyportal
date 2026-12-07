@@ -227,7 +227,6 @@ const GroupList = ({
   return (
     <>
       <StyledDataGrid
-        data-testid="tour-groups-list"
         rows={multiUserGroups}
         columns={columns}
         initialState={{ columns: { columnVisibilityModel: { id: false } } }}
@@ -237,8 +236,15 @@ const GroupList = ({
         }
         getRowClassName={(params: any) => (canOpen(params.row) ? "open" : "")}
         slots={{ toolbar: GroupListToolbar }}
-        slotProps={{ toolbar: { title, children } as any }}
-        sx={{ height: FULL_PAGE_HEIGHT, "& .open": { cursor: "pointer" } }}
+        slotProps={{
+          root: { "data-testid": "tour-groups-list" },
+          toolbar: { title, children } as any,
+        }}
+        sx={{
+          height: FULL_PAGE_HEIGHT,
+          "& .open": { cursor: "pointer" },
+          "& .MuiDataGrid-toolbar": { flex: "none", flexWrap: "wrap" },
+        }}
       />
       <Dialog
         fullWidth
