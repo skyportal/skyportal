@@ -2,6 +2,7 @@ import asyncio
 import functools
 import io
 import json
+import math
 import uuid
 import zipfile
 from datetime import timedelta
@@ -19,7 +20,7 @@ from baselayer.log import make_log
 from ..utils import http
 from ..utils.app import get_app_base_url
 from ..utils.naive_datetime import utcnow_naive
-from ..utils.offset import get_finding_chart
+from ..utils.offset import facility_parameters, get_finding_chart
 from . import FollowUpAPI
 from .interface import push_followup_refresh
 
@@ -33,6 +34,7 @@ GRATINGS = ["pg0700", "pg0900", "pg1300", "pg1800", "pg2300", "pg3000"]
 ORDER_BLOCKING_FILTERS = ["pc00000", "pc03200", "pc03400", "pc03850", "pc04600"]
 BINNINGS = ["1x1", "2x2", "3x3", "4x4"]
 TRANSPARENCIES = ["Clear", "Thin cloud", "Thick cloud", "Any"]
+OFFSET_STARS = ["k1", "k2", "k3"]
 
 SUBMISSION_POLL_SECONDS = 30
 
@@ -112,13 +114,31 @@ def block_code(request):
     )
 
 
-def offset_star_comment(request, star):
+def _separation(star):
+    return math.hypot(star["dra_arcsec"], star["ddec_arcsec"])
+
+
+def offset_star_slit_angle(payload, star):
+    angle = payload.get("position_angle")
+    if angle is None:
+        return _position_angle(star["pa"])
+    miss = _separation(star) * abs(math.sin(math.radians(angle - star["pa"])))
+    if miss > float(payload["slit_width"]) / 2:
+        raise ValueError(
+            f"At PA {angle} deg the slit misses the transient by {miss:.1f} arcsec: "
+            f"use {star['pa'] % 360:.1f} or {(star['pa'] + 180) % 360:.1f} deg "
+            f"with {star['name']}, or leave the angle empty."
+        )
+    return _position_angle(angle)
+
+
+def offset_star_comment(request, star, position_angle):
     ra, dec = _hmsdms(request.obj.ra, request.obj.dec)
-    separation = (star["dra_arcsec"] ** 2 + star["ddec_arcsec"] ** 2) ** 0.5
+    separation = _separation(star)
     return (
         f"Science target is the transient {request.obj.id} at {ra} {dec} (J2000). "
         f"Pointing is the Gaia offset star {star['name']} (G_RP {star['mag']:.2f}). "
-        f"With the slit at PA {_position_angle(star['pa'])} deg (fixed) the "
+        f"With the slit at PA {position_angle} deg (fixed) the "
         f"transient lies {separation:.1f} arcsec along the slit from the star "
         f"({star['dras']}, {star['ddecs']} from star to transient). Please centre "
         "the star on the slit and keep the PA as given."
@@ -139,7 +159,8 @@ def build_block_submission(request, offset_star=None, finding_chart_path=None):
         target_name = offset_star["name"]
         target_ra, target_dec = offset_star["ra"], offset_star["dec"]
         magnitude = offset_star["mag"]
-        position_angle, fixed = _position_angle(offset_star["pa"]), True
+        position_angle = offset_star_slit_angle(payload, offset_star)
+        fixed = True
     else:
         target_name = obj.id
         target_ra, target_dec = obj.ra, obj.dec
@@ -153,7 +174,11 @@ def build_block_submission(request, offset_star=None, finding_chart_path=None):
             position_angle = _position_angle(position_angle)
         fixed = payload.get("fixed_position_angle", True)
 
-    comments = [offset_star_comment(request, offset_star)] if offset_star else []
+    comments = (
+        [offset_star_comment(request, offset_star, position_angle)]
+        if offset_star
+        else []
+    )
     if payload.get("comment"):
         comments.append(payload["comment"].strip())
 
@@ -312,7 +337,9 @@ def build_block_submission(request, offset_star=None, finding_chart_path=None):
 async def build_archive(request):
     """The zip SALT takes: Blocks.xml and the SkyPortal finding chart."""
     obj = request.obj
-    use_offset_star = request.payload.get("use_offset_star", False)
+    payload = request.payload
+    use_offset_star = payload.get("use_offset_star", False)
+    # the Keck parameters number the stars as the source's finding chart does
     finder = await asyncio.to_thread(
         functools.partial(
             get_finding_chart,
@@ -322,26 +349,24 @@ async def build_archive(request):
             image_source="ps1" if obj.dec > -30 else "desi",
             fallback_image_source="dss",
             output_format="png",
-            how_many=3,
-            radius_degrees=2 / 60,
-            mag_limit=18,
-            mag_min=10,
-            min_sep_arcsec=2,
+            how_many=len(OFFSET_STARS),
+            **facility_parameters["Keck"],
         )
     )
     chart_ok = finder.get("success", False) and finder.get("data")
 
     offset_star = None
     if use_offset_star:
+        choice = payload.get("offset_star", OFFSET_STARS[0])
         stars = [
             s for s in finder.get("starlist", []) if s.get("dra_arcsec") is not None
         ]
-        if not chart_ok or not stars:
+        if not chart_ok or len(stars) <= OFFSET_STARS.index(choice):
             raise ValueError(
-                f"No offset star found for {obj.id}: "
-                f"{finder.get('reason') or 'no star in range'}"
+                f"No offset star {choice} found for {obj.id}: "
+                f"{finder.get('reason') or 'not enough stars in range'}"
             )
-        offset_star = stars[0]
+        offset_star = stars[OFFSET_STARS.index(choice)]
 
     chart_path = f"Included/{uuid.uuid4()}.png" if chart_ok else None
     blocks = build_block_submission(request, offset_star, chart_path)
@@ -704,7 +729,29 @@ class SALTAPI(FollowUpAPI):
                                 },
                             },
                         },
-                        {"properties": {"use_offset_star": {"enum": [True]}}},
+                        {
+                            "properties": {
+                                "use_offset_star": {"enum": [True]},
+                                "offset_star": {
+                                    "type": "string",
+                                    "title": "Offset star",
+                                    "description": (
+                                        "As on the finding chart for Keck: "
+                                        "k1 is the closest."
+                                    ),
+                                    "enum": OFFSET_STARS,
+                                    "default": OFFSET_STARS[0],
+                                },
+                                "position_angle": {
+                                    "type": ["number", "null"],
+                                    "title": "Slit position angle [deg]",
+                                    "description": (
+                                        "Empty for the slit through the star "
+                                        "and the transient."
+                                    ),
+                                },
+                            },
+                        },
                     ]
                 }
             },
@@ -759,6 +806,7 @@ class SALTAPI(FollowUpAPI):
         "max_lunar_phase": "Maximum lunar phase",
         "min_lunar_distance": "Minimum lunar distance",
         "max_seeing": "Maximum seeing",
-        "use_offset_star": "Offset star",
+        "use_offset_star": "Use offset star",
+        "offset_star": "Offset star",
         "position_angle": "Position angle",
     }
