@@ -332,6 +332,38 @@ async def _issue_state(http_session, url, headers, issue_id):
     return status["name"], status["id"] in closed
 
 
+async def _open_issue_for(http_session, url, headers, instrument, name):
+    """The id of an open issue for this target on this instrument, from any requester."""
+    params = {
+        "status_id": "open",
+        f"cf_{REDMINE_FIELDS['instrument']}": instrument,
+        "limit": 100,
+        "offset": 0,
+    }
+    while True:
+        async with http_session.get(
+            f"{url}/issues.json", params=params, headers=headers
+        ) as r:
+            content = await r.text()
+            if r.status != 200:
+                raise ValueError(f"Redmine returned status {r.status}: {content}")
+        page = json.loads(content)
+        # Objectname is not a filter on this Redmine, so it is matched here.
+        for issue in page["issues"]:
+            fields = {f["id"]: f.get("value") for f in issue.get("custom_fields", [])}
+            instruments = fields.get(REDMINE_FIELDS["instrument"]) or []
+            if not isinstance(instruments, list):
+                instruments = [instruments]
+            if (
+                fields.get(REDMINE_FIELDS["object_name"]) == name
+                and instrument in instruments
+            ):
+                return issue["id"]
+        params["offset"] += params["limit"]
+        if params["offset"] >= page["total_count"]:
+            return None
+
+
 def _number(value):
     return f"{float(value):g}"
 
@@ -389,7 +421,7 @@ def _issue_fields(request, script):
     ]
 
     return {
-        "subject": f"{name} (SkyPortal request {request.id})",
+        "subject": f"{name} ({cfg['app.title']} request {request.id})",
         "description": "\n".join(lines),
         "start_date": Time(payload["start_date"]).datetime.date().isoformat(),
         "due_date": Time(payload["end_date"]).datetime.date().isoformat(),
@@ -417,6 +449,18 @@ async def _sync_issue(request, session, script):
     body = {"issue": issue}
 
     async with aiohttp.ClientSession() as http_session:
+        if issue_id is None and not request.payload.get("open_duplicate_issue"):
+            name = request.payload.get("object_name") or request.obj_id
+            instrument = REDMINE_INSTRUMENTS[request.allocation.instrument.name]
+            duplicate = await _open_issue_for(
+                http_session, url, headers, instrument, name
+            )
+            if duplicate is not None:
+                raise ValueError(
+                    f"{url}/issues/{duplicate} is already open for {name} on"
+                    f" {instrument}. Tick 'Create a new issue even if one is"
+                    " already open' to submit anyway."
+                )
         async with http_session.request(
             method, issue_url, json=body, headers=headers
         ) as r:
@@ -637,6 +681,11 @@ class WENDELSTEINAPI(FollowUpAPI):
             "comment": {
                 "type": "string",
                 "title": "Note to the observer",
+            },
+            "open_duplicate_issue": {
+                "type": "boolean",
+                "title": "Create a new issue even if one is already open",
+                "default": False,
             },
         }
         for key, default in CONSTRAINT_DEFAULTS.items():
