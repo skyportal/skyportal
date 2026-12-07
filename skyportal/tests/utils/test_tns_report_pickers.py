@@ -71,7 +71,8 @@ def test_the_default_spectrum_prefers_a_source_over_a_host():
     session = _Session()
     pick_spectrum(session, USER, "ZTF26abc")
     assert _sql(session).endswith(
-        "ORDER BY spectra.type = 'source' DESC, spectra.observed_at DESC"
+        "ORDER BY spectra.type = 'source' DESC, spectra.observed_at DESC, "
+        "spectra.created_at DESC"
     )
 
 
