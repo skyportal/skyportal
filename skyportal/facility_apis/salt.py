@@ -1,4 +1,6 @@
 import asyncio
+import base64
+import binascii
 import functools
 import io
 import json
@@ -35,6 +37,12 @@ ORDER_BLOCKING_FILTERS = ["pc00000", "pc03200", "pc03400", "pc03850", "pc04600"]
 BINNINGS = ["1x1", "2x2", "3x3", "4x4"]
 TRANSPARENCIES = ["Clear", "Thin cloud", "Thick cloud", "Any"]
 OFFSET_STARS = ["k1", "k2", "k3"]
+FINDING_CHART_TYPES = {
+    "image/png": "png",
+    "image/jpeg": "jpg",
+    "application/pdf": "pdf",
+}
+MAX_FINDING_CHART_MB = 2
 
 SUBMISSION_POLL_SECONDS = 30
 
@@ -145,7 +153,7 @@ def offset_star_comment(request, star, position_angle):
     )
 
 
-def build_block_submission(request, offset_star=None, finding_chart_path=None):
+def build_block_submission(request, offset_star=None, finding_chart_paths=()):
     """Blocks.xml for one RSS long-slit block, in SALT's schema 6.2."""
     payload = request.payload
     obj = request.obj
@@ -256,8 +264,8 @@ def build_block_submission(request, offset_star=None, finding_chart_path=None):
     _el(salticam, "MinimumSN", 0)
     _el(salticam, "InCalibration", "false")
 
-    if finding_chart_path:
-        _el(_el(acquisition, "FindingChart"), "Path", finding_chart_path)
+    for path in finding_chart_paths:
+        _el(_el(acquisition, "FindingChart"), "Path", path)
     server_chart = _el(acquisition, "FindingChart")
     _el(server_chart, "ImageServer", "POSS2/UKSTU Red")
     _el(server_chart, "Comments", "Server-generated chart from POSS2/UKSTU Red")
@@ -334,11 +342,32 @@ def build_block_submission(request, offset_star=None, finding_chart_path=None):
     )
 
 
+def uploaded_finding_chart(data_url):
+    header, _, data = data_url.partition(",")
+    media_type = header.removeprefix("data:").split(";")[0]
+    if media_type not in FINDING_CHART_TYPES or ";base64" not in header:
+        raise ValueError("The finding chart must be a PNG, JPEG or PDF file.")
+    try:
+        chart = base64.b64decode(data, validate=True)
+    except binascii.Error:
+        raise ValueError("The finding chart could not be read.")
+    if len(chart) > MAX_FINDING_CHART_MB * 1024**2:
+        raise ValueError(
+            f"The finding chart is over {MAX_FINDING_CHART_MB} MB, the largest allowed."
+        )
+    return chart, FINDING_CHART_TYPES[media_type]
+
+
 async def build_archive(request):
-    """The zip SALT takes: Blocks.xml and the SkyPortal finding chart."""
+    """The zip SALT takes: Blocks.xml and the finding charts."""
     obj = request.obj
     payload = request.payload
     use_offset_star = payload.get("use_offset_star", False)
+    charts = {}
+    if payload.get("finding_chart"):
+        chart, extension = uploaded_finding_chart(payload["finding_chart"])
+        charts[f"Included/{uuid.uuid4()}.{extension}"] = chart
+
     # the Keck parameters number the stars as the source's finding chart does
     finder = await asyncio.to_thread(
         functools.partial(
@@ -368,14 +397,15 @@ async def build_archive(request):
             )
         offset_star = stars[OFFSET_STARS.index(choice)]
 
-    chart_path = f"Included/{uuid.uuid4()}.png" if chart_ok else None
-    blocks = build_block_submission(request, offset_star, chart_path)
+    if chart_ok:
+        charts[f"Included/{uuid.uuid4()}.png"] = finder["data"]
+    blocks = build_block_submission(request, offset_star, list(charts))
 
     archive = io.BytesIO()
     with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED) as z:
         z.writestr("Blocks.xml", blocks)
-        if chart_path:
-            z.writestr(chart_path, finder["data"])
+        for path, chart in charts.items():
+            z.writestr(path, chart)
     return archive.getvalue(), blocks.decode()
 
 
@@ -701,6 +731,15 @@ class SALTAPI(FollowUpAPI):
                     "title": "Acquire on an offset star",
                     "default": False,
                 },
+                "finding_chart": {
+                    "type": "string",
+                    "format": "data-url",
+                    "title": "Finding chart",
+                    "description": (
+                        f"PNG, JPEG or PDF up to {MAX_FINDING_CHART_MB} MB, "
+                        "sent along with the SkyPortal chart."
+                    ),
+                },
                 "comment": {
                     "type": "string",
                     "title": "Note to the observer",
@@ -793,7 +832,8 @@ class SALTAPI(FollowUpAPI):
     }
 
     ui_json_schema = {
-        "ui:order": ["*", "comment"],
+        "ui:order": ["*", "finding_chart", "comment"],
+        "finding_chart": {"ui:options": {"accept": ".png,.jpg,.jpeg,.pdf"}},
         "comment": {"ui:widget": "textarea"},
     }
 
@@ -809,4 +849,5 @@ class SALTAPI(FollowUpAPI):
         "use_offset_star": "Use offset star",
         "offset_star": "Offset star",
         "position_angle": "Position angle",
+        "finding_chart": "Finding chart",
     }

@@ -1,5 +1,8 @@
 import asyncio
+import base64
+import io
 import types
+import zipfile
 
 import pytest
 from lxml import etree
@@ -63,18 +66,31 @@ def test_angle_off_the_transient_is_refused():
         salt.build_block_submission(_request(position_angle=0), K1)
 
 
-def test_archive_uses_chosen_star(monkeypatch):
+def test_archive_uses_chosen_star_and_uploaded_chart(monkeypatch):
     starlist = [{"name": "ZTF26acfbavh", "ra": SN_RA, "dec": SN_DEC}, K1, K2]
     monkeypatch.setattr(
         salt,
         "get_finding_chart",
         lambda **kwargs: {"success": True, "data": b"generated", "starlist": starlist},
     )
-    request = _request(offset_star="k2")
+    uploaded = base64.b64encode(b"uploaded").decode()
+    request = _request(
+        offset_star="k2",
+        finding_chart=f"data:image/png;name=finder.png;base64,{uploaded}",
+    )
 
-    _, blocks = asyncio.run(salt.build_archive(request))
+    archive, blocks = asyncio.run(salt.build_archive(request))
+
+    paths = [p.text for p in etree.fromstring(blocks.encode()).iter("Path")]
+    with zipfile.ZipFile(io.BytesIO(archive)) as z:
+        assert [z.read(path) for path in paths] == [b"uploaded", b"generated"]
     assert "<Name>ZTF26acfbavh_k2</Name>" in blocks
 
     request.payload["offset_star"] = "k3"
     with pytest.raises(ValueError, match="No offset star k3"):
         asyncio.run(salt.build_archive(request))
+
+
+def test_uploaded_chart_must_be_an_image_or_pdf():
+    with pytest.raises(ValueError, match="PNG, JPEG or PDF"):
+        salt.uploaded_finding_chart("data:text/plain;base64,aGk=")
