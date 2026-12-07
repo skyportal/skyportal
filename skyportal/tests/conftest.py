@@ -229,7 +229,11 @@ if (
     .scalar()
 ):
     DBSession.add(
-        User(username="testuser-cesium-ml-org", oauth_uid="testuser@cesium-ml.org")
+        User(
+            username="testuser-cesium-ml-org",
+            oauth_uid="testuser@cesium-ml.org",
+            preferences={"welcomeDone": True},
+        )
     )
     DBSession.commit()
 
