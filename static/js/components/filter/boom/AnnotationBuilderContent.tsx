@@ -24,7 +24,6 @@ import {
   useAnnotationBuilder,
 } from "../../../hooks/useContexts";
 import { getFieldOptionsWithVariable } from "../../../utils/conditionHelpers";
-import MongoQueryDialog from "./dialog/MongoQueryDialog";
 import MapAnnotationsDialog from "./dialog/MapAnnotationsDialog";
 import AutocompleteFields from "./condition/AutocompleteFields";
 import EquationPopover from "./EquationPopover";
@@ -583,8 +582,6 @@ const AnnotationBuilderContent = ({
           );
         }}
       />
-
-      <MongoQueryDialog />
     </Box>
   );
 };

@@ -20,6 +20,7 @@ import Alert from "@mui/material/Alert";
 import { UnifiedBuilderProvider } from "../../../contexts/UnifiedBuilderContext";
 import FilterBuilderContent from "./FilterBuilderContent";
 import AnnotationBuilderContent from "./AnnotationBuilderContent";
+import MongoQueryDialog from "./dialog/MongoQueryDialog";
 import BoomFilterFollowupConfig from "./BoomFilterFollowupConfig";
 import FilterVersionDiff from "./FilterVersionDiff";
 import FilterVersionHistory from "./FilterVersionHistory";
@@ -592,6 +593,7 @@ const BoomFilterPlugins = () => {
             />
           </Box>
         </Box>
+        <MongoQueryDialog />
       </UnifiedBuilderProvider>
       {tab === 1 && <GcnCrossmatchPlugin />}
     </Box>
