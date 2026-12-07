@@ -153,7 +153,7 @@ ingestion is consuming.
 
 - `GET/POST/PATCH/DELETE /api/brokers[/{id}]`, manage `Broker` records.
 - `GET /api/brokers/{id}/alerts`, query alerts by `objectId`, `candid`, or
-  `ra`/`dec`/`radius`. Records come back as the provider returns them, and
+  `ra`/`dec`/`radius` (at most 1 degree). Records come back as the provider returns them, and
   `jd_start`/`jd_end` apply only where the provider supports them.
 - `POST /api/brokers/{id}/alerts`, cone-search alerts around up to 100 named
   `positions` (`{name, ra, dec}`) with one `radius` of at most 60 arcsec, in a

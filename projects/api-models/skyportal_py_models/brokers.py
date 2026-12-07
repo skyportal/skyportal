@@ -563,6 +563,9 @@ class BrokerCredentialReplayResponse(BaseModel):
     )
 
 
+MAX_ALERT_SEARCH_RADIUS_ARCSEC = 3600.0
+
+
 class BrokerAlertsGetQuery(BaseModel):
     """Query parameters for searching a broker's alerts. Provider-specific ones
     (e.g. Lasair's requestType) pass through to the provider."""
@@ -577,13 +580,28 @@ class BrokerAlertsGetQuery(BaseModel):
     )
     ra: float | None = Field(default=None, description="RA in degrees.")
     dec: float | None = Field(default=None, description="Declination in degrees.")
-    radius: float | None = Field(default=None, description="Search radius.")
+    radius: float | None = Field(
+        default=None,
+        description=f"Search radius, at most {MAX_ALERT_SEARCH_RADIUS_ARCSEC:g} arcsec.",
+    )
     radius_units: Literal["deg", "arcmin", "arcsec"] | None = Field(
         default=None, description="Units of `radius`. Defaults to arcsec."
     )
     jd_start: float | None = Field(default=None, description="Earliest alert JD.")
     jd_end: float | None = Field(default=None, description="Latest alert JD.")
     survey: str | None = Field(default=None, description="Survey to query.")
+
+    @model_validator(mode="after")
+    def _check_radius(self):
+        if (
+            self.radius is not None
+            and self.radius * _ARCSEC_PER_UNIT[self.radius_units or "arcsec"]
+            > MAX_ALERT_SEARCH_RADIUS_ARCSEC
+        ):
+            raise ValueError(
+                f"radius must be at most {MAX_ALERT_SEARCH_RADIUS_ARCSEC:g} arcsec."
+            )
+        return self
 
 
 #: Positions one multi-position alert search may carry.
@@ -804,5 +822,6 @@ __all__ = [
     "DEFAULT_FILTERS_PER_PAGE",
     "MAX_ALERT_POSITIONS",
     "MAX_ALERT_POSITIONS_RADIUS_ARCSEC",
+    "MAX_ALERT_SEARCH_RADIUS_ARCSEC",
     "MAX_FILTERS_PER_PAGE",
 ]

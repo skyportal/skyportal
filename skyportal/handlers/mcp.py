@@ -24,7 +24,10 @@ from urllib.parse import quote, urlencode, urlsplit
 
 import jsonschema
 import sqlalchemy as sa
-from skyportal_py_models.brokers import MAX_ALERT_POSITIONS_RADIUS_ARCSEC
+from skyportal_py_models.brokers import (
+    MAX_ALERT_POSITIONS_RADIUS_ARCSEC,
+    MAX_ALERT_SEARCH_RADIUS_ARCSEC,
+)
 from tornado.httpclient import AsyncHTTPClient, HTTPRequest
 from tornado.ioloop import IOLoop
 
@@ -2156,7 +2159,10 @@ async def list_brokers(handler, args):
         "candid": _prop("string", "Candid of a single alert to fetch."),
         "ra": _prop("number", "RA of a positional search, in degrees."),
         "dec": _prop("number", "Declination of a positional search, in degrees."),
-        "radius": _prop("number", "Radius of a positional search."),
+        "radius": _prop(
+            "number",
+            f"Radius of a positional search, at most {MAX_ALERT_SEARCH_RADIUS_ARCSEC:g} arcsec.",
+        ),
         "radius_units": _prop(
             "string", "Units of radius: deg, arcmin or arcsec (default arcsec)."
         ),
