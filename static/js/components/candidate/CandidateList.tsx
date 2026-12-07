@@ -1,13 +1,5 @@
-import {
-  Fragment,
-  Suspense,
-  lazy,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-} from "react";
-import type { ReactNode } from "react";
+import { Suspense, lazy, useEffect, useMemo, useRef, useState } from "react";
+import type { MouseEvent, ReactNode } from "react";
 import type { Theme } from "@mui/material/styles";
 import Box from "@mui/material/Box";
 import Chip from "@mui/material/Chip";
@@ -23,6 +15,7 @@ import ArrowBackIcon from "@mui/icons-material/ArrowBack";
 import ArrowDownward from "@mui/icons-material/ArrowDownward";
 import ArrowForwardIcon from "@mui/icons-material/ArrowForward";
 import ArrowUpward from "@mui/icons-material/ArrowUpward";
+import FilterAltOutlinedIcon from "@mui/icons-material/FilterAltOutlined";
 import HelpOutlineIcon from "@mui/icons-material/HelpOutlineOutlined";
 import OpenInNewIcon from "@mui/icons-material/OpenInNew";
 import SortIcon from "@mui/icons-material/Sort";
@@ -253,65 +246,84 @@ const CandidateTabs = ({ candidate, filterGroups }: CandidateTabsProps) => {
   );
 };
 
-const MAX_FOUND_BY_CHIPS = 3;
+const filterLink = (credit: FoundByEntry) =>
+  credit.filter_id != null
+    ? { component: Link, to: `/filter/${credit.filter_id}`, clickable: true }
+    : {};
+
+type CreditGroup = [FoundByEntry, ...FoundByEntry[]];
+
+const BrokerCredit = ({ matches }: { matches: CreditGroup }) => {
+  const [expanded, setExpanded] = useState(false);
+  const { broker, url, broker_id } = matches[0];
+  const filters = matches.filter((credit) => credit.filter);
+  const single = filters.length === 1 ? filters[0] : null;
+
+  let label = broker;
+  let title = `Found by ${broker}`;
+  let action = {};
+  if (filters.length > 1) {
+    label = `${broker} · ${filters.length} filters`;
+    title = expanded ? "Hide filters" : `Show the ${broker} filters it passed`;
+    action = { onClick: () => setExpanded(!expanded) };
+  } else if (single) {
+    label = `${broker} · ${single.filter}`;
+    title = `Passed "${single.filter}" on ${broker}`;
+    action = filterLink(single);
+  } else if (broker_id != null) {
+    action = { component: Link, to: `/brokers/${broker_id}`, clickable: true };
+  }
+
+  return (
+    <>
+      <Tooltip title={title}>
+        <Chip
+          size="small"
+          variant="outlined"
+          color="primary"
+          icon={<FilterAltOutlinedIcon />}
+          label={label}
+          {...action}
+          {...(url && {
+            deleteIcon: (
+              <OpenInNewIcon sx={{ fontSize: "0.9rem !important" }} />
+            ),
+            onDelete: (event: MouseEvent) => {
+              event.preventDefault();
+              window.open(url, "_blank", "noopener,noreferrer");
+            },
+          })}
+        />
+      </Tooltip>
+      {expanded &&
+        filters.map((credit) => (
+          <Chip
+            key={credit.filter_id ?? credit.filter}
+            size="small"
+            variant="outlined"
+            label={credit.filter}
+            {...filterLink(credit)}
+          />
+        ))}
+    </>
+  );
+};
 
 const FoundBy = ({ credits }: { credits: FoundByEntry[] }) => {
-  const [expanded, setExpanded] = useState(false);
-  const byBroker = new Map<string, FoundByEntry[]>();
+  const byBroker = new Map<string, CreditGroup>();
   for (const credit of credits) {
-    const matches = byBroker.get(credit.broker);
-    if (matches) matches.push(credit);
-    else byBroker.set(credit.broker, [credit]);
+    const key = `${credit.broker}|${credit.url ?? ""}`;
+    const group = byBroker.get(key);
+    if (group) group.push(credit);
+    else byBroker.set(key, [credit]);
   }
   if (byBroker.size === 0) return null;
 
   return (
     <InfoRow label="Found by:">
-      {[...byBroker].map(([broker, matches]) => {
-        const filters = matches.filter((credit) => credit.filter);
-        const hiddenCount = filters.length - MAX_FOUND_BY_CHIPS;
-        const urls = [
-          ...new Set(matches.map((credit) => credit.url).filter(Boolean)),
-        ] as string[];
-        return (
-          <Fragment key={broker}>
-            <b>{broker}</b>
-            {(expanded ? filters : filters.slice(0, MAX_FOUND_BY_CHIPS)).map(
-              (credit) =>
-                credit.filter_id != null ? (
-                  <Chip
-                    key={credit.filter_id}
-                    size="small"
-                    label={credit.filter}
-                    component={Link}
-                    to={`/filter/${credit.filter_id}`}
-                    clickable
-                  />
-                ) : (
-                  <Chip
-                    key={credit.filter}
-                    size="small"
-                    label={credit.filter}
-                  />
-                ),
-            )}
-            {hiddenCount > 0 && (
-              <Chip
-                size="small"
-                variant="outlined"
-                color="primary"
-                label={expanded ? "Show less" : `+${hiddenCount} more`}
-                onClick={() => setExpanded(!expanded)}
-              />
-            )}
-            {urls.map((url) => (
-              <a key={url} href={url} target="_blank" rel="noopener noreferrer">
-                View on {broker}
-              </a>
-            ))}
-          </Fragment>
-        );
-      })}
+      {[...byBroker].map(([key, matches]) => (
+        <BrokerCredit key={key} matches={matches} />
+      ))}
     </InfoRow>
   );
 };
