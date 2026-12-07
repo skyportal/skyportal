@@ -72,10 +72,12 @@ def get_redshift_to_display(source):
     return redshift_display
 
 
-def get_photometry(source_id, group_ids, stream_ids, session):
+def get_photometry(source_id, group_ids, stream_ids, session, created_before=None):
     stmt = Photometry.select(session.user_or_token, mode="read").where(
         Photometry.obj_id == source_id
     )
+    if created_before is not None:
+        stmt = stmt.where(Photometry.created_at <= created_before)
 
     filters = []
     if group_ids:
@@ -101,22 +103,26 @@ def get_phot_stats(source_id, phot_stats, session):
     return fetched_phot_stats.to_dict() if fetched_phot_stats else None
 
 
-def get_spectroscopy(source_id, group_ids, session):
+def get_spectroscopy(source_id, group_ids, session, created_before=None):
     stmt = (
         Spectrum.select(session.user_or_token, mode="read")
         .where(Spectrum.obj_id == source_id)
         .join(Spectrum.instrument)
         .order_by(Instrument.name, Spectrum.observed_at.desc())
     )
+    if created_before is not None:
+        stmt = stmt.where(Spectrum.created_at <= created_before)
     if len(group_ids) > 0:
         stmt = stmt.where(Spectrum.groups.any(Group.id.in_(group_ids)))
     return [spec.to_dict_public() for spec in session.scalars(stmt).unique().all()]
 
 
-def get_classifications(source_id, group_ids, session):
+def get_classifications(source_id, group_ids, session, created_before=None):
     stmt = Classification.select(session.user_or_token, mode="read").where(
         Classification.obj_id == source_id
     )
+    if created_before is not None:
+        stmt = stmt.where(Classification.created_at <= created_before)
     if len(group_ids) > 0:
         stmt = stmt.where(Classification.groups.any(Group.id.in_(group_ids)))
     return [c.to_dict_public() for c in session.scalars(stmt).unique().all()]

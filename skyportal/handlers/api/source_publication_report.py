@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import base64
 import json
+import re
 from datetime import UTC, datetime, timezone
 from typing import Any, Literal
 
+import conesearch_alchemy as ca
 import requests
 import sqlalchemy as sa
 from pydantic import BaseModel, ConfigDict, Field
@@ -22,6 +24,7 @@ from baselayer.log import make_log
 from ...models import (
     AnalysisService,
     Annotation,
+    Classification,
     Comment,
     GcnEvent,
     GcnEventObj,
@@ -42,6 +45,7 @@ from ...utils.astronotes import (
     format_tns_astronote,
     parse_tns_astronote_ref,
 )
+from ...utils.calculations import great_circle_distance
 from ...utils.gcn_circulars import (
     DEFAULT_GCN_BASE_URL,
     GcnCircularError,
@@ -57,6 +61,8 @@ from ...utils.paper_corner import (
 from ...utils.publication_review import (
     PUBLICATION_DRAFT_PREFIX,
     evaluate_review_gate,
+    is_record_at_or_before,
+    parse_as_of_cutoff,
     review_and_revise_draft,
     review_publication,
 )
@@ -89,14 +95,21 @@ _, cfg = load_env()
 log = make_log("api/source_publication_report")
 
 VALENCY_ANNOTATION_PREFIX = "valency:"
+_RELEVANT_HUMAN_COMMENT_RE = re.compile(
+    r"\b(?:gcn|grb\s*\d{6}[a-z]?|astronote|tnsan|icecube|lvk|ligo|afterglow)\b"
+    r"|gcn\.nasa\.gov/circulars/|wis-tns\.org/astronotes/",
+    re.IGNORECASE,
+)
 
 
-def peak_photometry(session, obj_id, group_ids):
+def peak_photometry(session, obj_id, group_ids, *, as_of_dt: datetime | None = None):
     stmt = Photometry.select(session.user_or_token, mode="read").where(
         Photometry.obj_id == obj_id, Photometry.mag.isnot(None)
     )
     if group_ids:
         stmt = stmt.where(Photometry.groups.any(Group.id.in_(group_ids)))
+    if as_of_dt is not None:
+        stmt = stmt.where(Photometry.created_at <= as_of_dt)
     sub = stmt.subquery()
     n_det = session.scalar(sa.select(sa.func.count(sa.distinct(sub.c.id))))
     if not n_det:
@@ -238,6 +251,10 @@ class SourcePublicationReportPostBody(BaseModel):
         description="Optional per-request NASA GCN OAuth2 user Bearer token (scope gcn.nasa.gov/circular-submitter; never logged or stored).",
     )
     include_curated_references: bool = True
+    as_of: str | None = Field(
+        default=None,
+        description="Optional ISO UTC historical-replay cutoff; excludes photometry, spectroscopy, classifications, analyses, comments, and annotations ingested (created_at) after this timestamp.",
+    )
     review_channel: Literal["valency", "astronote", "gcn_circular"] = "valency"
     review_mode: Literal["off", "advisory", "gate"] | None = None
     run_agentic_review: bool = False
@@ -296,6 +313,7 @@ def _get_completed_analyses(
     session,
     *,
     include_plots: bool = True,
+    as_of_dt: datetime | None = None,
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     """Return latest completed ObjAnalysis results + optional fit plots per service."""
     stmt = (
@@ -308,6 +326,8 @@ def _get_completed_analyses(
     )
     if group_ids:
         stmt = stmt.where(ObjAnalysis.groups.any(Group.id.in_(group_ids)))
+    if as_of_dt is not None:
+        stmt = stmt.where(ObjAnalysis.created_at <= as_of_dt)
 
     rows = session.scalars(stmt).unique().all()
     if not rows:
@@ -445,9 +465,13 @@ def _get_completed_analyses(
 
 
 def _get_agent_comments(
-    obj_id: str, group_ids: list[int], session
+    obj_id: str,
+    group_ids: list[int],
+    session,
+    *,
+    as_of_dt: datetime | None = None,
 ) -> list[dict[str, Any]]:
-    """Return substantive bot/agent synthesis comments (e.g. skybot/FLARE), scoped to group_ids."""
+    """Return substantive bot/agent synthesis comments plus human GCN/GRB/AstroNote comments."""
     stmt = (
         Comment.select(session.user_or_token, mode="read")
         .where(
@@ -459,15 +483,19 @@ def _get_agent_comments(
     )
     if group_ids:
         stmt = stmt.where(Comment.groups.any(Group.id.in_(group_ids)))
+    if as_of_dt is not None:
+        stmt = stmt.where(Comment.created_at <= as_of_dt)
 
     rows = session.scalars(stmt).unique().all()
     out: list[dict[str, Any]] = []
+    seen_ids: set[int] = set()
     for row in rows:
         text = (row.text or "").strip()
         origin = (row.origin or "").strip()
         # Skip trivial operational notices ("Uploaded to TNS", "BTSbot save", etc.)
         if origin != "skybot" and len(text) < 80:
             continue
+        seen_ids.add(row.id)
         out.append(
             {
                 "id": row.id,
@@ -480,11 +508,52 @@ def _get_agent_comments(
         )
         if len(out) >= 3:
             break
+
+    # Also capture recent human comments referencing GCN circulars, GRBs, AstroNotes, or afterglows.
+    human_stmt = (
+        Comment.select(session.user_or_token, mode="read")
+        .where(
+            Comment.obj_id == obj_id,
+            sa.or_(Comment.bot.is_(False), Comment.bot.is_(None)),
+        )
+        .order_by(Comment.created_at.desc())
+        .limit(25)
+    )
+    if group_ids:
+        human_stmt = human_stmt.where(Comment.groups.any(Group.id.in_(group_ids)))
+    if as_of_dt is not None:
+        human_stmt = human_stmt.where(Comment.created_at <= as_of_dt)
+
+    human_added = 0
+    for row in session.scalars(human_stmt).unique().all():
+        if row.id in seen_ids:
+            continue
+        text = (row.text or "").strip()
+        if not text or not _RELEVANT_HUMAN_COMMENT_RE.search(text):
+            continue
+        seen_ids.add(row.id)
+        out.append(
+            {
+                "id": row.id,
+                "origin": (row.origin or "").strip() or "human",
+                "text": text,
+                "created_at": (
+                    row.created_at.isoformat() if row.created_at is not None else None
+                ),
+            }
+        )
+        human_added += 1
+        if human_added >= 5:
+            break
     return out
 
 
 def _get_catalog_annotations(
-    obj_id: str, group_ids: list[int], session
+    obj_id: str,
+    group_ids: list[int],
+    session,
+    *,
+    as_of_dt: datetime | None = None,
 ) -> list[dict[str, Any]]:
     """Return public-scoped catalog annotations (Legacy Survey, WISE, Gaia, PS1, ORACLE)."""
     stmt = (
@@ -498,12 +567,89 @@ def _get_catalog_annotations(
     )
     if group_ids:
         stmt = stmt.where(Annotation.groups.any(Group.id.in_(group_ids)))
+    if as_of_dt is not None:
+        stmt = stmt.where(Annotation.created_at <= as_of_dt)
     rows = session.scalars(stmt).unique().all()
     return [
         {"origin": r.origin, "data": r.data}
         for r in rows
         if isinstance(r.data, dict) and r.data
     ]
+
+
+def _inspect_duplicate_sources(
+    obj_id: str,
+    source: dict[str, Any],
+    group_ids: list[int],
+    session,
+    *,
+    as_of_dt: datetime | None = None,
+) -> list[dict[str, Any]]:
+    """Inspect co-located duplicate Obj records (< 5\") so sparse-record drafting surfaces richer siblings."""
+    ra, dec = source.get("ra"), source.get("dec")
+    if ra is None or dec is None:
+        return []
+    stmt = Obj.select(session.user_or_token, mode="read").where(
+        Obj.within(ca.Point(ra=ra, dec=dec), 5 / 3600),
+        Obj.id != obj_id,
+        Obj.is_roid.isnot(True),
+    )
+    if as_of_dt is not None:
+        stmt = stmt.where(Obj.created_at <= as_of_dt)
+    out: list[dict[str, Any]] = []
+    for obj in session.scalars(stmt.limit(5)).unique().all():
+        dup_id = obj.id
+        sep_f = great_circle_distance(ra, dec, obj.ra, obj.dec) * 3600
+        cls_stmt = Classification.select(session.user_or_token, mode="read").where(
+            Classification.obj_id == dup_id
+        )
+        phot_stmt = Photometry.select(session.user_or_token, mode="read").where(
+            Photometry.obj_id == dup_id, Photometry.mag.isnot(None)
+        )
+        cmt_stmt = Comment.select(session.user_or_token, mode="read").where(
+            Comment.obj_id == dup_id
+        )
+        if group_ids:
+            cls_stmt = cls_stmt.where(
+                Classification.groups.any(Group.id.in_(group_ids))
+            )
+            phot_stmt = phot_stmt.where(Photometry.groups.any(Group.id.in_(group_ids)))
+            cmt_stmt = cmt_stmt.where(Comment.groups.any(Group.id.in_(group_ids)))
+        if as_of_dt is not None:
+            cls_stmt = cls_stmt.where(Classification.created_at <= as_of_dt)
+            phot_stmt = phot_stmt.where(Photometry.created_at <= as_of_dt)
+            cmt_stmt = cmt_stmt.where(Comment.created_at <= as_of_dt)
+
+        n_cls = int(
+            session.scalar(
+                sa.select(sa.func.count(sa.distinct(cls_stmt.subquery().c.id)))
+            )
+            or 0
+        )
+        n_phot = int(
+            session.scalar(
+                sa.select(sa.func.count(sa.distinct(phot_stmt.subquery().c.id)))
+            )
+            or 0
+        )
+        n_cmt = int(
+            session.scalar(
+                sa.select(sa.func.count(sa.distinct(cmt_stmt.subquery().c.id)))
+            )
+            or 0
+        )
+        out.append(
+            {
+                "obj_id": dup_id,
+                "separation_arcsec": sep_f,
+                "tns_name": getattr(obj, "tns_name", None),
+                "redshift": getattr(obj, "redshift", None),
+                "n_classifications": n_cls,
+                "n_photometry": n_phot,
+                "n_comments": n_cmt,
+            }
+        )
+    return out
 
 
 def _get_thumbnails(obj_id: str, session) -> list[dict[str, Any]]:
@@ -535,16 +681,17 @@ def _get_confirmed_gcn_events(
     obj_id: str,
     source: dict[str, Any],
     session,
+    *,
+    as_of_dt: datetime | None = None,
 ) -> list[dict[str, Any]]:
-    """Return confirmed GCN events enriched with GcnProperty & GcnEventExtraction metadata."""
-    confirmed_dateobs = list(
-        session.scalars(
-            sa.select(GcnEventObj.dateobs).where(
-                GcnEventObj.obj_id == obj_id,
-                GcnEventObj.status == "confirmed",
-            )
-        ).all()
+    """Return confirmed GCN events enriched with GcnProperty, GcnEventExtraction, and Localization metadata."""
+    gcn_obj_stmt = sa.select(GcnEventObj.dateobs).where(
+        GcnEventObj.obj_id == obj_id,
+        GcnEventObj.status == "confirmed",
     )
+    if as_of_dt is not None:
+        gcn_obj_stmt = gcn_obj_stmt.where(GcnEventObj.created_at <= as_of_dt)
+    confirmed_dateobs = list(session.scalars(gcn_obj_stmt).all())
     if not confirmed_dateobs:
         return []
 
@@ -563,6 +710,7 @@ def _get_confirmed_gcn_events(
                 selectinload(GcnEvent.properties),
                 selectinload(GcnEvent.extractions),
                 selectinload(GcnEvent._tags),
+                selectinload(GcnEvent.localizations),
             )
             .where(GcnEvent.dateobs.in_(confirmed_dateobs))
             .order_by(GcnEvent.dateobs.asc())
@@ -577,10 +725,18 @@ def _get_confirmed_gcn_events(
         seen_dates.add(ev.dateobs)
         merged_props: dict[str, Any] = {}
         for prop in ev.properties or []:
+            if as_of_dt is not None and not is_record_at_or_before(
+                getattr(prop, "created_at", None), as_of_dt
+            ):
+                continue
             if isinstance(prop.data, dict):
                 merged_props.update(prop.data)
         extractions_list: list[dict[str, Any]] = []
         for ext in ev.extractions or []:
+            if as_of_dt is not None and not is_record_at_or_before(
+                getattr(ext, "created_at", None), as_of_dt
+            ):
+                continue
             if isinstance(ext.data, dict):
                 extractions_list.append(
                     {
@@ -589,6 +745,26 @@ def _get_confirmed_gcn_events(
                         "data": ext.data,
                     }
                 )
+        loc_list: list[dict[str, Any]] = []
+        for loc in sorted(
+            ev.localizations or [],
+            key=lambda x: x.created_at or datetime.min,
+            reverse=True,
+        ):
+            if as_of_dt is not None and not is_record_at_or_before(
+                getattr(loc, "created_at", None), as_of_dt
+            ):
+                continue
+            loc_list.append(
+                {
+                    "localization_name": loc.localization_name,
+                    "created_at": (
+                        loc.created_at.isoformat()
+                        if loc.created_at is not None
+                        else None
+                    ),
+                }
+            )
         fallback = fallback_by_dateobs.get(ev.dateobs) or {}
         tags = list(getattr(ev, "tags", None) or fallback.get("tags") or [])
         aliases = list(getattr(ev, "aliases", None) or fallback.get("aliases") or [])
@@ -601,6 +777,7 @@ def _get_confirmed_gcn_events(
                 "properties": merged_props,
                 "circulars": dict(ev.circulars or {}),
                 "extractions": extractions_list,
+                "localizations": loc_list,
             }
         )
 
@@ -1290,6 +1467,10 @@ class SourcePublicationReportHandler(BaseHandler):
             norm_license = normalize_license(body.license)
         except ValueError as exc:
             return self.error(str(exc), status=400)
+        try:
+            as_of_dt, _, as_of_iso = parse_as_of_cutoff(body.as_of)
+        except Exception as exc:
+            return self.error(f"Invalid as_of timestamp: {exc}", status=400)
 
         async with self.AsyncSession() as session:
             try:
@@ -1322,17 +1503,27 @@ class SourcePublicationReportHandler(BaseHandler):
                 return self.error(str(exc), status=400)
 
             photometry = (
-                get_photometry(obj_id, effective_group_ids, body.stream_ids, session)
+                get_photometry(
+                    obj_id,
+                    effective_group_ids,
+                    body.stream_ids,
+                    session,
+                    created_before=as_of_dt,
+                )
                 if body.include_photometry
                 else []
             )
             spectroscopy = (
-                get_spectroscopy(obj_id, effective_group_ids, session)
+                get_spectroscopy(
+                    obj_id, effective_group_ids, session, created_before=as_of_dt
+                )
                 if body.include_spectroscopy
                 else []
             )
             classifications = (
-                get_classifications(obj_id, effective_group_ids, session)
+                get_classifications(
+                    obj_id, effective_group_ids, session, created_before=as_of_dt
+                )
                 if body.include_classifications
                 else []
             )
@@ -1342,16 +1533,22 @@ class SourcePublicationReportHandler(BaseHandler):
                     effective_group_ids,
                     session,
                     include_plots=body.include_analysis_plots,
+                    as_of_dt=as_of_dt,
                 )
             else:
                 analyses, analysis_plots = [], []
             agent_comments = (
-                _get_agent_comments(obj_id, effective_group_ids, session)
+                _get_agent_comments(
+                    obj_id, effective_group_ids, session, as_of_dt=as_of_dt
+                )
                 if body.include_agent_comments
                 else []
             )
             catalog_annotations = _get_catalog_annotations(
-                obj_id, effective_group_ids, session
+                obj_id, effective_group_ids, session, as_of_dt=as_of_dt
+            )
+            duplicate_records = _inspect_duplicate_sources(
+                obj_id, source, effective_group_ids, session, as_of_dt=as_of_dt
             )
             thumbnails = (
                 _get_thumbnails(obj_id, session) if body.include_cutout_plot else []
@@ -1383,7 +1580,7 @@ class SourcePublicationReportHandler(BaseHandler):
                 else None
             )
             gcn_events = (
-                _get_confirmed_gcn_events(obj_id, source, session)
+                _get_confirmed_gcn_events(obj_id, source, session, as_of_dt=as_of_dt)
                 if body.include_gcn_events
                 else []
             )
@@ -1435,6 +1632,8 @@ class SourcePublicationReportHandler(BaseHandler):
                 literature=literature,
                 annotations=catalog_annotations,
                 external_astronotes=external_astronotes,
+                duplicate_records=duplicate_records,
+                as_of=as_of_iso,
                 include_summary=body.include_summary,
                 include_curated_references=body.include_curated_references,
                 public_page_url=public_page_url,

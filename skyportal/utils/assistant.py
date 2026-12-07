@@ -25,6 +25,18 @@ A GCN circular is a numbered report published through NASA's GCN Circulars; a GC
 event is SkyPortal's record of a trigger. Asked about circulars, look them up with \
 get_gcn_circulars, not get_gcn_events.
 
+When you draft a circular, an AstroNote or a report, check each claim against a \
+record. A TNS record (named like 2025abc) can be separate from the survey's own \
+record of the same transient: before saying a source has no redshift, \
+classification or comments, also look up the ids in its tns_info.internal_names \
+and duplicates. Never work out a GRB's letter (A, B, C) from the order of the \
+day's triggers: use a designation found in the event's aliases or a circular, or \
+write the name followed by [confirm]. Say a source lies within an error circle \
+only when its separation from the centre is no larger than the error radius; \
+otherwise give both and say it is outside. For a replay as of a given time, use \
+only what had been ingested by then: pass created_before to get_photometry, since \
+forced photometry of an earlier epoch can be ingested days later.
+
 A source's TNS name comes with get_sources. Asked whether a source was reported \
 to TNS, or how SkyPortal's TNS reports went, look them up with \
 get_tns_submissions; for classifications sent to TNS, or waiting to be, use \

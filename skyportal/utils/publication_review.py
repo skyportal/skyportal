@@ -29,6 +29,7 @@ from collections.abc import Callable
 from datetime import UTC, datetime
 from typing import Any
 
+import arrow
 import requests
 
 from .curated_references import format_curated_reference_block
@@ -63,6 +64,40 @@ _NORMAL_SN_IA_RE = re.compile(r"^(?:sn\s*)?ia(?:[\s-]*norm(?:al)?)?$")
 _AUTHOR_YEAR_RE = re.compile(
     r"\(([A-Z][A-Za-z\-]+(?:\s+(?:et\s+al\.|&\s+[A-Z][A-Za-z\-]+))?,?\s*(?:19|20)\d{2}[a-z]?)\)"
 )
+_GRB_DESIGNATION_RE = re.compile(r"\bGRB\s*(\d{6}[A-Z])\b")
+_WITHIN_ERROR_REGION_RE = re.compile(
+    r"\b(?:lies?|located|falls?|is|are|found|identified|detected|positioned|sits?)\s+"
+    r"(?:well\s+)?(?:within|inside)\s+(?:the\s+)?(?:[A-Za-z0-9\-/\"'.%]+\s+){0,5}"
+    r"(?:error|localization|localisation|uncertainty|xrt|bat|uvot|swift)\s*"
+    r"(?:region|circle|radius|box|area|contour|position)?\b"
+    r"|\b(?:within|inside)\s+(?:the\s+)?(?:[A-Za-z0-9\-/\"'.%]+\s+){0,4}"
+    r"(?:error|xrt|bat|uvot)\s+(?:region|circle|radius|box)\b",
+    re.IGNORECASE,
+)
+_NEGATION_PREFIX_RE = re.compile(
+    r"\b(?:not|outside|beyond|exceeds?|excluding|fails?\s+to\s+(?:lie|fall))\b",
+    re.IGNORECASE,
+)
+_INLINE_SEP_ARCSEC_RE = re.compile(
+    r"(?:angular\s+)?(?:separation|offset|distance)\s*(?:of|=|:|is|~|≈)?\s*(\d+(?:\.\d+)?)\s*(?:arcsec(?:onds?)?|\"|″)"
+    r"|(\d+(?:\.\d+)?)\s*(?:arcsec(?:onds?)?|\"|″)\s*(?:away\s+)?(?:from|offset\s+from)",
+    re.IGNORECASE,
+)
+_INLINE_ERR_RAD_ARCSEC_RE = re.compile(
+    r"(?:error\s+radius|r_err|uncertainty\s+radius)\s*(?:of|=|:|is|~|≈)?\s*(\d+(?:\.\d+)?)\s*(?:arcsec(?:onds?)?|\"|″)"
+    r"|(\d+(?:\.\d+)?)\s*(?:arcsec(?:onds?)?|\"|″)\s*(?:[A-Za-z0-9\-/]+\s+){0,2}"
+    r"(?:error|localization|localisation|uncertainty|xrt|bat|uvot)\s+(?:radius|circle|region)",
+    re.IGNORECASE,
+)
+_COMPARISON_PREFIX_RE = re.compile(
+    r"\b(?:like|similar\s+to|analogous\s+to|compared\s+(?:to|with)|comparable\s+to|"
+    r"resembling|such\s+as|e\.g\.|cf\.|as\s+in|unlike)\s*$",
+    re.IGNORECASE,
+)
+_PROVISIONAL_SUFFIX_RE = re.compile(
+    r"^\s*(?:\[|\()?\s*(?:confirm|tbd|unconfirmed|provisional|tentative)",
+    re.IGNORECASE,
+)
 
 _QUOTED_DATA_NOTICE = (
     "Blocks of the user message enclosed in <data-...> tags with a random suffix "
@@ -81,7 +116,9 @@ REFEREE_SYSTEM_PROMPT = (
     "caveats.\n\n"
     "Check strictly for:\n"
     "1. Data integrity & fact grounding: flag any number, date, coordinate, "
-    "magnitude, redshift, or instrument claim not supported by the verified facts.\n"
+    "magnitude, redshift, event name (e.g. unverified GRB letter suffix), "
+    "localization containment claim contradicting separation vs. error radius, "
+    "or instrument claim not supported by the verified facts.\n"
     "2. Astrophysical plausibility & alternative hypotheses: check whether "
     "implied luminosities, timescales, host offsets, and spectral features match "
     "the proposed classification (e.g., normal SN Ia with M < -20.8, nuclear AGN "
@@ -130,6 +167,90 @@ def _finite(val: Any) -> float | None:
         return f if math.isfinite(f) else None
     except (TypeError, ValueError):
         return None
+
+
+def parse_as_of_cutoff(
+    as_of: str | None,
+) -> tuple[datetime | None, float | None, str | None]:
+    """Parse an optional ISO 8601 UTC replay cutoff into (naive_utc_dt, mjd, iso_str)."""
+    if not as_of or not str(as_of).strip():
+        return None, None, None
+    parsed = arrow.get(str(as_of).strip()).to("UTC")
+    naive_dt = parsed.naive
+    mjd = (parsed.float_timestamp / 86400.0) + 40587.0
+    return naive_dt, mjd, parsed.isoformat()
+
+
+def is_record_at_or_before(
+    ts_val: Any,
+    cutoff_dt: datetime,
+    *,
+    allow_missing: bool = True,
+) -> bool:
+    """Return True if a timestamp (datetime or ISO string) is <= naive UTC cutoff_dt."""
+    if ts_val is None:
+        return allow_missing
+    try:
+        if isinstance(ts_val, datetime):
+            dt = (
+                ts_val.astimezone(UTC).replace(tzinfo=None)
+                if ts_val.tzinfo is not None
+                else ts_val
+            )
+        else:
+            dt = arrow.get(str(ts_val)).to("UTC").naive
+        return dt <= cutoff_dt
+    except Exception:
+        return allow_missing
+
+
+def filter_records_as_of(
+    records: list[dict[str, Any]],
+    cutoff_dt: datetime | None,
+    *,
+    after_dt: datetime | None = None,
+    timestamp_key: str = "created_at",
+    mjd_cutoff: float | None = None,
+    allow_missing_timestamp: bool = True,
+) -> list[dict[str, Any]]:
+    """Filter serialized SkyPortal records by ingestion timestamp (and optional observation MJD)."""
+    if cutoff_dt is None and after_dt is None and mjd_cutoff is None:
+        return records
+    out: list[dict[str, Any]] = []
+    for rec in records:
+        ts_val = rec.get(timestamp_key)
+        if cutoff_dt is not None and not is_record_at_or_before(
+            ts_val, cutoff_dt, allow_missing=allow_missing_timestamp
+        ):
+            continue
+        if after_dt is not None:
+            if ts_val is None:
+                if not allow_missing_timestamp:
+                    continue
+            else:
+                try:
+                    dt = (
+                        ts_val.astimezone(UTC).replace(tzinfo=None)
+                        if isinstance(ts_val, datetime) and ts_val.tzinfo is not None
+                        else (
+                            ts_val
+                            if isinstance(ts_val, datetime)
+                            else arrow.get(str(ts_val)).to("UTC").naive
+                        )
+                    )
+                    if dt < after_dt:
+                        continue
+                except Exception:
+                    if not allow_missing_timestamp:
+                        continue
+        if mjd_cutoff is not None and rec.get("mjd") is not None:
+            try:
+                if float(rec["mjd"]) > mjd_cutoff:
+                    continue
+            except (TypeError, ValueError):
+                pass
+        out.append(rec)
+    return out
 
 
 def _expand_citation_indices(token: str) -> list[int]:
@@ -191,6 +312,79 @@ def _collect_draft_text(payload: dict[str, Any]) -> str:
             if isinstance(val, str) and val.strip():
                 parts.append(val.strip())
     return "\n\n".join(parts)
+
+
+def _has_affirmative_within_error_claim(text: str) -> bool:
+    """Return True if prose affirmatively claims a source is within an error/localization region."""
+    for m in _WITHIN_ERROR_REGION_RE.finditer(text):
+        prefix = text[max(0, m.start() - 32) : m.start()]
+        if _NEGATION_PREFIX_RE.search(prefix):
+            continue
+        return True
+    return False
+
+
+def _collect_grounded_grb_names(facts: dict[str, Any]) -> set[str]:
+    """Extract all GRB YYMMDDR designations grounded in verified facts or literature."""
+    chunks: list[str] = []
+    for key in (
+        "event_name",
+        "primary_alias",
+        "event_label",
+        "facts_text",
+        "existing_summary",
+        "summary",
+    ):
+        val = facts.get(key)
+        if isinstance(val, str) and val:
+            chunks.append(val)
+    for key in ("aliases", "mentioned_event_names"):
+        for item in facts.get(key) or []:
+            chunks.append(str(item))
+    grb_prompt = facts.get("grb_prompt") or {}
+    if isinstance(grb_prompt, dict) and grb_prompt.get("grb_name"):
+        chunks.append(str(grb_prompt["grb_name"]))
+    for key in ("prior_circulars", "prior_gcn_circulars"):
+        for circ in facts.get(key) or []:
+            if isinstance(circ, dict) and circ.get("subject"):
+                chunks.append(str(circ["subject"]))
+    for ev in facts.get("gcn_events") or []:
+        if not isinstance(ev, dict):
+            continue
+        for a in ev.get("aliases") or []:
+            chunks.append(str(a))
+        for subj in (ev.get("circulars") or {}).values():
+            chunks.append(str(subj))
+    for cmt in facts.get("agent_comments") or []:
+        if isinstance(cmt, dict) and cmt.get("text"):
+            chunks.append(str(cmt["text"]))
+    for paper in facts.get("literature") or []:
+        if isinstance(paper, dict):
+            if paper.get("title"):
+                chunks.append(str(paper["title"]))
+            if paper.get("abstract"):
+                chunks.append(str(paper["abstract"]))
+    grounded: set[str] = set()
+    for chunk in chunks:
+        for m in _GRB_DESIGNATION_RE.finditer(chunk):
+            grounded.add(f"GRB {m.group(1)}")
+    return grounded
+
+
+def _extract_event_yymmdd_tokens(facts: dict[str, Any]) -> set[str]:
+    """Return YYMMDD date tokens associated with this event or source's GCN triggers."""
+    tokens: set[str] = set()
+    date_strings: list[str] = []
+    if facts.get("dateobs"):
+        date_strings.append(str(facts["dateobs"]))
+    for ev in facts.get("gcn_events") or []:
+        if isinstance(ev, dict) and ev.get("dateobs"):
+            date_strings.append(str(ev["dateobs"]))
+    for ds in date_strings:
+        m = re.match(r"20(\d{2})-(\d{2})-(\d{2})", ds.strip())
+        if m:
+            tokens.add(f"{m.group(1)}{m.group(2)}{m.group(3)}")
+    return tokens
 
 
 def run_deterministic_preflight(
@@ -386,6 +580,164 @@ def run_deterministic_preflight(
                         f"Fitter plausibility warning ({anl.get('service_name', 'analysis')})",
                         str(pw),
                         "Caveat or exclude the implausible fit parameters in the Interpretation section.",
+                    )
+                )
+
+        # Localization containment contradiction (structured facts OR inline prose)
+        if full_text and _has_affirmative_within_error_claim(full_text):
+            outside_offsets: list[tuple[str, dict[str, Any]]] = []
+            for lo in facts.get("localization_offsets") or []:
+                if isinstance(lo, dict) and lo.get("within_error_radius") is False:
+                    outside_offsets.append((str(facts.get("obj_id") or "source"), lo))
+            cands = [
+                c
+                for c in facts.get("candidates") or []
+                if isinstance(c, dict)
+                and str(c.get("status") or "").lower() != "rejected"
+                and isinstance(c.get("localization_offset"), dict)
+            ]
+            claims = [
+                s
+                for s in re.split(r"(?<=[.!?])\s+", full_text)
+                if _has_affirmative_within_error_claim(s)
+            ]
+            named = [
+                c
+                for c in cands
+                if any(
+                    n and str(n) in s
+                    for s in claims
+                    for n in (c.get("obj_id"), c.get("tns_name"))
+                )
+            ]
+            for cand in named or (cands if len(cands) == 1 else []):
+                lo = cand["localization_offset"]
+                if lo.get("within_error_radius") is False:
+                    outside_offsets.append(
+                        (str(cand.get("tns_name") or cand.get("obj_id")), lo)
+                    )
+            if outside_offsets:
+                label, lo = outside_offsets[0]
+                findings.append(
+                    _make_finding(
+                        "blocker",
+                        "data_integrity",
+                        f"Draft claims {label} lies within the error region, contradicting localization offset",
+                        f'{label} is offset by {lo["separation_arcsec"]:.2f}" from localization '
+                        f"{lo.get('localization_name', 'point localization')}, exceeding the "
+                        f'{lo["error_radius_arcsec"]:.2f}" error radius by {lo["excess_arcsec"]:.2f}".',
+                        "Revise prose to state accurately that the source lies marginally outside "
+                        "the error circle (reporting both separation and error radius), or cite "
+                        "the broader localization that encloses it.",
+                    )
+                )
+            else:
+                sep_vals = [
+                    float(m.group(1) or m.group(2))
+                    for m in _INLINE_SEP_ARCSEC_RE.finditer(full_text)
+                    if (m.group(1) or m.group(2))
+                ]
+                err_vals = [
+                    float(m.group(1) or m.group(2))
+                    for m in _INLINE_ERR_RAD_ARCSEC_RE.finditer(full_text)
+                    if (m.group(1) or m.group(2))
+                ]
+                if sep_vals and err_vals:
+                    min_sep = min(sep_vals)
+                    max_err = max(err_vals)
+                    if min_sep > max_err > 0:
+                        findings.append(
+                            _make_finding(
+                                "blocker",
+                                "data_integrity",
+                                "Self-contradictory localization containment claim",
+                                f"Draft claims the source lies within the error region while stating "
+                                f'an angular separation ({min_sep:g}") larger than the error radius '
+                                f'({max_err:g}").',
+                                "Resolve the geometric contradiction: state that the separation "
+                                "exceeds the quoted error radius rather than claiming it lies within.",
+                            )
+                        )
+
+        # Sparse duplicate source warning (e.g. drafting from 2025afws when ZTF25acgbeof is richer)
+        if "obj_id" in facts:
+            richer_dups = [
+                d
+                for d in (facts.get("duplicate_records") or [])
+                if isinstance(d, dict) and d.get("is_richer")
+            ]
+            if richer_dups:
+                dup_desc = "; ".join(
+                    (
+                        f"{d['obj_id']}"
+                        + (
+                            f" (z={d['redshift']:.4f}"
+                            if d.get("redshift") is not None
+                            else " ("
+                        )
+                        + (
+                            f", {d['n_classifications']} cls"
+                            if d.get("n_classifications")
+                            else ""
+                        )
+                        + (
+                            f", {d['n_photometry']} phot"
+                            if d.get("n_photometry")
+                            else ""
+                        )
+                        + ")"
+                    )
+                    .replace("(, ", "(")
+                    .replace(" ()", "")
+                    for d in richer_dups[:3]
+                )
+                findings.append(
+                    _make_finding(
+                        "major",
+                        "data_integrity",
+                        f"Co-located duplicate source record has richer metadata ({richer_dups[0]['obj_id']})",
+                        f"Drafted from {facts.get('obj_id')}, but co-located duplicate record(s) "
+                        f"contain additional redshift, classification, photometry, or comment data: "
+                        f"{dup_desc}.",
+                        f"Inspect and consider drafting from {richer_dups[0]['obj_id']} (or merge "
+                        "its verified metadata) before concluding measurements are absent.",
+                    )
+                )
+
+        # Ungrounded GRB designation (forbid inferring GRB YYMMDDR suffixes not in verified facts)
+        if full_text and facts:
+            grounded_grbs = _collect_grounded_grb_names(facts)
+            event_dates = _extract_event_yymmdd_tokens(facts)
+            ungrounded_grbs: list[str] = []
+            for m in _GRB_DESIGNATION_RE.finditer(full_text):
+                grb_code = m.group(1)
+                grb_name = f"GRB {grb_code}"
+                if grb_name in grounded_grbs or grb_name in ungrounded_grbs:
+                    continue
+                prefix = full_text[max(0, m.start() - 32) : m.start()]
+                suffix = full_text[m.end() : min(len(full_text), m.end() + 36)]
+                if _PROVISIONAL_SUFFIX_RE.search(suffix):
+                    continue
+                in_title = grb_name in title or grb_code in title
+                matches_event_date = grb_code[:6] in event_dates
+                is_comparison = bool(_COMPARISON_PREFIX_RE.search(prefix))
+                if (in_title or matches_event_date or not is_comparison) and (
+                    in_title
+                    or matches_event_date
+                    or facts.get("scope") == "gcn_event"
+                    or bool(facts.get("gcn_events"))
+                ):
+                    ungrounded_grbs.append(grb_name)
+            if ungrounded_grbs:
+                findings.append(
+                    _make_finding(
+                        "major",
+                        "data_integrity",
+                        f"Ungrounded GRB designation(s): {', '.join(ungrounded_grbs[:3])}",
+                        f"Draft names {', '.join(ungrounded_grbs[:3])}, which does not appear in "
+                        "verified GCN aliases, prior circulars, or source comments.",
+                        "Do not infer GRB letter suffixes (A/B/C) from trigger ordering; use the "
+                        "verified trigger UTC / alias from facts or mark the name [confirm].",
                     )
                 )
 

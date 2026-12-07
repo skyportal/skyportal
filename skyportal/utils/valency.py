@@ -34,6 +34,7 @@ from .curated_references import (
     prune_and_renumber_references,
     select_curated_references,
 )
+from .gcn_circulars import compute_localization_offset
 from .transient_diagnostics import (
     TDE_COMPARISON_SAMPLE,
     _extinction_a_over_ebv,
@@ -81,6 +82,11 @@ _SN_FBOT_CLASS_TOKENS = frozenset(
     }
 )
 _TDE_NUCLEAR_CLASS_TOKENS = frozenset({"tde", "tidal", "agn", "nuclear"})
+_COMMENT_GCN_CIRCULAR_RE = re.compile(
+    r"(?:gcn\.nasa\.gov/circulars/|gcn\s*(?:circular)?\s*#?)\s*(\d{4,6})\b",
+    re.IGNORECASE,
+)
+_COMMENT_GRB_NAME_RE = re.compile(r"\bGRB\s*(\d{6}[A-Z])\b")
 
 
 def _run_diagnostic(fn, *args, **kwargs):
@@ -2435,6 +2441,8 @@ def extract_source_facts(
     annotations: list[dict[str, Any]] | None = None,
     external_astronotes: list[dict[str, Any]] | None = None,
     host_properties: dict[str, Any] | None = None,
+    duplicate_records: list[dict[str, Any]] | None = None,
+    as_of: str | None = None,
     include_summary: bool = True,
     include_curated_references: bool = True,
     public_page_url: str | None = None,
@@ -2697,22 +2705,117 @@ def extract_source_facts(
             if isinstance(g.get("circulars"), dict)
             else {},
             "extractions": list(g.get("extractions") or [])[:10],
+            "localizations": list(g.get("localizations") or [])[:6],
         }
         for g in (gcn_events or [])
         if g.get("dateobs")
     ]
+    localization_offsets: list[dict[str, Any]] = []
+    if ra is not None and dec is not None:
+        seen_loc_keys: set[tuple[str, str]] = set()
+        for g in gcn_summaries:
+            ev_offsets = 0
+            for loc in g.get("localizations") or []:
+                loc_name = (
+                    loc.get("localization_name")
+                    if isinstance(loc, dict)
+                    else str(loc or "")
+                )
+                if not loc_name:
+                    continue
+                key = (g["dateobs"], str(loc_name))
+                if key in seen_loc_keys:
+                    continue
+                off = compute_localization_offset(str(loc_name), ra, dec)
+                if off is None:
+                    continue
+                seen_loc_keys.add(key)
+                localization_offsets.append(
+                    {
+                        "dateobs": g["dateobs"],
+                        "aliases": list(g.get("aliases") or []),
+                        **off,
+                    }
+                )
+                ev_offsets += 1
+                if ev_offsets >= 3:
+                    break
+
     prior_gcn_circulars_map: dict[int, str] = {}
+    mentioned_event_set: set[str] = set()
     for g in gcn_summaries:
+        for alias in g.get("aliases") or []:
+            for m in _COMMENT_GRB_NAME_RE.finditer(str(alias)):
+                mentioned_event_set.add(f"GRB {m.group(1)}")
         for cid_k, subj in (g.get("circulars") or {}).items():
             try:
                 cid_int = int(cid_k)
             except (TypeError, ValueError):
                 continue
-            prior_gcn_circulars_map.setdefault(cid_int, str(subj or "").strip())
+            subj_str = str(subj or "").strip()
+            prior_gcn_circulars_map.setdefault(cid_int, subj_str)
+            for m in _COMMENT_GRB_NAME_RE.finditer(subj_str):
+                mentioned_event_set.add(f"GRB {m.group(1)}")
+    for cmt in agent_comments or []:
+        cmt_text = str(cmt.get("text") or "")
+        cmt_origin = str(cmt.get("origin") or "comment")
+        for m in _COMMENT_GCN_CIRCULAR_RE.finditer(cmt_text):
+            try:
+                cid_int = int(m.group(1))
+            except ValueError:
+                continue
+            prior_gcn_circulars_map.setdefault(
+                cid_int, f"Referenced in source comment ({cmt_origin})"
+            )
+        for m in _COMMENT_GRB_NAME_RE.finditer(cmt_text):
+            mentioned_event_set.add(f"GRB {m.group(1)}")
     prior_gcn_circulars = [
         {"circular_id": cid, "subject": subj}
         for cid, subj in sorted(prior_gcn_circulars_map.items())
     ]
+    mentioned_event_names = sorted(mentioned_event_set)
+
+    raw_duplicates = (
+        duplicate_records
+        if duplicate_records is not None
+        else (source.get("duplicates") or [])
+    )
+    duplicate_summaries: list[dict[str, Any]] = []
+    seen_dup_ids: set[str] = set()
+    for dup in raw_duplicates or []:
+        if not isinstance(dup, dict):
+            continue
+        dup_id = str(dup.get("obj_id") or dup.get("id") or "").strip()
+        if not dup_id or dup_id == obj_id or dup_id in seen_dup_ids:
+            continue
+        sep_val = _finite(dup.get("separation_arcsec"))
+        if sep_val is None:
+            sep_val = _finite(dup.get("separation"))
+        if sep_val is not None and sep_val > 5.0:
+            continue
+        seen_dup_ids.add(dup_id)
+        dup_z = _finite(dup.get("redshift"))
+        dup_n_cls = int(dup.get("n_classifications") or 0)
+        dup_n_phot = int(dup.get("n_photometry") or 0)
+        dup_n_cmt = int(dup.get("n_comments") or 0)
+        is_richer = bool(
+            (redshift is None and dup_z is not None)
+            or (not class_summaries and dup_n_cls > 0)
+            or (dup_n_phot >= max(len(detections) * 2, len(detections) + 2))
+            or (not (agent_comments or []) and dup_n_cmt > 0)
+        )
+        duplicate_summaries.append(
+            {
+                "obj_id": dup_id,
+                "separation_arcsec": round(sep_val, 3) if sep_val is not None else None,
+                "tns_name": dup.get("tns_name") or None,
+                "redshift": dup_z,
+                "n_classifications": dup_n_cls,
+                "n_photometry": dup_n_phot,
+                "n_comments": dup_n_cmt,
+                "is_richer": is_richer,
+            }
+        )
     tns_astronote_ctx = extract_tns_astronote_context(
         source,
         comments=agent_comments,
@@ -3072,6 +3175,47 @@ def extract_source_facts(
             tag_str = f" [{', '.join(g['tags'][:4])}]" if g["tags"] else ""
             gcn_bits.append(f"{g['dateobs']}{alias_str}{tag_str}")
         lines.append("Associated GCN events: " + "; ".join(gcn_bits))
+
+    if localization_offsets:
+        lines.append("Associated GCN point-localization offsets:")
+        for lo in localization_offsets[:6]:
+            status_lbl = (
+                "within error radius"
+                if lo["within_error_radius"]
+                else f'OUTSIDE error radius by {lo["excess_arcsec"]:.2f}"'
+            )
+            lines.append(
+                f"  - {lo['dateobs']} ({lo['localization_name']}): "
+                f'offset={lo["separation_arcsec"]:.2f}" vs '
+                f'r_err={lo["error_radius_arcsec"]:.2f}" ({status_lbl})'
+            )
+
+    if duplicate_summaries:
+        lines.append(
+            "Co-located duplicate source records in SkyPortal (verify before concluding metadata is missing):"
+        )
+        for dup in duplicate_summaries[:5]:
+            dbits = [dup["obj_id"]]
+            if dup.get("separation_arcsec") is not None:
+                dbits.append(f'sep={dup["separation_arcsec"]:.2f}"')
+            if dup.get("tns_name"):
+                dbits.append(f"TNS={dup['tns_name']}")
+            if dup.get("redshift") is not None:
+                dbits.append(f"z={dup['redshift']:.4f}")
+            if dup.get("n_classifications"):
+                dbits.append(f"{dup['n_classifications']} classification(s)")
+            if dup.get("n_photometry"):
+                dbits.append(f"{dup['n_photometry']} phot")
+            if dup.get("n_comments"):
+                dbits.append(f"{dup['n_comments']} comment(s)")
+            tag = " [RICHER RECORD]" if dup.get("is_richer") else ""
+            lines.append("  - " + ", ".join(dbits) + tag)
+
+    if as_of:
+        lines.append(
+            f"Historical Replay Cutoff (as_of): {as_of} "
+            "(records ingested after this UTC timestamp are excluded)."
+        )
 
     if grb_prompt:
         gp_bits = []
@@ -3433,6 +3577,10 @@ def extract_source_facts(
         "spectroscopy": spec_summaries,
         "classifications": class_summaries,
         "gcn_events": gcn_summaries,
+        "localization_offsets": localization_offsets,
+        "duplicate_records": duplicate_summaries,
+        "mentioned_event_names": mentioned_event_names,
+        "as_of": as_of,
         "prior_gcn_circulars": prior_gcn_circulars,
         "prior_astronotes": prior_astronotes,
         "tns_remarks": tns_remarks,
