@@ -204,6 +204,7 @@ const InstrumentTable = ({
             },
           },
           pagination: { paginationModel: { pageSize: -1 } },
+          sorting: { sortModel: [{ field: "name", sort: "asc" }] },
         }}
         slots={{ toolbar: CustomToolbar }}
         showToolbar

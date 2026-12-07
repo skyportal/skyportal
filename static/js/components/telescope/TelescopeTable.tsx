@@ -311,6 +311,7 @@ const TelescopeTable = ({
         pageSizeOptions={[25, 50, 100, { value: -1, label: "All" }]}
         initialState={{
           pagination: { paginationModel: { pageSize: -1 } },
+          sorting: { sortModel: [{ field: "name", sort: "asc" }] },
         }}
         slots={{ toolbar: CustomToolbar }}
         showToolbar
