@@ -449,7 +449,7 @@ async def _sync_issue(request, session, script):
     body = {"issue": issue}
 
     async with aiohttp.ClientSession() as http_session:
-        if issue_id is None:
+        if issue_id is None and not request.payload.get("open_duplicate_issue"):
             name = request.payload.get("object_name") or request.obj_id
             instrument = REDMINE_INSTRUMENTS[request.allocation.instrument.name]
             duplicate = await _open_issue_for(
@@ -458,7 +458,8 @@ async def _sync_issue(request, session, script):
             if duplicate is not None:
                 raise ValueError(
                     f"{url}/issues/{duplicate} is already open for {name} on"
-                    f" {instrument}."
+                    f" {instrument}. Tick 'Create a new issue even if one is"
+                    " already open' to submit anyway."
                 )
         async with http_session.request(
             method, issue_url, json=body, headers=headers
@@ -680,6 +681,11 @@ class WENDELSTEINAPI(FollowUpAPI):
             "comment": {
                 "type": "string",
                 "title": "Note to the observer",
+            },
+            "open_duplicate_issue": {
+                "type": "boolean",
+                "title": "Create a new issue even if one is already open",
+                "default": False,
             },
         }
         for key, default in CONSTRAINT_DEFAULTS.items():
