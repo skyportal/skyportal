@@ -16,10 +16,14 @@ Supports two outbound submission paths (both intended to run behind
 from __future__ import annotations
 
 import base64
+import hashlib
+import hmac
 import json
 import math
 import re
-from datetime import datetime
+import secrets
+import time
+from datetime import UTC, datetime
 from typing import Any
 from urllib.parse import urlencode
 
@@ -33,8 +37,11 @@ from .curated_references import (
 )
 
 DEFAULT_GCN_BASE_URL = "https://gcn.nasa.gov"
+DEFAULT_GCN_AUTHORIZE_URL = "https://auth.gcn.nasa.gov/oauth2/authorize"
 DEFAULT_GCN_TOKEN_URL = "https://auth.gcn.nasa.gov/oauth2/token"
 GCN_SUBMITTER_SCOPE = "gcn.nasa.gov/circular-submitter"
+DEFAULT_GCN_OAUTH_SCOPES: tuple[str, ...] = ("openid", GCN_SUBMITTER_SCOPE)
+_OAUTH_STATE_LIFETIME_SECONDS = 600
 _MAX_WEBFORM_URL_CHARS = 7500
 _ICECUBE_ALIAS_RE = re.compile(r"^(?:IceCube-?|IC)(\d{6}[A-Z]{1,2})$", re.IGNORECASE)
 _ICECUBE_NAME_RE = re.compile(r"\bIceCube-(\d{6}[A-Z]{1,2})\b", re.IGNORECASE)
@@ -357,30 +364,200 @@ def validate_gcn_submitter_token(access_token: str) -> dict[str, Any]:
     return claims
 
 
+def generate_pkce_pair() -> tuple[str, str]:
+    """Generate an RFC 7636 PKCE ``(code_verifier, code_challenge)`` pair (S256)."""
+    verifier = secrets.token_urlsafe(64)[:96]
+    digest = hashlib.sha256(verifier.encode("ascii")).digest()
+    challenge = base64.urlsafe_b64encode(digest).decode("ascii").rstrip("=")
+    return verifier, challenge
+
+
+def _oauth_state_signature(
+    user_id: int, expires: int, nonce: str, secret_key: str
+) -> str:
+    return hmac.new(
+        str(secret_key).encode("utf-8"),
+        f"gcn_oauth:{user_id}:{expires}:{nonce}".encode(),
+        hashlib.sha256,
+    ).hexdigest()[:32]
+
+
+def sign_oauth_state(
+    user_id: int,
+    nonce: str,
+    secret_key: str,
+    *,
+    lifetime_seconds: int = _OAUTH_STATE_LIFETIME_SECONDS,
+    now_ts: float | None = None,
+) -> str:
+    """Create a short-lived HMAC-signed OAuth2 ``state`` parameter bound to ``user_id``."""
+    now = int(time.time() if now_ts is None else now_ts)
+    expires = now + int(lifetime_seconds)
+    sig = _oauth_state_signature(int(user_id), expires, nonce, secret_key)
+    return f"{int(user_id)}.{expires}.{nonce}.{sig}"
+
+
+def verify_oauth_state(
+    state: str,
+    secret_key: str,
+    *,
+    now_ts: float | None = None,
+) -> dict[str, Any] | None:
+    """Verify an HMAC-signed OAuth2 ``state`` token; return ``{user_id, expires, nonce}`` or None."""
+    try:
+        uid_s, exp_s, nonce, sig = str(state or "").strip().split(".", 3)
+        user_id = int(uid_s)
+        expires = int(exp_s)
+    except (ValueError, TypeError):
+        return None
+    if not nonce or not sig:
+        return None
+    now = time.time() if now_ts is None else float(now_ts)
+    if expires < now:
+        return None
+    expected = _oauth_state_signature(user_id, expires, nonce, secret_key)
+    if not hmac.compare_digest(sig, expected):
+        return None
+    return {"user_id": user_id, "expires": expires, "nonce": nonce}
+
+
+def build_gcn_authorize_url(
+    *,
+    client_id: str,
+    redirect_uri: str,
+    state: str,
+    code_challenge: str,
+    authorize_url: str = DEFAULT_GCN_AUTHORIZE_URL,
+    scopes: list[str] | tuple[str, ...] = DEFAULT_GCN_OAUTH_SCOPES,
+) -> str:
+    """Build the NASA GCN Cognito OAuth2 Authorization Code + PKCE URL."""
+    clean_cid = str(client_id or "").strip()
+    if not clean_cid:
+        raise GcnCircularError(
+            "GCN circular submitter OAuth2 client_id is not configured.",
+            status_code=503,
+        )
+    scope_list = [
+        str(s).strip() for s in (scopes or DEFAULT_GCN_OAUTH_SCOPES) if str(s).strip()
+    ]
+    if GCN_SUBMITTER_SCOPE not in scope_list:
+        scope_list.append(GCN_SUBMITTER_SCOPE)
+    params = {
+        "response_type": "code",
+        "client_id": clean_cid,
+        "redirect_uri": str(redirect_uri).strip(),
+        "scope": " ".join(scope_list),
+        "state": state,
+        "code_challenge": code_challenge,
+        "code_challenge_method": "S256",
+    }
+    return f"{authorize_url.rstrip('?')}?{urlencode(params)}"
+
+
+def _token_headers_and_client_fields(
+    client_id: str, client_secret: str | None
+) -> tuple[dict[str, str], dict[str, str]]:
+    headers = {"Content-Type": "application/x-www-form-urlencoded"}
+    extra_data: dict[str, str] = {}
+    if client_secret and str(client_secret).strip():
+        basic = base64.b64encode(f"{client_id}:{client_secret}".encode()).decode(
+            "ascii"
+        )
+        headers["Authorization"] = f"Basic {basic}"
+    else:
+        extra_data["client_id"] = client_id
+    return headers, extra_data
+
+
+def _extract_token_expiry(
+    token_resp: dict[str, Any],
+    claims: dict[str, Any],
+    *,
+    now_ts: float | None = None,
+) -> int | None:
+    if claims.get("exp") is not None:
+        try:
+            return int(claims["exp"])
+        except (TypeError, ValueError):
+            pass
+    if token_resp.get("expires_in") is not None:
+        try:
+            now = int(time.time() if now_ts is None else now_ts)
+            return now + int(token_resp["expires_in"])
+        except (TypeError, ValueError):
+            pass
+    return None
+
+
+def exchange_gcn_authorization_code(
+    code: str,
+    *,
+    client_id: str,
+    redirect_uri: str,
+    code_verifier: str,
+    client_secret: str | None = None,
+    token_url: str = DEFAULT_GCN_TOKEN_URL,
+    timeout: float = 20.0,
+) -> dict[str, Any]:
+    """Exchange a NASA GCN OAuth2 authorization code (+ PKCE verifier) for user tokens."""
+    if not code or not client_id or not redirect_uri or not code_verifier:
+        raise GcnCircularError(
+            "Authorization code, client_id, redirect_uri, and code_verifier are required.",
+            status_code=400,
+        )
+    headers, client_fields = _token_headers_and_client_fields(client_id, client_secret)
+    data = {
+        "grant_type": "authorization_code",
+        "code": str(code).strip(),
+        "redirect_uri": str(redirect_uri).strip(),
+        "code_verifier": str(code_verifier).strip(),
+        **client_fields,
+    }
+    resp = requests.post(token_url, headers=headers, data=data, timeout=timeout)
+    if resp.status_code >= 400:
+        raise GcnCircularError(
+            f"GCN authorization code exchange failed (HTTP {resp.status_code}): {resp.text[:240]}",
+            status_code=resp.status_code,
+        )
+    payload = resp.json()
+    access_token = str(payload.get("access_token") or "").strip()
+    if not access_token:
+        raise GcnCircularError(
+            "GCN token response did not include an access_token.", status_code=502
+        )
+    claims = validate_gcn_submitter_token(access_token)
+    exp_ts = _extract_token_expiry(payload, claims)
+    return {
+        "access_token": access_token,
+        "refresh_token": str(payload.get("refresh_token") or "").strip() or None,
+        "username": str(claims.get("username") or "").strip(),
+        "scope": str(claims.get("scope") or "").strip(),
+        "expires_at": exp_ts,
+    }
+
+
 def refresh_gcn_access_token(
     refresh_token: str,
     *,
     client_id: str,
-    client_secret: str,
+    client_secret: str | None = None,
     token_url: str = DEFAULT_GCN_TOKEN_URL,
     timeout: float = 20.0,
 ) -> dict[str, Any]:
     """Exchange a stored OAuth2 refresh token for a fresh GCN user access token."""
-    if not refresh_token or not client_id or not client_secret:
+    if not refresh_token or not client_id:
         raise GcnCircularError(
-            "refresh_token, client_id, and client_secret are required to refresh a GCN token.",
+            "refresh_token and client_id are required to refresh a GCN token.",
             status_code=400,
         )
-    basic = base64.b64encode(f"{client_id}:{client_secret}".encode()).decode("ascii")
+    headers, client_fields = _token_headers_and_client_fields(client_id, client_secret)
     resp = requests.post(
         token_url,
-        headers={
-            "Authorization": f"Basic {basic}",
-            "Content-Type": "application/x-www-form-urlencoded",
-        },
+        headers=headers,
         data={
             "grant_type": "refresh_token",
             "refresh_token": refresh_token,
+            **client_fields,
         },
         timeout=timeout,
     )
@@ -396,6 +573,74 @@ def refresh_gcn_access_token(
             status_code=502,
         )
     return data
+
+
+def resolve_valid_gcn_access_token(
+    stored: dict[str, Any] | None,
+    *,
+    client_id: str | None = None,
+    client_secret: str | None = None,
+    token_url: str = DEFAULT_GCN_TOKEN_URL,
+    leeway_seconds: int = 60,
+    now_ts: float | None = None,
+) -> tuple[str, dict[str, Any] | None]:
+    """Return a valid GCN user access token from stored credential data, refreshing if expired.
+
+    Returns ``(access_token, updated_payload_or_None)`` where the second element is
+    non-None when a refresh occurred and should be persisted back to the credential row.
+    """
+    if not isinstance(stored, dict):
+        raise GcnCircularError(
+            "No linked NASA GCN account found. Connect NASA GCN first or use the GCN Web Form.",
+            status_code=401,
+        )
+    access_token = str(stored.get("access_token") or "").strip()
+    refresh_token = str(stored.get("refresh_token") or "").strip() or None
+    now = time.time() if now_ts is None else float(now_ts)
+
+    exp_ts = stored.get("expires_at")
+    if exp_ts is None and access_token:
+        claims = decode_jwt_claims_unverified(access_token)
+        exp_ts = claims.get("exp")
+
+    is_expired = False
+    if exp_ts is not None:
+        try:
+            is_expired = float(exp_ts) <= (now + leeway_seconds)
+        except (TypeError, ValueError):
+            is_expired = False
+
+    if access_token and not is_expired:
+        validate_gcn_submitter_token(access_token)
+        return access_token, None
+
+    if not refresh_token or not client_id:
+        raise GcnCircularError(
+            "Stored NASA GCN access token has expired and cannot be refreshed automatically. "
+            "Please reconnect your NASA GCN account.",
+            status_code=401,
+        )
+
+    refreshed = refresh_gcn_access_token(
+        refresh_token,
+        client_id=client_id,
+        client_secret=client_secret,
+        token_url=token_url,
+    )
+    new_access = str(refreshed["access_token"]).strip()
+    claims = validate_gcn_submitter_token(new_access)
+    new_exp = _extract_token_expiry(refreshed, claims, now_ts=now)
+    updated = {
+        **stored,
+        "access_token": new_access,
+        "refresh_token": str(refreshed.get("refresh_token") or "").strip()
+        or refresh_token,
+        "username": str(claims.get("username") or stored.get("username") or "").strip(),
+        "scope": str(claims.get("scope") or stored.get("scope") or "").strip(),
+        "expires_at": new_exp,
+        "refreshed_at": datetime.fromtimestamp(now, tz=UTC).isoformat(),
+    }
+    return new_access, updated
 
 
 def submit_gcn_circular(

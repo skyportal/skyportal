@@ -9545,6 +9545,143 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/gcn_circulars/auth": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Retrieve current user's NASA GCN Circular OAuth2 connection status */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Success"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        /** Disconnect current user's stored NASA GCN Circular OAuth2 credentials */
+        delete: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Success"];
+                    };
+                };
+            };
+        };
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/gcn_circulars/auth/authorize": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Initiate NASA GCN OAuth2 Authorization Code (+ PKCE) login for circular submission */
+        get: {
+            parameters: {
+                query?: {
+                    format?: "redirect" | "json";
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Success"];
+                    };
+                };
+                /** @description Redirect to NASA GCN OAuth2 authorization screen */
+                302: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/gcn_circulars/auth/callback": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Complete NASA GCN OAuth2 Authorization Code callback and store encrypted user tokens */
+        get: {
+            parameters: {
+                query?: {
+                    code?: string;
+                    state?: string;
+                    error?: string;
+                    error_description?: string;
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Redirect back to the Publication Reports page with status */
+                302: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/gcn_event/{dateobs}": {
         parameters: {
             query?: never;
@@ -40632,6 +40769,66 @@ export interface components {
             status: "success";
             message?: string;
             data?: components["schemas"]["PublicSourcePageNoID"][];
+        };
+        PublicationCredential: {
+            /** @description The owner of these publication credentials. */
+            readonly user?: components["schemas"]["User"];
+            /** @description The user these outbound publication credentials belong to. */
+            user_id: number;
+            /** @description Outbound publication provider key (e.g. 'gcn'). */
+            provider: string;
+            /** @description Non-secret upstream account identifier shown in UI status badges. */
+            account_username?: string | null;
+            /**
+             * Format: date-time
+             * @description UTC timestamp when the cached access token expires, if known.
+             */
+            expires_at?: string | null;
+            /** @description Encrypted credential payload (access_token, refresh_token, PKCE state). Never serialized back to clients. */
+            _altdata?: string | null;
+            /** @description Unique object identifier. */
+            id?: number;
+        };
+        SinglePublicationCredential: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["PublicationCredential"];
+        };
+        ArrayOfPublicationCredentials: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["PublicationCredential"][];
+        };
+        PublicationCredentialNoID: {
+            /** @description The owner of these publication credentials. */
+            readonly user?: components["schemas"]["User"];
+            /** @description The user these outbound publication credentials belong to. */
+            user_id: number;
+            /** @description Outbound publication provider key (e.g. 'gcn'). */
+            provider: string;
+            /** @description Non-secret upstream account identifier shown in UI status badges. */
+            account_username?: string | null;
+            /**
+             * Format: date-time
+             * @description UTC timestamp when the cached access token expires, if known.
+             */
+            expires_at?: string | null;
+            /** @description Encrypted credential payload (access_token, refresh_token, PKCE state). Never serialized back to clients. */
+            _altdata?: string | null;
+        };
+        SinglePublicationCredentialNoID: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["PublicationCredentialNoID"];
+        };
+        ArrayOfPublicationCredentialNoIDs: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["PublicationCredentialNoID"][];
         };
         QueuedObservation: {
             /** @description The Instrument that executed the observation. */

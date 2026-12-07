@@ -1574,6 +1574,10 @@ async def draft_or_review_gcn_circular(handler, args):
             "string",
             "Optional TNS Source Group attribution (e.g. 'ZTF') for TNS AstroNote formatting.",
         ),
+        "fetch_live_tns_astronotes": _prop(
+            "boolean",
+            "Fetch public TNS AstroNotes linked on wis-tns.org for this object's IAU name (default false).",
+        ),
         "include_curated_references": _prop(
             "boolean", "Attach curated method & class citations (default true)."
         ),

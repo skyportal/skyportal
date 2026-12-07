@@ -148,6 +148,11 @@ from .gcn import (
     ObjGcnEventHandler,
 )
 from .gcn_association_rule import GcnAssociationRuleHandler  # noqa: F401
+from .gcn_circular_auth import (
+    GcnCircularAuthAuthorizeHandler,
+    GcnCircularAuthCallbackHandler,
+    GcnCircularAuthHandler,
+)
 from .gcn_crossmatch import GcnEventCrossmatchHandler  # noqa: F401
 from .gcn_event_obj import (
     GcnEventObjHandler,

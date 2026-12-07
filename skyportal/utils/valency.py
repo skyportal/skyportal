@@ -2433,6 +2433,7 @@ def extract_source_facts(
     agent_comments: list[dict[str, Any]] | None = None,
     literature: list[dict[str, Any]] | None = None,
     annotations: list[dict[str, Any]] | None = None,
+    external_astronotes: list[dict[str, Any]] | None = None,
     host_properties: dict[str, Any] | None = None,
     include_summary: bool = True,
     include_curated_references: bool = True,
@@ -2716,6 +2717,7 @@ def extract_source_facts(
         source,
         comments=agent_comments,
         annotations=annotations,
+        external_astronotes=external_astronotes,
     )
     prior_astronotes = tns_astronote_ctx["prior_astronotes"]
     tns_remarks = tns_astronote_ctx["tns_remarks"]

@@ -243,6 +243,10 @@ export interface ValencyActionPayload {
   override_review?: boolean;
   override_reason?: string;
   analog_query?: string;
+  astronote_archetype?:
+    "auto" | "fast_transient" | "classification" | "followup";
+  source_group?: string;
+  fetch_live_tns_astronotes?: boolean;
   include_lightcurve_plot?: boolean;
   include_color_panel?: boolean;
   include_cutout_plot?: boolean;

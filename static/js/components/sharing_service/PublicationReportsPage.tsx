@@ -1,5 +1,5 @@
 import { useRef, useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 
 import Alert from "@mui/material/Alert";
 import Box from "@mui/material/Box";
@@ -18,6 +18,7 @@ import Select from "@mui/material/Select";
 import Stack from "@mui/material/Stack";
 import TextField from "@mui/material/TextField";
 import Typography from "@mui/material/Typography";
+import ContentCopyIcon from "@mui/icons-material/ContentCopy";
 import DownloadIcon from "@mui/icons-material/Download";
 import OpenInNewIcon from "@mui/icons-material/OpenInNew";
 
@@ -30,15 +31,19 @@ import ConfirmDeletionDialog from "../ConfirmDeletionDialog";
 import PublicationReviewPanel from "./PublicationReviewPanel";
 import { emptyCell } from "./SharingServiceSubmissionsPage";
 import {
+  useDisconnectGcnCircularAuthMutation,
+  useGetGcnCircularAuthStatusQuery,
   useGetPublicationReportsQuery,
   useRunGcnPublicationReportMutation,
   useRunSourcePublicationReportMutation,
+  type GcnCircularAuthStatus,
   type PublicationReportDraft,
   type PublicationReportItem,
   type PublicationReview,
   type PublicationReviewChannel,
   type PublicationReviewGate,
   type PublicationReviewMode,
+  type TnsAstroNotePayload,
 } from "../../ducks/publicationReports";
 
 const StyledDataGrid: any = StyledDataGridBase;
@@ -92,6 +97,9 @@ interface ToolbarProps {
   setDays: (days: number) => void;
   channel: PublicationReviewChannel | "";
   setChannel: (channel: PublicationReviewChannel | "") => void;
+  gcnAuth?: GcnCircularAuthStatus;
+  onDisconnectGcn: () => void;
+  isDisconnectingGcn: boolean;
 }
 
 const PublicationReportsToolbar = ({
@@ -99,8 +107,39 @@ const PublicationReportsToolbar = ({
   setDays,
   channel,
   setChannel,
+  gcnAuth,
+  onDisconnectGcn,
+  isDisconnectingGcn,
 }: ToolbarProps) => (
   <DataGridToolbar title="Publication reports">
+    {gcnAuth?.connected ? (
+      <Stack direction="row" spacing={1} sx={{ alignItems: "center" }}>
+        <Chip
+          size="small"
+          color="success"
+          variant="outlined"
+          label={`GCN: ${gcnAuth.username || "Connected"}`}
+        />
+        <Button
+          secondary
+          size="small"
+          disabled={isDisconnectingGcn}
+          onClick={onDisconnectGcn}
+        >
+          Disconnect GCN
+        </Button>
+      </Stack>
+    ) : gcnAuth?.configured ? (
+      <Button
+        secondary
+        size="small"
+        component="a"
+        href="/api/gcn_circulars/auth/authorize"
+        endIcon={<OpenInNewIcon />}
+      >
+        Connect NASA GCN
+      </Button>
+    ) : null}
     <TextField
       select
       size="small"
@@ -132,13 +171,22 @@ const PublicationReportsToolbar = ({
 );
 
 const PublicationReportsPage = () => {
+  const [searchParams, setSearchParams] = useSearchParams();
   const [days, setDays] = useState(30);
   const [channel, setChannel] = useState<PublicationReviewChannel | "">("");
+
+  const gcnAuthCallbackStatus = searchParams.get("gcn_auth");
+  const gcnAuthCallbackMsg = searchParams.get("message");
+  const gcnAuthCallbackUser = searchParams.get("username");
 
   const { data, isFetching, refetch } = useGetPublicationReportsQuery({
     days,
     channel,
   });
+  const { data: gcnAuth, refetch: refetchGcnAuth } =
+    useGetGcnCircularAuthStatusQuery();
+  const [disconnectGcnAuth, { isLoading: isDisconnectingGcn }] =
+    useDisconnectGcnCircularAuthMutation();
   const [runSourceAction, { isLoading: isSourceRunning }] =
     useRunSourcePublicationReportMutation();
   const [runGcnAction, { isLoading: isGcnRunning }] =
@@ -165,7 +213,12 @@ const PublicationReportsPage = () => {
   const [overrideReason, setOverrideReason] = useState("");
   const [feedback, setFeedback] = useState<string | null>(null);
   const [confirmPublishOpen, setConfirmPublishOpen] = useState(false);
+  const [confirmSubmitGcnOpen, setConfirmSubmitGcnOpen] = useState(false);
   const [gcnWebformUrl, setGcnWebformUrl] = useState<string | null>(null);
+  const [tnsAstroNote, setTnsAstroNote] = useState<TnsAstroNotePayload | null>(
+    null,
+  );
+  const [astronoteRef, setAstronoteRef] = useState("");
   const activeReportIdRef = useRef<string | null>(null);
 
   const openEditor = (item: PublicationReportItem) => {
@@ -179,6 +232,8 @@ const PublicationReportsPage = () => {
     setOverrideReview(false);
     setOverrideReason("");
     setGcnWebformUrl(null);
+    setTnsAstroNote(null);
+    setAstronoteRef("");
     setFeedback(null);
   };
 
@@ -207,14 +262,26 @@ const PublicationReportsPage = () => {
   };
 
   const runEditorAction = async (
-    action: "draft" | "review" | "export" | "publish",
+    action:
+      | "draft"
+      | "review"
+      | "export"
+      | "publish"
+      | "submit_gcn"
+      | "record_astronote",
     options: { autoRevise?: boolean } = {},
   ) => {
     if (!activeReport) return;
     const reportId = activeReport.id;
     setFeedback(null);
     const commonPayload: {
-      action: "draft" | "review" | "export" | "publish";
+      action:
+        | "draft"
+        | "review"
+        | "export"
+        | "publish"
+        | "submit_gcn"
+        | "record_astronote";
       include_curated_references: boolean;
       review_mode: PublicationReviewMode;
       run_agentic_review: boolean;
@@ -222,6 +289,7 @@ const PublicationReportsPage = () => {
       override_review: boolean;
       override_reason?: string;
       target_work_id?: string;
+      astronote_ref?: string;
       draft_override?: NonNullable<ReturnType<typeof buildDraftOverride>>;
     } = {
       action,
@@ -236,6 +304,9 @@ const PublicationReportsPage = () => {
     }
     if (activeReport.work_id) {
       commonPayload.target_work_id = activeReport.work_id;
+    }
+    if (action === "record_astronote" && astronoteRef.trim()) {
+      commonPayload.astronote_ref = astronoteRef.trim();
     }
     const overrideObj = action === "draft" ? undefined : buildDraftOverride();
     if (overrideObj) {
@@ -266,6 +337,7 @@ const PublicationReportsPage = () => {
       setActiveReview(resp.review ?? null);
       setActiveGate(resp.review_gate ?? null);
       setGcnWebformUrl(resp.gcn_circular?.webform_url ?? null);
+      setTnsAstroNote(resp.tns_astronote ?? null);
 
       if (action === "export" && resp.bundle_base64) {
         downloadBase64Zip(resp.bundle_base64, resp.filename);
@@ -275,6 +347,19 @@ const PublicationReportsPage = () => {
           options.autoRevise
             ? `Auto-revision finished (${resp.review?.verdict ?? "reviewed"}).`
             : `Review completed: ${resp.review?.verdict ?? "done"}.`,
+        );
+      } else if (action === "submit_gcn") {
+        setFeedback(
+          resp.gcn_submit_result?.url
+            ? `Submitted GCN Circular ${resp.gcn_submit_result.circular_id ?? ""}: ${resp.gcn_submit_result.url}`
+            : "Submitted GCN Circular.",
+        );
+      } else if (action === "record_astronote") {
+        setAstronoteRef("");
+        setFeedback(
+          resp.recorded_astronote?.url
+            ? `Recorded TNS AstroNote ${resp.recorded_astronote.astronote_id}: ${resp.recorded_astronote.url}`
+            : "Recorded TNS AstroNote.",
         );
       } else if (
         action === "publish" &&
@@ -304,6 +389,9 @@ const PublicationReportsPage = () => {
       }
       if (err?.data?.data?.review_gate) {
         setActiveGate(err.data.data.review_gate);
+      }
+      if (action === "submit_gcn") {
+        refetchGcnAuth();
       }
       setFeedback(msg);
     }
@@ -447,8 +535,61 @@ const PublicationReportsPage = () => {
     },
   ];
 
+  const handleDisconnectGcn = async () => {
+    try {
+      await disconnectGcnAuth().unwrap();
+      refetchGcnAuth();
+    } catch {
+      // ignore
+    }
+  };
+
+  const handleCopyAstroNote = async () => {
+    if (!editedDraft) return;
+    const textToCopy =
+      tnsAstroNote?.copy_text ||
+      [
+        `Title: ${editedDraft.title}`,
+        "",
+        "Abstract:",
+        editedDraft.abstract,
+        "",
+        "Body:",
+        ...Object.values(editedDraft.sections ?? {}).filter(Boolean),
+      ].join("\n");
+    try {
+      await navigator.clipboard.writeText(textToCopy);
+      setFeedback("Copied formatted TNS AstroNote text to clipboard.");
+    } catch {
+      setFeedback(
+        "Could not copy automatically — select text from the editor.",
+      );
+    }
+  };
+
   return (
     <Box>
+      {gcnAuthCallbackStatus === "connected" && (
+        <Alert
+          severity="success"
+          sx={{ mb: 1.5 }}
+          onClose={() => setSearchParams({})}
+        >
+          Connected NASA GCN Circulars account
+          {gcnAuthCallbackUser ? ` (${gcnAuthCallbackUser})` : ""}. You can now
+          submit reviewed GCN Circulars directly from SkyPortal.
+        </Alert>
+      )}
+      {gcnAuthCallbackStatus === "error" && (
+        <Alert
+          severity="error"
+          sx={{ mb: 1.5 }}
+          onClose={() => setSearchParams({})}
+        >
+          {gcnAuthCallbackMsg ||
+            "Failed to connect NASA GCN Circulars account."}
+        </Alert>
+      )}
       <StyledDataGrid
         height={FULL_PAGE_HEIGHT}
         loading={isFetching}
@@ -464,7 +605,17 @@ const PublicationReportsPage = () => {
           },
         }}
         slots={{ toolbar: PublicationReportsToolbar }}
-        slotProps={{ toolbar: { days, setDays, channel, setChannel } }}
+        slotProps={{
+          toolbar: {
+            days,
+            setDays,
+            channel,
+            setChannel,
+            gcnAuth,
+            onDisconnectGcn: handleDisconnectGcn,
+            isDisconnectingGcn,
+          },
+        }}
         showToolbar
       />
 
@@ -596,6 +747,60 @@ const PublicationReportsPage = () => {
                     }
                   />
                 </Stack>
+                {activeReport?.scope === "source" && (
+                  <Box
+                    sx={{
+                      p: 1.5,
+                      borderRadius: 1,
+                      border: "1px solid",
+                      borderColor: "divider",
+                    }}
+                  >
+                    <Typography variant="subtitle2" gutterBottom>
+                      TNS AstroNote Submission (Interactive Web Form)
+                    </Typography>
+                    <Typography
+                      variant="caption"
+                      color="text.secondary"
+                      sx={{ display: "block", mb: 1 }}
+                    >
+                      TNS AstroNotes are published via
+                      wis-tns.org/astronotes/add. Copy the formatted note below,
+                      publish on TNS, then record the assigned AstroNote ID
+                      here.
+                    </Typography>
+                    <Stack
+                      direction={{ xs: "column", sm: "row" }}
+                      spacing={1}
+                      sx={{ alignItems: "center" }}
+                    >
+                      <Button
+                        secondary
+                        size="small"
+                        endIcon={<ContentCopyIcon />}
+                        onClick={handleCopyAstroNote}
+                      >
+                        Copy Formatted AstroNote
+                      </Button>
+                      <TextField
+                        label="Published AstroNote ID or URL"
+                        placeholder="e.g. 2026-142"
+                        size="small"
+                        value={astronoteRef}
+                        onChange={(e) => setAstronoteRef(e.target.value)}
+                        sx={{ flexGrow: 1 }}
+                      />
+                      <Button
+                        secondary
+                        size="small"
+                        disabled={isRunning || !astronoteRef.trim()}
+                        onClick={() => runEditorAction("record_astronote")}
+                      >
+                        Record AstroNote
+                      </Button>
+                    </Stack>
+                  </Box>
+                )}
               </>
             ) : (
               <Alert severity="info">
@@ -636,6 +841,16 @@ const PublicationReportsPage = () => {
               endIcon={<OpenInNewIcon />}
             >
               Open in GCN Web Form
+            </Button>
+          )}
+          {editedDraft && gcnAuth?.connected && (
+            <Button
+              primary
+              size="small"
+              disabled={isRunning}
+              onClick={() => setConfirmSubmitGcnOpen(true)}
+            >
+              Submit to GCN
             </Button>
           )}
           {editedDraft && activeReport?.scope === "source" && (
@@ -680,6 +895,17 @@ const PublicationReportsPage = () => {
         resourceName="report"
         title="Publish to Valency Hub?"
         message="The edited report is submitted to Valency Hub."
+      />
+      <ConfirmDeletionDialog
+        dialogOpen={confirmSubmitGcnOpen}
+        closeDialog={() => setConfirmSubmitGcnOpen(false)}
+        deleteFunction={() => {
+          setConfirmSubmitGcnOpen(false);
+          runEditorAction("submit_gcn");
+        }}
+        resourceName="GCN Circular"
+        title="Submit GCN Circular to NASA GCN?"
+        message="This will publicly submit the reviewed circular to gcn.nasa.gov under your connected NASA GCN account."
       />
     </Box>
   );

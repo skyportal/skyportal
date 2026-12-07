@@ -120,6 +120,16 @@ export interface PublicationReportsResponse {
   reports: PublicationReportItem[];
 }
 
+export interface GcnCircularAuthStatus {
+  configured: boolean;
+  connected: boolean;
+  username?: string | null;
+  expires_at?: string | null;
+  has_refresh_token: boolean;
+  base_url: string;
+  callback_url: string;
+}
+
 export interface PublicationReportActionPayload {
   action:
     | "draft"
@@ -128,6 +138,7 @@ export interface PublicationReportActionPayload {
     | "dry_run"
     | "publish"
     | "submit_gcn"
+    | "record_astronote"
     | "resolve_integrity";
   review_channel?: PublicationReviewChannel;
   review_mode?: PublicationReviewMode;
@@ -142,6 +153,8 @@ export interface PublicationReportActionPayload {
   extra_references?: Array<Record<string, unknown>>;
   astronote_archetype?: AstroNoteArchetype;
   source_group?: string;
+  fetch_live_tns_astronotes?: boolean;
+  astronote_ref?: string;
   include_executed_observations?: boolean;
   circular_archetype?: GcnCircularArchetype;
   collaboration_name?: string;
@@ -165,6 +178,16 @@ export interface PublicationReportActionResponse {
   review_gate?: PublicationReviewGate | null;
   gcn_circular?: GcnCircularPayload | null;
   tns_astronote?: TnsAstroNotePayload | null;
+  gcn_submit_result?: {
+    status?: string;
+    circular_id?: number | string | null;
+    url?: string;
+  };
+  recorded_astronote?: {
+    astronote_id: string;
+    url: string;
+    title?: string;
+  };
   filename: string;
   bundle_base64?: string;
   publish_result?: {
@@ -195,6 +218,17 @@ export const publicationReportsApi = skyportalApi.injectEndpoints({
       },
       providesTags: [{ type: "Valency", id: "LIST" }],
     }),
+    getGcnCircularAuthStatus: build.query<GcnCircularAuthStatus, void>({
+      query: () => "api/gcn_circulars/auth",
+      providesTags: [{ type: "Valency", id: "GCN_AUTH" }],
+    }),
+    disconnectGcnCircularAuth: build.mutation<{ connected: boolean }, void>({
+      query: () => ({
+        url: "api/gcn_circulars/auth",
+        method: "DELETE",
+      }),
+      invalidatesTags: [{ type: "Valency", id: "GCN_AUTH" }],
+    }),
     runSourcePublicationReport: build.mutation<
       PublicationReportActionResponse,
       { sourceId: string; payload: PublicationReportActionPayload }
@@ -222,6 +256,8 @@ export const publicationReportsApi = skyportalApi.injectEndpoints({
 
 export const {
   useGetPublicationReportsQuery,
+  useGetGcnCircularAuthStatusQuery,
+  useDisconnectGcnCircularAuthMutation,
   useRunSourcePublicationReportMutation,
   useRunGcnPublicationReportMutation,
 } = publicationReportsApi;
