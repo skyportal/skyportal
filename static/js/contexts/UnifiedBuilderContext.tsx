@@ -66,63 +66,40 @@ export const UnifiedBuilderProvider = ({
   const { data: boomFilterVersion } = useBoomFilterVersion();
   const currentStream = boomFilterVersion?.stream?.name;
 
-  // Load saved data on mount (similar to useFilterBuilderData)
+  const [catalog, setCatalog] = useState<any>(null);
+
   useEffect(() => {
-    const loadData = async () => {
-      setCatalogLoaded(false);
-      try {
-        // Load all saved data in parallel using the same pattern as FilterBuilderData
-        const blocks: any = await fetchAllElements({ elements: "blocks" });
-        const variables: any = await fetchAllElements({
-          elements: "variables",
-        });
-        const listVariables: any = await fetchAllElements({
-          elements: "listVariables",
-        });
-        const switchCases: any = await fetchAllElements({
-          elements: "switchCases",
-        });
+    setCatalogLoaded(false);
+    Promise.all(
+      ["blocks", "variables", "listVariables", "switchCases"].map((elements) =>
+        fetchAllElements({ elements }),
+      ),
+    ).then((results: any[]) =>
+      setCatalog(Object.assign({}, ...results.map((result) => result.data))),
+    );
+  }, [fetchAllElements, mode]);
 
-        // Filter variables by stream - only show variables matching current stream or with no stream set
-        // If no current stream is set, show all variables
-        const filterByStream = (items: any) => {
-          if (!items) return [];
-          if (!currentStream) return items; // Show all variables if no current stream
-          const streamName = currentStream.split(" ")[0];
-          return items.filter(
-            (item: any) =>
-              !item.streams ||
-              item.streams.length === 0 ||
-              item.streams.includes(streamName),
-          );
-        };
-
-        setCatalogNames(
-          [
-            variables.data.variables,
-            listVariables.data.listVariables,
-            switchCases.data.switchCases,
-          ].flatMap((items: any) => (items || []).map((v: any) => v.name)),
-        );
-        setCustomBlocks(filterByStream(blocks.data.blocks));
-        setCustomVariables(filterByStream(variables.data.variables));
-        setCustomListVariables(
-          filterByStream(listVariables.data.listVariables),
-        );
-        setCustomSwitchCases(filterByStream(switchCases.data.switchCases));
-      } catch (error) {
-        console.error("Error loading unified builder data:", error);
-        // Set empty arrays as fallback
-        setCustomBlocks([]);
-        setCustomVariables([]);
-        setCustomListVariables([]);
-        setCustomSwitchCases([]);
-      }
-      setCatalogLoaded(true);
-    };
-
-    loadData();
-  }, [fetchAllElements, mode, currentStream]);
+  useEffect(() => {
+    if (!catalog) return;
+    const streamName = currentStream?.split(" ")[0];
+    const filterByStream = (items: any) =>
+      (items || []).filter(
+        (item: any) =>
+          !streamName ||
+          !item.streams?.length ||
+          item.streams.includes(streamName),
+      );
+    setCatalogNames(
+      [catalog.variables, catalog.listVariables, catalog.switchCases].flatMap(
+        (items: any) => (items || []).map((v: any) => v.name),
+      ),
+    );
+    setCustomBlocks(filterByStream(catalog.blocks));
+    setCustomVariables(filterByStream(catalog.variables));
+    setCustomListVariables(filterByStream(catalog.listVariables));
+    setCustomSwitchCases(filterByStream(catalog.switchCases));
+    setCatalogLoaded(true);
+  }, [catalog, currentStream]);
 
   const currentData = filters;
   const setCurrentData = setFilters;
