@@ -173,7 +173,6 @@ const GroupList = ({
                     setLeavingGroup(group);
                   }
                 }}
-                data-testid={`leaveGroupButton${group.id}`}
               >
                 <LogoutIcon fontSize="small" />
               </IconButton>
