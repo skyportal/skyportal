@@ -27,6 +27,7 @@ import {
   useUpdateUserPreferencesMutation,
 } from "../../ducks/profile";
 import { useGetGroupsQuery } from "../../ducks/groups";
+import { useGetConfigQuery } from "../../ducks/config";
 import { useRequestGroupAdmissionMutation } from "../../ducks/groupAdmissionRequests";
 import { useGetFiltersQuery } from "../../ducks/filter";
 import { useFetchSourcesQuery } from "../../ducks/sources";
@@ -95,7 +96,10 @@ const useOnboarding = () => {
 
   const profileDone =
     Boolean(profile?.first_name) && (profile?.affiliations?.length ?? 0) > 0;
-  const groupDone = (groups?.user ?? []).some((g: any) => !g.single_user_group);
+  const { data: config } = useGetConfigQuery();
+  const groupDone = (groups?.user ?? []).some(
+    (g: any) => !g.single_user_group && g.name !== config?.["publicGroupName"],
+  );
   const tokenDone = (profile?.tokens?.length ?? 0) > 0;
   const filterDone = ((filters as any[] | undefined)?.length ?? 0) > 0;
   const sourceDone = (sources?.totalMatches ?? 0) > 0;
