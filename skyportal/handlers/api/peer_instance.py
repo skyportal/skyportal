@@ -12,9 +12,11 @@ from ..base import BaseHandler
 
 
 def _verify_peer(peer: PeerInstance) -> str | None:
-    # Smoke-tests the URL + token by calling an authenticated peer endpoint.
+    # Smoke-tests URL + token + that the token has System admin,
+    # which is what link-setup endpoints require. /api/db_stats is the
+    # cheapest System-admin-gated GET.
     try:
-        peer_get(peer, "/api/groups")
+        peer_get(peer, "/api/db_stats")
     except PeerCallError as exc:
         return str(exc)
     return None

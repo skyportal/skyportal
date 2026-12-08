@@ -1,4 +1,5 @@
 import { skyportalApi } from "../api/skyportalApi";
+import { invalidateOnMessage } from "../api/wsInvalidation";
 
 export type SyncDataType =
   "saved_sources" | "comments" | "classifications" | "photometry";
@@ -83,6 +84,8 @@ const groupSyncLinksApi = skyportalApi.injectEndpoints({
     }),
   }),
 });
+
+invalidateOnMessage("skyportal/REFRESH_SYNC_LINKS", () => ["GroupSyncLink"]);
 
 export const {
   useGetGroupSyncLinksQuery,

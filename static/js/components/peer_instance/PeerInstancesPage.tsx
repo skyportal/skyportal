@@ -9,6 +9,7 @@ import DialogActions from "@mui/material/DialogActions";
 import TextField from "@mui/material/TextField";
 import IconButton from "@mui/material/IconButton";
 import DeleteIcon from "@mui/icons-material/Delete";
+import EditIcon from "@mui/icons-material/Edit";
 import AddIcon from "@mui/icons-material/Add";
 
 import { showNotification } from "baselayer/components/Notifications";
@@ -17,7 +18,9 @@ import { useGetProfileQuery } from "../../ducks/profile";
 import {
   useGetPeerInstancesQuery,
   useCreatePeerInstanceMutation,
+  useUpdatePeerInstanceMutation,
   useDeletePeerInstanceMutation,
+  PeerInstance,
 } from "../../ducks/peer_instances";
 import StyledDataGrid, { DataGridToolbar } from "../StyledDataGrid";
 import Spinner from "../Spinner";
@@ -30,10 +33,17 @@ const PeerInstancesPage = () => {
 
   const { data: peers, isLoading } = useGetPeerInstancesQuery();
   const [createPeer] = useCreatePeerInstanceMutation();
+  const [updatePeer] = useUpdatePeerInstanceMutation();
   const [deletePeer] = useDeletePeerInstanceMutation();
 
   const [openNew, setOpenNew] = useState(false);
   const [form, setForm] = useState({
+    name: "",
+    url: "",
+    super_admin_token: "",
+  });
+  const [toEdit, setToEdit] = useState<PeerInstance | null>(null);
+  const [editForm, setEditForm] = useState({
     name: "",
     url: "",
     super_admin_token: "",
@@ -60,6 +70,32 @@ const PeerInstancesPage = () => {
     setForm({ name: "", url: "", super_admin_token: "" });
   };
 
+  const openEdit = (peer: PeerInstance) => {
+    setToEdit(peer);
+    setEditForm({ name: peer.name, url: peer.url, super_admin_token: "" });
+  };
+
+  const handleEdit = async () => {
+    if (!toEdit) return;
+    const patch: {
+      name?: string;
+      url?: string;
+      super_admin_token?: string;
+    } = {};
+    if (editForm.name !== toEdit.name) patch.name = editForm.name;
+    if (editForm.url !== toEdit.url) patch.url = editForm.url;
+    if (editForm.super_admin_token)
+      patch.super_admin_token = editForm.super_admin_token;
+    if (Object.keys(patch).length === 0) {
+      setToEdit(null);
+      return;
+    }
+    const result: any = await updatePeer({ id: toEdit.id, patch });
+    if (result?.error) return;
+    dispatch(showNotification("Peer updated."));
+    setToEdit(null);
+  };
+
   const handleDelete = async () => {
     if (!toDelete) return;
     const result: any = await deletePeer(toDelete.id);
@@ -73,19 +109,18 @@ const PeerInstancesPage = () => {
     {
       field: "manage",
       headerName: "",
-      width: 80,
+      width: 120,
       sortable: false,
       filterable: false,
       renderCell: (params: any) => (
-        <IconButton
-          color="error"
-          onClick={(e) => {
-            e.stopPropagation();
-            setToDelete(params.row);
-          }}
-        >
-          <DeleteIcon />
-        </IconButton>
+        <Box sx={{ display: "flex" }} onClick={(e) => e.stopPropagation()}>
+          <IconButton onClick={() => openEdit(params.row)}>
+            <EditIcon />
+          </IconButton>
+          <IconButton color="error" onClick={() => setToDelete(params.row)}>
+            <DeleteIcon />
+          </IconButton>
+        </Box>
       ),
     },
   ];
@@ -150,6 +185,51 @@ const PeerInstancesPage = () => {
           <Button onClick={() => setOpenNew(false)}>Cancel</Button>
           <Button primary onClick={handleCreate}>
             Plug
+          </Button>
+        </DialogActions>
+      </Dialog>
+
+      <Dialog
+        open={toEdit !== null}
+        onClose={() => setToEdit(null)}
+        maxWidth="sm"
+        fullWidth
+      >
+        <DialogTitle>Edit peer instance</DialogTitle>
+        <DialogContent dividers>
+          <Box sx={{ display: "flex", flexDirection: "column", gap: 2, mt: 1 }}>
+            <TextField
+              label="Label"
+              value={editForm.name}
+              onChange={(e) =>
+                setEditForm({ ...editForm, name: e.target.value })
+              }
+            />
+            <TextField
+              label="Base URL"
+              value={editForm.url}
+              onChange={(e) =>
+                setEditForm({ ...editForm, url: e.target.value })
+              }
+            />
+            <TextField
+              label="Super-admin token on the peer"
+              value={editForm.super_admin_token}
+              onChange={(e) =>
+                setEditForm({
+                  ...editForm,
+                  super_admin_token: e.target.value,
+                })
+              }
+              helperText="Leave blank to keep the stored token."
+              type="password"
+            />
+          </Box>
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={() => setToEdit(null)}>Cancel</Button>
+          <Button primary onClick={handleEdit}>
+            Save
           </Button>
         </DialogActions>
       </Dialog>

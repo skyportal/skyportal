@@ -198,13 +198,15 @@ const GroupSyncLinks = ({ groupID }: Props) => {
           </IconButton>
         </>
       )}
-      {link.state !== "removed" && (
+      {(link.state === "active" ||
+        (link.direction === "outgoing" &&
+          link.state === "pending_outgoing")) && (
         <IconButton
           color="error"
           onClick={() => setToDelete(link)}
-          title="Remove"
+          title={link.state === "active" ? "Remove" : "Cancel proposal"}
         >
-          <DeleteIcon />
+          {link.state === "active" ? <DeleteIcon /> : <CloseIcon />}
         </IconButton>
       )}
     </Box>

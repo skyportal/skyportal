@@ -21,6 +21,7 @@ from ...models import (
     Role,
     Token,
     User,
+    UserNotification,
 )
 from ...utils.peer_client import PeerCallError, peer_post
 from ..base import BaseHandler
@@ -174,6 +175,7 @@ class GroupSyncLinkHandler(BaseHandler):
 
             link.remote_link_id = int((result or {}).get("link_id"))
             await session.commit()
+            self.push_all(action="skyportal/REFRESH_SYNC_LINKS")
             return self.success(data={"id": link.id})
 
     @auth_or_token
@@ -229,6 +231,7 @@ class GroupSyncLinkHandler(BaseHandler):
                     )
                 except PeerCallError:
                     pass
+            self.push_all(action="skyportal/REFRESH_SYNC_LINKS")
             return self.success()
 
 
@@ -289,6 +292,7 @@ class GroupSyncLinkAcceptHandler(BaseHandler):
 
             link.state = "active"
             await session.commit()
+            self.push_all(action="skyportal/REFRESH_SYNC_LINKS")
             return self.success()
 
 
@@ -329,6 +333,7 @@ class GroupSyncLinkRejectHandler(BaseHandler):
             link.state = "rejected"
             link.rejection_reason = reason
             await session.commit()
+            self.push_all(action="skyportal/REFRESH_SYNC_LINKS")
             return self.success()
 
 
@@ -378,7 +383,35 @@ class SyncLinkProposeHandler(BaseHandler):
                 remote_link_id=body.remote_link_id,
             )
             session.add(link)
+            await session.flush()
+
+            group = await session.scalar(
+                sa.select(Group).where(Group.id == body.partner_group_id)
+            )
+            admin_ids = (
+                await session.scalars(
+                    sa.select(GroupUser.user_id).where(
+                        GroupUser.group_id == body.partner_group_id,
+                        GroupUser.admin.is_(True),
+                    )
+                )
+            ).all()
+            text = (
+                f"New incoming sync-link proposal from {peer.name!r} "
+                f"to group {group.name if group else body.partner_group_id!r}."
+            )
+            for uid in admin_ids:
+                session.add(
+                    UserNotification(
+                        user_id=uid,
+                        text=text,
+                        url=f"/group/{body.partner_group_id}?tab=sync_links",
+                    )
+                )
             await session.commit()
+            for uid in admin_ids:
+                self.flow.push(uid, "skyportal/FETCH_NOTIFICATIONS", {})
+            self.push_all(action="skyportal/REFRESH_SYNC_LINKS")
             return self.success(data={"link_id": link.id})
 
 
@@ -402,6 +435,7 @@ class SyncLinkAcceptedHandler(BaseHandler):
             link.remote_link_id = body.remote_link_id
             link.state = "active"
             await session.commit()
+            self.push_all(action="skyportal/REFRESH_SYNC_LINKS")
             return self.success()
 
 
@@ -425,6 +459,7 @@ class SyncLinkRejectedHandler(BaseHandler):
             link.rejection_reason = body.reason
             link.remote_link_id = body.remote_link_id
             await session.commit()
+            self.push_all(action="skyportal/REFRESH_SYNC_LINKS")
             return self.success()
 
 
@@ -456,6 +491,7 @@ class SyncLinkRemovedHandler(BaseHandler):
                     await session.delete(t)
             link.state = "removed"
             await session.commit()
+            self.push_all(action="skyportal/REFRESH_SYNC_LINKS")
             return self.success()
 
 
