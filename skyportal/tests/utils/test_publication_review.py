@@ -1186,3 +1186,36 @@ def test_historical_replay_as_of_cutoff_filters_late_ingested_fp():
     )
     assert len(windowed) == 1
     assert windowed[0]["mag"] == pytest.approx(19.8867)
+
+
+def test_forced_first_detection_called_an_alert_is_flagged():
+    from skyportal.utils.valency import extract_source_facts
+
+    photometry = [
+        {"mjd": 61352.3578, "filter": "ztfr", "mag": 19.906, "origin": "fp"},
+        {"mjd": 61353.30, "filter": "ztfg", "mag": 19.5, "origin": None},
+    ]
+    facts = extract_source_facts(
+        {"id": "ZTF26achnxhr", "ra": 10.0, "dec": 20.0},
+        photometry=photometry,
+        include_curated_references=False,
+    )
+    assert facts["first_detection"]["forced"] is True
+    assert facts["last_detection"]["forced"] is False
+    assert "(forced photometry, not an alert)" in facts["facts_text"]
+
+    wrong = {
+        "title": "GRB 261111A: ZTF candidates",
+        "abstract": "Its first alert-level detection was r = 19.91 on Nov 8.",
+    }
+    findings = run_deterministic_preflight("gcn_circular", wrong, facts)
+    assert any(
+        f["claim"] == "First detection called an alert detection" for f in findings
+    )
+
+    right = {
+        "title": "GRB 261111A: ZTF candidates",
+        "abstract": "Forced photometry first detects it at r = 19.91 on Nov 8.",
+    }
+    findings = run_deterministic_preflight("gcn_circular", right, facts)
+    assert not any("alert detection" in f["claim"] for f in findings)

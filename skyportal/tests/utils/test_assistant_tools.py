@@ -277,3 +277,130 @@ def test_localization_offsets_compare_each_error_circle_with_its_radius():
         == "This event has no circular localization."
     )
     handler.api.assert_awaited_once_with("GET", f"/api/gcn_event/{dateobs}")
+
+
+def _run(tool, handler, args):
+    import asyncio
+
+    return asyncio.run(tool(handler, args))
+
+
+def test_a_looked_up_source_names_the_richer_record_of_its_transient():
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock, call
+
+    from skyportal.handlers.mcp import get_sources
+
+    colocated = {
+        "records": [
+            {
+                "obj_id": "ZTF25acgbeof",
+                "separation_arcsec": 0.04,
+                "redshift": 1.1,
+                "n_classifications": 2,
+                "n_photometry": 24,
+                "n_comments": 1,
+                "is_richer": True,
+            }
+        ]
+    }
+    handler = SimpleNamespace(
+        api=AsyncMock(side_effect=[{"id": "2025afws", "groups": [1]}, colocated])
+    )
+    source = _run(get_sources, handler, {"obj_id": "2025afws"})
+    assert handler.api.await_args_list == [
+        call("GET", "/api/sources/2025afws", query={}),
+        call("GET", "/api/sources/2025afws/colocated_records"),
+    ]
+    assert source["colocated_records"] == colocated["records"]
+    assert source["colocated_note"].startswith(
+        'ZTF25acgbeof, 0.0" away, is very likely the same transient and holds '
+        "redshift 1.1, 2 classifications, 1 comment, 24 detections."
+    )
+
+
+def test_a_colocated_record_with_nothing_more_gets_no_note():
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    from skyportal.handlers.mcp import APIError, get_sources
+
+    record = {"obj_id": "ZTF25other", "separation_arcsec": 1.0, "is_richer": False}
+    handler = SimpleNamespace(
+        api=AsyncMock(side_effect=[{"id": "a", "groups": [1]}, {"records": [record]}])
+    )
+    source = _run(get_sources, handler, {"obj_id": "a"})
+    assert source["colocated_records"] == [record]
+    assert "colocated_note" not in source
+
+    # A failed lookup of the neighbours still returns the source.
+    handler = SimpleNamespace(
+        api=AsyncMock(side_effect=[{"id": "a", "groups": [1]}, APIError(500, "x")])
+    )
+    assert _run(get_sources, handler, {"obj_id": "a"}) == {"id": "a", "groups": [1]}
+
+
+def test_photometry_marks_forced_points_in_both_shapes():
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    from skyportal.handlers.mcp import get_photometry
+
+    points = [
+        {"mjd": 61352.36, "filter": "ztfr", "mag": 19.906, "origin": "fp"},
+        {"mjd": 61352.36, "filter": "ztfr", "mag": None, "origin": None},
+    ]
+    handler = SimpleNamespace(api=AsyncMock(return_value=[dict(p) for p in points]))
+    rows = _run(get_photometry, handler, {"obj_id": "ZTF26achnxhr"})
+    assert [p["forced"] for p in rows] == [True, False]
+
+    handler = SimpleNamespace(api=AsyncMock(return_value=[dict(p) for p in points]))
+    table = _run(
+        get_photometry, handler, {"obj_id": "ZTF26achnxhr", "columns": ["mag"]}
+    )
+    assert table == {
+        "columns": ["mag", "forced"],
+        "rows": [[19.906, True], [None, False]],
+    }
+
+
+def test_circular_tools_read_by_number_and_by_event():
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    from skyportal.handlers.mcp import get_gcn_circular, get_gcn_circulars
+
+    handler = SimpleNamespace(api=AsyncMock(return_value={"circular_id": 43020}))
+    _run(get_gcn_circular, handler, {"circular_id": 43020})
+    handler.api.assert_awaited_once_with("GET", "/api/gcn_circulars/43020")
+
+    handler = SimpleNamespace(api=AsyncMock(return_value=[]))
+    args = {"dateobs": "2025-12-05T23:39:47", "numPerPage": 50}
+    _run(get_gcn_circulars, handler, dict(args))
+    handler.api.assert_awaited_once_with("GET", "/api/gcn_event/circulars", query=args)
+
+
+def test_checking_a_draft_posts_it_to_the_source_check():
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    from skyportal.handlers.mcp import check_publication_draft
+
+    handler = SimpleNamespace(api=AsyncMock(return_value={"findings": []}))
+    _run(
+        check_publication_draft,
+        handler,
+        {"obj_id": "ZTF25acgbeof", "title": "GRB 251205A: ZTF", "text": "We..."},
+    )
+    handler.api.assert_awaited_once_with(
+        "POST",
+        "/api/sources/ZTF25acgbeof/publication_report/check",
+        body={"title": "GRB 251205A: ZTF", "text": "We..."},
+    )
+
+
+def test_the_chat_is_offered_the_draft_check_and_circular_reader():
+    # The chat sees only read-only tools; these must be among them.
+    for name in ("check_publication_draft", "get_gcn_circular"):
+        assert TOOLS[name]["annotations"]["readOnlyHint"] is True, name
+        assert names([TOOLS[name]]) == {name}

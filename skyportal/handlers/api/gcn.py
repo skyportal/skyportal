@@ -76,6 +76,7 @@ from sqlalchemy.orm.attributes import flag_modified
 from sqlalchemy.orm.exc import ObjectDeletedError
 from sqlalchemy.sql.expression import cast
 from tabulate import tabulate
+from tornado.httpclient import AsyncHTTPClient, HTTPRequest
 from tornado.ioloop import IOLoop
 
 from baselayer.app.access import auth_or_token, permissions
@@ -2133,6 +2134,9 @@ class GcnCircularsGetQuery(BaseModel):
     numPerPage: int = Field(
         default=10, ge=1, le=100, description="How many circulars, newest first."
     )
+    dateobs: str | None = Field(
+        default=None, description="Only circulars recorded on this event."
+    )
 
 
 class GcnEventCircularsHandler(BaseHandler):
@@ -2143,8 +2147,10 @@ class GcnEventCircularsHandler(BaseHandler):
         summary: Get the newest GCN circulars
         description: |
           The newest GCN circulars recorded on events the requester can read,
-          highest circular number first. A circular is recorded only once it
-          has been matched to an event in the database.
+          or on one event given its dateobs, highest circular number first. A
+          circular is recorded only once it has been matched to an event in
+          the database, and only its subject is kept: read its text with
+          /api/gcn_circulars/{circular_id}.
         tags:
           - gcn events
         responses:
@@ -2158,6 +2164,10 @@ class GcnEventCircularsHandler(BaseHandler):
                 schema: Error
         """
         query = self.parse_query(GcnCircularsGetQuery)
+        try:
+            dateobs = arrow.get(query.dateobs).naive if query.dateobs else None
+        except (arrow.parser.ParserError, ValueError) as e:
+            return self.error(f"Invalid dateobs: {e}")
         entries = (
             sa.func.jsonb_each_text(GcnEvent.circulars)
             .table_valued("key", "value")
@@ -2165,6 +2175,8 @@ class GcnEventCircularsHandler(BaseHandler):
         )
         async with self.AsyncSession() as session:
             readable = GcnEvent.select(session.user_or_token, columns=[GcnEvent.id])
+            if dateobs is not None:
+                readable = readable.where(GcnEvent.dateobs == dateobs)
             rows = await session.execute(
                 sa.select(
                     entries.c.key, entries.c.value, GcnEvent.dateobs, GcnEvent.aliases
@@ -2189,6 +2201,89 @@ class GcnEventCircularsHandler(BaseHandler):
                     for key, subject, dateobs, aliases in rows
                 ]
             )
+
+
+GCN_CIRCULARS_URL = "https://gcn.nasa.gov/circulars"
+
+
+class GcnCircularHandler(BaseHandler):
+    @auth_or_token
+    async def get(self, circular_id):
+        """
+        ---
+        summary: Read one GCN circular
+        description: |
+          The full text of a circular from NASA's GCN Circulars archive, with
+          the event it reports on and, when the circular is recorded on an
+          event the requester can read, that event's dateobs.
+        tags:
+          - gcn events
+        parameters:
+          - in: path
+            name: circular_id
+            required: true
+            schema:
+              type: integer
+        responses:
+          200:
+            content:
+              application/json:
+                schema: Success
+          404:
+            content:
+              application/json:
+                schema: Error
+        """
+        url = f"{GCN_CIRCULARS_URL}/{int(circular_id)}"
+        try:
+            response = await AsyncHTTPClient().fetch(
+                HTTPRequest(f"{url}.json", request_timeout=20), raise_error=False
+            )
+        except Exception as e:
+            return self.error(
+                f"Could not reach the GCN Circulars archive: {e}", status=502
+            )
+        if response.code == 404:
+            return self.error(f"No GCN circular {circular_id}", status=404)
+        if response.code != 200:
+            return self.error(
+                f"GCN Circulars archive answered HTTP {response.code}", status=502
+            )
+        try:
+            circular = json.loads(response.body)
+        except ValueError:
+            return self.error("GCN Circulars archive sent unreadable JSON", status=502)
+
+        async with self.AsyncSession() as session:
+            readable = GcnEvent.select(session.user_or_token, columns=[GcnEvent.id])
+            dateobs = await session.scalar(
+                sa.select(GcnEvent.dateobs)
+                .where(
+                    GcnEvent.id.in_(readable),
+                    GcnEvent.circulars.has_key(str(int(circular_id))),
+                )
+                .limit(1)
+            )
+        created_on = circular.get("createdOn")
+        return self.success(
+            data={
+                "circular_id": circular.get("circularId"),
+                "subject": circular.get("subject"),
+                "event_id": circular.get("eventId"),
+                "submitter": circular.get("submitter"),
+                "created_on": (
+                    datetime.datetime.fromtimestamp(
+                        created_on / 1000, tz=datetime.UTC
+                    ).isoformat()
+                    if isinstance(created_on, int | float)
+                    else None
+                ),
+                "bibcode": circular.get("bibcode"),
+                "url": url,
+                "dateobs": dateobs,
+                "body": circular.get("body"),
+            }
+        )
 
 
 class GcnEventSurveyEfficiencyHandler(BaseHandler):

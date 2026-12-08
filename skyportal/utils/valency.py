@@ -35,6 +35,7 @@ from .curated_references import (
     select_curated_references,
 )
 from .gcn_circulars import compute_localization_offset
+from .photometry import is_forced_photometry
 from .transient_diagnostics import (
     TDE_COMPARISON_SAMPLE,
     _extinction_a_over_ebv,
@@ -2428,6 +2429,14 @@ def _extract_grb_prompt_properties(
     }
 
 
+def _forced_label(point: dict[str, Any]) -> str:
+    return (
+        " (forced photometry, not an alert)"
+        if is_forced_photometry(point.get("origin"))
+        else ""
+    )
+
+
 def extract_source_facts(
     source: dict[str, Any],
     *,
@@ -2946,11 +2955,13 @@ def extract_source_facts(
         )
         lines.append(
             f"First detection: MJD {float(first_det['mjd']):.4f} ({_mjd_to_iso(first_det['mjd'])}), "
-            f"{first_det.get('filter')} = {float(first_det['mag']):.2f} AB mag."
+            f"{first_det.get('filter')} = {float(first_det['mag']):.2f} AB mag"
+            f"{_forced_label(first_det)}."
         )
         lines.append(
             f"Latest detection: MJD {float(last_det['mjd']):.4f} ({_mjd_to_iso(last_det['mjd'])}), "
-            f"{last_det.get('filter')} = {float(last_det['mag']):.2f} AB mag."
+            f"{last_det.get('filter')} = {float(last_det['mag']):.2f} AB mag"
+            f"{_forced_label(last_det)}."
         )
         if last_nondet_before_first is not None:
             dt_days = float(first_det["mjd"]) - float(last_nondet_before_first["mjd"])
@@ -3548,6 +3559,7 @@ def extract_source_facts(
                 "utc": _mjd_to_iso(first_det["mjd"]),
                 "filter": first_det.get("filter"),
                 "mag": round(float(first_det["mag"]), 3),
+                "forced": is_forced_photometry(first_det.get("origin")),
             }
             if first_det
             else None
@@ -3558,6 +3570,7 @@ def extract_source_facts(
                 "utc": _mjd_to_iso(last_det["mjd"]),
                 "filter": last_det.get("filter"),
                 "mag": round(float(last_det["mag"]), 3),
+                "forced": is_forced_photometry(last_det.get("origin")),
             }
             if last_det
             else None
