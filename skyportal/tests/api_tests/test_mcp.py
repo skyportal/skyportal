@@ -1540,6 +1540,71 @@ def test_an_expr_nested_deep_in_a_pipeline_is_still_found():
     assert _expr_comparisons(buried) == [("y", "$gte", ["$y", 3])]
 
 
+AGE_CUT = {
+    "$expr": {
+        "$lte": [
+            {
+                "$subtract": [
+                    "$candidate.jd",
+                    "$properties.detection_history.first_activity_jd",
+                ]
+            },
+            6,
+        ]
+    }
+}
+
+
+def test_arithmetic_on_a_field_that_may_be_missing_is_refused():
+    with pytest.raises(ToolError) as caught:
+        _reject_expr_comparisons([{"$match": AGE_CUT}])
+    assert (
+        '{"properties.detection_history.first_activity_jd": {"$exists": true}}'
+        in str(caught.value)
+    )
+
+
+def test_arithmetic_is_allowed_once_its_field_is_required():
+    _reject_expr_comparisons(
+        [
+            {
+                "$match": {
+                    "$and": [
+                        {"properties.detection_history.first_activity_jd": {"$gt": 0}},
+                        AGE_CUT,
+                    ]
+                }
+            }
+        ]
+    )
+
+
+def test_arithmetic_a_missing_field_fails_is_allowed():
+    span = {"$subtract": ["$last_jd", "$first_jd"]}
+    _reject_expr_comparisons(
+        [{"$match": {"$expr": {"$and": [{"$gte": [span, 1]}, {"$lte": [span, 120]}]}}}]
+    )
+    _reject_expr_comparisons(
+        [
+            {
+                "$match": {
+                    "$expr": {
+                        "$lte": [
+                            {
+                                "$subtract": [
+                                    "$candidate.jd",
+                                    {"$ifNull": ["$first_jd", "$candidate.jd"]},
+                                ]
+                            },
+                            6,
+                        ]
+                    }
+                }
+            }
+        ]
+    )
+
+
 ALERT = {
     "objectId": "ZTF21aagwbjr",
     "candid": 1526224545015015016,
