@@ -366,7 +366,12 @@ def poll_events(*args, **kwargs):
                                 payload, notice_type, 15
                             )
 
-                        if status in ["available", "cone", "healpix_file"]:
+                        if status in [
+                            "available",
+                            "cone",
+                            "healpix_file",
+                            "unavailable",
+                        ]:
                             log(
                                 f"Ingesting skymap for gcn_event: {dateobs}, notice_id: {notice_id}"
                             )
@@ -391,10 +396,6 @@ def poll_events(*args, **kwargs):
                                 log(
                                     f"Failed to ingest skymap for gcn_event: {dateobs}, notice_id: {notice_id}: {e}"
                                 )
-                        elif status == "unavailable":
-                            log(
-                                f"No skymap available for gcn_event: {dateobs}, notice_id: {notice_id} with url: {metadata.get('url', None)}"
-                            )
                         else:
                             log(
                                 f"No skymap available for gcn_event: {dateobs}, notice_id: {notice_id}"

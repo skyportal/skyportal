@@ -158,6 +158,46 @@ def test_gcn_Fermi(super_admin_token, view_only_token):
     assert status == 200
 
 
+def test_gcn_Fermi_final_position_keeps_its_cone_until_the_map(super_admin_token):
+    datafile = (
+        f"{os.path.dirname(__file__)}/../../data/GRB180116A_Fermi_GBM_Gnd_Pos.xml"
+    )
+    with open(datafile) as fid:
+        payload = fid.read()
+    for old, new in [
+        ('value="112"', 'value="115"'),
+        (
+            "http://gcn.gsfc.nasa.gov/notices_f/gbm_gnd_loc_map_537755817.fits",
+            "/nonexistent/glg_locplot_all_bn180119133_v00.png",
+        ),
+        ("537755817", "538024366"),
+        ("2018-01-16T00:36:52.81", "2018-01-19T03:12:41.27"),
+    ]:
+        payload = payload.replace(old, new)
+
+    dateobs = "2018-01-19 03:12:41"
+    post_gcn_event_if_missing(dateobs, super_admin_token, event_data={"xml": payload})
+
+    status, data = api(
+        "GET",
+        f"localization/{dateobs}/name/214.74000_28.14000_11.19000",
+        token=super_admin_token,
+    )
+    assert status == 200, data
+
+    status, data = api("GET", f"gcn_event/{dateobs}", token=super_admin_token)
+    assert status == 200, data
+    [notice] = data["data"]["gcn_notices"]
+    assert notice["notice_type"] == "FERMI_GBM_FIN_POS"
+    assert notice["localization_ingested"] is False
+
+    status, data = api(
+        "POST", f"localization/{dateobs}/notice/{notice['id']}", token=super_admin_token
+    )
+    assert status == 404
+    assert "available (yet)" in data["message"]
+
+
 def test_gcn_from_moc(super_admin_token):
     name = str(uuid.uuid4())
     post_data = {
