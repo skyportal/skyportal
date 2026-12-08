@@ -149,7 +149,14 @@ const Filter = () => {
   if (filter == null) return <Spinner />;
 
   return (
-    <Box sx={{ display: "flex", flexDirection: "column", gap: 2 }}>
+    <Box
+      sx={{
+        height: "calc(100vh - 5.25rem)",
+        display: "flex",
+        flexDirection: "column",
+        gap: 1.5,
+      }}
+    >
       <Box
         sx={{ display: "flex", alignItems: "center", gap: 1, flexWrap: "wrap" }}
       >

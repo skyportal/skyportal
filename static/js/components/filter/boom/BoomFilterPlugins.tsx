@@ -58,6 +58,8 @@ const builderSx = {
 
 const nestedSx = { borderLeft: 3, borderColor: "primary.light", pl: 2 };
 
+const scrollSx = { minHeight: 0, overflowY: "auto" };
+
 const Section = ({
   title,
   nested = false,
@@ -323,7 +325,15 @@ const BoomFilterPlugins = () => {
     );
 
   return (
-    <Box sx={{ display: "flex", flexDirection: "column", gap: 2 }}>
+    <Box
+      sx={{
+        flex: 1,
+        minHeight: 0,
+        display: "flex",
+        flexDirection: "column",
+        gap: 1.5,
+      }}
+    >
       {!isLoading && noVersion ? (
         <Alert severity="info" sx={{ py: 0 }}>
           This filter has no version yet. Create the first one with the filter
@@ -429,13 +439,13 @@ const BoomFilterPlugins = () => {
       >
         <Box
           sx={{
+            ...scrollSx,
+            flex: 1,
             display: tab === 0 ? "block" : "none",
             border: 1,
             borderColor: "divider",
             borderRadius: 1,
             backgroundColor: "background.paper",
-            maxHeight: { xs: "70vh", md: "80vh" },
-            overflowY: "auto",
           }}
         >
           <Box
@@ -463,11 +473,16 @@ const BoomFilterPlugins = () => {
         </Box>
         <MongoQueryDialog />
       </UnifiedBuilderProvider>
-      {tab === 1 && <GcnCrossmatchPlugin />}
+      {tab === 1 && (
+        <Box sx={scrollSx}>
+          <GcnCrossmatchPlugin />
+        </Box>
+      )}
       {tab === 2 && (
         <Paper
           variant="outlined"
           sx={{
+            ...scrollSx,
             p: 2,
             display: "flex",
             flexDirection: "column",
