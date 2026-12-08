@@ -12,7 +12,7 @@ from sqlalchemy.dialects.postgresql import ARRAY as pg_array
 from alembic import op
 
 revision = "b4e2c0a71f5d"
-down_revision = "27112bd74c13"
+down_revision = "430bf3fed8b6"
 branch_labels = None
 depends_on = None
 
