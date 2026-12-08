@@ -136,7 +136,7 @@ says which fields those are.
 mover, whose objectId changes almost every detection, they are somebody else's \
 history.
 
-Drafting and reviewing publication reports (GCN Circulars, TNS AstroNotes, Valency notes):
+Drafting and reviewing publication reports (GCN Circulars, TNS AstroNotes, Astronomer's Telegrams, Valency notes):
 
 - Before drafting or revising a GCN Circular, inspect other teams' reports with \
 get_gcn_circulars (pass the event's dateobs) and get_gcn_event_extractions so you \
@@ -170,6 +170,12 @@ Galactic latitude, note AB mag / Milky Way extinction convention, quote \
 pre-detection upper limits for fast-rise claims, qualify photo-z peak absolute \
 magnitudes conditionally, and include a foreground dwarf nova / CV caveat when a \
 spectrum is featureless without a spectroscopic redshift.
+- Astronomer's Telegrams (review_channel='atel') must stay strictly under 4000 \
+HTML characters, use descriptive non-ALL-CAPS titles, omit author lists from the \
+body, avoid Markdown headings and forbidden HTML tags (APPLET/FRAME/HR/IMG/META), \
+report dates in fractional-day UT, and use ATel auto-link syntax (ATel #NNNNN, \
+GCN #NNNNN, ATYYYYxxx); posting stays human-triggered via \
+https://www.astronomerstelegram.org/?printform.
 - Always iterate with action='review' (with run_agentic_review=true when polishing) \
 until blocker/major findings are resolved; external publishing stays human-triggered."""
 
@@ -1556,12 +1562,14 @@ def _compact_publication_response(data: dict) -> dict:
         "verification": data.get("verification"),
         "gcn_circular": data.get("gcn_circular"),
         "tns_astronote": data.get("tns_astronote"),
+        "atel": data.get("atel"),
         "circular_archetype": facts.get("circular_archetype"),
         "prior_gcn_circulars": (
             facts.get("prior_circulars") or facts.get("prior_gcn_circulars") or []
         )[:12],
         "circular_extractions": (facts.get("circular_extractions") or [])[:10],
         "prior_astronotes": (facts.get("prior_astronotes") or [])[:8],
+        "prior_atels": (facts.get("prior_atels") or [])[:8],
         "duplicate_records": (facts.get("duplicate_records") or [])[:5],
         "localization_offsets": (facts.get("localization_offsets") or [])[:6],
         "as_of": facts.get("as_of"),
@@ -1571,16 +1579,17 @@ def _compact_publication_response(data: dict) -> dict:
 
 @tool(
     "get_publication_reports",
-    "List recent Valency, TNS AstroNote, and GCN Circular drafts and published "
-    "reports along with their referee review verdicts, findings, and editable draft text.",
+    "List recent Valency, TNS AstroNote, GCN Circular, and Astronomer's Telegram "
+    "(ATel) drafts and published reports along with their referee review verdicts, "
+    "findings, and editable draft text.",
     {
         "days": _prop(
             "integer", "How many days back (default 30).", minimum=1, maximum=365
         ),
         "channel": _prop(
             "string",
-            "Filter by channel: valency, astronote, or gcn_circular.",
-            enum=["valency", "astronote", "gcn_circular"],
+            "Filter by channel: valency, astronote, gcn_circular, or atel.",
+            enum=["valency", "astronote", "gcn_circular", "atel"],
         ),
     },
 )
@@ -1677,6 +1686,27 @@ async def check_publication_draft(handler, args):
             "'draft' to generate from facts, or 'review' to referee/revise draft_override.",
             enum=["draft", "review"],
         ),
+        "review_channel": _prop(
+            "string",
+            "Target channel: gcn_circular (default), atel, or valency.",
+            enum=["gcn_circular", "atel", "valency"],
+        ),
+        "atel_wavebands": _prop(
+            "array",
+            "Optional ATel waveband checkboxes override when review_channel='atel'.",
+            items={"type": "string"},
+        ),
+        "atel_subjects": _prop(
+            "array",
+            "Optional ATel Object/Subject checkboxes override when review_channel='atel'.",
+            items={"type": "string"},
+        ),
+        "atel_link_url": _prop(
+            "string", "Optional Link URL highlighted at the bottom of an ATel."
+        ),
+        "atel_link_title": _prop(
+            "string", "Optional Link Title describing atel_link_url."
+        ),
         "circular_archetype": _prop(
             "string",
             "Circular template: auto, discovery, vetting, spectroscopy, or icecube.",
@@ -1754,9 +1784,9 @@ async def draft_or_review_gcn_circular(handler, args):
 @tool(
     "draft_or_review_source_report",
     "Generate, edit, or run pre-publication referee review on a single-source "
-    "Valency note, TNS AstroNote, or GCN Circular draft. Persists the draft and "
-    "review verdict to /sharing_services/publication_reports and returns the "
-    "referee findings and pre-filled GCN Web Form URL. Never publishes externally.",
+    "Valency note, TNS AstroNote, GCN Circular, or Astronomer's Telegram (ATel) "
+    "draft. Persists the draft and review verdict to /sharing_services/publication_reports "
+    "and returns referee findings plus copy-ready ATel/AstroNote/GCN payloads. Never publishes externally.",
     {
         "obj_id": _prop("string", "Source ID."),
         "action": _prop(
@@ -1766,8 +1796,8 @@ async def draft_or_review_gcn_circular(handler, args):
         ),
         "review_channel": _prop(
             "string",
-            "Target channel: valency, astronote, or gcn_circular (default valency).",
-            enum=["valency", "astronote", "gcn_circular"],
+            "Target channel: valency, astronote, gcn_circular, or atel (default valency).",
+            enum=["valency", "astronote", "gcn_circular", "atel"],
         ),
         "author_notes": _prop("string", "Guidance or focus points for drafting."),
         "astronote_archetype": _prop(
@@ -1782,6 +1812,22 @@ async def draft_or_review_gcn_circular(handler, args):
         "fetch_live_tns_astronotes": _prop(
             "boolean",
             "Fetch public TNS AstroNotes linked on wis-tns.org for this object's IAU name (default false).",
+        ),
+        "atel_wavebands": _prop(
+            "array",
+            "Optional ATel waveband checkboxes override when review_channel='atel'.",
+            items={"type": "string"},
+        ),
+        "atel_subjects": _prop(
+            "array",
+            "Optional ATel Object/Subject checkboxes override when review_channel='atel'.",
+            items={"type": "string"},
+        ),
+        "atel_link_url": _prop(
+            "string", "Optional Link URL highlighted at the bottom of an ATel."
+        ),
+        "atel_link_title": _prop(
+            "string", "Optional Link Title describing atel_link_url."
         ),
         "include_curated_references": _prop(
             "boolean", "Attach curated method & class citations (default true)."

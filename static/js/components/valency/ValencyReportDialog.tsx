@@ -18,6 +18,7 @@ import Tab from "@mui/material/Tab";
 import Tabs from "@mui/material/Tabs";
 import TextField from "@mui/material/TextField";
 import Typography from "@mui/material/Typography";
+import ContentCopyIcon from "@mui/icons-material/ContentCopy";
 import DownloadIcon from "@mui/icons-material/Download";
 import OpenInNewIcon from "@mui/icons-material/OpenInNew";
 
@@ -29,6 +30,7 @@ import {
   useRunGcnValencyReportMutation,
   useRunGroupValencyReportMutation,
   type GcnCircularArchetype,
+  type PublicationReviewChannel,
   type PublicationReviewMode,
   type ValencyReportDraft,
   type ValencyReportPayload,
@@ -108,6 +110,9 @@ const ValencyReportDialog = ({
   const [includeCuratedRefs, setIncludeCuratedRefs] = useState(true);
   const [circularArchetype, setCircularArchetype] =
     useState<GcnCircularArchetype>("auto");
+  const [gcnChannel, setGcnChannel] =
+    useState<PublicationReviewChannel>("gcn_circular");
+  const [atelRef, setAtelRef] = useState("");
   const [collaborationName, setCollaborationName] = useState("");
   const [reviewMode, setReviewMode] =
     useState<PublicationReviewMode>("advisory");
@@ -131,7 +136,8 @@ const ValencyReportDialog = ({
     Boolean(statusData?.direct_publish_enabled) || Boolean(hubToken.trim());
 
   const runAction = async (
-    action: "draft" | "review" | "export" | "dry_run" | "publish",
+    action:
+      "draft" | "review" | "export" | "dry_run" | "publish" | "record_atel",
     includeEdited: boolean,
     options: { autoRevise?: boolean } = {},
   ) => {
@@ -146,6 +152,15 @@ const ValencyReportDialog = ({
       payload.include_curated_references = includeCuratedRefs;
       payload.include_executed_observations = true;
       payload.circular_archetype = circularArchetype;
+      payload.review_channel =
+        action === "publish"
+          ? "valency"
+          : action === "record_atel"
+            ? "atel"
+            : gcnChannel;
+      if (action === "record_atel" && atelRef.trim()) {
+        payload.atel_ref = atelRef.trim();
+      }
       if (collaborationName.trim()) {
         payload.collaboration_name = collaborationName.trim();
       }
@@ -157,9 +172,6 @@ const ValencyReportDialog = ({
       payload.override_review = overrideReview;
       if (overrideReason.trim()) {
         payload.override_reason = overrideReason.trim();
-      }
-      if (action === "publish") {
-        payload.review_channel = "valency";
       }
     } else {
       payload.include_sample_grid = includeSampleGrid;
@@ -206,6 +218,13 @@ const ValencyReportDialog = ({
       } else if (action === "export" && res.bundle_base64) {
         downloadBase64Zip(res.bundle_base64, res.filename);
         setFeedback(`Downloaded ${res.filename}.`);
+      } else if (action === "record_atel") {
+        setAtelRef("");
+        setFeedback(
+          res.recorded_atel?.url
+            ? `Recorded ${res.recorded_atel.atel_label}: ${res.recorded_atel.url}`
+            : "Recorded Astronomer's Telegram.",
+        );
       } else if (res.publish_result?.message) {
         setFeedback(res.publish_result.message);
       }
@@ -267,7 +286,7 @@ const ValencyReportDialog = ({
             <Stack spacing={2}>
               <Typography variant="body2" color="text.secondary">
                 {scope === "gcn"
-                  ? "Drafts a multi-messenger follow-up report (GCN Circular or Valency Hub note) summarizing localizations, executed follow-up coverage, prior GCN circulars/extractions, and vetted optical candidates."
+                  ? "Drafts a multi-messenger follow-up report (GCN Circular, Astronomer's Telegram (ATel), or Valency Hub note) summarizing localizations, executed follow-up coverage, prior GCN circulars/extractions, and vetted optical candidates."
                   : "Drafts a public sample digest summarizing population demographics, individual catalog entries, and a comparative multi-object light-curve grid."}
               </Typography>
 
@@ -330,6 +349,28 @@ const ValencyReportDialog = ({
 
               {scope === "gcn" && (
                 <Stack direction={{ xs: "column", sm: "row" }} spacing={2}>
+                  <FormControl size="small" sx={{ minWidth: 190 }}>
+                    <InputLabel id="gcn-channel-label">
+                      Target Channel
+                    </InputLabel>
+                    <Select
+                      labelId="gcn-channel-label"
+                      value={gcnChannel}
+                      label="Target Channel"
+                      onChange={(e) =>
+                        setGcnChannel(
+                          e.target.value as PublicationReviewChannel,
+                        )
+                      }
+                    >
+                      <MenuItem value="gcn_circular">GCN Circular</MenuItem>
+                      <MenuItem value="atel">
+                        Astronomer&apos;s Telegram (ATel)
+                      </MenuItem>
+                      <MenuItem value="valency">Valency Hub Note</MenuItem>
+                    </Select>
+                  </FormControl>
+
                   <FormControl size="small" sx={{ minWidth: 185 }}>
                     <InputLabel id="gcn-archetype-label">
                       Circular Type
@@ -473,7 +514,14 @@ const ValencyReportDialog = ({
                     overrideReason={overrideReason}
                     onOverrideReasonChange={setOverrideReason}
                   />
-                  <Box sx={{ display: "flex", justifyContent: "flex-end" }}>
+                  <Box
+                    sx={{
+                      display: "flex",
+                      justifyContent: "flex-end",
+                      gap: 1,
+                      flexWrap: "wrap",
+                    }}
+                  >
                     <Button
                       secondary
                       size="small"
@@ -486,6 +534,37 @@ const ValencyReportDialog = ({
                     >
                       Open in GCN Web Form
                     </Button>
+                    {result.atel && (
+                      <>
+                        <Button
+                          secondary
+                          size="small"
+                          endIcon={<ContentCopyIcon />}
+                          onClick={() => {
+                            navigator.clipboard.writeText(
+                              result.atel!.copy_text,
+                            );
+                            setFeedback(
+                              "Copied formatted Astronomer's Telegram HTML to clipboard.",
+                            );
+                          }}
+                        >
+                          Copy ATel ({result.atel.char_count}/
+                          {result.atel.max_chars})
+                        </Button>
+                        <Button
+                          secondary
+                          size="small"
+                          component="a"
+                          href={result.atel.webform_url}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          endIcon={<OpenInNewIcon />}
+                        >
+                          Open ATel Post Form
+                        </Button>
+                      </>
+                    )}
                   </Box>
                 </>
               )}
@@ -605,6 +684,58 @@ const ValencyReportDialog = ({
                     Open review page <OpenInNewIcon fontSize="inherit" />
                   </Link>
                 </Alert>
+              )}
+
+              {scope === "gcn" && (
+                <Stack spacing={1}>
+                  <Typography variant="subtitle2">
+                    Post &amp; Record Astronomer&apos;s Telegram (ATel)
+                  </Typography>
+                  <Stack direction={{ xs: "column", sm: "row" }} spacing={1}>
+                    {result.atel && (
+                      <Button
+                        secondary
+                        size="small"
+                        endIcon={<ContentCopyIcon />}
+                        onClick={() => {
+                          navigator.clipboard.writeText(result.atel!.copy_text);
+                          setFeedback(
+                            "Copied formatted Astronomer's Telegram HTML to clipboard.",
+                          );
+                        }}
+                      >
+                        Copy ATel ({result.atel.char_count}/
+                        {result.atel.max_chars})
+                      </Button>
+                    )}
+                    <Button
+                      secondary
+                      size="small"
+                      component="a"
+                      href="https://www.astronomerstelegram.org/?printform"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      endIcon={<OpenInNewIcon />}
+                    >
+                      Open ATel Form
+                    </Button>
+                    <TextField
+                      size="small"
+                      fullWidth
+                      label="Published ATel Number or URL"
+                      placeholder="e.g. 17123 or ATel #17123"
+                      value={atelRef}
+                      onChange={(e) => setAtelRef(e.target.value)}
+                    />
+                    <Button
+                      secondary
+                      disabled={isRunning || !atelRef.trim()}
+                      onClick={() => runAction("record_atel", true)}
+                    >
+                      Record ATel
+                    </Button>
+                  </Stack>
+                </Stack>
               )}
 
               <Typography variant="caption" color="text.secondary">

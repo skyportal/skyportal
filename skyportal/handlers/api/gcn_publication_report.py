@@ -33,6 +33,11 @@ from ...models import (
     Photometry,
 )
 from ...utils.assistant import is_enabled as assistant_enabled
+from ...utils.atels import (
+    build_atel_template_draft,
+    format_atel,
+    parse_atel_ref,
+)
 from ...utils.gcn_circulars import (
     DEFAULT_GCN_BASE_URL,
     GcnCircularError,
@@ -96,10 +101,11 @@ class GcnPublicationReportPostBody(BaseModel):
         "dry_run",
         "publish",
         "submit_gcn",
+        "record_atel",
         "resolve_integrity",
     ] = "draft"
     group_ids: list[int] = Field(default_factory=list)
-    review_channel: Literal["valency", "gcn_circular"] = "gcn_circular"
+    review_channel: Literal["valency", "gcn_circular", "atel"] = "gcn_circular"
     include_rejected: bool = True
     include_executed_observations: bool = True
     circular_archetype: Literal[
@@ -128,6 +134,14 @@ class GcnPublicationReportPostBody(BaseModel):
     integrity_note: str | None = None
     hub_token: str | None = None
     gcn_access_token: str | None = None
+    atel_ref: str | None = Field(
+        default=None,
+        description="Published ATel number or URL (e.g. '17123', 'ATel #17123', or astronomerstelegram.org URL) for action='record_atel'.",
+    )
+    atel_wavebands: list[str] = Field(default_factory=list)
+    atel_subjects: list[str] = Field(default_factory=list)
+    atel_link_url: str | None = None
+    atel_link_title: str | None = None
     include_curated_references: bool = True
     as_of: str | None = Field(
         default=None,
@@ -219,6 +233,7 @@ def _save_gcn_draft_record(
     work_id: str | None = None,
     url: str | None = None,
     gcn_submission: dict[str, Any] | None = None,
+    atel_submission: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     dateobs_iso = dateobs.isoformat()
     record = {
@@ -238,6 +253,8 @@ def _save_gcn_draft_record(
     }
     if gcn_submission is not None:
         record["gcn_submission"] = gcn_submission
+    if atel_submission is not None:
+        record["atel_submission"] = atel_submission
     existing = _gcn_draft_report(session, user, dateobs, channel)
     if existing is not None:
         prev = existing.data if isinstance(existing.data, dict) else {}
@@ -529,6 +546,7 @@ class GcnPublicationReportHandler(BaseHandler):
         record_channel = (
             "gcn_circular" if body.action == "submit_gcn" else body.review_channel
         )
+        rules_channel = "atel" if record_channel == "atel" else "gcn_circular"
         try:
             dateobs_dt = arrow.get(dateobs).naive
         except Exception as exc:
@@ -882,7 +900,27 @@ class GcnPublicationReportHandler(BaseHandler):
 
         if body.draft_override is not None:
             draft = _normalize_gcn_override(body.draft_override)
+        elif body.review_channel == "atel" and (
+            not body.use_assistant or not assistant_enabled(cfg)
+        ):
+            draft = build_atel_template_draft(
+                facts,
+                author_notes=body.author_notes,
+            )
         else:
+            effective_notes = body.author_notes
+            if body.review_channel == "atel":
+                atel_guidance = (
+                    "Format as a concise Astronomer's Telegram (strictly under 3500 characters "
+                    "so the HTML body stays < 4000 chars): descriptive non-ALL-CAPS title, "
+                    "no Markdown headings, fractional-day UT dates, and ATel auto-link syntax "
+                    "(ATel #NNNNN, GCN #NNNNN, ATYYYYxxx)."
+                )
+                effective_notes = (
+                    f"{atel_guidance}\n{body.author_notes}"
+                    if body.author_notes
+                    else atel_guidance
+                )
             try:
                 draft = await IOLoop.current().run_in_executor(
                     None,
@@ -890,7 +928,7 @@ class GcnPublicationReportHandler(BaseHandler):
                         facts,
                         assistant_cfg,
                         use_assistant=body.use_assistant,
-                        author_notes=body.author_notes,
+                        author_notes=effective_notes,
                     ),
                 )
             except Exception as exc:
@@ -917,7 +955,7 @@ class GcnPublicationReportHandler(BaseHandler):
             draft, pre_review = await IOLoop.current().run_in_executor(
                 None,
                 lambda: review_and_revise_draft(
-                    "gcn_circular",
+                    rules_channel,
                     draft,
                     facts,
                     assistant_cfg=assistant_cfg,
@@ -949,7 +987,7 @@ class GcnPublicationReportHandler(BaseHandler):
             review = await IOLoop.current().run_in_executor(
                 None,
                 lambda: review_publication(
-                    "gcn_circular",
+                    rules_channel,
                     draft,
                     facts,
                     assistant_cfg=assistant_cfg,
@@ -1004,6 +1042,16 @@ class GcnPublicationReportHandler(BaseHandler):
             base_url=gcn_base_url,
         )
         gcn_circular_payload = {**gcn_formatted, **gcn_webform}
+        atel_payload = format_atel(
+            draft,
+            facts,
+            authors=authors,
+            email=getattr(self.associated_user_object, "contact_email", None),
+            wavebands=body.atel_wavebands or None,
+            subjects=body.atel_subjects or None,
+            optional_link_url=body.atel_link_url,
+            optional_link_title=body.atel_link_title,
+        )
 
         target_flag = f" --target {normalized_target}" if normalized_target else ""
         response_data: dict[str, Any] = {
@@ -1018,6 +1066,7 @@ class GcnPublicationReportHandler(BaseHandler):
             "review": review,
             "review_gate": review_gate,
             "gcn_circular": gcn_circular_payload,
+            "atel": atel_payload,
             "filename": bundle["filename"],
             "dir_name": bundle["dir_name"],
             "size_bytes": bundle["size_bytes"],
@@ -1122,6 +1171,44 @@ class GcnPublicationReportHandler(BaseHandler):
                     f"but saving the draft record failed: {exc}",
                     data=response_data,
                 )
+
+        if body.action == "record_atel":
+            if not body.atel_ref or not body.atel_ref.strip():
+                return self.error(
+                    "action='record_atel' requires atel_ref (e.g. '17123', 'ATel #17123', or astronomerstelegram.org URL).",
+                    status=400,
+                )
+            try:
+                parsed_atel = parse_atel_ref(body.atel_ref)
+            except ValueError as exc:
+                return self.error(str(exc), status=400)
+            user = self.associated_user_object
+            atel_record = {
+                "atel_id": parsed_atel["atel_id"],
+                "atel_label": parsed_atel["atel_label"],
+                "url": parsed_atel["url"],
+                "title": atel_payload["title"],
+                "wavebands": atel_payload["wavebands"],
+                "subjects": atel_payload["subjects"],
+                "recorded_by": user.username,
+                "recorded_at": datetime.now(UTC).isoformat(),
+            }
+            with self.Session() as session:
+                _save_gcn_draft_record(
+                    session,
+                    user,
+                    dateobs_dt,
+                    "atel",
+                    draft,
+                    review,
+                    review_gate,
+                    status="published",
+                    group_id=record_group_id,
+                    work_id=parsed_atel["atel_label"],
+                    url=parsed_atel["url"],
+                    atel_submission=atel_record,
+                )
+            response_data["recorded_atel"] = atel_record
 
         if body.action in ("dry_run", "publish", "resolve_integrity"):
             if body.action == "publish" and not review_gate["allowed"]:

@@ -27,6 +27,7 @@ from baselayer.log import make_log
 
 from .assistant import chat_payload
 from .astronotes import extract_tns_astronote_context
+from .atels import extract_atel_context
 from .cosmology import establish_cosmology
 from .curated_references import (
     format_curated_reference_block,
@@ -2833,6 +2834,11 @@ def extract_source_facts(
     )
     prior_astronotes = tns_astronote_ctx["prior_astronotes"]
     tns_remarks = tns_astronote_ctx["tns_remarks"]
+    prior_atels = extract_atel_context(
+        source,
+        comments=agent_comments,
+        annotations=annotations,
+    )
 
     summary_text = (source.get("summary") or "").strip() if include_summary else ""
 
@@ -3312,6 +3318,10 @@ def extract_source_facts(
         for an in prior_astronotes[:8]:
             t_bit = f" — {an['title']}" if an.get("title") else ""
             lines.append(f"  - AstroNote {an['astronote_id']}{t_bit} ({an['url']})")
+    if prior_atels:
+        lines.append(f"Prior Astronomer's Telegrams ({len(prior_atels)}):")
+        for at in prior_atels[:8]:
+            lines.append(f"  - {at['atel_label']} ({at['url']})")
     if tns_remarks:
         lines.append("TNS Remarks: " + " | ".join(tns_remarks[:3]))
 
@@ -3596,6 +3606,7 @@ def extract_source_facts(
         "as_of": as_of,
         "prior_gcn_circulars": prior_gcn_circulars,
         "prior_astronotes": prior_astronotes,
+        "prior_atels": prior_atels,
         "tns_remarks": tns_remarks,
         "analyses": analysis_summaries,
         "agent_comments": agent_comment_summaries,

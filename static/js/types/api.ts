@@ -25415,12 +25415,12 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Retrieve status of generated, reviewed, and published Valency/AstroNote/GCN reports */
+        /** Retrieve status of generated, reviewed, and published Valency/AstroNote/GCN/ATel reports */
         get: {
             parameters: {
                 query?: {
                     days?: number;
-                    channel?: "valency" | "astronote" | "gcn_circular";
+                    channel?: "valency" | "astronote" | "gcn_circular" | "atel";
                 };
                 header?: never;
                 path?: never;

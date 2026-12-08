@@ -1,6 +1,7 @@
 import { skyportalApi } from "../api/skyportalApi";
 
-export type PublicationReviewChannel = "valency" | "astronote" | "gcn_circular";
+export type PublicationReviewChannel =
+  "valency" | "astronote" | "gcn_circular" | "atel";
 export type PublicationReviewMode = "off" | "advisory" | "gate";
 export type GcnCircularArchetype =
   "auto" | "discovery" | "vetting" | "spectroscopy" | "icecube";
@@ -85,6 +86,23 @@ export interface TnsAstroNotePayload {
   copy_text: string;
 }
 
+export interface AtelPayload {
+  title: string;
+  authors?: string | null;
+  email?: string | null;
+  wavebands: string[];
+  subjects: string[];
+  body_html: string;
+  body_plain: string;
+  char_count: number;
+  max_chars: number;
+  within_char_limit: boolean;
+  optional_link_url?: string | null;
+  optional_link_title?: string | null;
+  webform_url: string;
+  copy_text: string;
+}
+
 export interface PublicationReportDraft {
   title: string;
   abstract: string;
@@ -139,6 +157,7 @@ export interface PublicationReportActionPayload {
     | "publish"
     | "submit_gcn"
     | "record_astronote"
+    | "record_atel"
     | "resolve_integrity";
   review_channel?: PublicationReviewChannel;
   review_mode?: PublicationReviewMode;
@@ -155,6 +174,11 @@ export interface PublicationReportActionPayload {
   source_group?: string;
   fetch_live_tns_astronotes?: boolean;
   astronote_ref?: string;
+  atel_ref?: string;
+  atel_wavebands?: string[];
+  atel_subjects?: string[];
+  atel_link_url?: string;
+  atel_link_title?: string;
   include_executed_observations?: boolean;
   circular_archetype?: GcnCircularArchetype;
   collaboration_name?: string;
@@ -178,6 +202,7 @@ export interface PublicationReportActionResponse {
   review_gate?: PublicationReviewGate | null;
   gcn_circular?: GcnCircularPayload | null;
   tns_astronote?: TnsAstroNotePayload | null;
+  atel?: AtelPayload | null;
   gcn_submit_result?: {
     status?: string;
     circular_id?: number | string | null;
@@ -185,6 +210,12 @@ export interface PublicationReportActionResponse {
   };
   recorded_astronote?: {
     astronote_id: string;
+    url: string;
+    title?: string;
+  };
+  recorded_atel?: {
+    atel_id: number;
+    atel_label: string;
     url: string;
     title?: string;
   };

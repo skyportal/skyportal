@@ -36,6 +36,7 @@ import {
   useGetPublicationReportsQuery,
   useRunGcnPublicationReportMutation,
   useRunSourcePublicationReportMutation,
+  type AtelPayload,
   type GcnCircularAuthStatus,
   type PublicationReportDraft,
   type PublicationReportItem,
@@ -53,6 +54,7 @@ const CHANNEL_LABELS: Record<PublicationReviewChannel, string> = {
   valency: "Valency",
   astronote: "TNS AstroNote",
   gcn_circular: "GCN Circular",
+  atel: "ATel",
 };
 
 const STATUS_COLOR: Record<
@@ -153,6 +155,7 @@ const PublicationReportsToolbar = ({
       <MenuItem value="valency">Valency</MenuItem>
       <MenuItem value="astronote">TNS AstroNote</MenuItem>
       <MenuItem value="gcn_circular">GCN Circular</MenuItem>
+      <MenuItem value="atel">ATel</MenuItem>
     </TextField>
     <TextField
       select
@@ -219,6 +222,8 @@ const PublicationReportsPage = () => {
     null,
   );
   const [astronoteRef, setAstronoteRef] = useState("");
+  const [atelPayload, setAtelPayload] = useState<AtelPayload | null>(null);
+  const [atelRef, setAtelRef] = useState("");
   const activeReportIdRef = useRef<string | null>(null);
 
   const openEditor = (item: PublicationReportItem) => {
@@ -234,6 +239,8 @@ const PublicationReportsPage = () => {
     setGcnWebformUrl(null);
     setTnsAstroNote(null);
     setAstronoteRef("");
+    setAtelPayload(null);
+    setAtelRef("");
     setFeedback(null);
   };
 
@@ -268,7 +275,8 @@ const PublicationReportsPage = () => {
       | "export"
       | "publish"
       | "submit_gcn"
-      | "record_astronote",
+      | "record_astronote"
+      | "record_atel",
     options: { autoRevise?: boolean } = {},
   ) => {
     if (!activeReport) return;
@@ -281,7 +289,8 @@ const PublicationReportsPage = () => {
         | "export"
         | "publish"
         | "submit_gcn"
-        | "record_astronote";
+        | "record_astronote"
+        | "record_atel";
       include_curated_references: boolean;
       review_mode: PublicationReviewMode;
       run_agentic_review: boolean;
@@ -290,6 +299,7 @@ const PublicationReportsPage = () => {
       override_reason?: string;
       target_work_id?: string;
       astronote_ref?: string;
+      atel_ref?: string;
       draft_override?: NonNullable<ReturnType<typeof buildDraftOverride>>;
     } = {
       action,
@@ -307,6 +317,9 @@ const PublicationReportsPage = () => {
     }
     if (action === "record_astronote" && astronoteRef.trim()) {
       commonPayload.astronote_ref = astronoteRef.trim();
+    }
+    if (action === "record_atel" && atelRef.trim()) {
+      commonPayload.atel_ref = atelRef.trim();
     }
     const overrideObj = action === "draft" ? undefined : buildDraftOverride();
     if (overrideObj) {
@@ -338,6 +351,7 @@ const PublicationReportsPage = () => {
       setActiveGate(resp.review_gate ?? null);
       setGcnWebformUrl(resp.gcn_circular?.webform_url ?? null);
       setTnsAstroNote(resp.tns_astronote ?? null);
+      setAtelPayload(resp.atel ?? null);
 
       if (action === "export" && resp.bundle_base64) {
         downloadBase64Zip(resp.bundle_base64, resp.filename);
@@ -360,6 +374,13 @@ const PublicationReportsPage = () => {
           resp.recorded_astronote?.url
             ? `Recorded TNS AstroNote ${resp.recorded_astronote.astronote_id}: ${resp.recorded_astronote.url}`
             : "Recorded TNS AstroNote.",
+        );
+      } else if (action === "record_atel") {
+        setAtelRef("");
+        setFeedback(
+          resp.recorded_atel?.url
+            ? `Recorded ${resp.recorded_atel.atel_label}: ${resp.recorded_atel.url}`
+            : "Recorded Astronomer's Telegram.",
         );
       } else if (
         action === "publish" &&
@@ -560,6 +581,27 @@ const PublicationReportsPage = () => {
     try {
       await navigator.clipboard.writeText(textToCopy);
       setFeedback("Copied formatted TNS AstroNote text to clipboard.");
+    } catch {
+      setFeedback(
+        "Could not copy automatically — select text from the editor.",
+      );
+    }
+  };
+
+  const handleCopyAtel = async () => {
+    if (!editedDraft) return;
+    const textToCopy =
+      atelPayload?.copy_text ||
+      [
+        `Title: ${editedDraft.title}`,
+        "",
+        ...[editedDraft.abstract, ...Object.values(editedDraft.sections ?? {})]
+          .filter(Boolean)
+          .map((p) => `<p>${p}</p>`),
+      ].join("\n\n");
+    try {
+      await navigator.clipboard.writeText(textToCopy);
+      setFeedback("Copied formatted Astronomer's Telegram HTML to clipboard.");
     } catch {
       setFeedback(
         "Could not copy automatically — select text from the editor.",
@@ -801,6 +843,82 @@ const PublicationReportsPage = () => {
                     </Stack>
                   </Box>
                 )}
+                <Box
+                  sx={{
+                    p: 1.5,
+                    borderRadius: 1,
+                    border: "1px solid",
+                    borderColor: "divider",
+                  }}
+                >
+                  <Stack
+                    direction="row"
+                    spacing={1}
+                    sx={{ alignItems: "center", flexWrap: "wrap", mb: 0.5 }}
+                  >
+                    <Typography variant="subtitle2">
+                      Astronomer&apos;s Telegram (ATel) Submission
+                    </Typography>
+                    {atelPayload && (
+                      <Chip
+                        size="small"
+                        color={
+                          atelPayload.within_char_limit ? "success" : "error"
+                        }
+                        variant="outlined"
+                        label={`${atelPayload.char_count} / ${atelPayload.max_chars} chars`}
+                      />
+                    )}
+                    {atelPayload?.wavebands?.map((wb) => (
+                      <Chip
+                        key={wb}
+                        size="small"
+                        variant="outlined"
+                        label={wb}
+                      />
+                    ))}
+                  </Stack>
+                  <Typography
+                    variant="caption"
+                    color="text.secondary"
+                    sx={{ display: "block", mb: 1 }}
+                  >
+                    ATels are posted with your ATel credential via{" "}
+                    astronomerstelegram.org/?printform (HTML, &lt; 4000 chars).
+                    Copy the formatted telegram below, post on ATel, then record
+                    the assigned ATel number here.
+                  </Typography>
+                  <Stack
+                    direction={{ xs: "column", sm: "row" }}
+                    spacing={1}
+                    sx={{ alignItems: "center" }}
+                  >
+                    <Button
+                      secondary
+                      size="small"
+                      endIcon={<ContentCopyIcon />}
+                      onClick={handleCopyAtel}
+                    >
+                      Copy Formatted ATel
+                    </Button>
+                    <TextField
+                      label="Published ATel Number or URL"
+                      placeholder="e.g. 17123 or ATel #17123"
+                      size="small"
+                      value={atelRef}
+                      onChange={(e) => setAtelRef(e.target.value)}
+                      sx={{ flexGrow: 1 }}
+                    />
+                    <Button
+                      secondary
+                      size="small"
+                      disabled={isRunning || !atelRef.trim()}
+                      onClick={() => runEditorAction("record_atel")}
+                    >
+                      Record ATel
+                    </Button>
+                  </Stack>
+                </Box>
               </>
             ) : (
               <Alert severity="info">
@@ -864,6 +982,19 @@ const PublicationReportsPage = () => {
               endIcon={<OpenInNewIcon />}
             >
               Open TNS AstroNote Form
+            </Button>
+          )}
+          {editedDraft && (
+            <Button
+              secondary
+              size="small"
+              component="a"
+              href="https://www.astronomerstelegram.org/?printform"
+              target="_blank"
+              rel="noopener noreferrer"
+              endIcon={<OpenInNewIcon />}
+            >
+              Open ATel Post Form
             </Button>
           )}
           {activeReport?.channel === "valency" && (
