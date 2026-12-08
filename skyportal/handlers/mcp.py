@@ -1464,8 +1464,8 @@ async def get_localization_offsets(handler, args):
     "reports on. Use this, not get_gcn_events, when asked about circulars. "
     "Give dateobs for the circulars about one event; without it the list is "
     "the newest across all events, so an older event's circulars are not in "
-    "it. Only circulars about an event in SkyPortal are recorded, and only "
-    "their subjects: read one's text with get_gcn_circular. For the values "
+    "it. Only circulars about an event in SkyPortal are recorded; this lists "
+    "their subjects, and get_gcn_circular reads one's text. For the values "
     "parsed out of one circular, call get_gcn_event_extractions with its "
     "event's dateobs and circularId.",
     {
@@ -1483,10 +1483,12 @@ async def get_gcn_circulars(handler, args):
 
 @tool(
     "get_gcn_circular",
-    "Read one GCN Circular by its number from NASA's archive: subject, the "
-    "event it reports on, submitter, date and full text. Use it for any "
-    "circular a comment, record or other circular cites by number, whether or "
-    "not SkyPortal has recorded it.",
+    "Read one GCN Circular stored in SkyPortal by its number: subject, the "
+    "event it reports on, submitter, publication date and full text. Use it "
+    "for any circular a comment, record or other circular cites by number. "
+    "Circulars are stored as they arrive, for events in SkyPortal; one that "
+    "is not stored cannot be read here, so quote it only from its subject "
+    "and mark its contents [confirm].",
     {"circular_id": _prop("integer", "The circular's number, e.g. 43020.")},
     required=("circular_id",),
 )

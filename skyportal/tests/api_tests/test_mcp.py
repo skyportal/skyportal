@@ -1803,6 +1803,37 @@ def test_mcp_get_gcn_circulars_of_one_event(gcn_GW190814, view_only_token):
     assert data["result"]["structuredContent"] == []
 
 
+def test_mcp_get_gcn_circular_reads_the_stored_text(gcn_GW190814, view_only_token):
+    from skyportal.models import GcnCircular
+
+    circular_id = 2_000_000_000 + uuid.uuid4().int % 1_000_000
+    DBSession().add(
+        GcnCircular(
+            circular_id=circular_id,
+            dateobs=gcn_GW190814.dateobs,
+            event_id="LIGO/Virgo S190814bv",
+            subject="LIGO/Virgo S190814bv: Optical upper limits",
+            body="We observed the localization of S190814bv.",
+        )
+    )
+    DBSession().commit()
+
+    status, data = _call(
+        "get_gcn_circular", {"circular_id": circular_id}, view_only_token
+    )
+    assert status == 200, data
+    circular = data["result"]["structuredContent"]
+    assert circular["body"] == "We observed the localization of S190814bv."
+    assert circular["dateobs"].startswith("2019-08-14")
+
+    status, data = _call(
+        "get_gcn_circular", {"circular_id": circular_id + 1}, view_only_token
+    )
+    assert status == 200, data
+    assert data["result"]["isError"] is True
+    assert "not stored in SkyPortal" in data["result"]["content"][0]["text"]
+
+
 def test_mcp_names_the_richer_record_and_checks_drafts_against_it(
     public_group, ztf_camera, upload_data_token, comment_token, view_only_token
 ):
