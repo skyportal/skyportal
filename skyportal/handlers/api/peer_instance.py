@@ -6,23 +6,25 @@ from skyportal_py_models.peer_instances import (
 
 from baselayer.app.access import auth_or_token, permissions
 
-from ...models import GroupSyncLink, PeerInstance
-from ...utils.peer_client import PeerCallError, peer_get, this_instance_name
+from ...models import GroupSyncLink, GroupUser, PeerInstance
+from ...utils.peer_client import (
+    PeerCallError,
+    peer_get_async,
+    this_instance_name,
+)
 from ..base import BaseHandler
 
 
-def _verify_peer(peer: PeerInstance) -> str | None:
-    # Smoke-tests URL + token + that the token has System admin,
-    # which is what link-setup endpoints require. /api/db_stats is the
-    # cheapest System-admin-gated GET.
+async def _verify_peer(peer: PeerInstance) -> str | None:
+    # /api/db_stats is System-admin-gated, so one call checks URL + token + ACL.
     try:
-        peer_get(peer, "/api/db_stats")
+        await peer_get_async(peer, "/api/db_stats")
     except PeerCallError as exc:
         return str(exc)
     return None
 
 
-def _public_fields(peer: PeerInstance) -> dict:
+def peer_instance_to_dict(peer: PeerInstance) -> dict:
     return {
         "id": peer.id,
         "name": peer.name,
@@ -35,9 +37,22 @@ def _public_fields(peer: PeerInstance) -> dict:
 class PeerInstanceHandler(BaseHandler):
     @auth_or_token
     async def get(self, peer_id: str | None = None):
-        """List plugged peers, or fetch one by ID.
-
-        Authenticated users can read; the super-admin token is never returned.
+        """
+        ---
+        summary: List plugged peer instances, or fetch one by id
+        description: Any authenticated user can read. The stored super-admin
+          token is never returned.
+        tags:
+          - peer instances
+        responses:
+          200:
+            content:
+              application/json:
+                schema: Success
+          400:
+            content:
+              application/json:
+                schema: Error
         """
         async with self.AsyncSession() as session:
             if peer_id is not None and peer_id.strip("/"):
@@ -48,7 +63,7 @@ class PeerInstanceHandler(BaseHandler):
                 )
                 if peer is None:
                     return self.error("Peer instance not found.")
-                return self.success(data=_public_fields(peer))
+                return self.success(data=peer_instance_to_dict(peer))
 
             peers = (
                 await session.scalars(
@@ -57,17 +72,34 @@ class PeerInstanceHandler(BaseHandler):
                     )
                 )
             ).all()
-            return self.success(data=[_public_fields(p) for p in peers])
+            return self.success(data=[peer_instance_to_dict(p) for p in peers])
 
     @permissions(["System admin"])
     async def post(self, peer_id: str | None = None):
+        """
+        ---
+        summary: Plug a new peer instance
+        description: Smoke-tests the peer with a System-admin-gated call before
+          storing the credential.
+        tags:
+          - peer instances
+        responses:
+          200:
+            content:
+              application/json:
+                schema: Success
+          400:
+            content:
+              application/json:
+                schema: Error
+        """
         if peer_id is not None and peer_id.strip("/"):
             return self.error("POST does not take a peer id.")
         if not this_instance_name():
             return self.error(
                 "This instance has no name; set app.title in config.yaml before plugging peers."
             )
-        body = PeerInstancePostBody(**self.get_json())
+        body = self.parse_body(PeerInstancePostBody)
         async with self.AsyncSession() as session:
             existing = await session.scalar(
                 sa.select(PeerInstance).where(PeerInstance.name == body.name)
@@ -79,7 +111,7 @@ class PeerInstanceHandler(BaseHandler):
                 url=body.url.rstrip("/"),
                 _super_admin_token=body.super_admin_token,
             )
-            err = _verify_peer(peer)
+            err = await _verify_peer(peer)
             if err is not None:
                 return self.error(err)
             session.add(peer)
@@ -88,10 +120,26 @@ class PeerInstanceHandler(BaseHandler):
 
     @permissions(["System admin"])
     async def patch(self, peer_id: str | None = None):
+        """
+        ---
+        summary: Update a plugged peer instance
+        description: Re-runs the plug-time smoke test if URL or token changes.
+        tags:
+          - peer instances
+        responses:
+          200:
+            content:
+              application/json:
+                schema: Success
+          400:
+            content:
+              application/json:
+                schema: Error
+        """
         if peer_id is None or not peer_id.strip("/"):
             return self.error("A peer id is required.")
         peer_id_int = int(peer_id.strip("/"))
-        body = PeerInstancePatchBody(**self.get_json())
+        body = self.parse_body(PeerInstancePatchBody)
         async with self.AsyncSession() as session:
             peer = await session.scalar(
                 sa.select(PeerInstance).where(PeerInstance.id == peer_id_int)
@@ -116,7 +164,7 @@ class PeerInstanceHandler(BaseHandler):
             if body.super_admin_token is not None:
                 peer._super_admin_token = body.super_admin_token
             if url_or_token_changed:
-                err = _verify_peer(peer)
+                err = await _verify_peer(peer)
                 if err is not None:
                     return self.error(err)
             await session.commit()
@@ -124,6 +172,22 @@ class PeerInstanceHandler(BaseHandler):
 
     @permissions(["System admin"])
     async def delete(self, peer_id: str | None = None):
+        """
+        ---
+        summary: Remove a plugged peer instance
+        description: Refuses removal while any sync link still references it.
+        tags:
+          - peer instances
+        responses:
+          200:
+            content:
+              application/json:
+                schema: Success
+          400:
+            content:
+              application/json:
+                schema: Error
+        """
         if peer_id is None or not peer_id.strip("/"):
             return self.error("A peer id is required.")
         peer_id_int = int(peer_id.strip("/"))
@@ -133,7 +197,6 @@ class PeerInstanceHandler(BaseHandler):
             )
             if peer is None:
                 return self.error("Peer instance not found.")
-            # Refuse removal if any sync link still references this peer.
             has_links = await session.scalar(
                 sa.select(sa.func.count(GroupSyncLink.id)).where(
                     GroupSyncLink.peer_instance_id == peer.id,
@@ -151,12 +214,38 @@ class PeerInstanceHandler(BaseHandler):
 
 
 class PeerInstanceGroupsHandler(BaseHandler):
-    """List the peer's groups so a group admin can pick one to link with."""
-
     @auth_or_token
     async def get(self, peer_id: str):
+        """
+        ---
+        summary: List a peer's groups
+        description: Group admins only. Proxies the peer's /api/groups with the
+          stored super-admin token; returns non-single-user groups for the
+          link picker.
+        tags:
+          - peer instances
+        responses:
+          200:
+            content:
+              application/json:
+                schema: Success
+          400:
+            content:
+              application/json:
+                schema: Error
+        """
         peer_id_int = int(peer_id.strip("/"))
         async with self.AsyncSession() as session:
+            if not self.current_user.is_system_admin:
+                user_id = getattr(self.associated_user_object, "id", None)
+                is_group_admin = await session.scalar(
+                    sa.select(sa.func.count(GroupUser.id)).where(
+                        GroupUser.user_id == user_id,
+                        GroupUser.admin.is_(True),
+                    )
+                )
+                if not is_group_admin:
+                    return self.error("Only group admins can list a peer's groups.")
             peer = await session.scalar(
                 PeerInstance.select(session.user_or_token).where(
                     PeerInstance.id == peer_id_int
@@ -165,11 +254,9 @@ class PeerInstanceGroupsHandler(BaseHandler):
             if peer is None:
                 return self.error("Peer instance not found.")
         try:
-            data = peer_get(peer, "/api/groups")
+            data = await peer_get_async(peer, "/api/groups")
         except PeerCallError as exc:
             return self.error(f"Peer call failed: {exc}")
-        # /api/groups returns {user_groups, user_accessible_groups, all_groups};
-        # the picker only needs real multi-user groups the peer admin can see.
         groups = (data or {}).get("all_groups") or []
         trimmed = [
             {
@@ -179,5 +266,6 @@ class PeerInstanceGroupsHandler(BaseHandler):
                 "single_user_group": g.get("single_user_group", False),
             }
             for g in groups
+            if not g.get("single_user_group", False)
         ]
         return self.success(data=trimmed)

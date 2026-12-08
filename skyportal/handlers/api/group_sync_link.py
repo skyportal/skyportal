@@ -9,7 +9,6 @@ from skyportal_py_models.group_sync_links import (
 from sqlalchemy.orm import selectinload
 
 from baselayer.app.access import auth_or_token, permissions
-from baselayer.app.env import load_env
 
 from ...model_util import SYNC_BOT_ROLE_NAME, create_token
 from ...models import (
@@ -24,10 +23,19 @@ from ...models import (
     UserNotification,
 )
 from ...utils.app import get_app_base_url
-from ...utils.peer_client import PeerCallError, peer_post
+from ...utils.peer_client import PeerCallError, peer_post_async
 from ..base import BaseHandler
 
-_, cfg = load_env()
+
+async def _notify_group_sync_links_changed(session, flow, group_id: int) -> None:
+    # Scoped refresh so only the group's members get the websocket push.
+    uids = (
+        await session.scalars(
+            sa.select(GroupUser.user_id).where(GroupUser.group_id == group_id)
+        )
+    ).all()
+    for uid in uids:
+        flow.push(uid, "skyportal/REFRESH_SYNC_LINKS", {})
 
 
 async def _assert_group_admin(session, user_or_token, group_id: int) -> bool:
@@ -46,17 +54,14 @@ async def _assert_group_admin(session, user_or_token, group_id: int) -> bool:
     return row is not None
 
 
-def _link_public_fields(link: GroupSyncLink, peer: PeerInstance | None = None) -> dict:
+def sync_link_to_dict(link: GroupSyncLink) -> dict:
+    peer = link.peer_instance
     return {
         "id": link.id,
         "group_id": link.group_id,
         "peer_instance_id": link.peer_instance_id,
-        "peer_instance_name": (peer or link.peer_instance).name
-        if (peer or link.peer_instance)
-        else None,
-        "peer_instance_url": (peer or link.peer_instance).url
-        if (peer or link.peer_instance)
-        else None,
+        "peer_instance_name": peer.name if peer else None,
+        "peer_instance_url": peer.url if peer else None,
         "partner_group_id": link.partner_group_id,
         "partner_group_name": link.partner_group_name,
         "remote_link_id": link.remote_link_id,
@@ -71,14 +76,24 @@ def _link_public_fields(link: GroupSyncLink, peer: PeerInstance | None = None) -
     }
 
 
-# ---------------------------------------------------------------------------
-# Group-admin facing: /api/groups/<group_id>/sync_links
-# ---------------------------------------------------------------------------
-
-
 class GroupSyncLinkHandler(BaseHandler):
     @auth_or_token
     async def get(self, group_id: str, link_id: str | None = None):
+        """
+        ---
+        summary: List a group's sync links, or fetch one by id
+        tags:
+          - sync links
+        responses:
+          200:
+            content:
+              application/json:
+                schema: Success
+          400:
+            content:
+              application/json:
+                schema: Error
+        """
         gid = int(group_id)
         async with self.AsyncSession() as session:
             group = await session.scalar(
@@ -97,7 +112,7 @@ class GroupSyncLinkHandler(BaseHandler):
                 )
                 if link is None:
                     return self.error("Sync link not found.")
-                return self.success(data=_link_public_fields(link))
+                return self.success(data=sync_link_to_dict(link))
             links = (
                 await session.scalars(
                     GroupSyncLink.select(session.user_or_token)
@@ -106,14 +121,31 @@ class GroupSyncLinkHandler(BaseHandler):
                     .order_by(GroupSyncLink.created_at.desc())
                 )
             ).all()
-            return self.success(data=[_link_public_fields(link) for link in links])
+            return self.success(data=[sync_link_to_dict(link) for link in links])
 
     @auth_or_token
     async def post(self, group_id: str, link_id: str | None = None):
+        """
+        ---
+        summary: Propose an outgoing sync link to a peer group
+        description: Group admins only. Calls the peer's /api/sync_links/propose
+          endpoint and stores the returned remote id.
+        tags:
+          - sync links
+        responses:
+          200:
+            content:
+              application/json:
+                schema: Success
+          400:
+            content:
+              application/json:
+                schema: Error
+        """
         if link_id is not None and link_id.strip("/"):
             return self.error("POST does not take a link id.")
         gid = int(group_id)
-        body = GroupSyncLinkPostBody(**self.get_json())
+        body = self.parse_body(GroupSyncLinkPostBody)
 
         async with self.AsyncSession() as session:
             if not await _assert_group_admin(session, session.user_or_token, gid):
@@ -151,9 +183,8 @@ class GroupSyncLinkHandler(BaseHandler):
             session.add(link)
             await session.flush()
 
-            # Propose to the peer; it stores an incoming row and returns its id.
             try:
-                result = peer_post(
+                result = await peer_post_async(
                     peer,
                     "/api/sync_links/propose",
                     body={
@@ -176,11 +207,28 @@ class GroupSyncLinkHandler(BaseHandler):
                 return self.error("Peer did not return a link id for the proposal.")
             link.remote_link_id = int(remote_id)
             await session.commit()
-            self.push_all(action="skyportal/REFRESH_SYNC_LINKS")
+            await _notify_group_sync_links_changed(session, self.flow, gid)
             return self.success(data={"id": link.id})
 
     @auth_or_token
     async def delete(self, group_id: str, link_id: str | None = None):
+        """
+        ---
+        summary: Remove a sync link
+        description: Deletes the sender's token and expires the receiver-side
+          bot, then best-effort notifies the peer so both sides end up removed.
+        tags:
+          - sync links
+        responses:
+          200:
+            content:
+              application/json:
+                schema: Success
+          400:
+            content:
+              application/json:
+                schema: Error
+        """
         if link_id is None or not link_id.strip("/"):
             return self.error("A sync link id is required.")
         gid = int(group_id)
@@ -203,7 +251,6 @@ class GroupSyncLinkHandler(BaseHandler):
             remote_link_id = link.remote_link_id
             bot_user_id = link.bot_user_id
 
-            # Clear sender-side secret, flip state, expire local bot if we hold one.
             link._bot_token = None
             link.state = "removed"
             if bot_user_id is not None:
@@ -212,7 +259,6 @@ class GroupSyncLinkHandler(BaseHandler):
                 )
                 if bot is not None:
                     bot.expiration_date = sa.func.now()
-                # Delete every token the bot owns.
                 tokens = (
                     await session.scalars(
                         sa.select(Token).where(Token.created_by_id == bot_user_id)
@@ -222,25 +268,39 @@ class GroupSyncLinkHandler(BaseHandler):
                     await session.delete(t)
             await session.commit()
 
-            # Best-effort notify the peer; failures are logged and swallowed.
             if remote_link_id is not None and peer is not None:
                 try:
-                    peer_post(
+                    await peer_post_async(
                         peer,
                         f"/api/sync_links/{remote_link_id}/removed",
                         body={"remote_link_id": lid},
                     )
                 except PeerCallError:
                     pass
-            self.push_all(action="skyportal/REFRESH_SYNC_LINKS")
+            await _notify_group_sync_links_changed(session, self.flow, gid)
             return self.success()
 
 
 class GroupSyncLinkAcceptHandler(BaseHandler):
-    """Partner's group admin accepts an incoming link."""
-
     @auth_or_token
     async def post(self, group_id: str, link_id: str):
+        """
+        ---
+        summary: Accept an incoming sync link proposal
+        description: Group admins only. Creates the sync bot, issues its token
+          and ships it back to the sender over the peer channel.
+        tags:
+          - sync links
+        responses:
+          200:
+            content:
+              application/json:
+                schema: Success
+          400:
+            content:
+              application/json:
+                schema: Error
+        """
         gid = int(group_id)
         lid = int(link_id.strip("/"))
         async with self.AsyncSession() as session:
@@ -266,9 +326,8 @@ class GroupSyncLinkAcceptHandler(BaseHandler):
             if peer is None:
                 return self.error("Peer instance missing for this link.")
 
-            # Reuse an existing bot on retry; otherwise create one and persist
-            # the bot_user_id BEFORE calling the peer, so a failed peer call
-            # leaves a recoverable state (same bot can be reused on retry).
+            # Persist bot_user_id BEFORE the peer call so a failed peer call
+            # leaves a recoverable state (same bot is reused on retry).
             bot_user_id = link.bot_user_id
             if bot_user_id is None:
                 bot_user_id = _create_bot_user(
@@ -283,7 +342,7 @@ class GroupSyncLinkAcceptHandler(BaseHandler):
             token_value = _issue_bot_token(bot_user_id, link_id=lid)
 
             try:
-                peer_post(
+                await peer_post_async(
                     peer,
                     f"/api/sync_links/{link.remote_link_id}/accepted",
                     body={"remote_link_id": lid, "bot_token": token_value},
@@ -293,15 +352,28 @@ class GroupSyncLinkAcceptHandler(BaseHandler):
 
             link.state = "active"
             await session.commit()
-            self.push_all(action="skyportal/REFRESH_SYNC_LINKS")
+            await _notify_group_sync_links_changed(session, self.flow, gid)
             return self.success()
 
 
 class GroupSyncLinkRejectHandler(BaseHandler):
-    """Partner's group admin rejects an incoming link."""
-
     @auth_or_token
     async def post(self, group_id: str, link_id: str):
+        """
+        ---
+        summary: Reject an incoming sync link proposal
+        tags:
+          - sync links
+        responses:
+          200:
+            content:
+              application/json:
+                schema: Success
+          400:
+            content:
+              application/json:
+                schema: Error
+        """
         gid = int(group_id)
         lid = int(link_id.strip("/"))
         reason = (self.get_json() or {}).get("reason")
@@ -323,7 +395,7 @@ class GroupSyncLinkRejectHandler(BaseHandler):
                 return self.error(f"Link is in state {link.state!r}, cannot reject.")
             peer = link.peer_instance
             try:
-                peer_post(
+                await peer_post_async(
                     peer,
                     f"/api/sync_links/{link.remote_link_id}/rejected",
                     body={"remote_link_id": lid, "reason": reason},
@@ -334,19 +406,31 @@ class GroupSyncLinkRejectHandler(BaseHandler):
             link.state = "rejected"
             link.rejection_reason = reason
             await session.commit()
-            self.push_all(action="skyportal/REFRESH_SYNC_LINKS")
+            await _notify_group_sync_links_changed(session, self.flow, gid)
             return self.success()
-
-
-# ---------------------------------------------------------------------------
-# Peer-triggered endpoints: /api/sync_links/...  (System admin only)
-# ---------------------------------------------------------------------------
 
 
 class SyncLinkProposeHandler(BaseHandler):
     @permissions(["System admin"])
     async def post(self):
-        body = SyncLinkProposeBody(**self.get_json())
+        """
+        ---
+        summary: Receive a sync link proposal from a peer
+        description: Peer-triggered endpoint. Stores an incoming row and
+          notifies every admin of the target group.
+        tags:
+          - sync links
+        responses:
+          200:
+            content:
+              application/json:
+                schema: Success
+          400:
+            content:
+              application/json:
+                schema: Error
+        """
+        body = self.parse_body(SyncLinkProposeBody)
         async with self.AsyncSession() as session:
             peer = await session.scalar(
                 sa.select(PeerInstance).where(
@@ -361,7 +445,6 @@ class SyncLinkProposeHandler(BaseHandler):
             if group is None:
                 return self.error("Target group does not exist on this instance.")
 
-            # Idempotent on (peer, remote_link_id).
             existing = await session.scalar(
                 sa.select(GroupSyncLink).where(
                     GroupSyncLink.peer_instance_id == peer.id,
@@ -397,7 +480,7 @@ class SyncLinkProposeHandler(BaseHandler):
             ).all()
             text = (
                 f"New incoming sync-link proposal from {peer.name!r} "
-                f"to group {group.name if group else body.partner_group_id!r}."
+                f"to group {group.name}."
             )
             for uid in admin_ids:
                 session.add(
@@ -410,70 +493,120 @@ class SyncLinkProposeHandler(BaseHandler):
             await session.commit()
             for uid in admin_ids:
                 self.flow.push(uid, "skyportal/FETCH_NOTIFICATIONS", {})
-            self.push_all(action="skyportal/REFRESH_SYNC_LINKS")
+            await _notify_group_sync_links_changed(
+                session, self.flow, body.partner_group_id
+            )
             return self.success(data={"link_id": link.id})
+
+
+async def _lookup_outgoing_link(session, lid: int, remote_link_id: int):
+    # Match on id + direction + remote_link_id so a peer can only flip
+    # a link it actually owns the remote id of.
+    link = await session.scalar(
+        sa.select(GroupSyncLink).where(
+            GroupSyncLink.id == lid,
+            GroupSyncLink.direction == "outgoing",
+            GroupSyncLink.remote_link_id == remote_link_id,
+        )
+    )
+    return link
 
 
 class SyncLinkAcceptedHandler(BaseHandler):
     @permissions(["System admin"])
     async def post(self, link_id: str):
+        """
+        ---
+        summary: Receive an acceptance notification from a peer
+        tags:
+          - sync links
+        responses:
+          200:
+            content:
+              application/json:
+                schema: Success
+          400:
+            content:
+              application/json:
+                schema: Error
+        """
         lid = int(link_id.strip("/"))
-        body = SyncLinkAcceptedBody(**self.get_json())
+        body = self.parse_body(SyncLinkAcceptedBody)
         async with self.AsyncSession() as session:
-            link = await session.scalar(
-                sa.select(GroupSyncLink).where(
-                    GroupSyncLink.id == lid,
-                    GroupSyncLink.direction == "outgoing",
-                )
-            )
+            link = await _lookup_outgoing_link(session, lid, body.remote_link_id)
             if link is None:
                 return self.error("Outgoing sync link not found.")
             if link.state not in ("pending_outgoing", "active"):
                 return self.error(f"Link is in state {link.state!r}.")
             link._bot_token = body.bot_token
-            link.remote_link_id = body.remote_link_id
             link.state = "active"
             await session.commit()
-            self.push_all(action="skyportal/REFRESH_SYNC_LINKS")
+            await _notify_group_sync_links_changed(session, self.flow, link.group_id)
             return self.success()
 
 
 class SyncLinkRejectedHandler(BaseHandler):
     @permissions(["System admin"])
     async def post(self, link_id: str):
+        """
+        ---
+        summary: Receive a rejection notification from a peer
+        tags:
+          - sync links
+        responses:
+          200:
+            content:
+              application/json:
+                schema: Success
+          400:
+            content:
+              application/json:
+                schema: Error
+        """
         lid = int(link_id.strip("/"))
-        body = SyncLinkRejectedBody(**self.get_json())
+        body = self.parse_body(SyncLinkRejectedBody)
         async with self.AsyncSession() as session:
-            link = await session.scalar(
-                sa.select(GroupSyncLink).where(
-                    GroupSyncLink.id == lid,
-                    GroupSyncLink.direction == "outgoing",
-                )
-            )
+            link = await _lookup_outgoing_link(session, lid, body.remote_link_id)
             if link is None:
                 return self.error("Outgoing sync link not found.")
             if link.state != "pending_outgoing":
                 return self.error(f"Link is in state {link.state!r}.")
             link.state = "rejected"
             link.rejection_reason = body.reason
-            link.remote_link_id = body.remote_link_id
             await session.commit()
-            self.push_all(action="skyportal/REFRESH_SYNC_LINKS")
+            await _notify_group_sync_links_changed(session, self.flow, link.group_id)
             return self.success()
 
 
 class SyncLinkRemovedHandler(BaseHandler):
     @permissions(["System admin"])
     async def post(self, link_id: str):
+        """
+        ---
+        summary: Receive a removal notification from a peer
+        tags:
+          - sync links
+        responses:
+          200:
+            content:
+              application/json:
+                schema: Success
+          400:
+            content:
+              application/json:
+                schema: Error
+        """
         lid = int(link_id.strip("/"))
-        _ = SyncLinkRemovedBody(**self.get_json())
+        body = self.parse_body(SyncLinkRemovedBody)
         async with self.AsyncSession() as session:
             link = await session.scalar(
-                sa.select(GroupSyncLink).where(GroupSyncLink.id == lid)
+                sa.select(GroupSyncLink).where(
+                    GroupSyncLink.id == lid,
+                    GroupSyncLink.remote_link_id == body.remote_link_id,
+                )
             )
             if link is None:
-                return self.success()  # already gone
-            # Clear any sender-side secret, expire any receiver-side bot.
+                return self.success()
             link._bot_token = None
             if link.bot_user_id is not None:
                 bot = await session.scalar(
@@ -490,13 +623,8 @@ class SyncLinkRemovedHandler(BaseHandler):
                     await session.delete(t)
             link.state = "removed"
             await session.commit()
-            self.push_all(action="skyportal/REFRESH_SYNC_LINKS")
+            await _notify_group_sync_links_changed(session, self.flow, link.group_id)
             return self.success()
-
-
-# ---------------------------------------------------------------------------
-# Sync bot creation (sync DBSession; mirrors provision_skybot in model_util)
-# ---------------------------------------------------------------------------
 
 
 def _create_bot_user(
@@ -535,11 +663,8 @@ def _create_bot_user(
 
 
 def _issue_bot_token(bot_user_id: int, *, link_id: int) -> str:
-    """Issue a fresh token for a sync bot, clearing any previous ones.
-
-    ACLs are derived from the bot's ``Sync bot`` role at runtime, so updating
-    the role in ``model_util.role_acls`` is the only place to change them.
-    """
+    # ACLs derived from the role at runtime so model_util.role_acls stays the
+    # single source of truth.
     with DBSession() as session:
         role = session.get(Role, SYNC_BOT_ROLE_NAME)
         if role is None:

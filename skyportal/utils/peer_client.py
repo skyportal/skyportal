@@ -6,9 +6,11 @@ matching SkyPortal's token-auth convention.
 
 from __future__ import annotations
 
+import functools
 from typing import Any
 
 import requests
+from tornado.ioloop import IOLoop
 
 from baselayer.app.env import load_env
 
@@ -69,3 +71,17 @@ def peer_post(peer, path: str, body: dict | None = None) -> Any:
         timeout=PEER_REQUEST_TIMEOUT,
     )
     return _unwrap(resp)
+
+
+# Blocking `requests` would stall the Tornado loop for up to the timeout;
+# handlers in async contexts should use these wrappers.
+async def peer_get_async(peer, path: str, params: dict | None = None) -> Any:
+    return await IOLoop.current().run_in_executor(
+        None, functools.partial(peer_get, peer, path, params)
+    )
+
+
+async def peer_post_async(peer, path: str, body: dict | None = None) -> Any:
+    return await IOLoop.current().run_in_executor(
+        None, functools.partial(peer_post, peer, path, body)
+    )
