@@ -6,7 +6,6 @@ import Tabs from "@mui/material/Tabs";
 import Paper from "@mui/material/Paper";
 import TextField from "@mui/material/TextField";
 import Box from "@mui/material/Box";
-import { alpha } from "@mui/material/styles";
 import Chip from "@mui/material/Chip";
 import Divider from "@mui/material/Divider";
 import Typography from "@mui/material/Typography";
@@ -325,222 +324,90 @@ const BoomFilterPlugins = () => {
 
   return (
     <Box sx={{ display: "flex", flexDirection: "column", gap: 2 }}>
-      <Paper
-        variant="outlined"
-        sx={{
-          p: 2,
-          display: "flex",
-          flexDirection: "column",
-          gap: 2,
-          position: "relative",
-        }}
-      >
-        {!isLoading && noVersion && (
+      {!isLoading && noVersion ? (
+        <Alert severity="info" sx={{ py: 0 }}>
+          This filter has no version yet. Create the first one with the filter
+          builder below.
+        </Alert>
+      ) : (
+        <Paper
+          variant="outlined"
+          sx={{ p: 1.5, display: "flex", flexDirection: "column", gap: 1 }}
+        >
           <Box
             sx={{
-              position: "absolute",
-              inset: 0,
-              zIndex: 1,
               display: "flex",
               alignItems: "center",
-              justifyContent: "center",
-              borderRadius: "inherit",
-              bgcolor: (theme) => alpha(theme.palette.grey[500], 0.25),
-              backdropFilter: "blur(1px)",
+              gap: 2,
+              flexWrap: "wrap",
             }}
           >
-            <Typography sx={{ fontWeight: 500 }}>
-              This filter has no version yet. Create the first one with the
-              filter builder below.
-            </Typography>
-          </Box>
-        )}
-        <Section title="Version">
-          <VersionSelect
-            label="Active version"
-            value={filter_v.active_fid}
-            versions={versions}
-            altdata={altdata}
-            disabled={noVersion || busy === "active_fid"}
-            onChange={(fid) => {
-              if (fid !== filter_v.active_fid) setPendingFid(fid);
-            }}
-          />
-          {!noVersion && (
-            <>
-              <FilterVersionHistory
-                filter={filter_v}
-                onChange={refetchFilterVersion}
-              />
-              <FilterVersionDiff
-                versions={versions}
-                activeFid={filter_v.active_fid}
-                altdata={altdata}
-              />
-            </>
-          )}
-          <Box
-            sx={{ ml: "auto", display: "flex", alignItems: "center", gap: 2 }}
-          >
-            {validationChip}
-            <Tooltip title="Run this version over a night of alerts to check it is not too permissive. This can take a few minutes.">
-              <span>
-                <Button
-                  variant="outlined"
-                  size="small"
-                  onClick={handleValidate}
-                  disabled={noVersion || validating}
-                >
-                  Validate
-                </Button>
-              </span>
-            </Tooltip>
-            <ToggleWithHelp
-              label="Active"
-              help={
-                canActivate
-                  ? "Run this version on live alerts"
-                  : "Validate this version before activating it"
-              }
-              checked={!!filter_v.active}
-              disabled={noVersion || !canActivate}
-              loading={busy === "active"}
-              onChange={(active: boolean) =>
-                editVersion({ active }, `Set active to ${active}`)
-              }
-            />
-          </Box>
-        </Section>
-        {pendingSwitch && (
-          <Alert
-            severity="info"
-            icon={<CircularProgress size={16} />}
-            sx={{ py: 0 }}
-          >
-            {`Version ${shortFid(pendingSwitch.fid)} is being validated. The filter switches to it automatically if it passes, and version ${shortFid(filter_v.active_fid ?? "")} keeps running until then.`}
-          </Alert>
-        )}
-        <Divider />
-        <Section title="When an object passes">
-          <ToggleWithHelp
-            label="Auto-save to group"
-            help="Save it as a source in this filter's group"
-            checked={autoSaveOn}
-            disabled={noVersion}
-            loading={busy === "autoSave"}
-            onChange={(autoSave: boolean) => updateFlags({ autoSave })}
-          />
-          <ToggleWithHelp
-            label="Auto-annotate"
-            help="Attach the annotations defined in the annotation builder"
-            checked={!!altdata.autoAnnotate}
-            disabled={noVersion}
-            loading={busy === "autoAnnotate"}
-            onChange={(autoAnnotate: boolean) => updateFlags({ autoAnnotate })}
-          />
-          <ToggleWithHelp
-            label="Auto-trigger follow-up"
-            help="Submit the default follow-up request configured below"
-            checked={!!altdata.autoFollowup || followupConfigOpen}
-            disabled={noVersion}
-            loading={busy === "autoFollowup"}
-            onChange={handleAutoFollowupToggle}
-          />
-        </Section>
-        {autoSaveOn && (
-          <Section title="Auto-save options" nested grid>
-            <SearchableValueSelect
-              size="small"
-              label="Skip if already in"
-              multiple
-              limitTags={2}
-              options={allGroups.filter(
-                (g: any) =>
-                  !g.single_user_group || autoSaveIgnoreGroupIds.includes(g.id),
-              )}
-              value={autoSaveIgnoreGroupIds}
-              onChange={(ids: number[]) =>
-                updateFlags({ autoSaveIgnoreGroupIds: ids })
-              }
-            />
-            <Tooltip title="Default 2″; 0 = exact match only">
-              <TextField
-                size="small"
-                type="number"
-                label="Junk skip radius (arcsec)"
-                placeholder="2"
-                key={`radius-${altdata.autoSaveIgnoreRadius ?? ""}`}
-                defaultValue={altdata.autoSaveIgnoreRadius ?? ""}
-                onBlur={(e) =>
-                  updateOnBlur(
-                    "autoSaveIgnoreRadius",
-                    e.target.value.trim() === ""
-                      ? null
-                      : Number(e.target.value),
-                  )
-                }
-              />
-            </Tooltip>
-            <SearchableValueSelect
-              size="small"
-              label="Save as"
-              options={[
-                { id: "", username: "Bot (default)" },
-                ...((filterGroup as any)?.users ?? []),
-              ]}
-              getOptionLabel={(u: any) => u.username}
-              renderOptionContent={(u: any) =>
-                u.id === "" ? <em>{u.username}</em> : u.username
-              }
-              value={altdata.autoSaveSaverId ?? ""}
-              onChange={(id) => updateFlags({ autoSaveSaverId: id || null })}
-              disableClearable
-            />
-            <TextField
-              size="small"
-              label="Save comment"
-              key={`comment-${altdata.autoSaveComment ?? ""}`}
-              defaultValue={altdata.autoSaveComment ?? ""}
-              onBlur={(e) =>
-                updateOnBlur("autoSaveComment", e.target.value || null)
-              }
-            />
-          </Section>
-        )}
-        {(altdata.autoFollowup || followupConfigOpen) && (
-          <Box sx={nestedSx}>
-            <BoomFilterFollowupConfig
-              filterId={filter_v.id}
-              groupId={filter_v.group_id}
-              existingDefaultId={autoFollowupDefaultId}
-              onLinked={(id: number | null) => {
-                if (id != null) setFollowupConfigOpen(false);
-                updateFlags({
-                  autoFollowup: id != null,
-                  autoFollowupDefaultId: id,
-                });
+            <VersionSelect
+              label="Active version"
+              value={filter_v.active_fid}
+              versions={versions}
+              altdata={altdata}
+              disabled={noVersion || busy === "active_fid"}
+              onChange={(fid) => {
+                if (fid !== filter_v.active_fid) setPendingFid(fid);
               }}
             />
+            {!noVersion && (
+              <>
+                <FilterVersionHistory
+                  filter={filter_v}
+                  onChange={refetchFilterVersion}
+                />
+                <FilterVersionDiff
+                  versions={versions}
+                  activeFid={filter_v.active_fid}
+                  altdata={altdata}
+                />
+              </>
+            )}
+            <Box
+              sx={{ ml: "auto", display: "flex", alignItems: "center", gap: 2 }}
+            >
+              {validationChip}
+              <Tooltip title="Run this version over a night of alerts to check it is not too permissive. This can take a few minutes.">
+                <span>
+                  <Button
+                    variant="outlined"
+                    size="small"
+                    onClick={handleValidate}
+                    disabled={noVersion || validating}
+                  >
+                    Validate
+                  </Button>
+                </span>
+              </Tooltip>
+              <ToggleWithHelp
+                label="Active"
+                help={
+                  canActivate
+                    ? "Run this version on live alerts"
+                    : "Validate this version before activating it"
+                }
+                checked={!!filter_v.active}
+                disabled={noVersion || !canActivate}
+                loading={busy === "active"}
+                onChange={(active: boolean) =>
+                  editVersion({ active }, `Set active to ${active}`)
+                }
+              />
+            </Box>
           </Box>
-        )}
-        <Divider />
-        <Section title="Scanning page">
-          <ToggleWithHelp
-            label="Moving objects"
-            help={
-              altdata.sso
-                ? "Always on for solar system filters"
-                : "Open the scanning page on Moving objects for this filter"
-            }
-            checked={!!altdata.sso || !!altdata.movingObjects}
-            disabled={noVersion || !!altdata.sso}
-            loading={busy === "movingObjects"}
-            onChange={(movingObjects: boolean) =>
-              updateFlags({ movingObjects })
-            }
-          />
-        </Section>
-      </Paper>
+          {pendingSwitch && (
+            <Alert
+              severity="info"
+              icon={<CircularProgress size={16} />}
+              sx={{ py: 0 }}
+            >
+              {`Version ${shortFid(pendingSwitch.fid)} is being validated. The filter switches to it automatically if it passes, and version ${shortFid(filter_v.active_fid ?? "")} keeps running until then.`}
+            </Alert>
+          )}
+        </Paper>
+      )}
       <VersionSwitchDialog
         filter={filter_v}
         toFid={pendingFid}
@@ -555,6 +422,7 @@ const BoomFilterPlugins = () => {
       >
         <Tab label="Filter builder" />
         <Tab label="GCN crossmatch" />
+        <Tab label="Settings" />
       </Tabs>
       <UnifiedBuilderProvider
         mode={showAnnotationBuilder ? "annotation" : "filter"}
@@ -596,6 +464,140 @@ const BoomFilterPlugins = () => {
         <MongoQueryDialog />
       </UnifiedBuilderProvider>
       {tab === 1 && <GcnCrossmatchPlugin />}
+      {tab === 2 && (
+        <Paper
+          variant="outlined"
+          sx={{
+            p: 2,
+            display: "flex",
+            flexDirection: "column",
+            gap: 2,
+          }}
+        >
+          <Section title="When an object passes">
+            <ToggleWithHelp
+              label="Auto-save to group"
+              help="Save it as a source in this filter's group"
+              checked={autoSaveOn}
+              disabled={noVersion}
+              loading={busy === "autoSave"}
+              onChange={(autoSave: boolean) => updateFlags({ autoSave })}
+            />
+            <ToggleWithHelp
+              label="Auto-annotate"
+              help="Attach the annotations defined in the annotation builder"
+              checked={!!altdata.autoAnnotate}
+              disabled={noVersion}
+              loading={busy === "autoAnnotate"}
+              onChange={(autoAnnotate: boolean) =>
+                updateFlags({ autoAnnotate })
+              }
+            />
+            <ToggleWithHelp
+              label="Auto-trigger follow-up"
+              help="Submit the default follow-up request configured below"
+              checked={!!altdata.autoFollowup || followupConfigOpen}
+              disabled={noVersion}
+              loading={busy === "autoFollowup"}
+              onChange={handleAutoFollowupToggle}
+            />
+          </Section>
+          {autoSaveOn && (
+            <Section title="Auto-save options" nested grid>
+              <SearchableValueSelect
+                size="small"
+                label="Skip if already in"
+                multiple
+                limitTags={2}
+                options={allGroups.filter(
+                  (g: any) =>
+                    !g.single_user_group ||
+                    autoSaveIgnoreGroupIds.includes(g.id),
+                )}
+                value={autoSaveIgnoreGroupIds}
+                onChange={(ids: number[]) =>
+                  updateFlags({ autoSaveIgnoreGroupIds: ids })
+                }
+              />
+              <Tooltip title="Default 2″; 0 = exact match only">
+                <TextField
+                  size="small"
+                  type="number"
+                  label="Junk skip radius (arcsec)"
+                  placeholder="2"
+                  key={`radius-${altdata.autoSaveIgnoreRadius ?? ""}`}
+                  defaultValue={altdata.autoSaveIgnoreRadius ?? ""}
+                  onBlur={(e) =>
+                    updateOnBlur(
+                      "autoSaveIgnoreRadius",
+                      e.target.value.trim() === ""
+                        ? null
+                        : Number(e.target.value),
+                    )
+                  }
+                />
+              </Tooltip>
+              <SearchableValueSelect
+                size="small"
+                label="Save as"
+                options={[
+                  { id: "", username: "Bot (default)" },
+                  ...((filterGroup as any)?.users ?? []),
+                ]}
+                getOptionLabel={(u: any) => u.username}
+                renderOptionContent={(u: any) =>
+                  u.id === "" ? <em>{u.username}</em> : u.username
+                }
+                value={altdata.autoSaveSaverId ?? ""}
+                onChange={(id) => updateFlags({ autoSaveSaverId: id || null })}
+                disableClearable
+              />
+              <TextField
+                size="small"
+                label="Save comment"
+                key={`comment-${altdata.autoSaveComment ?? ""}`}
+                defaultValue={altdata.autoSaveComment ?? ""}
+                onBlur={(e) =>
+                  updateOnBlur("autoSaveComment", e.target.value || null)
+                }
+              />
+            </Section>
+          )}
+          {(altdata.autoFollowup || followupConfigOpen) && (
+            <Box sx={nestedSx}>
+              <BoomFilterFollowupConfig
+                filterId={filter_v.id}
+                groupId={filter_v.group_id}
+                existingDefaultId={autoFollowupDefaultId}
+                onLinked={(id: number | null) => {
+                  if (id != null) setFollowupConfigOpen(false);
+                  updateFlags({
+                    autoFollowup: id != null,
+                    autoFollowupDefaultId: id,
+                  });
+                }}
+              />
+            </Box>
+          )}
+          <Divider />
+          <Section title="Scanning page">
+            <ToggleWithHelp
+              label="Moving objects"
+              help={
+                altdata.sso
+                  ? "Always on for solar system filters"
+                  : "Open the scanning page on Moving objects for this filter"
+              }
+              checked={!!altdata.sso || !!altdata.movingObjects}
+              disabled={noVersion || !!altdata.sso}
+              loading={busy === "movingObjects"}
+              onChange={(movingObjects: boolean) =>
+                updateFlags({ movingObjects })
+              }
+            />
+          </Section>
+        </Paper>
+      )}
     </Box>
   );
 };
