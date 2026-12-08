@@ -546,6 +546,7 @@ class GcnPublicationReportHandler(BaseHandler):
         record_channel = (
             "gcn_circular" if body.action == "submit_gcn" else body.review_channel
         )
+        rules_channel = "atel" if record_channel == "atel" else "gcn_circular"
         try:
             dateobs_dt = arrow.get(dateobs).naive
         except Exception as exc:
@@ -954,7 +955,7 @@ class GcnPublicationReportHandler(BaseHandler):
             draft, pre_review = await IOLoop.current().run_in_executor(
                 None,
                 lambda: review_and_revise_draft(
-                    record_channel,
+                    rules_channel,
                     draft,
                     facts,
                     assistant_cfg=assistant_cfg,
@@ -986,7 +987,7 @@ class GcnPublicationReportHandler(BaseHandler):
             review = await IOLoop.current().run_in_executor(
                 None,
                 lambda: review_publication(
-                    record_channel,
+                    rules_channel,
                     draft,
                     facts,
                     assistant_cfg=assistant_cfg,
