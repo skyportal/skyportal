@@ -23,7 +23,6 @@ import BlockComponent from "./block/BlockComponent";
 import AddListConditionDialog from "./dialog/AddListConditionDialog";
 import AddSwitchDialog from "./dialog/AddSwitchDialog";
 import SaveBlockDialogMenu from "./block/SaveBlockDialogMenu";
-import MongoQueryDialog from "./dialog/MongoQueryDialog";
 import ImportPipelineDialog from "./dialog/ImportPipelineDialog";
 import SaveVersionDialog from "./dialog/SaveVersionDialog";
 import ConfirmDeletionDialog from "../../ConfirmDeletionDialog";
@@ -893,7 +892,6 @@ const FilterBuilderContent = ({
       <AddListConditionDialog />
       <AddSwitchDialog />
       <SaveBlockDialogMenu />
-      <MongoQueryDialog />
       <ImportPipelineDialog
         open={importOpen}
         onClose={() => setImportOpen(false)}
