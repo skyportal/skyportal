@@ -25361,7 +25361,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Retrieve status of generated, reviewed, and published Valency/AstroNote/GCN reports */
+        /** Retrieve status of generated, reviewed, and published Valency/AstroNote/GCN/ATel reports */
         get: {
             parameters: {
                 query?: {
