@@ -84,14 +84,18 @@ def upgrade():
         "group_sync_links",
         ["group_id", "peer_instance_id", "partner_group_id"],
         unique=True,
-        postgresql_where=sa.text("direction = 'outgoing' AND state <> 'removed'"),
+        postgresql_where=sa.text(
+            "direction = 'outgoing' AND state NOT IN ('removed', 'rejected')"
+        ),
     )
     op.create_index(
         "group_sync_links_incoming_unique",
         "group_sync_links",
         ["peer_instance_id", "remote_link_id"],
         unique=True,
-        postgresql_where=sa.text("direction = 'incoming' AND state <> 'removed'"),
+        postgresql_where=sa.text(
+            "direction = 'incoming' AND state NOT IN ('removed', 'rejected')"
+        ),
     )
 
 

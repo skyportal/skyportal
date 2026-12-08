@@ -697,7 +697,7 @@ app:
           permissions: ["Manage users", "System admin"]
           url: /user_management
         - name: Peer instances
-          icon: Group
+          icon: Sync
           permissions: ["System admin"]
           url: /peer_instances
 
