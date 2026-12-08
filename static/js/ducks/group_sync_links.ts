@@ -2,7 +2,7 @@ import { skyportalApi } from "../api/skyportalApi";
 import { invalidateOnMessage } from "../api/wsInvalidation";
 
 export type SyncDataType =
-  "saved_sources" | "comments" | "classifications" | "photometry";
+  "saved_sources" | "comments" | "filters" | "classifications" | "photometry";
 
 export type SyncLinkDirection = "outgoing" | "incoming";
 

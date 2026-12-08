@@ -43,6 +43,7 @@ import {
 const DATA_TYPES: SyncDataType[] = [
   "saved_sources",
   "comments",
+  "filters",
   "classifications",
   "photometry",
 ];

@@ -23,7 +23,7 @@ STATES = (
     "rejected",  # partner refused
     "removed",  # torn down on either side
 )
-DATA_TYPES = ("saved_sources", "comments", "classifications", "photometry")
+DATA_TYPES = ("saved_sources", "comments", "filters", "classifications", "photometry")
 
 
 class GroupSyncLink(Base):

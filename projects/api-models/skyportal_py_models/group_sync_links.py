@@ -6,7 +6,9 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-SyncDataType = Literal["saved_sources", "comments", "classifications", "photometry"]
+SyncDataType = Literal[
+    "saved_sources", "comments", "filters", "classifications", "photometry"
+]
 
 
 def _unique_sorted(values: list[str]) -> list[str]:
