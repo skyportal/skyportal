@@ -16,6 +16,7 @@ export interface GroupSyncLink {
   peer_instance_name: string | null;
   peer_instance_url: string | null;
   partner_group_id: number;
+  partner_group_name: string | null;
   remote_link_id: number | null;
   direction: SyncLinkDirection;
   state: SyncLinkState;
@@ -30,6 +31,7 @@ export interface GroupSyncLink {
 export interface GroupSyncLinkCreate {
   peer_instance_id: number;
   partner_group_id: number;
+  partner_group_name?: string | null;
   data_types: SyncDataType[];
   label?: string | null;
 }

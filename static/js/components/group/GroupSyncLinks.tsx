@@ -108,11 +108,15 @@ const GroupSyncLinks = ({ groupID }: Props) => {
       );
       return;
     }
+    const chosen = (peerGroups || []).find(
+      (g: any) => g.id === form.partner_group_id,
+    );
     const result: any = await createLink({
       groupId: groupID,
       body: {
         peer_instance_id: form.peer_instance_id,
         partner_group_id: form.partner_group_id,
+        partner_group_name: chosen?.name ?? null,
         data_types: form.data_types,
         label: form.label || null,
       },
@@ -164,12 +168,22 @@ const GroupSyncLinks = ({ groupID }: Props) => {
     >
       <Box sx={{ flex: 1 }}>
         <Typography variant="body1">
-          {link.peer_instance_name ?? `peer #${link.peer_instance_id}`} · group{" "}
-          {link.partner_group_id}
+          {link.peer_instance_name ?? `peer #${link.peer_instance_id}`} ·{" "}
+          {link.partner_group_name ?? `group #${link.partner_group_id}`}
           {link.label ? ` · ${link.label}` : ""}
         </Typography>
         <Box sx={{ display: "flex", gap: 0.5, mt: 0.5, flexWrap: "wrap" }}>
-          <Chip label={link.state} size="small" />
+          <Chip
+            label={link.state}
+            size="small"
+            color={
+              link.state === "active"
+                ? "success"
+                : link.state === "rejected"
+                  ? "error"
+                  : "default"
+            }
+          />
           {link.data_types.map((d) => (
             <Chip key={d} label={d} size="small" variant="outlined" />
           ))}

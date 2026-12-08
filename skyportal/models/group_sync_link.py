@@ -81,6 +81,11 @@ class GroupSyncLink(Base):
         nullable=False,
         doc="The paired group's local ID on the peer instance (no FK, cross-DB).",
     )
+    partner_group_name = sa.Column(
+        sa.String,
+        nullable=True,
+        doc="Cached display name of the paired group; populated at link setup.",
+    )
     remote_link_id = sa.Column(
         sa.Integer,
         nullable=True,

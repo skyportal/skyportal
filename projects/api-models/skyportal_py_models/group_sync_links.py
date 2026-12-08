@@ -22,6 +22,9 @@ class GroupSyncLinkPostBody(BaseModel):
     partner_group_id: int = Field(
         ..., description="The target group's ID on the peer instance."
     )
+    partner_group_name: str | None = Field(
+        default=None, description="Display name of the partner group; cached locally."
+    )
     data_types: list[SyncDataType] = Field(..., min_length=1)
     label: str | None = Field(default=None, max_length=128)
 
@@ -41,6 +44,9 @@ class SyncLinkProposeBody(BaseModel):
     )
     sender_url: str
     sender_group_id: int
+    sender_group_name: str | None = Field(
+        default=None, description="Display name of the sender's group."
+    )
     partner_group_id: int = Field(
         ..., description="Group ID on this receiving instance."
     )

@@ -61,6 +61,7 @@ def upgrade():
         sa.Column("data_types", pg_array(sa.String), nullable=False),
         sa.Column("label", sa.String(128), nullable=True),
         sa.Column("partner_group_id", sa.Integer(), nullable=False),
+        sa.Column("partner_group_name", sa.String(), nullable=True),
         sa.Column("remote_link_id", sa.Integer(), nullable=True),
         sa.Column("_bot_token", sa.String(), nullable=True),
         sa.Column(

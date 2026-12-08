@@ -64,6 +64,7 @@ def _link_public_fields(link: GroupSyncLink, peer: PeerInstance | None = None) -
         if (peer or link.peer_instance)
         else None,
         "partner_group_id": link.partner_group_id,
+        "partner_group_name": link.partner_group_name,
         "remote_link_id": link.remote_link_id,
         "direction": link.direction,
         "state": link.state,
@@ -151,6 +152,7 @@ class GroupSyncLinkHandler(BaseHandler):
                 data_types=list(body.data_types),
                 label=body.label,
                 partner_group_id=body.partner_group_id,
+                partner_group_name=body.partner_group_name,
             )
             session.add(link)
             await session.flush()
@@ -164,6 +166,7 @@ class GroupSyncLinkHandler(BaseHandler):
                         "remote_link_id": link.id,
                         "sender_url": _this_server_url(),
                         "sender_group_id": gid,
+                        "sender_group_name": group.name,
                         "partner_group_id": body.partner_group_id,
                         "data_types": list(body.data_types),
                         "label": body.label,
@@ -380,6 +383,7 @@ class SyncLinkProposeHandler(BaseHandler):
                 data_types=list(body.data_types),
                 label=body.label,
                 partner_group_id=body.sender_group_id,
+                partner_group_name=body.sender_group_name,
                 remote_link_id=body.remote_link_id,
             )
             session.add(link)
