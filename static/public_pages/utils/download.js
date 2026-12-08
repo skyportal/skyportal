@@ -42,7 +42,7 @@ function downloadPhotometryToCsv(data, filename) {
     "instrument_name",
     "origin",
     "notes",
-    "magsys"
+    "magsys",
   ];
   const isFloat = (x) =>
     typeof x === "number" && Number.isFinite(x) && Math.floor(x) !== x;
