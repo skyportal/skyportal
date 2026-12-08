@@ -3111,6 +3111,10 @@ async def validate_broker_filter_version(handler, args):
         "filter_id": _prop("integer", "Filter ID."),
         "active_fid": _prop("string", "Version (fid) to activate."),
         "active": _prop("boolean", "Whether the filter itself is active."),
+        "autosave": _prop(
+            "boolean",
+            "Whether the alerts that pass are saved as sources to the filter's group.",
+        ),
     },
     required=("broker_id", "filter_id", "active_fid"),
     passthrough="PATCH /api/brokers/{broker_id}/filters/{filter_id}",
@@ -3120,6 +3124,8 @@ async def activate_broker_filter_version(handler, args):
     broker_id = args.pop("broker_id")
     filter_id = args.pop("filter_id")
     args.setdefault("active", True)
+    if "autosave" in args:
+        args["autoSave"] = args.pop("autosave")
     return await handler.api(
         "PATCH", f"/api/brokers/{broker_id}/filters/{filter_id}", body=args
     )

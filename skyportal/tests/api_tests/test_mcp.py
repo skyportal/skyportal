@@ -1160,6 +1160,21 @@ def test_a_sorted_preview_says_when_it_stops_at_its_limit():
     assert "results_cut_at_limit" not in content
 
 
+def test_activation_can_turn_autosave_on():
+    calls, _ = run_tool(
+        "activate_broker_filter_version",
+        {"broker_id": 1, "filter_id": 2, "active_fid": "a", "autosave": True},
+    )
+    assert calls == [
+        (
+            "PATCH",
+            "/api/brokers/1/filters/2",
+            None,
+            {"active_fid": "a", "active": True, "autoSave": True},
+        )
+    ]
+
+
 def test_posting_a_version_does_not_activate_it():
     # Activation is a separate step, so a bad version cannot go live by being
     # uploaded.
