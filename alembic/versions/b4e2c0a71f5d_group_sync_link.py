@@ -21,12 +21,8 @@ def upgrade():
     op.create_table(
         "peer_instances",
         sa.Column("id", sa.Integer(), primary_key=True),
-        sa.Column(
-            "created_at", sa.DateTime(), nullable=False, server_default=sa.func.now()
-        ),
-        sa.Column(
-            "modified", sa.DateTime(), nullable=False, server_default=sa.func.now()
-        ),
+        sa.Column("created_at", sa.DateTime(), nullable=False),
+        sa.Column("modified", sa.DateTime(), nullable=False),
         sa.Column("name", sa.String(), nullable=False),
         sa.Column("url", sa.String(), nullable=False),
         sa.Column("_super_admin_token", sa.String(), nullable=False),
@@ -36,12 +32,8 @@ def upgrade():
     op.create_table(
         "group_sync_links",
         sa.Column("id", sa.Integer(), primary_key=True),
-        sa.Column(
-            "created_at", sa.DateTime(), nullable=False, server_default=sa.func.now()
-        ),
-        sa.Column(
-            "modified", sa.DateTime(), nullable=False, server_default=sa.func.now()
-        ),
+        sa.Column("created_at", sa.DateTime(), nullable=False),
+        sa.Column("modified", sa.DateTime(), nullable=False),
         sa.Column(
             "group_id",
             sa.Integer(),

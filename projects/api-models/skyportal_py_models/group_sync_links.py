@@ -70,6 +70,14 @@ class SyncLinkAcceptedBody(BaseModel):
     bot_token: str = Field(..., min_length=10)
 
 
+class GroupSyncLinkRejectBody(BaseModel):
+    """Optional reason the partner admin gives when rejecting a proposal."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    reason: str | None = Field(default=None, max_length=512)
+
+
 class SyncLinkRejectedBody(BaseModel):
     """Peer → this instance: the sender's outgoing link was rejected."""
 

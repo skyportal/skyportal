@@ -1,6 +1,7 @@
 import sqlalchemy as sa
 from skyportal_py_models.group_sync_links import (
     GroupSyncLinkPostBody,
+    GroupSyncLinkRejectBody,
     SyncLinkAcceptedBody,
     SyncLinkProposeBody,
     SyncLinkRejectedBody,
@@ -78,7 +79,7 @@ def sync_link_to_dict(link: GroupSyncLink) -> dict:
 
 class GroupSyncLinkHandler(BaseHandler):
     @auth_or_token
-    async def get(self, group_id: str, link_id: str | None = None):
+    async def get(self, group_id: int, link_id: int | None = None):
         """
         ---
         summary: List a group's sync links, or fetch one by id
@@ -94,20 +95,19 @@ class GroupSyncLinkHandler(BaseHandler):
               application/json:
                 schema: Error
         """
-        gid = int(group_id)
         async with self.AsyncSession() as session:
             group = await session.scalar(
-                Group.select(session.user_or_token).where(Group.id == gid)
+                Group.select(session.user_or_token).where(Group.id == group_id)
             )
             if group is None:
                 return self.error("Group not found.")
-            if link_id is not None and link_id.strip("/"):
+            if link_id is not None:
                 link = await session.scalar(
                     GroupSyncLink.select(session.user_or_token)
                     .options(selectinload(GroupSyncLink.peer_instance))
                     .where(
-                        GroupSyncLink.group_id == gid,
-                        GroupSyncLink.id == int(link_id.strip("/")),
+                        GroupSyncLink.group_id == group_id,
+                        GroupSyncLink.id == link_id,
                     )
                 )
                 if link is None:
@@ -117,14 +117,14 @@ class GroupSyncLinkHandler(BaseHandler):
                 await session.scalars(
                     GroupSyncLink.select(session.user_or_token)
                     .options(selectinload(GroupSyncLink.peer_instance))
-                    .where(GroupSyncLink.group_id == gid)
+                    .where(GroupSyncLink.group_id == group_id)
                     .order_by(GroupSyncLink.created_at.desc())
                 )
             ).all()
             return self.success(data=[sync_link_to_dict(link) for link in links])
 
     @auth_or_token
-    async def post(self, group_id: str, link_id: str | None = None):
+    async def post(self, group_id: int, link_id: int | None = None):
         """
         ---
         summary: Propose an outgoing sync link to a peer group
@@ -142,7 +142,7 @@ class GroupSyncLinkHandler(BaseHandler):
               application/json:
                 schema: Error
         """
-        if link_id is not None and link_id.strip("/"):
+        if link_id is not None:
             return self.error("POST does not take a link id.")
         gid = int(group_id)
         body = self.parse_body(GroupSyncLinkPostBody)
@@ -211,7 +211,7 @@ class GroupSyncLinkHandler(BaseHandler):
             return self.success(data={"id": link.id})
 
     @auth_or_token
-    async def delete(self, group_id: str, link_id: str | None = None):
+    async def delete(self, group_id: int, link_id: int | None = None):
         """
         ---
         summary: Remove a sync link
@@ -229,10 +229,10 @@ class GroupSyncLinkHandler(BaseHandler):
               application/json:
                 schema: Error
         """
-        if link_id is None or not link_id.strip("/"):
+        if link_id is None:
             return self.error("A sync link id is required.")
         gid = int(group_id)
-        lid = int(link_id.strip("/"))
+        lid = int(link_id)
         async with self.AsyncSession() as session:
             if not await _assert_group_admin(session, session.user_or_token, gid):
                 return self.error("Only group admins can remove sync links.")
@@ -253,20 +253,9 @@ class GroupSyncLinkHandler(BaseHandler):
 
             link._bot_token = None
             link.state = "removed"
-            if bot_user_id is not None:
-                bot = await session.scalar(
-                    sa.select(User).where(User.id == bot_user_id)
-                )
-                if bot is not None:
-                    bot.expiration_date = sa.func.now()
-                tokens = (
-                    await session.scalars(
-                        sa.select(Token).where(Token.created_by_id == bot_user_id)
-                    )
-                ).all()
-                for t in tokens:
-                    await session.delete(t)
             await session.commit()
+            if bot_user_id is not None:
+                _revoke_sync_bot(bot_user_id)
 
             if remote_link_id is not None and peer is not None:
                 try:
@@ -283,7 +272,7 @@ class GroupSyncLinkHandler(BaseHandler):
 
 class GroupSyncLinkAcceptHandler(BaseHandler):
     @auth_or_token
-    async def post(self, group_id: str, link_id: str):
+    async def post(self, group_id: int, link_id: int):
         """
         ---
         summary: Accept an incoming sync link proposal
@@ -302,7 +291,7 @@ class GroupSyncLinkAcceptHandler(BaseHandler):
                 schema: Error
         """
         gid = int(group_id)
-        lid = int(link_id.strip("/"))
+        lid = int(link_id)
         async with self.AsyncSession() as session:
             if not await _assert_group_admin(session, session.user_or_token, gid):
                 return self.error("Only group admins can accept sync links.")
@@ -358,7 +347,7 @@ class GroupSyncLinkAcceptHandler(BaseHandler):
 
 class GroupSyncLinkRejectHandler(BaseHandler):
     @auth_or_token
-    async def post(self, group_id: str, link_id: str):
+    async def post(self, group_id: int, link_id: int):
         """
         ---
         summary: Reject an incoming sync link proposal
@@ -375,8 +364,9 @@ class GroupSyncLinkRejectHandler(BaseHandler):
                 schema: Error
         """
         gid = int(group_id)
-        lid = int(link_id.strip("/"))
-        reason = (self.get_json() or {}).get("reason")
+        lid = int(link_id)
+        body = self.parse_body(GroupSyncLinkRejectBody)
+        reason = body.reason
         async with self.AsyncSession() as session:
             if not await _assert_group_admin(session, session.user_or_token, gid):
                 return self.error("Only group admins can reject sync links.")
@@ -514,7 +504,7 @@ async def _lookup_outgoing_link(session, lid: int, remote_link_id: int):
 
 class SyncLinkAcceptedHandler(BaseHandler):
     @permissions(["System admin"])
-    async def post(self, link_id: str):
+    async def post(self, link_id: int):
         """
         ---
         summary: Receive an acceptance notification from a peer
@@ -530,7 +520,7 @@ class SyncLinkAcceptedHandler(BaseHandler):
               application/json:
                 schema: Error
         """
-        lid = int(link_id.strip("/"))
+        lid = int(link_id)
         body = self.parse_body(SyncLinkAcceptedBody)
         async with self.AsyncSession() as session:
             link = await _lookup_outgoing_link(session, lid, body.remote_link_id)
@@ -547,7 +537,7 @@ class SyncLinkAcceptedHandler(BaseHandler):
 
 class SyncLinkRejectedHandler(BaseHandler):
     @permissions(["System admin"])
-    async def post(self, link_id: str):
+    async def post(self, link_id: int):
         """
         ---
         summary: Receive a rejection notification from a peer
@@ -563,7 +553,7 @@ class SyncLinkRejectedHandler(BaseHandler):
               application/json:
                 schema: Error
         """
-        lid = int(link_id.strip("/"))
+        lid = int(link_id)
         body = self.parse_body(SyncLinkRejectedBody)
         async with self.AsyncSession() as session:
             link = await _lookup_outgoing_link(session, lid, body.remote_link_id)
@@ -580,7 +570,7 @@ class SyncLinkRejectedHandler(BaseHandler):
 
 class SyncLinkRemovedHandler(BaseHandler):
     @permissions(["System admin"])
-    async def post(self, link_id: str):
+    async def post(self, link_id: int):
         """
         ---
         summary: Receive a removal notification from a peer
@@ -596,7 +586,7 @@ class SyncLinkRemovedHandler(BaseHandler):
               application/json:
                 schema: Error
         """
-        lid = int(link_id.strip("/"))
+        lid = int(link_id)
         body = self.parse_body(SyncLinkRemovedBody)
         async with self.AsyncSession() as session:
             link = await session.scalar(
@@ -608,23 +598,28 @@ class SyncLinkRemovedHandler(BaseHandler):
             if link is None:
                 return self.success()
             link._bot_token = None
-            if link.bot_user_id is not None:
-                bot = await session.scalar(
-                    sa.select(User).where(User.id == link.bot_user_id)
-                )
-                if bot is not None:
-                    bot.expiration_date = sa.func.now()
-                tokens = (
-                    await session.scalars(
-                        sa.select(Token).where(Token.created_by_id == link.bot_user_id)
-                    )
-                ).all()
-                for t in tokens:
-                    await session.delete(t)
+            bot_user_id = link.bot_user_id
             link.state = "removed"
             await session.commit()
+            if bot_user_id is not None:
+                _revoke_sync_bot(bot_user_id)
             await _notify_group_sync_links_changed(session, self.flow, link.group_id)
             return self.success()
+
+
+def _revoke_sync_bot(bot_user_id: int) -> None:
+    # Sync DBSession: expires a User row and deletes its Tokens, writes a
+    # group admin has no model-level access to.
+    with DBSession() as session:
+        bot = session.get(User, bot_user_id)
+        if bot is not None:
+            bot.expiration_date = sa.func.now()
+        tokens = session.scalars(
+            sa.select(Token).where(Token.created_by_id == bot_user_id)
+        ).all()
+        for t in tokens:
+            session.delete(t)
+        session.commit()
 
 
 def _create_bot_user(
@@ -635,7 +630,8 @@ def _create_bot_user(
     peer_name: str,
     sender_group_id: int,
 ) -> int:
-    # Sync DBSession for parity with provision_skybot in model_util.py.
+    # Sync DBSession: creates a User row the caller has no model-level write
+    # access to. Mirrors provision_skybot in model_util.py.
     with DBSession() as session:
         role = session.get(Role, SYNC_BOT_ROLE_NAME)
         if role is None:
@@ -663,8 +659,9 @@ def _create_bot_user(
 
 
 def _issue_bot_token(bot_user_id: int, *, link_id: int) -> str:
-    # ACLs derived from the role at runtime so model_util.role_acls stays the
-    # single source of truth.
+    # Sync DBSession: writes Token rows the caller has no model-level write
+    # access to. ACLs are derived from the role at runtime so
+    # model_util.role_acls stays the single source of truth.
     with DBSession() as session:
         role = session.get(Role, SYNC_BOT_ROLE_NAME)
         if role is None:

@@ -53,23 +53,29 @@ def _unwrap(resp: requests.Response) -> Any:
 
 def peer_get(peer, path: str, params: dict | None = None) -> Any:
     url = f"{peer.url.rstrip('/')}{path}"
-    resp = requests.get(
-        url,
-        headers=_headers(peer.super_admin_token),
-        params=params,
-        timeout=PEER_REQUEST_TIMEOUT,
-    )
+    try:
+        resp = requests.get(
+            url,
+            headers=_headers(peer.super_admin_token),
+            params=params,
+            timeout=PEER_REQUEST_TIMEOUT,
+        )
+    except requests.exceptions.RequestException as exc:
+        raise PeerCallError(f"Could not reach peer: {exc}") from exc
     return _unwrap(resp)
 
 
 def peer_post(peer, path: str, body: dict | None = None) -> Any:
     url = f"{peer.url.rstrip('/')}{path}"
-    resp = requests.post(
-        url,
-        headers=_headers(peer.super_admin_token),
-        json=body or {},
-        timeout=PEER_REQUEST_TIMEOUT,
-    )
+    try:
+        resp = requests.post(
+            url,
+            headers=_headers(peer.super_admin_token),
+            json=body or {},
+            timeout=PEER_REQUEST_TIMEOUT,
+        )
+    except requests.exceptions.RequestException as exc:
+        raise PeerCallError(f"Could not reach peer: {exc}") from exc
     return _unwrap(resp)
 
 

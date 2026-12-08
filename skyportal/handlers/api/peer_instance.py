@@ -36,7 +36,7 @@ def peer_instance_to_dict(peer: PeerInstance) -> dict:
 
 class PeerInstanceHandler(BaseHandler):
     @auth_or_token
-    async def get(self, peer_id: str | None = None):
+    async def get(self, peer_id: int | None = None):
         """
         ---
         summary: List plugged peer instances, or fetch one by id
@@ -55,10 +55,10 @@ class PeerInstanceHandler(BaseHandler):
                 schema: Error
         """
         async with self.AsyncSession() as session:
-            if peer_id is not None and peer_id.strip("/"):
+            if peer_id is not None:
                 peer = await session.scalar(
                     PeerInstance.select(session.user_or_token).where(
-                        PeerInstance.id == int(peer_id.strip("/"))
+                        PeerInstance.id == peer_id
                     )
                 )
                 if peer is None:
@@ -75,7 +75,7 @@ class PeerInstanceHandler(BaseHandler):
             return self.success(data=[peer_instance_to_dict(p) for p in peers])
 
     @permissions(["System admin"])
-    async def post(self, peer_id: str | None = None):
+    async def post(self, peer_id: int | None = None):
         """
         ---
         summary: Plug a new peer instance
@@ -93,7 +93,7 @@ class PeerInstanceHandler(BaseHandler):
               application/json:
                 schema: Error
         """
-        if peer_id is not None and peer_id.strip("/"):
+        if peer_id is not None:
             return self.error("POST does not take a peer id.")
         if not this_instance_name():
             return self.error(
@@ -119,7 +119,7 @@ class PeerInstanceHandler(BaseHandler):
             return self.success(data={"id": peer.id})
 
     @permissions(["System admin"])
-    async def patch(self, peer_id: str | None = None):
+    async def patch(self, peer_id: int | None = None):
         """
         ---
         summary: Update a plugged peer instance
@@ -136,13 +136,12 @@ class PeerInstanceHandler(BaseHandler):
               application/json:
                 schema: Error
         """
-        if peer_id is None or not peer_id.strip("/"):
+        if peer_id is None:
             return self.error("A peer id is required.")
-        peer_id_int = int(peer_id.strip("/"))
         body = self.parse_body(PeerInstancePatchBody)
         async with self.AsyncSession() as session:
             peer = await session.scalar(
-                sa.select(PeerInstance).where(PeerInstance.id == peer_id_int)
+                sa.select(PeerInstance).where(PeerInstance.id == peer_id)
             )
             if peer is None:
                 return self.error("Peer instance not found.")
@@ -171,7 +170,7 @@ class PeerInstanceHandler(BaseHandler):
             return self.success()
 
     @permissions(["System admin"])
-    async def delete(self, peer_id: str | None = None):
+    async def delete(self, peer_id: int | None = None):
         """
         ---
         summary: Remove a plugged peer instance
@@ -188,12 +187,11 @@ class PeerInstanceHandler(BaseHandler):
               application/json:
                 schema: Error
         """
-        if peer_id is None or not peer_id.strip("/"):
+        if peer_id is None:
             return self.error("A peer id is required.")
-        peer_id_int = int(peer_id.strip("/"))
         async with self.AsyncSession() as session:
             peer = await session.scalar(
-                sa.select(PeerInstance).where(PeerInstance.id == peer_id_int)
+                sa.select(PeerInstance).where(PeerInstance.id == peer_id)
             )
             if peer is None:
                 return self.error("Peer instance not found.")
@@ -215,7 +213,7 @@ class PeerInstanceHandler(BaseHandler):
 
 class PeerInstanceGroupsHandler(BaseHandler):
     @auth_or_token
-    async def get(self, peer_id: str):
+    async def get(self, peer_id: int):
         """
         ---
         summary: List a peer's groups
@@ -234,7 +232,6 @@ class PeerInstanceGroupsHandler(BaseHandler):
               application/json:
                 schema: Error
         """
-        peer_id_int = int(peer_id.strip("/"))
         async with self.AsyncSession() as session:
             if not self.current_user.is_system_admin:
                 user_id = getattr(self.associated_user_object, "id", None)
@@ -248,7 +245,7 @@ class PeerInstanceGroupsHandler(BaseHandler):
                     return self.error("Only group admins can list a peer's groups.")
             peer = await session.scalar(
                 PeerInstance.select(session.user_or_token).where(
-                    PeerInstance.id == peer_id_int
+                    PeerInstance.id == peer_id
                 )
             )
             if peer is None:

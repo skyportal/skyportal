@@ -3,23 +3,42 @@ import uuid
 import sqlalchemy as sa
 
 from skyportal import models
-from skyportal.model_util import SYNC_BOT_ROLE_NAME
+from skyportal.model_util import create_token, delete_token
 from skyportal.tests import api
+from skyportal.utils.app import get_app_base_url
 
 
-def test_sync_bot_role_provisioned():
-    role = models.DBSession().get(models.Role, SYNC_BOT_ROLE_NAME)
-    assert role is not None
-    acl_ids = {a.id for a in role.acls}
-    for required in (
-        "Upload data",
-        "Comment",
-        "Classify",
-        "Manage photometry",
-        "Manage instruments",
-        "Manage telescopes",
-    ):
-        assert required in acl_ids
+def _issue_group_admin_token(user_id: int, group_ids: list[int]) -> str:
+    # Flip the GroupUser.admin flag on the extra groups the shared fixture
+    # doesn't mark; issue a scoped token for the test.
+    for gid in group_ids:
+        models.DBSession().execute(
+            sa.update(models.GroupUser)
+            .where(
+                models.GroupUser.user_id == user_id,
+                models.GroupUser.group_id == gid,
+            )
+            .values(admin=True)
+        )
+    models.DBSession().commit()
+    return create_token(ACLs=["Upload data"], user_id=user_id, name=str(uuid.uuid4()))
+
+
+def _plug_self(token: str, name_prefix: str = "self") -> int:
+    # Loopback peer: real HTTP, pointed at the test server itself.
+    status, data = api(
+        "POST",
+        "peer_instances",
+        data={
+            "name": f"{name_prefix}-{uuid.uuid4().hex[:6]}",
+            "url": get_app_base_url(),
+            "super_admin_token": token,
+        },
+        token=token,
+    )
+    assert status == 200
+    assert data["status"] == "success"
+    return data["data"]["id"]
 
 
 def test_plug_peer_requires_system_admin(view_only_token):
@@ -33,7 +52,7 @@ def test_plug_peer_requires_system_admin(view_only_token):
         },
         token=view_only_token,
     )
-    assert status == 401 or data["status"] == "error"
+    assert status == 403
 
 
 def test_plug_peer_unreachable_url_fails(super_admin_token):
@@ -48,6 +67,7 @@ def test_plug_peer_unreachable_url_fails(super_admin_token):
         },
         token=super_admin_token,
     )
+    assert status == 400
     assert data["status"] == "error"
     row = (
         models.DBSession()
@@ -58,13 +78,7 @@ def test_plug_peer_unreachable_url_fails(super_admin_token):
 
 
 def test_list_peers_does_not_leak_token(super_admin_token):
-    peer = models.PeerInstance(
-        name=f"peer-{uuid.uuid4().hex[:6]}",
-        url="http://example.invalid",
-        _super_admin_token="super-secret-token-should-not-appear",
-    )
-    models.DBSession().add(peer)
-    models.DBSession().commit()
+    peer_id = _plug_self(super_admin_token)
     try:
         status, data = api("GET", "peer_instances", token=super_admin_token)
         assert status == 200
@@ -73,59 +87,217 @@ def test_list_peers_does_not_leak_token(super_admin_token):
             assert "super_admin_token" not in entry
             assert "_super_admin_token" not in entry
     finally:
-        models.DBSession().delete(peer)
+        models.DBSession().execute(
+            sa.delete(models.PeerInstance).where(models.PeerInstance.id == peer_id)
+        )
         models.DBSession().commit()
 
 
-def test_create_sync_link_requires_group_admin(view_only_token, public_group):
-    status, data = api(
-        "POST",
-        f"groups/{public_group.id}/sync_links",
-        data={
-            "peer_instance_id": 999999,
-            "partner_group_id": 1,
-            "data_types": ["comments"],
-        },
-        token=view_only_token,
-    )
-    assert status != 200 or data["status"] != "success"
-
-
-def test_dup_check_ignores_rejected_rows(super_admin_token, public_group):
-    peer = models.PeerInstance(
-        name=f"peer-{uuid.uuid4().hex[:6]}",
-        url="http://127.0.0.1:1",
-        _super_admin_token="t" * 40,
-    )
-    models.DBSession().add(peer)
-    models.DBSession().commit()
-
-    partner_group_id = 424242
-    rejected = models.GroupSyncLink(
-        group_id=public_group.id,
-        peer_instance_id=peer.id,
-        direction="outgoing",
-        state="rejected",
-        data_types=["comments"],
-        partner_group_id=partner_group_id,
-    )
-    models.DBSession().add(rejected)
-    models.DBSession().commit()
-
+def test_create_sync_link_requires_group_admin(
+    view_only_token, super_admin_token, public_group
+):
+    peer_id = _plug_self(super_admin_token)
     try:
         status, data = api(
             "POST",
             f"groups/{public_group.id}/sync_links",
             data={
-                "peer_instance_id": peer.id,
-                "partner_group_id": partner_group_id,
+                "peer_instance_id": peer_id,
+                "partner_group_id": 1,
+                "data_types": ["comments"],
+            },
+            token=view_only_token,
+        )
+        assert status == 400
+        assert data["status"] == "error"
+        assert "group admins" in data["message"].lower()
+    finally:
+        models.DBSession().execute(
+            sa.delete(models.PeerInstance).where(models.PeerInstance.id == peer_id)
+        )
+        models.DBSession().commit()
+
+
+def test_sync_link_full_lifecycle(
+    super_admin_token,
+    group_admin_user_two_groups,
+    public_group,
+    public_group2,
+):
+    peer_id = _plug_self(super_admin_token)
+    ga_token = _issue_group_admin_token(
+        group_admin_user_two_groups.id, [public_group.id, public_group2.id]
+    )
+    outgoing_id = None
+    incoming_id = None
+    created_bot_id = None
+    try:
+        status, data = api(
+            "POST",
+            f"groups/{public_group.id}/sync_links",
+            data={
+                "peer_instance_id": peer_id,
+                "partner_group_id": public_group2.id,
+                "partner_group_name": public_group2.name,
+                "data_types": ["comments"],
+            },
+            token=ga_token,
+        )
+        assert status == 200
+        assert data["status"] == "success"
+        outgoing_id = data["data"]["id"]
+
+        outgoing = models.DBSession().get(models.GroupSyncLink, outgoing_id)
+        assert outgoing.state == "pending_outgoing"
+        incoming = models.DBSession().scalar(
+            sa.select(models.GroupSyncLink).where(
+                models.GroupSyncLink.direction == "incoming",
+                models.GroupSyncLink.peer_instance_id == peer_id,
+                models.GroupSyncLink.remote_link_id == outgoing_id,
+            )
+        )
+        assert incoming is not None
+        assert incoming.state == "pending_incoming"
+        assert outgoing.remote_link_id == incoming.id
+        incoming_id = incoming.id
+
+        status, data = api(
+            "POST",
+            f"groups/{public_group2.id}/sync_links/{incoming_id}/accept",
+            token=ga_token,
+        )
+        assert status == 200
+        assert data["status"] == "success"
+
+        models.DBSession().expire_all()
+        outgoing = models.DBSession().get(models.GroupSyncLink, outgoing_id)
+        incoming = models.DBSession().get(models.GroupSyncLink, incoming_id)
+        assert outgoing.state == "active"
+        assert incoming.state == "active"
+        assert outgoing._bot_token
+        assert incoming.bot_user_id is not None
+        created_bot_id = incoming.bot_user_id
+
+        bot = models.DBSession().get(models.User, created_bot_id)
+        assert bot.is_bot is True
+        role_ids = {r.id for r in bot.roles}
+        assert "Sync bot" in role_ids
+        bot_tokens = (
+            models.DBSession()
+            .scalars(
+                sa.select(models.Token).where(
+                    models.Token.created_by_id == created_bot_id
+                )
+            )
+            .all()
+        )
+        assert len(bot_tokens) == 1
+
+        status, data = api(
+            "DELETE",
+            f"groups/{public_group.id}/sync_links/{outgoing_id}",
+            token=ga_token,
+        )
+        assert status == 200
+        assert data["status"] == "success"
+
+        models.DBSession().expire_all()
+        outgoing = models.DBSession().get(models.GroupSyncLink, outgoing_id)
+        incoming = models.DBSession().get(models.GroupSyncLink, incoming_id)
+        assert outgoing.state == "removed"
+        assert incoming.state == "removed"
+        assert outgoing._bot_token is None
+        bot = models.DBSession().get(models.User, created_bot_id)
+        assert bot.expiration_date is not None
+        remaining = models.DBSession().scalar(
+            sa.select(sa.func.count(models.Token.id)).where(
+                models.Token.created_by_id == created_bot_id
+            )
+        )
+        assert remaining == 0
+    finally:
+        for row_id in (outgoing_id, incoming_id):
+            if row_id is not None:
+                models.DBSession().execute(
+                    sa.delete(models.GroupSyncLink).where(
+                        models.GroupSyncLink.id == row_id
+                    )
+                )
+        if created_bot_id is not None:
+            models.DBSession().execute(
+                sa.delete(models.User).where(models.User.id == created_bot_id)
+            )
+        models.DBSession().execute(
+            sa.delete(models.PeerInstance).where(models.PeerInstance.id == peer_id)
+        )
+        delete_token(ga_token)
+        models.DBSession().commit()
+
+
+def test_sync_link_reject_and_repropose(super_admin_token, public_group, public_group2):
+    peer_id = _plug_self(super_admin_token)
+    first_id = None
+    second_id = None
+    try:
+        status, data = api(
+            "POST",
+            f"groups/{public_group.id}/sync_links",
+            data={
+                "peer_instance_id": peer_id,
+                "partner_group_id": public_group2.id,
+                "partner_group_name": public_group2.name,
                 "data_types": ["comments"],
             },
             token=super_admin_token,
         )
-        assert data["status"] == "error"
-        assert "already exists" not in (data.get("message") or "")
+        assert status == 200
+        first_id = data["data"]["id"]
+        first_incoming = models.DBSession().scalar(
+            sa.select(models.GroupSyncLink).where(
+                models.GroupSyncLink.direction == "incoming",
+                models.GroupSyncLink.remote_link_id == first_id,
+            )
+        )
+
+        status, data = api(
+            "POST",
+            f"groups/{public_group2.id}/sync_links/{first_incoming.id}/reject",
+            data={"reason": "no thanks"},
+            token=super_admin_token,
+        )
+        assert status == 200
+
+        models.DBSession().expire_all()
+        assert (
+            models.DBSession().get(models.GroupSyncLink, first_id).state == "rejected"
+        )
+
+        status, data = api(
+            "POST",
+            f"groups/{public_group.id}/sync_links",
+            data={
+                "peer_instance_id": peer_id,
+                "partner_group_id": public_group2.id,
+                "partner_group_name": public_group2.name,
+                "data_types": ["comments"],
+            },
+            token=super_admin_token,
+        )
+        assert status == 200
+        assert data["status"] == "success"
+        second_id = data["data"]["id"]
     finally:
-        models.DBSession().delete(rejected)
-        models.DBSession().delete(peer)
+        for row_id in (first_id, second_id):
+            if row_id is not None:
+                models.DBSession().execute(
+                    sa.delete(models.GroupSyncLink).where(
+                        sa.or_(
+                            models.GroupSyncLink.id == row_id,
+                            models.GroupSyncLink.remote_link_id == row_id,
+                        )
+                    )
+                )
+        models.DBSession().execute(
+            sa.delete(models.PeerInstance).where(models.PeerInstance.id == peer_id)
+        )
         models.DBSession().commit()
