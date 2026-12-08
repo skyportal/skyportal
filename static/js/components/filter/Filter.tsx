@@ -34,33 +34,28 @@ import {
   useReplayBrokerStreamMutation,
 } from "../../ducks/brokers";
 
-const AssistantHint = ({ pipeline }: { pipeline: boolean }) => {
+const AssistantButton = ({ pipeline }: { pipeline: boolean }) => {
   const { setSpace, setOpen } = useCommentPanel();
   if (useGetConfigQuery().data?.["assistantEnabled"] !== true) return null;
 
   return (
-    <Alert
-      severity="info"
-      icon={<SmartToyIcon color="primary" />}
-      action={
-        <Button
-          color="inherit"
-          size="small"
-          onClick={() => {
-            setSpace("assistant");
-            setOpen(true);
-          }}
-        >
-          Open assistant
-        </Button>
-      }
-      sx={{ border: 1, borderColor: "divider" }}
+    <Tooltip
+      title={`The assistant knows which filter you are on and can read it. Ask it to explain, fix or extend this filter${
+        pipeline ? ", or for an optimized version that runs faster" : ""
+      }. We recommend using it when writing or changing a filter.`}
     >
-      The assistant knows which filter you are on and can read it. Ask it to
-      explain, fix or extend this filter
-      {pipeline && ", or for an optimized version that runs faster"}. We
-      recommend using it when writing or changing a filter.
-    </Alert>
+      <Button
+        size="small"
+        variant="outlined"
+        startIcon={<SmartToyIcon />}
+        onClick={() => {
+          setSpace("assistant");
+          setOpen(true);
+        }}
+      >
+        Ask the assistant
+      </Button>
+    </Tooltip>
   );
 };
 
@@ -154,8 +149,17 @@ const Filter = () => {
   if (filter == null) return <Spinner />;
 
   return (
-    <Box sx={{ display: "flex", flexDirection: "column", gap: 2 }}>
-      <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
+    <Box
+      sx={{
+        height: "calc(100vh - 5.25rem)",
+        display: "flex",
+        flexDirection: "column",
+        gap: 1.5,
+      }}
+    >
+      <Box
+        sx={{ display: "flex", alignItems: "center", gap: 1, flexWrap: "wrap" }}
+      >
         <IconButton
           aria-label="back"
           onClick={() =>
@@ -196,61 +200,56 @@ const Filter = () => {
             />
           </Tooltip>
         ))}
-        {group && (
-          <Button
-            variant="contained"
-            size="small"
-            component={Link}
-            to={`/candidates?groupIDs=${group.id}&filterIDs=${filter.id}`}
-            data-testid="scanFilterCandidatesButton"
-            sx={{ ml: "auto" }}
-          >
-            Scan candidates
-          </Button>
-        )}
+        <Box sx={{ ml: "auto", display: "flex", alignItems: "center", gap: 1 }}>
+          {canBackfill && (
+            <Tooltip title="Backfill from broker: ingest what the broker still holds for this filter. A stream only reaches back as far as the broker retains it; this reaches further.">
+              <span>
+                <IconButton
+                  size="small"
+                  aria-label="Backfill from broker"
+                  disabled={backfilling}
+                  onClick={onBackfill}
+                >
+                  <HistoryIcon />
+                </IconButton>
+              </span>
+            </Tooltip>
+          )}
+          {canReplay && (
+            <Tooltip title="Replay stream: read it again from its earliest retained message, rather than from where the last run stopped. Use after fixing a topic that was delivering nothing usable.">
+              <span>
+                <IconButton
+                  size="small"
+                  aria-label="Replay stream"
+                  disabled={replaying}
+                  onClick={onReplay}
+                >
+                  <ReplayIcon />
+                </IconButton>
+              </span>
+            </Tooltip>
+          )}
+          {brokerId && (
+            <AssistantButton pipeline={broker?.filter_kind === "pipeline"} />
+          )}
+          {group && (
+            <Button
+              variant="contained"
+              size="small"
+              component={Link}
+              to={`/candidates?groupIDs=${group.id}&filterIDs=${filter.id}`}
+              data-testid="scanFilterCandidatesButton"
+            >
+              Scan candidates
+            </Button>
+          )}
+        </Box>
       </Box>
       {faulted.map(({ topic, status }) => (
         <Alert key={topic} severity="warning">
           <b>{topic}</b>: {status?.detail}
         </Alert>
       ))}
-      {brokerId && (canBackfill || canReplay) && (
-        <Box sx={{ display: "flex", gap: 1, flexWrap: "wrap" }}>
-          {canBackfill && (
-            <Tooltip title="Ingest what the broker still holds for this filter. A stream only reaches back as far as the broker retains it; this reaches further.">
-              <span>
-                <Button
-                  size="small"
-                  variant="outlined"
-                  startIcon={<HistoryIcon />}
-                  disabled={backfilling}
-                  onClick={onBackfill}
-                >
-                  Backfill from broker
-                </Button>
-              </span>
-            </Tooltip>
-          )}
-          {canReplay && (
-            <Tooltip title="Read the stream again from its earliest retained message, rather than from where the last run stopped. Use after fixing a topic that was delivering nothing usable.">
-              <span>
-                <Button
-                  size="small"
-                  variant="outlined"
-                  startIcon={<ReplayIcon />}
-                  disabled={replaying}
-                  onClick={onReplay}
-                >
-                  Replay stream
-                </Button>
-              </span>
-            </Tooltip>
-          )}
-        </Box>
-      )}
-      {brokerId && (
-        <AssistantHint pipeline={broker?.filter_kind === "pipeline"} />
-      )}
       {group && <FilterPlugins />}
     </Box>
   );

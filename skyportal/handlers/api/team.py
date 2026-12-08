@@ -1,3 +1,7 @@
+import base64
+import zlib
+from urllib.parse import unquote_to_bytes
+
 import sqlalchemy as sa
 from skyportal_py_models.teams import (
     TeamPostBody,
@@ -26,6 +30,16 @@ EDITABLE_FIELDS = [
     "background_url",
 ]
 
+IMAGE_FIELDS = {"logo_url": "logo", "background_url": "background"}
+
+
+def image_url(team, field):
+    value = getattr(team, field)
+    if value and value.startswith("data:image/"):
+        version = zlib.crc32(value.encode())
+        return f"/api/teams/{team.id}/{IMAGE_FIELDS[field]}?v={version:x}"
+    return value
+
 
 def team_to_dict(team, include_users=True):
     """Serialize a Team plus its groups and (deduplicated) member roster.
@@ -34,6 +48,8 @@ def team_to_dict(team, include_users=True):
     of one of its groups.
     """
     out = team.to_dict()
+    for field in IMAGE_FIELDS:
+        out[field] = image_url(team, field)
     out["groups"] = [
         {"id": g.id, "name": g.name, "nickname": g.nickname} for g in team.groups
     ]
@@ -223,6 +239,10 @@ class TeamHandler(BaseHandler):
                     value = getattr(body, field)
                     if field == "name" and (value is None or not value.strip()):
                         return self.error("`name` cannot be empty")
+                    if field in IMAGE_FIELDS and (value or "").startswith(
+                        f"/api/teams/{team_id}/"
+                    ):
+                        continue
                     setattr(team, field, value)
 
             if "group_ids" in body.model_fields_set:
@@ -283,3 +303,44 @@ class TeamHandler(BaseHandler):
             await session.commit()
             self.push_all(action="skyportal/FETCH_TEAMS")
             return self.success()
+
+
+class TeamImageHandler(BaseHandler):
+    @auth_or_token
+    async def get(self, team_id: int, image: str):
+        """
+        ---
+        summary: Get a team image
+        description: Serve a logo or background image uploaded to a team
+        tags:
+          - teams
+        responses:
+          200:
+            content:
+              image/*:
+                schema:
+                  type: string
+                  format: binary
+          400:
+            content:
+              application/json:
+                schema: Error
+        """
+        async with self.AsyncSession() as session:
+            value = await session.scalar(
+                Team.select(
+                    session.user_or_token, columns=[getattr(Team, f"{image}_url")]
+                ).where(Team.id == int(team_id))
+            )
+        if not value or not value.startswith("data:image/"):
+            return self.error(f"Team {team_id} has no uploaded {image}")
+        header, _, data = value.partition(",")
+        self.set_header("Content-Type", header[5:].split(";")[0])
+        self.set_header("Content-Security-Policy", "sandbox")
+        self.set_header("X-Content-Type-Options", "nosniff")
+        self.set_header("Cache-Control", "private, max-age=31536000, immutable")
+        self.finish(
+            base64.b64decode(data)
+            if header.endswith(";base64")
+            else unquote_to_bytes(data)
+        )

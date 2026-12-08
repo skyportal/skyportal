@@ -1,6 +1,7 @@
 import { useState, useEffect } from "react";
 import { makeStyles } from "tss-react/mui";
 import { useTheme } from "@mui/material/styles";
+import useMediaQuery from "@mui/material/useMediaQuery";
 import * as d3 from "d3";
 import Typography from "@mui/material/Typography";
 
@@ -330,6 +331,7 @@ const CentroidPlot = ({
   plotStyle = { height: "50vh" },
 }: CentroidPlotProps) => {
   const muiTheme = useTheme();
+  const isSmall = useMediaQuery(muiTheme.breakpoints.down("md"));
   const { classes } = useStyles();
 
   const { data: source } = useGetSourceQuery(sourceId);
@@ -528,9 +530,16 @@ const CentroidPlot = ({
               title: {
                 text: "Filter/Catalog",
                 font: { size: 14 },
+                ...(isSmall && { side: "top" }),
               },
               font: { size: 14 },
               tracegroupgap: 0,
+              ...(isSmall && {
+                orientation: "h",
+                x: 0,
+                y: -0.2,
+                yanchor: "top",
+              }),
             },
             showlegend: true,
             autosize: true,

@@ -3,6 +3,7 @@ import {
   Alert,
   Button,
   Box,
+  Chip,
   CircularProgress,
   Link,
   Tooltip,
@@ -13,17 +14,18 @@ import {
   ContentPaste as ContentPasteIcon,
   Note as NoteIcon,
   Save as SaveIcon,
+  Update as UpdateIcon,
 } from "@mui/icons-material";
 import { useNavigate } from "react-router-dom";
 import { useAppDispatch } from "../../../types/hooks";
 import { useFilterBuilder } from "../../../hooks/useContexts";
+import { VARIABLE_KINDS } from "../../../contexts/UnifiedBuilderContext";
 import { flattenFieldOptions } from "../../../constants/filterConstants";
 import AddVariableDialog from "./dialog/AddVariableDialog";
 import BlockComponent from "./block/BlockComponent";
 import AddListConditionDialog from "./dialog/AddListConditionDialog";
 import AddSwitchDialog from "./dialog/AddSwitchDialog";
 import SaveBlockDialogMenu from "./block/SaveBlockDialogMenu";
-import MongoQueryDialog from "./dialog/MongoQueryDialog";
 import ImportPipelineDialog from "./dialog/ImportPipelineDialog";
 import SaveVersionDialog from "./dialog/SaveVersionDialog";
 import ConfirmDeletionDialog from "../../ConfirmDeletionDialog";
@@ -81,6 +83,24 @@ const collectAllBlockIds = (blocks: any, isRoot = true): any[] => {
   return blockIds;
 };
 
+const definitionOf = (value: any): any =>
+  Array.isArray(value)
+    ? value.map(definitionOf)
+    : value && typeof value === "object"
+      ? Object.keys(value)
+          .filter(
+            (key) =>
+              ![
+                "created_at",
+                "updated_at",
+                "streams",
+                "subFieldOptions",
+              ].includes(key),
+          )
+          .sort()
+          .map((key) => [key, definitionOf(value[key])])
+      : value;
+
 const FilterBuilderContent = ({
   onToggleAnnotationBuilder,
   filter,
@@ -106,6 +126,12 @@ const FilterBuilderContent = ({
     setProjectionFields,
     catalogLoaded,
     fieldOptions: builderFieldOptions,
+    customVariables,
+    customListVariables,
+    customSwitchCases,
+    sharedVariables,
+    pinnedVariables,
+    setPinnedVariables,
   } = useFilterBuilder();
   const navigate = useNavigate();
   const dispatch = useAppDispatch();
@@ -207,6 +233,11 @@ const FilterBuilderContent = ({
       }
     };
 
+    setPinnedVariables(
+      filter?.filters?.find((v: any) => v.fid === displayedFid)?.version
+        ?.variables ?? null,
+    );
+
     // First, check if we have filter data in the expected structure
     if (filter && filter.filters && displayedFid) {
       // This seems to be the original working structure
@@ -305,6 +336,7 @@ const FilterBuilderContent = ({
     setCollapsedBlocks,
     setLocalFilterData,
     setProjectionFields,
+    setPinnedVariables,
   ]);
 
   // Update context filters when local filter data changes
@@ -395,7 +427,12 @@ const FilterBuilderContent = ({
     if (!noBlockTree) return null;
     const withTree = new Set(
       ((filter as any)?.filters || [])
-        .filter((v: any) => v?.version?.filters || Array.isArray(v?.version))
+        .filter((v: any) => {
+          const tree = Array.isArray(v?.version)
+            ? v.version
+            : v?.version?.filters;
+          return tree && !isRawMongoPipeline(tree);
+        })
         .map((v: any) => v.fid),
     );
     const candidates = ((filter as any)?.fv || []).filter((v: any) =>
@@ -435,6 +472,33 @@ const FilterBuilderContent = ({
     },
     [],
   );
+
+  const changedVariables = useMemo(
+    () =>
+      VARIABLE_KINDS.flatMap((kind) =>
+        (pinnedVariables?.[kind] ?? [])
+          .filter((pinned: any) => {
+            const current = sharedVariables[kind].find(
+              (v: any) => v.name === pinned.name,
+            );
+            return (
+              current &&
+              JSON.stringify(definitionOf(current)) !==
+                JSON.stringify(definitionOf(pinned))
+            );
+          })
+          .map((pinned: any) => ({ kind, name: pinned.name })),
+      ),
+    [pinnedVariables, sharedVariables],
+  );
+
+  const takeSharedVariable = ({ kind, name }: any) => {
+    setHasBeenModified(true);
+    setPinnedVariables((prev: any) => ({
+      ...prev,
+      [kind]: prev[kind].filter((v: any) => v.name !== name),
+    }));
+  };
 
   // Find the most nested non-collapsed block to make its header sticky
   // Use useMemo to ensure this recalculates when filters or collapsedBlocks change
@@ -597,9 +661,51 @@ const FilterBuilderContent = ({
       const currentFilters =
         localFilterData || contextFilters || filtersToRender;
 
+      const lists: any = {
+        variables: customVariables,
+        listVariables: customListVariables,
+        switchCases: customSwitchCases,
+      };
+      const defined = new Map<string, any>(
+        VARIABLE_KINDS.flatMap((kind) =>
+          lists[kind].map((v: any) => [v.name, { kind, v }]),
+        ),
+      );
+      const variables: any = Object.fromEntries(
+        VARIABLE_KINDS.map((kind) => [kind, []]),
+      );
+      const pending = isRawMongoPipeline(currentFilters)
+        ? []
+        : [[currentFilters, projectionFields]];
+      while (pending.length) {
+        const text = JSON.stringify(pending.pop());
+        defined.forEach(({ kind, v }, name) => {
+          const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+          if (!new RegExp(`(?<!\\w)${escaped}(?!\\w)`).test(text)) return;
+          defined.delete(name);
+          const { subFieldOptions, ...condition } = v.listCondition ?? {};
+          const used = JSON.stringify(condition);
+          const copy = subFieldOptions
+            ? {
+                ...v,
+                listCondition: {
+                  ...v.listCondition,
+                  subFieldOptions: subFieldOptions.filter((o: any) =>
+                    [o.value, o.label].some(
+                      (x) => x != null && used.includes(JSON.stringify(x)),
+                    ),
+                  ),
+                },
+              }
+            : v;
+          variables[kind].push(copy);
+          pending.push(copy);
+        });
+      }
       const versionData = {
         filters: currentFilters,
         projectionFields: projectionFields || [],
+        variables,
       };
 
       const result: any = await updateGroupFilter({
@@ -796,6 +902,26 @@ const FilterBuilderContent = ({
         </Box>
       </Box>
 
+      {!mongoMode && !rawPipeline && changedVariables.length > 0 && (
+        <Alert severity="info">
+          These shared variables changed since this version was saved. The
+          filter keeps the definitions it was saved with; click one to use its
+          new definition instead.
+          <Box sx={{ display: "flex", flexWrap: "wrap", gap: 1, mt: 1 }}>
+            {changedVariables.map((variable: any) => (
+              <Chip
+                key={variable.name}
+                label={variable.name}
+                icon={<UpdateIcon />}
+                size="small"
+                variant="outlined"
+                onClick={() => takeSharedVariable(variable)}
+              />
+            ))}
+          </Box>
+        </Alert>
+      )}
+
       {/* Filter Blocks */}
       <Box data-testid="tour-filter-blocks">
         {mongoMode ? (
@@ -888,7 +1014,6 @@ const FilterBuilderContent = ({
       <AddListConditionDialog />
       <AddSwitchDialog />
       <SaveBlockDialogMenu />
-      <MongoQueryDialog />
       <ImportPipelineDialog
         open={importOpen}
         onClose={() => setImportOpen(false)}

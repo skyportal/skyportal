@@ -1,4 +1,4 @@
-import { useState, useCallback, useEffect } from "react";
+import { useState, useCallback, useEffect, useMemo } from "react";
 import { v4 as uuidv4 } from "uuid";
 import { getArrayFieldSubOptions } from "../constants/filterConstants";
 import { useCurrentBuilder } from "./useContexts";
@@ -69,36 +69,56 @@ export const useDialogStates = () => {
     setSwitchDialog({ open: false, blockId: null });
   }, []);
 
-  return {
-    // Dialog states
-    saveDialog,
-    saveName,
-    saveError,
-    specialConditionDialog,
-    listConditionDialog,
-    switchDialog,
-    mongoDialog,
+  return useMemo(
+    () => ({
+      // Dialog states
+      saveDialog,
+      saveName,
+      saveError,
+      specialConditionDialog,
+      listConditionDialog,
+      switchDialog,
+      mongoDialog,
 
-    // Dialog actions
-    openSaveDialog,
-    closeSaveDialog,
-    setSaveDialog, // Direct state setter for save dialog
-    openSpecialConditionDialog,
-    closeSpecialConditionDialog,
-    setSpecialConditionDialog, // Direct state setter for complex updates
-    openListConditionDialog,
-    closeListConditionDialog,
-    setListConditionDialog, // Direct state setter for complex updates
-    openSwitchDialog,
-    closeSwitchDialog,
-    setSwitchDialog, // Direct state setter for complex updates
+      // Dialog actions
+      openSaveDialog,
+      closeSaveDialog,
+      setSaveDialog, // Direct state setter for save dialog
+      openSpecialConditionDialog,
+      closeSpecialConditionDialog,
+      setSpecialConditionDialog, // Direct state setter for complex updates
+      openListConditionDialog,
+      closeListConditionDialog,
+      setListConditionDialog, // Direct state setter for complex updates
+      openSwitchDialog,
+      closeSwitchDialog,
+      setSwitchDialog, // Direct state setter for complex updates
 
-    // Save dialog actions
-    setSaveName,
-    setSaveError,
-    setMongoDialog,
-    resetDialogs,
-  };
+      // Save dialog actions
+      setSaveName,
+      setSaveError,
+      setMongoDialog,
+      resetDialogs,
+    }),
+    [
+      saveDialog,
+      saveName,
+      saveError,
+      specialConditionDialog,
+      listConditionDialog,
+      switchDialog,
+      mongoDialog,
+      openSaveDialog,
+      closeSaveDialog,
+      openSpecialConditionDialog,
+      closeSpecialConditionDialog,
+      openListConditionDialog,
+      closeListConditionDialog,
+      openSwitchDialog,
+      closeSwitchDialog,
+      resetDialogs,
+    ],
+  );
 };
 
 export const useListConditionDialog = (

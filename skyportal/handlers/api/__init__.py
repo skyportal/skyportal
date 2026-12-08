@@ -332,7 +332,7 @@ from .survey_efficiency import (
 from .sysinfo import SysInfoHandler
 from .tag import ObjTagHandler, ObjTagOptionHandler
 from .taxonomy import TaxonomyHandler
-from .team import TeamHandler
+from .team import TeamHandler, TeamImageHandler
 from .telescope import TelescopeHandler
 from .terms_of_service import TermsOfServiceHandler
 from .thumbnail import ThumbnailHandler, ThumbnailPathHandler

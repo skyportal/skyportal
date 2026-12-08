@@ -1,4 +1,4 @@
-import { useContext, useEffect, useCallback, useState } from "react";
+import { useContext, useEffect, useCallback, useMemo, useState } from "react";
 import { v4 as uuidv4 } from "uuid";
 import { UnifiedBuilderContext } from "../contexts/UnifiedBuilderContext";
 import { useLazyGetFilterElementsQuery } from "../ducks/boom_filter_modules";
@@ -150,12 +150,15 @@ export const useFilterFactories = () => {
     [],
   );
 
-  return {
-    createDefaultCondition,
-    createDefaultBlock,
-    createCondition,
-    createBlock,
-  };
+  return useMemo(
+    () => ({
+      createDefaultCondition,
+      createDefaultBlock,
+      createCondition,
+      createBlock,
+    }),
+    [createDefaultCondition, createDefaultBlock, createCondition, createBlock],
+  );
 };
 
 export const useFilterManipulation = (filters, setFilters) => {
@@ -285,13 +288,22 @@ export const useFilterManipulation = (filters, setFilters) => {
     [setFilters],
   );
 
-  return {
-    addConditionToBlock,
-    removeConditionFromBlock,
-    updateCondition,
-    updateBlockLogic,
-    removeBlock,
-  };
+  return useMemo(
+    () => ({
+      addConditionToBlock,
+      removeConditionFromBlock,
+      updateCondition,
+      updateBlockLogic,
+      removeBlock,
+    }),
+    [
+      addConditionToBlock,
+      removeConditionFromBlock,
+      updateCondition,
+      updateBlockLogic,
+      removeBlock,
+    ],
+  );
 };
 
 export const useHoverState = (conditionId, filters) => {
