@@ -45,6 +45,7 @@ from ..utils.app import app_worker_urls, get_app_base_url
 from ..utils.broker_alerts import summarize_alerts
 from ..utils.gcn_circulars import compute_localization_offset
 from ..utils.paper_corner import valency_search_enabled
+from ..utils.photometry import is_forced_photometry
 from ..utils.publication_review import filter_records_as_of, parse_as_of_cutoff
 from .base import BaseHandler
 
@@ -138,13 +139,16 @@ history.
 Drafting and reviewing publication reports (GCN Circulars, TNS AstroNotes, Astronomer's Telegrams, Valency notes):
 
 - Before drafting or revising a GCN Circular, inspect other teams' reports with \
-get_gcn_circulars and get_gcn_event_extractions so you cite prior GCN numbers and \
-do not miss candidates, classifications, or vetting already reported.
-- Before concluding a source lacks redshift, classifications, or comments, inspect \
-source.duplicates and tns_info.internal_names (duplicates only lists sources saved \
-to your groups; a sparse TNS-ID record like 2025afws may have a co-located \
-survey sibling like ZTF25acgbeof carrying spectroscopic redshift, classifications, \
-and human GCN comments).
+get_gcn_circulars (pass the event's dateobs) and get_gcn_event_extractions so you \
+cite prior GCN numbers and do not miss candidates, classifications, or vetting \
+already reported. Read any circular cited by number with get_gcn_circular.
+- Before concluding a source lacks redshift, classifications, or comments, read \
+the records named in get_sources' colocated_note: a sparse TNS-ID record like \
+2025afws may have a co-located survey sibling like ZTF25acgbeof carrying \
+spectroscopic redshift, classifications, and human GCN comments.
+- Call a photometry point an alert detection only when its forced is false.
+- A draft you write yourself goes through check_publication_draft, once per \
+source, before you show it; it saves nothing.
 - Never infer a GRB letter suffix (A/B/C) from trigger ordering when aliases, \
 prior circulars, and comments do not confirm the designation; use the verified \
 trigger UTC or alias, or mark the name [confirm].
@@ -581,6 +585,8 @@ async def get_sources(handler, args):
         data["groups_note"] = (
             "None of the user's groups saved it; other groups may have."
         )
+    if obj_id and isinstance(data, dict):
+        await _attach_colocated_records(handler, obj_id, data)
     if (
         not obj_id
         and args.get("classifications")
@@ -591,6 +597,45 @@ async def get_sources(handler, args):
             handler, args["classifications"]
         )
     return data
+
+
+async def _attach_colocated_records(handler, obj_id, source):
+    """Put the other records of the same transient on a looked-up source, and
+    say which hold what this one lacks."""
+    try:
+        found = await handler.api(
+            "GET", f"/api/sources/{quote(obj_id, safe='+')}/colocated_records"
+        )
+    except APIError:
+        return
+    records = (found or {}).get("records") or []
+    if not records:
+        return
+    source["colocated_records"] = records
+    richer = [r for r in records if r.get("is_richer")]
+    if richer:
+        source["colocated_note"] = " ".join(
+            f'{r["obj_id"]}, {r["separation_arcsec"]:.1f}" away, is very likely '
+            f"the same transient and holds {_holdings(r)}."
+            for r in richer
+        ) + (
+            " Read it with get_sources before writing that this source lacks "
+            "a redshift, classifications or comments."
+        )
+
+
+def _holdings(record):
+    held = []
+    if record.get("redshift") is not None:
+        held.append(f"redshift {record['redshift']}")
+    for key, noun in (
+        ("n_classifications", "classification"),
+        ("n_comments", "comment"),
+        ("n_photometry", "detection"),
+    ):
+        if record.get(key):
+            held.append(f"{record[key]} {noun}{'s' if record[key] != 1 else ''}")
+    return ", ".join(held) or "more data"
 
 
 def _words(label):
@@ -645,7 +690,10 @@ async def post_source(handler, args):
 @tool(
     "get_photometry",
     "Retrieve the photometry of a source. A long light curve is cut to fit the "
-    "answer, so narrow it with start_mjd, end_mjd and columns.",
+    "answer, so narrow it with start_mjd, end_mjd and columns. Each point's "
+    "forced is true for forced photometry and false otherwise: only a point "
+    "with forced false is an alert detection, and a forced-photometry "
+    "detection can sit beside an alert non-detection at the same epoch.",
     {
         "obj_id": _prop("string", "Source ID."),
         "format": _prop(
@@ -718,7 +766,11 @@ async def get_photometry(handler, args):
             after_dt=created_after_dt,
             allow_missing_timestamp=False,
         )
+    for p in points or []:
+        if isinstance(p, dict):
+            p["forced"] = is_forced_photometry(p.get("origin"))
     if columns:
+        columns = [*columns, *(["forced"] if "forced" not in columns else [])]
         return {
             "columns": columns,
             "rows": [[p.get(c) for c in columns] for p in points],
@@ -1416,17 +1468,38 @@ async def get_localization_offsets(handler, args):
     "The newest GCN Circulars, the numbered reports published through NASA's "
     "GCN, newest first: each one's number, subject, link and the GCN event it "
     "reports on. Use this, not get_gcn_events, when asked about circulars. "
-    "Only circulars about an event in SkyPortal are recorded. For the values "
+    "Give dateobs for the circulars about one event; without it the list is "
+    "the newest across all events, so an older event's circulars are not in "
+    "it. Only circulars about an event in SkyPortal are recorded; this lists "
+    "their subjects, and get_gcn_circular reads one's text. For the values "
     "parsed out of one circular, call get_gcn_event_extractions with its "
     "event's dateobs and circularId.",
     {
         "numPerPage": _prop(
             "integer", "How many circulars (default 10).", minimum=1, maximum=100
-        )
+        ),
+        "dateobs": _prop(
+            "string", "Only circulars about this event, e.g. 2025-12-05T23:39:47."
+        ),
     },
 )
 async def get_gcn_circulars(handler, args):
     return await handler.api("GET", "/api/gcn_event/circulars", query=args)
+
+
+@tool(
+    "get_gcn_circular",
+    "Read one GCN Circular stored in SkyPortal by its number: subject, the "
+    "event it reports on, submitter, publication date and full text. Use it "
+    "for any circular a comment, record or other circular cites by number. "
+    "Circulars are stored as they arrive, for events in SkyPortal; one that "
+    "is not stored cannot be read here, so quote it only from its subject "
+    "and mark its contents [confirm].",
+    {"circular_id": _prop("integer", "The circular's number, e.g. 43020.")},
+    required=("circular_id",),
+)
+async def get_gcn_circular(handler, args):
+    return await handler.api("GET", f"/api/gcn_circulars/{int(args['circular_id'])}")
 
 
 @tool(
@@ -1555,6 +1628,47 @@ async def get_curated_references(handler, args):
         limit=int(args.get("limit") or 15),
     )
     return {"count": len(refs), "references": refs}
+
+
+@tool(
+    "check_publication_draft",
+    "Check a draft GCN Circular or TNS AstroNote against one source's records "
+    "before showing it. Saves nothing. Reports redshifts and GRB names the "
+    "records do not support, a source called within an error circle it lies "
+    "outside, a co-located record holding data this one lacks, and a first "
+    "detection from forced photometry called an alert, each with its "
+    "severity; facts_text lists what the records do support. For a draft "
+    "about several sources, call once per source with the sentences and "
+    "table rows about that source.",
+    {
+        "obj_id": _prop("string", "The source the text is about."),
+        "title": _prop("string", "The draft's title or subject line."),
+        "text": _prop("string", "The draft's text about this source."),
+        "channel": _prop(
+            "string",
+            "What the draft is for (default gcn_circular).",
+            enum=["gcn_circular", "astronote"],
+        ),
+        "dateobs": _prop(
+            "string",
+            "The GCN event the draft reports on, so its aliases, circulars and "
+            "error circles count.",
+        ),
+        "as_of": _prop(
+            "string",
+            "ISO 8601 UTC cutoff for a historical replay: only records ingested "
+            "by then count.",
+        ),
+    },
+    required=("obj_id", "title", "text"),
+)
+async def check_publication_draft(handler, args):
+    obj_id = args.pop("obj_id")
+    return await handler.api(
+        "POST",
+        f"/api/sources/{quote(obj_id, safe='+')}/publication_report/check",
+        body=args,
+    )
 
 
 @tool(

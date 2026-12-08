@@ -1564,37 +1564,50 @@ const SourceContent = ({ source }: SourceContentProps) => {
             order: 16,
           }}
         >
-          <Paper className={classes.flexColumn} sx={{ p: 2, gap: 1.5 }}>
-            <Typography
+          <Accordion
+            defaultExpanded
+            disableGutters
+            className={classes.flexColumn}
+          >
+            <AccordionSummary
+              expandIcon={<ExpandMoreIcon />}
+              aria-controls="analysis-content"
               id="analysis-header"
-              className={classes.accordionHeading}
             >
-              External Analysis
-            </Typography>
-            <AnalysisSummaryCards obj_id={source.id} />
-            <AnalysisList
-              obj_id={source.id}
-              onAdd={isReadOnly ? undefined : () => setAnalysisDialogOpen(true)}
-            />
-            {!isReadOnly && (
-              <Dialog
-                open={analysisDialogOpen}
-                onClose={() => setAnalysisDialogOpen(false)}
-                maxWidth="md"
-                fullWidth
-              >
-                <DialogTitle>New analysis</DialogTitle>
-                <DialogContent>
-                  <div style={{ paddingTop: 8 }}>
-                    <AnalysisForm
-                      obj_id={source.id}
-                      onStarted={() => setAnalysisDialogOpen(false)}
-                    />
-                  </div>
-                </DialogContent>
-              </Dialog>
-            )}
-          </Paper>
+              <Typography className={classes.accordionHeading}>
+                External Analysis
+              </Typography>
+            </AccordionSummary>
+            <AccordionDetails
+              sx={{ display: "flex", flexDirection: "column", gap: 1.5 }}
+            >
+              <AnalysisSummaryCards obj_id={source.id} />
+              <AnalysisList
+                obj_id={source.id}
+                onAdd={
+                  isReadOnly ? undefined : () => setAnalysisDialogOpen(true)
+                }
+              />
+            </AccordionDetails>
+          </Accordion>
+          {!isReadOnly && (
+            <Dialog
+              open={analysisDialogOpen}
+              onClose={() => setAnalysisDialogOpen(false)}
+              maxWidth="md"
+              fullWidth
+            >
+              <DialogTitle>New analysis</DialogTitle>
+              <DialogContent>
+                <div style={{ paddingTop: 8 }}>
+                  <AnalysisForm
+                    obj_id={source.id}
+                    onStarted={() => setAnalysisDialogOpen(false)}
+                  />
+                </div>
+              </DialogContent>
+            </Dialog>
+          )}
         </Grid>
         {downLg || !rightPanelVisible
           ? rightPanelContent(downLg, rightPanelVisible)

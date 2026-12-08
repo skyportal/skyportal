@@ -68,6 +68,10 @@ _AUTHOR_YEAR_RE = re.compile(
     r"\(([A-Z][A-Za-z\-]+(?:\s+(?:et\s+al\.|&\s+[A-Z][A-Za-z\-]+))?,?\s*(?:19|20)\d{2}[a-z]?)\)"
 )
 _GRB_DESIGNATION_RE = re.compile(r"\bGRB\s*(\d{6}[A-Z])\b")
+# "first alert detection", "first alert-level detection", "first ZTF alert"
+_FIRST_ALERT_DETECTION_RE = re.compile(
+    r"\bfirst\s+(?:[\w-]+\s+){0,2}alert\b", re.IGNORECASE
+)
 _WITHIN_ERROR_REGION_RE = re.compile(
     r"\b(?:lies?|located|falls?|is|are|found|identified|detected|positioned|sits?)\s+"
     r"(?:well\s+)?(?:within|inside)\s+(?:the\s+)?(?:[A-Za-z0-9\-/\"'.%]+\s+){0,5}"
@@ -714,6 +718,27 @@ def run_deterministic_preflight(
                         "its verified metadata) before concluding measurements are absent.",
                     )
                 )
+
+        # A forced-photometry first detection must not be called an alert detection
+        first_det = facts.get("first_detection") or {}
+        if (
+            full_text
+            and isinstance(first_det, dict)
+            and first_det.get("forced")
+            and _FIRST_ALERT_DETECTION_RE.search(full_text)
+        ):
+            findings.append(
+                _make_finding(
+                    "major",
+                    "data_integrity",
+                    "First detection called an alert detection",
+                    f"The first detection ({first_det.get('filter')} = "
+                    f"{first_det.get('mag')} at {first_det.get('utc')}) is forced "
+                    "photometry, not an alert.",
+                    "Call it a forced-photometry detection, or quote the first "
+                    "alert detection instead.",
+                )
+            )
 
         # Ungrounded GRB designation (forbid inferring GRB YYMMDDR suffixes not in verified facts)
         if full_text and facts:

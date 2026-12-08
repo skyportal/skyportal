@@ -17,3 +17,12 @@ def test_magerr2fluxerr():
     assert np.isclose(magerr2fluxerr(23.9, 0.1), 0.1 * np.log(10) / 2.5)
     # flux error scales with the flux
     assert np.isclose(magerr2fluxerr(21.4, 0.1), 10.0 * 0.1 * np.log(10) / 2.5)
+
+
+def test_is_forced_photometry_reads_every_forced_origin():
+    from skyportal.utils.photometry import is_forced_photometry
+
+    for origin in ("fp", "alert_fp", "Forced Photometry", " forcedphot "):
+        assert is_forced_photometry(origin), origin
+    for origin in (None, "", "ZTF", "alert"):
+        assert not is_forced_photometry(origin), origin
