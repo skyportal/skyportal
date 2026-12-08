@@ -21,7 +21,7 @@ export interface GroupSyncLink {
   direction: SyncLinkDirection;
   state: SyncLinkState;
   data_types: SyncDataType[];
-  label: string | null;
+  message: string | null;
   rejection_reason: string | null;
   bot_user_id: number | null;
   created_at: string | null;
@@ -33,7 +33,7 @@ export interface GroupSyncLinkCreate {
   partner_group_id: number;
   partner_group_name?: string | null;
   data_types: SyncDataType[];
-  label?: string | null;
+  message?: string | null;
 }
 
 const groupSyncLinksApi = skyportalApi.injectEndpoints({

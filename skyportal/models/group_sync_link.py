@@ -70,10 +70,10 @@ class GroupSyncLink(Base):
         nullable=False,
         doc="Which record types this link carries.",
     )
-    label = sa.Column(
-        sa.String(128),
+    message = sa.Column(
+        sa.String,
         nullable=True,
-        doc="Free-text label, shared by both sides for human reference.",
+        doc="What the sender said when proposing the link.",
     )
 
     partner_group_id = sa.Column(

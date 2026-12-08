@@ -66,12 +66,12 @@ const GroupSyncLinks = ({ groupID }: Props) => {
     peer_instance_id: number | "";
     partner_group_id: number | "";
     data_types: SyncDataType[];
-    label: string;
+    message: string;
   }>({
     peer_instance_id: "",
     partner_group_id: "",
     data_types: [...DATA_TYPES],
-    label: "",
+    message: "",
   });
 
   const { data: peerGroups } = useGetPeerGroupsQuery(
@@ -118,7 +118,7 @@ const GroupSyncLinks = ({ groupID }: Props) => {
         partner_group_id: form.partner_group_id,
         partner_group_name: chosen?.name ?? null,
         data_types: form.data_types,
-        label: form.label || null,
+        message: form.message || null,
       },
     });
     if (result?.error) return;
@@ -130,7 +130,7 @@ const GroupSyncLinks = ({ groupID }: Props) => {
       peer_instance_id: "",
       partner_group_id: "",
       data_types: [...DATA_TYPES],
-      label: "",
+      message: "",
     });
   };
 
@@ -170,8 +170,16 @@ const GroupSyncLinks = ({ groupID }: Props) => {
         <Typography variant="body1">
           {link.peer_instance_name ?? `peer #${link.peer_instance_id}`} ·{" "}
           {link.partner_group_name ?? `group #${link.partner_group_id}`}
-          {link.label ? ` · ${link.label}` : ""}
         </Typography>
+        {link.message && (
+          <Typography
+            variant="body2"
+            color="text.secondary"
+            sx={{ mt: 0.5, fontStyle: "italic" }}
+          >
+            “{link.message}”
+          </Typography>
+        )}
         <Box sx={{ display: "flex", gap: 0.5, mt: 0.5, flexWrap: "wrap" }}>
           <Chip
             label={link.state}
@@ -338,9 +346,13 @@ const GroupSyncLinks = ({ groupID }: Props) => {
             </FormControl>
 
             <TextField
-              label="Label (optional)"
-              value={form.label}
-              onChange={(e) => setForm({ ...form, label: e.target.value })}
+              label="Message (optional)"
+              placeholder="I want to share with you my …"
+              multiline
+              minRows={2}
+              value={form.message}
+              onChange={(e) => setForm({ ...form, message: e.target.value })}
+              helperText="Shown to the partner group admin when they review the proposal."
             />
           </Box>
         </DialogContent>

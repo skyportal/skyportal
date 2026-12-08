@@ -26,7 +26,7 @@ class GroupSyncLinkPostBody(BaseModel):
         default=None, description="Display name of the partner group; cached locally."
     )
     data_types: list[SyncDataType] = Field(..., min_length=1)
-    label: str | None = Field(default=None, max_length=128)
+    message: str | None = Field(default=None)
 
     @field_validator("data_types")
     @classmethod
@@ -51,7 +51,7 @@ class SyncLinkProposeBody(BaseModel):
         ..., description="Group ID on this receiving instance."
     )
     data_types: list[SyncDataType] = Field(..., min_length=1)
-    label: str | None = Field(default=None, max_length=128)
+    message: str | None = Field(default=None)
 
     @field_validator("data_types")
     @classmethod

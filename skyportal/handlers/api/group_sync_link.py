@@ -69,7 +69,7 @@ def _link_public_fields(link: GroupSyncLink, peer: PeerInstance | None = None) -
         "direction": link.direction,
         "state": link.state,
         "data_types": list(link.data_types or []),
-        "label": link.label,
+        "message": link.message,
         "rejection_reason": link.rejection_reason,
         "bot_user_id": link.bot_user_id,
         "created_at": link.created_at.isoformat() if link.created_at else None,
@@ -150,7 +150,7 @@ class GroupSyncLinkHandler(BaseHandler):
                 direction="outgoing",
                 state="pending_outgoing",
                 data_types=list(body.data_types),
-                label=body.label,
+                message=body.message,
                 partner_group_id=body.partner_group_id,
                 partner_group_name=body.partner_group_name,
             )
@@ -169,7 +169,7 @@ class GroupSyncLinkHandler(BaseHandler):
                         "sender_group_name": group.name,
                         "partner_group_id": body.partner_group_id,
                         "data_types": list(body.data_types),
-                        "label": body.label,
+                        "message": body.message,
                     },
                 )
             except PeerCallError as exc:
@@ -381,7 +381,7 @@ class SyncLinkProposeHandler(BaseHandler):
                 direction="incoming",
                 state="pending_incoming",
                 data_types=list(body.data_types),
-                label=body.label,
+                message=body.message,
                 partner_group_id=body.sender_group_id,
                 partner_group_name=body.sender_group_name,
                 remote_link_id=body.remote_link_id,
