@@ -182,6 +182,21 @@ def test_sync_link_full_lifecycle(
         assert bot.is_bot is True
         role_ids = {r.id for r in bot.roles}
         assert "Sync bot" in role_ids
+        # Bot must inherit the partner group's streams, else filter sync would
+        # be refused on arrival (PR 5b).
+        partner_group = models.DBSession().get(models.Group, public_group2.id)
+        partner_stream_ids = {s.id for s in partner_group.streams}
+        bot_stream_ids = {
+            row.stream_id
+            for row in models.DBSession()
+            .scalars(
+                sa.select(models.StreamUser).where(
+                    models.StreamUser.user_id == created_bot_id
+                )
+            )
+            .all()
+        }
+        assert partner_stream_ids <= bot_stream_ids
         bot_tokens = (
             models.DBSession()
             .scalars(

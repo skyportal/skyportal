@@ -19,6 +19,7 @@ from ...models import (
     GroupUser,
     PeerInstance,
     Role,
+    StreamUser,
     Token,
     User,
     UserNotification,
@@ -644,6 +645,12 @@ def _create_bot_user(
         session.add(
             GroupUser(user_id=bot.id, group_id=group_id, admin=False, can_save=True)
         )
+        # Grant the group's streams so the bot can create filters on them
+        # (mirrors add_user_and_setup_groups in handlers/api/user.py).
+        group = session.get(Group, group_id)
+        if group is not None:
+            for stream in group.streams:
+                session.add(StreamUser(stream_id=stream.id, user_id=bot.id))
         session.commit()
         return bot.id
 
