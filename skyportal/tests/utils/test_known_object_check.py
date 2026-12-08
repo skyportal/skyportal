@@ -213,6 +213,24 @@ MOVER = [
 ]
 
 
+def test_a_separation_held_within_one_night_does_not_identify():
+    from skyportal.utils.jpl_sbident import identify_across_arc
+
+    track = [
+        {"jd": 2461380.8207986, "ra": 73.7469, "dec": 21.5419},
+        {"jd": 2461381.8296643, "ra": 73.47147, "dec": 21.30915},
+    ]
+    hit = {"name": "228547 (2001 WM95)", "ra_rate": -37.74, "dec_rate": -7.602}
+    same_night = [
+        (2461380.8207986, [{**hit, "offset_arcsec": 168.5}]),
+        (2461380.8514467, [{**hit, "offset_arcsec": 183.2}]),
+    ]
+    verdict = identify_across_arc(same_night, track)[0]
+    assert verdict["offset_drift_arcsec"] < 20
+    assert verdict["identified"] is False
+    assert "too short" in verdict["reason"]
+
+
 def test_a_known_object_outside_its_prediction_is_still_identified():
     # A fixed cone under ~250 arcsec calls this a discovery. It is 2019 SS77.
     from skyportal.utils.jpl_sbident import identify_across_arc

@@ -172,7 +172,7 @@ const TrackCandidateSummary = ({
       {track.neo_score != null && (
         <Chip
           size="small"
-          color={track.neo_score >= 65 ? "info" : "default"}
+          color={track.neo_score >= 65 ? "primary" : "default"}
           label={`digest2 ${Math.round(track.neo_score)}`}
         />
       )}
@@ -200,7 +200,7 @@ const TrackCandidateSummary = ({
       {track.activity?.possible_comet && (
         <Chip
           size="small"
-          color="info"
+          color="warning"
           label="possible comet"
           title={`FWHM ${track.activity.fwhm_ratio.toFixed(2)}x the PSF, classtar ${track.activity.classtar?.toFixed(2) ?? "?"}`}
         />
