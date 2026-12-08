@@ -2687,7 +2687,8 @@ MAX_PROBED_NIGHTS = 31
         "broker_id": _prop("integer", "Broker ID."),
         "pipeline": _prop(
             "array",
-            "The aggregation pipeline to run, as a list of stages.",
+            "The aggregation pipeline to run, as a list of stages. It runs on "
+            "each alert alone: $group, $unwind and $lookup are rejected.",
             items={"type": "object"},
         ),
         "sort_by": _prop(
@@ -2718,7 +2719,7 @@ MAX_PROBED_NIGHTS = 31
             items={"type": "string"},
             maxItems=100,
         ),
-        "limit": _prop("integer", "Maximum alerts to return."),
+        "limit": _prop("integer", "Maximum alerts to return (default 50)."),
         "propose": _prop(
             "boolean",
             "Set on the preview of the pipeline you recommend: the app offers "
@@ -2744,6 +2745,7 @@ async def run_broker_filter(handler, args):
     args.pop("propose", None)
     _reject_expr_comparisons(args.get("pipeline"))
     if args.get("sort_by"):
+        args.setdefault("limit", 50)
         args["pipeline"] = _with_sorted_preview_fields(
             args.get("pipeline"), args["sort_by"]
         )
@@ -2763,6 +2765,16 @@ async def run_broker_filter(handler, args):
     result = await handler.api(
         "POST", f"/api/brokers/{broker_id}/filter/test", body=args
     )
+    if (
+        args.get("sort_by")
+        and isinstance(result, dict)
+        and len(result.get("results") or []) >= args["limit"]
+    ):
+        result["results_cut_at_limit"] = (
+            f"Only the first {args['limit']} by {args['sort_by']}: more alerts "
+            "may pass. Count them without sort_by, and do not take these as "
+            "every value a field takes in the window."
+        )
     start_jd, end_jd = args.get("start_jd"), args.get("end_jd")
     if (
         not isinstance(result, dict)
