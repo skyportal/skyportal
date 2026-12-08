@@ -17,6 +17,8 @@ import { isRawMongoPipeline } from "../components/filter/boom/pipelineFormat";
 
 export const UnifiedBuilderContext = createContext<any>(undefined);
 
+export const VARIABLE_KINDS = ["variables", "listVariables", "switchCases"];
+
 interface UnifiedBuilderProviderProps {
   children: React.ReactNode;
   mode?: string;
@@ -40,13 +42,7 @@ export const UnifiedBuilderProvider = ({
   // Projection fields state (primarily for annotations)
   const [projectionFields, setProjectionFields] = useState<any[]>([]);
 
-  // Custom data state
-  const [customBlocks, setCustomBlocks] = useState<any[]>([]);
-  const [customVariables, setCustomVariables] = useState<any[]>([]);
-  const [customListVariables, setCustomListVariables] = useState<any[]>([]);
-  const [customSwitchCases, setCustomSwitchCases] = useState<any[]>([]);
-  const [catalogLoaded, setCatalogLoaded] = useState(false);
-  const [catalogNames, setCatalogNames] = useState<string[]>([]);
+  const [pinnedVariables, setPinnedVariables] = useState<any>(null);
 
   // Local filters updater function reference (for FilterBuilderContent)
   const [localFiltersUpdater, setLocalFiltersUpdater] = useState<any>(null);
@@ -69,9 +65,9 @@ export const UnifiedBuilderProvider = ({
   const [catalog, setCatalog] = useState<any>(null);
 
   useEffect(() => {
-    setCatalogLoaded(false);
+    setCatalog(null);
     Promise.all(
-      ["blocks", "variables", "listVariables", "switchCases"].map((elements) =>
+      ["blocks", ...VARIABLE_KINDS].map((elements) =>
         fetchAllElements({ elements }),
       ),
     ).then((results: any[]) =>
@@ -79,9 +75,8 @@ export const UnifiedBuilderProvider = ({
     );
   }, [fetchAllElements, mode]);
 
-  useEffect(() => {
-    if (!catalog) return;
-    const streamName = currentStream?.split(" ")[0];
+  const streamName = currentStream?.split(" ")[0];
+  const shared: any = useMemo(() => {
     const filterByStream = (items: any) =>
       (items || []).filter(
         (item: any) =>
@@ -89,17 +84,80 @@ export const UnifiedBuilderProvider = ({
           !item.streams?.length ||
           item.streams.includes(streamName),
       );
-    setCatalogNames(
-      [catalog.variables, catalog.listVariables, catalog.switchCases].flatMap(
-        (items: any) => (items || []).map((v: any) => v.name),
-      ),
+    return Object.fromEntries(
+      ["blocks", ...VARIABLE_KINDS].map((kind) => [
+        kind,
+        filterByStream(catalog?.[kind]),
+      ]),
     );
-    setCustomBlocks(filterByStream(catalog.blocks));
-    setCustomVariables(filterByStream(catalog.variables));
-    setCustomListVariables(filterByStream(catalog.listVariables));
-    setCustomSwitchCases(filterByStream(catalog.switchCases));
-    setCatalogLoaded(true);
-  }, [catalog, currentStream]);
+  }, [catalog, streamName]);
+
+  const [customVariables, customListVariables, customSwitchCases] = useMemo(
+    () =>
+      VARIABLE_KINDS.map((kind) => {
+        const pinned = pinnedVariables?.[kind] ?? [];
+        return [
+          ...shared[kind].map((v: any) => {
+            const own = pinned.find((p: any) => p.name === v.name);
+            if (
+              !own?.listCondition ||
+              own.listCondition.field !== v.listCondition?.field
+            ) {
+              return own ?? v;
+            }
+            const options = own.listCondition.subFieldOptions ?? [];
+            return {
+              ...own,
+              listCondition: {
+                ...own.listCondition,
+                subFieldOptions: [
+                  ...options,
+                  ...(v.listCondition.subFieldOptions ?? []).filter(
+                    (o: any) => !options.some((x: any) => x.label === o.label),
+                  ),
+                ],
+              },
+            };
+          }),
+          ...pinned.filter(
+            (p: any) => !shared[kind].some((v: any) => v.name === p.name),
+          ),
+        ];
+      }),
+    [shared, pinnedVariables],
+  );
+
+  const catalogNames = useMemo(
+    () =>
+      VARIABLE_KINDS.flatMap((kind) =>
+        (catalog?.[kind] || []).map((v: any) => v.name),
+      ),
+    [catalog],
+  );
+
+  const [
+    setCustomBlocks,
+    setCustomVariables,
+    setCustomListVariables,
+    setCustomSwitchCases,
+  ] = useMemo(
+    () =>
+      ["blocks", ...VARIABLE_KINDS].map(
+        (kind) => (update: (items: any[]) => any[]) => {
+          setCatalog((prev: any) => ({
+            ...prev,
+            [kind]: update(prev?.[kind] ?? []),
+          }));
+          if (kind !== "blocks") {
+            setPinnedVariables(
+              (prev: any) =>
+                prev && { ...prev, [kind]: update(prev[kind] ?? []) },
+            );
+          }
+        },
+      ),
+    [],
+  );
 
   const currentData = filters;
   const setCurrentData = setFilters;
@@ -195,7 +253,7 @@ export const UnifiedBuilderProvider = ({
       setProjectionFields,
 
       // Custom data
-      customBlocks,
+      customBlocks: shared.blocks,
       setCustomBlocks,
       customVariables,
       setCustomVariables,
@@ -203,8 +261,11 @@ export const UnifiedBuilderProvider = ({
       setCustomListVariables,
       customSwitchCases,
       setCustomSwitchCases,
-      catalogLoaded,
+      catalogLoaded: !!catalog,
       catalogNames,
+      sharedVariables: shared,
+      pinnedVariables,
+      setPinnedVariables,
 
       // Local filters updater (for filter mode)
       localFiltersUpdater,
@@ -231,12 +292,17 @@ export const UnifiedBuilderProvider = ({
       localFilterData,
       hasBeenModified,
       projectionFields,
-      customBlocks,
+      setCustomBlocks,
       customVariables,
+      setCustomVariables,
       customListVariables,
+      setCustomListVariables,
       customSwitchCases,
-      catalogLoaded,
+      setCustomSwitchCases,
+      catalog,
       catalogNames,
+      shared,
+      pinnedVariables,
       localFiltersUpdater,
       dataManipulation,
       factories,

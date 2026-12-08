@@ -17,6 +17,7 @@ import {
 import { useNavigate } from "react-router-dom";
 import { useAppDispatch } from "../../../types/hooks";
 import { useFilterBuilder } from "../../../hooks/useContexts";
+import { VARIABLE_KINDS } from "../../../contexts/UnifiedBuilderContext";
 import { flattenFieldOptions } from "../../../constants/filterConstants";
 import AddVariableDialog from "./dialog/AddVariableDialog";
 import BlockComponent from "./block/BlockComponent";
@@ -105,6 +106,10 @@ const FilterBuilderContent = ({
     setProjectionFields,
     catalogLoaded,
     fieldOptions: builderFieldOptions,
+    customVariables,
+    customListVariables,
+    customSwitchCases,
+    setPinnedVariables,
   } = useFilterBuilder();
   const navigate = useNavigate();
   const dispatch = useAppDispatch();
@@ -206,6 +211,11 @@ const FilterBuilderContent = ({
       }
     };
 
+    setPinnedVariables(
+      filter?.filters?.find((v: any) => v.fid === displayedFid)?.version
+        ?.variables ?? null,
+    );
+
     // First, check if we have filter data in the expected structure
     if (filter && filter.filters && displayedFid) {
       // This seems to be the original working structure
@@ -304,6 +314,7 @@ const FilterBuilderContent = ({
     setCollapsedBlocks,
     setLocalFilterData,
     setProjectionFields,
+    setPinnedVariables,
   ]);
 
   // Update context filters when local filter data changes
@@ -601,9 +612,51 @@ const FilterBuilderContent = ({
       const currentFilters =
         localFilterData || contextFilters || filtersToRender;
 
+      const lists: any = {
+        variables: customVariables,
+        listVariables: customListVariables,
+        switchCases: customSwitchCases,
+      };
+      const defined = new Map<string, any>(
+        VARIABLE_KINDS.flatMap((kind) =>
+          lists[kind].map((v: any) => [v.name, { kind, v }]),
+        ),
+      );
+      const variables: any = Object.fromEntries(
+        VARIABLE_KINDS.map((kind) => [kind, []]),
+      );
+      const pending = isRawMongoPipeline(currentFilters)
+        ? []
+        : [[currentFilters, projectionFields]];
+      while (pending.length) {
+        const text = JSON.stringify(pending.pop());
+        defined.forEach(({ kind, v }, name) => {
+          const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+          if (!new RegExp(`(?<!\\w)${escaped}(?!\\w)`).test(text)) return;
+          defined.delete(name);
+          const { subFieldOptions, ...condition } = v.listCondition ?? {};
+          const used = JSON.stringify(condition);
+          const copy = subFieldOptions
+            ? {
+                ...v,
+                listCondition: {
+                  ...v.listCondition,
+                  subFieldOptions: subFieldOptions.filter((o: any) =>
+                    [o.value, o.label].some(
+                      (x) => x != null && used.includes(JSON.stringify(x)),
+                    ),
+                  ),
+                },
+              }
+            : v;
+          variables[kind].push(copy);
+          pending.push(copy);
+        });
+      }
       const versionData = {
         filters: currentFilters,
         projectionFields: projectionFields || [],
+        variables,
       };
 
       const result: any = await updateGroupFilter({
