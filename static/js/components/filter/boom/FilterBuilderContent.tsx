@@ -915,7 +915,6 @@ const FilterBuilderContent = ({
                 icon={<UpdateIcon />}
                 size="small"
                 variant="outlined"
-                color="info"
                 onClick={() => takeSharedVariable(variable)}
               />
             ))}
