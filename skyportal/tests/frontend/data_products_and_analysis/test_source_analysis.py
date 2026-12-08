@@ -181,16 +181,10 @@ def test_analysis_service_dropdown_shows_display_name(
     ).to_be_visible()
 
 
-def test_analysis_classification_rendering(
-    page,
-    user,
-    public_source,
-    analysis_service_token,
-    analysis_token,
-    public_group,
+def _upload_classification(
+    public_source, public_group, analysis_service_token, analysis_token
 ):
-    """An analysis whose results carry a `classification` block renders the native
-    score tiles + predicted/triage chips reused from the broker ML-score UI."""
+    """Upload a completed classifier analysis to `public_source`; returns its id."""
     name = str(uuid.uuid4())
     post_data = {
         "name": name,
@@ -240,6 +234,22 @@ def test_analysis_classification_rendering(
     )
     assert status == 200
     analysis_id = data["data"]["id"]
+    return analysis_id
+
+
+def test_analysis_classification_rendering(
+    page,
+    user,
+    public_source,
+    analysis_service_token,
+    analysis_token,
+    public_group,
+):
+    """An analysis whose results carry a `classification` block renders the native
+    score tiles + predicted/triage chips reused from the broker ML-score UI."""
+    analysis_id = _upload_classification(
+        public_source, public_group, analysis_service_token, analysis_token
+    )
 
     page.goto(f"/become_user/{user.id}")
     page.goto(f"/source/{public_source.id}/analysis/{analysis_id}")
@@ -291,3 +301,46 @@ def test_analysis_service_disabled_without_required_photometry(
     expect(
         page.locator(f'//li[@role="option" and contains(., "{name}")]').first
     ).to_have_attribute("aria-disabled", "true")
+
+
+def test_source_analysis_sections_collapse(
+    page,
+    user,
+    public_source,
+    analysis_service_token,
+    analysis_token,
+    public_group,
+):
+    """On the source page, each summary card, the analysis request table and the
+    whole External Analysis section close and reopen from their carets."""
+    analysis_id = _upload_classification(
+        public_source, public_group, analysis_service_token, analysis_token
+    )
+
+    page.goto(f"/become_user/{user.id}")
+    page.goto(f"/source/{public_source.id}")
+
+    card = page.locator(f'[data-testid="summary-card-{analysis_id}"]')
+    probabilities = card.get_by_text("Class probabilities")
+    expect(probabilities).to_be_visible()
+    toggle = page.locator(f'[data-testid="summary-card-toggle-{analysis_id}"]')
+    toggle.click()
+    expect(probabilities).to_be_hidden()
+    expect(card).to_be_visible()
+    toggle.click()
+    expect(probabilities).to_be_visible()
+
+    grid = page.locator(
+        '//h6[text()="Analysis Requests"]/ancestor::div[contains(@class, "MuiDataGrid-root")]'
+    )
+    expect(grid.locator(".MuiDataGrid-main")).to_be_visible()
+    page.locator('[data-testid="analysis-list-toggle"]').click()
+    expect(grid.locator(".MuiDataGrid-main")).to_be_hidden()
+    expect(page.locator('[data-testid="new-analysis-button"]')).to_be_visible()
+    page.locator('[data-testid="analysis-list-toggle"]').click()
+    expect(grid.locator(".MuiDataGrid-main")).to_be_visible()
+
+    page.locator("#analysis-header").click()
+    expect(card).to_be_hidden()
+    page.locator("#analysis-header").click()
+    expect(probabilities).to_be_visible()
