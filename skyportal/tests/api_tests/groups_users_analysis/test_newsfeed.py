@@ -1,8 +1,12 @@
 import uuid
 
+import sqlalchemy as sa
 from tdtax import __version__, taxonomy
 
+from skyportal.model_util import create_token, delete_token
+from skyportal.models import DBSession, Role
 from skyportal.tests import api
+from skyportal.tests.fixtures import UserFactory
 
 
 def test_retrieve_newsfeed(view_only_token, public_group, upload_data_token):
@@ -32,6 +36,56 @@ def test_retrieve_newsfeed(view_only_token, public_group, upload_data_token):
         and d["message"].endswith(f"saved to {public_group.name}")
         for d in data
     )
+
+
+def test_newsfeed_hides_bot_spectra(
+    user, upload_data_token, view_only_token, public_group, public_source, lris
+):
+    bot = UserFactory(
+        groups=[public_group],
+        roles=[
+            DBSession()
+            .execute(sa.select(Role).filter(Role.id == "Full user"))
+            .scalars()
+            .first()
+        ],
+        is_bot=True,
+    )
+    bot_id = bot.id
+    bot_token = create_token(
+        ACLs=["Upload data"], user_id=bot_id, name=str(uuid.uuid4())
+    )
+    try:
+        for token in (upload_data_token, bot_token):
+            status, data = api(
+                "POST",
+                "spectrum",
+                data={
+                    "obj_id": public_source.id,
+                    "observed_at": "2020-01-10T00:00:00",
+                    "instrument_id": lris.id,
+                    "wavelengths": [664, 665, 666],
+                    "fluxes": [234.3, 232.1, 235.3],
+                    "group_ids": [public_group.id],
+                },
+                token=token,
+            )
+            assert status == 200, data
+
+        status, data = api(
+            "GET", "newsfeed", token=view_only_token, params={"numItems": 1000}
+        )
+        assert status == 200, data
+        uploaders = {
+            d["author_info"]["id"]
+            for d in data["data"]
+            if d["type"] == "spectrum" and d["source_id"] == public_source.id
+        }
+        assert user.id in uploaders
+        assert bot_id not in uploaders
+    finally:
+        delete_token(bot_token)
+        UserFactory.teardown(bot_id)
 
 
 def test_newsfeed_classification_label_respects_groups(
