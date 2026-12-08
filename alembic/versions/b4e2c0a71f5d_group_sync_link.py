@@ -1,7 +1,7 @@
 """group sync link + peer instance
 
 Revision ID: b4e2c0a71f5d
-Revises: 27112bd74c13
+Revises: 430bf3fed8b6
 Create Date: 2026-12-07 15:00:00.000000
 
 """
@@ -81,6 +81,18 @@ def upgrade():
         ),
     )
     op.create_index(
+        op.f("ix_peer_instances_created_at"),
+        "peer_instances",
+        ["created_at"],
+        unique=False,
+    )
+    op.create_index(
+        op.f("ix_group_sync_links_created_at"),
+        "group_sync_links",
+        ["created_at"],
+        unique=False,
+    )
+    op.create_index(
         "group_sync_links_outgoing_unique",
         "group_sync_links",
         ["group_id", "peer_instance_id", "partner_group_id"],
@@ -103,5 +115,7 @@ def upgrade():
 def downgrade():
     op.drop_index("group_sync_links_incoming_unique", table_name="group_sync_links")
     op.drop_index("group_sync_links_outgoing_unique", table_name="group_sync_links")
+    op.drop_index(op.f("ix_group_sync_links_created_at"), table_name="group_sync_links")
+    op.drop_index(op.f("ix_peer_instances_created_at"), table_name="peer_instances")
     op.drop_table("group_sync_links")
     op.drop_table("peer_instances")

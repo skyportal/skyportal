@@ -23,17 +23,11 @@ from ...models import (
     User,
     UserNotification,
 )
+from ...utils.app import get_app_base_url
 from ...utils.peer_client import PeerCallError, peer_post
 from ..base import BaseHandler
 
 _, cfg = load_env()
-
-
-def _this_server_url() -> str:
-    scheme = "https" if cfg.get("server.ssl") else "http"
-    host = cfg.get("server.host") or "localhost"
-    port = cfg.get("server.port") or 5000
-    return f"{scheme}://{host}:{port}".rstrip("/")
 
 
 async def _assert_group_admin(session, user_or_token, group_id: int) -> bool:
@@ -164,7 +158,7 @@ class GroupSyncLinkHandler(BaseHandler):
                     "/api/sync_links/propose",
                     body={
                         "remote_link_id": link.id,
-                        "sender_url": _this_server_url(),
+                        "sender_url": get_app_base_url(),
                         "sender_group_id": gid,
                         "sender_group_name": group.name,
                         "partner_group_id": body.partner_group_id,
@@ -176,7 +170,11 @@ class GroupSyncLinkHandler(BaseHandler):
                 await session.rollback()
                 return self.error(f"Peer did not accept the proposal: {exc}")
 
-            link.remote_link_id = int((result or {}).get("link_id"))
+            remote_id = (result or {}).get("link_id")
+            if remote_id is None:
+                await session.rollback()
+                return self.error("Peer did not return a link id for the proposal.")
+            link.remote_link_id = int(remote_id)
             await session.commit()
             self.push_all(action="skyportal/REFRESH_SYNC_LINKS")
             return self.success(data={"id": link.id})
@@ -278,7 +276,7 @@ class GroupSyncLinkAcceptHandler(BaseHandler):
                     group_name=group.name,
                     link_id=lid,
                     peer_name=peer.name,
-                    sender_group_id=link.remote_link_id or 0,
+                    sender_group_id=link.partner_group_id,
                 )
                 link.bot_user_id = bot_user_id
                 await session.commit()
@@ -389,9 +387,6 @@ class SyncLinkProposeHandler(BaseHandler):
             session.add(link)
             await session.flush()
 
-            group = await session.scalar(
-                sa.select(Group).where(Group.id == body.partner_group_id)
-            )
             admin_ids = (
                 await session.scalars(
                     sa.select(GroupUser.user_id).where(
