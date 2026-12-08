@@ -39,9 +39,34 @@ SUBMISSION_TYPE_FIELDS = {
     "new_comet": {"ack": "NEW COMET"},
 }
 
+BASE62 = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
+
 
 class NotSubmittable(Exception):
     """The track cannot be written as a submission, with the reason."""
+
+
+def trk_sub(track_id, survey):
+    """The trkSub of a BOOM track: base-62 ZTFxxxx for ZTF, from ZTF2000 on, clear
+    of the ZTF1xxx the ZTF asteroid pipeline has filed."""
+    if survey != "ZTF":
+        return track_id
+    match = re.fullmatch(r"BT(?:~([0-9A-Za-z]{5})|([0-9A-Za-z])(\d{5}))", track_id)
+    if match is None:
+        raise NotSubmittable(f"{track_id} is not a BOOM track id")
+    wide, lead, low = match.groups()
+    if wide:
+        n = 6_200_000 + sum(
+            BASE62.index(c) * 62**i for i, c in enumerate(reversed(wide))
+        )
+    else:
+        n = BASE62.index(lead) * 100_000 + int(low)
+    n += 2 * 62**3
+    digits = ""
+    while n:
+        n, rem = divmod(n, 62)
+        digits = BASE62[rem] + digits
+    return f"ZTF{digits}"
 
 
 def obs_time(jd):
@@ -140,7 +165,7 @@ def default_submitter(user, sharing_service=None):
     return user.username
 
 
-def track_psv(track, sharing_service, submitter, exclude_candids=()):
+def track_psv(track, survey, sharing_service, submitter, exclude_candids=()):
     """A broker's track as the PSV the sharing service files under ``submitter``."""
     header = sharing_service.mpc_altdata or {}
     missing = [field for field in MPC_HEADER_FIELDS if not header.get(field)]
@@ -155,7 +180,7 @@ def track_psv(track, sharing_service, submitter, exclude_candids=()):
             for d in track["detections"]
             if str(d.get("candid")) not in excluded
         ],
-        track["id"],
+        trk_sub(track["id"], survey),
         observatory={"mpc_code": header["observatory_code"]},
         telescope={
             "name": header["telescope_name"],

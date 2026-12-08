@@ -592,7 +592,9 @@ class MovingObjectTrackMPCHandler(BaseHandler):
                 track = await self._track(
                     session, query.broker_id, track_id, query.survey, sharing_service
                 )
-                data["psv"] = track_psv(track, sharing_service, submitter, exclude)
+                data["psv"] = track_psv(
+                    track, query.survey, sharing_service, submitter, exclude
+                )
             except Exception as e:
                 return self.error(f"Cannot submit {track_id}: {e}")
             data["submitter"] = submitter
@@ -650,7 +652,7 @@ class MovingObjectTrackMPCHandler(BaseHandler):
                     session, body.broker_id, track_id, body.survey, sharing_service
                 )
                 psv = body.psv or track_psv(
-                    track, sharing_service, submitter, body.exclude_candids
+                    track, body.survey, sharing_service, submitter, body.exclude_candids
                 )
             except Exception as e:
                 return self.error(f"Cannot submit {track_id}: {e}")
