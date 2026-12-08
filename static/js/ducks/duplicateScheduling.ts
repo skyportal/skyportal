@@ -11,6 +11,7 @@ export interface SchedulingCollision {
   instrument_name: string;
   group_name: string;
   status: string;
+  request_ids: number[];
 }
 
 export const duplicateSchedulingApi = skyportalApi.injectEndpoints({
