@@ -132,7 +132,9 @@ class GroupSyncLink(Base):
             "peer_instance_id",
             "partner_group_id",
             unique=True,
-            postgresql_where=sa.text("direction = 'outgoing' AND state <> 'removed'"),
+            postgresql_where=sa.text(
+                "direction = 'outgoing' AND state NOT IN ('removed', 'rejected')"
+            ),
         ),
         # Same for incoming, keyed by the remote link id so re-proposals are idempotent.
         sa.Index(
@@ -140,6 +142,8 @@ class GroupSyncLink(Base):
             "peer_instance_id",
             "remote_link_id",
             unique=True,
-            postgresql_where=sa.text("direction = 'incoming' AND state <> 'removed'"),
+            postgresql_where=sa.text(
+                "direction = 'incoming' AND state NOT IN ('removed', 'rejected')"
+            ),
         ),
     )

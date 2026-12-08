@@ -137,7 +137,7 @@ class GroupSyncLinkHandler(BaseHandler):
                     GroupSyncLink.peer_instance_id == peer.id,
                     GroupSyncLink.partner_group_id == body.partner_group_id,
                     GroupSyncLink.direction == "outgoing",
-                    GroupSyncLink.state != "removed",
+                    GroupSyncLink.state.notin_(("removed", "rejected")),
                 )
             )
             if dup is not None:
