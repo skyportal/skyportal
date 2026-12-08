@@ -1138,6 +1138,23 @@ def test_run_broker_filter_takes_a_pipeline_as_stages():
     assert "pipeline" in schema["required"]
 
 
+def test_a_sorted_preview_says_when_it_stops_at_its_limit():
+    args = {
+        "broker_id": 1,
+        "pipeline": [],
+        "sort_by": "candidate.jd",
+        "object_ids": ["X"],
+    }
+    rows = [{"objectId": str(i)} for i in range(15)]
+
+    _, content = run_tool("run_broker_filter", {**args, "limit": 15}, {"results": rows})
+    assert "results_cut_at_limit" in content
+
+    calls, content = run_tool("run_broker_filter", args, {"results": rows})
+    assert calls[0][3]["limit"] == 50
+    assert "results_cut_at_limit" not in content
+
+
 def test_posting_a_version_does_not_activate_it():
     # Activation is a separate step, so a bad version cannot go live by being
     # uploaded.
