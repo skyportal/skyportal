@@ -25366,7 +25366,7 @@ export interface paths {
             parameters: {
                 query?: {
                     days?: number;
-                    channel?: "valency" | "astronote" | "gcn_circular";
+                    channel?: "valency" | "astronote" | "gcn_circular" | "atel";
                 };
                 header?: never;
                 path?: never;

@@ -45,6 +45,11 @@ from ...utils.astronotes import (
     format_tns_astronote,
     parse_tns_astronote_ref,
 )
+from ...utils.atels import (
+    build_atel_template_draft,
+    format_atel,
+    parse_atel_ref,
+)
 from ...utils.calculations import great_circle_distance
 from ...utils.gcn_circulars import (
     DEFAULT_GCN_BASE_URL,
@@ -96,8 +101,8 @@ log = make_log("api/source_publication_report")
 
 VALENCY_ANNOTATION_PREFIX = "valency:"
 _RELEVANT_HUMAN_COMMENT_RE = re.compile(
-    r"\b(?:gcn|grb\s*\d{6}[a-z]?|astronote|tnsan|icecube|lvk|ligo|afterglow)\b"
-    r"|gcn\.nasa\.gov/circulars/|wis-tns\.org/astronotes/",
+    r"\b(?:gcn|grb\s*\d{6}[a-z]?|astronote|tnsan|atel|icecube|lvk|ligo|afterglow)\b"
+    r"|gcn\.nasa\.gov/circulars/|wis-tns\.org/astronotes/|astronomerstelegram\.org/",
     re.IGNORECASE,
 )
 
@@ -168,6 +173,7 @@ class SourcePublicationReportPostBody(BaseModel):
         "publish",
         "submit_gcn",
         "record_astronote",
+        "record_atel",
         "resolve_integrity",
     ] = "draft"
     group_ids: list[int] = Field(default_factory=list)
@@ -204,6 +210,26 @@ class SourcePublicationReportPostBody(BaseModel):
     astronote_ref: str | None = Field(
         default=None,
         description="Published TNS AstroNote ID or URL (e.g. '2026-142' or 'https://www.wis-tns.org/astronotes/astronote/2026-142') for action='record_astronote'.",
+    )
+    atel_ref: str | None = Field(
+        default=None,
+        description="Published ATel number or URL (e.g. '17123', 'ATel #17123', or 'https://www.astronomerstelegram.org/?read=17123') for action='record_atel'.",
+    )
+    atel_wavebands: list[str] = Field(
+        default_factory=list,
+        description="Optional ATel Waveband checkboxes override (defaults to inferred bands).",
+    )
+    atel_subjects: list[str] = Field(
+        default_factory=list,
+        description="Optional ATel Object/Subject checkboxes override (defaults to inferred subjects).",
+    )
+    atel_link_url: str | None = Field(
+        default=None,
+        description="Optional Link URL highlighted at the bottom of an ATel.",
+    )
+    atel_link_title: str | None = Field(
+        default=None,
+        description="Optional Link Title describing atel_link_url.",
     )
     include_lightcurve_plot: bool = True
     include_color_panel: bool = True
@@ -255,7 +281,7 @@ class SourcePublicationReportPostBody(BaseModel):
         default=None,
         description="Optional ISO UTC historical-replay cutoff; excludes photometry, spectroscopy, classifications, analyses, comments, and annotations ingested (created_at) after this timestamp.",
     )
-    review_channel: Literal["valency", "astronote", "gcn_circular"] = "valency"
+    review_channel: Literal["valency", "astronote", "gcn_circular", "atel"] = "valency"
     review_mode: Literal["off", "advisory", "gate"] | None = None
     run_agentic_review: bool = False
     auto_revise: bool = False
@@ -1093,6 +1119,7 @@ def _save_publication_draft_record(
     url: str | None = None,
     gcn_submission: dict[str, Any] | None = None,
     astronote_submission: dict[str, Any] | None = None,
+    atel_submission: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Persist the user's latest source draft and review state on an Annotation for the status page."""
     groups = _draft_record_groups(session, group_ids)
@@ -1115,6 +1142,8 @@ def _save_publication_draft_record(
         record["gcn_submission"] = gcn_submission
     if astronote_submission is not None:
         record["astronote_submission"] = astronote_submission
+    if atel_submission is not None:
+        record["atel_submission"] = atel_submission
 
     existing = _publication_draft_annotation(session, user, obj_id, channel)
     if existing is not None:
@@ -1680,6 +1709,13 @@ class SourcePublicationReportHandler(BaseHandler):
                 archetype=body.astronote_archetype,
                 author_notes=body.author_notes,
             )
+        elif body.review_channel == "atel" and (
+            not body.use_assistant or not assistant_enabled(cfg)
+        ):
+            draft = build_atel_template_draft(
+                facts,
+                author_notes=body.author_notes,
+            )
         else:
             effective_notes = body.author_notes
             if body.review_channel == "astronote":
@@ -1697,6 +1733,20 @@ class SourcePublicationReportHandler(BaseHandler):
                     f"{an_guidance}\n{body.author_notes}"
                     if body.author_notes
                     else an_guidance
+                )
+            elif body.review_channel == "atel":
+                atel_guidance = (
+                    "Format as a concise Astronomer's Telegram (strictly under 3500 characters "
+                    "so the HTML body stays < 4000 chars): write a descriptive non-ALL-CAPS title, "
+                    "do not put the author list in the body, avoid Markdown headings or forbidden "
+                    "HTML tags (IMG/HR/FRAME/APPLET/META), report dates in fractional-day UT "
+                    "(e.g. '2025 Dec 5.99 UT') with quantitative AB magnitudes and uncertainties, "
+                    "and use ATel auto-link syntax (ATel #NNNNN, GCN #NNNNN, ATYYYYxxx)."
+                )
+                effective_notes = (
+                    f"{atel_guidance}\n{body.author_notes}"
+                    if body.author_notes
+                    else atel_guidance
                 )
             try:
                 draft = await IOLoop.current().run_in_executor(
@@ -1827,6 +1877,16 @@ class SourcePublicationReportHandler(BaseHandler):
             source_group=body.source_group,
             acknowledgments=body.acknowledgments,
         )
+        atel_payload = format_atel(
+            draft,
+            facts,
+            authors=authors,
+            email=getattr(self.associated_user_object, "contact_email", None),
+            wavebands=body.atel_wavebands or None,
+            subjects=body.atel_subjects or None,
+            optional_link_url=body.atel_link_url,
+            optional_link_title=body.atel_link_title,
+        )
 
         response_data: dict[str, Any] = {
             "obj_id": obj_id,
@@ -1841,6 +1901,7 @@ class SourcePublicationReportHandler(BaseHandler):
             "review_gate": review_gate,
             "gcn_circular": gcn_circular_payload,
             "tns_astronote": tns_astronote_payload,
+            "atel": atel_payload,
             "filename": bundle["filename"],
             "dir_name": bundle["dir_name"],
             "size_bytes": bundle["size_bytes"],
@@ -2005,6 +2066,61 @@ class SourcePublicationReportHandler(BaseHandler):
                         )
                         session.commit()
             response_data["recorded_astronote"] = an_record
+
+        if body.action == "record_atel":
+            if not body.atel_ref or not body.atel_ref.strip():
+                return self.error(
+                    "action='record_atel' requires atel_ref (e.g. '17123', 'ATel #17123', or astronomerstelegram.org URL).",
+                    status=400,
+                )
+            try:
+                parsed_atel = parse_atel_ref(body.atel_ref)
+            except ValueError as exc:
+                return self.error(str(exc), status=400)
+            user = self.associated_user_object
+            atel_record = {
+                "atel_id": parsed_atel["atel_id"],
+                "atel_label": parsed_atel["atel_label"],
+                "url": parsed_atel["url"],
+                "title": atel_payload["title"],
+                "wavebands": atel_payload["wavebands"],
+                "subjects": atel_payload["subjects"],
+                "recorded_by": user.username,
+                "recorded_at": datetime.now(UTC).isoformat(),
+            }
+            with self.Session() as session:
+                _save_publication_draft_record(
+                    session,
+                    user,
+                    obj_id,
+                    "atel",
+                    draft,
+                    review,
+                    review_gate,
+                    status="published",
+                    group_ids=record_group_ids,
+                    work_id=parsed_atel["atel_label"],
+                    url=parsed_atel["url"],
+                    atel_submission=atel_record,
+                )
+                if body.post_comment:
+                    comment_groups = _resolve_target_groups(
+                        session, obj_id, record_group_ids
+                    )
+                    if comment_groups:
+                        session.add(
+                            Comment(
+                                text=(
+                                    f"Published {parsed_atel['atel_label']}: "
+                                    f"{atel_payload['title']} — {parsed_atel['url']}"
+                                ),
+                                obj_id=obj_id,
+                                author=user,
+                                groups=comment_groups,
+                            )
+                        )
+                        session.commit()
+            response_data["recorded_atel"] = atel_record
 
         if body.action in ("dry_run", "publish", "resolve_integrity"):
             if body.action == "publish" and not review_gate["allowed"]:

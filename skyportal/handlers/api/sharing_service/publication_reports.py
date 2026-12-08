@@ -30,7 +30,7 @@ class PublicationReportsHandler(BaseHandler):
     def get(self):
         """
         ---
-        summary: Retrieve status of generated, reviewed, and published Valency/AstroNote/GCN reports
+        summary: Retrieve status of generated, reviewed, and published Valency/AstroNote/GCN/ATel reports
         tags:
           - sharing services
         parameters:
@@ -45,7 +45,7 @@ class PublicationReportsHandler(BaseHandler):
             required: false
             schema:
               type: string
-              enum: [valency, astronote, gcn_circular]
+              enum: [valency, astronote, gcn_circular, atel]
         responses:
           200:
             content:
@@ -63,6 +63,7 @@ class PublicationReportsHandler(BaseHandler):
             "valency",
             "astronote",
             "gcn_circular",
+            "atel",
         ):
             return self.error(
                 f"Unsupported channel filter: {channel_filter}", status=400
