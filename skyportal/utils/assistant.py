@@ -252,8 +252,19 @@ def earlier_tool_turns(calls, turn_index):
             for call_id, call in zip(ids, calls)
         ],
     }
+    note = (
+        f"(Copy of an earlier result, cut to {TRACE_SUMMARY_BUDGET} characters. "
+        "You read it in full when you answered, so what is missing here was there.)\n"
+    )
     results = [
-        {"role": "tool", "tool_call_id": call_id, "content": call.get("summary") or ""}
+        {
+            "role": "tool",
+            "tool_call_id": call_id,
+            "content": note
+            + (call.get("summary") or "").replace(
+                "fields too large to show", "fields left out of this copy"
+            ),
+        }
         for call_id, call in zip(ids, calls)
     ]
     return [requested, *results]
