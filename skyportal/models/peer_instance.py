@@ -7,7 +7,7 @@ from sqlalchemy_utils.types.encrypted.encrypted_type import (
 )
 
 from baselayer.app.env import load_env
-from baselayer.app.models import Base, public, restricted
+from baselayer.app.models import Base, restricted
 
 _, cfg = load_env()
 
@@ -23,7 +23,6 @@ class PeerInstance(Base):
     __tablename__ = "peer_instances"
 
     # Peer instances carry credentials, so only system admins may manage them.
-    read = public
     create = update = delete = restricted
 
     name = sa.Column(

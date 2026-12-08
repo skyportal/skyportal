@@ -234,6 +234,85 @@ def test_sync_link_full_lifecycle(
         models.DBSession().commit()
 
 
+def test_group_admin_can_delete_incoming_link(
+    super_admin_token,
+    group_admin_user_two_groups,
+    public_group,
+    public_group2,
+):
+    peer_id = _plug_self(super_admin_token)
+    ga_token = _issue_group_admin_token(
+        group_admin_user_two_groups.id, [public_group.id, public_group2.id]
+    )
+    outgoing_id = None
+    incoming_id = None
+    created_bot_id = None
+    try:
+        status, data = api(
+            "POST",
+            f"groups/{public_group.id}/sync_links",
+            data={
+                "peer_instance_id": peer_id,
+                "partner_group_id": public_group2.id,
+                "partner_group_name": public_group2.name,
+                "data_types": ["comments"],
+            },
+            token=ga_token,
+        )
+        assert status == 200
+        outgoing_id = data["data"]["id"]
+        incoming = models.DBSession().scalar(
+            sa.select(models.GroupSyncLink).where(
+                models.GroupSyncLink.direction == "incoming",
+                models.GroupSyncLink.remote_link_id == outgoing_id,
+            )
+        )
+        incoming_id = incoming.id
+
+        status, data = api(
+            "POST",
+            f"groups/{public_group2.id}/sync_links/{incoming_id}/accept",
+            token=ga_token,
+        )
+        assert status == 200
+        models.DBSession().expire_all()
+        created_bot_id = (
+            models.DBSession().get(models.GroupSyncLink, incoming_id).bot_user_id
+        )
+
+        status, data = api(
+            "DELETE",
+            f"groups/{public_group2.id}/sync_links/{incoming_id}",
+            token=ga_token,
+        )
+        assert status == 200
+        assert data["status"] == "success"
+
+        models.DBSession().expire_all()
+        assert (
+            models.DBSession().get(models.GroupSyncLink, incoming_id).state == "removed"
+        )
+        bot = models.DBSession().get(models.User, created_bot_id)
+        assert bot.expiration_date is not None
+    finally:
+        for row_id in (outgoing_id, incoming_id):
+            if row_id is not None:
+                models.DBSession().execute(
+                    sa.delete(models.GroupSyncLink).where(
+                        models.GroupSyncLink.id == row_id
+                    )
+                )
+        if created_bot_id is not None:
+            models.DBSession().execute(
+                sa.delete(models.User).where(models.User.id == created_bot_id)
+            )
+        models.DBSession().execute(
+            sa.delete(models.PeerInstance).where(models.PeerInstance.id == peer_id)
+        )
+        delete_token(ga_token)
+        models.DBSession().commit()
+
+
 def test_sync_link_reject_and_repropose(super_admin_token, public_group, public_group2):
     peer_id = _plug_self(super_admin_token)
     first_id = None

@@ -144,13 +144,12 @@ class GroupSyncLinkHandler(BaseHandler):
         """
         if link_id is not None:
             return self.error("POST does not take a link id.")
-        gid = int(group_id)
         body = self.parse_body(GroupSyncLinkPostBody)
 
         async with self.AsyncSession() as session:
-            if not await _assert_group_admin(session, session.user_or_token, gid):
+            if not await _assert_group_admin(session, session.user_or_token, group_id):
                 return self.error("Only group admins can create sync links.")
-            group = await session.scalar(sa.select(Group).where(Group.id == gid))
+            group = await session.scalar(sa.select(Group).where(Group.id == group_id))
             if group is None:
                 return self.error("Group not found.")
             peer = await session.scalar(
@@ -160,7 +159,7 @@ class GroupSyncLinkHandler(BaseHandler):
                 return self.error("Peer instance not found.")
             dup = await session.scalar(
                 sa.select(GroupSyncLink).where(
-                    GroupSyncLink.group_id == gid,
+                    GroupSyncLink.group_id == group_id,
                     GroupSyncLink.peer_instance_id == peer.id,
                     GroupSyncLink.partner_group_id == body.partner_group_id,
                     GroupSyncLink.direction == "outgoing",
@@ -171,7 +170,7 @@ class GroupSyncLinkHandler(BaseHandler):
                 return self.error("A link to that group already exists.")
 
             link = GroupSyncLink(
-                group_id=gid,
+                group_id=group_id,
                 peer_instance_id=peer.id,
                 direction="outgoing",
                 state="pending_outgoing",
@@ -190,7 +189,7 @@ class GroupSyncLinkHandler(BaseHandler):
                     body={
                         "remote_link_id": link.id,
                         "sender_url": get_app_base_url(),
-                        "sender_group_id": gid,
+                        "sender_group_id": group_id,
                         "sender_group_name": group.name,
                         "partner_group_id": body.partner_group_id,
                         "data_types": list(body.data_types),
@@ -207,7 +206,7 @@ class GroupSyncLinkHandler(BaseHandler):
                 return self.error("Peer did not return a link id for the proposal.")
             link.remote_link_id = int(remote_id)
             await session.commit()
-            await _notify_group_sync_links_changed(session, self.flow, gid)
+            await _notify_group_sync_links_changed(session, self.flow, group_id)
             return self.success(data={"id": link.id})
 
     @auth_or_token
@@ -231,17 +230,15 @@ class GroupSyncLinkHandler(BaseHandler):
         """
         if link_id is None:
             return self.error("A sync link id is required.")
-        gid = int(group_id)
-        lid = int(link_id)
         async with self.AsyncSession() as session:
-            if not await _assert_group_admin(session, session.user_or_token, gid):
+            if not await _assert_group_admin(session, session.user_or_token, group_id):
                 return self.error("Only group admins can remove sync links.")
             link = await session.scalar(
                 sa.select(GroupSyncLink)
                 .options(selectinload(GroupSyncLink.peer_instance))
                 .where(
-                    GroupSyncLink.group_id == gid,
-                    GroupSyncLink.id == lid,
+                    GroupSyncLink.group_id == group_id,
+                    GroupSyncLink.id == link_id,
                 )
             )
             if link is None:
@@ -262,11 +259,11 @@ class GroupSyncLinkHandler(BaseHandler):
                     await peer_post_async(
                         peer,
                         f"/api/sync_links/{remote_link_id}/removed",
-                        body={"remote_link_id": lid},
+                        body={"remote_link_id": link_id},
                     )
                 except PeerCallError:
                     pass
-            await _notify_group_sync_links_changed(session, self.flow, gid)
+            await _notify_group_sync_links_changed(session, self.flow, group_id)
             return self.success()
 
 
@@ -290,17 +287,15 @@ class GroupSyncLinkAcceptHandler(BaseHandler):
               application/json:
                 schema: Error
         """
-        gid = int(group_id)
-        lid = int(link_id)
         async with self.AsyncSession() as session:
-            if not await _assert_group_admin(session, session.user_or_token, gid):
+            if not await _assert_group_admin(session, session.user_or_token, group_id):
                 return self.error("Only group admins can accept sync links.")
             link = await session.scalar(
                 sa.select(GroupSyncLink)
                 .options(selectinload(GroupSyncLink.peer_instance))
                 .where(
-                    GroupSyncLink.group_id == gid,
-                    GroupSyncLink.id == lid,
+                    GroupSyncLink.group_id == group_id,
+                    GroupSyncLink.id == link_id,
                     GroupSyncLink.direction == "incoming",
                 )
             )
@@ -308,7 +303,7 @@ class GroupSyncLinkAcceptHandler(BaseHandler):
                 return self.error("Incoming sync link not found.")
             if link.state not in ("pending_incoming", "active"):
                 return self.error(f"Link is in state {link.state!r}, cannot accept.")
-            group = await session.scalar(sa.select(Group).where(Group.id == gid))
+            group = await session.scalar(sa.select(Group).where(Group.id == group_id))
             if group is None:
                 return self.error("Group not found.")
             peer = link.peer_instance
@@ -320,28 +315,28 @@ class GroupSyncLinkAcceptHandler(BaseHandler):
             bot_user_id = link.bot_user_id
             if bot_user_id is None:
                 bot_user_id = _create_bot_user(
-                    group_id=gid,
+                    group_id=group_id,
                     group_name=group.name,
-                    link_id=lid,
+                    link_id=link_id,
                     peer_name=peer.name,
                     sender_group_id=link.partner_group_id,
                 )
                 link.bot_user_id = bot_user_id
                 await session.commit()
-            token_value = _issue_bot_token(bot_user_id, link_id=lid)
+            token_value = _issue_bot_token(bot_user_id, link_id=link_id)
 
             try:
                 await peer_post_async(
                     peer,
                     f"/api/sync_links/{link.remote_link_id}/accepted",
-                    body={"remote_link_id": lid, "bot_token": token_value},
+                    body={"remote_link_id": link_id, "bot_token": token_value},
                 )
             except PeerCallError as exc:
                 return self.error(f"Could not notify peer: {exc}")
 
             link.state = "active"
             await session.commit()
-            await _notify_group_sync_links_changed(session, self.flow, gid)
+            await _notify_group_sync_links_changed(session, self.flow, group_id)
             return self.success()
 
 
@@ -363,19 +358,17 @@ class GroupSyncLinkRejectHandler(BaseHandler):
               application/json:
                 schema: Error
         """
-        gid = int(group_id)
-        lid = int(link_id)
         body = self.parse_body(GroupSyncLinkRejectBody)
         reason = body.reason
         async with self.AsyncSession() as session:
-            if not await _assert_group_admin(session, session.user_or_token, gid):
+            if not await _assert_group_admin(session, session.user_or_token, group_id):
                 return self.error("Only group admins can reject sync links.")
             link = await session.scalar(
                 sa.select(GroupSyncLink)
                 .options(selectinload(GroupSyncLink.peer_instance))
                 .where(
-                    GroupSyncLink.group_id == gid,
-                    GroupSyncLink.id == lid,
+                    GroupSyncLink.group_id == group_id,
+                    GroupSyncLink.id == link_id,
                     GroupSyncLink.direction == "incoming",
                 )
             )
@@ -388,7 +381,7 @@ class GroupSyncLinkRejectHandler(BaseHandler):
                 await peer_post_async(
                     peer,
                     f"/api/sync_links/{link.remote_link_id}/rejected",
-                    body={"remote_link_id": lid, "reason": reason},
+                    body={"remote_link_id": link_id, "reason": reason},
                 )
             except PeerCallError as exc:
                 await session.rollback()
@@ -396,7 +389,7 @@ class GroupSyncLinkRejectHandler(BaseHandler):
             link.state = "rejected"
             link.rejection_reason = reason
             await session.commit()
-            await _notify_group_sync_links_changed(session, self.flow, gid)
+            await _notify_group_sync_links_changed(session, self.flow, group_id)
             return self.success()
 
 
@@ -489,12 +482,12 @@ class SyncLinkProposeHandler(BaseHandler):
             return self.success(data={"link_id": link.id})
 
 
-async def _lookup_outgoing_link(session, lid: int, remote_link_id: int):
+async def _lookup_outgoing_link(session, link_id: int, remote_link_id: int):
     # Match on id + direction + remote_link_id so a peer can only flip
     # a link it actually owns the remote id of.
     link = await session.scalar(
         sa.select(GroupSyncLink).where(
-            GroupSyncLink.id == lid,
+            GroupSyncLink.id == link_id,
             GroupSyncLink.direction == "outgoing",
             GroupSyncLink.remote_link_id == remote_link_id,
         )
@@ -520,10 +513,9 @@ class SyncLinkAcceptedHandler(BaseHandler):
               application/json:
                 schema: Error
         """
-        lid = int(link_id)
         body = self.parse_body(SyncLinkAcceptedBody)
         async with self.AsyncSession() as session:
-            link = await _lookup_outgoing_link(session, lid, body.remote_link_id)
+            link = await _lookup_outgoing_link(session, link_id, body.remote_link_id)
             if link is None:
                 return self.error("Outgoing sync link not found.")
             if link.state not in ("pending_outgoing", "active"):
@@ -553,10 +545,9 @@ class SyncLinkRejectedHandler(BaseHandler):
               application/json:
                 schema: Error
         """
-        lid = int(link_id)
         body = self.parse_body(SyncLinkRejectedBody)
         async with self.AsyncSession() as session:
-            link = await _lookup_outgoing_link(session, lid, body.remote_link_id)
+            link = await _lookup_outgoing_link(session, link_id, body.remote_link_id)
             if link is None:
                 return self.error("Outgoing sync link not found.")
             if link.state != "pending_outgoing":
@@ -586,12 +577,11 @@ class SyncLinkRemovedHandler(BaseHandler):
               application/json:
                 schema: Error
         """
-        lid = int(link_id)
         body = self.parse_body(SyncLinkRemovedBody)
         async with self.AsyncSession() as session:
             link = await session.scalar(
                 sa.select(GroupSyncLink).where(
-                    GroupSyncLink.id == lid,
+                    GroupSyncLink.id == link_id,
                     GroupSyncLink.remote_link_id == body.remote_link_id,
                 )
             )
