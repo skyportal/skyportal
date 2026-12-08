@@ -19,6 +19,7 @@ from ...models import (
     GroupUser,
     PeerInstance,
     Role,
+    Stream,
     StreamUser,
     Token,
     User,
@@ -610,6 +611,48 @@ def _revoke_sync_bot(bot_user_id: int) -> None:
         ).all()
         for t in tokens:
             session.delete(t)
+        session.commit()
+
+
+def _active_sync_bot_ids(session, group_id: int) -> list[int]:
+    return session.scalars(
+        sa.select(GroupSyncLink.bot_user_id).where(
+            GroupSyncLink.group_id == group_id,
+            GroupSyncLink.direction == "incoming",
+            GroupSyncLink.state == "active",
+            GroupSyncLink.bot_user_id.is_not(None),
+        )
+    ).all()
+
+
+def grant_stream_to_sync_bots(group_id: int, stream_id: int) -> None:
+    # Sync DBSession: StreamUser.create is restricted, and the group admin
+    # adding the stream has no model-level access to write it for the bot.
+    with DBSession() as session:
+        if session.get(Stream, stream_id) is None:
+            return
+        for bot_id in _active_sync_bot_ids(session, group_id):
+            already = session.scalar(
+                sa.select(StreamUser.id).where(
+                    StreamUser.user_id == bot_id,
+                    StreamUser.stream_id == stream_id,
+                )
+            )
+            if already is None:
+                session.add(StreamUser(user_id=bot_id, stream_id=stream_id))
+        session.commit()
+
+
+def revoke_stream_from_sync_bots(group_id: int, stream_id: int) -> None:
+    with DBSession() as session:
+        bot_ids = _active_sync_bot_ids(session, group_id)
+        if bot_ids:
+            session.execute(
+                sa.delete(StreamUser).where(
+                    StreamUser.user_id.in_(bot_ids),
+                    StreamUser.stream_id == stream_id,
+                )
+            )
         session.commit()
 
 

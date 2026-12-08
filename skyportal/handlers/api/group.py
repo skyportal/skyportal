@@ -35,6 +35,7 @@ from ...models import (
     system_admin_user_ids,
 )
 from ..base import BaseHandler
+from .group_sync_link import grant_stream_to_sync_bots, revoke_stream_from_sync_bots
 
 _, cfg = load_env()
 
@@ -792,6 +793,10 @@ class GroupStreamHandler(BaseHandler):
                     f"Cannot add users to group {group_id}. It is a single user group."
                 )
 
+            # Group sync: the group's sync bots are members too. Give them the
+            # stream first so the check below does not block the addition.
+            grant_stream_to_sync_bots(group_id, stream_id)
+
             # Validate every group member has access to the stream via SQL
             # (avoid lazy `group.users`/`user.streams`).
             missing_usernames = (
@@ -887,6 +892,7 @@ class GroupStreamHandler(BaseHandler):
                 await session.delete(gs)
 
             await session.commit()
+            revoke_stream_from_sync_bots(group_id, stream_id)
             self.push_all(
                 action="skyportal/REFRESH_GROUP", payload={"group_id": group_id}
             )

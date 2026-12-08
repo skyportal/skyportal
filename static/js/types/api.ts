@@ -40211,7 +40211,7 @@ export interface components {
             data?: components["schemas"]["PartialNoID"][];
         };
         PeerInstance: {
-            /** @description The peer instance's own name (e.g. 'fritz'); matches its copy-marker prefix. */
+            /** @description Free-form label for the peer, shown in the interface. Peers are identified by `url`, not by this name, and it is not checked against copy-marker prefixes. */
             name: string;
             /** @description Base URL of the peer SkyPortal, no trailing slash. */
             url: string;
@@ -40233,7 +40233,7 @@ export interface components {
             data?: components["schemas"]["PeerInstance"][];
         };
         PeerInstanceNoID: {
-            /** @description The peer instance's own name (e.g. 'fritz'); matches its copy-marker prefix. */
+            /** @description Free-form label for the peer, shown in the interface. Peers are identified by `url`, not by this name, and it is not checked against copy-marker prefixes. */
             name: string;
             /** @description Base URL of the peer SkyPortal, no trailing slash. */
             url: string;

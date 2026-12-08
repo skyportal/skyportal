@@ -29,7 +29,11 @@ class PeerInstance(Base):
         sa.String,
         nullable=False,
         unique=True,
-        doc="The peer instance's own name (e.g. 'fritz'); matches its copy-marker prefix.",
+        doc=(
+            "Free-form label for the peer, shown in the interface. Peers are "
+            "identified by `url`, not by this name, and it is not checked "
+            "against copy-marker prefixes."
+        ),
     )
     url = sa.Column(
         sa.String,
