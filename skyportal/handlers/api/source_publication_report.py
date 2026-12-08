@@ -8,7 +8,6 @@ import re
 from datetime import UTC, datetime, timezone
 from typing import Any, Literal
 
-import conesearch_alchemy as ca
 import requests
 import sqlalchemy as sa
 from pydantic import BaseModel, ConfigDict, Field
@@ -45,7 +44,7 @@ from ...utils.astronotes import (
     format_tns_astronote,
     parse_tns_astronote_ref,
 )
-from ...utils.calculations import great_circle_distance
+from ...utils.colocated_records import colocated_records
 from ...utils.gcn_circulars import (
     DEFAULT_GCN_BASE_URL,
     GcnCircularError,
@@ -65,6 +64,7 @@ from ...utils.publication_review import (
     parse_as_of_cutoff,
     review_and_revise_draft,
     review_publication,
+    run_deterministic_preflight,
 )
 from ...utils.valency import (
     DEFAULT_AI_CREDIT_ROLES,
@@ -262,6 +262,33 @@ class SourcePublicationReportPostBody(BaseModel):
     override_review: bool = False
     override_reason: str | None = None
     post_comment: bool = True
+
+
+class SourcePublicationCheckPostBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    title: str = Field(description="The draft's title or subject line.")
+    text: str = Field(
+        min_length=1,
+        description="The draft's text about this source, without the title.",
+    )
+    channel: Literal["gcn_circular", "astronote"] = Field(
+        default="gcn_circular", description="What the draft is for."
+    )
+    dateobs: str | None = Field(
+        default=None,
+        description=(
+            "The GCN event the draft reports on. Its aliases, circulars and error "
+            "circles are checked even if the source is not confirmed for it."
+        ),
+    )
+    as_of: str | None = Field(
+        default=None,
+        description=(
+            "ISO 8601 UTC cutoff for a historical replay: only records ingested "
+            "by then count."
+        ),
+    )
 
 
 class PublicationRecordPutBody(BaseModel):
@@ -577,81 +604,6 @@ def _get_catalog_annotations(
     ]
 
 
-def _inspect_duplicate_sources(
-    obj_id: str,
-    source: dict[str, Any],
-    group_ids: list[int],
-    session,
-    *,
-    as_of_dt: datetime | None = None,
-) -> list[dict[str, Any]]:
-    """Inspect co-located duplicate Obj records (< 5\") so sparse-record drafting surfaces richer siblings."""
-    ra, dec = source.get("ra"), source.get("dec")
-    if ra is None or dec is None:
-        return []
-    stmt = Obj.select(session.user_or_token, mode="read").where(
-        Obj.within(ca.Point(ra=ra, dec=dec), 5 / 3600),
-        Obj.id != obj_id,
-        Obj.is_roid.isnot(True),
-    )
-    if as_of_dt is not None:
-        stmt = stmt.where(Obj.created_at <= as_of_dt)
-    out: list[dict[str, Any]] = []
-    for obj in session.scalars(stmt.limit(5)).unique().all():
-        dup_id = obj.id
-        sep_f = great_circle_distance(ra, dec, obj.ra, obj.dec) * 3600
-        cls_stmt = Classification.select(session.user_or_token, mode="read").where(
-            Classification.obj_id == dup_id
-        )
-        phot_stmt = Photometry.select(session.user_or_token, mode="read").where(
-            Photometry.obj_id == dup_id, Photometry.mag.isnot(None)
-        )
-        cmt_stmt = Comment.select(session.user_or_token, mode="read").where(
-            Comment.obj_id == dup_id
-        )
-        if group_ids:
-            cls_stmt = cls_stmt.where(
-                Classification.groups.any(Group.id.in_(group_ids))
-            )
-            phot_stmt = phot_stmt.where(Photometry.groups.any(Group.id.in_(group_ids)))
-            cmt_stmt = cmt_stmt.where(Comment.groups.any(Group.id.in_(group_ids)))
-        if as_of_dt is not None:
-            cls_stmt = cls_stmt.where(Classification.created_at <= as_of_dt)
-            phot_stmt = phot_stmt.where(Photometry.created_at <= as_of_dt)
-            cmt_stmt = cmt_stmt.where(Comment.created_at <= as_of_dt)
-
-        n_cls = int(
-            session.scalar(
-                sa.select(sa.func.count(sa.distinct(cls_stmt.subquery().c.id)))
-            )
-            or 0
-        )
-        n_phot = int(
-            session.scalar(
-                sa.select(sa.func.count(sa.distinct(phot_stmt.subquery().c.id)))
-            )
-            or 0
-        )
-        n_cmt = int(
-            session.scalar(
-                sa.select(sa.func.count(sa.distinct(cmt_stmt.subquery().c.id)))
-            )
-            or 0
-        )
-        out.append(
-            {
-                "obj_id": dup_id,
-                "separation_arcsec": sep_f,
-                "tns_name": getattr(obj, "tns_name", None),
-                "redshift": getattr(obj, "redshift", None),
-                "n_classifications": n_cls,
-                "n_photometry": n_phot,
-                "n_comments": n_cmt,
-            }
-        )
-    return out
-
-
 def _get_thumbnails(obj_id: str, session) -> list[dict[str, Any]]:
     """Return Thumbnail metadata (including local file_uri) for cutout rendering."""
     rows = (
@@ -683,8 +635,10 @@ def _get_confirmed_gcn_events(
     session,
     *,
     as_of_dt: datetime | None = None,
+    extra_dateobs: list[datetime] = (),
 ) -> list[dict[str, Any]]:
-    """Return confirmed GCN events enriched with GcnProperty, GcnEventExtraction, and Localization metadata."""
+    """Return confirmed GCN events, plus any in extra_dateobs, enriched with
+    GcnProperty, GcnEventExtraction, and Localization metadata."""
     gcn_obj_stmt = sa.select(GcnEventObj.dateobs).where(
         GcnEventObj.obj_id == obj_id,
         GcnEventObj.status == "confirmed",
@@ -692,6 +646,7 @@ def _get_confirmed_gcn_events(
     if as_of_dt is not None:
         gcn_obj_stmt = gcn_obj_stmt.where(GcnEventObj.created_at <= as_of_dt)
     confirmed_dateobs = list(session.scalars(gcn_obj_stmt).all())
+    confirmed_dateobs += [d for d in extra_dateobs if d not in confirmed_dateobs]
     if not confirmed_dateobs:
         return []
 
@@ -1547,8 +1502,13 @@ class SourcePublicationReportHandler(BaseHandler):
             catalog_annotations = _get_catalog_annotations(
                 obj_id, effective_group_ids, session, as_of_dt=as_of_dt
             )
-            duplicate_records = _inspect_duplicate_sources(
-                obj_id, source, effective_group_ids, session, as_of_dt=as_of_dt
+            duplicate_records = colocated_records(
+                obj_id,
+                source.get("ra"),
+                source.get("dec"),
+                effective_group_ids,
+                session,
+                as_of_dt=as_of_dt,
             )
             thumbnails = (
                 _get_thumbnails(obj_id, session) if body.include_cutout_plot else []
@@ -2174,3 +2134,127 @@ class SourcePublicationReportHandler(BaseHandler):
             )
 
         return self.success(data=record)
+
+
+def _naive_utc(value: str) -> datetime:
+    parsed = datetime.fromisoformat(value.strip().replace("Z", "+00:00"))
+    if parsed.tzinfo is not None:
+        parsed = parsed.astimezone(UTC).replace(tzinfo=None)
+    return parsed
+
+
+class SourcePublicationCheckHandler(BaseHandler):
+    @auth_or_token
+    async def post(self, obj_id: str, *, body: SourcePublicationCheckPostBody = None):
+        """
+        ---
+        summary: Check a draft circular or AstroNote against a source's records
+        description: |
+          Runs the deterministic pre-publication checks on a draft without
+          saving it or calling a model: redshifts and GRB names the records do
+          not support, "within" claims for a source outside an error circle, a
+          co-located record holding data this one lacks, and a first detection
+          from forced photometry called an alert. Uses every record the caller
+          can read.
+        tags:
+          - sources
+        responses:
+          200:
+            content:
+              application/json:
+                schema: Success
+          400:
+            content:
+              application/json:
+                schema: Error
+          404:
+            content:
+              application/json:
+                schema: Error
+        """
+        body = self.parse_body(SourcePublicationCheckPostBody)
+        try:
+            as_of_dt, _, as_of_iso = parse_as_of_cutoff(body.as_of)
+        except Exception as exc:
+            return self.error(f"Invalid as_of timestamp: {exc}", status=400)
+        try:
+            extra_dateobs = [_naive_utc(body.dateobs)] if body.dateobs else []
+        except ValueError as exc:
+            return self.error(f"Invalid dateobs: {exc}", status=400)
+
+        async with self.AsyncSession() as session:
+            try:
+                source = await get_source(
+                    obj_id=obj_id,
+                    user_id=self.associated_user_object.id,
+                    session=session,
+                    include_detection_stats=True,
+                    include_gcn_crossmatches=True,
+                )
+            except ValueError:
+                source = None
+        if source is None:
+            return self.error("Source not found", status=404)
+
+        with self.Session() as session:
+            photometry = get_photometry(
+                obj_id, [], [], session, created_before=as_of_dt
+            )
+            spectroscopy = get_spectroscopy(
+                obj_id, [], session, created_before=as_of_dt
+            )
+            classifications = get_classifications(
+                obj_id, [], session, created_before=as_of_dt
+            )
+            analyses, _ = _get_completed_analyses(
+                obj_id, [], session, include_plots=False, as_of_dt=as_of_dt
+            )
+            agent_comments = _get_agent_comments(obj_id, [], session, as_of_dt=as_of_dt)
+            catalog_annotations = _get_catalog_annotations(
+                obj_id, [], session, as_of_dt=as_of_dt
+            )
+            duplicate_records = colocated_records(
+                obj_id,
+                source.get("ra"),
+                source.get("dec"),
+                [],
+                session,
+                as_of_dt=as_of_dt,
+            )
+            gcn_events = _get_confirmed_gcn_events(
+                obj_id,
+                source,
+                session,
+                as_of_dt=as_of_dt,
+                extra_dateobs=extra_dateobs,
+            )
+
+        facts = await IOLoop.current().run_in_executor(
+            None,
+            lambda: extract_source_facts(
+                source,
+                photometry=photometry,
+                spectroscopy=spectroscopy,
+                classifications=classifications,
+                gcn_events=gcn_events,
+                analyses=analyses,
+                agent_comments=agent_comments,
+                annotations=catalog_annotations,
+                duplicate_records=duplicate_records,
+                as_of=as_of_iso,
+                include_summary=False,
+                include_curated_references=False,
+            ),
+        )
+        findings = run_deterministic_preflight(
+            body.channel, {"title": body.title, "body": body.text}, facts
+        )
+        return self.success(
+            data={
+                "obj_id": obj_id,
+                "findings": findings,
+                "n_blockers": sum(f["severity"] == "blocker" for f in findings),
+                "n_major": sum(f["severity"] == "major" for f in findings),
+                "facts_text": facts.get("facts_text"),
+            }
+        )

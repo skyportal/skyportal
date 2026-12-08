@@ -149,11 +149,13 @@ def test_mcp_tools_list(view_only_token):
         "get_gcn_event",
         "get_localization_offsets",
         "get_gcn_circulars",
+        "get_gcn_circular",
         "get_gcn_event_extractions",
         "get_gcn_event_comments",
         "post_gcn_event_comment",
         "get_publication_reports",
         "get_curated_references",
+        "check_publication_draft",
         "draft_or_review_gcn_circular",
         "draft_or_review_source_report",
         "review_tns_submission",
@@ -461,7 +463,10 @@ def test_mcp_tool_request_mapping():
         {"obj_id": "X", "includePhotometry": True},
         data={"id": "X", "groups": [{"id": 1}]},
     )
-    assert calls == [("GET", "/api/sources/X", {"includePhotometry": True}, None)]
+    assert calls == [
+        ("GET", "/api/sources/X", {"includePhotometry": True}, None),
+        ("GET", "/api/sources/X/colocated_records", None, None),
+    ]
     assert content == {"id": "X", "groups": [{"id": 1}]}
     calls, _ = run_tool("get_sources", {"ra": 1, "dec": 2, "radius": 0.1})
     assert calls[0][1] == "/api/sources"
@@ -1227,6 +1232,8 @@ READ_ONLY_POSTS = {
     "prepare_group_valency_draft",
     # cone-searches many positions in one body through /brokers/{id}/alerts
     "get_broker_alerts_at_positions",
+    # checks a draft's text against a source's records without saving it
+    "check_publication_draft",
 }
 
 
@@ -1771,3 +1778,146 @@ def test_a_result_without_a_window_is_left_alone():
     assert _with_window({"count": 3}, None, None) == {"count": 3}
     # Sorted previews return rows rather than a count; nothing to divide.
     assert "count_per_night" not in _with_window({"results": []}, 1.0, 2.0)["window"]
+
+
+def test_mcp_get_gcn_circulars_of_one_event(gcn_GW190814, view_only_token):
+    circular_id = 2_000_000_000 + uuid.uuid4().int % 1_000_000
+    DBSession().execute(
+        sa.update(GcnEvent)
+        .where(GcnEvent.id == gcn_GW190814.id)
+        .values(circulars={str(circular_id): "LIGO/Virgo S190814bv: Identification"})
+    )
+    DBSession().commit()
+
+    dateobs = gcn_GW190814.dateobs.isoformat()
+    status, data = _call("get_gcn_circulars", {"dateobs": dateobs}, view_only_token)
+    assert status == 200, data
+    assert [c["circular_id"] for c in data["result"]["structuredContent"]] == [
+        circular_id
+    ]
+
+    status, data = _call(
+        "get_gcn_circulars", {"dateobs": "2001-01-01T00:00:00"}, view_only_token
+    )
+    assert status == 200, data
+    assert data["result"]["structuredContent"] == []
+
+
+def test_mcp_get_gcn_circular_reads_the_stored_text(gcn_GW190814, view_only_token):
+    from skyportal.models import GcnCircular
+
+    circular_id = 2_000_000_000 + uuid.uuid4().int % 1_000_000
+    DBSession().add(
+        GcnCircular(
+            circular_id=circular_id,
+            dateobs=gcn_GW190814.dateobs,
+            event_id="LIGO/Virgo S190814bv",
+            subject="LIGO/Virgo S190814bv: Optical upper limits",
+            body="We observed the localization of S190814bv.",
+        )
+    )
+    DBSession().commit()
+
+    status, data = _call(
+        "get_gcn_circular", {"circular_id": circular_id}, view_only_token
+    )
+    assert status == 200, data
+    circular = data["result"]["structuredContent"]
+    assert circular["body"] == "We observed the localization of S190814bv."
+    assert circular["dateobs"].startswith("2019-08-14")
+
+    status, data = _call(
+        "get_gcn_circular", {"circular_id": circular_id + 1}, view_only_token
+    )
+    assert status == 200, data
+    assert data["result"]["isError"] is True
+    assert "not stored in SkyPortal" in data["result"]["content"][0]["text"]
+
+
+def test_mcp_names_the_richer_record_and_checks_drafts_against_it(
+    public_group, ztf_camera, upload_data_token, comment_token, view_only_token
+):
+    ra, dec = 100 + uuid.uuid4().int % 100_000 / 1000, 20.0
+    sparse_id = f"tns{uuid.uuid4().hex[:10]}"
+    rich_id = f"ZTF{uuid.uuid4().hex[:10]}"
+    for obj_id, offset in ((sparse_id, 0.0), (rich_id, 0.3 / 3600)):
+        status, data = api(
+            "POST",
+            "sources",
+            data={
+                "id": obj_id,
+                "ra": ra,
+                "dec": dec + offset,
+                "group_ids": [public_group.id],
+            },
+            token=upload_data_token,
+        )
+        assert status == 200, data
+    status, data = api(
+        "POST",
+        f"sources/{rich_id}/comments",
+        data={"text": "Afterglow of GRB 251205A, GCN 43020."},
+        token=comment_token,
+    )
+    assert status == 200, data
+    # Forced photometry detects it a day before the first alert does.
+    for mjd, filt, mag, origin in (
+        (59000.0, "ztfr", 19.9, "fp"),
+        (59001.0, "ztfg", 19.5, None),
+    ):
+        status, data = api(
+            "POST",
+            "photometry",
+            data={
+                "obj_id": rich_id,
+                "instrument_id": ztf_camera.id,
+                "mjd": mjd,
+                "filter": filt,
+                "mag": mag,
+                "magerr": 0.1,
+                "limiting_mag": 21.0,
+                "magsys": "ab",
+                "origin": origin,
+                "group_ids": [public_group.id],
+            },
+            token=upload_data_token,
+        )
+        assert status == 200, data
+
+    status, data = _call("get_sources", {"obj_id": sparse_id}, view_only_token)
+    assert status == 200, data
+    source = data["result"]["structuredContent"]
+    [record] = source["colocated_records"]
+    assert record["obj_id"] == rich_id
+    assert record["is_richer"] is True
+    assert (record["n_comments"], record["n_photometry"]) == (1, 2)
+    assert source["colocated_note"].startswith(f'{rich_id}, 0.3" away')
+
+    status, data = _call(
+        "check_publication_draft",
+        {
+            "obj_id": sparse_id,
+            "title": "GRB 251205A: ZTF counterpart",
+            "text": "No redshift, classification or comment is recorded.",
+        },
+        view_only_token,
+    )
+    assert status == 200, data
+    claims = [f["claim"] for f in data["result"]["structuredContent"]["findings"]]
+    assert any(rich_id in claim for claim in claims), claims
+
+    status, data = _call(
+        "check_publication_draft",
+        {
+            "obj_id": rich_id,
+            "title": "GRB 251205A: ZTF counterpart",
+            "text": "Its first alert detection was r = 19.9.",
+        },
+        view_only_token,
+    )
+    assert status == 200, data
+    check = data["result"]["structuredContent"]
+    assert "First detection called an alert detection" in [
+        f["claim"] for f in check["findings"]
+    ]
+    assert "(forced photometry, not an alert)" in check["facts_text"]

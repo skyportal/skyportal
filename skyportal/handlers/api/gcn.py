@@ -95,6 +95,7 @@ from ...models import (
     DefaultObservationPlanRequest,
     EventObservationPlan,
     GcnAssociationRule,
+    GcnCircular,
     GcnEvent,
     GcnEventAssociation,
     GcnEventExtraction,
@@ -565,11 +566,14 @@ async def post_gcn_circular(circular, session, window_hours=12):
     if event is None:
         return None
 
+    await store_gcn_circular(session, circular, event.dateobs)
+
     # JSONB keys are strings; keep the type stable so the membership test holds
     # across restarts and matches what TACH writes.
     key = str(circular_id)
     circulars = dict(event.circulars or {})
     if circulars.get(key) == subject and _alias_present(event, event_id):
+        await session.commit()
         return event.dateobs  # already recorded
 
     circulars[key] = subject
@@ -582,6 +586,45 @@ async def post_gcn_circular(circular, session, window_hours=12):
 
     await session.commit()
     return event.dateobs
+
+
+async def store_gcn_circular(session, circular, dateobs):
+    """Keep a circular's full text on the event it reports on.
+
+    ``circular`` is a record as GCN publishes it, on the Kafka stream and in
+    its archive. Storing it again updates the row in place. The caller commits.
+    Returns the row, or None for a record without a number.
+    """
+    try:
+        circular_id = int(circular.get("circularId"))
+    except (TypeError, ValueError):
+        return None
+    created_on = circular.get("createdOn")
+    values = {
+        "dateobs": dateobs,
+        "event_id": circular.get("eventId"),
+        "subject": circular.get("subject") or "",
+        "body": circular.get("body") or "",
+        "submitter": circular.get("submitter"),
+        "published_at": (
+            datetime.datetime.fromtimestamp(created_on / 1000, tz=datetime.UTC).replace(
+                tzinfo=None
+            )
+            if isinstance(created_on, int | float)
+            else None
+        ),
+        "format": circular.get("format"),
+    }
+    row = await session.scalar(
+        sa.select(GcnCircular).where(GcnCircular.circular_id == circular_id)
+    )
+    if row is None:
+        row = GcnCircular(circular_id=circular_id, **values)
+        session.add(row)
+    else:
+        for name, value in values.items():
+            setattr(row, name, value)
+    return row
 
 
 def _alias_present(event, event_id):
@@ -2133,6 +2176,9 @@ class GcnCircularsGetQuery(BaseModel):
     numPerPage: int = Field(
         default=10, ge=1, le=100, description="How many circulars, newest first."
     )
+    dateobs: str | None = Field(
+        default=None, description="Only circulars recorded on this event."
+    )
 
 
 class GcnEventCircularsHandler(BaseHandler):
@@ -2143,8 +2189,10 @@ class GcnEventCircularsHandler(BaseHandler):
         summary: Get the newest GCN circulars
         description: |
           The newest GCN circulars recorded on events the requester can read,
-          highest circular number first. A circular is recorded only once it
-          has been matched to an event in the database.
+          or on one event given its dateobs, highest circular number first. A
+          circular is recorded only once it has been matched to an event in
+          the database. This lists subjects; read a circular's text with
+          /api/gcn_circulars/{circular_id}.
         tags:
           - gcn events
         responses:
@@ -2158,6 +2206,10 @@ class GcnEventCircularsHandler(BaseHandler):
                 schema: Error
         """
         query = self.parse_query(GcnCircularsGetQuery)
+        try:
+            dateobs = arrow.get(query.dateobs).naive if query.dateobs else None
+        except (arrow.parser.ParserError, ValueError) as e:
+            return self.error(f"Invalid dateobs: {e}")
         entries = (
             sa.func.jsonb_each_text(GcnEvent.circulars)
             .table_valued("key", "value")
@@ -2165,6 +2217,8 @@ class GcnEventCircularsHandler(BaseHandler):
         )
         async with self.AsyncSession() as session:
             readable = GcnEvent.select(session.user_or_token, columns=[GcnEvent.id])
+            if dateobs is not None:
+                readable = readable.where(GcnEvent.dateobs == dateobs)
             rows = await session.execute(
                 sa.select(
                     entries.c.key, entries.c.value, GcnEvent.dateobs, GcnEvent.aliases
@@ -2188,6 +2242,54 @@ class GcnEventCircularsHandler(BaseHandler):
                     }
                     for key, subject, dateobs, aliases in rows
                 ]
+            )
+
+
+class GcnCircularHandler(BaseHandler):
+    @auth_or_token
+    async def get(self, circular_id):
+        """
+        ---
+        summary: Read one GCN circular
+        description: |
+          The full text of a circular stored in SkyPortal, with the event it
+          reports on. Circulars are stored as they are ingested, about events
+          already in the database.
+        tags:
+          - gcn events
+        parameters:
+          - in: path
+            name: circular_id
+            required: true
+            schema:
+              type: integer
+        responses:
+          200:
+            content:
+              application/json:
+                schema: Success
+          404:
+            content:
+              application/json:
+                schema: Error
+        """
+        circular_id = int(circular_id)
+        async with self.AsyncSession() as session:
+            circular = await session.scalar(
+                GcnCircular.select(session.user_or_token).where(
+                    GcnCircular.circular_id == circular_id
+                )
+            )
+            if circular is None:
+                return self.error(
+                    f"GCN circular {circular_id} is not stored in SkyPortal",
+                    status=404,
+                )
+            return self.success(
+                data={
+                    **circular.to_dict(),
+                    "url": f"https://gcn.nasa.gov/circulars/{circular_id}",
+                }
             )
 
 

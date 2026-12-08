@@ -74,6 +74,7 @@ from .classification import (
     ObjClassificationQueryHandler,
 )
 from .classification_queue import ClassificationQueueHandler
+from .colocated_records import SourceColocatedRecordsHandler
 from .color_mag import ObjColorMagHandler
 from .comment import CommentAttachmentHandler, CommentChannelHandler, CommentHandler
 from .comment_attachment import CommentAttachmentUpdateHandler
@@ -122,6 +123,7 @@ from .galaxy import (
 )
 from .gcn import (
     DefaultGcnTagHandler,
+    GcnCircularHandler,
     GcnEventAliasesHandler,
     GcnEventAssociationsHandler,
     GcnEventCatalogQueryHandler,
@@ -296,7 +298,10 @@ from .source_groups import SourceGroupsHandler
 from .source_interest import SourceInterestHandler, SourceInterestListHandler
 from .source_labels import SourceLabelsHandler
 from .source_position_search import SourcePositionSearchHandler
-from .source_publication_report import SourcePublicationReportHandler
+from .source_publication_report import (
+    SourcePublicationCheckHandler,
+    SourcePublicationReportHandler,
+)
 from .spatial_catalog import (
     SpatialCatalogASCIIFileHandler,
     SpatialCatalogContainmentHandler,
