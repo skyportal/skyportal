@@ -9,9 +9,25 @@ from sqlalchemy_utils.types.encrypted.encrypted_type import (
 )
 
 from baselayer.app.env import load_env
-from baselayer.app.models import Base
+from baselayer.app.models import Base, CustomUserAccessControl
 
 from .group import accessible_by_group_admins, accessible_by_group_members
+
+
+def _sync_link_read_access(cls, user_or_token):
+    # Peer-triggered endpoints hold tokens with "Sync peers" only (not System
+    # admin); they must be able to read the row they're acting on without
+    # being a member of the local partner group.
+    if "Sync peers" in user_or_token.permissions:
+        return sa.select(cls)
+    return accessible_by_group_members.select_accessible_rows(cls, user_or_token)
+
+
+def _sync_link_write_access(cls, user_or_token):
+    if "Sync peers" in user_or_token.permissions:
+        return sa.select(cls)
+    return accessible_by_group_admins.select_accessible_rows(cls, user_or_token)
+
 
 _, cfg = load_env()
 
@@ -52,8 +68,8 @@ class GroupSyncLink(Base):
 
     __tablename__ = "group_sync_links"
 
-    read = accessible_by_group_members
-    create = update = delete = accessible_by_group_admins
+    read = CustomUserAccessControl(_sync_link_read_access)
+    create = update = delete = CustomUserAccessControl(_sync_link_write_access)
 
     group_id = sa.Column(
         sa.ForeignKey("groups.id", ondelete="CASCADE"),

@@ -589,7 +589,7 @@ def _propose_and_accept(
         },
         token=token,
     )
-    assert status == 200
+    assert status == 200, data
     outgoing_id = data["data"]["id"]
     incoming_id = models.DBSession().scalar(
         sa.select(models.GroupSyncLink.id).where(
@@ -711,9 +711,92 @@ def test_adding_stream_with_comments_only_bot(
             data={"stream_id": public_stream.id},
             token=super_admin_token,
         )
-        assert status == 200
+        assert status == 200, data
         # Bot stays stream-less: comments syncs don't need stream access.
         assert not _has_stream(bot_id, public_stream.id)
+    finally:
+        _cleanup(peer_id, bot_id)
+
+
+def test_reject_after_failed_accept_revokes_bot(
+    super_admin_token, public_group, public_group_no_streams, public_stream
+):
+    # Accept persists bot_user_id before notifying the peer. If that call
+    # fails, the link stays pending_incoming with a live bot. Rejecting must
+    # then tear the bot down, otherwise the leftover group membership blocks
+    # adding streams to the group.
+    peer_id = _plug_self(super_admin_token)
+    group_id = public_group_no_streams.id
+    bot_id = None
+    try:
+        status, data = api(
+            "POST",
+            f"groups/{public_group.id}/sync_links",
+            data={
+                "peer_instance_id": peer_id,
+                "partner_group_id": group_id,
+                "data_types": ["comments"],
+            },
+            token=super_admin_token,
+        )
+        assert status == 200
+        outgoing_id = data["data"]["id"]
+        incoming_id = models.DBSession().scalar(
+            sa.select(models.GroupSyncLink.id).where(
+                models.GroupSyncLink.direction == "incoming",
+                models.GroupSyncLink.peer_instance_id == peer_id,
+                models.GroupSyncLink.remote_link_id == outgoing_id,
+            )
+        )
+
+        # Repoint the peer to an unreachable URL so accept's /accepted call
+        # fails after bot_user_id has been persisted.
+        good_url = models.DBSession().get(models.PeerInstance, peer_id).url
+        models.DBSession().execute(
+            sa.update(models.PeerInstance)
+            .where(models.PeerInstance.id == peer_id)
+            .values(url="http://127.0.0.1:1")
+        )
+        models.DBSession().commit()
+
+        status, _ = api(
+            "POST",
+            f"groups/{group_id}/sync_links/{incoming_id}/accept",
+            token=super_admin_token,
+        )
+        assert status == 400
+        models.DBSession().expire_all()
+        incoming = models.DBSession().get(models.GroupSyncLink, incoming_id)
+        assert incoming.state == "pending_incoming"
+        bot_id = incoming.bot_user_id
+        assert bot_id is not None
+
+        # Restore the peer URL so reject's /rejected call can reach the peer.
+        models.DBSession().execute(
+            sa.update(models.PeerInstance)
+            .where(models.PeerInstance.id == peer_id)
+            .values(url=good_url)
+        )
+        models.DBSession().commit()
+
+        status, _ = api(
+            "POST",
+            f"groups/{group_id}/sync_links/{incoming_id}/reject",
+            token=super_admin_token,
+        )
+        assert status == 200
+
+        models.DBSession().expire_all()
+        assert models.DBSession().get(models.User, bot_id).expiration_date is not None
+
+        # Leftover bot must no longer block stream additions.
+        status, _ = api(
+            "POST",
+            f"groups/{group_id}/streams",
+            data={"stream_id": public_stream.id},
+            token=super_admin_token,
+        )
+        assert status == 200
     finally:
         _cleanup(peer_id, bot_id)
 
