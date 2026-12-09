@@ -535,7 +535,8 @@ async def get_forced_photometry_request(handler, args):
         ),
         "classifications": _prop(
             "array",
-            'Classifications to filter on, e.g. ["Sitewide Taxonomy: Ia"]. '
+            "Classifications to filter on, each written 'taxonomy name: class', "
+            'e.g. ["Sitewide Taxonomy: Ia"]; a bare class is refused. '
             "When none match, existing_classifications lists the labels of the "
             "user's taxonomies that share a word with them.",
             items={"type": "string"},
