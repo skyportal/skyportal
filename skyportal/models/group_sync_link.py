@@ -25,6 +25,22 @@ STATES = (
 )
 DATA_TYPES = ("saved_sources", "comments", "filters", "classifications", "photometry")
 
+# ACLs each data type requires on the bot token. Keys must stay in sync with
+# DATA_TYPES; values must stay within the "Sync bot" role's ACLs in
+# model_util.py (a token's permissions are capped by its owner's).
+DATA_TYPE_ACLS = {
+    "saved_sources": ["Upload data"],
+    "comments": ["Comment"],
+    "classifications": ["Classify"],
+    "filters": ["Upload data"],
+    "photometry": [
+        "Upload data",
+        "Manage photometry",
+        "Manage instruments",
+        "Manage telescopes",
+    ],
+}
+
 
 class GroupSyncLink(Base):
     """One direction of group-to-group sync between two SkyPortal instances.

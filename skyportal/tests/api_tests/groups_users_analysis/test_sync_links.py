@@ -182,10 +182,8 @@ def test_sync_link_full_lifecycle(
         assert bot.is_bot is True
         role_ids = {r.id for r in bot.roles}
         assert "Sync bot" in role_ids
-        # Bot must inherit the partner group's streams, else filter sync would
-        # be refused on arrival (PR 5b).
-        partner_group = models.DBSession().get(models.Group, public_group2.id)
-        partner_stream_ids = {s.id for s in partner_group.streams}
+        # Comments-only link: bot must NOT inherit the group's streams
+        # (streams are only granted when 'filters' is in data_types).
         bot_stream_ids = {
             row.stream_id
             for row in models.DBSession()
@@ -196,7 +194,7 @@ def test_sync_link_full_lifecycle(
             )
             .all()
         }
-        assert partner_stream_ids <= bot_stream_ids
+        assert bot_stream_ids == set()
         bot_tokens = (
             models.DBSession()
             .scalars(
@@ -207,6 +205,9 @@ def test_sync_link_full_lifecycle(
             .all()
         )
         assert len(bot_tokens) == 1
+        # Token ACLs are narrowed to the link's data_types.
+        token_acl_ids = {acl.id for acl in bot_tokens[0].acls}
+        assert token_acl_ids == {"Comment"}
 
         status, data = api(
             "DELETE",

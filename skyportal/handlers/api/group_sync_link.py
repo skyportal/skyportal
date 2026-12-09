@@ -26,6 +26,7 @@ from ...models import (
     User,
     UserNotification,
 )
+from ...models.group_sync_link import DATA_TYPE_ACLS
 from ...utils.app import get_app_base_url
 from ...utils.peer_client import PeerCallError, peer_post_async
 from ..base import BaseHandler
@@ -319,10 +320,13 @@ class GroupSyncLinkAcceptHandler(BaseHandler):
                     link_id=link_id,
                     peer_name=peer.name,
                     sender_group_id=link.partner_group_id,
+                    data_types=link.data_types,
                 )
                 link.bot_user_id = bot_user_id
                 await session.commit()
-            token_value = _issue_bot_token(bot_user_id, link_id=link_id)
+            token_value = _issue_bot_token(
+                bot_user_id, link_id=link_id, data_types=link.data_types
+            )
 
             try:
                 await peer_post_async(
@@ -668,18 +672,25 @@ def _revoke_sync_bot(bot_user_id: int) -> None:
     _delete_bot_tokens(bot_user_id)
 
 
-def _sync_bot_ids(group_id: int):
-    return sa.select(GroupSyncLink.bot_user_id).where(
+def _sync_bot_ids(group_id: int, *, require_filters: bool = False):
+    stmt = sa.select(GroupSyncLink.bot_user_id).where(
         GroupSyncLink.group_id == group_id,
         GroupSyncLink.direction == "incoming",
         GroupSyncLink.state.in_(("pending_incoming", "active")),
         GroupSyncLink.bot_user_id.is_not(None),
     )
+    if require_filters:
+        # Streams only matter for bots whose link syncs filters; other links
+        # never need StreamUser rows on the bot.
+        stmt = stmt.where(GroupSyncLink.data_types.any("filters"))
+    return stmt
 
 
 async def grant_stream_to_sync_bots(session, group_id: int, stream_id: int) -> None:
     # Core insert: StreamUser.create is restricted.
-    bot_ids = (await session.scalars(_sync_bot_ids(group_id))).all()
+    bot_ids = (
+        await session.scalars(_sync_bot_ids(group_id, require_filters=True))
+    ).all()
     if not bot_ids:
         return
     if await session.scalar(sa.select(Stream.id).where(Stream.id == stream_id)) is None:
@@ -706,6 +717,7 @@ def _create_bot_user(
     link_id: int,
     peer_name: str,
     sender_group_id: int,
+    data_types: list[str],
 ) -> int:
     # Sync DBSession: creates a User row the caller has no model-level write
     # access to. Mirrors provision_skybot in model_util.py.
@@ -731,27 +743,32 @@ def _create_bot_user(
         session.add(
             GroupUser(user_id=bot.id, group_id=group_id, admin=False, can_save=True)
         )
-        # Grant the group's streams so the bot can create filters on them
+        # Grant the group's streams only when the link carries filters: that
+        # is the only data type that needs the bot to have StreamUser rows
         # (mirrors add_user_and_setup_groups in handlers/api/user.py).
-        group = session.get(Group, group_id)
-        if group is not None:
-            for stream in group.streams:
-                session.add(StreamUser(stream_id=stream.id, user_id=bot.id))
+        if "filters" in data_types:
+            group = session.get(Group, group_id)
+            if group is not None:
+                for stream in group.streams:
+                    session.add(StreamUser(stream_id=stream.id, user_id=bot.id))
         session.commit()
         return bot.id
 
 
-def _issue_bot_token(bot_user_id: int, *, link_id: int) -> str:
+def _issue_bot_token(bot_user_id: int, *, link_id: int, data_types: list[str]) -> str:
     # Sync DBSession: writes Token rows the caller has no model-level write
-    # access to. ACLs are derived from the role at runtime so
-    # model_util.role_acls stays the single source of truth.
+    # access to. The role caps what the token can carry (baselayer limits a
+    # token's permissions to its owner's); the link's data_types narrow it
+    # further so a comments-only link cannot upload photometry.
     with DBSession() as session:
         role = session.get(Role, SYNC_BOT_ROLE_NAME)
         if role is None:
             raise RuntimeError(
                 f"Role {SYNC_BOT_ROLE_NAME!r} is missing; run setup_permissions()."
             )
-        acl_ids = [acl.id for acl in role.acls]
+        role_acl_ids = {acl.id for acl in role.acls}
+    wanted = {acl for dt in data_types for acl in DATA_TYPE_ACLS.get(dt, [])}
+    acl_ids = sorted(wanted & role_acl_ids)
     return create_token(
         ACLs=acl_ids,
         user_id=bot_user_id,
