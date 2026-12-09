@@ -112,6 +112,7 @@ import {
   useGetAssociatedGcnsQuery,
   useGetSourcePositionQuery,
   useAddSourceViewMutation,
+  useConfirmSourceDuplicateMutation,
 } from "../../ducks/source";
 
 import PhotometryPlot from "../plot/PhotometryPlot";
@@ -330,6 +331,7 @@ const SourceContent = ({ source }: SourceContentProps) => {
 
   const [copyPhotometryDuplicate, setCopyPhotometryDuplicate] =
     useState<any>(null);
+  const [confirmSourceDuplicate] = useConfirmSourceDuplicateMutation();
   const [sendToDialogOpen, setSendToDialogOpen] = useState(false);
 
   // Needed for buttons that open popover menus, indicates where the popover should be anchored
@@ -831,16 +833,35 @@ const SourceContent = ({ source }: SourceContentProps) => {
                     testId="duplicate-obj"
                     action={
                       !isReadOnly && (
-                        <Button
-                          size="small"
-                          variant="outlined"
-                          color="inherit"
-                          name={`copySourceButton${duplicate.obj_id}`}
-                          onClick={() => setCopyPhotometryDuplicate(duplicate)}
-                          sx={{ textTransform: "none", py: 0 }}
-                        >
-                          Copy photometry here
-                        </Button>
+                        <>
+                          <Button
+                            size="small"
+                            variant="outlined"
+                            color="inherit"
+                            name={`confirmDuplicateButton${duplicate.obj_id}`}
+                            onClick={() =>
+                              confirmSourceDuplicate({
+                                id: source.id,
+                                duplicateId: duplicate.obj_id,
+                              })
+                            }
+                            sx={{ textTransform: "none", py: 0 }}
+                          >
+                            Confirm same object
+                          </Button>
+                          <Button
+                            size="small"
+                            variant="outlined"
+                            color="inherit"
+                            name={`copySourceButton${duplicate.obj_id}`}
+                            onClick={() =>
+                              setCopyPhotometryDuplicate(duplicate)
+                            }
+                            sx={{ textTransform: "none", py: 0 }}
+                          >
+                            Copy photometry here
+                          </Button>
+                        </>
                       )
                     }
                   />
