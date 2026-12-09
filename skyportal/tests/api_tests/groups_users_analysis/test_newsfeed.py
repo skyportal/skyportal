@@ -4,7 +4,7 @@ import sqlalchemy as sa
 from tdtax import __version__, taxonomy
 
 from skyportal.model_util import create_token, delete_token
-from skyportal.models import DBSession, Role
+from skyportal.models import DBSession, Role, Spectrum
 from skyportal.tests import api
 from skyportal.tests.fixtures import UserFactory
 
@@ -84,6 +84,8 @@ def test_newsfeed_hides_bot_spectra(
         assert user.id in uploaders
         assert bot_id not in uploaders
     finally:
+        DBSession().execute(sa.delete(Spectrum).where(Spectrum.owner_id == bot_id))
+        DBSession().commit()
         delete_token(bot_token)
         UserFactory.teardown(bot_id)
 
