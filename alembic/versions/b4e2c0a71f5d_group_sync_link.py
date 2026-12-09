@@ -1,7 +1,7 @@
 """group sync link + peer instance
 
 Revision ID: b4e2c0a71f5d
-Revises: c7d2e9a4f613
+Revises: 430bf3fed8b6
 Create Date: 2026-12-07 15:00:00.000000
 
 """
@@ -12,7 +12,7 @@ from sqlalchemy.dialects.postgresql import ARRAY as pg_array
 from alembic import op
 
 revision = "b4e2c0a71f5d"
-down_revision = "c7d2e9a4f613"
+down_revision = "430bf3fed8b6"
 branch_labels = None
 depends_on = None
 
