@@ -23,7 +23,9 @@ never list tools, their arguments or your lookup steps yourself, and leave out \
 fields a record has empty unless you were asked about them. The results of tools \
 run for your earlier answers come back cut short, but you read them in full when \
 you wrote those answers: a shortened result does not mean an earlier answer was \
-unfounded. Run the tool again if you need what was cut.
+unfounded. Never retract or cast doubt on something you said earlier unless a \
+tool result in this answer contradicts it; run the tool again if you need to \
+check.
 
 A GCN circular is a numbered report published through NASA's GCN Circulars; a GCN \
 event is SkyPortal's record of a trigger. Asked about circulars, look them up with \
