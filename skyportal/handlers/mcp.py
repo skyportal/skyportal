@@ -2727,7 +2727,10 @@ def _expr_comparisons(node, found=None):
                             if isinstance(o, str) and o.startswith("$")
                         ]
                         # Two fields of the same alert is what $expr is for.
-                        if len(fields) == 1:
+                        if (
+                            len(fields) == 1
+                            and sum(bool(_field_paths(o)) for o in operands) == 1
+                        ):
                             found.append((fields[0], op, operands))
             _expr_comparisons(value, found)
     elif isinstance(node, list):
@@ -2744,6 +2747,7 @@ def _as_query_operator(field, op, operands):
 
 
 _ARITHMETIC = ("$subtract", "$add", "$multiply", "$divide", "$abs", "$mod")
+_ELEMENT_OPERATORS = ("$filter", "$map", "$reduce")
 # Which operand a comparison lets through when it is null.
 _NULL_PASSES_AT = {"$lt": 0, "$lte": 0, "$gt": 1, "$gte": 1}
 _REQUIRING = ("$exists", "$gt", "$gte", "$lt", "$lte", "$eq", "$in")
@@ -2766,7 +2770,7 @@ def _expr_operand_pairs(node, in_expr=False):
             if in_expr and key in _COMPARISONS and isinstance(value, list):
                 if len(value) == 2:
                     yield key, value
-            else:
+            elif key not in _ELEMENT_OPERATORS:
                 yield from _expr_operand_pairs(value, in_expr or key == "$expr")
     elif isinstance(node, list):
         for item in node:
