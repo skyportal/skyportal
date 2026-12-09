@@ -7,13 +7,16 @@ import DialogContent from "@mui/material/DialogContent";
 import DialogTitle from "@mui/material/DialogTitle";
 import IconButton from "@mui/material/IconButton";
 import Tooltip from "@mui/material/Tooltip";
+import { alpha } from "@mui/material/styles";
 import AddIcon from "@mui/icons-material/Add";
+import CheckIcon from "@mui/icons-material/Check";
 import DeleteIcon from "@mui/icons-material/Delete";
 import EditIcon from "@mui/icons-material/Edit";
 import StarIcon from "@mui/icons-material/Star";
 import StarBorderIcon from "@mui/icons-material/StarBorder";
 import { GridColDef } from "@mui/x-data-grid";
 
+import Button from "../Button";
 import ExpandableCell from "../ExpandableCell";
 import StyledDataGrid, { DataGridToolbar } from "../StyledDataGrid";
 import { useGetFiltersQuery } from "../../ducks/filter";
@@ -90,10 +93,10 @@ const ScanningProfilesList = ({
   const closeForm = () => setFormOpen(false);
   const updateProfiles = (scanningProfiles: any[]) =>
     updateUserPreferences({ scanningProfiles });
+  const isInUse = (row: any) => selectedScanningProfile?.name === row.name;
   const deleteProfile = (row: any) => {
     updateProfiles(profiles.filter((_profile, i) => i !== row.id));
-    if (selectedScanningProfile?.name === row.name)
-      setSelectedScanningProfile(null);
+    if (isInUse(row)) setSelectedScanningProfile(null);
   };
 
   const columns: GridColDef[] = [
@@ -133,10 +136,24 @@ const ScanningProfilesList = ({
       flex: 1,
       minWidth: 140,
       renderCell: ({ row }) => (
-        <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
+        <Box
+          sx={{
+            display: "flex",
+            flexWrap: "wrap",
+            alignItems: "center",
+            gap: 1,
+          }}
+        >
           {row.name}
-          {selectedScanningProfile?.name === row.name && (
-            <Chip size="small" color="primary" label="loaded" />
+          {isInUse(row) && (
+            <Tooltip title="Its settings are applied to the current search">
+              <Chip
+                size="small"
+                color="primary"
+                icon={<CheckIcon />}
+                label="In use"
+              />
+            </Tooltip>
           )}
         </Box>
       ),
@@ -239,29 +256,52 @@ const ScanningProfilesList = ({
     {
       field: "manage",
       headerName: "",
-      width: 100,
-      renderCell: ({ row }) =>
-        !isReadOnly && (
-          <Box sx={{ display: "flex", alignItems: "center", height: "100%" }}>
-            <Tooltip title="Edit">
-              <IconButton
+      width: 170,
+      renderCell: ({ row }) => (
+        <Box sx={{ display: "flex", alignItems: "center" }}>
+          <Tooltip
+            title={
+              isInUse(row) ? "" : "Apply this profile's settings to the search"
+            }
+          >
+            <span>
+              <Button
                 size="small"
-                onClick={() => openForm(profiles[row.id])}
+                variant="outlined"
+                disabled={isInUse(row)}
+                onClick={() => {
+                  setSelectedScanningProfile(profiles[row.id]);
+                  onClose();
+                }}
+                sx={{ mr: 1 }}
               >
-                <EditIcon />
-              </IconButton>
-            </Tooltip>
-            <Tooltip title="Delete">
-              <IconButton
-                size="small"
-                color="error"
-                onClick={() => deleteProfile(row)}
-              >
-                <DeleteIcon />
-              </IconButton>
-            </Tooltip>
-          </Box>
-        ),
+                Load
+              </Button>
+            </span>
+          </Tooltip>
+          {!isReadOnly && (
+            <>
+              <Tooltip title="Edit">
+                <IconButton
+                  size="small"
+                  onClick={() => openForm(profiles[row.id])}
+                >
+                  <EditIcon />
+                </IconButton>
+              </Tooltip>
+              <Tooltip title="Delete">
+                <IconButton
+                  size="small"
+                  color="error"
+                  onClick={() => deleteProfile(row)}
+                >
+                  <DeleteIcon />
+                </IconButton>
+              </Tooltip>
+            </>
+          )}
+        </Box>
+      ),
     },
   ];
 
@@ -272,7 +312,13 @@ const ScanningProfilesList = ({
         rows={profiles.map((profile, id) => ({ ...profile, id }))}
         columns={columns}
         getRowHeight={() => "auto"}
-        sx={{ "& .MuiDataGrid-cell": { py: 0.5 } }}
+        getRowClassName={({ row }: any) => (isInUse(row) ? "in-use" : "")}
+        sx={{
+          "& .MuiDataGrid-cell": { py: 0.5 },
+          "& .in-use": {
+            bgcolor: (theme: any) => alpha(theme.palette.primary.main, 0.06),
+          },
+        }}
         disableColumnFilter
         disableColumnSorting
         slots={{ toolbar: ScanningProfilesToolbar }}
