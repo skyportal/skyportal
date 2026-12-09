@@ -1,22 +1,21 @@
 import { useState } from "react";
 import type { MouseEvent } from "react";
 import Dialog from "@mui/material/Dialog";
+import DialogActions from "@mui/material/DialogActions";
 import DialogContent from "@mui/material/DialogContent";
 import DialogTitle from "@mui/material/DialogTitle";
-import Checkbox from "@mui/material/Checkbox";
 import ButtonGroup from "@mui/material/ButtonGroup";
-import FormControlLabel from "@mui/material/FormControlLabel";
 import ArrowDropDownIcon from "@mui/icons-material/ArrowDropDown";
 import Menu from "@mui/material/Menu";
 import MenuItem from "@mui/material/MenuItem";
 import Tooltip from "@mui/material/Tooltip";
-import { Controller, useForm } from "react-hook-form";
 import { showNotification } from "baselayer/components/Notifications";
 import { useAppDispatch } from "../../types/hooks";
 import Button from "../Button";
 
 import { useSaveSourceMutation } from "../../ducks/source";
 import FormValidationError from "../FormValidationError";
+import GroupCheckboxList from "../group/GroupCheckboxList";
 
 interface GroupOption {
   id: number;
@@ -50,19 +49,14 @@ const SaveCandidateButton = ({
   const [saveSource, { isLoading }] = useSaveSourceMutation();
   const [dialogOpen, setDialogOpen] = useState(false);
   const [menuAnchor, setMenuAnchor] = useState<HTMLElement | null>(null);
+  const [selected, setSelected] = useState<number[]>([]);
+  const [showError, setShowError] = useState(false);
 
-  const {
-    handleSubmit,
-    reset,
-    control,
-    formState: { errors },
-  } = useForm({
-    values: {
-      group_ids: userGroups.map((group) =>
-        filterGroups.some((g) => g.id === group.id),
-      ),
-    },
-  });
+  const openDialog = () => {
+    setSelected(filterGroups.map((group) => group.id));
+    setShowError(false);
+    setDialogOpen(true);
+  };
 
   const save = async (group_ids: number[]) => {
     if (isLoading) return false;
@@ -81,13 +75,13 @@ const SaveCandidateButton = ({
     return true;
   };
 
-  const onSubmit = handleSubmit(async ({ group_ids }) => {
-    const selected = userGroups.filter((_, i) => group_ids[i]);
-    if (await save(selected.map((g) => g.id))) {
-      reset();
+  const onSubmit = async () => {
+    if (selected.length === 0) {
+      setShowError(true);
+    } else if (await save(selected)) {
       setDialogOpen(false);
     }
-  });
+  };
 
   const quickSave = filterGroups.length > 0;
   const groupName = (group: GroupOption) => group.nickname || group.name;
@@ -98,7 +92,7 @@ const SaveCandidateButton = ({
           onClick: () => save([group.id]),
         }))
       : []),
-    { label: "Choose groups", onClick: () => setDialogOpen(true) },
+    { label: "Other...", onClick: openDialog },
   ];
 
   return (
@@ -117,9 +111,7 @@ const SaveCandidateButton = ({
         >
           <Button
             onClick={() =>
-              quickSave
-                ? save(filterGroups.map((g) => g.id))
-                : setDialogOpen(true)
+              quickSave ? save(filterGroups.map((g) => g.id)) : openDialog()
             }
             name={`initialSaveCandidateButton${candidate.id}`}
             data-testid={`saveCandidateButton_${candidate.id}`}
@@ -165,42 +157,25 @@ const SaveCandidateButton = ({
       <Dialog open={dialogOpen} onClose={() => setDialogOpen(false)}>
         <DialogTitle>Select one or more groups:</DialogTitle>
         <DialogContent>
-          <form onSubmit={onSubmit}>
-            {errors.group_ids && (
-              <FormValidationError message="Select at least one group." />
-            )}
-            {userGroups.map((userGroup, idx) => (
-              <FormControlLabel
-                key={userGroup.id}
-                label={userGroup.name}
-                control={
-                  <Controller
-                    name={`group_ids.${idx}`}
-                    control={control}
-                    rules={{
-                      validate: (_, { group_ids }) => group_ids.some(Boolean),
-                    }}
-                    render={({ field: { onChange, value } }) => (
-                      <Checkbox
-                        checked={value}
-                        onChange={(_, checked) => onChange(checked)}
-                        data-testid={`saveCandGroupCheckbox-${userGroup.id}`}
-                      />
-                    )}
-                  />
-                }
-              />
-            ))}
-            <Button
-              secondary
-              type="submit"
-              name={`finalSaveCandidateButton${candidate.id}`}
-              sx={{ display: "flex", mx: "auto" }}
-            >
-              Save
-            </Button>
-          </form>
+          {showError && (
+            <FormValidationError message="Select at least one group." />
+          )}
+          <GroupCheckboxList
+            groups={userGroups}
+            selected={selected}
+            onChange={setSelected}
+          />
         </DialogContent>
+        <DialogActions>
+          <Button onClick={() => setDialogOpen(false)}>Cancel</Button>
+          <Button
+            secondary
+            onClick={onSubmit}
+            name={`finalSaveCandidateButton${candidate.id}`}
+          >
+            Save
+          </Button>
+        </DialogActions>
       </Dialog>
     </>
   );

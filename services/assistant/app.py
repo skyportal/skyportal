@@ -2,6 +2,7 @@
 
 import json
 import re
+import threading
 import time
 import uuid
 from datetime import datetime
@@ -469,7 +470,7 @@ def answer(
                     "content": condense(
                         lift_active_pipeline(result),
                         RESULT_BUDGET,
-                        keep=("active_pipeline",),
+                        keep=("active_pipeline", "colocated_note", "colocated_records"),
                     ),
                 }
             )
@@ -745,10 +746,10 @@ def already_answered(session, message):
 
 
 def conversation_of(session, user_id, channel, up_to_id=None):
-    """The conversation as it stood when `up_to_id` was asked.
+    """The conversation up to `up_to_id`, which comes last.
 
-    Anything written afterwards, including an earlier failure's apology, is not
-    context for this answer.
+    The answers already written to earlier questions are part of it, even those
+    written after `up_to_id` was asked; questions asked after it are not.
     """
     query = sa.select(AssistantMessage).where(
         AssistantMessage.user_id == user_id,
@@ -756,11 +757,13 @@ def conversation_of(session, user_id, channel, up_to_id=None):
         if channel
         else AssistantMessage.channel.is_(None),
     )
+    order = [AssistantMessage.created_at]
     if up_to_id is not None:
-        query = query.where(AssistantMessage.id <= up_to_id)
-    messages = (
-        session.scalars(query.order_by(AssistantMessage.created_at)).unique().all()
-    )
+        query = query.where(
+            sa.or_(AssistantMessage.id <= up_to_id, AssistantMessage.system.is_(True))
+        )
+        order.insert(0, AssistantMessage.id == up_to_id)
+    messages = session.scalars(query.order_by(*order)).unique().all()
     return [
         {
             "text": message.text,
@@ -908,7 +911,26 @@ def permitted_task_query(session, query_id, bot_id, context_type, context_id):
     return query if session.scalar(target.limit(1)) is not None else None
 
 
+CHANNEL_LOCKS = {}
+
+
 def respond(message_id):
+    """Answer a message once the earlier ones of its chat have their answers."""
+    with DBSession() as session:
+        asked = session.execute(
+            sa.select(
+                AssistantMessage.user_id,
+                AssistantMessage.channel,
+                AssistantMessage.run_status,
+            ).where(AssistantMessage.id == message_id)
+        ).first()
+    if asked is None or asked.run_status is not None:
+        return answer_message(message_id)
+    with CHANNEL_LOCKS.setdefault((asked.user_id, asked.channel), threading.Lock()):
+        answer_message(message_id)
+
+
+def answer_message(message_id):
     session_context_id.set(uuid.uuid4().hex)
     try:
         with DBSession() as session:

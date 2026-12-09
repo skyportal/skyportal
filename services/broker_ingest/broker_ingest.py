@@ -16,6 +16,7 @@ Enable with `brokers.ingest_enabled: true` in the config.
 import asyncio
 import sys
 import time
+from datetime import timedelta
 
 import sqlalchemy as sa
 
@@ -23,7 +24,9 @@ from baselayer.app import models as baselayer_models
 from baselayer.app.env import load_env
 from baselayer.app.models import init_db
 from baselayer.log import make_log
-from skyportal.models import Broker
+from skyportal.broker_apis.boom import link_position_counterparts
+from skyportal.models import Broker, Source, User
+from skyportal.utils.naive_datetime import utcnow_naive
 from skyportal.utils.services import check_loaded
 
 env, cfg = load_env()
@@ -44,6 +47,9 @@ for _arg in sys.argv[1:]:
 RESCAN_INTERVAL = 60  # seconds
 
 MAX_RETRY_INTERVAL = 3600  # seconds, ceiling on the wait between two attempts
+
+COUNTERPARTS_INTERVAL_SECONDS = 60
+COUNTERPARTS_LOOKBACK = timedelta(minutes=10)
 
 
 async def _run_broker(broker, stop):
@@ -141,10 +147,65 @@ async def _run_loop():
         await asyncio.sleep(RESCAN_INTERVAL)
 
 
+async def _link_counterparts_loop():
+    linked = {}
+    since = utcnow_naive() - COUNTERPARTS_LOOKBACK
+    while True:
+        next_since = utcnow_naive() - COUNTERPARTS_LOOKBACK
+        linked = {obj_id: at for obj_id, at in linked.items() if at >= since}
+        try:
+            async with baselayer_models.async_plain_session_factory() as session:
+                user = await session.scalar(sa.select(User).where(User.id == 1))
+                brokers = (
+                    await session.scalars(
+                        sa.select(Broker).where(
+                            Broker.broker_classname == "BOOMBROKER",
+                            Broker.active.is_(True),
+                            Broker.ingest.is_(True),
+                        )
+                    )
+                ).all()
+                for broker in brokers:
+                    session.expunge(broker)
+                saves = (
+                    await session.execute(
+                        sa.select(Source.obj_id, sa.func.max(Source.saved_at))
+                        .where(Source.active.is_(True), Source.saved_at >= since)
+                        .group_by(Source.obj_id)
+                    )
+                ).all()
+                for obj_id, saved_at in saves:
+                    if linked.get(obj_id) == saved_at:
+                        continue
+                    linked[obj_id] = saved_at
+                    try:
+                        found = await link_position_counterparts(
+                            obj_id, brokers, session, user
+                        )
+                        if found:
+                            log(f"linked {obj_id} to {', '.join(sorted(found))}")
+                    except Exception as e:
+                        await session.rollback()
+                        await session.refresh(user)
+                        log(f"could not link {obj_id} to its counterparts: {e}")
+        except Exception as e:
+            log(f"counterpart linking failed: {e}")
+        else:
+            since = next_since
+        await asyncio.sleep(COUNTERPARTS_INTERVAL_SECONDS)
+
+
+async def _main():
+    loops = [_run_loop()]
+    if _PROCESS_INDEX == 0:
+        loops.append(_link_counterparts_loop())
+    await asyncio.gather(*loops)
+
+
 @check_loaded(logger=log)
 def service(*args, **kwargs):
     log(f"broker_ingest process {_PROCESS_INDEX} starting")
-    asyncio.run(_run_loop())
+    asyncio.run(_main())
 
 
 if __name__ == "__main__":

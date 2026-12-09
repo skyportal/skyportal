@@ -506,9 +506,9 @@ def _fetch_sso_history(broker, survey, designation):
     survey stamps on the detection. Queries the indexed raw field
     (``candidate.ssnamenr``); the stored candidate already carries the same
     ``psfFlux`` the Kafka path does, so the points flow through the shared save
-    transform unchanged. ZTF only for now — LSST designations live on the aux
-    collection and are not yet populated upstream. Returns [] on any failure so
-    a backfill hiccup never drops the triggering alert.
+    transform unchanged. ZTF only: an LSST moving object keeps one objectId
+    across visits, so its alerts already carry the whole light curve. Returns []
+    on any failure so a backfill hiccup never drops the triggering alert.
     """
     if survey != "ZTF":
         return []
@@ -762,6 +762,76 @@ async def link_saved_counterparts(broker, session, user):
     return n_linked
 
 
+COUNTERPART_RADIUS_ARCSEC = 2.0
+
+
+async def link_position_counterparts(obj_id, brokers, session, user):
+    """Link ``obj_id`` to the objs within ``COUNTERPART_RADIUS_ARCSEC`` of it: those
+    already in the database, and those ``brokers`` detected, which are ingested."""
+    import asyncio
+
+    import conesearch_alchemy as ca
+    import sqlalchemy as sa
+
+    from ..models import Obj
+    from ._save import associate_super_obj
+
+    obj = await session.scalar(sa.select(Obj).where(Obj.id == obj_id))
+    if obj is None or obj.is_roid:
+        return set()
+    ra, dec = obj.ra, obj.dec
+    counterparts = set(
+        await session.scalars(
+            sa.select(Obj.id).where(
+                Obj.within(ca.Point(ra=ra, dec=dec), COUNTERPART_RADIUS_ARCSEC / 3600),
+                Obj.id != obj_id,
+                Obj.is_roid.isnot(True),
+            )
+        )
+    )
+    for broker in brokers:
+        for survey in BOOMBROKER.configured_surveys(broker.altdata):
+            try:
+                alerts = await asyncio.to_thread(
+                    BOOMBROKER.query_alerts,
+                    broker,
+                    None,
+                    survey=survey,
+                    ra=ra,
+                    dec=dec,
+                    radius=COUNTERPART_RADIUS_ARCSEC,
+                    permissions=None,
+                )
+            except Exception as e:
+                log(f"{survey} cone search around {obj_id} failed: {e}")
+                continue
+            match_ids = {str(a["objectId"]) for a in alerts or [] if a.get("objectId")}
+            for match_id in match_ids - {obj_id}:
+                try:
+                    data = await asyncio.to_thread(
+                        BOOMBROKER.get_alert,
+                        broker,
+                        match_id,
+                        None,
+                        survey=survey,
+                        permissions=None,
+                    )
+                except Exception as e:
+                    log(f"{survey}/{match_id} fetch failed: {e}")
+                    continue
+                if not data:
+                    continue
+                if await _ingest_counterpart(broker, survey, data, session, user):
+                    await session.commit()
+                    counterparts.add(match_id)
+                else:
+                    await session.rollback()
+                    await session.refresh(user)
+    await associate_super_obj(session, obj_id, counterparts)
+    await session.commit()
+    return counterparts
+
+
 _CATALOGS_TTL = timedelta(hours=1)
 # base_url -> (catalog_names, expiry); the reference-catalog list is stable, so
 # cache it to avoid hitting /catalogs on every cross-match.
@@ -998,8 +1068,22 @@ class BOOMBROKER(BrokerAPI):
                 match = {"_id": int(candid) if str(candid).isdigit() else candid}
             elif survey == "ZTF":
                 match = {"candidate.ssnamenr": designation}
+            elif survey == "LSST":
+                objects = _request(
+                    broker,
+                    "POST",
+                    "queries/find",
+                    json={
+                        "catalog_name": "LSST_alerts_aux",
+                        "filter": {"designation": designation},
+                        "projection": {"_id": 1},
+                    },
+                )
+                match = {"objectId": {"$in": [o["_id"] for o in objects or []]}}
             else:
-                raise ValueError("Search by designation is only available for ZTF.")
+                raise ValueError(
+                    "Search by designation is only available for ZTF and LSST."
+                )
             result = _request(
                 broker,
                 "POST",

@@ -4,6 +4,7 @@
  */
 import { skyportalApi } from "../api/skyportalApi";
 import type {
+  AtelPayload,
   GcnCircularArchetype,
   GcnCircularPayload,
   PublicationReview,
@@ -13,6 +14,7 @@ import type {
 } from "./publicationReports";
 
 export type {
+  AtelPayload,
   GcnCircularArchetype,
   GcnCircularPayload,
   PublicationReportDraft,
@@ -184,6 +186,8 @@ export interface ValencyDraftResponse {
     | "dry_run"
     | "publish"
     | "submit_gcn"
+    | "record_astronote"
+    | "record_atel"
     | "resolve_integrity";
   draft: ValencyDraft;
   facts: {
@@ -200,6 +204,13 @@ export interface ValencyDraftResponse {
   review?: PublicationReview | null;
   review_gate?: PublicationReviewGate | null;
   gcn_circular?: GcnCircularPayload | null;
+  atel?: AtelPayload | null;
+  recorded_atel?: {
+    atel_id: number;
+    atel_label: string;
+    url: string;
+    title?: string;
+  };
   filename: string;
   dir_name: string;
   size_bytes: number;
@@ -223,7 +234,14 @@ export interface ValencyDraftResponse {
 
 export interface ValencyActionPayload {
   action:
-    "draft" | "review" | "export" | "dry_run" | "publish" | "resolve_integrity";
+    | "draft"
+    | "review"
+    | "export"
+    | "dry_run"
+    | "publish"
+    | "record_astronote"
+    | "record_atel"
+    | "resolve_integrity";
   group_ids?: number[];
   stream_ids?: number[];
   include_photometry?: boolean;
@@ -247,6 +265,11 @@ export interface ValencyActionPayload {
     "auto" | "fast_transient" | "classification" | "followup";
   source_group?: string;
   fetch_live_tns_astronotes?: boolean;
+  atel_ref?: string;
+  atel_wavebands?: string[];
+  atel_subjects?: string[];
+  atel_link_url?: string;
+  atel_link_title?: string;
   include_lightcurve_plot?: boolean;
   include_color_panel?: boolean;
   include_cutout_plot?: boolean;
@@ -319,6 +342,8 @@ export interface ValencyReportPayload {
     | "dry_run"
     | "publish"
     | "submit_gcn"
+    | "record_astronote"
+    | "record_atel"
     | "resolve_integrity";
   use_assistant?: boolean;
   include_literature?: boolean;
@@ -338,6 +363,11 @@ export interface ValencyReportPayload {
   classification_filter?: string;
   author_notes?: string;
   hub_token?: string;
+  atel_ref?: string;
+  atel_wavebands?: string[];
+  atel_subjects?: string[];
+  atel_link_url?: string;
+  atel_link_title?: string;
   draft_override?: {
     title: string;
     abstract: string;
@@ -363,7 +393,14 @@ export interface ValencyReportDraft {
 
 export interface ValencyReportResponse {
   action:
-    "draft" | "review" | "export" | "dry_run" | "publish" | "resolve_integrity";
+    | "draft"
+    | "review"
+    | "export"
+    | "dry_run"
+    | "publish"
+    | "record_astronote"
+    | "record_atel"
+    | "resolve_integrity";
   draft: ValencyReportDraft;
   facts: {
     facts_lines: string[];
@@ -376,6 +413,13 @@ export interface ValencyReportResponse {
   review?: PublicationReview | null;
   review_gate?: PublicationReviewGate | null;
   gcn_circular?: GcnCircularPayload | null;
+  atel?: AtelPayload | null;
+  recorded_atel?: {
+    atel_id: number;
+    atel_label: string;
+    url: string;
+    title?: string;
+  };
   has_sample_grid?: boolean;
   filename: string;
   dir_name: string;

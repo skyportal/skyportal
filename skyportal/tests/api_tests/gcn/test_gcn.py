@@ -158,6 +158,46 @@ def test_gcn_Fermi(super_admin_token, view_only_token):
     assert status == 200
 
 
+def test_gcn_Fermi_final_position_keeps_its_cone_until_the_map(super_admin_token):
+    datafile = (
+        f"{os.path.dirname(__file__)}/../../data/GRB180116A_Fermi_GBM_Gnd_Pos.xml"
+    )
+    with open(datafile) as fid:
+        payload = fid.read()
+    for old, new in [
+        ('value="112"', 'value="115"'),
+        (
+            "http://gcn.gsfc.nasa.gov/notices_f/gbm_gnd_loc_map_537755817.fits",
+            "/nonexistent/glg_locplot_all_bn180119133_v00.png",
+        ),
+        ("537755817", "538024366"),
+        ("2018-01-16T00:36:52.81", "2018-01-19T03:12:41.27"),
+    ]:
+        payload = payload.replace(old, new)
+
+    dateobs = "2018-01-19 03:12:41"
+    post_gcn_event_if_missing(dateobs, super_admin_token, event_data={"xml": payload})
+
+    status, data = api(
+        "GET",
+        f"localization/{dateobs}/name/214.74000_28.14000_11.19000",
+        token=super_admin_token,
+    )
+    assert status == 200, data
+
+    status, data = api("GET", f"gcn_event/{dateobs}", token=super_admin_token)
+    assert status == 200, data
+    [notice] = data["data"]["gcn_notices"]
+    assert notice["notice_type"] == "FERMI_GBM_FIN_POS"
+    assert notice["localization_ingested"] is False
+
+    status, data = api(
+        "POST", f"localization/{dateobs}/notice/{notice['id']}", token=super_admin_token
+    )
+    assert status == 404
+    assert "available (yet)" in data["message"]
+
+
 def test_gcn_from_moc(super_admin_token):
     name = str(uuid.uuid4())
     post_data = {
@@ -981,18 +1021,24 @@ def test_post_gcn_circular(super_admin_token):
         "eventId": designation,
         "subject": "Test circular",
         "body": f"Trigger {trigger_id}",
+        "submitter": "A. Observer at Somewhere",
+        "createdOn": 1765099730768,
+        "format": "text/markdown",
     }
     result = {}
 
-    async def run():
-        async with models.async_plain_session_factory() as session:
-            user = await session.scalar(sa.select(User).where(User.id == 1))
-            session.user_or_token = user
-            result["dateobs"] = await post_gcn_circular(circular, session)
+    def post(record):
+        async def run():
+            async with models.async_plain_session_factory() as session:
+                user = await session.scalar(sa.select(User).where(User.id == 1))
+                session.user_or_token = user
+                result["dateobs"] = await post_gcn_circular(record, session)
 
-    thread = threading.Thread(target=lambda: asyncio.run(run()))
-    thread.start()
-    thread.join()
+        thread = threading.Thread(target=lambda: asyncio.run(run()))
+        thread.start()
+        thread.join()
+
+    post(circular)
     assert result.get("dateobs") == dateobs, result
 
     status, data = api(
@@ -1001,6 +1047,24 @@ def test_post_gcn_circular(super_admin_token):
     assert status == 200, data
     assert data["data"]["circulars"] == {"99999": "Test circular"}
     assert designation in data["data"]["aliases"]
+
+    status, data = api("GET", "gcn_circulars/99999", token=super_admin_token)
+    assert status == 200, data
+    stored = data["data"]
+    assert stored["body"] == f"Trigger {trigger_id}"
+    assert stored["event_id"] == designation
+    assert stored["dateobs"] == dateobs.isoformat()
+    assert stored["published_at"] == "2025-12-07T09:28:50.768000"
+    assert stored["url"] == "https://gcn.nasa.gov/circulars/99999"
+
+    # A corrected circular replaces the stored text rather than adding a row.
+    post({**circular, "body": f"Trigger {trigger_id}, corrected"})
+    status, data = api("GET", "gcn_circulars/99999", token=super_admin_token)
+    assert status == 200, data
+    assert data["data"]["body"] == f"Trigger {trigger_id}, corrected"
+
+    status, data = api("GET", "gcn_circulars/99998", token=super_admin_token)
+    assert status == 404, data
 
 
 def test_gcn_allocation_triggers(

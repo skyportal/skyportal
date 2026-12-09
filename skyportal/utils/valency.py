@@ -27,6 +27,7 @@ from baselayer.log import make_log
 
 from .assistant import chat_payload
 from .astronotes import extract_tns_astronote_context
+from .atels import extract_atel_context
 from .cosmology import establish_cosmology
 from .curated_references import (
     format_curated_reference_block,
@@ -35,6 +36,7 @@ from .curated_references import (
     select_curated_references,
 )
 from .gcn_circulars import compute_localization_offset
+from .photometry import is_forced_photometry
 from .transient_diagnostics import (
     TDE_COMPARISON_SAMPLE,
     _extinction_a_over_ebv,
@@ -2428,6 +2430,14 @@ def _extract_grb_prompt_properties(
     }
 
 
+def _forced_label(point: dict[str, Any]) -> str:
+    return (
+        " (forced photometry, not an alert)"
+        if is_forced_photometry(point.get("origin"))
+        else ""
+    )
+
+
 def extract_source_facts(
     source: dict[str, Any],
     *,
@@ -2824,6 +2834,11 @@ def extract_source_facts(
     )
     prior_astronotes = tns_astronote_ctx["prior_astronotes"]
     tns_remarks = tns_astronote_ctx["tns_remarks"]
+    prior_atels = extract_atel_context(
+        source,
+        comments=agent_comments,
+        annotations=annotations,
+    )
 
     summary_text = (source.get("summary") or "").strip() if include_summary else ""
 
@@ -2946,11 +2961,13 @@ def extract_source_facts(
         )
         lines.append(
             f"First detection: MJD {float(first_det['mjd']):.4f} ({_mjd_to_iso(first_det['mjd'])}), "
-            f"{first_det.get('filter')} = {float(first_det['mag']):.2f} AB mag."
+            f"{first_det.get('filter')} = {float(first_det['mag']):.2f} AB mag"
+            f"{_forced_label(first_det)}."
         )
         lines.append(
             f"Latest detection: MJD {float(last_det['mjd']):.4f} ({_mjd_to_iso(last_det['mjd'])}), "
-            f"{last_det.get('filter')} = {float(last_det['mag']):.2f} AB mag."
+            f"{last_det.get('filter')} = {float(last_det['mag']):.2f} AB mag"
+            f"{_forced_label(last_det)}."
         )
         if last_nondet_before_first is not None:
             dt_days = float(first_det["mjd"]) - float(last_nondet_before_first["mjd"])
@@ -3301,6 +3318,10 @@ def extract_source_facts(
         for an in prior_astronotes[:8]:
             t_bit = f" — {an['title']}" if an.get("title") else ""
             lines.append(f"  - AstroNote {an['astronote_id']}{t_bit} ({an['url']})")
+    if prior_atels:
+        lines.append(f"Prior Astronomer's Telegrams ({len(prior_atels)}):")
+        for at in prior_atels[:8]:
+            lines.append(f"  - {at['atel_label']} ({at['url']})")
     if tns_remarks:
         lines.append("TNS Remarks: " + " | ".join(tns_remarks[:3]))
 
@@ -3548,6 +3569,7 @@ def extract_source_facts(
                 "utc": _mjd_to_iso(first_det["mjd"]),
                 "filter": first_det.get("filter"),
                 "mag": round(float(first_det["mag"]), 3),
+                "forced": is_forced_photometry(first_det.get("origin")),
             }
             if first_det
             else None
@@ -3558,6 +3580,7 @@ def extract_source_facts(
                 "utc": _mjd_to_iso(last_det["mjd"]),
                 "filter": last_det.get("filter"),
                 "mag": round(float(last_det["mag"]), 3),
+                "forced": is_forced_photometry(last_det.get("origin")),
             }
             if last_det
             else None
@@ -3583,6 +3606,7 @@ def extract_source_facts(
         "as_of": as_of,
         "prior_gcn_circulars": prior_gcn_circulars,
         "prior_astronotes": prior_astronotes,
+        "prior_atels": prior_atels,
         "tns_remarks": tns_remarks,
         "analyses": analysis_summaries,
         "agent_comments": agent_comment_summaries,

@@ -9291,14 +9291,18 @@ export interface paths {
         /**
          * Get the newest GCN circulars
          * @description The newest GCN circulars recorded on events the requester can read,
-         *     highest circular number first. A circular is recorded only once it
-         *     has been matched to an event in the database.
+         *     or on one event given its dateobs, highest circular number first. A
+         *     circular is recorded only once it has been matched to an event in
+         *     the database. This lists subjects; read a circular's text with
+         *     /api/gcn_circulars/{circular_id}.
          */
         get: {
             parameters: {
                 query?: {
                     /** @description How many circulars, newest first. */
                     numPerPage?: number;
+                    /** @description Only circulars recorded on this event. */
+                    dateobs?: string | null;
                 };
                 header?: never;
                 path?: never;
@@ -9594,6 +9598,56 @@ export interface paths {
                 };
             };
         };
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/gcn_circulars/{circular_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read one GCN circular
+         * @description The full text of a circular stored in SkyPortal, with the event it
+         *     reports on. Circulars are stored as they are ingested, about events
+         *     already in the database.
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    circular_id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Success"];
+                    };
+                };
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -26026,12 +26080,12 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Retrieve status of generated, reviewed, and published Valency/AstroNote/GCN reports */
+        /** Retrieve status of generated, reviewed, and published Valency/AstroNote/GCN/ATel reports */
         get: {
             parameters: {
                 query?: {
                     days?: number;
-                    channel?: "valency" | "astronote" | "gcn_circular";
+                    channel?: "valency" | "astronote" | "gcn_circular" | "atel";
                 };
                 header?: never;
                 path?: never;
@@ -27901,6 +27955,119 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/sources/{obj_id}/publication_report/check": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Check a draft circular or AstroNote against a source's records
+         * @description Runs the deterministic pre-publication checks on a draft without
+         *     saving it or calling a model: redshifts and GRB names the records do
+         *     not support, "within" claims for a source outside an error circle, a
+         *     co-located record holding data this one lacks, and a first detection
+         *     from forced photometry called an alert. Uses every record the caller
+         *     can read.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    obj_id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Success"];
+                    };
+                };
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sources/{obj_id}/colocated_records": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get the other records of a source's transient
+         * @description Objects within 5 arcseconds of the source, saved or not, with how
+         *     many classifications, detections and comments the caller can see on
+         *     each. is_richer marks one holding a redshift, classifications or
+         *     comments this source lacks, or a much longer light curve. A TNS-named
+         *     record and the survey's own record of a transient are often separate.
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    obj_id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Success"];
+                    };
+                };
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/public/sources/{source_id}/{version_hash}///": {
         parameters: {
             query?: never;
@@ -29640,6 +29807,7 @@ export interface components {
         Classification: {
             /** @description Taxonomy in which this Classification was made. */
             readonly taxonomy?: components["schemas"]["Taxonomy"];
+            readonly taxonomy_name?: string;
             /** @description The User that made this classification. */
             readonly author?: components["schemas"]["User"];
             /** @description The Classification's Obj. */
@@ -29739,6 +29907,7 @@ export interface components {
         ClassificationNoID: {
             /** @description Taxonomy in which this Classification was made. */
             readonly taxonomy?: components["schemas"]["Taxonomy"];
+            readonly taxonomy_name?: string;
             /** @description The User that made this classification. */
             readonly author?: components["schemas"]["User"];
             /** @description The Classification's Obj. */
@@ -32386,6 +32555,78 @@ export interface components {
             message?: string;
             data?: components["schemas"]["GcnAssociationRuleNoID"][];
         };
+        GcnCircular: {
+            /** @description The GcnEvent this circular reports on. */
+            readonly gcnevent?: components["schemas"]["GcnEvent"];
+            /** Format: date-time */
+            dateobs: string;
+            /** @description The circular's number in GCN Circulars. */
+            circular_id: number;
+            /** @description The designation GCN assigned the circular's event, e.g. 'GRB 251205A'. */
+            event_id?: string | null;
+            /** @description The circular's subject. */
+            subject: string;
+            /** @description The circular's text. */
+            body: string;
+            /** @description Who submitted it. */
+            submitter?: string | null;
+            /**
+             * Format: date-time
+             * @description When GCN published the circular, as opposed to when this row was written.
+             */
+            published_at?: string | null;
+            /** @description The body's format, e.g. 'text/markdown'. */
+            format?: string | null;
+            /** @description Unique object identifier. */
+            id?: number;
+        };
+        SingleGcnCircular: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["GcnCircular"];
+        };
+        ArrayOfGcnCirculars: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["GcnCircular"][];
+        };
+        GcnCircularNoID: {
+            /** @description The GcnEvent this circular reports on. */
+            readonly gcnevent?: components["schemas"]["GcnEvent"];
+            /** Format: date-time */
+            dateobs: string;
+            /** @description The circular's number in GCN Circulars. */
+            circular_id: number;
+            /** @description The designation GCN assigned the circular's event, e.g. 'GRB 251205A'. */
+            event_id?: string | null;
+            /** @description The circular's subject. */
+            subject: string;
+            /** @description The circular's text. */
+            body: string;
+            /** @description Who submitted it. */
+            submitter?: string | null;
+            /**
+             * Format: date-time
+             * @description When GCN published the circular, as opposed to when this row was written.
+             */
+            published_at?: string | null;
+            /** @description The body's format, e.g. 'text/markdown'. */
+            format?: string | null;
+        };
+        SingleGcnCircularNoID: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["GcnCircularNoID"];
+        };
+        ArrayOfGcnCircularNoIDs: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["GcnCircularNoID"][];
+        };
         GcnEvent: {
             readonly groups?: components["schemas"]["Group"][];
             /** @description The user that saved this GcnEvent */
@@ -32393,6 +32634,7 @@ export interface components {
             readonly gcn_notices?: components["schemas"]["GcnNotice"][];
             readonly properties?: components["schemas"]["GcnProperty"][];
             readonly extractions?: components["schemas"]["GcnEventExtraction"][];
+            readonly circular_texts?: components["schemas"]["GcnCircular"][];
             readonly reports?: components["schemas"]["GcnReport"][];
             readonly summaries?: components["schemas"]["GcnSummary"][];
             readonly _tags?: components["schemas"]["GcnTag"][];
@@ -32887,6 +33129,7 @@ export interface components {
             readonly gcn_notices?: components["schemas"]["GcnNotice"][];
             readonly properties?: components["schemas"]["GcnProperty"][];
             readonly extractions?: components["schemas"]["GcnEventExtraction"][];
+            readonly circular_texts?: components["schemas"]["GcnCircular"][];
             readonly reports?: components["schemas"]["GcnReport"][];
             readonly summaries?: components["schemas"]["GcnSummary"][];
             readonly _tags?: components["schemas"]["GcnTag"][];

@@ -109,6 +109,7 @@ from skyportal.handlers.api import (
     GcnCircularAuthAuthorizeHandler,
     GcnCircularAuthCallbackHandler,
     GcnCircularAuthHandler,
+    GcnCircularHandler,
     GcnEventAliasesHandler,
     GcnEventAssociationsHandler,
     GcnEventCatalogQueryHandler,
@@ -249,6 +250,7 @@ from skyportal.handlers.api import (
     SimilarityVettingHandler,
     SimilarSourcesHandler,
     SkymapTriggerAPIHandler,
+    SourceColocatedRecordsHandler,
     SourceCopyPhotometryHandler,
     SourceExistsHandler,
     SourceFinderHandler,
@@ -261,6 +263,7 @@ from skyportal.handlers.api import (
     SourceObservabilityPlotHandler,
     SourceOffsetsHandler,
     SourcePositionSearchHandler,
+    SourcePublicationCheckHandler,
     SourcePublicationReportHandler,
     SpatialCatalogASCIIFileHandler,
     SpatialCatalogContainmentHandler,
@@ -564,6 +567,7 @@ skyportal_handlers = [
     (r"/api/gcn_event/(.*)/valency", GcnPublicationReportHandler),
     (r"/api/gcn_event/(.*)/publication_report", GcnPublicationReportHandler),
     (r"/api/gcn_circulars/auth", GcnCircularAuthHandler),
+    (r"/api/gcn_circulars/([0-9]+)", GcnCircularHandler),
     (r"/api/gcn_circulars/auth/authorize", GcnCircularAuthAuthorizeHandler),
     (r"/api/gcn_circulars/auth/callback", GcnCircularAuthCallbackHandler),
     (r"/api/gcn_event(/.*)?", GcnEventHandler),
@@ -886,6 +890,14 @@ skyportal_handlers = [
     (
         r"/api/sources/([0-9A-Za-z-_\.\+]+)/publication_report",
         SourcePublicationReportHandler,
+    ),
+    (
+        r"/api/sources/([0-9A-Za-z-_\.\+]+)/publication_report/check",
+        SourcePublicationCheckHandler,
+    ),
+    (
+        r"/api/sources/([0-9A-Za-z-_\.\+]+)/colocated_records",
+        SourceColocatedRecordsHandler,
     ),
     # Internal API endpoints
     (r"/api/internal/tokens(/[0-9A-Za-z-]+)?", TokenHandler),
