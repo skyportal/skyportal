@@ -69,6 +69,7 @@ import SimilarObjects from "./SimilarObjects";
 import SourceAcknowledgment from "./SourceAcknowledgment";
 import SourceAlias from "./SourceAlias";
 import SourceOrigin from "./SourceOrigin";
+import SourceTNSAssociation from "./SourceTNSAssociation";
 import UpdateSourceGCNCrossmatch from "./UpdateSourceGCNCrossmatch";
 import UpdateSourceMPC from "./UpdateSourceMPC";
 import UpdateSourceSummary from "./UpdateSourceSummary";
@@ -758,18 +759,10 @@ const SourceContent = ({ source }: SourceContentProps) => {
               <Box className={classes.rowInfo} data-testid="tour-source-tns">
                 <FieldLabel>TNS</FieldLabel>
                 {source.tns_name && (
-                  <Chip
-                    size="small"
-                    label={source.tns_name}
-                    component="a"
-                    href={`https://www.wis-tns.org/object/${
-                      source.tns_name.trim().includes(" ")
-                        ? source.tns_name.split(" ")[1]
-                        : source.tns_name
-                    }`}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    clickable
+                  <SourceTNSAssociation
+                    key={`${source.id}/${source.tns_name}`}
+                    sourceId={source.id}
+                    name={source.tns_name}
                   />
                 )}
                 {source.tns_info && (
