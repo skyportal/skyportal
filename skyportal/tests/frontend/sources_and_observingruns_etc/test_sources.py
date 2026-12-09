@@ -84,45 +84,48 @@ def test_public_source_page(page, user, public_source, public_group):
     expect(page.locator(f'//span[text()="{public_group.name}"]').first).to_be_visible()
 
 
-def test_remove_tns_association(
-    page, user, view_only_user, public_source, super_admin_token
-):
+def test_edit_tns_name(page, user, view_only_user, public_source, super_admin_token):
     source_api = f"sources/{public_source.id}"
-    tns_name = "SN 2024ykl"
     status, _ = api(
         "PATCH",
         source_api,
         token=super_admin_token,
-        data={"tns_name": tns_name, "tns_info": {"objname": "2024ykl"}},
+        data={"tns_name": "SN 2002kj", "tns_info": {"objname": "2002kj"}},
     )
     assert status == 200
 
     tns_row = page.get_by_test_id("tour-source-tns")
-    tns_link = tns_row.get_by_role("link", name=tns_name)
-    remove_button = tns_row.get_by_role("button", name="Remove TNS association")
+    edit_button = tns_row.get_by_role("button", name="Edit TNS name")
+    dialog = page.get_by_role("dialog")
 
     page.goto(f"/become_user/{view_only_user.id}")
     page.goto(f"/source/{public_source.id}")
-    expect(tns_link).to_have_attribute("href", "https://www.wis-tns.org/object/2024ykl")
-    expect(remove_button).to_have_count(0)
+    expect(tns_row.get_by_role("link", name="SN 2002kj")).to_be_visible()
+    expect(edit_button).to_have_count(0)
 
     page.goto(f"/become_user/{user.id}")
     page.goto(f"/source/{public_source.id}")
-    remove_button.click()
-    dialog = page.get_by_role("dialog")
-    dialog.get_by_role("button", name="Cancel").click()
-    expect(tns_link).to_be_visible()
-
-    remove_button.click()
-    dialog.get_by_role("button", name="Remove", exact=True).click()
-    expect(tns_link).to_have_count(0)
+    edit_button.click()
+    dialog.get_by_label("TNS name").fill("SN 2024ykl")
+    dialog.get_by_role("button", name="Save").click()
+    expect(tns_row.get_by_role("link", name="SN 2024ykl")).to_have_attribute(
+        "href", "https://www.wis-tns.org/object/2024ykl"
+    )
     expect(tns_row.get_by_test_id("showTNSInfoIcon")).to_have_count(0)
+
+    status, response = api("GET", source_api, token=super_admin_token)
+    assert status == 200
+    assert response["data"]["tns_name"] == "SN 2024ykl"
+    assert response["data"]["tns_info"] is None
+
+    edit_button.click()
+    dialog.get_by_role("button", name="Remove").click()
+    expect(tns_row.get_by_role("link")).to_have_count(0)
     expect(tns_row.get_by_test_id("updateTNSIconButton")).to_be_visible()
 
     status, response = api("GET", source_api, token=super_admin_token)
     assert status == 200
     assert response["data"]["tns_name"] is None
-    assert response["data"]["tns_info"] is None
 
 
 @pytest.mark.flaky(reruns=2)

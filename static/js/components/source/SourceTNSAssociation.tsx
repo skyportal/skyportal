@@ -1,82 +1,102 @@
 import { useState } from "react";
-import ClearIcon from "@mui/icons-material/Clear";
+import EditIcon from "@mui/icons-material/Edit";
 import Chip from "@mui/material/Chip";
-import Dialog from "@mui/material/Dialog";
-import DialogActions from "@mui/material/DialogActions";
-import DialogContent from "@mui/material/DialogContent";
-import DialogTitle from "@mui/material/DialogTitle";
 import IconButton from "@mui/material/IconButton";
+import TextField from "@mui/material/TextField";
 import Tooltip from "@mui/material/Tooltip";
 
 import { useHasPermission } from "../../ducks/profile";
 import { useUpdateSourceMutation } from "../../ducks/source";
 import Button from "../Button";
+import EditDialog from "./EditDialog";
 
 interface SourceTNSAssociationProps {
   sourceId: string;
-  name: string;
+  name?: string | null;
 }
 
 const SourceTNSAssociation = ({
   sourceId,
   name,
 }: SourceTNSAssociationProps) => {
-  const canRemove = useHasPermission("Upload data");
+  const canEdit = useHasPermission("Upload data");
   const [open, setOpen] = useState(false);
+  const [newName, setNewName] = useState("");
   const [updateSource, { isLoading }] = useUpdateSourceMutation();
 
-  const removeAssociation = async () => {
+  const save = async (tnsName: string | null) => {
     const result = await updateSource({
       id: sourceId,
-      payload: { tns_name: null, tns_info: null },
+      payload: { tns_name: tnsName, tns_info: null },
     });
     if (!("error" in result)) setOpen(false);
   };
 
+  const trimmed = newName.trim().replace(/\s+/g, " ");
+
   return (
     <>
-      <Chip
-        size="small"
-        label={name}
-        component="a"
-        href={`https://www.wis-tns.org/object/${name.trim().split(/\s+/).pop()}`}
-        target="_blank"
-        rel="noopener noreferrer"
-        clickable
-      />
-      {canRemove && (
+      {name && (
+        <Chip
+          size="small"
+          label={name}
+          component="a"
+          href={`https://www.wis-tns.org/object/${name.trim().split(/\s+/).pop()}`}
+          target="_blank"
+          rel="noopener noreferrer"
+          clickable
+        />
+      )}
+      {canEdit && (
         <>
-          <Tooltip title="Remove TNS association">
+          <Tooltip title="Edit TNS name">
             <IconButton
-              aria-label="Remove TNS association"
+              aria-label="Edit TNS name"
               size="small"
               sx={{ p: 0, ml: 0.5 }}
-              onClick={() => setOpen(true)}
+              onClick={() => {
+                setNewName(name ?? "");
+                setOpen(true);
+              }}
             >
-              <ClearIcon sx={{ fontSize: "1rem" }} />
+              <EditIcon sx={{ fontSize: "1rem" }} />
             </IconButton>
           </Tooltip>
-          <Dialog
+          <EditDialog
             open={open}
-            onClose={isLoading ? undefined : () => setOpen(false)}
-          >
-            <DialogTitle>Remove TNS association?</DialogTitle>
-            <DialogContent>
-              This will unlink {name} from {sourceId} in SkyPortal.
-            </DialogContent>
-            <DialogActions>
+            onClose={() => !isLoading && setOpen(false)}
+            title="TNS name"
+            leftAction={
+              name && (
+                <Button
+                  disabled={isLoading}
+                  onClick={() => save(null)}
+                  color="error"
+                >
+                  Remove
+                </Button>
+              )
+            }
+            actions={
               <Button
-                autoFocus
-                disabled={isLoading}
-                onClick={() => setOpen(false)}
+                primary
+                disabled={isLoading || !trimmed || trimmed === name}
+                onClick={() => save(trimmed)}
               >
-                Cancel
+                Save
               </Button>
-              <Button primary disabled={isLoading} onClick={removeAssociation}>
-                Remove
-              </Button>
-            </DialogActions>
-          </Dialog>
+            }
+          >
+            <TextField
+              size="small"
+              label="TNS name"
+              placeholder="SN 2024ykl"
+              value={newName}
+              onChange={(e) => setNewName(e.target.value)}
+              autoFocus
+              fullWidth
+            />
+          </EditDialog>
         </>
       )}
     </>

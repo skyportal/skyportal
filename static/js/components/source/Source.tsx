@@ -758,13 +758,10 @@ const SourceContent = ({ source }: SourceContentProps) => {
             >
               <Box className={classes.rowInfo} data-testid="tour-source-tns">
                 <FieldLabel>TNS</FieldLabel>
-                {source.tns_name && (
-                  <SourceTNSAssociation
-                    key={`${source.id}/${source.tns_name}`}
-                    sourceId={source.id}
-                    name={source.tns_name}
-                  />
-                )}
+                <SourceTNSAssociation
+                  sourceId={source.id}
+                  name={source.tns_name}
+                />
                 {source.tns_info && (
                   <DisplayTNSInfo
                     tns_info={source.tns_info}
