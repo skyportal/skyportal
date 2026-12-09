@@ -1,7 +1,7 @@
 __all__ = ["Classification", "ClassificationEdit", "ClassificationVote"]
 
 import sqlalchemy as sa
-from sqlalchemy.orm import relationship
+from sqlalchemy.orm import column_property, relationship
 
 from baselayer.app.models import (
     AccessibleIfRelatedRowsAreAccessible,
@@ -10,7 +10,7 @@ from baselayer.app.models import (
 )
 
 from .group import accessible_by_groups_admins, accessible_by_groups_members
-from .taxonomy import ok_if_tax_and_obj_readable
+from .taxonomy import Taxonomy, ok_if_tax_and_obj_readable
 
 
 class Classification(Base):
@@ -39,6 +39,10 @@ class Classification(Base):
         "Taxonomy",
         back_populates="classifications",
         doc="Taxonomy in which this Classification was made.",
+    )
+    taxonomy_name = column_property(
+        sa.select(Taxonomy.name).where(Taxonomy.id == taxonomy_id).scalar_subquery(),
+        doc="Name of the Taxonomy, stable across its versions.",
     )
     probability = sa.Column(
         sa.Float,
