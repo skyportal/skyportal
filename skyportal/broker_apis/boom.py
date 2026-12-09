@@ -762,11 +762,19 @@ async def link_saved_counterparts(broker, session, user):
     return n_linked
 
 
-COUNTERPART_RADIUS_ARCSEC = 2.0
+# Mirrors BOOM's xmatch_radius.
+SURVEY_MATCH_SCALE_ARCSEC = {"ASKAP": 3.0, "DECAM": 2.0, "WINTER": 2.0}
+
+
+def counterpart_radius_arcsec(survey, other):
+    def scale(s):
+        return SURVEY_MATCH_SCALE_ARCSEC.get(s, 1.0 if s else 2.0)
+
+    return max(scale(survey), scale(other))
 
 
 async def link_position_counterparts(obj_id, brokers, session, user):
-    """Link ``obj_id`` to the objs within ``COUNTERPART_RADIUS_ARCSEC`` of it: those
+    """Link ``obj_id`` to the objs BOOM would match it to across surveys: those
     already in the database, and those ``brokers`` detected, which are ingested."""
     import asyncio
 
@@ -774,21 +782,29 @@ async def link_position_counterparts(obj_id, brokers, session, user):
     import sqlalchemy as sa
 
     from ..models import Obj
+    from ..utils.calculations import great_circle_distance
     from ._save import associate_super_obj
 
     obj = await session.scalar(sa.select(Obj).where(Obj.id == obj_id))
     if obj is None or obj.is_roid:
         return set()
     ra, dec = obj.ra, obj.dec
-    counterparts = set(
-        await session.scalars(
-            sa.select(Obj.id).where(
-                Obj.within(ca.Point(ra=ra, dec=dec), COUNTERPART_RADIUS_ARCSEC / 3600),
-                Obj.id != obj_id,
-                Obj.is_roid.isnot(True),
-            )
+    obj_survey = survey_from_object_id(obj_id)
+    nearby = await session.execute(
+        sa.select(Obj.id, Obj.ra, Obj.dec).where(
+            Obj.within(
+                ca.Point(ra=ra, dec=dec), max(SURVEY_MATCH_SCALE_ARCSEC.values()) / 3600
+            ),
+            Obj.id != obj_id,
+            Obj.is_roid.isnot(True),
         )
     )
+    counterparts = {
+        other_id
+        for other_id, other_ra, other_dec in nearby
+        if great_circle_distance(ra, dec, other_ra, other_dec) * 3600
+        <= counterpart_radius_arcsec(obj_survey, survey_from_object_id(other_id))
+    }
     for broker in brokers:
         for survey in BOOMBROKER.configured_surveys(broker.altdata):
             try:
@@ -799,7 +815,7 @@ async def link_position_counterparts(obj_id, brokers, session, user):
                     survey=survey,
                     ra=ra,
                     dec=dec,
-                    radius=COUNTERPART_RADIUS_ARCSEC,
+                    radius=counterpart_radius_arcsec(obj_survey, survey),
                     permissions=None,
                 )
             except Exception as e:
