@@ -187,17 +187,16 @@ const SourceMPCAssociation = ({
         open={open}
         onClose={() => setOpen(false)}
         title="MPC"
+        closeLabel="Close"
         actions={
-          editing && (
-            <Button
-              primary
-              onClick={save}
-              disabled={pending !== null || !trimmed || !edited}
-              data-testid="updateMPCNameSubmitButton"
-            >
-              {pending === "save" ? "Checking MPC" : "Save"}
-            </Button>
-          )
+          <Button
+            primary
+            onClick={handleSubmit(search)}
+            disabled={pending !== null}
+            data-testid="mpcSearchButton"
+          >
+            Search MPC
+          </Button>
         }
       >
         {editing ? (
@@ -220,6 +219,16 @@ const SourceMPCAssociation = ({
                 htmlInput: { "aria-label": "MPC name" },
               }}
             />
+            <Button
+              primary
+              size="small"
+              sx={{ mt: 0.75, flexShrink: 0 }}
+              onClick={save}
+              disabled={pending !== null || !trimmed || !edited}
+              data-testid="updateMPCNameSubmitButton"
+            >
+              {pending === "save" ? "Checking MPC" : "Save"}
+            </Button>
             {name && (
               <Button
                 secondary
@@ -328,15 +337,6 @@ const SourceMPCAssociation = ({
             )}
           />
         </Box>
-        <Button
-          secondary
-          sx={{ alignSelf: "flex-end", mt: -2 }}
-          onClick={handleSubmit(search)}
-          disabled={pending !== null}
-          data-testid="mpcSearchButton"
-        >
-          Search MPC
-        </Button>
       </EditDialog>
     </>
   );

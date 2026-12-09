@@ -18,6 +18,7 @@ interface EditDialogProps {
   maxWidth?: "xs" | "sm";
   actions?: ReactNode;
   leftAction?: ReactNode;
+  closeLabel?: string;
   children: ReactNode;
 }
 
@@ -29,6 +30,7 @@ const EditDialog = ({
   maxWidth = "xs",
   actions,
   leftAction,
+  closeLabel,
   children,
 }: EditDialogProps) => (
   <Dialog
@@ -65,7 +67,9 @@ const EditDialog = ({
     </DialogContent>
     <DialogActions sx={{ px: 3, pb: 2 }}>
       {leftAction && <Box sx={{ mr: "auto" }}>{leftAction}</Box>}
-      <Button onClick={onClose}>{actions ? "Cancel" : "Close"}</Button>
+      <Button onClick={onClose}>
+        {closeLabel ?? (actions ? "Cancel" : "Close")}
+      </Button>
       {actions}
     </DialogActions>
   </Dialog>

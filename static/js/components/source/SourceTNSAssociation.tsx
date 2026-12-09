@@ -162,15 +162,16 @@ const SourceTNSAssociation = ({
         onClose={() => setOpen(false)}
         title="TNS"
         maxWidth={info ? "sm" : "xs"}
+        closeLabel="Close"
         actions={
-          editing && (
+          !readOnly && (
             <Button
               primary
-              onClick={save}
-              disabled={busy || !trimmed || (!edited && !!info)}
-              data-testid="updateTNSNameSubmitButton"
+              onClick={search}
+              disabled={busy || !(Number(radius) > 0)}
+              data-testid="tnsSearchButton"
             >
-              {pending === "save" ? "Checking TNS" : "Save"}
+              Search TNS
             </Button>
           )
         }
@@ -195,6 +196,16 @@ const SourceTNSAssociation = ({
                 htmlInput: { "aria-label": "TNS name" },
               }}
             />
+            <Button
+              primary
+              size="small"
+              sx={{ mt: 0.75, flexShrink: 0 }}
+              onClick={save}
+              disabled={busy || !trimmed || (!edited && !!info)}
+              data-testid="updateTNSNameSubmitButton"
+            >
+              {pending === "save" ? "Checking TNS" : "Save"}
+            </Button>
             {name && (
               <Button
                 secondary
@@ -268,26 +279,15 @@ const SourceTNSAssociation = ({
         )}
         {!readOnly && (
           <>
-            <Box sx={{ display: "flex", gap: 1, alignItems: "center" }}>
-              <TextField
-                data-testid="tnsSearchRadiusTextfield"
-                size="small"
-                type="number"
-                label="Search radius (arcsec)"
-                value={radius}
-                onChange={(e) => setRadius(e.target.value)}
-                fullWidth
-              />
-              <Button
-                secondary
-                sx={{ flexShrink: 0 }}
-                onClick={search}
-                disabled={busy || !(Number(radius) > 0)}
-                data-testid="tnsSearchButton"
-              >
-                Search TNS
-              </Button>
-            </Box>
+            <TextField
+              data-testid="tnsSearchRadiusTextfield"
+              size="small"
+              type="number"
+              label="Search radius (arcsec)"
+              value={radius}
+              onChange={(e) => setRadius(e.target.value)}
+              fullWidth
+            />
             {searching && (
               <Typography variant="body2" sx={{ color: "text.secondary" }}>
                 Searching TNS
