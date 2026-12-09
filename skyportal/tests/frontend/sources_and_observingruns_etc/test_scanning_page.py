@@ -415,12 +415,12 @@ def test_save_candidate_select_groups(
         f'//button[@name="saveCandidateButtonDropDownArrow{public_candidate.id}"]'
     ).first.click()
     menu_option = page.locator(
-        f'//*[@name="buttonMenuOption{public_candidate.id}_Choose groups"]'
+        f'//*[@name="buttonMenuOption{public_candidate.id}_Other..."]'
     ).first
     # the menu item only responds to a native DOM click (matches the legacy
     # execute_script click); a normal click doesn't trigger its handler.
     menu_option.evaluate("el => el.click()")
-    # "Choose groups" opens a group-select dialog. Wait for the dialog, then
+    # "Other..." opens a group-select dialog. Wait for the dialog, then
     # save; the filtered group (public_group) is pre-checked.
     expect(
         page.locator('//*[text()="Select one or more groups:"]').first
@@ -432,6 +432,33 @@ def test_save_candidate_select_groups(
     select_scan_group(page, public_group.id)
     search_candidates(page)
     expect(page.locator('//b[text()="Saved groups:"]').first).to_be_visible()
+
+
+@pytest.mark.flaky(reruns=2)
+def test_save_candidate_for_everyone(
+    page, group_admin_user, public_group, public_candidate
+):
+    page.goto(f"/become_user/{group_admin_user.id}")
+    page.goto("/candidates")
+    select_scan_group(page, public_group.id)
+    search_candidates(page)
+    expect(
+        page.locator(f'//a[@data-testid="{public_candidate.id}"]').first
+    ).to_be_visible()
+    page.locator(
+        f'//button[@name="saveCandidateButtonDropDownArrow{public_candidate.id}"]'
+    ).first.click()
+    page.locator(
+        f'//*[@name="buttonMenuOption{public_candidate.id}_Other..."]'
+    ).first.evaluate("el => el.click()")
+    page.get_by_label("All-users group").check()
+    page.locator(f'//*[@data-testid="groupCheckbox-{public_group.id}"]').first.click()
+    page.locator(
+        f'//button[@name="finalSaveCandidateButton{public_candidate.id}"]'
+    ).first.click()
+    expect(
+        page.get_by_text("Candidate successfully saved to group: Sitewide Group.")
+    ).to_be_visible()
 
 
 @pytest.mark.flaky(reruns=2)
@@ -449,20 +476,18 @@ def test_save_candidate_no_groups_error_message(
         f'//button[@name="saveCandidateButtonDropDownArrow{public_candidate.id}"]'
     ).first.click()
     menu_option = page.locator(
-        f'//*[@name="buttonMenuOption{public_candidate.id}_Choose groups"]'
+        f'//*[@name="buttonMenuOption{public_candidate.id}_Other..."]'
     ).first
     # the menu item only responds to a native DOM click (matches the legacy
     # execute_script click); a normal click doesn't trigger its handler.
     menu_option.evaluate("el => el.click()")
-    # "Choose groups" opens a group-select dialog directly. Uncheck the
+    # "Other..." opens a group-select dialog directly. Uncheck the
     # pre-selected group so none is selected, then saving must surface a
     # validation error.
     expect(
         page.locator('//*[text()="Select one or more groups:"]').first
     ).to_be_visible()
-    page.locator(
-        f'//*[@data-testid="saveCandGroupCheckbox-{public_group.id}"]'
-    ).first.click()
+    page.locator(f'//*[@data-testid="groupCheckbox-{public_group.id}"]').first.click()
     page.locator(
         f'//button[@name="finalSaveCandidateButton{public_candidate.id}"]'
     ).first.click()
