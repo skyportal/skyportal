@@ -32,7 +32,7 @@ def _plug_self(token: str, name_prefix: str = "self") -> int:
         data={
             "name": f"{name_prefix}-{uuid.uuid4().hex[:6]}",
             "url": get_app_base_url(),
-            "super_admin_token": token,
+            "peer_token": token,
         },
         token=token,
     )
@@ -48,7 +48,7 @@ def test_plug_peer_requires_system_admin(view_only_token):
         data={
             "name": f"peer-{uuid.uuid4().hex[:6]}",
             "url": "http://127.0.0.1:1",
-            "super_admin_token": "x" * 40,
+            "peer_token": "x" * 40,
         },
         token=view_only_token,
     )
@@ -63,7 +63,7 @@ def test_plug_peer_unreachable_url_fails(super_admin_token):
         data={
             "name": name,
             "url": "http://127.0.0.1:1",
-            "super_admin_token": "x" * 40,
+            "peer_token": "x" * 40,
         },
         token=super_admin_token,
     )
@@ -84,8 +84,8 @@ def test_list_peers_does_not_leak_token(super_admin_token):
         assert status == 200
         assert data["status"] == "success"
         for entry in data["data"]:
-            assert "super_admin_token" not in entry
-            assert "_super_admin_token" not in entry
+            assert "peer_token" not in entry
+            assert "_peer_token" not in entry
     finally:
         models.DBSession().execute(
             sa.delete(models.PeerInstance).where(models.PeerInstance.id == peer_id)

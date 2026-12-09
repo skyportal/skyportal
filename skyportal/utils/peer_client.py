@@ -1,7 +1,7 @@
 """HTTP helpers for calling a plugged peer SkyPortal's API.
 
-The peer's stored super-admin token is sent as ``Authorization: token <t>``,
-matching SkyPortal's token-auth convention.
+The peer's stored token (``Sync peers`` ACL) is sent as
+``Authorization: token <t>``, matching SkyPortal's token-auth convention.
 """
 
 from __future__ import annotations
@@ -45,7 +45,7 @@ def peer_get(peer, path: str, params: dict | None = None) -> Any:
     try:
         resp = requests.get(
             url,
-            headers=_headers(peer.super_admin_token),
+            headers=_headers(peer.peer_token),
             params=params,
             timeout=PEER_REQUEST_TIMEOUT,
         )
@@ -59,7 +59,7 @@ def peer_post(peer, path: str, body: dict | None = None) -> Any:
     try:
         resp = requests.post(
             url,
-            headers=_headers(peer.super_admin_token),
+            headers=_headers(peer.peer_token),
             json=body or {},
             timeout=PEER_REQUEST_TIMEOUT,
         )

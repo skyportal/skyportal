@@ -15,9 +15,10 @@ _, cfg = load_env()
 class PeerInstance(Base):
     """Another SkyPortal instance this one is paired with for group sync.
 
-    Managed by super admins. Each row holds a super-admin token issued on the
-    peer; this instance uses that token to call the peer's link-setup
-    endpoints. Writes are gated by the ``System admin`` ACL in the handler.
+    Managed by super admins. Each row holds a token issued on the peer that
+    carries the ``Sync peers`` ACL; this instance uses that token to call the
+    peer's link-setup endpoints. Writes are gated by ``System admin`` in the
+    handler.
     """
 
     __tablename__ = "peer_instances"
@@ -40,16 +41,16 @@ class PeerInstance(Base):
         nullable=False,
         doc="Base URL of the peer SkyPortal, no trailing slash.",
     )
-    _super_admin_token = sa.Column(
+    _peer_token = sa.Column(
         StringEncryptedType(sa.String, cfg["app.secret_key"], AesEngine, "pkcs5"),
         nullable=False,
-        doc="Super-admin SkyPortal token issued on the peer (stored encrypted).",
+        doc="Token issued on the peer with the 'Sync peers' ACL (stored encrypted).",
     )
 
     @property
-    def super_admin_token(self) -> str | None:
-        return self._super_admin_token
+    def peer_token(self) -> str | None:
+        return self._peer_token
 
-    @super_admin_token.setter
-    def super_admin_token(self, value: str) -> None:
-        self._super_admin_token = value
+    @peer_token.setter
+    def peer_token(self, value: str) -> None:
+        self._peer_token = value

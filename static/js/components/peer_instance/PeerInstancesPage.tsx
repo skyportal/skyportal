@@ -40,13 +40,13 @@ const PeerInstancesPage = () => {
   const [form, setForm] = useState({
     name: "",
     url: "",
-    super_admin_token: "",
+    peer_token: "",
   });
   const [toEdit, setToEdit] = useState<PeerInstance | null>(null);
   const [editForm, setEditForm] = useState({
     name: "",
     url: "",
-    super_admin_token: "",
+    peer_token: "",
   });
   const [toDelete, setToDelete] = useState<any>(null);
 
@@ -59,7 +59,7 @@ const PeerInstancesPage = () => {
     );
 
   const handleCreate = async () => {
-    if (!form.name || !form.url || !form.super_admin_token) {
+    if (!form.name || !form.url || !form.peer_token) {
       dispatch(showNotification("All fields are required.", "error"));
       return;
     }
@@ -67,12 +67,12 @@ const PeerInstancesPage = () => {
     if (result?.error) return;
     dispatch(showNotification("Peer plugged."));
     setOpenNew(false);
-    setForm({ name: "", url: "", super_admin_token: "" });
+    setForm({ name: "", url: "", peer_token: "" });
   };
 
   const openEdit = (peer: PeerInstance) => {
     setToEdit(peer);
-    setEditForm({ name: peer.name, url: peer.url, super_admin_token: "" });
+    setEditForm({ name: peer.name, url: peer.url, peer_token: "" });
   };
 
   const handleEdit = async () => {
@@ -80,12 +80,11 @@ const PeerInstancesPage = () => {
     const patch: {
       name?: string;
       url?: string;
-      super_admin_token?: string;
+      peer_token?: string;
     } = {};
     if (editForm.name !== toEdit.name) patch.name = editForm.name;
     if (editForm.url !== toEdit.url) patch.url = editForm.url;
-    if (editForm.super_admin_token)
-      patch.super_admin_token = editForm.super_admin_token;
+    if (editForm.peer_token) patch.peer_token = editForm.peer_token;
     if (Object.keys(patch).length === 0) {
       setToEdit(null);
       return;
@@ -171,12 +170,10 @@ const PeerInstancesPage = () => {
               placeholder="https://fritz.example"
             />
             <TextField
-              label="Super-admin token on the peer"
-              value={form.super_admin_token}
-              onChange={(e) =>
-                setForm({ ...form, super_admin_token: e.target.value })
-              }
-              helperText="Issued on the peer by a super admin; stored encrypted here."
+              label="Sync-peers token on the peer"
+              value={form.peer_token}
+              onChange={(e) => setForm({ ...form, peer_token: e.target.value })}
+              helperText="Issued on the peer, carrying the 'Sync peers' ACL; stored encrypted here."
               type="password"
             />
           </Box>
@@ -213,12 +210,12 @@ const PeerInstancesPage = () => {
               }
             />
             <TextField
-              label="Super-admin token on the peer"
-              value={editForm.super_admin_token}
+              label="Sync-peers token on the peer"
+              value={editForm.peer_token}
               onChange={(e) =>
                 setEditForm({
                   ...editForm,
-                  super_admin_token: e.target.value,
+                  peer_token: e.target.value,
                 })
               }
               helperText="Leave blank to keep the stored token."

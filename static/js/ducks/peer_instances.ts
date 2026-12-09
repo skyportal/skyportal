@@ -11,13 +11,13 @@ export interface PeerInstance {
 export interface PeerInstanceCreate {
   name: string;
   url: string;
-  super_admin_token: string;
+  peer_token: string;
 }
 
 export interface PeerInstancePatch {
   name?: string;
   url?: string;
-  super_admin_token?: string;
+  peer_token?: string;
 }
 
 export interface PeerGroup {

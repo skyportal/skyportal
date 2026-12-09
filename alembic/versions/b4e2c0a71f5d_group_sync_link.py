@@ -25,7 +25,7 @@ def upgrade():
         sa.Column("modified", sa.DateTime(), nullable=False),
         sa.Column("name", sa.String(), nullable=False),
         sa.Column("url", sa.String(), nullable=False),
-        sa.Column("_super_admin_token", sa.String(), nullable=False),
+        sa.Column("_peer_token", sa.String(), nullable=False),
         sa.UniqueConstraint("name", name="peer_instances_name_key"),
     )
 

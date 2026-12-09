@@ -12,9 +12,10 @@ from ..base import BaseHandler
 
 
 async def _verify_peer(peer: PeerInstance) -> str | None:
-    # /api/db_stats is System-admin-gated, so one call checks URL + token + ACL.
+    # /api/sync_links/handshake is Sync-peers-gated, so one call checks URL +
+    # token + ACL. Returns the peer's canonical base URL on success.
     try:
-        await peer_get_async(peer, "/api/db_stats")
+        await peer_get_async(peer, "/api/sync_links/handshake")
     except PeerCallError as exc:
         return str(exc)
     return None
@@ -101,7 +102,7 @@ class PeerInstanceHandler(BaseHandler):
             peer = PeerInstance(
                 name=body.name,
                 url=body.url.rstrip("/"),
-                _super_admin_token=body.super_admin_token,
+                _peer_token=body.peer_token,
             )
             err = await _verify_peer(peer)
             if err is not None:
@@ -147,13 +148,11 @@ class PeerInstanceHandler(BaseHandler):
                 if clash is not None:
                     return self.error(f"A peer named {body.name!r} is already plugged.")
                 peer.name = body.name
-            url_or_token_changed = (
-                body.url is not None or body.super_admin_token is not None
-            )
+            url_or_token_changed = body.url is not None or body.peer_token is not None
             if body.url is not None:
                 peer.url = body.url.rstrip("/")
-            if body.super_admin_token is not None:
-                peer._super_admin_token = body.super_admin_token
+            if body.peer_token is not None:
+                peer._peer_token = body.peer_token
             if url_or_token_changed:
                 err = await _verify_peer(peer)
                 if err is not None:
@@ -248,18 +247,8 @@ class PeerInstanceGroupsHandler(BaseHandler):
             if peer is None:
                 return self.error("Peer instance not found.")
         try:
-            data = await peer_get_async(peer, "/api/groups")
+            data = await peer_get_async(peer, "/api/sync_links/groups")
         except PeerCallError as exc:
             return self.error(f"Peer call failed: {exc}")
-        groups = (data or {}).get("all_groups") or []
-        trimmed = [
-            {
-                "id": g.get("id"),
-                "name": g.get("name"),
-                "nickname": g.get("nickname"),
-                "single_user_group": g.get("single_user_group", False),
-            }
-            for g in groups
-            if not g.get("single_user_group", False)
-        ]
-        return self.success(data=trimmed)
+        # Peer already filters single-user groups; keep the shape the UI expects.
+        return self.success(data=data or [])

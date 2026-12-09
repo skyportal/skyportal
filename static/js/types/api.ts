@@ -40215,8 +40215,8 @@ export interface components {
             name: string;
             /** @description Base URL of the peer SkyPortal, no trailing slash. */
             url: string;
-            /** @description Super-admin SkyPortal token issued on the peer (stored encrypted). */
-            _super_admin_token: string;
+            /** @description Token issued on the peer with the 'Sync peers' ACL (stored encrypted). */
+            _peer_token: string;
             /** @description Unique object identifier. */
             id?: number;
         };
@@ -40237,8 +40237,8 @@ export interface components {
             name: string;
             /** @description Base URL of the peer SkyPortal, no trailing slash. */
             url: string;
-            /** @description Super-admin SkyPortal token issued on the peer (stored encrypted). */
-            _super_admin_token: string;
+            /** @description Token issued on the peer with the 'Sync peers' ACL (stored encrypted). */
+            _peer_token: string;
         };
         SinglePeerInstanceNoID: {
             /** @enum {string} */

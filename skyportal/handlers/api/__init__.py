@@ -177,6 +177,8 @@ from .group_sync_link import (
     SyncLinkProposeHandler,
     SyncLinkRejectedHandler,
     SyncLinkRemovedHandler,
+    SyncPeerGroupsHandler,
+    SyncPeerHandshakeHandler,
 )
 from .group_valency import GroupValencyAnalysisHandler
 from .healpix import HealpixUpdateHandler

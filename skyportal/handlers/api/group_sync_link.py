@@ -401,7 +401,7 @@ class GroupSyncLinkRejectHandler(BaseHandler):
 
 
 class SyncLinkProposeHandler(BaseHandler):
-    @permissions(["System admin"])
+    @permissions(["Sync peers"])
     async def post(self):
         """
         ---
@@ -503,7 +503,7 @@ async def _lookup_outgoing_link(session, link_id: int, remote_link_id: int):
 
 
 class SyncLinkAcceptedHandler(BaseHandler):
-    @permissions(["System admin"])
+    @permissions(["Sync peers"])
     async def post(self, link_id: int):
         """
         ---
@@ -535,7 +535,7 @@ class SyncLinkAcceptedHandler(BaseHandler):
 
 
 class SyncLinkRejectedHandler(BaseHandler):
-    @permissions(["System admin"])
+    @permissions(["Sync peers"])
     async def post(self, link_id: int):
         """
         ---
@@ -567,7 +567,7 @@ class SyncLinkRejectedHandler(BaseHandler):
 
 
 class SyncLinkRemovedHandler(BaseHandler):
-    @permissions(["System admin"])
+    @permissions(["Sync peers"])
     async def post(self, link_id: int):
         """
         ---
@@ -602,6 +602,53 @@ class SyncLinkRemovedHandler(BaseHandler):
                 _revoke_sync_bot(bot_user_id)
             await _notify_group_sync_links_changed(session, self.flow, link.group_id)
             return self.success()
+
+
+class SyncPeerHandshakeHandler(BaseHandler):
+    @permissions(["Sync peers"])
+    async def get(self):
+        """
+        ---
+        summary: Peer-only reachability + canonical URL probe
+        description: Returns this instance's canonical base URL. Used by a
+          peer to smoke-test its stored credential at plug time and to
+          discover the URL to match proposals against.
+        tags:
+          - sync links
+        responses:
+          200:
+            content:
+              application/json:
+                schema: Success
+        """
+        return self.success(data={"url": get_app_base_url()})
+
+
+class SyncPeerGroupsHandler(BaseHandler):
+    @permissions(["Sync peers"])
+    async def get(self):
+        """
+        ---
+        summary: Peer-only list of this instance's groups
+        description: Returns non-single-user groups ({id, name}) for the peer's
+          link picker. Replaces the former /api/groups call.
+        tags:
+          - sync links
+        responses:
+          200:
+            content:
+              application/json:
+                schema: Success
+        """
+        async with self.AsyncSession() as session:
+            rows = (
+                await session.execute(
+                    sa.select(Group.id, Group.name)
+                    .where(Group.single_user_group.is_(False))
+                    .order_by(Group.name)
+                )
+            ).all()
+        return self.success(data=[{"id": gid, "name": gname} for gid, gname in rows])
 
 
 async def _notify_peer_removed(peer, remote_link_id, link_id: int) -> None:

@@ -53,6 +53,7 @@ all_acl_ids = [
     "Upload data",
     "Run Analyses",
     "System admin",
+    "Sync peers",
     "Post taxonomy",
     "Delete taxonomy",
     "Delete bulk photometry",

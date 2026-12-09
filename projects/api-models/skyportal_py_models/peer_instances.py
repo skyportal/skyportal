@@ -17,11 +17,11 @@ class PeerInstancePostBody(BaseModel):
         description="Free-form label for the peer, shown in the interface.",
     )
     url: str = Field(..., description="The peer's base URL, no trailing slash.")
-    super_admin_token: str = Field(
+    peer_token: str = Field(
         ...,
         min_length=10,
         description=(
-            "A SkyPortal token issued on the peer by a super admin. "
+            "A SkyPortal token issued on the peer, carrying the 'Sync peers' ACL. "
             "Used by this instance to call the peer's link-setup endpoints."
         ),
     )
@@ -34,4 +34,4 @@ class PeerInstancePatchBody(BaseModel):
 
     name: str | None = Field(default=None, min_length=1, max_length=64)
     url: str | None = None
-    super_admin_token: str | None = Field(default=None, min_length=10)
+    peer_token: str | None = Field(default=None, min_length=10)
