@@ -28,7 +28,7 @@ interface TrackMPCSubmitProps {
   excludeCandids: string[];
 }
 
-const ACTIVE_STATUSES = ["pending", "processing", "submitted"];
+export const ACTIVE_STATUSES = ["pending", "processing", "submitted"];
 
 const SUBMISSION_TYPES = [
   { value: "regular", label: "Regular" },
