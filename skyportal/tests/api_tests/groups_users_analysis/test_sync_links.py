@@ -41,6 +41,61 @@ def _plug_self(token: str, name_prefix: str = "self") -> int:
     return data["data"]["id"]
 
 
+def _sync_peers_only_token(user_id: int) -> str:
+    return create_token(ACLs=["Sync peers"], user_id=user_id, name=str(uuid.uuid4()))
+
+
+def test_peer_endpoints_require_sync_peers_acl(view_only_token):
+    # A token without Sync peers must be rejected on both peer-only endpoints.
+    status, _ = api("GET", "sync_links/handshake", token=view_only_token)
+    assert status == 403
+    status, _ = api(
+        "POST",
+        "sync_links/propose",
+        data={
+            "remote_link_id": 1,
+            "sender_url": "http://peer.example",
+            "sender_group_id": 1,
+            "partner_group_id": 1,
+            "data_types": ["comments"],
+        },
+        token=view_only_token,
+    )
+    assert status == 403
+
+
+def test_sync_peers_token_can_drive_a_link(
+    super_admin_token, super_admin_user, public_group, public_group2
+):
+    # The peer-side token only needs "Sync peers", not "System admin": loopback
+    # plug + propose + accept with that scoped token must succeed.
+    peer_token = _sync_peers_only_token(super_admin_user.id)
+    name = f"sp-only-{uuid.uuid4().hex[:6]}"
+    bot_id = None
+    peer_id = None
+    try:
+        status, data = api(
+            "POST",
+            "peer_instances",
+            data={
+                "name": name,
+                "url": get_app_base_url(),
+                "peer_token": peer_token,
+            },
+            token=super_admin_token,
+        )
+        assert status == 200, data
+        peer_id = data["data"]["id"]
+
+        _, _, bot_id = _propose_and_accept(
+            super_admin_token, peer_id, public_group.id, public_group2.id
+        )
+    finally:
+        if peer_id is not None:
+            _cleanup(peer_id, bot_id)
+        delete_token(peer_token)
+
+
 def test_plug_peer_requires_system_admin(view_only_token):
     status, data = api(
         "POST",
@@ -521,14 +576,16 @@ def test_reject_proposal_unknown_to_sender(
         models.DBSession().commit()
 
 
-def _propose_and_accept(token, peer_id, from_group_id, to_group_id):
+def _propose_and_accept(
+    token, peer_id, from_group_id, to_group_id, data_types=("comments",)
+):
     status, data = api(
         "POST",
         f"groups/{from_group_id}/sync_links",
         data={
             "peer_instance_id": peer_id,
             "partner_group_id": to_group_id,
-            "data_types": ["comments"],
+            "data_types": list(data_types),
         },
         token=token,
     )
@@ -587,7 +644,11 @@ def test_sync_bot_follows_group_streams(
     bot_id = None
     try:
         _, incoming_id, bot_id = _propose_and_accept(
-            super_admin_token, peer_id, public_group.id, group_id
+            super_admin_token,
+            peer_id,
+            public_group.id,
+            group_id,
+            data_types=["filters"],
         )
 
         status, data = api(
@@ -621,6 +682,37 @@ def test_sync_bot_follows_group_streams(
             token=super_admin_token,
         )
         assert status == 200
+        assert not _has_stream(bot_id, public_stream.id)
+    finally:
+        _cleanup(peer_id, bot_id)
+
+
+def test_adding_stream_with_comments_only_bot(
+    super_admin_token, public_group, public_group_no_streams, public_stream
+):
+    # A comments-only link's bot has no stream grant and must not block
+    # adding a stream to its group.
+    peer_id = _plug_self(super_admin_token)
+    group_id = public_group_no_streams.id
+    bot_id = None
+    try:
+        _, _, bot_id = _propose_and_accept(
+            super_admin_token,
+            peer_id,
+            public_group.id,
+            group_id,
+            data_types=["comments"],
+        )
+        assert not _has_stream(bot_id, public_stream.id)
+
+        status, data = api(
+            "POST",
+            f"groups/{group_id}/streams",
+            data={"stream_id": public_stream.id},
+            token=super_admin_token,
+        )
+        assert status == 200
+        # Bot stays stream-less: comments syncs don't need stream access.
         assert not _has_stream(bot_id, public_stream.id)
     finally:
         _cleanup(peer_id, bot_id)
