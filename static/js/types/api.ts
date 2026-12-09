@@ -17509,6 +17509,82 @@ export interface paths {
         };
         trace?: never;
     };
+    "/api/sync_links/handshake": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Peer-only reachability + canonical URL probe
+         * @description <b>Permission(s) required:</b> <em>Sync peers (or System admin)</em><br><br>Returns this instance's canonical base URL. Used by a peer to smoke-test its stored credential at plug time and to discover the URL to match proposals against.
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Success"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sync_links/groups": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Peer-only list of this instance's groups
+         * @description <b>Permission(s) required:</b> <em>Sync peers (or System admin)</em><br><br>Returns non-single-user groups ({id, name}) for the peer's link picker. Replaces the former /api/groups call.
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Success"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/sync_links/propose": {
         parameters: {
             query?: never;
@@ -17520,7 +17596,7 @@ export interface paths {
         put?: never;
         /**
          * Receive a sync link proposal from a peer
-         * @description <b>Permission(s) required:</b> <em>System admin (or System admin)</em><br><br>Peer-triggered endpoint. Stores an incoming row and notifies every admin of the target group.
+         * @description <b>Permission(s) required:</b> <em>Sync peers (or System admin)</em><br><br>Peer-triggered endpoint. Stores an incoming row and notifies every admin of the target group.
          */
         post: {
             parameters: {
@@ -17566,7 +17642,7 @@ export interface paths {
         put?: never;
         /**
          * Receive an acceptance notification from a peer
-         * @description <b>Permission(s) required:</b> <em>System admin (or System admin)</em><br><br>
+         * @description <b>Permission(s) required:</b> <em>Sync peers (or System admin)</em><br><br>
          */
         post: {
             parameters: {
@@ -17614,7 +17690,7 @@ export interface paths {
         put?: never;
         /**
          * Receive a rejection notification from a peer
-         * @description <b>Permission(s) required:</b> <em>System admin (or System admin)</em><br><br>
+         * @description <b>Permission(s) required:</b> <em>Sync peers (or System admin)</em><br><br>
          */
         post: {
             parameters: {
@@ -17662,7 +17738,7 @@ export interface paths {
         put?: never;
         /**
          * Receive a removal notification from a peer
-         * @description <b>Permission(s) required:</b> <em>System admin (or System admin)</em><br><br>
+         * @description <b>Permission(s) required:</b> <em>Sync peers (or System admin)</em><br><br>
          */
         post: {
             parameters: {
@@ -40213,7 +40289,7 @@ export interface components {
         PeerInstance: {
             /** @description Free-form label for the peer, shown in the interface. Peers are identified by `url`, not by this name, and it is not checked against copy-marker prefixes. */
             name: string;
-            /** @description Base URL of the peer SkyPortal, no trailing slash. */
+            /** @description Canonical base URL of the peer SkyPortal (as reported by its own ``get_app_base_url`` at plug time). Used to identify a peer when it calls back, so it must be unique. */
             url: string;
             /** @description Token issued on the peer with the 'Sync peers' ACL (stored encrypted). */
             _peer_token: string;
@@ -40235,7 +40311,7 @@ export interface components {
         PeerInstanceNoID: {
             /** @description Free-form label for the peer, shown in the interface. Peers are identified by `url`, not by this name, and it is not checked against copy-marker prefixes. */
             name: string;
-            /** @description Base URL of the peer SkyPortal, no trailing slash. */
+            /** @description Canonical base URL of the peer SkyPortal (as reported by its own ``get_app_base_url`` at plug time). Used to identify a peer when it calls back, so it must be unique. */
             url: string;
             /** @description Token issued on the peer with the 'Sync peers' ACL (stored encrypted). */
             _peer_token: string;
