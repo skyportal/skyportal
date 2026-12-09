@@ -1,104 +1,123 @@
 import { useState } from "react";
-import EditIcon from "@mui/icons-material/Edit";
 import Chip from "@mui/material/Chip";
-import IconButton from "@mui/material/IconButton";
 import TextField from "@mui/material/TextField";
-import Tooltip from "@mui/material/Tooltip";
 
-import { useHasPermission } from "../../ducks/profile";
-import { useUpdateSourceMutation } from "../../ducks/source";
+import { showNotification } from "baselayer/components/Notifications";
+import { useAppDispatch } from "../../types/hooks";
 import Button from "../Button";
-import EditDialog from "./EditDialog";
+import { useUpdateSourceMutation } from "../../ducks/source";
+import EditDialog, { emptyChipSx } from "./EditDialog";
 
 interface SourceTNSAssociationProps {
   sourceId: string;
   name?: string | null;
+  readOnly?: boolean;
 }
+
+const tnsUrl = (name: string) =>
+  `https://www.wis-tns.org/object/${name.trim().split(/\s+/).pop()}`;
 
 const SourceTNSAssociation = ({
   sourceId,
   name,
+  readOnly = false,
 }: SourceTNSAssociationProps) => {
-  const canEdit = useHasPermission("Upload data");
+  const dispatch = useAppDispatch();
+  const [updateSource] = useUpdateSourceMutation();
   const [open, setOpen] = useState(false);
   const [newName, setNewName] = useState("");
-  const [updateSource, { isLoading }] = useUpdateSourceMutation();
-
-  const save = async (tnsName: string | null) => {
-    const result = await updateSource({
-      id: sourceId,
-      payload: { tns_name: tnsName, tns_info: null },
-    });
-    if (!("error" in result)) setOpen(false);
-  };
+  const [isSubmitting, setIsSubmitting] = useState(false);
 
   const trimmed = newName.trim().replace(/\s+/g, " ");
 
+  const submit = async (value: string | null) => {
+    setIsSubmitting(true);
+    const result = await updateSource({
+      id: sourceId,
+      payload: { tns_name: value, tns_info: null },
+    });
+    setIsSubmitting(false);
+    if ("error" in result) return;
+    dispatch(showNotification("Source TNS name successfully updated."));
+    setOpen(false);
+  };
+
+  const link = name
+    ? {
+        component: "a" as const,
+        href: tnsUrl(name),
+        target: "_blank",
+        rel: "noopener noreferrer",
+        clickable: true,
+      }
+    : {};
+
   return (
     <>
-      {name && (
-        <Chip
-          size="small"
-          label={name}
-          component="a"
-          href={`https://www.wis-tns.org/object/${name.trim().split(/\s+/).pop()}`}
-          target="_blank"
-          rel="noopener noreferrer"
-          clickable
-        />
-      )}
-      {canEdit && (
-        <>
-          <Tooltip title="Edit TNS name">
-            <IconButton
-              aria-label="Edit TNS name"
-              size="small"
-              sx={{ p: 0, ml: 0.5 }}
-              onClick={() => {
+      <Chip
+        size="small"
+        data-testid="tnsNameChip"
+        variant={name ? "filled" : "outlined"}
+        sx={name ? undefined : emptyChipSx}
+        label={name || "None"}
+        {...(readOnly
+          ? link
+          : {
+              onClick: () => {
                 setNewName(name ?? "");
                 setOpen(true);
-              }}
+              },
+            })}
+      />
+      <EditDialog
+        open={open}
+        onClose={() => setOpen(false)}
+        title="TNS name"
+        leftAction={
+          name && (
+            <Button
+              secondary
+              onClick={() => submit(null)}
+              disabled={isSubmitting}
+              data-testid="clearTNSNameButton"
             >
-              <EditIcon sx={{ fontSize: "1rem" }} />
-            </IconButton>
-          </Tooltip>
-          <EditDialog
-            open={open}
-            onClose={() => !isLoading && setOpen(false)}
-            title="TNS name"
-            leftAction={
-              name && (
-                <Button
-                  disabled={isLoading}
-                  onClick={() => save(null)}
-                  color="error"
-                >
-                  Remove
-                </Button>
-              )
-            }
-            actions={
-              <Button
-                primary
-                disabled={isLoading || !trimmed || trimmed === name}
-                onClick={() => save(trimmed)}
-              >
-                Save
-              </Button>
-            }
+              Clear
+            </Button>
+          )
+        }
+        actions={
+          <Button
+            primary
+            onClick={() => submit(trimmed)}
+            disabled={isSubmitting || !trimmed || trimmed === name}
+            data-testid="updateTNSNameSubmitButton"
           >
-            <TextField
-              size="small"
-              label="TNS name"
-              placeholder="SN 2024ykl"
-              value={newName}
-              onChange={(e) => setNewName(e.target.value)}
-              autoFocus
-              fullWidth
-            />
-          </EditDialog>
-        </>
-      )}
+            Save
+          </Button>
+        }
+      >
+        <TextField
+          data-testid="updateTNSNameTextfield"
+          size="small"
+          label="TNS name"
+          placeholder="SN 2024ykl"
+          value={newName}
+          onChange={(e) => setNewName(e.target.value)}
+          autoFocus
+          fullWidth
+        />
+        {name && (
+          <Button
+            size="small"
+            sx={{ alignSelf: "flex-start", mt: -1 }}
+            href={tnsUrl(name)}
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            Open on TNS
+          </Button>
+        )}
+      </EditDialog>
     </>
   );
 };

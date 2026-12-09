@@ -94,34 +94,28 @@ def test_edit_tns_name(page, user, view_only_user, public_source, super_admin_to
     )
     assert status == 200
 
-    tns_row = page.get_by_test_id("tour-source-tns")
-    edit_button = tns_row.get_by_role("button", name="Edit TNS name")
-    dialog = page.get_by_role("dialog")
+    tns_chip = page.get_by_test_id("tnsNameChip")
 
     page.goto(f"/become_user/{view_only_user.id}")
     page.goto(f"/source/{public_source.id}")
-    expect(tns_row.get_by_role("link", name="SN 2002kj")).to_be_visible()
-    expect(edit_button).to_have_count(0)
+    expect(tns_chip).to_have_attribute("href", "https://www.wis-tns.org/object/2002kj")
 
     page.goto(f"/become_user/{user.id}")
     page.goto(f"/source/{public_source.id}")
-    edit_button.click()
-    dialog.get_by_label("TNS name").fill("SN 2024ykl")
-    dialog.get_by_role("button", name="Save").click()
-    expect(tns_row.get_by_role("link", name="SN 2024ykl")).to_have_attribute(
-        "href", "https://www.wis-tns.org/object/2024ykl"
-    )
-    expect(tns_row.get_by_test_id("showTNSInfoIcon")).to_have_count(0)
+    tns_chip.click()
+    page.get_by_test_id("updateTNSNameTextfield").locator("input").fill("SN 2024ykl")
+    page.get_by_test_id("updateTNSNameSubmitButton").click()
+    expect(tns_chip).to_have_text("SN 2024ykl")
+    expect(page.get_by_test_id("showTNSInfoIcon")).to_have_count(0)
 
     status, response = api("GET", source_api, token=super_admin_token)
     assert status == 200
     assert response["data"]["tns_name"] == "SN 2024ykl"
     assert response["data"]["tns_info"] is None
 
-    edit_button.click()
-    dialog.get_by_role("button", name="Remove").click()
-    expect(tns_row.get_by_role("link")).to_have_count(0)
-    expect(tns_row.get_by_test_id("updateTNSIconButton")).to_be_visible()
+    tns_chip.click()
+    page.get_by_test_id("clearTNSNameButton").click()
+    expect(tns_chip).to_have_text("None")
 
     status, response = api("GET", source_api, token=super_admin_token)
     assert status == 200

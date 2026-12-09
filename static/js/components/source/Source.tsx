@@ -761,6 +761,7 @@ const SourceContent = ({ source }: SourceContentProps) => {
                 <SourceTNSAssociation
                   sourceId={source.id}
                   name={source.tns_name}
+                  readOnly={isReadOnly}
                 />
                 {source.tns_info && (
                   <DisplayTNSInfo
