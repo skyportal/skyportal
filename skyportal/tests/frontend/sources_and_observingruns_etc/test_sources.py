@@ -107,6 +107,7 @@ def test_clear_tns_name(page, user, view_only_user, public_source, super_admin_t
     page.goto(f"/become_user/{user.id}")
     page.goto(f"/source/{public_source.id}")
     tns_chip.click()
+    page.get_by_test_id("editTNSNameButton").click()
     page.get_by_test_id("clearTNSNameButton").click()
     expect(tns_chip).to_have_text("None")
 

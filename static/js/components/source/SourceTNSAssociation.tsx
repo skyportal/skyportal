@@ -160,19 +160,6 @@ const SourceTNSAssociation = ({
         onClose={() => setOpen(false)}
         title="TNS"
         maxWidth={info ? "sm" : "xs"}
-        leftAction={
-          !readOnly &&
-          name && (
-            <Button
-              secondary
-              onClick={clear}
-              disabled={busy}
-              data-testid="clearTNSNameButton"
-            >
-              Clear
-            </Button>
-          )
-        }
         actions={
           editing && (
             <Button
@@ -187,24 +174,38 @@ const SourceTNSAssociation = ({
         }
       >
         {editing ? (
-          <TextField
-            variant="standard"
-            data-testid="updateTNSNameTextfield"
-            placeholder="SN 2024ykl"
-            error={!!nameError}
-            helperText={nameError || "Checked on TNS before it is saved"}
-            value={newName}
-            onChange={(e) => {
-              setNewName(e.target.value);
-              setNameError("");
-            }}
-            autoFocus
-            fullWidth
-            slotProps={{
-              input: { sx: { fontSize: "1.25rem", fontWeight: 600 } },
-              htmlInput: { "aria-label": "TNS name" },
-            }}
-          />
+          <Box sx={{ display: "flex", alignItems: "flex-start", gap: 1.5 }}>
+            <TextField
+              variant="standard"
+              data-testid="updateTNSNameTextfield"
+              placeholder="SN 2024ykl"
+              error={!!nameError}
+              helperText={nameError || "Checked on TNS before it is saved"}
+              value={newName}
+              onChange={(e) => {
+                setNewName(e.target.value);
+                setNameError("");
+              }}
+              autoFocus
+              fullWidth
+              slotProps={{
+                input: { sx: { fontSize: "1.25rem", fontWeight: 600 } },
+                htmlInput: { "aria-label": "TNS name" },
+              }}
+            />
+            {name && (
+              <Button
+                secondary
+                size="small"
+                sx={{ mt: 0.75, flexShrink: 0 }}
+                onClick={clear}
+                disabled={busy}
+                data-testid="clearTNSNameButton"
+              >
+                Clear
+              </Button>
+            )}
+          </Box>
         ) : (
           <Box>
             <Box sx={{ display: "flex", alignItems: "center", gap: 1.5 }}>

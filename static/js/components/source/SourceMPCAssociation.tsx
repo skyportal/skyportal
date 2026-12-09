@@ -184,18 +184,6 @@ const SourceMPCAssociation = ({
         open={open}
         onClose={() => setOpen(false)}
         title="MPC"
-        leftAction={
-          name && (
-            <Button
-              secondary
-              onClick={clear}
-              disabled={pending !== null}
-              data-testid="clearMPCNameButton"
-            >
-              Clear
-            </Button>
-          )
-        }
         actions={
           editing && (
             <Button
@@ -210,24 +198,38 @@ const SourceMPCAssociation = ({
         }
       >
         {editing ? (
-          <TextField
-            variant="standard"
-            data-testid="updateMPCNameTextfield"
-            placeholder="2010 RR154"
-            error={!!nameError}
-            helperText={nameError || "Checked on the MPC before it is saved"}
-            value={newName}
-            onChange={(e) => {
-              setNewName(e.target.value);
-              setNameError("");
-            }}
-            autoFocus
-            fullWidth
-            slotProps={{
-              input: { sx: { fontSize: "1.25rem", fontWeight: 600 } },
-              htmlInput: { "aria-label": "MPC name" },
-            }}
-          />
+          <Box sx={{ display: "flex", alignItems: "flex-start", gap: 1.5 }}>
+            <TextField
+              variant="standard"
+              data-testid="updateMPCNameTextfield"
+              placeholder="2010 RR154"
+              error={!!nameError}
+              helperText={nameError || "Checked on the MPC before it is saved"}
+              value={newName}
+              onChange={(e) => {
+                setNewName(e.target.value);
+                setNameError("");
+              }}
+              autoFocus
+              fullWidth
+              slotProps={{
+                input: { sx: { fontSize: "1.25rem", fontWeight: 600 } },
+                htmlInput: { "aria-label": "MPC name" },
+              }}
+            />
+            {name && (
+              <Button
+                secondary
+                size="small"
+                sx={{ mt: 0.75, flexShrink: 0 }}
+                onClick={clear}
+                disabled={pending !== null}
+                data-testid="clearMPCNameButton"
+              >
+                Clear
+              </Button>
+            )}
+          </Box>
         ) : (
           <Box sx={{ display: "flex", alignItems: "center", gap: 1.5 }}>
             <Link
