@@ -66,7 +66,7 @@ const SourceTNSAssociation = ({
     : tnsRequest?.status === "not_found"
       ? `No TNS object within ${tnsRequest.radius}″ (${tnsRequest.modified.slice(0, 10)})`
       : tnsRequest?.status === "error"
-        ? `TNS search failed: ${tnsRequest.error || "unknown error"}`
+        ? `TNS search failed: ${tnsRequest.error?.replace(/\.$/, "") || "unknown error"} (${tnsRequest.modified.slice(0, 10)})`
         : null;
   const group = info?.reporting_group?.group_name;
   const summary = [
@@ -297,12 +297,7 @@ const SourceTNSAssociation = ({
               <Typography
                 variant="body2"
                 data-testid="tnsSearchResult"
-                sx={{
-                  color:
-                    tnsRequest?.status === "error"
-                      ? "error.main"
-                      : "text.secondary",
-                }}
+                sx={{ color: "text.secondary" }}
               >
                 {searchResult}
               </Typography>

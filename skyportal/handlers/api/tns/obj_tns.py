@@ -7,7 +7,12 @@ from baselayer.app.env import load_env
 from baselayer.log import make_log
 
 from ....models import Obj, TNSRetrievalRequest
-from ....utils.tns import _tns_request, get_tns_headers, tns_designation
+from ....utils.tns import (
+    _tns_request,
+    get_tns_headers,
+    tns_designation,
+    tns_error_message,
+)
 from ...base import BaseHandler
 
 env, cfg = load_env()
@@ -63,7 +68,7 @@ class ObjTNSHandler(BaseHandler):
             if tns_name:
                 if "Upload data" not in session.user_or_token.permissions:
                     return self.error("Inadequate permissions.")
-                reply, text, warning = None, "", "TNS is not configured"
+                reply, text, warning = None, "", "TNS is not set up on this instance"
                 if configured:
                     try:
                         response = await asyncio.to_thread(
@@ -81,11 +86,11 @@ class ObjTNSHandler(BaseHandler):
                             max_retries=1,
                             retry_delay=0,
                         )
-                        warning = f"TNS returned status {response.status_code}"
+                        warning = tns_error_message(response.status_code)
                         if response.status_code == 200:
                             text = response.text
                             reply = response.json().get("data") or {}
-                            warning = "TNS sent no name"
+                            warning = "TNS sent an unexpected answer"
                     except Exception as e:
                         log(f"Could not check {tns_name} on TNS: {e}")
                         warning = "TNS could not be reached"
