@@ -2732,17 +2732,103 @@ def _as_query_operator(field, op, operands):
     return json.dumps({field: {op: value}})
 
 
+_ARITHMETIC = ("$subtract", "$add", "$multiply", "$divide", "$abs", "$mod")
+# Which operand a comparison lets through when it is null.
+_NULL_PASSES_AT = {"$lt": 0, "$lte": 0, "$gt": 1, "$gte": 1}
+_REQUIRING = ("$exists", "$gt", "$gte", "$lt", "$lte", "$eq", "$in")
+
+
+def _field_paths(node):
+    if isinstance(node, str):
+        return [node[1:]] if node.startswith("$") and not node.startswith("$$") else []
+    if isinstance(node, dict):
+        node = list(node.values())
+    if isinstance(node, list):
+        return [path for item in node for path in _field_paths(item)]
+    return []
+
+
+def _expr_operand_pairs(node, in_expr=False):
+    """Every comparison inside an `$expr`, as (op, operands)."""
+    if isinstance(node, dict):
+        for key, value in node.items():
+            if in_expr and key in _COMPARISONS and isinstance(value, list):
+                if len(value) == 2:
+                    yield key, value
+            else:
+                yield from _expr_operand_pairs(value, in_expr or key == "$expr")
+    elif isinstance(node, list):
+        for item in node:
+            yield from _expr_operand_pairs(item, in_expr)
+
+
+def _unguarded_arithmetic(pipeline):
+    """Arithmetic on fields compared inside `$expr` so that a missing field passes.
+
+    Arithmetic on a missing field is null, and null sorts below every number:
+    `{"$lte": [{"$subtract": ["$candidate.jd", "$first_jd"]}, 6]}` keeps every
+    alert that has no first_jd. It is safe once one of its fields is required by
+    a query operator or by a comparison that a null fails.
+    """
+    required = set()
+
+    def require(node):
+        if isinstance(node, dict):
+            for key, value in node.items():
+                if (
+                    not key.startswith("$")
+                    and isinstance(value, dict)
+                    and any(
+                        op in value and value[op] is not None and value[op] is not False
+                        for op in _REQUIRING
+                    )
+                ):
+                    required.add(key)
+                require(value)
+        elif isinstance(node, list):
+            for item in node:
+                require(item)
+
+    require(pipeline)
+    pairs = list(_expr_operand_pairs(pipeline))
+    for op, operands in pairs:
+        required.update(_field_paths(operands[1 - _NULL_PASSES_AT[op]]))
+
+    found = []
+    for op, operands in pairs:
+        side = operands[_NULL_PASSES_AT[op]]
+        if (
+            isinstance(side, dict)
+            and any(key in _ARITHMETIC for key in side)
+            and "$ifNull" not in json.dumps(side)
+        ):
+            fields = _field_paths(side)
+            if fields and not required.intersection(fields):
+                found.append((fields, op, operands))
+    return found
+
+
 def _reject_expr_comparisons(pipeline):
     offenders = _expr_comparisons(pipeline)
-    if not offenders:
-        return
-    rewrites = ", ".join(_as_query_operator(*o) for o in offenders[:3])
-    raise ToolError(
-        "This pipeline compares a field inside $expr, which matches every alert "
-        "where the field is missing rather than skipping it, so the cut keeps "
-        "what it was written to exclude. Write it as a query operator instead: "
-        f"{rewrites}. Reserve $expr for comparing two fields of the same alert."
-    )
+    if offenders:
+        rewrites = ", ".join(_as_query_operator(*o) for o in offenders[:3])
+        raise ToolError(
+            "This pipeline compares a field inside $expr, which matches every alert "
+            "where the field is missing rather than skipping it, so the cut keeps "
+            "what it was written to exclude. Write it as a query operator instead: "
+            f"{rewrites}. Reserve $expr for comparing two fields of the same alert."
+        )
+    unguarded = _unguarded_arithmetic(pipeline)
+    if unguarded:
+        fields, op, _ = unguarded[0]
+        raise ToolError(
+            f"This pipeline compares arithmetic on {', '.join(fields)} with {op} "
+            "inside $expr. Where one of those fields is missing the arithmetic is "
+            f"null, which passes {op}, so the cut keeps what it was written to "
+            "exclude. Require the field that can be missing with a query operator "
+            f'in the same $match, e.g. {{"{fields[-1]}": {{"$exists": true}}}}, or '
+            "wrap it in $ifNull."
+        )
 
 
 def _iso_for_jd(jd):
