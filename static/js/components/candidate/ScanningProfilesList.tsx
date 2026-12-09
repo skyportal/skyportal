@@ -99,6 +99,7 @@ const ScanningProfilesList = ({
     {
       field: "default",
       headerName: "Default",
+      description: "Loaded automatically when you open the candidates page",
       width: 80,
       renderCell: ({ row }) => (
         <Checkbox
@@ -132,12 +133,14 @@ const ScanningProfilesList = ({
     {
       field: "timeRange",
       headerName: "Time range",
+      description: "Searches candidates from this many hours ago until now",
       width: 100,
       renderCell: ({ value }) => (value ? `${value}h` : ""),
     },
     {
       field: "scanView",
       headerName: "Opens on",
+      description: "View shown when the profile is loaded",
       width: 130,
       renderCell: ({ value }) =>
         scanViewOptions.find((option) => option.value === (value ?? "objects"))
@@ -146,6 +149,7 @@ const ScanningProfilesList = ({
     {
       field: "groupIDs",
       headerName: "Groups",
+      description: "Groups whose candidates are searched",
       flex: 1.5,
       minWidth: 150,
       renderCell: ({ value }) =>
@@ -154,6 +158,7 @@ const ScanningProfilesList = ({
     {
       field: "filterIDs",
       headerName: "Filters",
+      description: "Only candidates that passed these filters",
       flex: 1,
       minWidth: 120,
       renderCell: ({ value }) =>
@@ -167,6 +172,7 @@ const ScanningProfilesList = ({
     {
       field: "savedStatus",
       headerName: "Saved status",
+      description: "Whether candidates already saved as sources are included",
       flex: 1.5,
       minWidth: 160,
       renderCell: ({ value, row }) => {
@@ -184,6 +190,7 @@ const ScanningProfilesList = ({
     {
       field: "rejectedStatus",
       headerName: "Rejected",
+      description: "Whether candidates you rejected are shown",
       width: 90,
       renderCell: ({ value }) => (value === "hide" ? "hidden" : "shown"),
     },
@@ -196,6 +203,7 @@ const ScanningProfilesList = ({
     {
       field: "classifications",
       headerName: "Classifications",
+      description: "Only candidates with, or without, these classifications",
       flex: 1,
       minWidth: 150,
       renderCell: ({ row }) =>
@@ -209,6 +217,7 @@ const ScanningProfilesList = ({
     {
       field: "sortingOrigin",
       headerName: "Sorting",
+      description: "Annotation used to order the candidates",
       flex: 1,
       minWidth: 140,
       renderCell: ({ row }) =>
