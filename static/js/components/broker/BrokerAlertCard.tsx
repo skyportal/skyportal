@@ -69,13 +69,6 @@ const useStyles = makeStyles()((theme) => ({
   cutoutsExpanded: { flex: "0 0 auto", minWidth: 460 },
   lc: { flex: "1 1 260px", minWidth: 240 },
   lcWide: { flex: "1 1 100%" },
-  footer: {
-    marginTop: theme.spacing(1),
-    display: "flex",
-    alignItems: "center",
-    gap: theme.spacing(1),
-    flexWrap: "wrap",
-  },
   chips: {
     display: "flex",
     gap: theme.spacing(0.5),
@@ -201,6 +194,9 @@ const BrokerAlertCard = ({
             )}
           </div>
           <div className={classes.actions}>
+            {!source && !movingObject && (
+              <BrokerSaveButton brokerId={brokerId} objectId={objectId} />
+            )}
             {!hasMetadataTable && sorted.length > 1 && (
               <FormControl size="small" sx={{ minWidth: 150 }}>
                 <InputLabel id={`alert-${objectId}`}>Alert</InputLabel>
@@ -318,12 +314,6 @@ const BrokerAlertCard = ({
               onSelect={setCandid}
             />
           </>
-        )}
-
-        {!source && !movingObject && (
-          <div className={classes.footer}>
-            <BrokerSaveButton brokerId={brokerId} objectId={objectId} />
-          </div>
         )}
       </CardContent>
     </Card>
