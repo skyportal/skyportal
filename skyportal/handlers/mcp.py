@@ -2716,7 +2716,10 @@ def _expr_comparisons(node, found=None):
                             if isinstance(o, str) and o.startswith("$")
                         ]
                         # Two fields of the same alert is what $expr is for.
-                        if len(fields) == 1:
+                        if (
+                            len(fields) == 1
+                            and sum(bool(_field_paths(o)) for o in operands) == 1
+                        ):
                             found.append((fields[0], op, operands))
             _expr_comparisons(value, found)
     elif isinstance(node, list):
