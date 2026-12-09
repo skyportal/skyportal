@@ -47,6 +47,7 @@ const SourceTNSAssociation = ({
   const [open, setOpen] = useState(false);
   const [newName, setNewName] = useState("");
   const [nameError, setNameError] = useState("");
+  const [editMode, setEditMode] = useState(false);
   const [radius, setRadius] = useState("2");
   const [pending, setPending] = useState<"save" | "search" | "clear" | null>(
     null,
@@ -54,6 +55,7 @@ const SourceTNSAssociation = ({
 
   const trimmed = newName.trim().replace(/\s+/g, " ");
   const edited = trimmed !== (name ?? "");
+  const editing = !readOnly && (!name || editMode);
   const searching =
     tnsRequest?.status === "pending" || tnsRequest?.status === "processing";
   const busy = pending !== null || searching;
@@ -147,6 +149,7 @@ const SourceTNSAssociation = ({
               : () => {
                   setNewName(name ?? "");
                   setNameError("");
+                  setEditMode(false);
                   setOpen(true);
                 }
           }
@@ -171,7 +174,7 @@ const SourceTNSAssociation = ({
           )
         }
         actions={
-          !readOnly && (
+          editing && (
             <Button
               primary
               onClick={save}
@@ -183,64 +186,53 @@ const SourceTNSAssociation = ({
           )
         }
       >
-        {readOnly ? (
-          <Box>
-            <Link
-              href={tnsUrl(name ?? "")}
-              target="_blank"
-              rel="noopener noreferrer"
-              underline="hover"
-              data-testid="tnsLink"
-              sx={{ fontSize: "1.25rem", fontWeight: 600 }}
-            >
-              {name}
-            </Link>
-            {summary && (
-              <Typography variant="body2" sx={{ color: "text.secondary" }}>
-                {summary}
-              </Typography>
-            )}
-          </Box>
-        ) : (
+        {editing ? (
           <TextField
             variant="standard"
             data-testid="updateTNSNameTextfield"
             placeholder="SN 2024ykl"
             error={!!nameError}
-            helperText={
-              nameError ||
-              (edited || !name
-                ? "Checked on TNS before it is saved"
-                : info
-                  ? summary
-                  : "Not checked on TNS")
-            }
+            helperText={nameError || "Checked on TNS before it is saved"}
             value={newName}
             onChange={(e) => {
               setNewName(e.target.value);
               setNameError("");
             }}
-            autoFocus={!name}
+            autoFocus
             fullWidth
             slotProps={{
-              input: {
-                sx: { fontSize: "1.25rem", fontWeight: 600 },
-                endAdornment: name && !edited && (
-                  <Link
-                    href={tnsUrl(name)}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    underline="hover"
-                    data-testid="tnsLink"
-                    sx={{ fontSize: "0.875rem", whiteSpace: "nowrap" }}
-                  >
-                    Open on TNS
-                  </Link>
-                ),
-              },
+              input: { sx: { fontSize: "1.25rem", fontWeight: 600 } },
               htmlInput: { "aria-label": "TNS name" },
             }}
           />
+        ) : (
+          <Box>
+            <Box sx={{ display: "flex", alignItems: "center", gap: 1.5 }}>
+              <Link
+                href={tnsUrl(name ?? "")}
+                target="_blank"
+                rel="noopener noreferrer"
+                underline="hover"
+                data-testid="tnsLink"
+                sx={{ fontSize: "1.25rem", fontWeight: 600 }}
+              >
+                {name}
+              </Link>
+              {!readOnly && (
+                <Button
+                  secondary
+                  size="small"
+                  onClick={() => setEditMode(true)}
+                  data-testid="editTNSNameButton"
+                >
+                  Edit
+                </Button>
+              )}
+            </Box>
+            <Typography variant="body2" sx={{ color: "text.secondary" }}>
+              {info ? summary : "Not checked on TNS"}
+            </Typography>
+          </Box>
         )}
         {info && (
           <Box

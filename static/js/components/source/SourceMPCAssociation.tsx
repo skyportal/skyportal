@@ -45,6 +45,7 @@ const SourceMPCAssociation = ({
   const [open, setOpen] = useState(false);
   const [newName, setNewName] = useState("");
   const [nameError, setNameError] = useState("");
+  const [editMode, setEditMode] = useState(false);
   const [pending, setPending] = useState<"save" | "search" | "clear" | null>(
     null,
   );
@@ -84,6 +85,7 @@ const SourceMPCAssociation = ({
 
   const trimmed = newName.trim().replace(/\s+/g, " ");
   const edited = trimmed !== (name ?? "");
+  const editing = !name || editMode;
 
   const field = (key: "date" | "search_radius" | "limiting_magnitude") => {
     const { ref, ...rest } = register(key, {
@@ -174,6 +176,7 @@ const SourceMPCAssociation = ({
         onClick={() => {
           setNewName(name ?? "");
           setNameError("");
+          setEditMode(false);
           setOpen(true);
         }}
       />
@@ -194,51 +197,59 @@ const SourceMPCAssociation = ({
           )
         }
         actions={
-          <Button
-            primary
-            onClick={save}
-            disabled={pending !== null || !trimmed || !edited}
-            data-testid="updateMPCNameSubmitButton"
-          >
-            {pending === "save" ? "Checking MPC" : "Save"}
-          </Button>
+          editing && (
+            <Button
+              primary
+              onClick={save}
+              disabled={pending !== null || !trimmed || !edited}
+              data-testid="updateMPCNameSubmitButton"
+            >
+              {pending === "save" ? "Checking MPC" : "Save"}
+            </Button>
+          )
         }
       >
-        <TextField
-          variant="standard"
-          data-testid="updateMPCNameTextfield"
-          placeholder="2010 RR154"
-          error={!!nameError}
-          helperText={
-            nameError ||
-            (edited || !name ? "Checked on the MPC before it is saved" : "")
-          }
-          value={newName}
-          onChange={(e) => {
-            setNewName(e.target.value);
-            setNameError("");
-          }}
-          autoFocus={!name}
-          fullWidth
-          slotProps={{
-            input: {
-              sx: { fontSize: "1.25rem", fontWeight: 600 },
-              endAdornment: name && !edited && (
-                <Link
-                  href={mpcUrl(name)}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  underline="hover"
-                  data-testid="mpcLink"
-                  sx={{ fontSize: "0.875rem", whiteSpace: "nowrap" }}
-                >
-                  Open on MPC
-                </Link>
-              ),
-            },
-            htmlInput: { "aria-label": "MPC name" },
-          }}
-        />
+        {editing ? (
+          <TextField
+            variant="standard"
+            data-testid="updateMPCNameTextfield"
+            placeholder="2010 RR154"
+            error={!!nameError}
+            helperText={nameError || "Checked on the MPC before it is saved"}
+            value={newName}
+            onChange={(e) => {
+              setNewName(e.target.value);
+              setNameError("");
+            }}
+            autoFocus
+            fullWidth
+            slotProps={{
+              input: { sx: { fontSize: "1.25rem", fontWeight: 600 } },
+              htmlInput: { "aria-label": "MPC name" },
+            }}
+          />
+        ) : (
+          <Box sx={{ display: "flex", alignItems: "center", gap: 1.5 }}>
+            <Link
+              href={mpcUrl(name ?? "")}
+              target="_blank"
+              rel="noopener noreferrer"
+              underline="hover"
+              data-testid="mpcLink"
+              sx={{ fontSize: "1.25rem", fontWeight: 600 }}
+            >
+              {name}
+            </Link>
+            <Button
+              secondary
+              size="small"
+              onClick={() => setEditMode(true)}
+              data-testid="editMPCNameButton"
+            >
+              Edit
+            </Button>
+          </Box>
+        )}
         <Box sx={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 2 }}>
           <TextField
             {...field("date")}
