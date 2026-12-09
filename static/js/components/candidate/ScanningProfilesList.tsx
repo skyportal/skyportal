@@ -62,8 +62,20 @@ const chips = (labels: (string | undefined)[]) => (
   />
 );
 
+const unset = (text: string) => (
+  <Box component="span" sx={{ color: "text.secondary" }}>
+    {text}
+  </Box>
+);
+
 const redshiftRange = ({ redshiftMinimum: min, redshiftMaximum: max }: any) =>
-  min && max ? `${min} to ${max}` : min ? `≥ ${min}` : max ? `≤ ${max}` : "";
+  min && max
+    ? `${min} to ${max}`
+    : min
+      ? `≥ ${min}`
+      : max
+        ? `≤ ${max}`
+        : unset("Any");
 
 interface ScanningProfilesListProps {
   selectedScanningProfile?: any;
@@ -190,12 +202,13 @@ const ScanningProfilesList = ({
       flex: 1,
       minWidth: 120,
       renderCell: ({ value }) =>
-        value &&
-        chips(
-          value.map(
-            (id: number) => filters.find((f: any) => f.id === id)?.name,
-          ),
-        ),
+        value?.length
+          ? chips(
+              value.map(
+                (id: number) => filters.find((f: any) => f.id === id)?.name,
+              ),
+            )
+          : unset("All"),
     },
     {
       field: "savedStatus",
@@ -235,11 +248,13 @@ const ScanningProfilesList = ({
       flex: 1,
       minWidth: 150,
       renderCell: ({ row }) =>
-        row.classifications && (
+        row.classifications?.length ? (
           <Box sx={{ display: "flex", alignItems: "center", gap: 0.5 }}>
             {row.classificationsWith === false ? "Without" : "With"}
             {chips(row.classifications)}
           </Box>
+        ) : (
+          unset("Any")
         ),
     },
     {
@@ -251,7 +266,7 @@ const ScanningProfilesList = ({
       renderCell: ({ row }) =>
         row.sortingOrigin
           ? `${row.sortingOrigin}: ${row.sortingKey}, ${row.sortingOrder}`
-          : "",
+          : unset("Default"),
     },
     {
       field: "manage",
