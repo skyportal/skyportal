@@ -10,6 +10,10 @@ export type FeedbackStatus = "open" | "resolved";
 export const statusOf = (message: Feedback): FeedbackStatus =>
   message.resolved ? "resolved" : "open";
 
+export const awaitsDeploy = (message: Feedback) =>
+  statusOf(message) === "open" &&
+  (message.pull_requests ?? []).some((pr) => !pr.deployed);
+
 export const feedbackApi = skyportalApi.injectEndpoints({
   endpoints: (build) => ({
     getFeedback: build.query<Feedback[], void>({
@@ -71,5 +75,7 @@ export const useOpenFeedbackCount = () => {
   const { data = [] } = feedbackApi.useGetFeedbackQuery(undefined, {
     skip: !isAdmin || !followsFeedback,
   });
-  return data.filter((message) => statusOf(message) === "open").length;
+  return data.filter(
+    (message) => statusOf(message) === "open" && !awaitsDeploy(message),
+  ).length;
 };

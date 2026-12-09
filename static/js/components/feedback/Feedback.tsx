@@ -25,6 +25,7 @@ import LightbulbIcon from "@mui/icons-material/LightbulbOutlined";
 import ChatIcon from "@mui/icons-material/ChatBubbleOutlineOutlined";
 import SendIcon from "@mui/icons-material/SendOutlined";
 import ScheduleIcon from "@mui/icons-material/Schedule";
+import RocketLaunchIcon from "@mui/icons-material/RocketLaunchOutlined";
 import CheckCircleIcon from "@mui/icons-material/CheckCircleOutlineOutlined";
 import ReplyIcon from "@mui/icons-material/Reply";
 import DoneIcon from "@mui/icons-material/Done";
@@ -45,6 +46,7 @@ import {
   useGetFeedbackQuery,
   useReplyToFeedbackMutation,
   useUpdateFeedbackMutation,
+  awaitsDeploy,
   statusOf,
   type Feedback,
   type FeedbackCategory,
@@ -70,6 +72,12 @@ const TOGGLES_SX = {
 const STATUSES = {
   open: { label: "Open", color: "warning", icon: <ScheduleIcon /> },
   resolved: { label: "Resolved", color: "success", icon: <CheckCircleIcon /> },
+} as const;
+
+const AWAITING_DEPLOY = {
+  label: "Awaiting deploy",
+  color: "info",
+  icon: <RocketLaunchIcon />,
 } as const;
 
 type Status = keyof typeof STATUSES;
@@ -407,7 +415,9 @@ const Message = ({
   const [updateFeedback] = useUpdateFeedbackMutation();
   const [replyToFeedback, { isLoading }] = useReplyToFeedbackMutation();
   const { label, icon } = CATEGORIES[message.category];
-  const status = STATUSES[statusOf(message)];
+  const status = awaitsDeploy(message)
+    ? AWAITING_DEPLOY
+    : STATUSES[statusOf(message)];
   const isAuthor = profile?.id === message.author.id;
 
   return (
