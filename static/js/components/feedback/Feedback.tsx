@@ -25,7 +25,6 @@ import LightbulbIcon from "@mui/icons-material/LightbulbOutlined";
 import ChatIcon from "@mui/icons-material/ChatBubbleOutlineOutlined";
 import SendIcon from "@mui/icons-material/SendOutlined";
 import ScheduleIcon from "@mui/icons-material/Schedule";
-import QuestionAnswerIcon from "@mui/icons-material/QuestionAnswerOutlined";
 import CheckCircleIcon from "@mui/icons-material/CheckCircleOutlineOutlined";
 import ReplyIcon from "@mui/icons-material/Reply";
 import DoneIcon from "@mui/icons-material/Done";
@@ -70,11 +69,6 @@ const TOGGLES_SX = {
 
 const STATUSES = {
   open: { label: "Open", color: "warning", icon: <ScheduleIcon /> },
-  answered: {
-    label: "Answered",
-    color: "primary",
-    icon: <QuestionAnswerIcon />,
-  },
   resolved: { label: "Resolved", color: "success", icon: <CheckCircleIcon /> },
 } as const;
 
@@ -552,7 +546,7 @@ const Message = ({
   );
 };
 
-const RANK: Record<Status, number> = { open: 0, answered: 1, resolved: 2 };
+const RANK: Record<Status, number> = { open: 0, resolved: 1 };
 
 const MessageList = ({
   messages,
