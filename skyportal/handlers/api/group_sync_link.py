@@ -395,6 +395,11 @@ class GroupSyncLinkRejectHandler(BaseHandler):
             link.state = "rejected"
             link.rejection_reason = reason
             await session.commit()
+            # Accept persists bot_user_id *before* the peer call, so a prior
+            # accept whose peer call failed leaves a live bot behind; reject
+            # must tear it down.
+            if link.bot_user_id is not None:
+                _revoke_sync_bot(link.bot_user_id)
             await _notify_group_sync_links_changed(session, self.flow, group_id)
             return self.success()
 
@@ -723,7 +728,7 @@ def sync_bot_ids(group_id: int, *, require_filters: bool = False):
     stmt = sa.select(GroupSyncLink.bot_user_id).where(
         GroupSyncLink.group_id == group_id,
         GroupSyncLink.direction == "incoming",
-        GroupSyncLink.state == "active",
+        GroupSyncLink.state.in_(("pending_incoming", "active")),
         GroupSyncLink.bot_user_id.is_not(None),
     )
     if require_filters:
