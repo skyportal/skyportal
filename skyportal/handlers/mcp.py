@@ -2609,9 +2609,9 @@ async def attach_filter_to_broker(handler, args):
 
 @tool(
     "get_broker_filter",
-    "Retrieve a broker filter: its versions (fid, changelog, pipeline), which "
-    "one is active, and its auto-save settings. Omit filter_id to list the "
-    "broker's filters.",
+    "Retrieve a broker filter: its versions (fid, changelog), the pipeline of "
+    "the active one, and its auto-save settings. Compare an older version with "
+    "diff_broker_filter_versions. Omit filter_id to list the broker's filters.",
     {
         "broker_id": _prop("integer", "Broker ID."),
         "filter_id": _prop("integer", "Filter ID. Omit to list every filter."),
@@ -2629,6 +2629,16 @@ async def get_broker_filter(handler, args):
         # Ingestion reads the autosave column; altdata.autoSave is never read.
         if isinstance(record.get("altdata"), dict):
             record["altdata"].pop("autoSave", None)
+        # Every pipeline at once outgrows the result budget, which then drops them all.
+        active = record.get("active_fid")
+        for version in record.get("fv") or []:
+            if isinstance(version, dict) and version.get("fid") != active:
+                version.pop("pipeline", None)
+        record["filters"] = [
+            version
+            for version in record.get("filters") or []
+            if isinstance(version, dict) and version.get("fid") == active
+        ]
         broker = await handler.api("GET", f"/api/brokers/{broker_id}")
         record["broker"] = {
             "name": broker.get("name"),
