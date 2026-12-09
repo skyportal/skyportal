@@ -172,7 +172,6 @@ def identify(
     (geocentric) is only right when the real site is unknown.
     """
     params = {
-        "sb-kind": "a",
         "mpc-code": obscode,
         "obs-time": obs_time.strftime("%Y-%m-%d_%H:%M:%S"),
         "fov-ra-center": _sexagesimal(ra, is_ra=True),
@@ -183,6 +182,8 @@ def identify(
         # thousands of rows to discard.
         "two-pass": "true",
         "suppress-first-pass": "true",
+        # Comets have no H magnitude, which JPL otherwise drops them for.
+        "mag-required": "false",
     }
     http = session or requests
     try:
