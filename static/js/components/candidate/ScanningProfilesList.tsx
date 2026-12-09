@@ -1,7 +1,6 @@
 import { useState } from "react";
 
 import Box from "@mui/material/Box";
-import Checkbox from "@mui/material/Checkbox";
 import Chip from "@mui/material/Chip";
 import Dialog from "@mui/material/Dialog";
 import DialogContent from "@mui/material/DialogContent";
@@ -11,6 +10,8 @@ import Tooltip from "@mui/material/Tooltip";
 import AddIcon from "@mui/icons-material/Add";
 import DeleteIcon from "@mui/icons-material/Delete";
 import EditIcon from "@mui/icons-material/Edit";
+import StarIcon from "@mui/icons-material/Star";
+import StarBorderIcon from "@mui/icons-material/StarBorder";
 import { GridColDef } from "@mui/x-data-grid";
 
 import ExpandableCell from "../ExpandableCell";
@@ -102,18 +103,28 @@ const ScanningProfilesList = ({
       description: "Loaded automatically when you open the candidates page",
       width: 80,
       renderCell: ({ row }) => (
-        <Checkbox
-          size="small"
-          checked={row.default}
-          onChange={(event) =>
-            updateProfiles(
-              profiles.map((profile, index) => ({
-                ...profile,
-                default: event.target.checked && index === row.id,
-              })),
-            )
+        <Tooltip
+          title={
+            row.default
+              ? "Default profile, click to unset"
+              : "Make this the default profile"
           }
-        />
+        >
+          <IconButton
+            size="small"
+            color={row.default ? "warning" : "default"}
+            onClick={() =>
+              updateProfiles(
+                profiles.map((profile, index) => ({
+                  ...profile,
+                  default: !row.default && index === row.id,
+                })),
+              )
+            }
+          >
+            {row.default ? <StarIcon /> : <StarBorderIcon />}
+          </IconButton>
+        </Tooltip>
       ),
     },
     {
