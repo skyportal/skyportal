@@ -2,6 +2,7 @@ import { useState } from "react";
 import EditIcon from "@mui/icons-material/Edit";
 import ReactJson from "react-json-view";
 import { useTheme } from "@mui/material/styles";
+import Alert from "@mui/material/Alert";
 import Box from "@mui/material/Box";
 import Chip from "@mui/material/Chip";
 import CircularProgress from "@mui/material/CircularProgress";
@@ -294,20 +295,20 @@ const SourceTNSAssociation = ({
                 Searching TNS
               </Typography>
             )}
-            {searchResult && (
-              <Typography
-                variant="body2"
-                data-testid="tnsSearchResult"
-                sx={{
-                  color:
-                    tnsRequest?.status === "error"
-                      ? "warning.main"
-                      : "text.secondary",
-                }}
-              >
-                {searchResult}
-              </Typography>
-            )}
+            {searchResult &&
+              (tnsRequest?.status === "error" ? (
+                <Alert severity="warning" data-testid="tnsSearchResult">
+                  {searchResult}
+                </Alert>
+              ) : (
+                <Typography
+                  variant="body2"
+                  data-testid="tnsSearchResult"
+                  sx={{ color: "text.secondary" }}
+                >
+                  {searchResult}
+                </Typography>
+              ))}
           </>
         )}
       </EditDialog>
