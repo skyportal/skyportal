@@ -41,7 +41,10 @@ class Classification(Base):
         doc="Taxonomy in which this Classification was made.",
     )
     taxonomy_name = column_property(
-        sa.select(Taxonomy.name).where(Taxonomy.id == taxonomy_id).scalar_subquery(),
+        sa.select(Taxonomy.name)
+        .where(Taxonomy.id == taxonomy_id)
+        .correlate_except(Taxonomy)
+        .scalar_subquery(),
         doc="Name of the Taxonomy, stable across its versions.",
     )
     probability = sa.Column(

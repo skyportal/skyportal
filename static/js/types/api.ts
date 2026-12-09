@@ -29142,6 +29142,7 @@ export interface components {
         Classification: {
             /** @description Taxonomy in which this Classification was made. */
             readonly taxonomy?: components["schemas"]["Taxonomy"];
+            readonly taxonomy_name?: string;
             /** @description The User that made this classification. */
             readonly author?: components["schemas"]["User"];
             /** @description The Classification's Obj. */
@@ -29241,6 +29242,7 @@ export interface components {
         ClassificationNoID: {
             /** @description Taxonomy in which this Classification was made. */
             readonly taxonomy?: components["schemas"]["Taxonomy"];
+            readonly taxonomy_name?: string;
             /** @description The User that made this classification. */
             readonly author?: components["schemas"]["User"];
             /** @description The Classification's Obj. */
