@@ -61,7 +61,6 @@ import AssignmentList from "../observing_run/AssignmentList";
 import { awaitingItems } from "../classification_queue/AwaitingWarning";
 import SourceNotification from "./SourceNotification";
 import DisplayPhotStats from "./DisplayPhotStats";
-import DisplayTNSInfo from "./DisplayTNSInfo";
 import EditSourceGroups from "./EditSourceGroups";
 import SavedGroupChips from "../group/SavedGroupChips";
 import SimilarSources from "./SimilarSources";
@@ -760,15 +759,10 @@ const SourceContent = ({ source }: SourceContentProps) => {
                 <SourceTNSAssociation
                   sourceId={source.id}
                   name={source.tns_name}
+                  info={source.tns_info}
                   tnsRequest={source.tns_request}
                   readOnly={isReadOnly}
                 />
-                {source.tns_info && (
-                  <DisplayTNSInfo
-                    tns_info={source.tns_info}
-                    display_header={false}
-                  />
-                )}
               </Box>
               <Box className={classes.rowInfo} sx={{ position: "relative" }}>
                 <FieldLabel>MPC</FieldLabel>

@@ -300,8 +300,8 @@ class ObjTNSGetQuery(BaseModel):
     )
     tns_name: str | None = Field(
         default=None,
-        description="TNS designation to link the object to, such as SN 2024ykl. "
-        "It is checked on TNS before it is saved, and no search is made around the object.",
+        description="TNS name to link the object to, such as SN 2024ykl. It is checked "
+        "on TNS and saved at once, unchecked when TNS cannot be reached.",
     )
 
 

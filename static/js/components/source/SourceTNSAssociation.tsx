@@ -1,7 +1,10 @@
 import { useState } from "react";
+import ReactJson from "react-json-view";
+import { useTheme } from "@mui/material/styles";
 import Box from "@mui/material/Box";
 import Chip from "@mui/material/Chip";
 import CircularProgress from "@mui/material/CircularProgress";
+import Link from "@mui/material/Link";
 import TextField from "@mui/material/TextField";
 import Tooltip from "@mui/material/Tooltip";
 import Typography from "@mui/material/Typography";
@@ -15,7 +18,6 @@ import EditDialog, { emptyChipSx } from "./EditDialog";
 interface TNSRequest {
   status: "pending" | "processing" | "found" | "not_found" | "error";
   radius: number;
-  tns_name?: string | null;
   error?: string | null;
   modified: string;
 }
@@ -23,6 +25,7 @@ interface TNSRequest {
 interface SourceTNSAssociationProps {
   sourceId: string;
   name?: string | null;
+  info?: any;
   tnsRequest?: TNSRequest | null;
   readOnly?: boolean;
 }
@@ -30,73 +33,97 @@ interface SourceTNSAssociationProps {
 const tnsUrl = (name: string) =>
   `https://www.wis-tns.org/object/${name.trim().split(/\s+/).pop()}`;
 
-const requestResult = (request?: TNSRequest | null) => {
-  if (request?.status === "not_found") {
-    const date = request.modified.slice(0, 10);
-    return request.tns_name
-      ? `${request.tns_name} not found on TNS (${date})`
-      : `No TNS object within ${request.radius}″ (${date})`;
-  }
-  if (request?.status === "error") {
-    return `TNS search failed: ${request.error || "unknown error"}`;
-  }
-  return null;
-};
-
 const SourceTNSAssociation = ({
   sourceId,
   name,
+  info,
   tnsRequest,
   readOnly = false,
 }: SourceTNSAssociationProps) => {
   const dispatch = useAppDispatch();
+  const dark = useTheme().palette.mode === "dark";
   const [updateSource] = useUpdateSourceMutation();
   const [addTNS] = useAddTNSMutation();
   const [open, setOpen] = useState(false);
   const [newName, setNewName] = useState("");
+  const [nameError, setNameError] = useState("");
   const [radius, setRadius] = useState("2");
-  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [pending, setPending] = useState<"save" | "search" | "clear" | null>(
+    null,
+  );
 
   const trimmed = newName.trim().replace(/\s+/g, " ");
   const searching =
     tnsRequest?.status === "pending" || tnsRequest?.status === "processing";
-  const result = requestResult(tnsRequest);
-  const busy = isSubmitting || searching;
+  const busy = pending !== null || searching;
+  const searchResult =
+    tnsRequest?.status === "not_found"
+      ? `No TNS object within ${tnsRequest.radius}″ (${tnsRequest.modified.slice(0, 10)})`
+      : tnsRequest?.status === "error"
+        ? `TNS search failed: ${tnsRequest.error || "unknown error"}`
+        : null;
+  const group = info?.reporting_group?.group_name;
+  const summary = [
+    info?.object_type?.name,
+    info?.discoverydate &&
+      `discovered ${String(info.discoverydate).slice(0, 10)}${group ? ` by ${group}` : ""}`,
+    info?.redshift != null && `z = ${info.redshift}`,
+  ]
+    .filter(Boolean)
+    .join(" · ");
 
-  const queue = async (formData: Record<string, any>, message: string) => {
-    setIsSubmitting(true);
-    const response = await addTNS({ id: sourceId, formData });
-    setIsSubmitting(false);
+  const save = async () => {
+    setPending("save");
+    const response = await addTNS({
+      id: sourceId,
+      formData: { tns_name: trimmed },
+    });
+    setPending(null);
+    if ("error" in response) {
+      setNameError(
+        (response.error as any)?.data?.message ?? "TNS check failed",
+      );
+      return;
+    }
+    const { tns_name, warning } = response.data;
+    dispatch(
+      warning
+        ? showNotification(
+            `${tns_name} saved without a TNS check (${warning})`,
+            "warning",
+          )
+        : showNotification(`Linked to ${tns_name}`),
+    );
+    setOpen(false);
+  };
+
+  const search = async () => {
+    setPending("search");
+    const response = await addTNS({
+      id: sourceId,
+      formData: { radius: Number(radius) },
+    });
+    setPending(null);
     if ("error" in response) return;
-    dispatch(showNotification(message));
+    dispatch(showNotification("Searching TNS around source"));
     setOpen(false);
   };
 
   const clear = async () => {
-    setIsSubmitting(true);
+    setPending("clear");
     const response = await updateSource({
       id: sourceId,
       payload: { tns_name: null, tns_info: null },
     });
-    setIsSubmitting(false);
+    setPending(null);
     if ("error" in response) return;
     dispatch(showNotification("Source TNS name successfully cleared."));
     setOpen(false);
   };
 
-  const link = name
-    ? {
-        component: "a" as const,
-        href: tnsUrl(name),
-        target: "_blank",
-        rel: "noopener noreferrer",
-        clickable: true,
-      }
-    : {};
-
   return (
     <>
-      <Tooltip title={searching ? "Searching TNS" : (result ?? "")}>
+      <Tooltip title={searching ? "Searching TNS" : (searchResult ?? "")}>
         <Chip
           size="small"
           data-testid="tnsNameChip"
@@ -112,21 +139,24 @@ const SourceTNSAssociation = ({
               />
             ) : undefined
           }
-          {...(readOnly
-            ? link
-            : {
-                onClick: () => {
+          onClick={
+            readOnly && !name
+              ? undefined
+              : () => {
                   setNewName(name ?? "");
+                  setNameError("");
                   setOpen(true);
-                },
-              })}
+                }
+          }
         />
       </Tooltip>
       <EditDialog
         open={open}
         onClose={() => setOpen(false)}
         title="TNS"
+        maxWidth={info ? "sm" : "xs"}
         leftAction={
+          !readOnly &&
           name && (
             <Button
               secondary
@@ -139,80 +169,118 @@ const SourceTNSAssociation = ({
           )
         }
         actions={
-          <Button
-            primary
-            onClick={() =>
-              queue({ tns_name: trimmed }, `Checking ${trimmed} on TNS`)
-            }
-            disabled={busy || !trimmed || trimmed === name}
-            data-testid="updateTNSNameSubmitButton"
-          >
-            Save
-          </Button>
+          !readOnly && (
+            <Button
+              primary
+              onClick={save}
+              disabled={busy || !trimmed || (trimmed === name && !!info)}
+              data-testid="updateTNSNameSubmitButton"
+            >
+              {pending === "save" ? "Checking TNS" : "Save"}
+            </Button>
+          )
         }
       >
-        <TextField
-          data-testid="updateTNSNameTextfield"
-          size="small"
-          label="TNS name"
-          placeholder="SN 2024ykl"
-          helperText="Checked on TNS before it is saved"
-          value={newName}
-          onChange={(e) => setNewName(e.target.value)}
-          autoFocus
-          fullWidth
-        />
         {name && (
-          <Button
-            size="small"
-            sx={{ alignSelf: "flex-start", mt: -1 }}
-            href={tnsUrl(name)}
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            Open on TNS
-          </Button>
+          <Box>
+            <Link
+              href={tnsUrl(name)}
+              target="_blank"
+              rel="noopener noreferrer"
+              underline="hover"
+              data-testid="tnsLink"
+              sx={{ fontSize: "1.1rem", fontWeight: 600 }}
+            >
+              {name}
+            </Link>
+            {summary && (
+              <Typography variant="body2" sx={{ color: "text.secondary" }}>
+                {summary}
+              </Typography>
+            )}
+          </Box>
         )}
-        <Box sx={{ display: "flex", gap: 1, alignItems: "center" }}>
-          <TextField
-            data-testid="tnsSearchRadiusTextfield"
-            size="small"
-            type="number"
-            label="Search radius (arcsec)"
-            value={radius}
-            onChange={(e) => setRadius(e.target.value)}
-            fullWidth
-          />
-          <Button
-            secondary
-            sx={{ flexShrink: 0 }}
-            onClick={() =>
-              queue({ radius: Number(radius) }, "Searching TNS around source")
-            }
-            disabled={busy || !(Number(radius) > 0)}
-            data-testid="tnsSearchButton"
-          >
-            Search TNS
-          </Button>
-        </Box>
-        {searching && (
-          <Typography variant="body2" sx={{ color: "text.secondary" }}>
-            Searching TNS
-          </Typography>
-        )}
-        {result && (
-          <Typography
-            variant="body2"
-            data-testid="tnsSearchResult"
+        {info && (
+          <Box
             sx={{
-              color:
-                tnsRequest?.status === "error"
-                  ? "error.main"
-                  : "text.secondary",
+              maxHeight: 280,
+              overflow: "auto",
+              p: 1,
+              border: 1,
+              borderColor: "divider",
+              borderRadius: 1,
             }}
           >
-            {result}
-          </Typography>
+            <ReactJson
+              src={info}
+              name={false}
+              collapsed={1}
+              sortKeys
+              displayDataTypes={false}
+              displayObjectSize={false}
+              enableClipboard={false}
+              theme={dark ? "monokai" : "rjv-default"}
+              style={{ background: "none", fontSize: "12px", lineHeight: 1.5 }}
+            />
+          </Box>
+        )}
+        {!readOnly && (
+          <>
+            <TextField
+              data-testid="updateTNSNameTextfield"
+              size="small"
+              label="TNS name"
+              placeholder="SN 2024ykl"
+              error={!!nameError}
+              helperText={nameError || "Checked on TNS before it is saved"}
+              value={newName}
+              onChange={(e) => {
+                setNewName(e.target.value);
+                setNameError("");
+              }}
+              autoFocus
+              fullWidth
+            />
+            <Box sx={{ display: "flex", gap: 1, alignItems: "center" }}>
+              <TextField
+                data-testid="tnsSearchRadiusTextfield"
+                size="small"
+                type="number"
+                label="Search radius (arcsec)"
+                value={radius}
+                onChange={(e) => setRadius(e.target.value)}
+                fullWidth
+              />
+              <Button
+                secondary
+                sx={{ flexShrink: 0 }}
+                onClick={search}
+                disabled={busy || !(Number(radius) > 0)}
+                data-testid="tnsSearchButton"
+              >
+                Search TNS
+              </Button>
+            </Box>
+            {searching && (
+              <Typography variant="body2" sx={{ color: "text.secondary" }}>
+                Searching TNS
+              </Typography>
+            )}
+            {searchResult && (
+              <Typography
+                variant="body2"
+                data-testid="tnsSearchResult"
+                sx={{
+                  color:
+                    tnsRequest?.status === "error"
+                      ? "error.main"
+                      : "text.secondary",
+                }}
+              >
+                {searchResult}
+              </Typography>
+            )}
+          </>
         )}
       </EditDialog>
     </>

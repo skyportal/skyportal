@@ -104,7 +104,6 @@ def claim_retrieval_request():
             "obj_id": request.obj_id,
             "user_id": request.user_id,
             "radius": request.radius,
-            "tns_name": request.tns_name,
         }
         request.status = "processing"
         session.commit()
@@ -130,13 +129,12 @@ def finish_retrieval_request(task, status, error=None):
             session.commit()
             refresh_obj_on_frontend(request.obj)
 
-        searched = task.get("tns_name") or task["obj_id"]
         if status == "found":
-            note, kind = f"Found {searched} on TNS", "info"
+            note, kind = f"Found {task['obj_id']} on TNS", "info"
         elif status == "not_found":
-            note, kind = f"{searched} not found on TNS", "warning"
+            note, kind = f"{task['obj_id']} not found on TNS", "warning"
         else:
-            note, kind = f"TNS search for {searched} failed", "error"
+            note, kind = f"TNS search for {task['obj_id']} failed", "error"
             if error:
                 note += f": {error}"
         Flow().push(
@@ -378,18 +376,15 @@ def process_queue(queue):
                         )
                         continue
 
-                    if task.get("tns_name"):
-                        tns_prefix, tns_source = None, task["tns_name"]
-                    else:
-                        # find the most recent object on TNS within a certain radius (default 2 arcsec) of the object
-                        tns_prefix, tns_source = get_IAUname(
-                            api_key,
-                            tns_headers,
-                            ra=existing_obj.ra,
-                            dec=existing_obj.dec,
-                            radius=float(task.get("radius", DEFAULT_RADIUS)),
-                            closest=True,  # get the closest object to the input coordinates as the TNS source
-                        )
+                    # find the most recent object on TNS within a certain radius (default 2 arcsec) of the object
+                    tns_prefix, tns_source = get_IAUname(
+                        api_key,
+                        tns_headers,
+                        ra=existing_obj.ra,
+                        dec=existing_obj.dec,
+                        radius=float(task.get("radius", DEFAULT_RADIUS)),
+                        closest=True,  # get the closest object to the input coordinates as the TNS source
+                    )
                     log(
                         f"Found TNS source {tns_source} for object {existing_obj.id} with prefix {tns_prefix}"
                     )

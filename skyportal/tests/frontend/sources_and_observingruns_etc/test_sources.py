@@ -98,7 +98,11 @@ def test_clear_tns_name(page, user, view_only_user, public_source, super_admin_t
 
     page.goto(f"/become_user/{view_only_user.id}")
     page.goto(f"/source/{public_source.id}")
-    expect(tns_chip).to_have_attribute("href", "https://www.wis-tns.org/object/2002kj")
+    tns_chip.click()
+    expect(page.get_by_test_id("tnsLink")).to_have_attribute(
+        "href", "https://www.wis-tns.org/object/2002kj"
+    )
+    expect(page.get_by_test_id("clearTNSNameButton")).to_have_count(0)
 
     page.goto(f"/become_user/{user.id}")
     page.goto(f"/source/{public_source.id}")
