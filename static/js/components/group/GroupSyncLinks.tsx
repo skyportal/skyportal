@@ -314,13 +314,11 @@ const GroupSyncLinks = ({ groupID }: Props) => {
                   : undefined
               }
             >
-              {(peerGroups || [])
-                .filter((g) => !g.single_user_group)
-                .map((g) => (
-                  <MenuItem key={g.id} value={g.id}>
-                    {g.name} ({g.id})
-                  </MenuItem>
-                ))}
+              {(peerGroups || []).map((g) => (
+                <MenuItem key={g.id} value={g.id}>
+                  {g.name} ({g.id})
+                </MenuItem>
+              ))}
             </TextField>
 
             <FormControl fullWidth>

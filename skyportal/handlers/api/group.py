@@ -36,10 +36,10 @@ from ...models import (
 )
 from ..base import BaseHandler
 from .group_sync_link import (
-    _sync_bot_ids,
     grant_stream_to_sync_bots,
     group_sync_link_teardowns,
     revoke_stream_from_sync_bots,
+    sync_bot_ids,
     tear_down_sync_links,
 )
 
@@ -817,7 +817,7 @@ class GroupStreamHandler(BaseHandler):
                         # Sync bots on non-filters links don't get streams by
                         # design; excluding them here keeps a comments-only link
                         # from blocking stream additions for the group.
-                        GroupUser.user_id.not_in(_sync_bot_ids(group_id)),
+                        GroupUser.user_id.not_in(sync_bot_ids(group_id)),
                         ~sa.exists().where(
                             sa.and_(
                                 StreamUser.user_id == GroupUser.user_id,

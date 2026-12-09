@@ -395,8 +395,6 @@ class GroupSyncLinkRejectHandler(BaseHandler):
             link.state = "rejected"
             link.rejection_reason = reason
             await session.commit()
-            if link.bot_user_id is not None:
-                _revoke_sync_bot(link.bot_user_id)
             await _notify_group_sync_links_changed(session, self.flow, group_id)
             return self.success()
 
@@ -721,11 +719,11 @@ def _revoke_sync_bot(bot_user_id: int) -> None:
     _delete_bot_tokens(bot_user_id)
 
 
-def _sync_bot_ids(group_id: int, *, require_filters: bool = False):
+def sync_bot_ids(group_id: int, *, require_filters: bool = False):
     stmt = sa.select(GroupSyncLink.bot_user_id).where(
         GroupSyncLink.group_id == group_id,
         GroupSyncLink.direction == "incoming",
-        GroupSyncLink.state.in_(("pending_incoming", "active")),
+        GroupSyncLink.state == "active",
         GroupSyncLink.bot_user_id.is_not(None),
     )
     if require_filters:
@@ -738,7 +736,7 @@ def _sync_bot_ids(group_id: int, *, require_filters: bool = False):
 async def grant_stream_to_sync_bots(session, group_id: int, stream_id: int) -> None:
     # Core insert: StreamUser.create is restricted.
     bot_ids = (
-        await session.scalars(_sync_bot_ids(group_id, require_filters=True))
+        await session.scalars(sync_bot_ids(group_id, require_filters=True))
     ).all()
     if not bot_ids:
         return
@@ -753,7 +751,7 @@ async def grant_stream_to_sync_bots(session, group_id: int, stream_id: int) -> N
 async def revoke_stream_from_sync_bots(session, group_id: int, stream_id: int) -> None:
     await session.execute(
         sa.delete(StreamUser).where(
-            StreamUser.user_id.in_(_sync_bot_ids(group_id)),
+            StreamUser.user_id.in_(sync_bot_ids(group_id)),
             StreamUser.stream_id == stream_id,
         )
     )
