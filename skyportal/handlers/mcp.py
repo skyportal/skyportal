@@ -2736,6 +2736,7 @@ def _as_query_operator(field, op, operands):
 
 
 _ARITHMETIC = ("$subtract", "$add", "$multiply", "$divide", "$abs", "$mod")
+_ELEMENT_OPERATORS = ("$filter", "$map", "$reduce")
 # Which operand a comparison lets through when it is null.
 _NULL_PASSES_AT = {"$lt": 0, "$lte": 0, "$gt": 1, "$gte": 1}
 _REQUIRING = ("$exists", "$gt", "$gte", "$lt", "$lte", "$eq", "$in")
@@ -2758,7 +2759,7 @@ def _expr_operand_pairs(node, in_expr=False):
             if in_expr and key in _COMPARISONS and isinstance(value, list):
                 if len(value) == 2:
                     yield key, value
-            else:
+            elif key not in _ELEMENT_OPERATORS:
                 yield from _expr_operand_pairs(value, in_expr or key == "$expr")
     elif isinstance(node, list):
         for item in node:
