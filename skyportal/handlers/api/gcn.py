@@ -147,12 +147,14 @@ from ...utils.gcn import (
     get_notice_aliases,
     get_properties,
     get_skymap,
+    get_skymap_cone,
     get_skymap_metadata,
     get_skymap_properties,
     get_tags,
     get_trigger,
     get_xml_notice_type,
     has_skymap,
+    is_retraction,
 )
 from ...utils.naive_datetime import UTCTZnaiveDateTime, utcnow_naive
 from ...utils.notifications import (
@@ -903,6 +905,12 @@ async def post_skymap_from_notice(
     except Exception as e:
         raise ValueError(f"Failed to get skymap from gcn notice {gcn_notice.id}: {e}")
 
+    map_pending = skymap is None and not is_retraction(root)
+    if map_pending:
+        ra, dec, error = get_skymap_cone(root)
+        if None not in (ra, dec, error):
+            skymap = from_cone(ra=ra, dec=dec, error=error)
+
     if skymap is None:
         raise Exception(f"No skymap found for event {dateobs} with notice {notice_id}")
 
@@ -942,7 +950,7 @@ async def post_skymap_from_notice(
             ),
         )
 
-        gcn_notice.localization_ingested = True
+        gcn_notice.localization_ingested = not map_pending
         session.add(gcn_notice)
         await session.commit()
 
