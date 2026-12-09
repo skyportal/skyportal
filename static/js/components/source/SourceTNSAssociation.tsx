@@ -61,12 +61,13 @@ const SourceTNSAssociation = ({
   const searching =
     tnsRequest?.status === "pending" || tnsRequest?.status === "processing";
   const busy = pending !== null || searching;
+  const lastSearch = `Last search (${tnsRequest?.modified.slice(0, 10)})`;
   const searchResult = name
     ? null
     : tnsRequest?.status === "not_found"
-      ? `No TNS object within ${tnsRequest.radius}″ (${tnsRequest.modified.slice(0, 10)})`
+      ? `${lastSearch}: no TNS object within ${tnsRequest.radius}″`
       : tnsRequest?.status === "error"
-        ? `TNS search failed: ${tnsRequest.error?.replace(/\.$/, "") || "unknown error"} (${tnsRequest.modified.slice(0, 10)})`
+        ? `${lastSearch} failed: ${tnsRequest.error?.replace(/\.$/, "") || "unknown error"}`
         : null;
   const group = info?.reporting_group?.group_name;
   const summary = [
@@ -297,7 +298,12 @@ const SourceTNSAssociation = ({
               <Typography
                 variant="body2"
                 data-testid="tnsSearchResult"
-                sx={{ color: "text.secondary" }}
+                sx={{
+                  color:
+                    tnsRequest?.status === "error"
+                      ? "warning.main"
+                      : "text.secondary",
+                }}
               >
                 {searchResult}
               </Typography>
