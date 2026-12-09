@@ -2934,8 +2934,9 @@ MAX_PROBED_NIGHTS = 31
         "broker_id": _prop("integer", "Broker ID."),
         "pipeline": _prop(
             "array",
-            "The aggregation pipeline to run, as a list of stages. It runs on "
-            "each alert alone: $group, $unwind and $lookup are rejected.",
+            "The aggregation pipeline to run, as a list of stages with at least "
+            "one $match. It runs on each alert alone: $group, $unwind and "
+            "$lookup are rejected.",
             items={"type": "object"},
         ),
         "sort_by": _prop(
