@@ -13,7 +13,7 @@ import { showNotification } from "baselayer/components/Notifications";
 import { useAppDispatch } from "../../types/hooks";
 import Button from "../Button";
 import { useAddTNSMutation, useUpdateSourceMutation } from "../../ducks/source";
-import EditDialog, { emptyChipSx } from "./EditDialog";
+import EditDialog, { emptyChipSx, nameLinkSx } from "./EditDialog";
 
 interface TNSRequest {
   status: "pending" | "processing" | "found" | "not_found" | "error";
@@ -212,9 +212,9 @@ const SourceTNSAssociation = ({
                 href={tnsUrl(name ?? "")}
                 target="_blank"
                 rel="noopener noreferrer"
-                underline="hover"
+                underline="none"
                 data-testid="tnsLink"
-                sx={{ fontSize: "1.25rem", fontWeight: 600 }}
+                sx={nameLinkSx}
               >
                 {name}
               </Link>

@@ -5,6 +5,7 @@ import DialogActions from "@mui/material/DialogActions";
 import DialogContent from "@mui/material/DialogContent";
 import DialogTitle from "@mui/material/DialogTitle";
 import Typography from "@mui/material/Typography";
+import type { Theme } from "@mui/material/styles";
 
 import Button from "../Button";
 import softButtonsSx from "../softButtons";
@@ -71,5 +72,20 @@ const EditDialog = ({
 );
 
 export const emptyChipSx = { borderStyle: "dashed", color: "text.secondary" };
+
+export const nameLinkSx = (theme: Theme) => ({
+  fontSize: "1.25rem",
+  fontWeight: 600,
+  color: "text.primary",
+  transition: theme.transitions.create("color", {
+    duration: theme.transitions.duration.short,
+  }),
+  "&:hover": {
+    color:
+      theme.palette.mode === "dark"
+        ? theme.palette.secondary.main
+        : theme.palette.primary.main,
+  },
+});
 
 export default EditDialog;

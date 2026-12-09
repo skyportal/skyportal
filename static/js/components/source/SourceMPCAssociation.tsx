@@ -17,7 +17,7 @@ import {
 import { useGetTelescopesQuery } from "../../ducks/telescopes";
 import { useAppDispatch } from "../../types/hooks";
 import Button from "../Button";
-import EditDialog, { emptyChipSx } from "./EditDialog";
+import EditDialog, { emptyChipSx, nameLinkSx } from "./EditDialog";
 
 dayjs.extend(utc);
 
@@ -234,9 +234,9 @@ const SourceMPCAssociation = ({
               href={mpcUrl(name ?? "")}
               target="_blank"
               rel="noopener noreferrer"
-              underline="hover"
+              underline="none"
               data-testid="mpcLink"
-              sx={{ fontSize: "1.25rem", fontWeight: 600 }}
+              sx={nameLinkSx}
             >
               {name}
             </Link>
