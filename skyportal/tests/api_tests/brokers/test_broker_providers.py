@@ -290,6 +290,29 @@ def test_boom_query_alerts_infers_survey_from_object_id(monkeypatch):
     }
 
 
+def test_boom_query_alerts_lsst_designation_goes_through_aux(monkeypatch):
+    import skyportal.broker_apis.boom as boom_mod
+
+    calls = []
+
+    def fake_request(broker, method, path, *, params=None, json=None, timeout=None):
+        calls.append(json)
+        return [{"_id": "sso23699230932611122"}] if len(calls) == 1 else []
+
+    monkeypatch.setattr(boom_mod, "_request", fake_request)
+    BOOMBROKER.query_alerts(
+        _MockBroker({}),
+        None,
+        designation="1002 T-2",
+        survey="LSST",
+        permissions=None,
+    )
+    assert calls[0]["catalog_name"] == "LSST_alerts_aux"
+    assert calls[0]["filter"] == {"designation": "1002 T-2"}
+    assert calls[1]["catalog_name"] == "LSST_alerts"
+    assert calls[1]["filter"] == {"objectId": {"$in": ["sso23699230932611122"]}}
+
+
 def test_boom_query_alerts_batch_sends_one_scoped_cone_search(monkeypatch):
     """Every position goes to BOOM in one cone search, under the requester's
     programids and JD window, and each comes back under its own name."""

@@ -506,9 +506,9 @@ def _fetch_sso_history(broker, survey, designation):
     survey stamps on the detection. Queries the indexed raw field
     (``candidate.ssnamenr``); the stored candidate already carries the same
     ``psfFlux`` the Kafka path does, so the points flow through the shared save
-    transform unchanged. ZTF only for now — LSST designations live on the aux
-    collection and are not yet populated upstream. Returns [] on any failure so
-    a backfill hiccup never drops the triggering alert.
+    transform unchanged. ZTF only: an LSST moving object keeps one objectId
+    across visits, so its alerts already carry the whole light curve. Returns []
+    on any failure so a backfill hiccup never drops the triggering alert.
     """
     if survey != "ZTF":
         return []
@@ -1068,8 +1068,22 @@ class BOOMBROKER(BrokerAPI):
                 match = {"_id": int(candid) if str(candid).isdigit() else candid}
             elif survey == "ZTF":
                 match = {"candidate.ssnamenr": designation}
+            elif survey == "LSST":
+                objects = _request(
+                    broker,
+                    "POST",
+                    "queries/find",
+                    json={
+                        "catalog_name": "LSST_alerts_aux",
+                        "filter": {"designation": designation},
+                        "projection": {"_id": 1},
+                    },
+                )
+                match = {"objectId": {"$in": [o["_id"] for o in objects or []]}}
             else:
-                raise ValueError("Search by designation is only available for ZTF.")
+                raise ValueError(
+                    "Search by designation is only available for ZTF and LSST."
+                )
             result = _request(
                 broker,
                 "POST",

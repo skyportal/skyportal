@@ -27,6 +27,7 @@ import BrokerAlertSearch, {
   isComplete,
   SearchMode,
   searchSurvey,
+  SSO_SURVEYS,
 } from "./BrokerAlertSearch";
 import BrokerCredentialsForm from "./BrokerCredentialsForm";
 import BrokerSchema from "./BrokerSchema";
@@ -70,7 +71,8 @@ const Broker = () => {
   const broker = brokers?.find((b) => b.id === brokerId);
   const surveys = broker?.surveys ?? [];
   const supportsDateFilter = broker?.broker_classname === "BOOMBROKER";
-  const designationSearch = supportsDateFilter && surveys.includes("ZTF");
+  const designationSearch =
+    supportsDateFilter && surveys.some((s) => SSO_SURVEYS.includes(s));
   const hasFilters = Boolean(broker && broker.filter_kind !== "none");
   const tabs = [
     {
