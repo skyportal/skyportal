@@ -1,3 +1,4 @@
+import asyncio
 import re
 import urllib
 
@@ -34,6 +35,7 @@ log = make_log("api/mpc")
 
 MPC_ENDPOINT = cfg["app.mpc_endpoint"]
 mpcheck_url = urllib.parse.urljoin(MPC_ENDPOINT, "cgi-bin/mpcheck.cgi")
+MPC_IDENTIFIER_URL = "https://data.minorplanetcenter.net/api/query-identifier"
 
 
 async def detection_obscode(session, obj_id, date):
@@ -118,7 +120,12 @@ class ObjMPCHandler(BaseHandler):
         """
         ---
         summary: Crossmatch an object with MPC
-        description: Retrieve an object's status from Minor Planet Center
+        description: >
+            Search the Minor Planet Center for a known object at this
+            position. With mpc_name, check that designation on the MPC instead
+            and link the object to it at once: a designation the MPC does not
+            know is refused, and when the MPC cannot be reached it is saved
+            unchecked with a warning.
         tags:
           - objs
         responses:
@@ -133,6 +140,49 @@ class ObjMPCHandler(BaseHandler):
         """
 
         body = self.parse_body(ObjMPCPostBody)
+        mpc_name = " ".join((body.mpc_name or "").split())
+        if mpc_name:
+            async with self.AsyncSession() as session:
+                obj = await session.scalar(
+                    Obj.select(session.user_or_token, mode="update").where(
+                        Obj.id == obj_id
+                    )
+                )
+                if obj is None:
+                    return self.error(f"Cannot find object with ID {obj_id}.")
+
+                reply, warning = None, None
+                try:
+                    response = await asyncio.to_thread(
+                        requests.get, MPC_IDENTIFIER_URL, data=mpc_name, timeout=10
+                    )
+                    response.raise_for_status()
+                    reply = response.json()
+                except Exception as e:
+                    log(f"Could not check {mpc_name} on the MPC: {e}")
+                    warning = "the MPC could not be reached"
+
+                if reply is not None:
+                    if not reply.get("found"):
+                        return self.error(f"{mpc_name} not found on the MPC")
+                    if reply.get("disambiguation_list"):
+                        return self.error(f"{mpc_name} matches several MPC objects")
+                    iau = reply.get("iau_designation") or mpc_name
+                    label = reply.get("name") or reply.get(
+                        "unpacked_primary_provisional_designation"
+                    )
+                    mpc_name = (
+                        f"{iau} {label}" if iau.startswith("(") and label else iau
+                    )
+                    obj.is_roid = True
+                obj.mpc_name = mpc_name
+                await session.commit()
+                self.push_all(
+                    action="skyportal/REFRESH_SOURCE",
+                    payload={"obj_key": obj.internal_key},
+                )
+                return self.success(data={"mpc_name": mpc_name, "warning": warning})
+
         try:
             date = parse_date(body.date)
         except (TypeError, arrow.ParserError):

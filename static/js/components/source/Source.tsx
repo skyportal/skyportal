@@ -16,7 +16,6 @@ import Box from "@mui/material/Box";
 import { alpha } from "@mui/material/styles";
 import { deepPurple, teal } from "@mui/material/colors";
 import SendOutlinedIcon from "@mui/icons-material/SendOutlined";
-import Chip from "@mui/material/Chip";
 import Grid from "@mui/material/Grid";
 import Tooltip from "@mui/material/Tooltip";
 import Accordion from "@mui/material/Accordion";
@@ -68,9 +67,9 @@ import SimilarObjects from "./SimilarObjects";
 import SourceAcknowledgment from "./SourceAcknowledgment";
 import SourceAlias from "./SourceAlias";
 import SourceOrigin from "./SourceOrigin";
+import SourceMPCAssociation from "./SourceMPCAssociation";
 import SourceTNSAssociation from "./SourceTNSAssociation";
 import UpdateSourceGCNCrossmatch from "./UpdateSourceGCNCrossmatch";
-import UpdateSourceMPC from "./UpdateSourceMPC";
 import UpdateSourceSummary from "./UpdateSourceSummary";
 import UpdateSourceT0 from "./UpdateSourceT0";
 import WithholdFromTNS from "./WithholdFromTNS";
@@ -766,10 +765,12 @@ const SourceContent = ({ source }: SourceContentProps) => {
               </Box>
               <Box className={classes.rowInfo} sx={{ position: "relative" }}>
                 <FieldLabel>MPC</FieldLabel>
-                {source.mpc_name && (
-                  <Chip size="small" label={source.mpc_name} />
-                )}
-                {!isReadOnly && <UpdateSourceMPC source={source} button />}
+                <SourceMPCAssociation
+                  sourceId={source.id}
+                  name={source.mpc_name}
+                  firstDetected={source.first_detected}
+                  readOnly={isReadOnly}
+                />
               </Box>
               <Box className={classes.rowInfo} sx={{ position: "relative" }}>
                 <Tooltip title="Events this object was matched to by the GCN crossmatch or by hand">

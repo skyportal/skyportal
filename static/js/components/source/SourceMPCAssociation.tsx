@@ -1,0 +1,324 @@
+import { useEffect, useMemo, useState } from "react";
+import { Controller, useForm, useWatch } from "react-hook-form";
+import Autocomplete from "@mui/material/Autocomplete";
+import Box from "@mui/material/Box";
+import Chip from "@mui/material/Chip";
+import Link from "@mui/material/Link";
+import TextField from "@mui/material/TextField";
+import dayjs from "dayjs";
+import utc from "dayjs/plugin/utc";
+
+import { showNotification } from "baselayer/components/Notifications";
+import {
+  useAddMPCMutation,
+  useGetMPCObscodeQuery,
+  useUpdateSourceMutation,
+} from "../../ducks/source";
+import { useGetTelescopesQuery } from "../../ducks/telescopes";
+import { useAppDispatch } from "../../types/hooks";
+import Button from "../Button";
+import EditDialog, { emptyChipSx } from "./EditDialog";
+
+dayjs.extend(utc);
+
+interface SourceMPCAssociationProps {
+  sourceId: string;
+  name?: string | null;
+  firstDetected?: string | null;
+  readOnly?: boolean;
+}
+
+const mpcUrl = (name: string) =>
+  `https://minorplanetcenter.net/db_search/show_object?object_id=${encodeURIComponent(
+    name.match(/^\((\w+)\)/)?.[1] ?? name.trim(),
+  )}`;
+
+const SourceMPCAssociation = ({
+  sourceId,
+  name,
+  firstDetected,
+  readOnly = false,
+}: SourceMPCAssociationProps) => {
+  const dispatch = useAppDispatch();
+  const [updateSource] = useUpdateSourceMutation();
+  const [addMPC] = useAddMPCMutation();
+  const [open, setOpen] = useState(false);
+  const [newName, setNewName] = useState("");
+  const [nameError, setNameError] = useState("");
+  const [pending, setPending] = useState<"save" | "search" | "clear" | null>(
+    null,
+  );
+  const { register, control, handleSubmit, setValue, getFieldState } = useForm({
+    defaultValues: {
+      date: (firstDetected ?? dayjs.utc().format("YYYY-MM-DDTHH:mm")).slice(
+        0,
+        16,
+      ),
+      search_radius: 1,
+      limiting_magnitude: 24,
+      obscode: "",
+    },
+  });
+  const date = useWatch({ control, name: "date" });
+  const { data: telescopes = [] } = useGetTelescopesQuery(undefined, {
+    skip: !open,
+  });
+  const { data: defaultObscode } = useGetMPCObscodeQuery(
+    { id: sourceId, date },
+    { skip: !open || !date },
+  );
+
+  useEffect(() => {
+    if (defaultObscode && !getFieldState("obscode").isDirty) {
+      setValue("obscode", defaultObscode.obscode);
+    }
+  }, [defaultObscode, getFieldState, setValue]);
+
+  const observatories = useMemo(() => {
+    const names: Record<string, string[]> = { 500: ["Geocentric"] };
+    telescopes.forEach(({ mpc_obscode, nickname }) => {
+      if (mpc_obscode) (names[mpc_obscode] ??= []).push(nickname);
+    });
+    return names;
+  }, [telescopes]);
+
+  const trimmed = newName.trim().replace(/\s+/g, " ");
+  const edited = trimmed !== (name ?? "");
+
+  const field = (key: "date" | "search_radius" | "limiting_magnitude") => {
+    const { ref, ...rest } = register(key, {
+      valueAsNumber: key !== "date",
+    });
+    return { ...rest, inputRef: ref, size: "small" as const, required: true };
+  };
+
+  const save = async () => {
+    setPending("save");
+    const response = await addMPC({
+      id: sourceId,
+      formData: { mpc_name: trimmed },
+    });
+    setPending(null);
+    if ("error" in response) {
+      setNameError(
+        (response.error as any)?.data?.message ?? "MPC check failed",
+      );
+      return;
+    }
+    const { mpc_name, warning } = response.data;
+    dispatch(
+      warning
+        ? showNotification(
+            `${mpc_name} saved without an MPC check (${warning})`,
+            "warning",
+          )
+        : showNotification(`Linked to ${mpc_name}`),
+    );
+    setOpen(false);
+  };
+
+  const search = async (formData: Record<string, any>) => {
+    setPending("search");
+    const response = await addMPC({ id: sourceId, formData });
+    setPending(null);
+    if ("error" in response) return;
+    dispatch(
+      showNotification(
+        `MPC query sent from observatory ${response.data?.obscode}. The MPC name will appear once the MPC answers.`,
+      ),
+    );
+    setOpen(false);
+  };
+
+  const clear = async () => {
+    setPending("clear");
+    const response = await updateSource({
+      id: sourceId,
+      payload: { mpc_name: null },
+    });
+    setPending(null);
+    if ("error" in response) return;
+    dispatch(showNotification("Source MPC name successfully cleared."));
+    setOpen(false);
+  };
+
+  if (readOnly) {
+    return (
+      <Chip
+        size="small"
+        data-testid="mpcNameChip"
+        variant={name ? "filled" : "outlined"}
+        sx={name ? undefined : emptyChipSx}
+        label={name || "None"}
+        {...(name
+          ? {
+              component: "a",
+              href: mpcUrl(name),
+              target: "_blank",
+              rel: "noopener noreferrer",
+              clickable: true,
+            }
+          : {})}
+      />
+    );
+  }
+
+  return (
+    <>
+      <Chip
+        size="small"
+        data-testid="mpcNameChip"
+        variant={name ? "filled" : "outlined"}
+        sx={name ? undefined : emptyChipSx}
+        label={name || "None"}
+        onClick={() => {
+          setNewName(name ?? "");
+          setNameError("");
+          setOpen(true);
+        }}
+      />
+      <EditDialog
+        open={open}
+        onClose={() => setOpen(false)}
+        title="MPC"
+        leftAction={
+          name && (
+            <Button
+              secondary
+              onClick={clear}
+              disabled={pending !== null}
+              data-testid="clearMPCNameButton"
+            >
+              Clear
+            </Button>
+          )
+        }
+        actions={
+          <Button
+            primary
+            onClick={save}
+            disabled={pending !== null || !trimmed || !edited}
+            data-testid="updateMPCNameSubmitButton"
+          >
+            {pending === "save" ? "Checking MPC" : "Save"}
+          </Button>
+        }
+      >
+        <TextField
+          variant="standard"
+          data-testid="updateMPCNameTextfield"
+          placeholder="2010 RR154"
+          error={!!nameError}
+          helperText={
+            nameError ||
+            (edited || !name ? "Checked on the MPC before it is saved" : "")
+          }
+          value={newName}
+          onChange={(e) => {
+            setNewName(e.target.value);
+            setNameError("");
+          }}
+          autoFocus={!name}
+          fullWidth
+          slotProps={{
+            input: {
+              sx: { fontSize: "1.25rem", fontWeight: 600 },
+              endAdornment: name && !edited && (
+                <Link
+                  href={mpcUrl(name)}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  underline="hover"
+                  data-testid="mpcLink"
+                  sx={{ fontSize: "0.875rem", whiteSpace: "nowrap" }}
+                >
+                  Open on MPC
+                </Link>
+              ),
+            },
+            htmlInput: { "aria-label": "MPC name" },
+          }}
+        />
+        <Box sx={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 2 }}>
+          <TextField
+            {...field("date")}
+            type="datetime-local"
+            label="Date (UTC)"
+            slotProps={{ inputLabel: { shrink: true } }}
+            sx={{ gridColumn: "1 / -1" }}
+          />
+          <TextField
+            {...field("search_radius")}
+            type="number"
+            label="Search radius [arcmin]"
+            slotProps={{ htmlInput: { step: 0.1, min: 0 } }}
+          />
+          <TextField
+            {...field("limiting_magnitude")}
+            type="number"
+            label="Limiting magnitude"
+            slotProps={{ htmlInput: { step: 0.1 } }}
+          />
+          <Controller
+            name="obscode"
+            control={control}
+            render={({ field: { value, onChange } }) => (
+              <Autocomplete
+                freeSolo
+                options={Object.keys(observatories)}
+                filterOptions={(codes, { inputValue }) =>
+                  codes.includes(inputValue)
+                    ? codes
+                    : codes.filter((code) =>
+                        `${code} ${observatories[code]?.join(" ")}`
+                          .toUpperCase()
+                          .includes(inputValue),
+                      )
+                }
+                inputValue={value}
+                onInputChange={(_event, code) => onChange(code.toUpperCase())}
+                renderOption={({ key, ...props }, code) => (
+                  <Box component="li" key={key} {...props} sx={{ gap: 1 }}>
+                    <b>{code}</b>
+                    {observatories[code]?.join(", ")}
+                  </Box>
+                )}
+                renderInput={(params) => (
+                  <TextField
+                    {...params}
+                    size="small"
+                    label="Observatory code"
+                    slotProps={{
+                      ...params.slotProps,
+                      inputLabel: {
+                        ...params.slotProps.inputLabel,
+                        shrink: true,
+                      },
+                    }}
+                    helperText={
+                      value === defaultObscode?.obscode
+                        ? "Telescope of the closest detection"
+                        : " "
+                    }
+                  />
+                )}
+                sx={{ gridColumn: "1 / -1" }}
+              />
+            )}
+          />
+        </Box>
+        <Button
+          secondary
+          sx={{ alignSelf: "flex-end", mt: -2 }}
+          onClick={handleSubmit(search)}
+          disabled={pending !== null}
+          data-testid="mpcSearchButton"
+        >
+          Search MPC
+        </Button>
+      </EditDialog>
+    </>
+  );
+};
+
+export default SourceMPCAssociation;

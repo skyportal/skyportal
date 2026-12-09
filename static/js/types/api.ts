@@ -19464,7 +19464,7 @@ export interface paths {
         put?: never;
         /**
          * Crossmatch an object with MPC
-         * @description Retrieve an object's status from Minor Planet Center
+         * @description Search the Minor Planet Center for a known object at this position. With mpc_name, check that designation on the MPC instead and link the object to it at once: a designation the MPC does not know is refused, and when the MPC cannot be reached it is saved unchecked with a warning.
          */
         post: {
             parameters: {
@@ -53808,6 +53808,12 @@ export interface components {
              * @default 1
              */
             search_radius: number;
+            /**
+             * Mpc Name
+             * @description MPC designation to link the object to, such as 2010 RR154, instead of searching. It is checked on the MPC and saved at once, unchecked when the MPC cannot be reached.
+             * @default null
+             */
+            mpc_name: string | null;
         };
         /**
          * ALMAQueryBody

@@ -80,6 +80,12 @@ class ObjMPCPostBody(BaseModel):
         default=1,
         description="Search radius for MPC [in arcmin]. Defaults to 1 arcminute.",
     )
+    mpc_name: str | None = Field(
+        default=None,
+        description="MPC designation to link the object to, such as 2010 RR154, "
+        "instead of searching. It is checked on the MPC and saved at once, "
+        "unchecked when the MPC cannot be reached.",
+    )
 
 
 class ObjBody(BaseModel):
