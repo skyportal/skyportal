@@ -1,9 +1,11 @@
 import { useState } from "react";
+import EditIcon from "@mui/icons-material/Edit";
 import ReactJson from "react-json-view";
 import { useTheme } from "@mui/material/styles";
 import Box from "@mui/material/Box";
 import Chip from "@mui/material/Chip";
 import CircularProgress from "@mui/material/CircularProgress";
+import IconButton from "@mui/material/IconButton";
 import Link from "@mui/material/Link";
 import TextField from "@mui/material/TextField";
 import Tooltip from "@mui/material/Tooltip";
@@ -208,7 +210,7 @@ const SourceTNSAssociation = ({
           </Box>
         ) : (
           <Box>
-            <Box sx={{ display: "flex", alignItems: "center", gap: 1.5 }}>
+            <Box sx={{ display: "flex", alignItems: "center", gap: 0.5 }}>
               <Link
                 href={tnsUrl(name ?? "")}
                 target="_blank"
@@ -220,14 +222,19 @@ const SourceTNSAssociation = ({
                 {name}
               </Link>
               {!readOnly && (
-                <Button
-                  secondary
-                  size="small"
-                  onClick={() => setEditMode(true)}
-                  data-testid="editTNSNameButton"
-                >
-                  Edit
-                </Button>
+                <Tooltip title="Edit">
+                  <IconButton
+                    size="small"
+                    onClick={() => setEditMode(true)}
+                    data-testid="editTNSNameButton"
+                    sx={{
+                      color: "text.secondary",
+                      "&:hover": { color: "primary.main" },
+                    }}
+                  >
+                    <EditIcon sx={{ fontSize: "1rem" }} />
+                  </IconButton>
+                </Tooltip>
               )}
             </Box>
             <Typography variant="body2" sx={{ color: "text.secondary" }}>

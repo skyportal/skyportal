@@ -1,10 +1,13 @@
 import { useEffect, useMemo, useState } from "react";
 import { Controller, useForm, useWatch } from "react-hook-form";
+import EditIcon from "@mui/icons-material/Edit";
 import Autocomplete from "@mui/material/Autocomplete";
 import Box from "@mui/material/Box";
 import Chip from "@mui/material/Chip";
+import IconButton from "@mui/material/IconButton";
 import Link from "@mui/material/Link";
 import TextField from "@mui/material/TextField";
+import Tooltip from "@mui/material/Tooltip";
 import dayjs from "dayjs";
 import utc from "dayjs/plugin/utc";
 
@@ -231,7 +234,7 @@ const SourceMPCAssociation = ({
             )}
           </Box>
         ) : (
-          <Box sx={{ display: "flex", alignItems: "center", gap: 1.5 }}>
+          <Box sx={{ display: "flex", alignItems: "center", gap: 0.5 }}>
             <Link
               href={mpcUrl(name ?? "")}
               target="_blank"
@@ -242,14 +245,19 @@ const SourceMPCAssociation = ({
             >
               {name}
             </Link>
-            <Button
-              secondary
-              size="small"
-              onClick={() => setEditMode(true)}
-              data-testid="editMPCNameButton"
-            >
-              Edit
-            </Button>
+            <Tooltip title="Edit">
+              <IconButton
+                size="small"
+                onClick={() => setEditMode(true)}
+                data-testid="editMPCNameButton"
+                sx={{
+                  color: "text.secondary",
+                  "&:hover": { color: "primary.main" },
+                }}
+              >
+                <EditIcon sx={{ fontSize: "1rem" }} />
+              </IconButton>
+            </Tooltip>
           </Box>
         )}
         <Box sx={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 2 }}>
