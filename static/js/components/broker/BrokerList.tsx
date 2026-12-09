@@ -174,7 +174,7 @@ const BrokerList = () => {
     {
       field: "capabilities",
       headerName: "Capabilities",
-      minWidth: 200,
+      minWidth: 190,
       valueGetter: (value: Record<string, boolean>) =>
         capabilityLabels(value).join(", "),
       renderCell: ({ row }: { row: Broker }) =>
@@ -185,6 +185,7 @@ const BrokerList = () => {
     {
       field: "active",
       headerName: "Active",
+      width: 90,
       renderCell: ({ row }: { row: Broker }) => (
         <Switch
           checked={row.active}
@@ -198,6 +199,7 @@ const BrokerList = () => {
     {
       field: "ingest",
       headerName: "Ingest",
+      width: 90,
       description:
         "Consume this broker's stream continuously and save what it sends. " +
         "Only offered by brokers whose provider supports ingestion.",
@@ -215,7 +217,7 @@ const BrokerList = () => {
       field: toggle.field,
       headerName: toggle.label,
       description: toggle.description,
-      minWidth: 150,
+      minWidth: 160,
       renderCell: ({ row }: { row: Broker }) => {
         const isDefault = Boolean(row[toggle.field]);
         const blocked = !isSystemAdmin

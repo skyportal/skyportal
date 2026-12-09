@@ -135,19 +135,19 @@ const GalaxyTable = ({
   const columns: any[] = [
     {
       field: "name",
-      headerName: "Galaxy Name",
+      headerName: "Name",
       flex: 1,
       minWidth: 140,
     },
     {
       field: "alt_name",
-      headerName: "Alternative Galaxy Name",
+      headerName: "Alternative Name",
       flex: 1,
       minWidth: 180,
     },
     {
       field: "ra",
-      headerName: "Right Ascension",
+      headerName: "RA",
       flex: 1,
       minWidth: 130,
       filterable: false,
@@ -155,7 +155,7 @@ const GalaxyTable = ({
     },
     {
       field: "dec",
-      headerName: "Declination",
+      headerName: "Dec",
       flex: 1,
       minWidth: 120,
       filterable: false,
@@ -163,7 +163,7 @@ const GalaxyTable = ({
     },
     {
       field: "distmpc",
-      headerName: "Distance [mpc]",
+      headerName: "Distance [Mpc]",
       flex: 1,
       minWidth: 130,
       filterable: false,
@@ -171,7 +171,7 @@ const GalaxyTable = ({
     },
     {
       field: "distmpc_unc",
-      headerName: "Distance uncertainty [mpc]",
+      headerName: "Distance error [Mpc]",
       flex: 1,
       minWidth: 180,
       filterable: false,
@@ -211,7 +211,7 @@ const GalaxyTable = ({
     },
     {
       field: "mstar",
-      headerName: "log10 (Stellar mass [Msol])",
+      headerName: "log Mass [Msol]",
       flex: 1,
       minWidth: 180,
       filterable: false,
@@ -257,6 +257,21 @@ const GalaxyTable = ({
         height={fixedHeader ? FULL_PAGE_HEIGHT : "auto"}
         rows={galaxies}
         columns={columns}
+        initialState={{
+          columns: {
+            columnVisibilityModel: {
+              alt_name: false,
+              distmpc_unc: false,
+              redshift_error: false,
+              sfr_fuv: false,
+              sfr_w4: false,
+              magb: false,
+              magk: false,
+              mag_fuv: false,
+              mag_nuv: false,
+            },
+          },
+        }}
         getRowId={(row: any) => row.id ?? `${row.name}_${row.ra}_${row.dec}`}
         paginationMode={serverSide ? "server" : "client"}
         sortingMode={serverSide ? "server" : "client"}
