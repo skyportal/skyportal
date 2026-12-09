@@ -7,11 +7,12 @@ from skyportal_py_models.group_sync_links import (
     SyncLinkRejectedBody,
     SyncLinkRemovedBody,
 )
+from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.orm import selectinload
 
 from baselayer.app.access import auth_or_token, permissions
 
-from ...model_util import SYNC_BOT_ROLE_NAME, create_token
+from ...model_util import SYNC_BOT_ROLE_NAME, create_token, delete_token
 from ...models import (
     DBSession,
     Group,
@@ -182,8 +183,10 @@ class GroupSyncLinkHandler(BaseHandler):
                 partner_group_name=body.partner_group_name,
             )
             session.add(link)
-            await session.flush()
+            await session.commit()
 
+            error = None
+            remote_id = None
             try:
                 result = await peer_post_async(
                     peer,
@@ -199,13 +202,15 @@ class GroupSyncLinkHandler(BaseHandler):
                     },
                 )
             except PeerCallError as exc:
-                await session.rollback()
-                return self.error(f"Peer did not accept the proposal: {exc}")
-
-            remote_id = (result or {}).get("link_id")
-            if remote_id is None:
-                await session.rollback()
-                return self.error("Peer did not return a link id for the proposal.")
+                error = f"Peer did not accept the proposal: {exc}"
+            else:
+                remote_id = (result or {}).get("link_id")
+                if remote_id is None:
+                    error = "Peer did not return a link id for the proposal."
+            if error is not None:
+                await session.delete(link)
+                await session.commit()
+                return self.error(error)
             link.remote_link_id = int(remote_id)
             await session.commit()
             await _notify_group_sync_links_changed(session, self.flow, group_id)
@@ -256,15 +261,7 @@ class GroupSyncLinkHandler(BaseHandler):
             if bot_user_id is not None:
                 _revoke_sync_bot(bot_user_id)
 
-            if remote_link_id is not None and peer is not None:
-                try:
-                    await peer_post_async(
-                        peer,
-                        f"/api/sync_links/{remote_link_id}/removed",
-                        body={"remote_link_id": link_id},
-                    )
-                except PeerCallError:
-                    pass
+            await _notify_peer_removed(peer, remote_link_id, link_id)
             await _notify_group_sync_links_changed(session, self.flow, group_id)
             return self.success()
 
@@ -303,7 +300,7 @@ class GroupSyncLinkAcceptHandler(BaseHandler):
             )
             if link is None:
                 return self.error("Incoming sync link not found.")
-            if link.state not in ("pending_incoming", "active"):
+            if link.state != "pending_incoming":
                 return self.error(f"Link is in state {link.state!r}, cannot accept.")
             group = await session.scalar(sa.select(Group).where(Group.id == group_id))
             if group is None:
@@ -334,8 +331,10 @@ class GroupSyncLinkAcceptHandler(BaseHandler):
                     body={"remote_link_id": link_id, "bot_token": token_value},
                 )
             except PeerCallError as exc:
+                delete_token(token_value)
                 return self.error(f"Could not notify peer: {exc}")
 
+            _delete_bot_tokens(bot_user_id, keep=token_value)
             link.state = "active"
             await session.commit()
             await _notify_group_sync_links_changed(session, self.flow, group_id)
@@ -391,6 +390,8 @@ class GroupSyncLinkRejectHandler(BaseHandler):
             link.state = "rejected"
             link.rejection_reason = reason
             await session.commit()
+            if link.bot_user_id is not None:
+                _revoke_sync_bot(link.bot_user_id)
             await _notify_group_sync_links_changed(session, self.flow, group_id)
             return self.success()
 
@@ -550,8 +551,8 @@ class SyncLinkRejectedHandler(BaseHandler):
         body = self.parse_body(SyncLinkRejectedBody)
         async with self.AsyncSession() as session:
             link = await _lookup_outgoing_link(session, link_id, body.remote_link_id)
-            if link is None:
-                return self.error("Outgoing sync link not found.")
+            if link is None or link.state == "removed":
+                return self.success()
             if link.state != "pending_outgoing":
                 return self.error(f"Link is in state {link.state!r}.")
             link.state = "rejected"
@@ -599,6 +600,54 @@ class SyncLinkRemovedHandler(BaseHandler):
             return self.success()
 
 
+async def _notify_peer_removed(peer, remote_link_id, link_id: int) -> None:
+    if remote_link_id is None or peer is None:
+        return
+    try:
+        await peer_post_async(
+            peer,
+            f"/api/sync_links/{remote_link_id}/removed",
+            body={"remote_link_id": link_id},
+        )
+    except PeerCallError:
+        pass
+
+
+async def group_sync_link_teardowns(session, group_id: int) -> list:
+    rows = await session.execute(
+        sa.select(
+            GroupSyncLink.id,
+            GroupSyncLink.remote_link_id,
+            GroupSyncLink.bot_user_id,
+            PeerInstance,
+        )
+        .join(PeerInstance, PeerInstance.id == GroupSyncLink.peer_instance_id)
+        .where(
+            GroupSyncLink.group_id == group_id,
+            GroupSyncLink.state.notin_(("removed", "rejected")),
+        )
+    )
+    return rows.all()
+
+
+async def tear_down_sync_links(teardowns) -> None:
+    for link_id, remote_link_id, bot_user_id, peer in teardowns:
+        if bot_user_id is not None:
+            _revoke_sync_bot(bot_user_id)
+        await _notify_peer_removed(peer, remote_link_id, link_id)
+
+
+def _delete_bot_tokens(bot_user_id: int, keep: str | None = None) -> None:
+    with DBSession() as session:
+        tokens = session.scalars(
+            sa.select(Token).where(Token.created_by_id == bot_user_id)
+        ).all()
+        for t in tokens:
+            if t.id != keep:
+                session.delete(t)
+        session.commit()
+
+
 def _revoke_sync_bot(bot_user_id: int) -> None:
     # Sync DBSession: expires a User row and deletes its Tokens, writes a
     # group admin has no model-level access to.
@@ -606,54 +655,48 @@ def _revoke_sync_bot(bot_user_id: int) -> None:
         bot = session.get(User, bot_user_id)
         if bot is not None:
             bot.expiration_date = sa.func.now()
-        tokens = session.scalars(
-            sa.select(Token).where(Token.created_by_id == bot_user_id)
-        ).all()
-        for t in tokens:
-            session.delete(t)
-        session.commit()
-
-
-def _active_sync_bot_ids(session, group_id: int) -> list[int]:
-    return session.scalars(
-        sa.select(GroupSyncLink.bot_user_id).where(
-            GroupSyncLink.group_id == group_id,
-            GroupSyncLink.direction == "incoming",
-            GroupSyncLink.state == "active",
-            GroupSyncLink.bot_user_id.is_not(None),
+        session.execute(
+            sa.delete(GroupUser).where(
+                GroupUser.user_id == bot_user_id,
+                GroupUser.group_id.in_(
+                    sa.select(Group.id).where(Group.single_user_group.is_(False))
+                ),
+            )
         )
-    ).all()
-
-
-def grant_stream_to_sync_bots(group_id: int, stream_id: int) -> None:
-    # Sync DBSession: StreamUser.create is restricted, and the group admin
-    # adding the stream has no model-level access to write it for the bot.
-    with DBSession() as session:
-        if session.get(Stream, stream_id) is None:
-            return
-        for bot_id in _active_sync_bot_ids(session, group_id):
-            already = session.scalar(
-                sa.select(StreamUser.id).where(
-                    StreamUser.user_id == bot_id,
-                    StreamUser.stream_id == stream_id,
-                )
-            )
-            if already is None:
-                session.add(StreamUser(user_id=bot_id, stream_id=stream_id))
+        session.execute(sa.delete(StreamUser).where(StreamUser.user_id == bot_user_id))
         session.commit()
+    _delete_bot_tokens(bot_user_id)
 
 
-def revoke_stream_from_sync_bots(group_id: int, stream_id: int) -> None:
-    with DBSession() as session:
-        bot_ids = _active_sync_bot_ids(session, group_id)
-        if bot_ids:
-            session.execute(
-                sa.delete(StreamUser).where(
-                    StreamUser.user_id.in_(bot_ids),
-                    StreamUser.stream_id == stream_id,
-                )
-            )
-        session.commit()
+def _sync_bot_ids(group_id: int):
+    return sa.select(GroupSyncLink.bot_user_id).where(
+        GroupSyncLink.group_id == group_id,
+        GroupSyncLink.direction == "incoming",
+        GroupSyncLink.state.in_(("pending_incoming", "active")),
+        GroupSyncLink.bot_user_id.is_not(None),
+    )
+
+
+async def grant_stream_to_sync_bots(session, group_id: int, stream_id: int) -> None:
+    # Core insert: StreamUser.create is restricted.
+    bot_ids = (await session.scalars(_sync_bot_ids(group_id))).all()
+    if not bot_ids:
+        return
+    if await session.scalar(sa.select(Stream.id).where(Stream.id == stream_id)) is None:
+        return
+    await session.execute(
+        pg_insert(StreamUser.__table__).on_conflict_do_nothing(),
+        [{"user_id": bot_id, "stream_id": stream_id} for bot_id in bot_ids],
+    )
+
+
+async def revoke_stream_from_sync_bots(session, group_id: int, stream_id: int) -> None:
+    await session.execute(
+        sa.delete(StreamUser).where(
+            StreamUser.user_id.in_(_sync_bot_ids(group_id)),
+            StreamUser.stream_id == stream_id,
+        )
+    )
 
 
 def _create_bot_user(
@@ -709,12 +752,6 @@ def _issue_bot_token(bot_user_id: int, *, link_id: int) -> str:
                 f"Role {SYNC_BOT_ROLE_NAME!r} is missing; run setup_permissions()."
             )
         acl_ids = [acl.id for acl in role.acls]
-        stale = session.scalars(
-            sa.select(Token).where(Token.created_by_id == bot_user_id)
-        ).all()
-        for t in stale:
-            session.delete(t)
-        session.commit()
     return create_token(
         ACLs=acl_ids,
         user_id=bot_user_id,

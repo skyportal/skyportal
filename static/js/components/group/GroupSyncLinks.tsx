@@ -81,7 +81,8 @@ const GroupSyncLinks = ({ groupID }: Props) => {
   );
 
   const linkList: GroupSyncLink[] = useMemo(
-    () => (Array.isArray(links) ? links : []),
+    () =>
+      Array.isArray(links) ? links.filter((l) => l.state !== "removed") : [],
     [links],
   );
   const outgoing = useMemo(

@@ -56,8 +56,18 @@ const Group = () => {
     aUser.permissions?.includes("System admin") ||
     aUser.permissions?.includes("Manage groups");
   const canManage = currentUser != null && isAdmin(currentUser);
+  const canSync =
+    currentUser != null &&
+    (group?.["users"]?.some((u: any) => u.id === currentUser.id && u.admin) ||
+      currentUser.permissions?.includes("System admin"));
   const tabNames = canManage
-    ? ["members", "admissions", "sources", "filters", "sync_links"]
+    ? [
+        "members",
+        "admissions",
+        "sources",
+        "filters",
+        ...(canSync ? ["sync_links"] : []),
+      ]
     : ["members", "sources", "filters"];
   const [tab, setTab] = useTabParam(tabNames);
   const tabName = tabNames[tab];
@@ -190,7 +200,7 @@ const Group = () => {
         {canManage && <Tab label="Admissions" />}
         <Tab label="Sources" />
         <Tab label="Streams and filters" data-testid="tour-group-filters" />
-        {canManage && <Tab label="Sync with other groups" />}
+        {canSync && <Tab label="Sync with other groups" />}
       </Tabs>
       {tabName === "members" && (
         <GroupUsers group={group} currentUser={currentUser} isAdmin={isAdmin} />
@@ -211,7 +221,7 @@ const Group = () => {
           isAdmin={isAdmin}
         />
       )}
-      {tabName === "sync_links" && canManage && (
+      {tabName === "sync_links" && canSync && (
         <GroupSyncLinks groupID={groupID} />
       )}
       <ConfirmDeletionDialog

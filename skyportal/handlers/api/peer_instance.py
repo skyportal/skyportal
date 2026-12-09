@@ -7,11 +7,7 @@ from skyportal_py_models.peer_instances import (
 from baselayer.app.access import auth_or_token, permissions
 
 from ...models import GroupSyncLink, GroupUser, PeerInstance
-from ...utils.peer_client import (
-    PeerCallError,
-    peer_get_async,
-    this_instance_name,
-)
+from ...utils.peer_client import PeerCallError, peer_get_async
 from ..base import BaseHandler
 
 
@@ -95,10 +91,6 @@ class PeerInstanceHandler(BaseHandler):
         """
         if peer_id is not None:
             return self.error("POST does not take a peer id.")
-        if not this_instance_name():
-            return self.error(
-                "This instance has no name; set app.title in config.yaml before plugging peers."
-            )
         body = self.parse_body(PeerInstancePostBody)
         async with self.AsyncSession() as session:
             existing = await session.scalar(
@@ -206,6 +198,11 @@ class PeerInstanceHandler(BaseHandler):
                     "Cannot remove peer: active sync links reference it. "
                     "Remove those links first."
                 )
+            await session.execute(
+                sa.delete(GroupSyncLink).where(
+                    GroupSyncLink.peer_instance_id == peer.id
+                )
+            )
             await session.delete(peer)
             await session.commit()
             return self.success()

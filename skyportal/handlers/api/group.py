@@ -35,7 +35,12 @@ from ...models import (
     system_admin_user_ids,
 )
 from ..base import BaseHandler
-from .group_sync_link import grant_stream_to_sync_bots, revoke_stream_from_sync_bots
+from .group_sync_link import (
+    grant_stream_to_sync_bots,
+    group_sync_link_teardowns,
+    revoke_stream_from_sync_bots,
+    tear_down_sync_links,
+)
 
 _, cfg = load_env()
 
@@ -442,8 +447,10 @@ class GroupHandler(BaseHandler):
                     status=403,
                 )
 
+            sync_links = await group_sync_link_teardowns(session, group_id)
             await session.delete(group)
             await session.commit()
+            await tear_down_sync_links(sync_links)
             self.push_all(
                 action="skyportal/REFRESH_GROUP", payload={"group_id": int(group_id)}
             )
@@ -795,7 +802,7 @@ class GroupStreamHandler(BaseHandler):
 
             # Group sync: the group's sync bots are members too. Give them the
             # stream first so the check below does not block the addition.
-            grant_stream_to_sync_bots(group_id, stream_id)
+            await grant_stream_to_sync_bots(session, group_id, stream_id)
 
             # Validate every group member has access to the stream via SQL
             # (avoid lazy `group.users`/`user.streams`).
@@ -891,8 +898,8 @@ class GroupStreamHandler(BaseHandler):
             for gs in groupstreams:
                 await session.delete(gs)
 
+            await revoke_stream_from_sync_bots(session, group_id, stream_id)
             await session.commit()
-            revoke_stream_from_sync_bots(group_id, stream_id)
             self.push_all(
                 action="skyportal/REFRESH_GROUP", payload={"group_id": group_id}
             )

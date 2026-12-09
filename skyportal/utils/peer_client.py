@@ -12,18 +12,7 @@ from typing import Any
 import requests
 from tornado.ioloop import IOLoop
 
-from baselayer.app.env import load_env
-
 PEER_REQUEST_TIMEOUT = 20
-
-_, _cfg = load_env()
-
-
-def this_instance_name() -> str | None:
-    title = _cfg.get("app.title")
-    if not title:
-        return None
-    return "".join(str(title).lower().split())
 
 
 class PeerCallError(Exception):

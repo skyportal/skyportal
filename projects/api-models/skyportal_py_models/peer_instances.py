@@ -14,10 +14,7 @@ class PeerInstancePostBody(BaseModel):
         ...,
         min_length=1,
         max_length=64,
-        description=(
-            "The peer instance's own name (e.g. 'fritz'). "
-            "Matches the prefix the peer uses in copy markers."
-        ),
+        description="Free-form label for the peer, shown in the interface.",
     )
     url: str = Field(..., description="The peer's base URL, no trailing slash.")
     super_admin_token: str = Field(
