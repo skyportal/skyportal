@@ -7,6 +7,7 @@ from skyportal_py_models.group_sync_links import (
     SyncLinkRejectedBody,
     SyncLinkRemovedBody,
 )
+from skyportal_py_models.peer_instances import normalize_peer_url
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.orm import selectinload
 
@@ -194,7 +195,7 @@ class GroupSyncLinkHandler(BaseHandler):
                     "/api/sync_links/propose",
                     body={
                         "remote_link_id": link.id,
-                        "sender_url": get_app_base_url(),
+                        "sender_url": normalize_peer_url(get_app_base_url()),
                         "sender_group_id": group_id,
                         "sender_group_name": group.name,
                         "partner_group_id": body.partner_group_id,
@@ -422,10 +423,11 @@ class SyncLinkProposeHandler(BaseHandler):
         """
         body = self.parse_body(SyncLinkProposeBody)
         async with self.AsyncSession() as session:
+            # body.sender_url has already been normalized by the pydantic
+            # validator, so PeerInstance.url (stored in canonical form) matches
+            # by string equality.
             peer = await session.scalar(
-                sa.select(PeerInstance).where(
-                    PeerInstance.url == body.sender_url.rstrip("/")
-                )
+                sa.select(PeerInstance).where(PeerInstance.url == body.sender_url)
             )
             if peer is None:
                 return self.error(f"No plugged peer at URL {body.sender_url!r}.")
@@ -621,7 +623,7 @@ class SyncPeerHandshakeHandler(BaseHandler):
               application/json:
                 schema: Success
         """
-        return self.success(data={"url": get_app_base_url()})
+        return self.success(data={"url": normalize_peer_url(get_app_base_url())})
 
 
 class SyncPeerGroupsHandler(BaseHandler):

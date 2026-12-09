@@ -27,6 +27,7 @@ def upgrade():
         sa.Column("url", sa.String(), nullable=False),
         sa.Column("_peer_token", sa.String(), nullable=False),
         sa.UniqueConstraint("name", name="peer_instances_name_key"),
+        sa.UniqueConstraint("url", name="peer_instances_url_key"),
     )
 
     op.create_table(

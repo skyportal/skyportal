@@ -6,6 +6,8 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from .peer_instances import normalize_peer_url
+
 SyncDataType = Literal[
     "saved_sources", "comments", "filters", "classifications", "photometry"
 ]
@@ -59,6 +61,11 @@ class SyncLinkProposeBody(BaseModel):
     @classmethod
     def _dedupe(cls, v: list[str]) -> list[str]:
         return _unique_sorted(v)
+
+    @field_validator("sender_url")
+    @classmethod
+    def _normalize_sender_url(cls, v: str) -> str:
+        return normalize_peer_url(v)
 
 
 class SyncLinkAcceptedBody(BaseModel):

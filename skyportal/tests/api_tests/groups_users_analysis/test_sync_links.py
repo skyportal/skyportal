@@ -77,6 +77,30 @@ def test_plug_peer_unreachable_url_fails(super_admin_token):
     assert row is None
 
 
+def test_plug_peer_dedupes_url(super_admin_token):
+    # Two cosmetically different URLs that normalize to the same canonical
+    # form must be rejected on the second plug.
+    peer_id = _plug_self(super_admin_token, name_prefix="dedupe-a")
+    try:
+        status, data = api(
+            "POST",
+            "peer_instances",
+            data={
+                "name": f"dedupe-b-{uuid.uuid4().hex[:6]}",
+                "url": get_app_base_url().rstrip("/") + "/",
+                "peer_token": super_admin_token,
+            },
+            token=super_admin_token,
+        )
+        assert status == 400
+        assert data["status"] == "error"
+    finally:
+        models.DBSession().execute(
+            sa.delete(models.PeerInstance).where(models.PeerInstance.id == peer_id)
+        )
+        models.DBSession().commit()
+
+
 def test_list_peers_does_not_leak_token(super_admin_token):
     peer_id = _plug_self(super_admin_token)
     try:

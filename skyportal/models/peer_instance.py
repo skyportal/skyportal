@@ -39,7 +39,12 @@ class PeerInstance(Base):
     url = sa.Column(
         sa.String,
         nullable=False,
-        doc="Base URL of the peer SkyPortal, no trailing slash.",
+        unique=True,
+        doc=(
+            "Canonical base URL of the peer SkyPortal (as reported by its own "
+            "``get_app_base_url`` at plug time). Used to identify a peer when "
+            "it calls back, so it must be unique."
+        ),
     )
     _peer_token = sa.Column(
         StringEncryptedType(sa.String, cfg["app.secret_key"], AesEngine, "pkcs5"),
