@@ -35,6 +35,13 @@ from ...models import (
     system_admin_user_ids,
 )
 from ..base import BaseHandler
+from .group_sync_link import (
+    grant_stream_to_sync_bots,
+    group_sync_link_teardowns,
+    revoke_stream_from_sync_bots,
+    sync_bot_ids,
+    tear_down_sync_links,
+)
 
 _, cfg = load_env()
 
@@ -441,8 +448,10 @@ class GroupHandler(BaseHandler):
                     status=403,
                 )
 
+            sync_links = await group_sync_link_teardowns(session, group_id)
             await session.delete(group)
             await session.commit()
+            await tear_down_sync_links(sync_links)
             self.push_all(
                 action="skyportal/REFRESH_GROUP", payload={"group_id": int(group_id)}
             )
@@ -792,6 +801,10 @@ class GroupStreamHandler(BaseHandler):
                     f"Cannot add users to group {group_id}. It is a single user group."
                 )
 
+            # Group sync: the group's sync bots are members too. Give them the
+            # stream first so the check below does not block the addition.
+            await grant_stream_to_sync_bots(session, group_id, stream_id)
+
             # Validate every group member has access to the stream via SQL
             # (avoid lazy `group.users`/`user.streams`).
             missing_usernames = (
@@ -801,6 +814,10 @@ class GroupStreamHandler(BaseHandler):
                     .where(
                         GroupUser.group_id == group_id,
                         GroupUser.user_id.not_in(system_admin_user_ids()),
+                        # Sync bots on non-filters links don't get streams by
+                        # design; excluding them here keeps a comments-only link
+                        # from blocking stream additions for the group.
+                        GroupUser.user_id.not_in(sync_bot_ids(group_id)),
                         ~sa.exists().where(
                             sa.and_(
                                 StreamUser.user_id == GroupUser.user_id,
@@ -886,6 +903,7 @@ class GroupStreamHandler(BaseHandler):
             for gs in groupstreams:
                 await session.delete(gs)
 
+            await revoke_stream_from_sync_bots(session, group_id, stream_id)
             await session.commit()
             self.push_all(
                 action="skyportal/REFRESH_GROUP", payload={"group_id": group_id}
