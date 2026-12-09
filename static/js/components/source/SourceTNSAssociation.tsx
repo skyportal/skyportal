@@ -3,6 +3,7 @@ import EditIcon from "@mui/icons-material/Edit";
 import ReactJson from "react-json-view";
 import { useTheme } from "@mui/material/styles";
 import Alert from "@mui/material/Alert";
+import Badge from "@mui/material/Badge";
 import Box from "@mui/material/Box";
 import Chip from "@mui/material/Chip";
 import CircularProgress from "@mui/material/CircularProgress";
@@ -62,12 +63,13 @@ const SourceTNSAssociation = ({
   const searching =
     tnsRequest?.status === "pending" || tnsRequest?.status === "processing";
   const busy = pending !== null || searching;
+  const failed = tnsRequest?.status === "error";
   const lastSearch = `Last search (${tnsRequest?.modified.slice(0, 10)})`;
   const searchResult = name
     ? null
     : tnsRequest?.status === "not_found"
       ? `${lastSearch}: no TNS object within ${tnsRequest.radius}″`
-      : tnsRequest?.status === "error"
+      : failed
         ? `${lastSearch} failed: ${tnsRequest.error?.replace(/\.$/, "") || "unknown error"}`
         : null;
   const group = info?.reporting_group?.group_name;
@@ -132,32 +134,49 @@ const SourceTNSAssociation = ({
   return (
     <>
       <Tooltip title={searching ? "Searching TNS" : (searchResult ?? "")}>
-        <Chip
-          size="small"
-          data-testid="tnsNameChip"
-          variant={name ? "filled" : "outlined"}
-          sx={name ? undefined : emptyChipSx}
-          label={name || "None"}
-          icon={
-            searching ? (
-              <CircularProgress
-                size={12}
-                data-testid="tnsSearchInProgress"
-                sx={{ ml: "6px !important" }}
-              />
-            ) : undefined
-          }
-          onClick={
-            readOnly && !name
-              ? undefined
-              : () => {
-                  setNewName(name ?? "");
-                  setNameError("");
-                  setEditMode(false);
-                  setOpen(true);
-                }
-          }
-        />
+        <Badge
+          invisible={!searchResult}
+          badgeContent={failed ? "!" : "–"}
+          data-testid={failed ? "tnsSearchFailed" : "tnsNotFound"}
+          sx={{
+            "& .MuiBadge-badge": {
+              minWidth: 14,
+              height: 14,
+              p: 0,
+              fontSize: 10,
+              fontWeight: 700,
+              color: "common.white",
+              bgcolor: failed ? "error.main" : "grey.500",
+            },
+          }}
+        >
+          <Chip
+            size="small"
+            data-testid="tnsNameChip"
+            variant={name ? "filled" : "outlined"}
+            sx={name ? undefined : emptyChipSx}
+            label={name || "None"}
+            icon={
+              searching ? (
+                <CircularProgress
+                  size={12}
+                  data-testid="tnsSearchInProgress"
+                  sx={{ ml: "6px !important" }}
+                />
+              ) : undefined
+            }
+            onClick={
+              readOnly && !name
+                ? undefined
+                : () => {
+                    setNewName(name ?? "");
+                    setNameError("");
+                    setEditMode(false);
+                    setOpen(true);
+                  }
+            }
+          />
+        </Badge>
       </Tooltip>
       <EditDialog
         open={open}
@@ -296,7 +315,7 @@ const SourceTNSAssociation = ({
               </Typography>
             )}
             {searchResult &&
-              (tnsRequest?.status === "error" ? (
+              (failed ? (
                 <Alert severity="warning" data-testid="tnsSearchResult">
                   {searchResult}
                 </Alert>
