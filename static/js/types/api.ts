@@ -19514,13 +19514,15 @@ export interface paths {
         };
         /**
          * Get TNS info for an object
-         * @description Queue a search of TNS around an object. The search runs in the background and its status is returned with the source.
+         * @description Queue a search of TNS around an object, or a check of the TNS designation given in tns_name. It runs in the background and its status is returned with the source.
          */
         get: {
             parameters: {
                 query?: {
                     /** @description Search radius, in arcsec, around the object. Defaults to 2.0. */
                     radius?: number;
+                    /** @description TNS designation to link the object to, such as SN 2024ykl. It is checked on TNS before it is saved, and no search is made around the object. */
+                    tns_name?: string | null;
                 };
                 header?: never;
                 path: {
@@ -44802,6 +44804,8 @@ export interface components {
             user_id: number;
             /** @description Search radius around the Obj, in arcsec. */
             radius: number;
+            /** @description TNS designation to link the Obj to, checked on TNS, instead of searching around it. */
+            tns_name?: string | null;
             /** @description One of pending, processing, found, not_found or error. */
             status?: string;
             /** @description Why the search failed. */
@@ -44832,6 +44836,8 @@ export interface components {
             user_id: number;
             /** @description Search radius around the Obj, in arcsec. */
             radius: number;
+            /** @description TNS designation to link the Obj to, checked on TNS, instead of searching around it. */
+            tns_name?: string | null;
             /** @description One of pending, processing, found, not_found or error. */
             status?: string;
             /** @description Why the search failed. */

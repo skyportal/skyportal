@@ -298,6 +298,11 @@ class ObjTNSGetQuery(BaseModel):
         default=2.0,
         description="Search radius, in arcsec, around the object. Defaults to 2.0.",
     )
+    tns_name: str | None = Field(
+        default=None,
+        description="TNS designation to link the object to, such as SN 2024ykl. "
+        "It is checked on TNS before it is saved, and no search is made around the object.",
+    )
 
 
 __all__ = [

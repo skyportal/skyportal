@@ -33,6 +33,11 @@ class TNSRetrievalRequest(Base):
     radius = sa.Column(
         sa.Float, nullable=False, doc="Search radius around the Obj, in arcsec."
     )
+    tns_name = sa.Column(
+        sa.String,
+        nullable=True,
+        doc="TNS designation to link the Obj to, checked on TNS, instead of searching around it.",
+    )
     status = sa.Column(
         sa.String,
         nullable=False,

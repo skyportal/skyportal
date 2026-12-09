@@ -5,6 +5,7 @@ from baselayer.app.env import load_env
 from baselayer.log import make_log
 
 from ....models import Obj, TNSRetrievalRequest
+from ....utils.tns import tns_designation
 from ...base import BaseHandler
 
 env, cfg = load_env()
@@ -18,8 +19,9 @@ class ObjTNSHandler(BaseHandler):
         ---
         summary: Get TNS info for an object
         description: >
-            Queue a search of TNS around an object. The search runs in the
-            background and its status is returned with the source.
+            Queue a search of TNS around an object, or a check of the TNS
+            designation given in tns_name. It runs in the background and its
+            status is returned with the source.
         tags:
           - tns
           - objs
@@ -39,6 +41,7 @@ class ObjTNSHandler(BaseHandler):
         radius = query.radius
         if radius < 0:
             return self.error("radius must be non-negative")
+        tns_name = tns_designation(query.tns_name) or None
 
         if not all(
             cfg.get(f"app.tns.{key}")
@@ -59,11 +62,14 @@ class ObjTNSHandler(BaseHandler):
                     TNSRetrievalRequest.status.in_(["pending", "processing"]),
                 )
             )
+            if request is not None and request.tns_name != tns_name:
+                return self.error("A TNS search is already running for this object")
             if request is None:
                 request = TNSRetrievalRequest(
                     obj_id=obj.id,
                     user_id=self.associated_user_object.id,
                     radius=radius,
+                    tns_name=tns_name,
                 )
                 session.add(request)
                 await session.commit()

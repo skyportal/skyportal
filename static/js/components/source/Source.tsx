@@ -74,7 +74,6 @@ import UpdateSourceGCNCrossmatch from "./UpdateSourceGCNCrossmatch";
 import UpdateSourceMPC from "./UpdateSourceMPC";
 import UpdateSourceSummary from "./UpdateSourceSummary";
 import UpdateSourceT0 from "./UpdateSourceT0";
-import UpdateSourceTNS from "./UpdateSourceTNS";
 import WithholdFromTNS from "./WithholdFromTNS";
 import AssociatedObjs, { LinkedObjChip } from "./AssociatedObjs";
 import StartBotSummary from "../StartBotSummary";
@@ -761,18 +760,13 @@ const SourceContent = ({ source }: SourceContentProps) => {
                 <SourceTNSAssociation
                   sourceId={source.id}
                   name={source.tns_name}
+                  tnsRequest={source.tns_request}
                   readOnly={isReadOnly}
                 />
                 {source.tns_info && (
                   <DisplayTNSInfo
                     tns_info={source.tns_info}
                     display_header={false}
-                  />
-                )}
-                {!source.tns_name && !isReadOnly && (
-                  <UpdateSourceTNS
-                    sourceId={source.id}
-                    tnsRequest={source.tns_request}
                   />
                 )}
               </Box>

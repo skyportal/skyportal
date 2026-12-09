@@ -84,7 +84,7 @@ def test_public_source_page(page, user, public_source, public_group):
     expect(page.locator(f'//span[text()="{public_group.name}"]').first).to_be_visible()
 
 
-def test_edit_tns_name(page, user, view_only_user, public_source, super_admin_token):
+def test_clear_tns_name(page, user, view_only_user, public_source, super_admin_token):
     source_api = f"sources/{public_source.id}"
     status, _ = api(
         "PATCH",
@@ -103,23 +103,13 @@ def test_edit_tns_name(page, user, view_only_user, public_source, super_admin_to
     page.goto(f"/become_user/{user.id}")
     page.goto(f"/source/{public_source.id}")
     tns_chip.click()
-    page.get_by_test_id("updateTNSNameTextfield").locator("input").fill("SN 2024ykl")
-    page.get_by_test_id("updateTNSNameSubmitButton").click()
-    expect(tns_chip).to_have_text("SN 2024ykl")
-    expect(page.get_by_test_id("showTNSInfoIcon")).to_have_count(0)
-
-    status, response = api("GET", source_api, token=super_admin_token)
-    assert status == 200
-    assert response["data"]["tns_name"] == "SN 2024ykl"
-    assert response["data"]["tns_info"] is None
-
-    tns_chip.click()
     page.get_by_test_id("clearTNSNameButton").click()
     expect(tns_chip).to_have_text("None")
 
     status, response = api("GET", source_api, token=super_admin_token)
     assert status == 200
     assert response["data"]["tns_name"] is None
+    assert response["data"]["tns_info"] is None
 
 
 @pytest.mark.flaky(reruns=2)
