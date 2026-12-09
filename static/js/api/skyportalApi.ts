@@ -281,6 +281,8 @@ export const TAG_TYPES = [
   "DataAccessRequest",
   "PriorityMetrics",
   "Valency",
+  "PeerInstance",
+  "GroupSyncLink",
 ] as const;
 
 export const skyportalApi = createApi({

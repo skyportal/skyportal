@@ -171,6 +171,17 @@ from .group import (
     ObjGroupsHandler,
 )
 from .group_admission_request import GroupAdmissionRequestHandler
+from .group_sync_link import (
+    GroupSyncLinkAcceptHandler,
+    GroupSyncLinkHandler,
+    GroupSyncLinkRejectHandler,
+    SyncLinkAcceptedHandler,
+    SyncLinkProposeHandler,
+    SyncLinkRejectedHandler,
+    SyncLinkRemovedHandler,
+    SyncPeerGroupsHandler,
+    SyncPeerHandshakeHandler,
+)
 from .group_valency import GroupValencyAnalysisHandler
 from .healpix import HealpixUpdateHandler
 from .instrument import InstrumentFieldHandler, InstrumentHandler
@@ -230,6 +241,7 @@ from .observation_plan import (
     ObservationPlanWorldmapPlotHandler,
 )
 from .observingrun import ObservingRunBulkEditHandler, ObservingRunHandler
+from .peer_instance import PeerInstanceGroupsHandler, PeerInstanceHandler
 from .phot_stat import (
     PhotStatAggregateHandler,
     PhotStatHandler,

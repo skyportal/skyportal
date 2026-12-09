@@ -23,7 +23,7 @@ import KnownObjectChip, { sbdbUrl } from "./KnownObjectChip";
 import TrackMPCSubmit from "./TrackMPCSubmit";
 import TrackVettingPanel from "./TrackVettingPanel";
 
-const MPC_SURVEYS = ["ZTF", "DECAM"];
+export const MPC_SURVEYS = ["ZTF", "DECAM"];
 
 interface TrackCandidateSummaryProps {
   trackId: string;

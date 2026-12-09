@@ -443,6 +443,8 @@ app:
       component: classification_queue/ClassificationQueuePage
     - path: "/user_management"
       component: user/UserManagement
+    - path: "/peer_instances"
+      component: peer_instance/PeerInstancesPage
     - path: "/user_applications"
       component: user/UserApplications
     - path: "/upload_spectrum/:id"
@@ -694,6 +696,10 @@ app:
           icon: Group
           permissions: ["Manage users", "System admin"]
           url: /user_management
+        - name: Peer instances
+          icon: Sync
+          permissions: ["System admin"]
+          url: /peer_instances
 
   # See https://github.com/STRML/react-grid-layout for more on the grid package
   homepage_grid:

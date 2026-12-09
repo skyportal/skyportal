@@ -11708,6 +11708,213 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/groups/{group_id}/sync_links/{link_id}/accept": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Accept an incoming sync link proposal
+         * @description Group admins only. Creates the sync bot, issues its token and ships it back to the sender over the peer channel.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    group_id: number;
+                    link_id: number;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Success"];
+                    };
+                };
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/groups/{group_id}/sync_links/{link_id}/reject": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Reject an incoming sync link proposal */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    group_id: number;
+                    link_id: number;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Success"];
+                    };
+                };
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/groups/{group_id}/sync_links/{link_id})?": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List a group's sync links, or fetch one by id */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    group_id: number;
+                    link_id: number;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Success"];
+                    };
+                };
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        /**
+         * Propose an outgoing sync link to a peer group
+         * @description Group admins only. Calls the peer's /api/sync_links/propose endpoint and stores the returned remote id.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    group_id: number;
+                    link_id: number;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Success"];
+                    };
+                };
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        /**
+         * Remove a sync link
+         * @description Deletes the sender's token and expires the receiver-side bot, then best-effort notifies the peer so both sides end up removed.
+         */
+        delete: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    group_id: number;
+                    link_id: number;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Success"];
+                    };
+                };
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/groups/{group_id}": {
         parameters: {
             query?: never;
@@ -17139,6 +17346,464 @@ export interface paths {
                     "application/json": components["schemas"]["SkymapTriggerPostBody"];
                 };
             };
+            responses: {
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Success"];
+                    };
+                };
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/peer_instances/{peer_id}/groups": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List a peer's groups
+         * @description Group admins only. Proxies the peer's /api/groups with the stored super-admin token; returns non-single-user groups for the link picker.
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    peer_id: number;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Success"];
+                    };
+                };
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/peer_instances/{peer_id})?": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List plugged peer instances, or fetch one by id
+         * @description Any authenticated user can read. The stored super-admin token is never returned.
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    peer_id: number;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Success"];
+                    };
+                };
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        /**
+         * Plug a new peer instance
+         * @description <b>Permission(s) required:</b> <em>System admin (or System admin)</em><br><br>Smoke-tests the peer with a System-admin-gated call before storing the credential.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    peer_id: number;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Success"];
+                    };
+                };
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        /**
+         * Remove a plugged peer instance
+         * @description <b>Permission(s) required:</b> <em>System admin (or System admin)</em><br><br>Refuses removal while any sync link still references it.
+         */
+        delete: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    peer_id: number;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Success"];
+                    };
+                };
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        options?: never;
+        head?: never;
+        /**
+         * Update a plugged peer instance
+         * @description <b>Permission(s) required:</b> <em>System admin (or System admin)</em><br><br>Re-runs the plug-time smoke test if URL or token changes.
+         */
+        patch: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    peer_id: number;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Success"];
+                    };
+                };
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        trace?: never;
+    };
+    "/api/sync_links/handshake": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Peer-only reachability + canonical URL probe
+         * @description <b>Permission(s) required:</b> <em>Sync peers (or System admin)</em><br><br>Returns this instance's canonical base URL. Used by a peer to smoke-test its stored credential at plug time and to discover the URL to match proposals against.
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Success"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sync_links/groups": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Peer-only list of this instance's groups
+         * @description <b>Permission(s) required:</b> <em>Sync peers (or System admin)</em><br><br>Returns non-single-user groups ({id, name}) for the peer's link picker. Replaces the former /api/groups call.
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Success"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sync_links/propose": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Receive a sync link proposal from a peer
+         * @description <b>Permission(s) required:</b> <em>Sync peers (or System admin)</em><br><br>Peer-triggered endpoint. Stores an incoming row and notifies every admin of the target group.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Success"];
+                    };
+                };
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sync_links/{link_id}/accepted": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Receive an acceptance notification from a peer
+         * @description <b>Permission(s) required:</b> <em>Sync peers (or System admin)</em><br><br>
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    link_id: number;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Success"];
+                    };
+                };
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sync_links/{link_id}/rejected": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Receive a rejection notification from a peer
+         * @description <b>Permission(s) required:</b> <em>Sync peers (or System admin)</em><br><br>
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    link_id: number;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Success"];
+                    };
+                };
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sync_links/{link_id}/removed": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Receive a removal notification from a peer
+         * @description <b>Permission(s) required:</b> <em>Sync peers (or System admin)</em><br><br>
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    link_id: number;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
             responses: {
                 200: {
                     headers: {
@@ -34629,6 +35294,92 @@ export interface components {
             message?: string;
             data?: components["schemas"]["GroupSurveyEfficiencyForObservationsNoID"][];
         };
+        GroupSyncLink: {
+            /** @description The local group this link belongs to. */
+            readonly group?: components["schemas"]["Group"];
+            readonly peer_instance?: components["schemas"]["PeerInstance"];
+            readonly bot_user?: components["schemas"]["User"];
+            /** @description The local group this link belongs to. */
+            group_id: number;
+            /** @description The plugged peer this link talks to. */
+            peer_instance_id: number;
+            /** @description 'outgoing' on the sender side, 'incoming' on the partner side. */
+            direction: string;
+            /** @description Link lifecycle: pending_outgoing | pending_incoming | active | rejected | removed. */
+            state: string;
+            /** @description Which record types this link carries. */
+            data_types: string[];
+            /** @description What the sender said when proposing the link. */
+            message?: string | null;
+            /** @description The paired group's local ID on the peer instance (no FK, cross-DB). */
+            partner_group_id: number;
+            /** @description Cached display name of the paired group; populated at link setup. */
+            partner_group_name?: string | null;
+            /** @description The paired GroupSyncLink row's ID on the peer, once known. */
+            remote_link_id?: number | null;
+            /** @description Bot token on the partner, used by the sync service to write there. */
+            _bot_token?: string | null;
+            /** @description The sync bot account created on this instance for the sender to write under. */
+            bot_user_id?: number | null;
+            /** @description Why the link was rejected, if any. */
+            rejection_reason?: string | null;
+            /** @description Unique object identifier. */
+            id?: number;
+        };
+        SingleGroupSyncLink: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["GroupSyncLink"];
+        };
+        ArrayOfGroupSyncLinks: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["GroupSyncLink"][];
+        };
+        GroupSyncLinkNoID: {
+            /** @description The local group this link belongs to. */
+            readonly group?: components["schemas"]["Group"];
+            readonly peer_instance?: components["schemas"]["PeerInstance"];
+            readonly bot_user?: components["schemas"]["User"];
+            /** @description The local group this link belongs to. */
+            group_id: number;
+            /** @description The plugged peer this link talks to. */
+            peer_instance_id: number;
+            /** @description 'outgoing' on the sender side, 'incoming' on the partner side. */
+            direction: string;
+            /** @description Link lifecycle: pending_outgoing | pending_incoming | active | rejected | removed. */
+            state: string;
+            /** @description Which record types this link carries. */
+            data_types: string[];
+            /** @description What the sender said when proposing the link. */
+            message?: string | null;
+            /** @description The paired group's local ID on the peer instance (no FK, cross-DB). */
+            partner_group_id: number;
+            /** @description Cached display name of the paired group; populated at link setup. */
+            partner_group_name?: string | null;
+            /** @description The paired GroupSyncLink row's ID on the peer, once known. */
+            remote_link_id?: number | null;
+            /** @description Bot token on the partner, used by the sync service to write there. */
+            _bot_token?: string | null;
+            /** @description The sync bot account created on this instance for the sender to write under. */
+            bot_user_id?: number | null;
+            /** @description Why the link was rejected, if any. */
+            rejection_reason?: string | null;
+        };
+        SingleGroupSyncLinkNoID: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["GroupSyncLinkNoID"];
+        };
+        ArrayOfGroupSyncLinkNoIDs: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["GroupSyncLinkNoID"][];
+        };
         GroupTaxonomy: {
             readonly group?: components["schemas"]["Group"];
             readonly taxonomy?: components["schemas"]["Taxonomy"];
@@ -39777,6 +40528,48 @@ export interface components {
             status: "success";
             message?: string;
             data?: components["schemas"]["PartialNoID"][];
+        };
+        PeerInstance: {
+            /** @description Free-form label for the peer, shown in the interface. Peers are identified by `url`, not by this name, and it is not checked against copy-marker prefixes. */
+            name: string;
+            /** @description Canonical base URL of the peer SkyPortal (as reported by its own ``get_app_base_url`` at plug time). Used to identify a peer when it calls back, so it must be unique. */
+            url: string;
+            /** @description Token issued on the peer with the 'Sync peers' ACL (stored encrypted). */
+            _peer_token: string;
+            /** @description Unique object identifier. */
+            id?: number;
+        };
+        SinglePeerInstance: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["PeerInstance"];
+        };
+        ArrayOfPeerInstances: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["PeerInstance"][];
+        };
+        PeerInstanceNoID: {
+            /** @description Free-form label for the peer, shown in the interface. Peers are identified by `url`, not by this name, and it is not checked against copy-marker prefixes. */
+            name: string;
+            /** @description Canonical base URL of the peer SkyPortal (as reported by its own ``get_app_base_url`` at plug time). Used to identify a peer when it calls back, so it must be unique. */
+            url: string;
+            /** @description Token issued on the peer with the 'Sync peers' ACL (stored encrypted). */
+            _peer_token: string;
+        };
+        SinglePeerInstanceNoID: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["PeerInstanceNoID"];
+        };
+        ArrayOfPeerInstanceNoIDs: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["PeerInstanceNoID"][];
         };
         PhotFluxFlexible: {
             /** @description MJD of the observation(s). Can be a given as a scalar or a 1D list. If a scalar, will be broadcast to all values given as lists. Null values not allowed. */
