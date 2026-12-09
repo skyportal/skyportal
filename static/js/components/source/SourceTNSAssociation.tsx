@@ -53,11 +53,13 @@ const SourceTNSAssociation = ({
   );
 
   const trimmed = newName.trim().replace(/\s+/g, " ");
+  const edited = trimmed !== (name ?? "");
   const searching =
     tnsRequest?.status === "pending" || tnsRequest?.status === "processing";
   const busy = pending !== null || searching;
-  const searchResult =
-    tnsRequest?.status === "not_found"
+  const searchResult = name
+    ? null
+    : tnsRequest?.status === "not_found"
       ? `No TNS object within ${tnsRequest.radius}″ (${tnsRequest.modified.slice(0, 10)})`
       : tnsRequest?.status === "error"
         ? `TNS search failed: ${tnsRequest.error || "unknown error"}`
@@ -173,7 +175,7 @@ const SourceTNSAssociation = ({
             <Button
               primary
               onClick={save}
-              disabled={busy || !trimmed || (trimmed === name && !!info)}
+              disabled={busy || !trimmed || (!edited && !!info)}
               data-testid="updateTNSNameSubmitButton"
             >
               {pending === "save" ? "Checking TNS" : "Save"}
@@ -181,15 +183,15 @@ const SourceTNSAssociation = ({
           )
         }
       >
-        {name && (
+        {readOnly ? (
           <Box>
             <Link
-              href={tnsUrl(name)}
+              href={tnsUrl(name ?? "")}
               target="_blank"
               rel="noopener noreferrer"
               underline="hover"
               data-testid="tnsLink"
-              sx={{ fontSize: "1.1rem", fontWeight: 600 }}
+              sx={{ fontSize: "1.25rem", fontWeight: 600 }}
             >
               {name}
             </Link>
@@ -199,6 +201,46 @@ const SourceTNSAssociation = ({
               </Typography>
             )}
           </Box>
+        ) : (
+          <TextField
+            variant="standard"
+            data-testid="updateTNSNameTextfield"
+            placeholder="SN 2024ykl"
+            error={!!nameError}
+            helperText={
+              nameError ||
+              (edited || !name
+                ? "Checked on TNS before it is saved"
+                : info
+                  ? summary
+                  : "Not checked on TNS")
+            }
+            value={newName}
+            onChange={(e) => {
+              setNewName(e.target.value);
+              setNameError("");
+            }}
+            autoFocus={!name}
+            fullWidth
+            slotProps={{
+              input: {
+                sx: { fontSize: "1.25rem", fontWeight: 600 },
+                endAdornment: name && !edited && (
+                  <Link
+                    href={tnsUrl(name)}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    underline="hover"
+                    data-testid="tnsLink"
+                    sx={{ fontSize: "0.875rem", whiteSpace: "nowrap" }}
+                  >
+                    Open on TNS
+                  </Link>
+                ),
+              },
+              htmlInput: { "aria-label": "TNS name" },
+            }}
+          />
         )}
         {info && (
           <Box
@@ -226,21 +268,6 @@ const SourceTNSAssociation = ({
         )}
         {!readOnly && (
           <>
-            <TextField
-              data-testid="updateTNSNameTextfield"
-              size="small"
-              label="TNS name"
-              placeholder="SN 2024ykl"
-              error={!!nameError}
-              helperText={nameError || "Checked on TNS before it is saved"}
-              value={newName}
-              onChange={(e) => {
-                setNewName(e.target.value);
-                setNameError("");
-              }}
-              autoFocus
-              fullWidth
-            />
             <Box sx={{ display: "flex", gap: 1, alignItems: "center" }}>
               <TextField
                 data-testid="tnsSearchRadiusTextfield"
