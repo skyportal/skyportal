@@ -60,6 +60,9 @@ const autoSurvey = (objectId: string, surveys: string[]) => {
 
 export const SSO_SURVEYS = ["ZTF", "LSST"];
 
+export const isTrackId = (value: string) =>
+  /^BT[0-9A-Za-z~][0-9A-Za-z]{5}$/.test(value.trim());
+
 export const searchSurvey = (search: AlertSearch, surveys: string[]) => {
   if (search.mode === "designation") {
     const ssoSurveys = surveys.filter((s) => SSO_SURVEYS.includes(s));
@@ -202,8 +205,8 @@ const BrokerAlertSearch = ({
         {designation && (
           <TextField
             size="small"
-            label="Designation"
-            placeholder="e.g. 6993, 10P"
+            label="Designation or track"
+            placeholder="e.g. 6993, 10P, BT000575"
             value={value.designation}
             slotProps={shrink}
             onChange={(e) => set({ designation: e.target.value })}
@@ -274,7 +277,7 @@ const BrokerAlertSearch = ({
             />
           </>
         )}
-        {surveyField}
+        {(!designation || !isTrackId(value.designation)) && surveyField}
         <Button
           type="submit"
           variant="contained"

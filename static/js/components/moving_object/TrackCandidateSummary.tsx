@@ -28,7 +28,7 @@ const MPC_SURVEYS = ["ZTF", "DECAM"];
 interface TrackCandidateSummaryProps {
   trackId: string;
   brokerId: number;
-  objId: string;
+  objId?: string;
   survey?: string | undefined;
   showId?: boolean;
 }
@@ -269,7 +269,7 @@ const TrackCandidateSummary = ({
             </Box>
           )}
         </DialogContent>
-        {vetting && MPC_SURVEYS.includes(survey) && (
+        {vetting && objId && MPC_SURVEYS.includes(survey) && (
           <DialogActions>
             <TrackMPCSubmit
               trackId={track.id}
