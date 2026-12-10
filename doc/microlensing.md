@@ -102,8 +102,6 @@ curated `posts` under `props`.
 
 ## Switching a MNTLEAF deployment to base SkyPortal
 
-Use the base application entry point and the base frontend. If your deployment
-overrides the route list, use
-`source/explorer/SourceExplorerRedirect` for legacy `/source-explorer` links. Configure your deployment's instruments, bandpasses, groups, taxonomy,
-and branding as needed.
-The observation log reads the existing annotation documents directly.
+Use the base application entry point and the base frontend. Configure your
+deployment's instruments, bandpasses, groups, taxonomy, and branding as
+needed. The observation log reads the existing annotation documents directly.

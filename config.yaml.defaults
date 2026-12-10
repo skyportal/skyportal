@@ -354,8 +354,6 @@ app:
     - path: "/sources"
       component: source/SourceList
       anonymous_ok: true
-    - path: "/source-explorer"
-      component: source/explorer/SourceExplorerRedirect
     - path: "/source/:id"
       component: source/Source
       anonymous_ok: true
