@@ -2,6 +2,7 @@ from unittest.mock import Mock
 
 import pytest
 
+from baselayer.app.models import DBSession
 from skyportal.facility_apis import rubin
 from skyportal.handlers.api import observation
 
@@ -79,6 +80,8 @@ def test_executed_import_deduplicates_before_writing(monkeypatch):
     monkeypatch.setattr(rubin, "fetch_obsloctap_performed", Mock(return_value=records))
     add = Mock()
     monkeypatch.setattr(observation, "add_observations", add)
+    # The real remove() would close the session the test fixtures share.
+    monkeypatch.setattr(DBSession, "remove", Mock())
 
     rubin.fetch_rubin_executed(1125, "https://example.com", 61382.0, 61383.0)
 
