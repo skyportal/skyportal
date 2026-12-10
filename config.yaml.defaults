@@ -924,7 +924,7 @@ app:
         xs: [0, 18, 4, 3]
 
     PaperCorner:
-      show: false
+      show: true
       resizeable: true
       minW: 2
       layouts:
