@@ -624,6 +624,9 @@ def get_skymap_metadata(root, notice_type, url_timeout=10):
     if isinstance(root, dict):
         if "healpix_file" in root:
             return "healpix_file", root["healpix_file"]
+        if root.get("healpix_url"):
+            url = root["healpix_url"]
+            return "available", {"url": url, "name": url.split("/")[-1]}
     else:
         skymap_url, available = get_skymap_url(root, notice_type, timeout=url_timeout)
         if skymap_url is not None and available:
