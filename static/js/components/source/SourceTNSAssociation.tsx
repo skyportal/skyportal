@@ -7,6 +7,7 @@ import Box from "@mui/material/Box";
 import Chip from "@mui/material/Chip";
 import CircularProgress from "@mui/material/CircularProgress";
 import IconButton from "@mui/material/IconButton";
+import InputAdornment from "@mui/material/InputAdornment";
 import Link from "@mui/material/Link";
 import TextField from "@mui/material/TextField";
 import Tooltip from "@mui/material/Tooltip";
@@ -256,7 +257,8 @@ const SourceTNSAssociation = ({
         maxWidth={info ? "sm" : "xs"}
         closeLabel="Close"
         actions={
-          !readOnly && (
+          !readOnly &&
+          name && (
             <Button
               primary
               onClick={search}
@@ -268,7 +270,46 @@ const SourceTNSAssociation = ({
           )
         }
       >
-        {name && (editMode && !readOnly ? nameField : nameHeader)}
+        {name ? (
+          editMode && !readOnly ? (
+            nameField
+          ) : (
+            nameHeader
+          )
+        ) : editMode ? (
+          nameField
+        ) : (
+          <Box sx={{ display: "flex", alignItems: "flex-start", gap: 1.5 }}>
+            <TextField
+              variant="standard"
+              type="number"
+              data-testid="tnsSearchRadiusTextfield"
+              helperText="Search radius around the source"
+              value={radius}
+              onChange={(e) => setRadius(e.target.value)}
+              fullWidth
+              slotProps={{
+                input: {
+                  sx: { fontSize: "1.25rem", fontWeight: 600 },
+                  endAdornment: (
+                    <InputAdornment position="end">arcsec</InputAdornment>
+                  ),
+                },
+                htmlInput: { "aria-label": "Search radius (arcsec)" },
+              }}
+            />
+            <Button
+              primary
+              size="small"
+              sx={{ mt: 0.75, flexShrink: 0 }}
+              onClick={search}
+              disabled={busy || !(Number(radius) > 0)}
+              data-testid="tnsSearchButton"
+            >
+              Search TNS
+            </Button>
+          </Box>
+        )}
         {info && (
           <Box
             sx={{
@@ -293,56 +334,52 @@ const SourceTNSAssociation = ({
             />
           </Box>
         )}
-        {!readOnly && (
-          <>
-            <TextField
-              data-testid="tnsSearchRadiusTextfield"
-              size="small"
-              type="number"
-              label="Search radius (arcsec)"
-              value={radius}
-              onChange={(e) => setRadius(e.target.value)}
-              fullWidth
-            />
-            {searching && (
-              <Typography variant="body2" sx={{ color: "text.secondary" }}>
-                Searching TNS
-              </Typography>
-            )}
-            {searchResult &&
-              (failed ? (
-                <Alert severity="error" data-testid="tnsSearchResult">
-                  {searchResult}
-                </Alert>
-              ) : (
-                <Typography
-                  variant="body2"
-                  data-testid="tnsSearchResult"
-                  sx={{ color: "text.secondary" }}
-                >
-                  {searchResult}
-                </Typography>
-              ))}
-            {!name &&
-              (editMode ? (
-                nameField
-              ) : (
-                <Link
-                  component="button"
-                  variant="body2"
-                  underline="none"
-                  onClick={() => setEditMode(true)}
-                  data-testid="enterTNSNameButton"
-                  sx={{
-                    alignSelf: "flex-start",
-                    color: "text.secondary",
-                    "&:hover": { color: "primary.main" },
-                  }}
-                >
-                  Enter a TNS name instead
-                </Link>
-              ))}
-          </>
+        {!readOnly && name && (
+          <TextField
+            data-testid="tnsSearchRadiusTextfield"
+            size="small"
+            type="number"
+            label="Search radius (arcsec)"
+            value={radius}
+            onChange={(e) => setRadius(e.target.value)}
+            fullWidth
+          />
+        )}
+        {!readOnly && searching && (
+          <Typography variant="body2" sx={{ color: "text.secondary" }}>
+            Searching TNS
+          </Typography>
+        )}
+        {!readOnly &&
+          searchResult &&
+          (failed ? (
+            <Alert severity="error" data-testid="tnsSearchResult">
+              {searchResult}
+            </Alert>
+          ) : (
+            <Typography
+              variant="body2"
+              data-testid="tnsSearchResult"
+              sx={{ color: "text.secondary" }}
+            >
+              {searchResult}
+            </Typography>
+          ))}
+        {!readOnly && !name && (
+          <Link
+            component="button"
+            variant="body2"
+            underline="none"
+            onClick={() => setEditMode(!editMode)}
+            data-testid="enterTNSNameButton"
+            sx={{
+              alignSelf: "flex-start",
+              color: "text.secondary",
+              "&:hover": { color: "primary.main" },
+            }}
+          >
+            {editMode ? "Search TNS instead" : "Enter a TNS name instead"}
+          </Link>
         )}
       </EditDialog>
     </>
