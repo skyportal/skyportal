@@ -189,6 +189,9 @@ def get_json_tags(payload):
         if is_retraction(payload):
             tags.append("retracted")
 
+    if payload.get("mission") == "SNEWS":
+        tags += ["SNEWS", "Supernova"]
+
     return tags
 
 
