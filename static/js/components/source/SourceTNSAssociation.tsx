@@ -58,7 +58,6 @@ const SourceTNSAssociation = ({
 
   const trimmed = newName.trim().replace(/\s+/g, " ");
   const edited = trimmed !== (name ?? "");
-  const editing = !readOnly && (!name || editMode);
   const searching =
     tnsRequest?.status === "pending" || tnsRequest?.status === "processing";
   const busy = pending !== null || searching;
@@ -130,6 +129,86 @@ const SourceTNSAssociation = ({
     setOpen(false);
   };
 
+  const nameField = (
+    <Box sx={{ display: "flex", alignItems: "flex-start", gap: 1.5 }}>
+      <TextField
+        variant="standard"
+        data-testid="updateTNSNameTextfield"
+        placeholder="SN 2024ykl"
+        error={!!nameError}
+        helperText={nameError || "Checked on TNS before it is saved"}
+        value={newName}
+        onChange={(e) => {
+          setNewName(e.target.value);
+          setNameError("");
+        }}
+        autoFocus
+        fullWidth
+        slotProps={{
+          input: { sx: { fontSize: "1.25rem", fontWeight: 600 } },
+          htmlInput: { "aria-label": "TNS name" },
+        }}
+      />
+      <Button
+        primary
+        size="small"
+        sx={{ mt: 0.75, flexShrink: 0 }}
+        onClick={save}
+        disabled={busy || !trimmed || (!edited && !!info)}
+        data-testid="updateTNSNameSubmitButton"
+      >
+        {pending === "save" ? "Checking TNS" : "Save"}
+      </Button>
+      {name && (
+        <Button
+          secondary
+          size="small"
+          sx={{ mt: 0.75, flexShrink: 0 }}
+          onClick={clear}
+          disabled={busy}
+          data-testid="clearTNSNameButton"
+        >
+          Clear
+        </Button>
+      )}
+    </Box>
+  );
+
+  const nameHeader = (
+    <Box>
+      <Box sx={{ display: "flex", alignItems: "center", gap: 0.5 }}>
+        <Link
+          href={tnsUrl(name ?? "")}
+          target="_blank"
+          rel="noopener noreferrer"
+          underline="none"
+          data-testid="tnsLink"
+          sx={nameLinkSx}
+        >
+          {name}
+        </Link>
+        {!readOnly && (
+          <Tooltip title="Edit">
+            <IconButton
+              size="small"
+              onClick={() => setEditMode(true)}
+              data-testid="editTNSNameButton"
+              sx={{
+                color: "text.secondary",
+                "&:hover": { color: "primary.main" },
+              }}
+            >
+              <EditIcon sx={{ fontSize: "1rem" }} />
+            </IconButton>
+          </Tooltip>
+        )}
+      </Box>
+      <Typography variant="body2" sx={{ color: "text.secondary" }}>
+        {info ? summary : "Not checked on TNS"}
+      </Typography>
+    </Box>
+  );
+
   return (
     <>
       <Tooltip title={searching ? "Searching TNS" : (searchResult ?? "")}>
@@ -189,83 +268,7 @@ const SourceTNSAssociation = ({
           )
         }
       >
-        {editing ? (
-          <Box sx={{ display: "flex", alignItems: "flex-start", gap: 1.5 }}>
-            <TextField
-              variant="standard"
-              data-testid="updateTNSNameTextfield"
-              placeholder="SN 2024ykl"
-              error={!!nameError}
-              helperText={nameError || "Checked on TNS before it is saved"}
-              value={newName}
-              onChange={(e) => {
-                setNewName(e.target.value);
-                setNameError("");
-              }}
-              autoFocus
-              fullWidth
-              slotProps={{
-                input: { sx: { fontSize: "1.25rem", fontWeight: 600 } },
-                htmlInput: { "aria-label": "TNS name" },
-              }}
-            />
-            <Button
-              primary
-              size="small"
-              sx={{ mt: 0.75, flexShrink: 0 }}
-              onClick={save}
-              disabled={busy || !trimmed || (!edited && !!info)}
-              data-testid="updateTNSNameSubmitButton"
-            >
-              {pending === "save" ? "Checking TNS" : "Save"}
-            </Button>
-            {name && (
-              <Button
-                secondary
-                size="small"
-                sx={{ mt: 0.75, flexShrink: 0 }}
-                onClick={clear}
-                disabled={busy}
-                data-testid="clearTNSNameButton"
-              >
-                Clear
-              </Button>
-            )}
-          </Box>
-        ) : (
-          <Box>
-            <Box sx={{ display: "flex", alignItems: "center", gap: 0.5 }}>
-              <Link
-                href={tnsUrl(name ?? "")}
-                target="_blank"
-                rel="noopener noreferrer"
-                underline="none"
-                data-testid="tnsLink"
-                sx={nameLinkSx}
-              >
-                {name}
-              </Link>
-              {!readOnly && (
-                <Tooltip title="Edit">
-                  <IconButton
-                    size="small"
-                    onClick={() => setEditMode(true)}
-                    data-testid="editTNSNameButton"
-                    sx={{
-                      color: "text.secondary",
-                      "&:hover": { color: "primary.main" },
-                    }}
-                  >
-                    <EditIcon sx={{ fontSize: "1rem" }} />
-                  </IconButton>
-                </Tooltip>
-              )}
-            </Box>
-            <Typography variant="body2" sx={{ color: "text.secondary" }}>
-              {info ? summary : "Not checked on TNS"}
-            </Typography>
-          </Box>
-        )}
+        {name && (editMode && !readOnly ? nameField : nameHeader)}
         {info && (
           <Box
             sx={{
@@ -319,6 +322,25 @@ const SourceTNSAssociation = ({
                 >
                   {searchResult}
                 </Typography>
+              ))}
+            {!name &&
+              (editMode ? (
+                nameField
+              ) : (
+                <Link
+                  component="button"
+                  variant="body2"
+                  underline="none"
+                  onClick={() => setEditMode(true)}
+                  data-testid="enterTNSNameButton"
+                  sx={{
+                    alignSelf: "flex-start",
+                    color: "text.secondary",
+                    "&:hover": { color: "primary.main" },
+                  }}
+                >
+                  Enter a TNS name instead
+                </Link>
               ))}
           </>
         )}
