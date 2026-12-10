@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { Fragment, useState } from "react";
 import EditIcon from "@mui/icons-material/Edit";
 import ReactJson from "react-json-view";
 import { useTheme } from "@mui/material/styles";
@@ -51,6 +51,7 @@ const SourceTNSAssociation = ({
   const [newName, setNewName] = useState("");
   const [nameError, setNameError] = useState("");
   const [editMode, setEditMode] = useState(false);
+  const [showPayload, setShowPayload] = useState(false);
   const [radius, setRadius] = useState("2");
   const [pending, setPending] = useState<"save" | "search" | "clear" | null>(
     null,
@@ -71,15 +72,32 @@ const SourceTNSAssociation = ({
       : failed
         ? `${lastSearch} failed: ${tnsRequest.error?.replace(/\.$/, "") || "unknown error"}`
         : null;
-  const group = info?.reporting_group?.group_name;
-  const summary = [
-    info?.object_type?.name,
-    info?.discoverydate &&
-      `discovered ${String(info.discoverydate).slice(0, 10)}${group ? ` by ${group}` : ""}`,
-    info?.redshift != null && `z = ${info.redshift}`,
-  ]
-    .filter(Boolean)
-    .join(" · ");
+  const discoveredBy = [
+    info?.discovery_data_source?.group_name,
+    info?.reporting_group?.group_name,
+    info?.discoverer,
+  ].find((who) => who && who !== "None");
+  const details = [
+    ["Type", info?.object_type?.name],
+    ["Redshift", info?.redshift],
+    [
+      "Discovered",
+      info?.discoverydate &&
+        `${String(info.discoverydate).slice(0, 10)}${discoveredBy ? ` by ${discoveredBy}` : ""}`,
+    ],
+    [
+      "Discovery mag",
+      info?.discoverymag != null &&
+        `${info.discoverymag}${info.discmagfilter?.name ? ` (${info.discmagfilter.name})` : ""}`,
+    ],
+    [
+      "Host",
+      info?.hostname &&
+        `${info.hostname}${info.host_redshift != null ? ` (z = ${info.host_redshift})` : ""}`,
+    ],
+    ["Other names", info?.internal_names],
+    ["Spectra on TNS", info?.spectra?.length || null],
+  ].filter(([, value]) => value != null && value !== "" && value !== false);
 
   const save = async () => {
     setPending("save");
@@ -165,6 +183,7 @@ const SourceTNSAssociation = ({
                   setNewName(name ?? "");
                   setNameError("");
                   setEditMode(false);
+                  setShowPayload(false);
                   setOpen(true);
                 }
           }
@@ -261,12 +280,58 @@ const SourceTNSAssociation = ({
                 </Tooltip>
               )}
             </Box>
-            <Typography variant="body2" sx={{ color: "text.secondary" }}>
-              {info ? summary : "Not checked on TNS"}
-            </Typography>
+            {info ? (
+              <Box
+                component="dl"
+                data-testid="tnsDetails"
+                sx={{
+                  display: "grid",
+                  gridTemplateColumns: "auto 1fr",
+                  columnGap: 2,
+                  rowGap: 0.5,
+                  m: 0,
+                  mt: 1,
+                }}
+              >
+                {details.map(([label, value]) => (
+                  <Fragment key={label}>
+                    <Typography
+                      component="dt"
+                      variant="body2"
+                      sx={{ color: "text.secondary" }}
+                    >
+                      {label}
+                    </Typography>
+                    <Typography component="dd" variant="body2" sx={{ m: 0 }}>
+                      {value}
+                    </Typography>
+                  </Fragment>
+                ))}
+              </Box>
+            ) : (
+              <Typography variant="body2" sx={{ color: "text.secondary" }}>
+                Not checked on TNS
+              </Typography>
+            )}
           </Box>
         )}
         {info && (
+          <Link
+            component="button"
+            variant="body2"
+            underline="none"
+            onClick={() => setShowPayload(!showPayload)}
+            data-testid="tnsPayloadToggle"
+            sx={{
+              alignSelf: "flex-start",
+              color: "text.secondary",
+              "&:hover": { color: "primary.main" },
+            }}
+          >
+            {showPayload ? "Hide TNS payload" : "Show TNS payload"}
+          </Link>
+        )}
+        {info && showPayload && (
           <Box
             sx={{
               maxHeight: 280,
