@@ -55,3 +55,33 @@ def test_kmtnet_alerts_reject_photometry_as_coordinates():
         _parse_kmtnet_alerts_html(
             html, 2025, "https://kmtnet.kasi.re.kr/~ulens/event/2025/"
         )
+
+
+@pytest.mark.parametrize(
+    "year,classes,t0,t_e",
+    [(2025, "1 1", 60748.35834, 9.99), (2026, "1", 61114.14070, 199.92)],
+)
+def test_kmtnet_fit_table_uses_coordinates_to_locate_fit_fields(
+    monkeypatch, year, classes, t0, t_e
+):
+    from unittest.mock import Mock
+
+    from skyportal.utils import microlensing_surveys
+
+    event = f"KMT-{year}-BLG-0001"
+    line = (
+        f"{event} BLG01K0303.006782 {classes} 17:52:40.01 -30:42:01.51 "
+        f"{t0} {t_e} 0.839 23.88 19.96 19.96 1 2.23 OB250100"
+    )
+    response = Mock(text=line)
+    monkeypatch.setattr(
+        microlensing_surveys.requests, "get", Mock(return_value=response)
+    )
+
+    fit = microlensing_surveys.get_kmtnet_params(f"KB{year % 100:02d}0001").iloc[0]
+
+    assert fit["t0"] == pytest.approx(t0 - 0.5)
+    assert fit["tE"] == t_e
+    assert fit["srcfrac"] == pytest.approx(10 ** (-0.4 * (23.88 - 19.96)))
+    assert fit["A_I"] == 2.23
+    assert "Amax" not in fit

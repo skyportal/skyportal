@@ -227,3 +227,88 @@ def test_local_annotation_dry_run_prints_an_arbitrary_json_payload(tmp_path, cap
         ]
     )
     assert capsys.readouterr().out.strip() == '{"period_days": 1.5}'
+
+
+def test_photometry_dry_run_without_host_uses_no_skyportal_client(tmp_path, capsys):
+    photometry = tmp_path / "series.csv"
+    photometry.write_text("mjd,mag,magerr\n61000.1,19,0.2\n")
+    import_survey_data.main(
+        [
+            "--origin",
+            "Example",
+            "--group",
+            "42",
+            "--dry-run",
+            "photometry",
+            "EX001",
+            "--input",
+            str(photometry),
+            "--instrument",
+            "1",
+            "--filter",
+            "standard::i",
+            "--exposure",
+            "60",
+        ]
+    )
+
+    assert "preview: survey-Example-Example-" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("base", ["", "<sub>10</sub>"])
+def test_massey_calibration_handles_log_format_and_negative_difference_flux(base):
+    from bs4 import BeautifulSoup
+
+    from skyportal.utils.microlensing_surveys import _calibrate_difference_flux
+
+    soup = BeautifulSoup(
+        f'<div id="calib">H = 23.7 − 2.5 log{base}(Δ Flux + 100)</div>',
+        "html.parser",
+    )
+    data = pd.DataFrame({"delta_flux": [-150, -50, 100], "flux_err": [10, 5, 2]})
+
+    photometry = _calibrate_difference_flux(data, soup)
+
+    assert photometry["mag"].tolist() == pytest.approx([19.452574989, 17.947425011])
+    assert len(photometry) == 2
+
+
+@pytest.mark.parametrize(
+    "survey,source,event,band",
+    [
+        ("MOA", "MB250002", "MOA-2025-BLG-0002", "R"),
+        ("PRIME", "PB260009", "PRIME-2026-BLG-0009", "H"),
+    ],
+)
+def test_massey_adapters_read_linked_photometry_with_survey_band(
+    survey, source, event, band
+):
+    root = "https://moaprime.massey.ac.nz"
+    download = f"{root}/data/photometry-{band}-sample.dat"
+    session = Mock()
+    session.get.side_effect = [
+        Mock(
+            text=f'''
+            <a href="{download}">Photometry data file</a>
+            <div id="calib">I = 23.6776 - 2.5 log<sub>10</sub>(Δ Flux + 1157.71)</div>
+        '''
+        ),
+        Mock(text="2461100.5 -10 3 1 2 100 100 0 0\n"),
+    ]
+
+    data = import_survey_data.LIGHT_CURVES[survey](source, session=session)
+
+    assert data["filter_band"].tolist() == [band]
+    assert data["mjd"].tolist() == [61100.0]
+    assert session.get.call_args_list[0].args[0] == f"{root}/alerts/display/{event}"
+    assert session.get.call_args_list[1].args[0] == download
+
+
+@pytest.mark.parametrize("survey,source", [("MOA", "MB250002"), ("PRIME", "PB260009")])
+def test_massey_photometry_reports_a_connection_failure(survey, source):
+    import requests
+
+    session = Mock()
+    session.get.side_effect = requests.ConnectTimeout("survey host timed out")
+    with pytest.raises(requests.ConnectTimeout, match="survey host timed out"):
+        import_survey_data.LIGHT_CURVES[survey](source, session=session)

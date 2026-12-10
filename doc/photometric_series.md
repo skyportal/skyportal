@@ -86,9 +86,10 @@ uv run python -m tools.import_survey_data \
   photometry ExampleTarget --input lightcurve.csv --instrument 11 --filter standard::i --exposure 60
 ```
 
-Set `SKYPORTAL_TOKEN` before running the command. A dry run reads the source
-and checks for existing series. Add `--update-existing` to update series
-with matching names. There are also built-in OGLE, MOA, KMTNet, and PRIME
+Set `SKYPORTAL_TOKEN` before connecting to a SkyPortal instance. With
+`--dry-run --host`, the command reads the source and checks for existing
+series. Omit `--host` in a dry run to preview the series without connecting
+to SkyPortal. Add `--update-existing` to update series with matching names. There are also built-in OGLE, MOA, KMTNet, and PRIME
 adapters that fetch a series for a named event. Choose one with `--survey`
 in place of `--origin` and omit `--input`.
 

@@ -197,8 +197,7 @@ def light_curve_payloads(frame, source, args, position):
                 "series_name": f"{name}-{offset // 10_000 + 1}",
                 "instrument_id": instrument,
                 "group_ids": args.group,
-                "ra": position["ra"],
-                "dec": position["dec"],
+                **position,
                 "filter": bandpass,
                 "origin": args.origin,
                 "exp_time": args.exposure,
@@ -215,9 +214,17 @@ def upload_light_curve(api, args):
         frame = LIGHT_CURVES[args.survey](args.source)
     if frame is None or frame.empty:
         raise ValueError(f"No survey photometry for {args.source}.")
-    position = api.request("GET", f"sources/{quote(args.source, safe='')}")
+    position = {}
+    if api is not None:
+        source_data = api.request("GET", f"sources/{quote(args.source, safe='')}")
+        position = {"ra": source_data["ra"], "dec": source_data["dec"]}
     payloads = list(light_curve_payloads(frame, args.source, args, position))
     for payload in payloads:
+        if api is None:
+            print(
+                f"preview: {payload['series_name']} ({len(payload['data']['mjd'])} points)"
+            )
+            continue
         result = api.request(
             "GET",
             "photometric_series",
@@ -517,7 +524,11 @@ def main(argv=None):
     ):
         parser.error("Exposure and instrument ID must be positive.")
     api = None
-    if not args.dry_run or args.command in {"photometry", "footprint"}:
+    if (
+        not args.dry_run
+        or args.command == "footprint"
+        or (args.command == "photometry" and args.host)
+    ):
         token = os.getenv("SKYPORTAL_TOKEN")
         host = urlsplit(args.host or "")
         if not token or host.scheme not in {"http", "https"} or not host.hostname:

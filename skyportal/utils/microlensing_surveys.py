@@ -456,7 +456,7 @@ def get_moa_params_summary(year, *, session=None):
         The year of the alerts to fetch (e.g., 2024, 2025).
     Returns:
     pd.DataFrame
-        DataFrame with columns: alert_name, datetime, ra, dec, peak_date, baseline, amplitude, mag
+        DataFrame with columns: alert_name, datetime, ra, dec, peak_date, amplitude, mag
     """
     if year >= 2025:
         url = f"https://moaprime.massey.ac.nz/alerts/index/moa/{year}"
@@ -488,9 +488,6 @@ def get_moa_params_summary(year, *, session=None):
             "ra": cols[2].get_text(strip=True),
             "dec": cols[3].get_text(strip=True),
             "peak_date": cols[4].get_text(strip=True),
-            "baseline": float(cols[5].get_text(strip=True))
-            if cols[5].get_text(strip=True)
-            else np.nan,
             "Amax": float(cols[6].get_text(strip=True))
             if cols[6].get_text(strip=True)
             else np.nan,
@@ -652,7 +649,7 @@ def get_prime_params_summary(year):
         The year of the alerts to fetch (e.g., 2024, 2025).
     Returns:
     pd.DataFrame
-        DataFrame with columns: alert_name, datetime, ra, dec, peak_date, baseline, amplitude, Hmag
+        DataFrame with columns: alert_name, datetime, ra, dec, peak_date, amplitude, Hmag
     """
     if year >= 2025:
         url = f"https://moaprime.massey.ac.nz/alerts/index/prime/{year}"
@@ -692,9 +689,6 @@ def get_prime_params_summary(year):
             "ra": cols[2].get_text(strip=True),
             "dec": cols[3].get_text(strip=True),
             "peak_date": cols[4].get_text(strip=True),
-            "baseline": float(cols[5].get_text(strip=True))
-            if cols[5].get_text(strip=True)
-            else np.nan,
             "Amax": float(cols[6].get_text(strip=True))
             if cols[6].get_text(strip=True)
             else np.nan,
@@ -1109,79 +1103,34 @@ def get_kmtnet_params_table(year):
     if not data or not data[0].strip():
         raise ValueError(f"KMTNet fit table is empty: {url}")
 
-    # 2017, 2020, 2025, and 2026 use a combined Field.StarID token.
-    if year in ["2026", "2025", "2020", "2017"]:
-        col_names = [
-            "Event",
-            "Field",
-            "junk1",
-            "RA",
-            "Dec",
-            "t0",
-            "tE",
-            "u0",
-            "Isource",
-            "Ibase",
-            "Icat",
-            "Ctype",
-            "A_I",
-            "Related event",
-            "Related event2",
-            "Related event3",
+    # Alert classifications occupy different numbers of columns across seasons.
+    ra_pattern = re.compile(r"[0-9]{1,2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]+)?")
+    dec_pattern = re.compile(r"[+-]?[0-9]{1,2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]+)?")
+    columns = ["Event", "RA", "Dec", "t0", "tE", "u0", "Isource", "Ibase", "A_I"]
+    rows = []
+    for line in data:
+        fields = line.split()
+        if not fields:
+            continue
+        coordinates = next(
+            (
+                i
+                for i, (ra, dec) in enumerate(zip(fields, fields[1:]))
+                if ra_pattern.fullmatch(ra) and dec_pattern.fullmatch(dec)
+            ),
+            None,
+        )
+        if coordinates is None or len(fields) - coordinates < 10:
+            raise ValueError(f"Invalid KMTNet fit row for {fields[0]} in {url}")
+        ra, dec, t0, t_e, u0, source_mag, base_mag, _, _, extinction = fields[
+            coordinates : coordinates + 10
         ]
-        columns_to_remove = [
-            "Field",
-            "junk1",
-            "Icat",
-            "Ctype",
-            "Related event",
-            "Related event2",
-            "Related event3",
-        ]
-    else:
-        col_names = [
-            "Event",
-            "Field",
-            "junk1",
-            "junk2",
-            "RA",
-            "Dec",
-            "t0",
-            "tE",
-            "u0",
-            "Isource",
-            "Ibase",
-            "Icat",
-            "Ctype",
-            "A_I",
-            "Related event",
-            "Related event2",
-            "Related event3",
-        ]
-        columns_to_remove = [
-            "Field",
-            "junk1",
-            "junk2",
-            "Icat",
-            "Ctype",
-            "Related event",
-            "Related event2",
-            "Related event3",
-        ]
-
-    ncols = len(col_names)
-    rows = [(line.split() + [None] * ncols)[:ncols] for line in data]
-    df = pd.DataFrame(rows, columns=col_names)
-    df.drop(columns=columns_to_remove, inplace=True)
-    df["Isource_clean"] = pd.to_numeric(df["Isource"], errors="coerce")
-    df["Ibase_clean"] = pd.to_numeric(df["Ibase"], errors="coerce")
-    df["srcfrac"] = df["Isource_clean"].values.astype(float) / df[
-        "Ibase_clean"
-    ].values.astype(float)
+        rows.append((fields[0], ra, dec, t0, t_e, u0, source_mag, base_mag, extinction))
+    df = pd.DataFrame(rows, columns=columns)
     numeric_cols = ["t0", "tE", "u0", "Isource", "Ibase", "A_I"]
     df[numeric_cols] = df[numeric_cols].apply(pd.to_numeric, errors="coerce")
-    df[["t0_err", "tE_err", "u0_err", "Ibase_err", "srcfrac_err", "Isrc_err"]] = 0.0
-    df.rename(columns={"A_I": "Amax", "Isource": "Isrc"}, inplace=True)
+    df["srcfrac"] = calculate_srcfrac(df["Isource"], df["Ibase"])
+    df.rename(columns={"Isource": "Isrc"}, inplace=True)
     return df
 
 
@@ -1231,6 +1180,32 @@ def get_kmtnet_params(source, *, table=None):
     return df
 
 
+def _calibrate_difference_flux(frame, soup):
+    calibration = soup.find(id="calib")
+    if calibration is None:
+        raise ValueError("The alert page has no photometric calibration.")
+    text = calibration.get_text().translate(str.maketrans("−₁₀", "-10"))
+    number = r"[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?"
+    log_base = r"log(?:\s*(?:_?\{10\}|10))?"
+    fit = re.search(
+        rf"({number})\s*-\s*2\.5\s*{log_base}\s*\([^()]*?([+-])\s*({number})\s*\)",
+        text,
+        re.IGNORECASE,
+    )
+    if fit is None:
+        raise ValueError("Could not read the magnitude zero point and reference flux.")
+    zero_point, sign, offset = fit.groups()
+    reference_flux = float(offset) * (-1 if sign == "-" else 1)
+    total_flux = frame["delta_flux"] + reference_flux
+    usable = (total_flux > 0) & (frame["flux_err"] > 0)
+    calibrated = frame.loc[usable].copy()
+    calibrated["mag"] = float(zero_point) - 2.5 * np.log10(total_flux[usable])
+    calibrated["magerr"] = (
+        2.5 / np.log(10) * calibrated["flux_err"] / total_flux[usable]
+    )
+    return calibrated
+
+
 def get_moa_lightcurve(source, *, session=None):
     """
     Function that grabs MOA light curves from the alert pages.
@@ -1270,7 +1245,6 @@ def get_moa_lightcurve(source, *, session=None):
     if int(year) < 2025:
         # Construct the main event page URL
         base_url = "https://moaprime.massey.ac.nz/moaarchive/event/"
-        base_url_photometry = base_url  # Same as base_url for < 2025.
         event_url = base_url + alert_name_url
 
     if int(year) >= 2025:
@@ -1278,7 +1252,6 @@ def get_moa_lightcurve(source, *, session=None):
         # url = f"https://moaprime.massey.ac.nz/alerts/index/moa/{year}"
         base_url = f"https://moaprime.massey.ac.nz/alerts/display/MOA-"
         event_url = base_url + alert_name_url
-        base_url_photometry = f"https://moaprime.massey.ac.nz"
 
     session = session or requests.Session()
     logging.info("get_moa_lightcurve: event url: %s", event_url)
@@ -1290,16 +1263,10 @@ def get_moa_lightcurve(source, *, session=None):
         response.raise_for_status()
         soup = BeautifulSoup(response.text, "html.parser")
 
-    except requests.exceptions.HTTPError as http_err:
-        if response.status_code == 404:
-            logging.info(f"Error 404: The requested URL was not found: {event_url}")
+    except requests.HTTPError as error:
+        if error.response is not None and error.response.status_code == 404:
             return None
-        else:
-            logging.info(f"HTTP error occurred: {http_err}")
-            return None
-    except Exception as err:
-        logging.error(f"An error occurred: {err}")
-        return None
+        raise
     finally:
         if response is not None:
             response.close()
@@ -1332,15 +1299,7 @@ def get_moa_lightcurve(source, *, session=None):
         "MOA photometry link %s parsed as filter_band=%s", photometry_link, filter_band
     )
 
-    # Construct the full download URL
-    photometry_url = base_url_photometry + photometry_link
-
-    # NOTE 2025 DATA IS NOT GZIPPED, IT NEEDS A TOTALLY DIFFERENT APPROACH.
-    if not photometry_link:
-        logging.info(f"No photometry file found for {source}")
-        return None
-
-    photometry_url = base_url_photometry + photometry_link
+    photometry_url = urljoin(event_url, photometry_link)
 
     if int(year) < 2025:
         try:
@@ -1367,6 +1326,8 @@ def get_moa_lightcurve(source, *, session=None):
             df = df[df["mjd"] > 0]
             df.drop(columns=["JD"], inplace=True)
             logging.debug("Processed df.head for <2025: %s", df.head())
+        except requests.RequestException:
+            raise
         except Exception as err:
             logging.error(
                 f"Error processing photometry file for data before 2025 {source}: {err}"
@@ -1407,33 +1368,14 @@ def get_moa_lightcurve(source, *, session=None):
                 columns=["JD", "chip", "seqno", "ccdx", "ccdy", "jdm", "flag"],
                 inplace=True,
             )
+        except requests.RequestException:
+            raise
         except Exception as err:
             logging.error(f"Error processing 2025 photometry file for {source}: {err}")
             return None
 
-    try:
-        calib_text = soup.find("div", id="calib").get_text()
-        matches = re.findall(r"[-+]?\d*\.\d+|\d+", calib_text)
-        if len(matches) >= 2:
-            constant1, constant2 = float(matches[0]), float(matches[3])
-            logging.debug("constant1: %f, constant2: %f", constant1, constant2)
-        else:
-            logging.debug("Could not extract constants.")
-            return None
-
-        # drop an ynan or ero values in df['delta_flux']
-        df = df[df["delta_flux"] > 0]
-        df["mag"] = constant1 - 2.5 * np.log10(df["delta_flux"] + constant2)
-        df["magerr"] = 1.09 * df["flux_err"] / (df["delta_flux"] + constant2)
-        logging.debug("Number of rows: %d", len(df))
-        df.dropna(axis="index", how="any", inplace=True)
-        logging.debug("Number of rows: %d", len(df))
-        df = df[
-            df["mjd"] > 4e4
-        ]  # Remove oddball photometric points with implausaible mjd
-    except Exception as err:
-        logging.error(f"Error processing calibration data for {source}: {err}")
-        return None
+    df = _calibrate_difference_flux(df, soup)
+    df = df[df["mjd"] > 40_000]
     df["alert_name"] = source
     df["telescope"] = "MOA"
     df["filter_band"] = filter_band
@@ -1460,7 +1402,6 @@ def get_prime_lightcurve(source, *, session=None):
     year = "20" + source[2:4]  # Extract year from "MBYYNNN"
 
     alert_name_url = year + "-BLG-" + source[4:]
-    base_url_photometry = f"https://moaprime.massey.ac.nz"
     if int(year) >= 2025:
         base_url = (
             f"https://moaprime.massey.ac.nz/alerts/display/PRIME-"  # 2025-BLG-0001
@@ -1485,16 +1426,10 @@ def get_prime_lightcurve(source, *, session=None):
         response.raise_for_status()
         soup = BeautifulSoup(response.text, "html.parser")
 
-    except requests.exceptions.HTTPError as http_err:
-        if response.status_code == 404:
-            logging.info(f"Error 404: The requested URL was not found: {event_url}")
+    except requests.HTTPError as error:
+        if error.response is not None and error.response.status_code == 404:
             return None
-        else:
-            logging.info(f"HTTP error occurred: {http_err}")
-            return None
-    except Exception as err:
-        logging.error(f"An error occurred: {err}")
-        return None
+        raise
     finally:
         if response is not None:
             response.close()
@@ -1511,7 +1446,7 @@ def get_prime_lightcurve(source, *, session=None):
         return None
 
     # Construct the full download URL
-    photometry_url = base_url_photometry + photometry_link
+    photometry_url = urljoin(event_url, photometry_link)
     logging.debug(" \n next check photometry URL: %s", photometry_url)
     if int(year) == 2024:
         try:
@@ -1535,6 +1470,8 @@ def get_prime_lightcurve(source, *, session=None):
             df = df[df["mjd"] > 0]
             logging.debug("Number of rows: %d", len(df))
             df.drop(columns=["JD", "junk"], inplace=True)
+        except requests.RequestException:
+            raise
         except Exception as err:
             logging.error(f"Error processing 2024 photometry file for {source}: {err}")
             return None
@@ -1573,37 +1510,16 @@ def get_prime_lightcurve(source, *, session=None):
                 columns=["JD", "chip", "seqno", "ccdx", "ccdy", "jdm", "flag"],
                 inplace=True,
             )
+        except requests.RequestException:
+            raise
         except Exception as err:
             logging.error(f"Error processing 2025 photometry file for {source}: {err}")
             return None
 
-    # Find constants for converting flux to magnitude on source page.
-    try:
-        calib_text = soup.find("div", id="calib").get_text()
-        matches = re.findall(r"[-+]?\d*\.\d+|\d+", calib_text)
-        if len(matches) >= 2:
-            constant1, constant2 = float(matches[0]), float(matches[3])
-            logging.debug("constant1: %f, constant2: %f", constant1, constant2)
-        else:
-            logging.info("Could not extract constants.")
-            return None
-
-        logging.debug("len df before dropping bad delta_flux: %d", len(df))
-        df = df[df["delta_flux"] > 0]
-        logging.debug("len df after dropping bad delta_flux: %d", len(df))
-        df["mag"] = constant1 - 2.5 * np.log10(df["delta_flux"] + constant2)
-        df["magerr"] = 1.09 * df["flux_err"] / (df["delta_flux"] + constant2)
-        df.dropna(axis="index", how="any", inplace=True)
-        logging.debug("Number of rows: %d", len(df))
-
-    except Exception as err:
-        logging.error(f"Error processing calibration data for {source}: {err}")
-        logging.error(
-            "This may be due to the absence of a flux/mag calibration. (2024 data has no calibration)"
-        )
-        return None
+    df = _calibrate_difference_flux(df, soup)
     df["alert_name"] = source
     df["telescope"] = "PRIME"
+    df["filter_band"] = "H"
 
     return df
 
