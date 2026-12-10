@@ -3,7 +3,6 @@ import EditIcon from "@mui/icons-material/Edit";
 import ReactJson from "react-json-view";
 import { useTheme } from "@mui/material/styles";
 import Alert from "@mui/material/Alert";
-import Badge from "@mui/material/Badge";
 import Box from "@mui/material/Box";
 import Chip from "@mui/material/Chip";
 import CircularProgress from "@mui/material/CircularProgress";
@@ -134,49 +133,42 @@ const SourceTNSAssociation = ({
   return (
     <>
       <Tooltip title={searching ? "Searching TNS" : (searchResult ?? "")}>
-        <Badge
-          invisible={!searchResult}
-          badgeContent={failed ? "!" : "–"}
-          data-testid={failed ? "tnsSearchFailed" : "tnsNotFound"}
-          sx={{
-            "& .MuiBadge-badge": {
-              minWidth: 14,
-              height: 14,
-              p: 0,
-              fontSize: 10,
-              fontWeight: 700,
-              color: "common.white",
-              bgcolor: failed ? "error.main" : "grey.500",
-            },
-          }}
-        >
-          <Chip
-            size="small"
-            data-testid="tnsNameChip"
-            variant={name ? "filled" : "outlined"}
-            sx={name ? undefined : emptyChipSx}
-            label={name || "None"}
-            icon={
-              searching ? (
-                <CircularProgress
-                  size={12}
-                  data-testid="tnsSearchInProgress"
-                  sx={{ ml: "6px !important" }}
-                />
-              ) : undefined
-            }
-            onClick={
-              readOnly && !name
-                ? undefined
-                : () => {
-                    setNewName(name ?? "");
-                    setNameError("");
-                    setEditMode(false);
-                    setOpen(true);
+        <Chip
+          size="small"
+          data-testid="tnsNameChip"
+          variant={name ? "filled" : "outlined"}
+          sx={
+            name
+              ? undefined
+              : failed
+                ? {
+                    ...emptyChipSx,
+                    color: "error.main",
+                    borderColor: "error.main",
                   }
-            }
-          />
-        </Badge>
+                : emptyChipSx
+          }
+          label={name || "None"}
+          icon={
+            searching ? (
+              <CircularProgress
+                size={12}
+                data-testid="tnsSearchInProgress"
+                sx={{ ml: "6px !important" }}
+              />
+            ) : undefined
+          }
+          onClick={
+            readOnly && !name
+              ? undefined
+              : () => {
+                  setNewName(name ?? "");
+                  setNameError("");
+                  setEditMode(false);
+                  setOpen(true);
+                }
+          }
+        />
       </Tooltip>
       <EditDialog
         open={open}
@@ -316,7 +308,7 @@ const SourceTNSAssociation = ({
             )}
             {searchResult &&
               (failed ? (
-                <Alert severity="warning" data-testid="tnsSearchResult">
+                <Alert severity="error" data-testid="tnsSearchResult">
                   {searchResult}
                 </Alert>
               ) : (
