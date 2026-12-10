@@ -164,7 +164,7 @@ def add_queued_observations(instrument_id, obstable):
         session.close()
 
 
-def add_observations(instrument_id, obstable):
+def add_observations(instrument_id, obstable, *, atomic=False):
     """Post executed observations for a given instrument.
     obstable is a pandas DataFrame of the form:
 
@@ -185,20 +185,36 @@ def add_observations(instrument_id, obstable):
 
     session = new_session()
 
-    # if the fields do not yet exist, we need to add them
-    if ("RA" in obstable) and ("Dec" in obstable) and not ("field_id" in obstable):
-        instrument = session.get(Instrument, instrument_id)
-        regions = Regions.parse(instrument.region, format="ds9")
-        field_data = obstable[["RA", "Dec"]]
-        field_ids = add_tiles(
-            instrument.id, instrument.name, regions, field_data, session=session
-        )
-        obstable["field_id"] = field_ids
+    try:
+        # if the fields do not yet exist, we need to add them
+        if ("RA" in obstable) and ("Dec" in obstable) and not ("field_id" in obstable):
+            instrument = session.get(Instrument, instrument_id)
+            regions = Regions.parse(instrument.region, format="ds9")
+            field_data = obstable[["RA", "Dec"]]
+            field_ids = add_tiles(
+                instrument.id, instrument.name, regions, field_data, session=session
+            )
+            obstable["field_id"] = field_ids
+    except Exception:
+        session.close()
+        raise
 
     try:
+        if atomic:
+            # Hold the lock across the existing-ID check and the batch insert.
+            session.execute(
+                sa.select(
+                    sa.func.pg_advisory_xact_lock(
+                        sa.func.hashtext("executed-observations"), int(instrument_id)
+                    )
+                )
+            )
+
         id_mapper = {}  # mapper from Instrument.field_id to InstrumentField.id
         unique_field_ids = obstable["field_id"].unique()
-        unique_field_ids_batched = np.array_split(unique_field_ids, 100)
+        unique_field_ids_batched = np.array_split(
+            unique_field_ids, 1 if atomic else 100
+        )
         for field_ids in unique_field_ids_batched:
             fields = (
                 session.scalars(
@@ -212,18 +228,25 @@ def add_observations(instrument_id, obstable):
             )
             missing = list(set(field_ids) - {f.field_id for f in fields})
             if len(missing) > 0:
-                return log(
-                    f"Unable to add observations for instrument {instrument_id}: {len(missing)} fields are missing: {missing[:100]}"
-                )
+                message = f"Unable to add observations for instrument {instrument_id}: {len(missing)} fields are missing: {missing[:100]}"
+                if atomic:
+                    raise ValueError(message)
+                return log(message)
             for field in fields:
                 id_mapper[field.field_id] = field.id
 
         del unique_field_ids, unique_field_ids_batched
 
-        # same here, we batch query the DB to see what observations already exist
-        unique_observation_ids = obstable["observation_id"].unique()
-        unique_observation_ids_batched = np.array_split(unique_observation_ids, 100)
-        missing = []
+        # Include the previous coordinate-based ID when checking Rubin replays.
+        legacy_ids = obstable.get("legacy_observation_id")
+        ids = obstable["observation_id"]
+        if legacy_ids is not None:
+            ids = pd.concat([ids, legacy_ids])
+        unique_observation_ids = ids.unique()
+        unique_observation_ids_batched = np.array_split(
+            unique_observation_ids, 1 if atomic else 100
+        )
+        existing_ids = set()
         for observation_ids in unique_observation_ids_batched:
             observations = session.scalars(
                 sa.select(ExecutedObservation.observation_id).where(
@@ -233,23 +256,24 @@ def add_observations(instrument_id, obstable):
                     ),
                 )
             ).all()
-            missing.extend(set(observation_ids) - set(observations))
+            existing_ids.update(observations)
 
-        if len(missing) < len(unique_observation_ids):
+        exists = obstable["observation_id"].isin(existing_ids)
+        if legacy_ids is not None:
+            exists |= legacy_ids.isin(existing_ids)
+        if exists.any():
             log(
-                f"Unable to add some observations for instrument {instrument_id}: {len(unique_observation_ids) - len(missing)} observations (out of {len(unique_observation_ids)}) already exist. These will be skipped"
+                f"Skipping {exists.sum()} of {len(obstable)} observations for instrument {instrument_id} that already exist"
             )
-
-        # remove the observations that already exist, so only keep those which id is in the missing list
-        obstable = obstable[obstable["observation_id"].isin(missing)]
-
-        del missing, unique_observation_ids, unique_observation_ids_batched
+            obstable = obstable.loc[~exists]
 
         # again, batch the insertions. Split the positional indices (a numpy
         # array) and slice with iloc, rather than np.array_split(obstable, ...):
         # as of pandas 3.0 the latter returns numpy ndarrays (not DataFrames),
         # which lack .iterrows().
-        for index_chunk in np.array_split(np.arange(len(obstable)), 100):
+        indexes = np.arange(len(obstable))
+        chunks = [indexes] if atomic else np.array_split(indexes, 100)
+        for index_chunk in chunks:
             if len(index_chunk) == 0:
                 continue
             chunk = obstable.iloc[index_chunk]
@@ -284,6 +308,8 @@ def add_observations(instrument_id, obstable):
                 session.commit()
             except Exception as e:
                 session.rollback()
+                if atomic:
+                    raise
                 return log(
                     f"Unable to add observations for instrument {instrument_id}: {e}"
                 )
@@ -293,6 +319,8 @@ def add_observations(instrument_id, obstable):
 
         return log(f"Successfully added observations for instrument {instrument_id}")
     except Exception as e:
+        if atomic:
+            raise
         return log(f"Unable to add observations for instrument {instrument_id}: {e}")
     finally:
         session.close()
