@@ -109,6 +109,7 @@ User Guide
    spatial_catalog
    advanced_usage
    photometric_series
+   microlensing
    analysis
    external_services
    broker_plugins

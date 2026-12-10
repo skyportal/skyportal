@@ -24,6 +24,10 @@ module.exports = [
   },
   { ignores: ["docs/*", "static/build/**"] },
   {
+    files: ["static/**/*.jsx"],
+    languageOptions: { parserOptions: { ecmaFeatures: { jsx: true } } },
+  },
+  {
     // CommonJS config files at repo root use Node globals
     files: ["*.config.js", "*.config.cjs"],
     languageOptions: {

@@ -10,9 +10,12 @@ from baselayer.app.models import (
     AccessibleIfRelatedRowsAreAccessible,
     AccessibleIfUserMatches,
     Base,
+    CustomUserAccessControl,
 )
 
 from .group import accessible_by_groups_members
+
+OBSERVATION_LOG_ORIGIN = "MNTLEAF_OBSERVATION_LOG"
 
 
 class AnnotationMixin:
@@ -102,6 +105,29 @@ class AnnotationMixin:
         }
 
 
+def _update_observation_log(cls, accessor):
+    from .group import Group
+    from .source import Source
+
+    # A collaborator must share a log group that still saves this source.
+    saved_groups = (
+        Source.select(accessor, columns=[Source.obj_id, Source.group_id])
+        .where(Source.active.is_(True))
+        .subquery()
+    )
+    return cls.select(accessor).where(
+        cls.origin == OBSERVATION_LOG_ORIGIN,
+        cls.groups.any(
+            sa.exists()
+            .where(
+                saved_groups.c.obj_id == cls.obj_id,
+                saved_groups.c.group_id == Group.id,
+            )
+            .correlate(cls, Group)
+        ),
+    )
+
+
 class Annotation(Base, AnnotationMixin):
     """A sortable/searchable Annotation on a source, made by a filter or other robot,
     with a set of data as JSON"""
@@ -110,7 +136,8 @@ class Annotation(Base, AnnotationMixin):
     read = accessible_by_groups_members & AccessibleIfRelatedRowsAreAccessible(
         obj="read"
     )
-    update = delete = AccessibleIfUserMatches("author")
+    delete = AccessibleIfUserMatches("author")
+    update = delete | CustomUserAccessControl(_update_observation_log)
 
     __table_args__ = (UniqueConstraint("obj_id", "origin"),)
 

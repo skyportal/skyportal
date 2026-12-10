@@ -1,0 +1,384 @@
+import datetime
+import json
+import math
+import re
+import uuid
+from urllib.parse import urlsplit
+
+from sqlalchemy.exc import IntegrityError
+
+from baselayer.app.access import auth_or_token, permissions
+
+from ...models import Annotation, Group, Obj, Source
+from ...models.annotation import OBSERVATION_LOG_ORIGIN
+from ..base import BaseHandler
+
+LEGACY_SEEING_VALUES = {
+    "Excellent": 0.5,
+    "Good": 1.0,
+    "Fair": 1.5,
+    "Poor": 2.0,
+    "Very Poor": 2.5,
+    "Unknown": None,
+}
+STATUS_VALUES = {"Observed", "Not Observed", "Cancelled", "Planned"}
+LOG_STATUS_VALUES = {"Active", "Inactive"}
+
+OBSERVATION_FIELDS = {
+    "id",
+    "observationDate",
+    "observingRun",
+    "instrument",
+    "observer",
+    "exposureMinutes",
+    "seeing",
+    "status",
+    "notes",
+    "googleDocUrl",
+    "commentUrl",
+    "details",
+    "nightMetadata",
+    "createdAt",
+    "modifiedAt",
+}
+
+DETAIL_FIELDS = {
+    "target",
+    "usable",
+    "data",
+    "red",
+    "red2025",
+    "stf",
+    "mod",
+    "nFrames",
+    "tIntMinutes",
+    "nUsed",
+    "strehl",
+    "fwhm",
+    "astError",
+    "nRef",
+    "sourceAstErrorX",
+    "sourceAstErrorY",
+    "timeLostComments",
+    "timeLostNights",
+    "timeAllocatedNights",
+    "reducePyRun",
+    "analysisPyRun",
+    "otherNotes",
+}
+
+NIGHT_METADATA_FIELDS = {
+    "utDate",
+    "program",
+    "weather",
+    "observers",
+    "saOa",
+    "dataDirectory",
+    "comment1",
+    "nightLogUrl",
+}
+
+
+def _utcnow_iso():
+    return datetime.datetime.now(datetime.UTC).isoformat()
+
+
+def _empty_log():
+    return {
+        "version": 1,
+        "targetDocumentUrl": "",
+        "logStatus": "Inactive",
+        "observations": [],
+    }
+
+
+def _clean_string(value):
+    if value in (None, ""):
+        return ""
+    return str(value).strip()
+
+
+def _clean_url(value):
+    value = _clean_string(value)
+    if not value:
+        return ""
+    try:
+        url = urlsplit(value)
+        if url.scheme in {"http", "https"} and url.hostname:
+            return value
+    except ValueError:
+        pass
+    return ""
+
+
+def _clean_log_status(value):
+    value = _clean_string(value) or "Inactive"
+    normalized = value.capitalize()
+    if normalized not in LOG_STATUS_VALUES:
+        raise ValueError(
+            f"Observation log status must be one of: {', '.join(sorted(LOG_STATUS_VALUES))}."
+        )
+    return normalized
+
+
+def _clean_seeing(value):
+    value = _clean_string(value)
+    if not value:
+        return None
+    if value in LEGACY_SEEING_VALUES:
+        return LEGACY_SEEING_VALUES[value]
+
+    seeing = float(value)
+    if not 0 <= seeing <= 3:
+        raise ValueError("Seeing must be between 0.0 and 3.0.")
+    tenths = round(seeing * 10)
+    if abs(seeing * 10 - tenths) > 1e-9:
+        raise ValueError("Seeing must be entered in 0.1 increments.")
+    return round(tenths / 10, 1)
+
+
+def _clean_night_metadata(value):
+    if not isinstance(value, dict):
+        value = {}
+    cleaned = {
+        key: _clean_string(value.get(key)) for key in sorted(NIGHT_METADATA_FIELDS)
+    }
+    cleaned["nightLogUrl"] = _clean_url(value.get("nightLogUrl"))
+    return cleaned
+
+
+def _clean_details(value):
+    if not isinstance(value, dict):
+        value = {}
+    cleaned = {key: _clean_string(value.get(key)) for key in sorted(DETAIL_FIELDS)}
+    if not cleaned["usable"]:
+        cleaned["usable"] = _clean_string(value.get("use"))
+    return cleaned
+
+
+def _clean_observation(value):
+    if not isinstance(value, dict):
+        raise ValueError("Observation payload must be an object.")
+
+    cleaned = {key: value.get(key) for key in OBSERVATION_FIELDS}
+    cleaned["id"] = _clean_string(cleaned.get("id")) or str(uuid.uuid4())
+    cleaned["observationDate"] = _clean_string(cleaned.get("observationDate"))
+    cleaned["observingRun"] = _clean_string(cleaned.get("observingRun"))
+    cleaned["instrument"] = _clean_string(cleaned.get("instrument"))
+    cleaned["observer"] = _clean_string(cleaned.get("observer"))
+    cleaned["notes"] = _clean_string(cleaned.get("notes"))
+    cleaned["googleDocUrl"] = _clean_url(cleaned.get("googleDocUrl"))
+    cleaned["commentUrl"] = _clean_url(cleaned.get("commentUrl"))
+    cleaned["details"] = _clean_details(cleaned.get("details"))
+    cleaned["createdAt"] = _clean_string(cleaned.get("createdAt"))
+    cleaned["modifiedAt"] = _clean_string(cleaned.get("modifiedAt"))
+
+    exposure = cleaned.get("exposureMinutes")
+    if exposure in (None, ""):
+        cleaned["exposureMinutes"] = None
+    else:
+        cleaned["exposureMinutes"] = float(exposure)
+        if (
+            not math.isfinite(cleaned["exposureMinutes"])
+            or cleaned["exposureMinutes"] < 0
+        ):
+            raise ValueError("Exposure time must be finite and nonnegative.")
+
+    try:
+        cleaned["seeing"] = _clean_seeing(cleaned.get("seeing"))
+    except (TypeError, ValueError) as error:
+        raise ValueError(f"Invalid seeing value: {error}")
+
+    cleaned["status"] = _clean_string(cleaned.get("status")) or "Observed"
+    if cleaned["status"] not in STATUS_VALUES:
+        raise ValueError(f"Status must be one of: {', '.join(sorted(STATUS_VALUES))}.")
+
+    cleaned["nightMetadata"] = _clean_night_metadata(cleaned.get("nightMetadata"))
+    return cleaned
+
+
+def _normalize_log(data):
+    if not isinstance(data, dict):
+        return _empty_log()
+    observations = data.get("observations", [])
+    if not isinstance(observations, list):
+        observations = []
+    return {
+        "version": 1,
+        "targetDocumentUrl": _clean_url(data.get("targetDocumentUrl")),
+        "logStatus": _clean_log_status(data.get("logStatus")),
+        "observations": [_clean_observation(row) for row in observations],
+    }
+
+
+def _serialize_log(annotation):
+    payload = _empty_log() if annotation is None else _normalize_log(annotation.data)
+    payload["origin"] = OBSERVATION_LOG_ORIGIN
+    payload["annotationId"] = annotation.id if annotation is not None else None
+    payload["modified"] = (
+        annotation.modified.isoformat()
+        if annotation is not None and annotation.modified is not None
+        else None
+    )
+    return payload
+
+
+class SourceObservationLogHandler(BaseHandler):
+    async def _annotation(self, session, obj_id, mode="read"):
+        return await session.scalar(
+            Annotation.select(session.user_or_token, mode=mode).where(
+                Annotation.obj_id == obj_id,
+                Annotation.origin == OBSERVATION_LOG_ORIGIN,
+            )
+        )
+
+    async def _groups(self, session, obj_id):
+        saved_groups = Source.select(
+            session.user_or_token, columns=[Source.group_id]
+        ).where(Source.obj_id == obj_id, Source.active.is_(True))
+        return (
+            await session.scalars(
+                Group.select(session.user_or_token).where(Group.id.in_(saved_groups))
+            )
+        ).all()
+
+    @auth_or_token
+    async def get(self, obj_id: str, observation_id: str | None = None):
+        if observation_id is not None:
+            return self.error("Method not allowed for observation rows.", status=405)
+        async with self.AsyncSession() as session:
+            if not await session.scalar(
+                Obj.select(session.user_or_token, columns=[Obj.id]).where(
+                    Obj.id == obj_id
+                )
+            ):
+                return self.error("Source not found.", status=404)
+            annotation = await self._annotation(session, obj_id)
+            payload = _serialize_log(annotation)
+            can_annotate = {"Annotate", "System admin"}.intersection(
+                self.current_user.permissions
+            )
+            payload["canEdit"] = bool(
+                can_annotate
+                and (
+                    await self._annotation(session, obj_id, mode="update")
+                    if annotation is not None
+                    else await self._groups(session, obj_id)
+                )
+            )
+            return self.success(data=payload)
+
+    async def _write(self, obj_id, method, observation_id=None):
+        body = {}
+        if method != "DELETE":
+            try:
+                body = json.loads(self.request.body) if self.request.body else {}
+                if not isinstance(body, dict):
+                    raise ValueError("Expected a JSON object.")
+                if method in {"POST", "PUT"}:
+                    row = _clean_observation(
+                        {**body, "id": observation_id} if observation_id else body
+                    )
+                    if not re.fullmatch(r"[0-9A-Za-z-]+", row["id"]):
+                        raise ValueError("Invalid observation ID.")
+                if method == "PATCH" and "logStatus" in body:
+                    body["logStatus"] = _clean_log_status(body["logStatus"])
+            except (TypeError, ValueError) as error:
+                return self.error(
+                    f"Invalid observation log payload: {error}", status=400
+                )
+
+        async with self.AsyncSession() as session:
+            # Lock the source so parallel requests cannot overwrite each other's rows.
+            source = await session.scalar(
+                Obj.select(session.user_or_token)
+                .where(Obj.id == obj_id)
+                .with_for_update(of=Obj)
+            )
+            if source is None:
+                return self.error("Source not found.", status=404)
+
+            annotation = await self._annotation(session, obj_id)
+            if annotation is not None:
+                if not await self._annotation(session, obj_id, mode="update"):
+                    return self.error(
+                        "You cannot edit this observation log.", status=403
+                    )
+            elif method in {"POST", "PATCH"}:
+                groups = await self._groups(session, obj_id)
+                if not groups:
+                    return self.error(
+                        "Save the source to a group before creating a log.", status=403
+                    )
+                annotation = Annotation(
+                    obj_id=obj_id,
+                    origin=OBSERVATION_LOG_ORIGIN,
+                    author_id=self.associated_user_object.id,
+                    groups=groups,
+                )
+                session.add(annotation)
+            else:
+                return self.error("Observation not found.", status=404)
+
+            payload = _serialize_log(annotation)
+            rows = payload["observations"]
+            if method == "POST":
+                if any(existing["id"] == row["id"] for existing in rows):
+                    return self.error("Observation ID already exists.", status=409)
+                row["createdAt"] = row["modifiedAt"] = _utcnow_iso()
+                rows.append(row)
+            elif method == "PATCH":
+                if "targetDocumentUrl" in body:
+                    payload["targetDocumentUrl"] = _clean_url(body["targetDocumentUrl"])
+                if "logStatus" in body:
+                    payload["logStatus"] = body["logStatus"]
+            else:
+                index = next(
+                    (
+                        i
+                        for i, existing in enumerate(rows)
+                        if existing["id"] == observation_id
+                    ),
+                    None,
+                )
+                if index is None:
+                    return self.error("Observation not found.", status=404)
+                if method == "DELETE":
+                    rows.pop(index)
+                else:
+                    row["createdAt"] = rows[index]["createdAt"] or _utcnow_iso()
+                    row["modifiedAt"] = _utcnow_iso()
+                    rows[index] = row
+
+            annotation.data = _normalize_log(payload)
+            try:
+                await session.commit()
+            except IntegrityError:
+                return self.error("Could not save the observation log.", status=409)
+            payload = _serialize_log(annotation)
+            payload["canEdit"] = True
+            return self.success(data=payload)
+
+    @permissions(["Annotate"])
+    async def post(self, obj_id: str, observation_id: str | None = None):
+        if observation_id is not None:
+            return self.error("Method not allowed for observation rows.", status=405)
+        return await self._write(obj_id, "POST")
+
+    @permissions(["Annotate"])
+    async def patch(self, obj_id: str, observation_id: str | None = None):
+        if observation_id is not None:
+            return self.error("Method not allowed for observation rows.", status=405)
+        return await self._write(obj_id, "PATCH")
+
+    @permissions(["Annotate"])
+    async def put(self, obj_id: str, observation_id: str | None = None):
+        if observation_id is None:
+            return self.error("Observation ID is required.", status=405)
+        return await self._write(obj_id, "PUT", observation_id)
+
+    @permissions(["Annotate"])
+    async def delete(self, obj_id: str, observation_id: str | None = None):
+        if observation_id is None:
+            return self.error("Observation ID is required.", status=405)
+        return await self._write(obj_id, "DELETE", observation_id)

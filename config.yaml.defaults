@@ -354,6 +354,8 @@ app:
     - path: "/sources"
       component: source/SourceList
       anonymous_ok: true
+    - path: "/source-explorer"
+      component: source/explorer/SourceExplorerPage
     - path: "/source/:id"
       component: source/Source
       anonymous_ok: true
@@ -519,6 +521,10 @@ app:
           icon: Storage
           url: /sources
           anonymous_ok: true
+
+        - name: Source Explorer
+          icon: Insights
+          url: /source-explorer
 
         - name: Candidates
           icon: Search
@@ -838,6 +844,40 @@ app:
         md: [0, 0, 3, 3]
         sm: [0, 0, 6, 3]
         xs: [0, 0, 4, 3]
+
+    NasaApodWidget:
+      show: false
+      resizeable: true
+      minW: 2
+      layouts:
+        xlg: [0, 24, 4, 3]
+        lg: [0, 24, 4, 3]
+        md: [0, 24, 4, 3]
+        sm: [0, 32, 6, 3]
+        xs: [0, 36, 4, 3]
+
+    RomanTwitterFeed:
+      show: false
+      resizeable: true
+      minW: 2
+      layouts:
+        xlg: [0, 27, 4, 3]
+        lg: [0, 27, 4, 3]
+        md: [0, 27, 4, 3]
+        sm: [0, 35, 6, 3]
+        xs: [0, 39, 4, 3]
+
+    RomanLaunchCountdown:
+      show: false
+      # Set props.launchDate to an ISO 8601 timestamp with a timezone.
+      resizeable: true
+      minW: 2
+      layouts:
+        xlg: [0, 30, 4, 3]
+        lg: [0, 30, 4, 3]
+        md: [0, 30, 4, 3]
+        sm: [0, 38, 6, 3]
+        xs: [0, 42, 4, 3]
 
     WeatherWidget:
       resizeable: true
