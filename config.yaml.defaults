@@ -1263,7 +1263,8 @@ twilio: # TODO: DEPRECATED Twilio Sendgrid no longer offers a free tier. Use SMT
   sms_account_sid:
   sms_auth_token:
 smtp:
-  from_email: # This is both the email used to authenticate with smtplib and the sender address
+  from_email: # Sender address, also used to authenticate unless username is set
+  username: # Login for providers whose SMTP user differs from the sender (SES, SendGrid, Resend)
   password:
   host: smtp.gmail.com # Default Gmail settings; modify as needed
   port: 587 # Default Gmail settings; modify as needed

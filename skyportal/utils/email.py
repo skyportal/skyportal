@@ -122,7 +122,7 @@ def send_email(recipients, subject, body, footer=None):
     with smtplib.SMTP(cfg["smtp.host"], cfg["smtp.port"]) as server:
         if cfg["smtp.password"]:
             server.starttls()
-            server.login(address, cfg["smtp.password"])
+            server.login(cfg.get("smtp.username") or address, cfg["smtp.password"])
         for recipient in recipients:
             message = EmailMessage()
             message["From"] = formataddr((cfg["app.title"], address))
