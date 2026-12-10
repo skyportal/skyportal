@@ -1,4 +1,5 @@
 import { Fragment, useState } from "react";
+import CloseIcon from "@mui/icons-material/Close";
 import EditIcon from "@mui/icons-material/Edit";
 import ReactJson from "react-json-view";
 import { useTheme } from "@mui/material/styles";
@@ -7,6 +8,7 @@ import Box from "@mui/material/Box";
 import Chip from "@mui/material/Chip";
 import CircularProgress from "@mui/material/CircularProgress";
 import IconButton from "@mui/material/IconButton";
+import InputAdornment from "@mui/material/InputAdornment";
 import Link from "@mui/material/Link";
 import TextField from "@mui/material/TextField";
 import Tooltip from "@mui/material/Tooltip";
@@ -59,7 +61,7 @@ const SourceTNSAssociation = ({
 
   const trimmed = newName.trim().replace(/\s+/g, " ");
   const edited = trimmed !== (name ?? "");
-  const editing = !readOnly && (!name || editMode);
+  const editing = !readOnly && editMode;
   const searching =
     tnsRequest?.status === "pending" || tnsRequest?.status === "processing";
   const busy = pending !== null || searching;
@@ -196,7 +198,8 @@ const SourceTNSAssociation = ({
         maxWidth={info ? "sm" : "xs"}
         closeLabel="Close"
         actions={
-          !readOnly && (
+          !readOnly &&
+          name && (
             <Button
               primary
               onClick={search}
@@ -215,7 +218,12 @@ const SourceTNSAssociation = ({
               data-testid="updateTNSNameTextfield"
               placeholder="SN 2024ykl"
               error={!!nameError}
-              helperText={nameError || "Checked on TNS before it is saved"}
+              helperText={
+                nameError ||
+                (trimmed
+                  ? "Checked on TNS before it is saved"
+                  : "Save to remove the TNS name")
+              }
               value={newName}
               onChange={(e) => {
                 setNewName(e.target.value);
@@ -224,7 +232,25 @@ const SourceTNSAssociation = ({
               autoFocus
               fullWidth
               slotProps={{
-                input: { sx: { fontSize: "1.25rem", fontWeight: 600 } },
+                input: {
+                  sx: { fontSize: "1.25rem", fontWeight: 600 },
+                  endAdornment: newName && (
+                    <InputAdornment position="end">
+                      <IconButton
+                        size="small"
+                        aria-label="Clear the name"
+                        onClick={() => {
+                          setNewName("");
+                          setNameError("");
+                        }}
+                        data-testid="clearTNSNameButton"
+                        sx={{ color: "text.secondary" }}
+                      >
+                        <CloseIcon sx={{ fontSize: "1rem" }} />
+                      </IconButton>
+                    </InputAdornment>
+                  ),
+                },
                 htmlInput: { "aria-label": "TNS name" },
               }}
             />
@@ -232,24 +258,60 @@ const SourceTNSAssociation = ({
               primary
               size="small"
               sx={{ mt: 0.75, flexShrink: 0 }}
-              onClick={save}
-              disabled={busy || !trimmed || (!edited && !!info)}
+              onClick={trimmed ? save : clear}
+              disabled={busy || (!trimmed && !name) || (!edited && !!info)}
               data-testid="updateTNSNameSubmitButton"
             >
               {pending === "save" ? "Checking TNS" : "Save"}
             </Button>
-            {name && (
-              <Button
-                secondary
-                size="small"
-                sx={{ mt: 0.75, flexShrink: 0 }}
-                onClick={clear}
-                disabled={busy}
-                data-testid="clearTNSNameButton"
-              >
-                Clear
-              </Button>
-            )}
+            <Button
+              secondary
+              size="small"
+              sx={{ mt: 0.75, flexShrink: 0 }}
+              onClick={() => {
+                setEditMode(false);
+                setNewName(name ?? "");
+                setNameError("");
+              }}
+              disabled={busy}
+              data-testid="cancelTNSEditButton"
+            >
+              Cancel
+            </Button>
+          </Box>
+        ) : !name ? (
+          <Box sx={{ display: "flex", alignItems: "center", gap: 1.5 }}>
+            <TextField
+              data-testid="tnsSearchRadiusTextfield"
+              size="small"
+              type="number"
+              label="Radius (arcsec)"
+              value={radius}
+              onChange={(e) => setRadius(e.target.value)}
+              sx={{ width: 130 }}
+            />
+            <Button
+              primary
+              onClick={search}
+              disabled={busy || !(Number(radius) > 0)}
+              data-testid="tnsSearchButton"
+            >
+              Search TNS
+            </Button>
+            <Link
+              component="button"
+              variant="body2"
+              underline="none"
+              onClick={() => setEditMode(true)}
+              data-testid="enterTNSNameButton"
+              sx={{
+                ml: "auto",
+                color: "text.secondary",
+                "&:hover": { color: "primary.main" },
+              }}
+            >
+              Enter name
+            </Link>
           </Box>
         ) : (
           <Box>
@@ -357,15 +419,17 @@ const SourceTNSAssociation = ({
         )}
         {!readOnly && (
           <>
-            <TextField
-              data-testid="tnsSearchRadiusTextfield"
-              size="small"
-              type="number"
-              label="Search radius (arcsec)"
-              value={radius}
-              onChange={(e) => setRadius(e.target.value)}
-              fullWidth
-            />
+            {name && (
+              <TextField
+                data-testid="tnsSearchRadiusTextfield"
+                size="small"
+                type="number"
+                label="Search radius (arcsec)"
+                value={radius}
+                onChange={(e) => setRadius(e.target.value)}
+                fullWidth
+              />
+            )}
             {searching && (
               <Typography variant="body2" sx={{ color: "text.secondary" }}>
                 Searching TNS

@@ -109,6 +109,7 @@ def test_clear_tns_name(page, user, view_only_user, public_source, super_admin_t
     tns_chip.click()
     page.get_by_test_id("editTNSNameButton").click()
     page.get_by_test_id("clearTNSNameButton").click()
+    page.get_by_test_id("updateTNSNameSubmitButton").click()
     expect(tns_chip).to_have_text("None")
 
     status, response = api("GET", source_api, token=super_admin_token)
