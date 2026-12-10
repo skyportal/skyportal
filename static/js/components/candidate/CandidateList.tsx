@@ -45,7 +45,7 @@ import ThumbnailList from "../thumbnail/ThumbnailList";
 import EditSourceGroups from "../source/EditSourceGroups";
 import type { FoundByEntry } from "../source/originUtils";
 import SavedGroupChips from "../group/SavedGroupChips";
-import UpdateSourceMPC from "../source/UpdateSourceMPC";
+import SourceMPCAssociation from "../source/SourceMPCAssociation";
 import SourceGCNCrossmatchList from "../source/SourceGCNCrossmatchList";
 import DisplayPhotStats from "../source/DisplayPhotStats";
 import ObjectTags from "../ObjectTags";
@@ -536,16 +536,12 @@ const CandidateInfo = ({
         </InfoRow>
       )}
       <InfoRow label="MPC:">
-        {candidate.mpc_name && <Chip size="small" label={candidate.mpc_name} />}
-        {!isReadOnly && (
-          <UpdateSourceMPC
-            source={{
-              id: candidate.id,
-              mpc_name: candidate.mpc_name,
-              first_detected: candidate.last_detected_at,
-            }}
-          />
-        )}
+        <SourceMPCAssociation
+          sourceId={candidate.id}
+          name={candidate.mpc_name}
+          firstDetected={candidate.last_detected_at}
+          readOnly={isReadOnly}
+        />
       </InfoRow>
       <CandidatePlugins candidate={candidate} />
       <Box
