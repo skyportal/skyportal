@@ -32,6 +32,7 @@ __all__ = [
     "GroupGalaxyCatalog",
     "GroupSpatialCatalog",
     "GroupObservingRun",
+    "GroupPriorityMetric",
     "system_admin_user_ids",
 ]
 
@@ -67,11 +68,13 @@ from .filter import Filter
 from .galaxy import GalaxyCatalog
 from .gcn import GcnEvent
 from .group import Group, accessible_by_group_admins, accessible_by_group_members
+from .group_sync_link import GroupSyncLink
 from .invitation import Invitation
 from .mmadetector import MMADetectorSpectrum, MMADetectorTimeInterval
 from .observing_run import ObservingRun
 from .photometric_series import PhotometricSeries
 from .photometry import Photometry
+from .priority_score import PriorityMetric
 from .public_pages.public_release import PublicRelease
 from .reminder import (
     Reminder,
@@ -358,6 +361,19 @@ GroupStream.create = (
                         sa.or_(
                             StreamUser.stream_id.isnot(None),
                             User.id.in_(system_admin_user_ids()),
+                            # Sync bots on non-filters links don't get streams
+                            # by design (see GroupSyncLink.data_types); they
+                            # must not block stream additions to the group.
+                            User.id.in_(
+                                sa.select(GroupSyncLink.bot_user_id).where(
+                                    GroupSyncLink.group_id == cls.group_id,
+                                    GroupSyncLink.direction == "incoming",
+                                    GroupSyncLink.state.in_(
+                                        ("pending_incoming", "active")
+                                    ),
+                                    GroupSyncLink.bot_user_id.is_not(None),
+                                )
+                            ),
                         )
                     ),
                     sa.func.bool_and(User.id.is_(None)),
@@ -398,4 +414,10 @@ GroupObservingRun = join_model("group_observingruns", Group, ObservingRun)
 GroupObservingRun.__doc__ = "Join table mapping Groups to ObservingRuns."
 GroupObservingRun.delete = GroupObservingRun.update = (
     accessible_by_group_admins & GroupObservingRun.read
+)
+
+GroupPriorityMetric = join_model("group_priority_metrics", Group, PriorityMetric)
+GroupPriorityMetric.__doc__ = "Join table mapping Groups to PriorityMetrics."
+GroupPriorityMetric.delete = GroupPriorityMetric.update = (
+    accessible_by_group_admins & GroupPriorityMetric.read
 )

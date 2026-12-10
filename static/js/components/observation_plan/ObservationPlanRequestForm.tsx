@@ -179,7 +179,7 @@ const MyObjectFieldTemplate = (props: any) => {
   return (
     <Grid container spacing={2}>
       {properties.map((prop: any) => (
-        <Grid size={4} key={prop.content.key}>
+        <Grid size={{ xs: 12, sm: 6, lg: 4 }} key={prop.content.key}>
           {prop.content}
         </Grid>
       ))}
@@ -603,7 +603,14 @@ const ObservationPlanRequestForm = ({
                   </TextField>
                 )}
               </Box>
-              <Box sx={{ display: "flex", gap: 1, alignItems: "center" }}>
+              <Box
+                sx={{
+                  display: "flex",
+                  flexWrap: "wrap",
+                  gap: 1,
+                  alignItems: "center",
+                }}
+              >
                 <LocalizationProvider dateAdapter={AdapterDateFns}>
                   <DateTimePicker
                     value={temporaryAirmassTime}
@@ -611,7 +618,10 @@ const ObservationPlanRequestForm = ({
                     label="Airmass time (UTC)"
                     ampm={useAMPM}
                     slotProps={{
-                      textField: { size: "small", sx: { flex: 1 } },
+                      textField: {
+                        size: "small",
+                        sx: { flex: 1, minWidth: 220 },
+                      },
                     }}
                   />
                 </LocalizationProvider>

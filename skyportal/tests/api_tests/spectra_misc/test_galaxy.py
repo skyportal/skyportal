@@ -180,3 +180,78 @@ def test_source_host(
     assert status == 200
     assert data["data"]["id"] == obj_id
     assert "GALEXASC J013719.93-331951.1" in data["data"]["galaxies"]
+
+
+def test_deleting_host_catalog_keeps_source(
+    super_admin_token, upload_data_token, view_only_token, public_group
+):
+    """Deleting a galaxy catalog clears the host link and keeps the source."""
+    catalog_name = str(uuid.uuid4())
+    galaxy_name = str(uuid.uuid4())
+    obj_id = str(uuid.uuid4())
+
+    status, data = api(
+        "POST",
+        "sources",
+        data={
+            "id": obj_id,
+            "ra": 24.332952,
+            "dec": -33.331228,
+            "group_ids": [public_group.id],
+        },
+        token=upload_data_token,
+    )
+    assert status == 200
+
+    status, data = api(
+        "POST",
+        "galaxy_catalog",
+        data={
+            "catalog_name": catalog_name,
+            "catalog_data": {
+                "name": [galaxy_name],
+                "ra": [24.332952],
+                "dec": [-33.331228],
+            },
+        },
+        token=super_admin_token,
+    )
+    assert status == 200
+
+    def link_host():
+        status, data = api(
+            "POST",
+            f"sources/{obj_id}/host",
+            data={"galaxyName": galaxy_name},
+            token=upload_data_token,
+        )
+        assert status == 200, data
+
+    # the catalog is ingested in the background
+    retry_until(link_host, timeout=30)
+
+    status, data = api("GET", f"sources/{obj_id}", token=view_only_token)
+    assert status == 200
+    assert data["data"]["host"]["name"] == galaxy_name
+
+    status, data = api(
+        "DELETE", f"galaxy_catalog/{catalog_name}", token=super_admin_token
+    )
+    assert status == 200
+
+    def catalog_deleted():
+        status, data = api(
+            "GET",
+            "galaxy_catalog",
+            token=view_only_token,
+            params={"catalog_name": catalog_name},
+        )
+        assert status == 400
+        assert f"Catalog with name {catalog_name} not found" in data["message"]
+
+    retry_until(catalog_deleted, timeout=30)
+
+    status, data = api("GET", f"sources/{obj_id}", token=view_only_token)
+    assert status == 200
+    assert data["data"]["host_id"] is None
+    assert data["data"].get("host") is None

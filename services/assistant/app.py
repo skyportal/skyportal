@@ -2,10 +2,13 @@
 
 import json
 import re
+import threading
 import time
 import uuid
 from datetime import datetime
 
+import anthropic
+import httpx2
 import requests
 import sqlalchemy as sa
 import tornado.escape
@@ -37,22 +40,26 @@ from skyportal.models import (
     User,
     UserNotification,
 )
-from skyportal.utils.app import get_app_base_url
+from skyportal.utils.app import app_worker_urls
 from skyportal.utils.assistant import (
     FILTER_WRITE_TOOLS,
     SERVICE_TOKEN_PREFIX,
+    anthropic_reply,
+    anthropic_request,
     assistant_endpoint_order,
     assistant_fallbacks,
     build_messages,
     chat_payload,
     condense,
     decode_json_arguments,
+    is_anthropic,
     lift_active_pipeline,
     merge_deltas,
     offered_tools,
     proposal,
     record_call,
     targets_page_filter,
+    without_tool_list,
 )
 from skyportal.utils.assistant_schedule import saved_source, visible_events
 from skyportal.utils.assistant_triage import (
@@ -101,8 +108,16 @@ SWITCH_ERRORS = (
     requests.exceptions.Timeout,
     requests.exceptions.ConnectionError,
     requests.exceptions.ChunkedEncodingError,
+    anthropic.APIConnectionError,
+    httpx2.TransportError,
 )
 _skipped_until = [0.0] * len(ENDPOINTS)
+
+
+class RoundOutOfTime(requests.exceptions.Timeout):
+    pass
+
+
 OUT_OF_TIME = (
     "I ran out of time working that out. Please ask again, or narrow the question."
 )
@@ -118,24 +133,32 @@ def _rpc(token, method, params, timeout, tool_name=None):
     }
     if tool_name is not None:
         headers["Mcp-Name"] = tool_name
-    response = requests.post(
-        f"{get_app_base_url()}/mcp",
-        headers=headers,
-        json={
-            "jsonrpc": "2.0",
-            "id": 1,
-            "method": method,
-            "params": {
-                **params,
-                "_meta": {
-                    f"{META}protocolVersion": PROTOCOL_VERSION,
-                    f"{META}clientCapabilities": {},
-                },
+    body = {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": method,
+        "params": {
+            **params,
+            "_meta": {
+                f"{META}protocolVersion": PROTOCOL_VERSION,
+                f"{META}clientCapabilities": {},
             },
         },
-        timeout=timeout,
-    )
-    payload = response.json()
+    }
+    urls = app_worker_urls("/mcp")
+    for url in urls:
+        try:
+            response = requests.post(url, headers=headers, json=body, timeout=timeout)
+            break
+        except requests.exceptions.ConnectionError:
+            if url == urls[-1]:
+                raise
+    try:
+        payload = response.json()
+    except ValueError:
+        raise RuntimeError(
+            f"MCP call failed with HTTP {response.status_code}"
+        ) from None
     if "error" in payload:
         raise RuntimeError(payload["error"].get("message", "MCP call failed"))
     if "result" not in payload:
@@ -159,7 +182,7 @@ def list_tools(token, context_type=None):
     ]
 
 
-def call_tool(token, name, arguments, offered, context_id=None):
+def call_tool(token, name, arguments, offered, context_id=None, timeout=120):
     """Run one tool, refusing any that was not offered.
 
     The token carries the user's own permissions, so this is what stops a model
@@ -173,7 +196,7 @@ def call_tool(token, name, arguments, offered, context_id=None):
         token,
         "tools/call",
         {"name": name, "arguments": arguments},
-        120,
+        timeout,
         tool_name=name,
     )
     text = "\n".join(
@@ -190,11 +213,8 @@ class SelectedModelUnavailable(RuntimeError):
     pass
 
 
-def stream_round(endpoint, messages, tools, budget):
+def stream_round(endpoint, messages, tools, budget, answer_only=False):
     """One streamed round from one endpoint, given up on as soon as it falls silent."""
-    headers = {"Content-Type": "application/json"}
-    if endpoint.get("api_key"):
-        headers["Authorization"] = f"Bearer {endpoint['api_key']}"
     model = endpoint.get("model") or ""
     if messages and messages[0].get("role") == "system":
         messages = [
@@ -204,10 +224,15 @@ def stream_round(endpoint, messages, tools, budget):
             },
             *messages[1:],
         ]
+    if is_anthropic(endpoint):
+        return anthropic_round(endpoint, model, messages, tools, budget, answer_only)
+    headers = {"Content-Type": "application/json"}
+    if endpoint.get("api_key"):
+        headers["Authorization"] = f"Bearer {endpoint['api_key']}"
     payload = chat_payload(
         model,
-        messages,
-        tools,
+        [{k: v for k, v in m.items() if k != "blocks"} for m in messages],
+        [] if answer_only else tools,
         THINKING,
         endpoint.get("temperature", 0),
     )
@@ -238,9 +263,7 @@ def stream_round(endpoint, messages, tools, budget):
         deltas, usage = [], None
         for line in response.iter_lines():
             if time.monotonic() > deadline:
-                raise requests.exceptions.Timeout(
-                    f"no full answer within {budget:.0f}s"
-                )
+                raise RoundOutOfTime(f"no full answer within {budget:.0f}s")
             if not line.startswith(b"data:"):
                 continue
             data = line[len(b"data:") :].strip()
@@ -256,18 +279,58 @@ def stream_round(endpoint, messages, tools, budget):
     return {**merge_deltas(deltas), "model": model}
 
 
+def anthropic_round(endpoint, model, messages, tools, budget, answer_only):
+    deadline = time.monotonic() + budget
+    request = anthropic_request(model, messages, tools, answer_only)
+    with anthropic.Anthropic(
+        api_key=endpoint.get("api_key"),
+        timeout=min(STALL_TIMEOUT, budget),
+        max_retries=0,
+    ) as client:
+        try:
+            with client.messages.stream(**request) as stream:
+                for _ in stream:
+                    if time.monotonic() > deadline:
+                        raise RoundOutOfTime(f"no full answer within {budget:.0f}s")
+                reply = stream.get_final_message()
+        except anthropic.APIStatusError as exc:
+            log(
+                f"model refused the request: {exc.status_code} {exc.message[:600]} "
+                f"(messages={len(messages)}, tools={len(tools)})"
+            )
+            raise
+    if model in PRICES:
+        usage = reply.usage
+        record_usage(
+            model,
+            {
+                "prompt_tokens": usage.input_tokens,
+                "completion_tokens": usage.output_tokens,
+                "cache_read_tokens": usage.cache_read_input_tokens,
+                "cache_write_tokens": usage.cache_creation_input_tokens,
+            },
+        )
+    return {**anthropic_reply(reply), "model": model}
+
+
 def record_usage(model, usage):
     price = PRICES[model]
     prompt = usage.get("prompt_tokens") or 0
     completion = usage.get("completion_tokens") or 0
+    read = usage.get("cache_read_tokens") or 0
+    written = usage.get("cache_write_tokens") or 0
+    input_price = price.get("input", 0)
     with DBSession() as session:
         session.add(
             AssistantUsage(
                 model=model,
-                prompt_tokens=prompt,
+                prompt_tokens=prompt + read + written,
                 completion_tokens=completion,
                 cost=(
-                    prompt * price.get("input", 0) + completion * price.get("output", 0)
+                    prompt * input_price
+                    + read * price.get("cache_read", input_price * 0.1)
+                    + written * price.get("cache_write", input_price * 1.25)
+                    + completion * price.get("output", 0)
                 )
                 / 1e6,
             )
@@ -275,7 +338,7 @@ def record_usage(model, usage):
         session.commit()
 
 
-def chat(messages, tools, timeout=None, *, preferred_model=None):
+def chat(messages, tools, timeout=None, *, preferred_model=None, answer_only=False):
     """One chat-completions round, moved to the next endpoint if one fails."""
     deadline = time.monotonic() + (timeout or TIMEOUT)
 
@@ -287,7 +350,7 @@ def chat(messages, tools, timeout=None, *, preferred_model=None):
         if (left := remaining(deadline, floor=1.0)) is None:
             break
         try:
-            return stream_round(endpoint, messages, tools, left)
+            return stream_round(endpoint, messages, tools, left, answer_only)
         except requests.exceptions.HTTPError as exc:
             status = exc.response.status_code
             if (
@@ -297,10 +360,22 @@ def chat(messages, tools, timeout=None, *, preferred_model=None):
             ):
                 raise
             last = exc
+        except anthropic.APIStatusError as exc:
+            # An error in the middle of a stream comes on its 200 response.
+            if (
+                200 < exc.status_code < 500
+                and exc.status_code != 429
+                and "credit balance" not in exc.message
+            ):
+                raise
+            last = exc
         except SWITCH_ERRORS as exc:
             last = exc
         log(f"model at {endpoint['base_url']} failed: {last}")
-        if len(ENDPOINTS) > 1:
+        out_of_time = isinstance(last, RoundOutOfTime) or (
+            isinstance(last, SWITCH_ERRORS) and left < STALL_TIMEOUT
+        )
+        if len(ENDPOINTS) > 1 and not out_of_time:
             _skipped_until[index] = time.monotonic() + FALLBACK_PERIOD
 
     if preferred_model is not None:
@@ -337,30 +412,52 @@ def answer(
     trace, model = [], None
 
     deadline = time.monotonic() + ANSWER_TIMEOUT
+    reserve = min(30.0, ANSWER_TIMEOUT / 4)
+    tools_deadline = deadline - reserve
     # One round-trip can ask for several tools at once, so count the calls
     # themselves. Counting round-trips lets a paging model run four times over.
     calls_made = 0
     while calls_made < MAX_TOOL_CALLS:
-        if (left := remaining(deadline)) is None:
+        if (left := remaining(tools_deadline, floor=reserve)) is None:
             log("out of time before the model finished; answering from what it has")
             break
-        message = chat(messages, tools, timeout=left, preferred_model=preferred_model)
+        try:
+            message = chat(
+                messages, tools, timeout=left, preferred_model=preferred_model
+            )
+        except SWITCH_ERRORS:
+            if not trace:
+                raise
+            log("a round ran out of time; answering from what it has")
+            break
         model = message.pop("model", None) or model
         calls = message.get("tool_calls") or []
         if not calls:
-            text = (message.get("content") or "").strip()
+            text = without_tool_list(message.get("content"))
             return text, trace, proposal(trace), model
         messages.append(message)
-        calls_made += len(calls)
         for call in calls:
             name = call["function"]["name"]
+            left = remaining(tools_deadline)
+            if left is None or calls_made >= MAX_TOOL_CALLS:
+                messages.append(
+                    {
+                        "role": "tool",
+                        "tool_call_id": call["id"],
+                        "content": f"tool {name} not run: no time or calls left",
+                    }
+                )
+                continue
+            calls_made += 1
             arguments, ok = {}, True
             try:
                 arguments = decode_json_arguments(
                     json.loads(call["function"]["arguments"] or "{}"),
                     parameters.get(name),
                 )
-                result = call_tool(token, name, arguments, offered, context_id)
+                result = call_tool(
+                    token, name, arguments, offered, context_id, min(120, left)
+                )
             except Exception as exc:
                 ok = False
                 result = f"tool {name} failed: {exc}"
@@ -373,7 +470,7 @@ def answer(
                     "content": condense(
                         lift_active_pipeline(result),
                         RESULT_BUDGET,
-                        keep=("active_pipeline",),
+                        keep=("active_pipeline", "colocated_note", "colocated_records"),
                     ),
                 }
             )
@@ -388,8 +485,19 @@ def answer(
         return OUT_OF_TIME, trace, proposal(trace), model
     # No tools on the last word, or the model asks for another instead of
     # answering and the reply comes back empty.
-    last = chat(messages, [], timeout=left, preferred_model=preferred_model)
-    text = (last.get("content") or "").strip()
+    try:
+        last = chat(
+            messages,
+            tools,
+            timeout=left,
+            preferred_model=preferred_model,
+            answer_only=True,
+        )
+    except SWITCH_ERRORS:
+        if not trace:
+            raise
+        return OUT_OF_TIME, trace, proposal(trace), model
+    text = without_tool_list(last.get("content"))
     return text, trace, proposal(trace), last.get("model") or model
 
 
@@ -638,10 +746,10 @@ def already_answered(session, message):
 
 
 def conversation_of(session, user_id, channel, up_to_id=None):
-    """The conversation as it stood when `up_to_id` was asked.
+    """The conversation up to `up_to_id`, which comes last.
 
-    Anything written afterwards, including an earlier failure's apology, is not
-    context for this answer.
+    The answers already written to earlier questions are part of it, even those
+    written after `up_to_id` was asked; questions asked after it are not.
     """
     query = sa.select(AssistantMessage).where(
         AssistantMessage.user_id == user_id,
@@ -649,11 +757,13 @@ def conversation_of(session, user_id, channel, up_to_id=None):
         if channel
         else AssistantMessage.channel.is_(None),
     )
+    order = [AssistantMessage.created_at]
     if up_to_id is not None:
-        query = query.where(AssistantMessage.id <= up_to_id)
-    messages = (
-        session.scalars(query.order_by(AssistantMessage.created_at)).unique().all()
-    )
+        query = query.where(
+            sa.or_(AssistantMessage.id <= up_to_id, AssistantMessage.system.is_(True))
+        )
+        order.insert(0, AssistantMessage.id == up_to_id)
+    messages = session.scalars(query.order_by(*order)).unique().all()
     return [
         {
             "text": message.text,
@@ -801,7 +911,26 @@ def permitted_task_query(session, query_id, bot_id, context_type, context_id):
     return query if session.scalar(target.limit(1)) is not None else None
 
 
+CHANNEL_LOCKS = {}
+
+
 def respond(message_id):
+    """Answer a message once the earlier ones of its chat have their answers."""
+    with DBSession() as session:
+        asked = session.execute(
+            sa.select(
+                AssistantMessage.user_id,
+                AssistantMessage.channel,
+                AssistantMessage.run_status,
+            ).where(AssistantMessage.id == message_id)
+        ).first()
+    if asked is None or asked.run_status is not None:
+        return answer_message(message_id)
+    with CHANNEL_LOCKS.setdefault((asked.user_id, asked.channel), threading.Lock()):
+        answer_message(message_id)
+
+
+def answer_message(message_id):
     session_context_id.set(uuid.uuid4().hex)
     try:
         with DBSession() as session:

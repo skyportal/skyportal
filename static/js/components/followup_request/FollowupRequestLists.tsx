@@ -15,6 +15,7 @@ import {
   matchingTableSx,
 } from "../source/AssociatedObjs";
 import {
+  actionsColumn,
   allocationColumn,
   groupColumn,
   requestedColumn,
@@ -24,6 +25,11 @@ import {
 } from "./columns";
 
 const isObject = (value: any) => value !== null && typeof value === "object";
+
+const dataUrlName = (value: any) =>
+  typeof value === "string" && value.startsWith("data:")
+    ? decodeURIComponent(value.match(/;name=([^;]*);/)?.[1] ?? "file")
+    : null;
 
 const DISPLAYED_COLUMNS = [
   "requester",
@@ -128,52 +134,38 @@ const FollowupRequestLists = ({
     .filter(Boolean);
 
   const defaultVisibility: Record<string, boolean> = { Transactions: false };
-  const actionsColumn = (
-    field: string,
-    headerName: string,
+  const renderActions = (
+    row: any,
     actions: "delete" | "update",
     withWatcher: boolean,
-    width: number,
-  ) => ({
-    field,
-    headerName,
-    renderHeader: () => null,
-    width,
-    hideable: false,
-    sortable: false,
-    filterable: false,
-    disableColumnMenu: true,
-    renderCell: ({ row }: any) => {
-      if (associatedIds.has(row.id)) {
-        return actions === "update" ? (
-          <Box sx={{ display: "flex", alignItems: "center", height: "100%" }}>
-            <MatchingSourceLink objId={row.obj_id} survey={row.survey} />
-          </Box>
-        ) : null;
-      }
-      const methodsImplemented =
-        instrumentFormParams[row.allocation.instrument_id]
-          ?.methodsImplemented ?? {};
-      return (
-        <Box sx={{ display: "flex", alignItems: "center", height: "100%" }}>
-          {withWatcher && <WatcherButton followupRequest={row} />}
-          <FollowupRequestActions
-            request={row}
-            methodsImplemented={methodsImplemented}
-            editable={
-              !!methodsImplemented.update && requestType === "triggered"
-            }
-            refresh={false}
-            onEdit={setRequestIdToEdit}
-            actions={actions}
-          />
-        </Box>
-      );
-    },
-  });
+  ) => {
+    if (associatedIds.has(row.id)) {
+      return actions === "update" ? (
+        <MatchingSourceLink objId={row.obj_id} survey={row.survey} />
+      ) : null;
+    }
+    const instrumentParams = instrumentFormParams[row.allocation.instrument_id];
+    const methodsImplemented = instrumentParams?.methodsImplemented ?? {};
+    return (
+      <>
+        {withWatcher && <WatcherButton followupRequest={row} />}
+        <FollowupRequestActions
+          request={row}
+          methodsImplemented={methodsImplemented}
+          editable={!!methodsImplemented.update && requestType === "triggered"}
+          manualStatus={!!instrumentParams?.manualStatus}
+          refresh={false}
+          onEdit={setRequestIdToEdit}
+          actions={actions}
+        />
+      </>
+    );
+  };
 
   const columns: any[] = [
-    actionsColumn("update", "Edit", "update", false, 70),
+    actionsColumn("update", "Edit", 100, (row: any) =>
+      renderActions(row, "update", false),
+    ),
     {
       field: "instrument",
       headerName: "Instrument",
@@ -225,8 +217,17 @@ const FollowupRequestLists = ({
           ? value.join(",")
           : value;
       },
-      renderCell: ({ value }: any) =>
-        isObject(value) ? <JsonCell data={value} /> : String(value ?? ""),
+      renderCell: ({ value }: any) => {
+        if (isObject(value)) return <JsonCell data={value} />;
+        const fileName = dataUrlName(value);
+        return fileName ? (
+          <a href={value} download={fileName}>
+            {fileName}
+          </a>
+        ) : (
+          String(value ?? "")
+        );
+      },
     });
     if (!DISPLAYED_COLUMNS.includes(headerName.toLowerCase())) {
       defaultVisibility[field] = false;
@@ -235,7 +236,9 @@ const FollowupRequestLists = ({
 
   columns.push(
     transactionsColumn,
-    actionsColumn("actions", "Follow and delete", "delete", true, 90),
+    actionsColumn("actions", "Follow and delete", 90, (row: any) =>
+      renderActions(row, "delete", true),
+    ),
   );
 
   const requestToEdit = requests.find(

@@ -2595,6 +2595,10 @@ class PhotometryHandler(BaseHandler):
                     )
                 ).all()
                 phot_stat.full_update(all_phot)
+                # Drop siblings from the identity map so commit's read-ACL
+                # sweep doesn't reject points the user can't read.
+                for phot in all_phot:
+                    session.expunge(phot)
 
             await session.commit()
 

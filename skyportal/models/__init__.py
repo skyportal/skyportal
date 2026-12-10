@@ -30,6 +30,7 @@ from .gcn_event_association import *
 from .gcn_event_obj import *
 from .group import *
 from .group_joins import *
+from .group_sync_link import *
 from .instrument import *
 from .invitation import *
 from .listing import *
@@ -40,12 +41,15 @@ from .observation import *
 from .observation_plan import *
 from .observing_run import *
 from .paper_corner import *
+from .peer_instance import *
 from .phot_stat import *
 from .photometric_series import *
 from .photometry import *
 from .photometry_validation import *
+from .priority_score import *
 from .public_pages.public_release import *
 from .public_pages.public_source_page import *
+from .publication_credential import *
 from .recurring_api import *
 from .reminder import *
 from .scan_report.scan_report import *

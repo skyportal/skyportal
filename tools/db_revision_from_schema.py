@@ -15,6 +15,7 @@ creates, and reports the newest revision whose changes are all present. With
 
 import argparse
 import ast
+import re
 import sys
 from pathlib import Path
 
@@ -40,6 +41,9 @@ from baselayer.app.env import load_env  # noqa: E402
 from baselayer.app.models import init_db  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
+
+# Partitions are left out: their names depend on when the table was built.
+CREATE_TABLE = re.compile(r"CREATE TABLE (?:IF NOT EXISTS )?(\w+)\s*\(", re.IGNORECASE)
 
 
 def dotted_name(node):
@@ -79,8 +83,8 @@ def upgrade_ops(path):
     """The schema changes ``upgrade()`` makes, as far as they can be read.
 
     Only the operations that create or remove a table or column matter here.
-    Anything else, including changes made through op.execute, leaves no marker
-    and simply gives this revision no say.
+    Of the SQL passed to op.execute, only CREATE TABLE is read. Anything else
+    leaves no marker and simply gives this revision no say.
     """
     tree = ast.parse(Path(path).read_text())
     upgrade = next(
@@ -94,6 +98,16 @@ def upgrade_ops(path):
     if upgrade is None:
         return []
 
+    strings = {
+        target.id: node.value.value
+        for node in tree.body
+        if isinstance(node, ast.Assign)
+        and isinstance(node.value, ast.Constant)
+        and isinstance(node.value.value, str)
+        for target in node.targets
+        if isinstance(target, ast.Name)
+    }
+
     ops = []
     for node in ast.walk(upgrade):
         if not isinstance(node, ast.Call):
@@ -103,6 +117,13 @@ def upgrade_ops(path):
 
         if name == "op.create_table" and arg and arg[0]:
             ops.append(("create_table", arg[0], column_names(node)))
+        elif name == "op.execute" and node.args:
+            sql = arg[0]
+            if isinstance(node.args[0], ast.Name):
+                sql = strings.get(node.args[0].id)
+            if isinstance(sql, str):
+                for table in CREATE_TABLE.findall(sql):
+                    ops.append(("create_table", table, []))
         elif name == "op.drop_table" and arg and arg[0]:
             ops.append(("drop_table", arg[0], None))
         elif name == "op.add_column" and len(arg) >= 1 and arg[0]:

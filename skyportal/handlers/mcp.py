@@ -19,20 +19,34 @@ import json
 import math
 import re
 import statistics
+import time
 from urllib.parse import quote, urlencode, urlsplit
 
 import jsonschema
+import sqlalchemy as sa
+from skyportal_py_models.brokers import (
+    MAX_ALERT_POSITIONS_RADIUS_ARCSEC,
+    MAX_ALERT_SEARCH_RADIUS_ARCSEC,
+)
 from tornado.httpclient import AsyncHTTPClient, HTTPRequest
+from tornado.ioloop import IOLoop
 
 from baselayer.app.access import auth_or_token
+from baselayer.app.models import Token, new_async_session
 from baselayer.log import make_log
 
 from .. import __version__
 from ..enum_types import WEBHOOK_STATUS_TYPES
+from ..models.assistant import MCPAPIReadAudit
 from ..models.photometry import PHOT_DETECTION_THRESHOLD
+from ..openapi import public_reference, search_reference
 from ..utils import sso
-from ..utils.app import get_app_base_url
+from ..utils.app import app_worker_urls, get_app_base_url
 from ..utils.broker_alerts import summarize_alerts
+from ..utils.gcn_circulars import compute_localization_offset
+from ..utils.paper_corner import valency_search_enabled
+from ..utils.photometry import is_forced_photometry
+from ..utils.publication_review import filter_records_as_of, parse_as_of_cutoff
 from .base import BaseHandler
 
 log = make_log("mcp")
@@ -120,7 +134,50 @@ present, so it fails every comparison rather than passing them. get_alert_schema
 says which fields those are.
 - prv_candidates and fp_hists describe the sky position, not the object. For a \
 mover, whose objectId changes almost every detection, they are somebody else's \
-history."""
+history.
+
+Drafting and reviewing publication reports (GCN Circulars, TNS AstroNotes, Astronomer's Telegrams, Valency notes):
+
+- Before drafting or revising a GCN Circular, inspect other teams' reports with \
+get_gcn_circulars (pass the event's dateobs) and get_gcn_event_extractions so you \
+cite prior GCN numbers and do not miss candidates, classifications, or vetting \
+already reported. Read any circular cited by number with get_gcn_circular.
+- Before concluding a source lacks redshift, classifications, or comments, read \
+the records named in get_sources' colocated_note: a sparse TNS-ID record like \
+2025afws may have a co-located survey sibling like ZTF25acgbeof carrying \
+spectroscopic redshift, classifications, and human GCN comments.
+- Call a photometry point an alert detection only when its forced is false.
+- A draft you write yourself goes through check_publication_draft, once per \
+source, before you show it; it saves nothing.
+- Never infer a GRB letter suffix (A/B/C) from trigger ordering when aliases, \
+prior circulars, and comments do not confirm the designation; use the verified \
+trigger UTC or alias, or mark the name [confirm].
+- Call get_localization_offsets before claiming a source lies "within" an \
+XRT/BAT/UVOT error region (offset > r_err is outside, not within).
+- For historical replay cutoffs (e.g. "as of T0 + 24h"), filter by database \
+ingestion time (created_before on get_photometry; as_of on \
+draft_or_review_source_report and draft_or_review_gcn_circular) in addition to \
+observation mjd, because forced photometry (origin="fp") of an earlier epoch can \
+be ingested days later.
+- Before drafting a single-source AstroNote or Valency report, check \
+get_curated_references and (when enabled) search_literature / find_similar_papers / \
+get_citing_papers (including hub_works_only=true for Valency Hub notes), then pass \
+any papers you want cited via extra_references on draft_or_review_source_report or \
+draft_or_review_gcn_circular.
+- TNS AstroNotes should be concise (250-600 words, clean prose paragraphs without \
+Markdown section headings), state J2000 sexagesimal + decimal coordinates and \
+Galactic latitude, note AB mag / Milky Way extinction convention, quote \
+pre-detection upper limits for fast-rise claims, qualify photo-z peak absolute \
+magnitudes conditionally, and include a foreground dwarf nova / CV caveat when a \
+spectrum is featureless without a spectroscopic redshift.
+- Astronomer's Telegrams (review_channel='atel') must stay strictly under 4000 \
+HTML characters, use descriptive non-ALL-CAPS titles, omit author lists from the \
+body, avoid Markdown headings and forbidden HTML tags (APPLET/FRAME/HR/IMG/META), \
+report dates in fractional-day UT, and use ATel auto-link syntax (ATel #NNNNN, \
+GCN #NNNNN, ATYYYYxxx); posting stays human-triggered via \
+https://www.astronomerstelegram.org/?printform.
+- Always iterate with action='review' (with run_agentic_review=true when polishing) \
+until blocker/major findings are resolved; external publishing stays human-triggered."""
 
 
 # JSON-RPC / MCP error codes
@@ -134,13 +191,22 @@ UNSUPPORTED_PROTOCOL_VERSION = -32022
 TOOLS = {}
 
 
-def tool(name, description, properties, required=(), passthrough=None, writes=False):
+def tool(
+    name,
+    description,
+    properties,
+    required=(),
+    passthrough=None,
+    writes=False,
+    available=None,
+):
     """Register a tool. The wrapped `async fn(handler, args)` returns the tool's
     content: a JSON value (also sent as structuredContent) or a plain string.
     Raise ToolError, or let handler.api() raise APIError, to report a tool
     execution error. `passthrough` names the endpoint whose remaining
     parameters are accepted verbatim. `writes` marks a tool that changes state,
-    so a caller holding a read-only token can leave it out."""
+    so a caller holding a read-only token can leave it out. `available(cfg)`
+    returning false hides the tool from tools/list."""
 
     schema = {"type": "object", "properties": properties, "required": list(required)}
     if passthrough:
@@ -160,6 +226,7 @@ def tool(name, description, properties, required=(), passthrough=None, writes=Fa
             "annotations": {"readOnlyHint": not writes},
             "validator": jsonschema.Draft202012Validator(schema),
             "fn": fn,
+            "available": available,
         }
         return fn
 
@@ -224,18 +291,6 @@ def _source_link(obj_id):
 )
 async def find_objects_at_position(handler, args):
     return await handler.api("GET", "/api/source_position_search", query=args)
-
-
-@tool(
-    "crossmatch_skyportal_catalogs",
-    "Search local SkyPortal galaxy catalogs within a radius and Spatial Catalog "
-    "regions (e.g. 4FGL-DR2) that contain the exact position. Use alongside "
-    "crossmatch_broker_catalogs to check both local and BOOM catalog coverage.",
-    _CONE,
-    required=("ra", "dec", "radius_arcsec"),
-)
-async def crossmatch_skyportal_catalogs(handler, args):
-    return await handler.api("GET", "/api/catalog_crossmatch", query=args)
 
 
 @tool(
@@ -480,7 +535,10 @@ async def get_forced_photometry_request(handler, args):
         ),
         "classifications": _prop(
             "array",
-            'Classifications to filter on, e.g. ["Sitewide Taxonomy: Ia"].',
+            "Classifications to filter on, each written 'taxonomy name: class', "
+            'e.g. ["Sitewide Taxonomy: Ia"]; a bare class is refused. '
+            "When none match, existing_classifications lists the labels of the "
+            "user's taxonomies that share a word with them.",
             items={"type": "string"},
         ),
         "hasSpectrum": _prop("boolean", "Only sources with at least one spectrum."),
@@ -528,7 +586,85 @@ async def get_sources(handler, args):
         data["groups_note"] = (
             "None of the user's groups saved it; other groups may have."
         )
+    if obj_id and isinstance(data, dict):
+        await _attach_colocated_records(handler, obj_id, data)
+    if (
+        not obj_id
+        and args.get("classifications")
+        and isinstance(data, dict)
+        and data.get("totalMatches") == 0
+    ):
+        data["existing_classifications"] = await _similar_classifications(
+            handler, args["classifications"]
+        )
     return data
+
+
+async def _attach_colocated_records(handler, obj_id, source):
+    """Put the other records of the same transient on a looked-up source, and
+    say which hold what this one lacks."""
+    try:
+        found = await handler.api(
+            "GET", f"/api/sources/{quote(obj_id, safe='+')}/colocated_records"
+        )
+    except APIError:
+        return
+    records = (found or {}).get("records") or []
+    if not records:
+        return
+    source["colocated_records"] = records
+    richer = [r for r in records if r.get("is_richer")]
+    if richer:
+        source["colocated_note"] = " ".join(
+            f'{r["obj_id"]}, {r["separation_arcsec"]:.1f}" away, is very likely '
+            f"the same transient and holds {_holdings(r)}."
+            for r in richer
+        ) + (
+            " Read it with get_sources before writing that this source lacks "
+            "a redshift, classifications or comments."
+        )
+
+
+def _holdings(record):
+    held = []
+    if record.get("redshift") is not None:
+        held.append(f"redshift {record['redshift']}")
+    for key, noun in (
+        ("n_classifications", "classification"),
+        ("n_comments", "comment"),
+        ("n_photometry", "detection"),
+    ):
+        if record.get(key):
+            held.append(f"{record[key]} {noun}{'s' if record[key] != 1 else ''}")
+    return ", ".join(held) or "more data"
+
+
+def _words(label):
+    return set(re.findall(r"[a-z0-9]+", str(label).lower()))
+
+
+def _taxonomy_classes(node):
+    if isinstance(node, dict):
+        if node.get("class"):
+            yield node["class"]
+        for child in node.get("subclasses") or []:
+            yield from _taxonomy_classes(child)
+
+
+async def _similar_classifications(handler, labels):
+    words = set().union(*(_words(str(label).split(":")[-1]) for label in labels))
+    try:
+        taxonomies = await handler.api("GET", "/api/taxonomy")
+    except APIError:
+        return []
+    return sorted(
+        {
+            f"{taxonomy['name']}: {name}"
+            for taxonomy in taxonomies or []
+            for name in _taxonomy_classes(taxonomy.get("hierarchy"))
+            if words & _words(name)
+        }
+    )[:20]
 
 
 @tool(
@@ -555,7 +691,10 @@ async def post_source(handler, args):
 @tool(
     "get_photometry",
     "Retrieve the photometry of a source. A long light curve is cut to fit the "
-    "answer, so narrow it with start_mjd, end_mjd and columns.",
+    "answer, so narrow it with start_mjd, end_mjd and columns. Each point's "
+    "forced is true for forced photometry and false otherwise: only a point "
+    "with forced false is an alert detection, and a forced-photometry "
+    "detection can sit beside an alert non-detection at the same epoch.",
     {
         "obj_id": _prop("string", "Source ID."),
         "format": _prop(
@@ -573,10 +712,19 @@ async def post_source(handler, args):
         "includeOwnerInfo": _prop("boolean", "Include who uploaded each point."),
         "start_mjd": _prop("number", "Only points at or after this MJD."),
         "end_mjd": _prop("number", "Only points at or before this MJD."),
+        "created_after": _prop(
+            "string",
+            "Only points ingested (created_at) at or after this ISO 8601 UTC timestamp.",
+        ),
+        "created_before": _prop(
+            "string",
+            "Only points ingested (created_at) at or before this ISO 8601 UTC timestamp "
+            "(essential for historical replays so later-ingested forced photometry is excluded).",
+        ),
         "columns": _prop(
             "array",
             "Only these fields, returned as a table with one row per point, e.g. "
-            '["mjd", "filter", "mag", "magerr", "limiting_mag", "ra", "dec"].',
+            '["mjd", "filter", "mag", "magerr", "limiting_mag", "origin", "created_at", "ra", "dec"].',
             items={"type": "string"},
         ),
     },
@@ -586,7 +734,23 @@ async def post_source(handler, args):
 async def get_photometry(handler, args):
     obj_id = args.pop("obj_id")
     start, end = args.pop("start_mjd", None), args.pop("end_mjd", None)
+    created_after_raw = args.pop("created_after", None)
+    created_before_raw = args.pop("created_before", None)
     columns = args.pop("columns", None)
+
+    created_after_dt = None
+    created_before_dt = None
+    if created_after_raw:
+        try:
+            created_after_dt, _, _ = parse_as_of_cutoff(str(created_after_raw))
+        except Exception as exc:
+            raise ToolError(f"Invalid created_after timestamp: {exc}") from exc
+    if created_before_raw:
+        try:
+            created_before_dt, _, _ = parse_as_of_cutoff(str(created_before_raw))
+        except Exception as exc:
+            raise ToolError(f"Invalid created_before timestamp: {exc}") from exc
+
     points = await handler.api("GET", f"/api/sources/{obj_id}/photometry", query=args)
     if start is not None or end is not None:
         points = [
@@ -596,7 +760,18 @@ async def get_photometry(handler, args):
             and (start is None or p["mjd"] >= start)
             and (end is None or p["mjd"] <= end)
         ]
+    if created_after_dt is not None or created_before_dt is not None:
+        points = filter_records_as_of(
+            points,
+            created_before_dt,
+            after_dt=created_after_dt,
+            allow_missing_timestamp=False,
+        )
+    for p in points or []:
+        if isinstance(p, dict):
+            p["forced"] = is_forced_photometry(p.get("origin"))
     if columns:
+        columns = [*columns, *(["forced"] if "forced" not in columns else [])]
         return {
             "columns": columns,
             "rows": [[p.get(c) for c in columns] for p in points],
@@ -1075,6 +1250,86 @@ async def get_classifications(handler, args):
     return await handler.api("GET", f"/api/sources/{args['obj_id']}/classifications")
 
 
+def _tns_url(tns_name):
+    # Stored with or without its "AT"/"SN" prefix; the TNS page takes the bare name.
+    return f"https://www.wis-tns.org/object/{tns_name.split()[-1]}"
+
+
+def _submission_summary(submission):
+    """A submission's destinations and statuses, without its author list,
+    payloads or photometry options."""
+    summary = {
+        key: submission.get(key)
+        for key in (
+            "id",
+            "obj_id",
+            "tns_name",
+            "sharing_service_id",
+            "created_at",
+            "auto_submission",
+            "archival",
+        )
+    }
+    if (submission.get("tns_name") or "").strip():
+        summary["tns_url"] = _tns_url(submission["tns_name"])
+    if submission.get("publish_to_tns"):
+        for key in ("tns_report_type", "tns_status", "tns_submission_id"):
+            summary[key] = submission.get(key)
+    for destination in ("hermes", "trove", "mpc"):
+        if submission.get(f"publish_to_{destination}"):
+            summary[f"{destination}_status"] = submission.get(f"{destination}_status")
+    return summary
+
+
+@tool(
+    "get_tns_submissions",
+    "Reports SkyPortal has sent, or queued, to the Transient Name Server (TNS) "
+    "through its sharing services, newest first, each with its status. Pass "
+    "obj_id to ask whether one source was reported. tns_report_type at_report "
+    "is a discovery report, classification_report a classification. "
+    "tns_status: pending or processing is queued, submitted is waiting on TNS, "
+    "complete means TNS filed it (any warning follows the word), confirmed "
+    "means TNS turned out to have it after an error, and a status starting "
+    "with Error says why it failed. A submission can also go to Hermes, TROVE "
+    "or the MPC, each with its own status. A source's TNS name and TNS's own "
+    "record of it come with get_sources.",
+    {
+        "obj_id": _prop("string", "Only this source's submissions."),
+        "numPerPage": _prop(
+            "integer", "How many submissions (default 20).", minimum=1, maximum=100
+        ),
+    },
+)
+async def get_tns_submissions(handler, args):
+    query = {"numPerPage": args.get("numPerPage", 20)}
+    if args.get("obj_id"):
+        query["objectID"] = args["obj_id"]
+    data = await handler.api("GET", "/api/sharing_service/submission", query=query)
+    return {
+        "submissions": [_submission_summary(s) for s in data["submissions"]],
+        "totalMatches": data["totalMatches"],
+    }
+
+
+@tool(
+    "get_tns_classification_reports",
+    "Classification reports sent to TNS in the last days, and the recent human "
+    "classifications in groups that share with TNS that are not on TNS yet, "
+    "each with the reason: queued, held, failed, no TNS name, no spectrum, a "
+    "class TNS has no type for, missing spectrum credits, or a manual report "
+    "needed.",
+    {
+        "days": _prop(
+            "integer", "How many days back (default 30).", minimum=1, maximum=365
+        )
+    },
+)
+async def get_tns_classification_reports(handler, args):
+    return await handler.api(
+        "GET", "/api/sharing_service/tns_classifications", query=args
+    )
+
+
 @tool(
     "run_analysis",
     "Trigger an AnalysisService run on a source: a Fiesta/Redback/MOSFiT light-curve "
@@ -1179,6 +1434,76 @@ async def get_gcn_event(handler, args):
 
 
 @tool(
+    "get_localization_offsets",
+    "How far a source lies from the centre of each error circle of a GCN event "
+    "(BAT, XRT, UVOT and other circular localizations), against that circle's "
+    "radius. Call it before writing that a source lies within or outside an "
+    "error circle. Give obj_id, or ra and dec for a position that is not saved.",
+    {
+        "dateobs": _prop("string", "The event's dateobs, e.g. 2026-06-04T20:20:37."),
+        "obj_id": _prop("string", "Source ID."),
+        **_POSITION,
+    },
+    required=("dateobs",),
+)
+async def get_localization_offsets(handler, args):
+    if args.get("obj_id"):
+        source = await handler.api(
+            "GET", f"/api/sources/{quote(args['obj_id'], safe='+')}"
+        )
+        ra, dec = source.get("ra"), source.get("dec")
+    elif "ra" in args and "dec" in args:
+        ra, dec = args["ra"], args["dec"]
+    else:
+        raise ToolError("Give obj_id, or ra and dec.")
+    event = await handler.api("GET", f"/api/gcn_event/{args['dateobs']}")
+    offsets = [
+        compute_localization_offset(loc.get("localization_name"), ra, dec)
+        for loc in event.get("localizations") or []
+    ]
+    return [o for o in offsets if o] or "This event has no circular localization."
+
+
+@tool(
+    "get_gcn_circulars",
+    "The newest GCN Circulars, the numbered reports published through NASA's "
+    "GCN, newest first: each one's number, subject, link and the GCN event it "
+    "reports on. Use this, not get_gcn_events, when asked about circulars. "
+    "Give dateobs for the circulars about one event; without it the list is "
+    "the newest across all events, so an older event's circulars are not in "
+    "it. Only circulars about an event in SkyPortal are recorded; this lists "
+    "their subjects, and get_gcn_circular reads one's text. For the values "
+    "parsed out of one circular, call get_gcn_event_extractions with its "
+    "event's dateobs and circularId.",
+    {
+        "numPerPage": _prop(
+            "integer", "How many circulars (default 10).", minimum=1, maximum=100
+        ),
+        "dateobs": _prop(
+            "string", "Only circulars about this event, e.g. 2025-12-05T23:39:47."
+        ),
+    },
+)
+async def get_gcn_circulars(handler, args):
+    return await handler.api("GET", "/api/gcn_event/circulars", query=args)
+
+
+@tool(
+    "get_gcn_circular",
+    "Read one GCN Circular stored in SkyPortal by its number: subject, the "
+    "event it reports on, submitter, publication date and full text. Use it "
+    "for any circular a comment, record or other circular cites by number. "
+    "Circulars are stored as they arrive, for events in SkyPortal; one that "
+    "is not stored cannot be read here, so quote it only from its subject "
+    "and mark its contents [confirm].",
+    {"circular_id": _prop("integer", "The circular's number, e.g. 43020.")},
+    required=("circular_id",),
+)
+async def get_gcn_circular(handler, args):
+    return await handler.api("GET", f"/api/gcn_circulars/{int(args['circular_id'])}")
+
+
+@tool(
     "get_gcn_event_extractions",
     "Structured data extracted from a GCN event's circulars by a pipeline "
     "(photometry, redshift, classification and the like). Unlike the circular "
@@ -1221,6 +1546,402 @@ async def get_gcn_event_comments(handler, args):
 async def post_gcn_event_comment(handler, args):
     dateobs = args.pop("dateobs")
     return await handler.api("POST", f"/api/gcn_event/{dateobs}/comments", body=args)
+
+
+def _compact_publication_response(data: dict) -> dict:
+    """Trim large LaTeX/bundle fields so MCP draft-iteration replies stay concise."""
+    if not isinstance(data, dict):
+        return data
+    facts = data.get("facts") if isinstance(data.get("facts"), dict) else {}
+    return {
+        "action": data.get("action"),
+        "obj_id": data.get("obj_id"),
+        "dateobs": data.get("dateobs"),
+        "draft": data.get("draft"),
+        "review": data.get("review"),
+        "review_gate": data.get("review_gate"),
+        "verification": data.get("verification"),
+        "gcn_circular": data.get("gcn_circular"),
+        "tns_astronote": data.get("tns_astronote"),
+        "atel": data.get("atel"),
+        "circular_archetype": facts.get("circular_archetype"),
+        "prior_gcn_circulars": (
+            facts.get("prior_circulars") or facts.get("prior_gcn_circulars") or []
+        )[:12],
+        "circular_extractions": (facts.get("circular_extractions") or [])[:10],
+        "prior_astronotes": (facts.get("prior_astronotes") or [])[:8],
+        "prior_atels": (facts.get("prior_atels") or [])[:8],
+        "duplicate_records": (facts.get("duplicate_records") or [])[:5],
+        "localization_offsets": (facts.get("localization_offsets") or [])[:6],
+        "as_of": facts.get("as_of"),
+        "facts_text": str(facts.get("facts_text") or "")[:6000],
+    }
+
+
+@tool(
+    "get_publication_reports",
+    "List recent Valency, TNS AstroNote, GCN Circular, and Astronomer's Telegram "
+    "(ATel) drafts and published reports along with their referee review verdicts, "
+    "findings, and editable draft text.",
+    {
+        "days": _prop(
+            "integer", "How many days back (default 30).", minimum=1, maximum=365
+        ),
+        "channel": _prop(
+            "string",
+            "Filter by channel: valency, astronote, gcn_circular, or atel.",
+            enum=["valency", "astronote", "gcn_circular", "atel"],
+        ),
+    },
+)
+async def get_publication_reports(handler, args):
+    return await handler.api(
+        "GET", "/api/sharing_service/publication_reports", query=args
+    )
+
+
+@tool(
+    "get_curated_references",
+    "Search SkyPortal's verified curated astrophysics citation and paper-summary "
+    "catalog (ZTF O4 GW, IceCube, TDE, LFBOT, GRB, SMBH, radio SSA, pipelines) "
+    "so drafts cite accurate arXiv IDs, bibcodes, and physical takeaways.",
+    {
+        "query": _prop(
+            "string", "Keyword filter (e.g., 'icecube', 'treasuremap', 'tde', 'ssa')."
+        ),
+        "tag": _prop(
+            "string",
+            "Tag filter (e.g., 'class:gw', 'class:icecube', 'class:tde', 'instrument:ztf').",
+        ),
+        "tier": _prop(
+            "string", "Filter by tier: 'method' or 'class'.", enum=["method", "class"]
+        ),
+        "limit": _prop("integer", "Max results (default 15).", minimum=1, maximum=50),
+    },
+)
+async def get_curated_references(handler, args):
+    from ..utils.curated_references import search_curated_references
+
+    refs = search_curated_references(
+        query=args.get("query"),
+        tag=args.get("tag"),
+        tier=args.get("tier"),
+        limit=int(args.get("limit") or 15),
+    )
+    return {"count": len(refs), "references": refs}
+
+
+@tool(
+    "check_publication_draft",
+    "Check a draft GCN Circular or TNS AstroNote against one source's records "
+    "before showing it. Saves nothing. Reports redshifts and GRB names the "
+    "records do not support, a source called within an error circle it lies "
+    "outside, a co-located record holding data this one lacks, and a first "
+    "detection from forced photometry called an alert, each with its "
+    "severity; facts_text lists what the records do support. For a draft "
+    "about several sources, call once per source with the sentences and "
+    "table rows about that source.",
+    {
+        "obj_id": _prop("string", "The source the text is about."),
+        "title": _prop("string", "The draft's title or subject line."),
+        "text": _prop("string", "The draft's text about this source."),
+        "channel": _prop(
+            "string",
+            "What the draft is for (default gcn_circular).",
+            enum=["gcn_circular", "astronote"],
+        ),
+        "dateobs": _prop(
+            "string",
+            "The GCN event the draft reports on, so its aliases, circulars and "
+            "error circles count.",
+        ),
+        "as_of": _prop(
+            "string",
+            "ISO 8601 UTC cutoff for a historical replay: only records ingested "
+            "by then count.",
+        ),
+    },
+    required=("obj_id", "title", "text"),
+)
+async def check_publication_draft(handler, args):
+    obj_id = args.pop("obj_id")
+    return await handler.api(
+        "POST",
+        f"/api/sources/{quote(obj_id, safe='+')}/publication_report/check",
+        body=args,
+    )
+
+
+@tool(
+    "draft_or_review_gcn_circular",
+    "Generate, edit, or run pre-publication referee review on a GCN Circular draft "
+    "for a GCN event (LVK O4 GW or IceCube neutrino). Pulls executed observations, "
+    "prior GCN circulars, pre-trigger forced-photometry checks, and 3D skymap "
+    "distance tension, saves the latest draft to /sharing_services/publication_reports, "
+    "and returns the formatted circular + pre-filled gcn.nasa.gov/circulars/new URL. "
+    "Never submits externally (draft/review only).",
+    {
+        "dateobs": _prop("string", "GCN event dateobs (ISO timestamp)."),
+        "action": _prop(
+            "string",
+            "'draft' to generate from facts, or 'review' to referee/revise draft_override.",
+            enum=["draft", "review"],
+        ),
+        "review_channel": _prop(
+            "string",
+            "Target channel: gcn_circular (default), atel, or valency.",
+            enum=["gcn_circular", "atel", "valency"],
+        ),
+        "atel_wavebands": _prop(
+            "array",
+            "Optional ATel waveband checkboxes override when review_channel='atel'.",
+            items={"type": "string"},
+        ),
+        "atel_subjects": _prop(
+            "array",
+            "Optional ATel Object/Subject checkboxes override when review_channel='atel'.",
+            items={"type": "string"},
+        ),
+        "atel_link_url": _prop(
+            "string", "Optional Link URL highlighted at the bottom of an ATel."
+        ),
+        "atel_link_title": _prop(
+            "string", "Optional Link Title describing atel_link_url."
+        ),
+        "circular_archetype": _prop(
+            "string",
+            "Circular template: auto, discovery, vetting, spectroscopy, or icecube.",
+            enum=["auto", "discovery", "vetting", "spectroscopy", "icecube"],
+        ),
+        "collaboration_name": _prop(
+            "string",
+            "Optional collaboration attribution (e.g., 'the ZTF and GROWTH collaborations').",
+        ),
+        "author_notes": _prop(
+            "string", "Guidance or edits to incorporate when generating a draft."
+        ),
+        "acknowledgments": _prop(
+            "string", "Optional facility/grant acknowledgments footer."
+        ),
+        "include_rejected": _prop(
+            "boolean", "Include rejected candidates and vetting reasons (default true)."
+        ),
+        "include_executed_observations": _prop(
+            "boolean",
+            "Pull ExecutedObservation coverage/depth stats (default true).",
+        ),
+        "include_curated_references": _prop(
+            "boolean", "Attach curated O4/IceCube citations (default true)."
+        ),
+        "as_of": _prop(
+            "string",
+            "Optional ISO 8601 UTC historical-replay cutoff; excludes localizations, "
+            "observations, candidates, photometry, and classifications ingested after this timestamp.",
+        ),
+        "include_literature": _prop(
+            "boolean",
+            "Search Valency Bond / arXiv for related papers (defaults to true when configured).",
+        ),
+        "hub_works_only": _prop(
+            "boolean",
+            "Restrict Valency literature lookup to Valency Hub papers (default false).",
+        ),
+        "extra_references": _prop(
+            "array",
+            "Optional list of extra verified paper dicts {title, authors, year, arxiv_id, bibcode, url, abstract} to merge into the bibliography.",
+            items={"type": "object"},
+        ),
+        "review_mode": _prop(
+            "string",
+            "Review gate mode: advisory, gate, or off (default advisory).",
+            enum=["off", "advisory", "gate"],
+        ),
+        "run_agentic_review": _prop(
+            "boolean", "Run adversarial agentic referee pass in addition to pre-flight."
+        ),
+        "auto_revise": _prop(
+            "boolean", "Run 1 bounded LLM revision pass to fix referee findings."
+        ),
+        "draft_override": _prop(
+            "object",
+            "Edited draft object {title, abstract, sections, keywords, version_notes, draft_mode} to review/save.",
+        ),
+    },
+    required=("dateobs",),
+    writes=True,
+)
+async def draft_or_review_gcn_circular(handler, args):
+    dateobs = args.pop("dateobs")
+    action = args.get("action") or "draft"
+    if action not in ("draft", "review"):
+        return {"error": "MCP tool only permits action='draft' or action='review'."}
+    payload = {**args, "action": action}
+    data = await handler.api(
+        "POST", f"/api/gcn_event/{dateobs}/publication_report", body=payload
+    )
+    return _compact_publication_response(data)
+
+
+@tool(
+    "draft_or_review_source_report",
+    "Generate, edit, or run pre-publication referee review on a single-source "
+    "Valency note, TNS AstroNote, GCN Circular, or Astronomer's Telegram (ATel) "
+    "draft. Persists the draft and review verdict to /sharing_services/publication_reports "
+    "and returns referee findings plus copy-ready ATel/AstroNote/GCN payloads. Never publishes externally.",
+    {
+        "obj_id": _prop("string", "Source ID."),
+        "action": _prop(
+            "string",
+            "'draft' to generate from facts, or 'review' to referee/revise draft_override.",
+            enum=["draft", "review"],
+        ),
+        "review_channel": _prop(
+            "string",
+            "Target channel: valency, astronote, gcn_circular, or atel (default valency).",
+            enum=["valency", "astronote", "gcn_circular", "atel"],
+        ),
+        "author_notes": _prop("string", "Guidance or focus points for drafting."),
+        "astronote_archetype": _prop(
+            "string",
+            "TNS AstroNote archetype when review_channel='astronote': auto, fast_transient, classification, or followup.",
+            enum=["auto", "fast_transient", "classification", "followup"],
+        ),
+        "source_group": _prop(
+            "string",
+            "Optional TNS Source Group attribution (e.g. 'ZTF') for TNS AstroNote formatting.",
+        ),
+        "fetch_live_tns_astronotes": _prop(
+            "boolean",
+            "Fetch public TNS AstroNotes linked on wis-tns.org for this object's IAU name (default false).",
+        ),
+        "atel_wavebands": _prop(
+            "array",
+            "Optional ATel waveband checkboxes override when review_channel='atel'.",
+            items={"type": "string"},
+        ),
+        "atel_subjects": _prop(
+            "array",
+            "Optional ATel Object/Subject checkboxes override when review_channel='atel'.",
+            items={"type": "string"},
+        ),
+        "atel_link_url": _prop(
+            "string", "Optional Link URL highlighted at the bottom of an ATel."
+        ),
+        "atel_link_title": _prop(
+            "string", "Optional Link Title describing atel_link_url."
+        ),
+        "include_curated_references": _prop(
+            "boolean", "Attach curated method & class citations (default true)."
+        ),
+        "as_of": _prop(
+            "string",
+            "Optional ISO 8601 UTC historical-replay cutoff; excludes photometry, "
+            "spectroscopy, classifications, analyses, comments, and annotations ingested after this timestamp.",
+        ),
+        "include_literature": _prop(
+            "boolean",
+            "Search Valency Bond / arXiv for direct and analog papers (defaults to true when configured).",
+        ),
+        "analog_query": _prop(
+            "string",
+            "Optional physical-analog literature query (e.g. 'AT2018cow AT2024wpp luminous fast blue optical transient').",
+        ),
+        "hub_works_only": _prop(
+            "boolean",
+            "Restrict Valency literature lookup to Valency Hub papers (default false).",
+        ),
+        "extra_references": _prop(
+            "array",
+            "Optional list of extra verified paper dicts {title, authors, year, arxiv_id, bibcode, url, abstract} to merge into the bibliography.",
+            items={"type": "object"},
+        ),
+        "review_mode": _prop(
+            "string",
+            "Review gate mode: advisory, gate, or off (default advisory).",
+            enum=["off", "advisory", "gate"],
+        ),
+        "run_agentic_review": _prop("boolean", "Run adversarial agentic referee pass."),
+        "auto_revise": _prop(
+            "boolean", "Run 1 bounded LLM revision pass to address referee findings."
+        ),
+        "draft_override": _prop(
+            "object",
+            "Edited draft object {title, abstract, sections, keywords, version_notes, draft_mode} to review/save.",
+        ),
+    },
+    required=("obj_id",),
+    writes=True,
+)
+async def draft_or_review_source_report(handler, args):
+    obj_id = args.pop("obj_id")
+    action = args.get("action") or "draft"
+    if action not in ("draft", "review"):
+        return {"error": "MCP tool only permits action='draft' or action='review'."}
+    payload = {**args, "action": action}
+    data = await handler.api(
+        "POST", f"/api/sources/{obj_id}/publication_report", body=payload
+    )
+    return _compact_publication_response(data)
+
+
+@tool(
+    "review_tns_submission",
+    "Run deterministic + optional agentic pre-publication review on a candidate "
+    "TNS AT discovery report, TNS spectroscopic classification, or TNS AstroNote "
+    "before submission. Read-only: never submits to TNS.",
+    {
+        "channel": _prop(
+            "string",
+            "TNS submission type: tns_report, tns_classification, or astronote.",
+            enum=["tns_report", "tns_classification", "astronote"],
+        ),
+        "payload": _prop(
+            "object",
+            "Candidate TNS payload (e.g. {ra, dec, discovery_mjd, photometry} or "
+            "{classification, redshift, spectrum} or {title, body}).",
+        ),
+        "obj_id": _prop(
+            "string",
+            "Optional SkyPortal source ID to fetch verified redshift/coordinates for cross-checking.",
+        ),
+        "facts": _prop(
+            "object",
+            "Optional pre-extracted source facts dict to cross-check against.",
+        ),
+        "mode": _prop(
+            "string",
+            "Gate enforcement mode: advisory, gate, or off (default gate).",
+            enum=["off", "advisory", "gate"],
+        ),
+        "use_agentic_reviewer": _prop(
+            "boolean",
+            "Run adversarial agentic referee in addition to deterministic pre-flight (default false).",
+        ),
+    },
+    required=("channel", "payload"),
+)
+async def review_tns_submission(handler, args):
+    from ..utils.tns_submission import review_tns_submission as _review_tns
+
+    facts = dict(args.get("facts") or {})
+    obj_id = args.get("obj_id")
+    if obj_id and not facts.get("obj_id"):
+        src = await handler.api("GET", f"/api/sources/{obj_id}")
+        if isinstance(src, dict):
+            facts.setdefault("obj_id", src.get("id") or obj_id)
+            facts.setdefault("tns_name", src.get("tns_name"))
+            if src.get("redshift") is not None:
+                facts.setdefault("redshift", src.get("redshift"))
+    return await IOLoop.current().run_in_executor(
+        None,
+        lambda: _review_tns(
+            args["channel"],
+            args["payload"],
+            facts=facts or None,
+            mode=str(args.get("mode") or "gate"),
+            use_agentic_reviewer=bool(args.get("use_agentic_reviewer", False)),
+        ),
+    )
 
 
 @tool(
@@ -1599,7 +2320,10 @@ async def list_brokers(handler, args):
         "candid": _prop("string", "Candid of a single alert to fetch."),
         "ra": _prop("number", "RA of a positional search, in degrees."),
         "dec": _prop("number", "Declination of a positional search, in degrees."),
-        "radius": _prop("number", "Radius of a positional search."),
+        "radius": _prop(
+            "number",
+            f"Radius of a positional search, at most {MAX_ALERT_SEARCH_RADIUS_ARCSEC:g} arcsec.",
+        ),
         "radius_units": _prop(
             "string", "Units of radius: deg, arcmin or arcsec (default arcsec)."
         ),
@@ -1630,6 +2354,64 @@ async def get_broker_alerts(handler, args):
     path = f"/api/brokers/{int(broker_id)}/alerts"
     data = await handler.api("GET", path, query=args)
     return summarize_alerts(data, full)
+
+
+TOOL_MAX_ALERT_POSITIONS = 50
+
+
+@tool(
+    "get_broker_alerts_at_positions",
+    "Alerts from a broker around many positions in one call, such as every "
+    f"object in a list: up to {TOOL_MAX_ALERT_POSITIONS} named positions, "
+    f"one radius of at most {MAX_ALERT_POSITIONS_RADIUS_ARCSEC:g} arcsec. "
+    "Returns the alerts keyed by position name, trimmed as in "
+    "get_broker_alerts, with an empty list where the survey recorded no alert. "
+    "Split a longer list across calls. Only a broker listing "
+    "query_alerts_batch in list_brokers answers it.",
+    {
+        "broker_id": _prop("integer", "Broker ID, from list_brokers."),
+        "positions": _prop(
+            "array",
+            "Positions to search around, each with a unique name.",
+            items={
+                "type": "object",
+                "properties": {
+                    "name": _prop(
+                        "string", "Key the position's alerts are returned under."
+                    ),
+                    **_POSITION,
+                },
+                "required": ["name", "ra", "dec"],
+                "additionalProperties": False,
+            },
+            minItems=1,
+            maxItems=TOOL_MAX_ALERT_POSITIONS,
+        ),
+        "radius": _prop(
+            "number", "Search radius around each position.", exclusiveMinimum=0
+        ),
+        "radius_units": _prop(
+            "string", "Units of radius: deg, arcmin or arcsec (default arcsec)."
+        ),
+        "jd_start": _prop("number", "Earliest alert JD."),
+        "jd_end": _prop("number", "Latest alert JD."),
+        "survey": _prop("string", "Survey to query, e.g. ZTF."),
+        "full": _prop(
+            "boolean",
+            "Return whole alert packets instead of the trimmed fields.",
+        ),
+    },
+    required=("broker_id", "positions", "radius"),
+)
+async def get_broker_alerts_at_positions(handler, args):
+    args = dict(args)
+    broker_id = args.pop("broker_id")
+    full = bool(args.pop("full", False))
+    path = f"/api/brokers/{int(broker_id)}/alerts"
+    data = await handler.api("POST", path, body=args)
+    return {
+        name: summarize_alerts(alerts, full) for name, alerts in (data or {}).items()
+    }
 
 
 @tool(
@@ -1677,16 +2459,21 @@ async def resolve_catalog_object(handler, args):
 
 @tool(
     "crossmatch_catalogs",
-    "Search SkyPortal's local catalogs at a position. Point matches include the "
-    "angular separation and footprint matches contain the requested position. "
-    "Proximity alone does not establish an identification.",
+    "Search SkyPortal's local catalogs at a position: galaxy catalogs and SIMBAD "
+    "where installed within a radius, and footprint catalogs (e.g. 4FGL-DR2) "
+    "whose regions contain the position. Point matches include the angular "
+    "separation; footprint matches include the region. Returns the catalogs "
+    "searched. Proximity alone does not establish an identification. Use "
+    "alongside crossmatch_broker_catalogs to check BOOM's catalogs too.",
     {
-        "ra": _prop("number", "RA in degrees."),
-        "dec": _prop("number", "Declination in degrees."),
+        **_POSITION,
         "radius_arcsec": _prop(
-            "number", "Point search radius in arcseconds (default 30)."
+            "number",
+            "Point search radius in arcseconds (default 30).",
+            exclusiveMinimum=0,
+            maximum=3600,
         ),
-        "limit": _prop("integer", "Maximum results, from 1 to 100."),
+        "limit": _prop("integer", "Maximum results per catalog, from 1 to 100."),
     },
     required=("ra", "dec"),
 )
@@ -1823,9 +2610,9 @@ async def attach_filter_to_broker(handler, args):
 
 @tool(
     "get_broker_filter",
-    "Retrieve a broker filter: its versions (fid, changelog, pipeline), which "
-    "one is active, and its auto-save settings. Omit filter_id to list the "
-    "broker's filters.",
+    "Retrieve a broker filter: its versions (fid, changelog), the pipeline of "
+    "the active one, and its auto-save settings. Compare an older version with "
+    "diff_broker_filter_versions. Omit filter_id to list the broker's filters.",
     {
         "broker_id": _prop("integer", "Broker ID."),
         "filter_id": _prop("integer", "Filter ID. Omit to list every filter."),
@@ -1840,6 +2627,19 @@ async def get_broker_filter(handler, args):
         path += f"/{filter_id}"
     record = await handler.api("GET", path, query=args)
     if filter_id is not None and isinstance(record, dict):
+        # Ingestion reads the autosave column; altdata.autoSave is never read.
+        if isinstance(record.get("altdata"), dict):
+            record["altdata"].pop("autoSave", None)
+        # Every pipeline at once outgrows the result budget, which then drops them all.
+        active = record.get("active_fid")
+        for version in record.get("fv") or []:
+            if isinstance(version, dict) and version.get("fid") != active:
+                version.pop("pipeline", None)
+        record["filters"] = [
+            version
+            for version in record.get("filters") or []
+            if isinstance(version, dict) and version.get("fid") == active
+        ]
         broker = await handler.api("GET", f"/api/brokers/{broker_id}")
         record["broker"] = {
             "name": broker.get("name"),
@@ -1927,7 +2727,10 @@ def _expr_comparisons(node, found=None):
                             if isinstance(o, str) and o.startswith("$")
                         ]
                         # Two fields of the same alert is what $expr is for.
-                        if len(fields) == 1:
+                        if (
+                            len(fields) == 1
+                            and sum(bool(_field_paths(o)) for o in operands) == 1
+                        ):
                             found.append((fields[0], op, operands))
             _expr_comparisons(value, found)
     elif isinstance(node, list):
@@ -1943,17 +2746,104 @@ def _as_query_operator(field, op, operands):
     return json.dumps({field: {op: value}})
 
 
+_ARITHMETIC = ("$subtract", "$add", "$multiply", "$divide", "$abs", "$mod")
+_ELEMENT_OPERATORS = ("$filter", "$map", "$reduce")
+# Which operand a comparison lets through when it is null.
+_NULL_PASSES_AT = {"$lt": 0, "$lte": 0, "$gt": 1, "$gte": 1}
+_REQUIRING = ("$exists", "$gt", "$gte", "$lt", "$lte", "$eq", "$in")
+
+
+def _field_paths(node):
+    if isinstance(node, str):
+        return [node[1:]] if node.startswith("$") and not node.startswith("$$") else []
+    if isinstance(node, dict):
+        node = list(node.values())
+    if isinstance(node, list):
+        return [path for item in node for path in _field_paths(item)]
+    return []
+
+
+def _expr_operand_pairs(node, in_expr=False):
+    """Every comparison inside an `$expr`, as (op, operands)."""
+    if isinstance(node, dict):
+        for key, value in node.items():
+            if in_expr and key in _COMPARISONS and isinstance(value, list):
+                if len(value) == 2:
+                    yield key, value
+            elif key not in _ELEMENT_OPERATORS:
+                yield from _expr_operand_pairs(value, in_expr or key == "$expr")
+    elif isinstance(node, list):
+        for item in node:
+            yield from _expr_operand_pairs(item, in_expr)
+
+
+def _unguarded_arithmetic(pipeline):
+    """Arithmetic on fields compared inside `$expr` so that a missing field passes.
+
+    Arithmetic on a missing field is null, and null sorts below every number:
+    `{"$lte": [{"$subtract": ["$candidate.jd", "$first_jd"]}, 6]}` keeps every
+    alert that has no first_jd. It is safe once one of its fields is required by
+    a query operator or by a comparison that a null fails.
+    """
+    required = set()
+
+    def require(node):
+        if isinstance(node, dict):
+            for key, value in node.items():
+                if (
+                    not key.startswith("$")
+                    and isinstance(value, dict)
+                    and any(
+                        op in value and value[op] is not None and value[op] is not False
+                        for op in _REQUIRING
+                    )
+                ):
+                    required.add(key)
+                require(value)
+        elif isinstance(node, list):
+            for item in node:
+                require(item)
+
+    require(pipeline)
+    pairs = list(_expr_operand_pairs(pipeline))
+    for op, operands in pairs:
+        required.update(_field_paths(operands[1 - _NULL_PASSES_AT[op]]))
+
+    found = []
+    for op, operands in pairs:
+        side = operands[_NULL_PASSES_AT[op]]
+        if (
+            isinstance(side, dict)
+            and any(key in _ARITHMETIC for key in side)
+            and "$ifNull" not in json.dumps(side)
+        ):
+            fields = _field_paths(side)
+            if fields and not required.intersection(fields):
+                found.append((fields, op, operands))
+    return found
+
+
 def _reject_expr_comparisons(pipeline):
     offenders = _expr_comparisons(pipeline)
-    if not offenders:
-        return
-    rewrites = ", ".join(_as_query_operator(*o) for o in offenders[:3])
-    raise ToolError(
-        "This pipeline compares a field inside $expr, which matches every alert "
-        "where the field is missing rather than skipping it, so the cut keeps "
-        "what it was written to exclude. Write it as a query operator instead: "
-        f"{rewrites}. Reserve $expr for comparing two fields of the same alert."
-    )
+    if offenders:
+        rewrites = ", ".join(_as_query_operator(*o) for o in offenders[:3])
+        raise ToolError(
+            "This pipeline compares a field inside $expr, which matches every alert "
+            "where the field is missing rather than skipping it, so the cut keeps "
+            "what it was written to exclude. Write it as a query operator instead: "
+            f"{rewrites}. Reserve $expr for comparing two fields of the same alert."
+        )
+    unguarded = _unguarded_arithmetic(pipeline)
+    if unguarded:
+        fields, op, _ = unguarded[0]
+        raise ToolError(
+            f"This pipeline compares arithmetic on {', '.join(fields)} with {op} "
+            "inside $expr. Where one of those fields is missing the arithmetic is "
+            f"null, which passes {op}, so the cut keeps what it was written to "
+            "exclude. Require the field that can be missing with a query operator "
+            f'in the same $match, e.g. {{"{fields[-1]}": {{"$exists": true}}}}, or '
+            "wrap it in $ifNull."
+        )
 
 
 def _iso_for_jd(jd):
@@ -2007,6 +2897,36 @@ async def convert_time(handler, args):
     }
 
 
+SORTED_PREVIEW_FIELDS = (
+    "objectId",
+    "candid",
+    "candidate.jd",
+    "candidate.ra",
+    "candidate.dec",
+    "candidate.magpsf",
+    "candidate.sigmapsf",
+    "candidate.band",
+    "candidate.drb",
+    "candidate.reliability",
+    "candidate.ndethist",
+)
+
+
+def _with_sorted_preview_fields(pipeline, sort_by):
+    """End a sorted preview on a few fields per alert, so a full page fits."""
+    if (
+        not isinstance(pipeline, list)
+        or sort_by == "candidate"
+        or (pipeline and "$project" in pipeline[-1])
+    ):
+        return pipeline
+    fields = dict.fromkeys((*SORTED_PREVIEW_FIELDS, sort_by), 1)
+    return [*pipeline, {"$project": fields}]
+
+
+MAX_PROBED_NIGHTS = 31
+
+
 @tool(
     "run_broker_filter",
     "Preview which alerts a pipeline passes, without saving anything. The way "
@@ -2014,16 +2934,23 @@ async def convert_time(handler, args):
     "here will pass nothing in production. Returns a count on its own, which "
     "is what to tune a threshold against; a count of 0 comes with "
     "window_has_alerts, false when the stream has no alerts at all in the "
-    "window, which no cut explains. Pass sort_by to get the alerts "
-    "themselves. A pipeline broker needs both start_jd and end_jd. Pass dateobs "
-    "to bound the search by a GCN event's credible region, as the crossmatch "
-    "service does; a counterpart filter previewed without it runs against the "
-    "whole sky and passes far more than it would in production.",
+    f"window, which no cut explains. A window of up to {MAX_PROBED_NIGHTS} "
+    "nights says how many of them hold any alert, lists the empty ones, and "
+    "divides count_per_night by the nights with alerts only: a survey that "
+    "sent nothing for a few nights is not a low rate. Pass sort_by to get the alerts "
+    "themselves, each with its main candidate fields unless the pipeline ends "
+    "in its own $project. A pipeline broker needs both start_jd and end_jd, "
+    "unless object_ids is given. "
+    "Pass dateobs to bound the search by a GCN event's credible region, as the "
+    "crossmatch service does; a counterpart filter previewed without it runs "
+    "against the whole sky and passes far more than it would in production.",
     {
         "broker_id": _prop("integer", "Broker ID."),
         "pipeline": _prop(
             "array",
-            "The aggregation pipeline to run, as a list of stages.",
+            "The aggregation pipeline to run, as a list of stages with at least "
+            "one $match. It runs on each alert alone: $group, $unwind and "
+            "$lookup are rejected.",
             items={"type": "object"},
         ),
         "sort_by": _prop(
@@ -2044,7 +2971,23 @@ async def convert_time(handler, args):
             "recent day, which is usually what you want.",
         ),
         "end_jd": _prop("number", "Latest alert JD. Defaults to now."),
-        "limit": _prop("integer", "Maximum alerts to return."),
+        "object_ids": _prop(
+            "array",
+            "Objects to run the pipeline on, over every alert they ever had "
+            "when start_jd and end_jd are left out: the way to check whether "
+            "a filter would have found known transients. With sort_by "
+            "candidate.jd and sort_order Ascending, the first passing alerts "
+            "come first.",
+            items={"type": "string"},
+            maxItems=100,
+        ),
+        "limit": _prop("integer", "Maximum alerts to return (default 50)."),
+        "propose": _prop(
+            "boolean",
+            "Set on the preview of the pipeline you recommend: the app offers "
+            "it under your answer as a filter to create. Leave it off on "
+            "comparison previews.",
+        ),
         "dateobs": _prop(
             "string",
             "GCN event whose credible region bounds the search, e.g. "
@@ -2061,11 +3004,21 @@ async def convert_time(handler, args):
 )
 async def run_broker_filter(handler, args):
     broker_id = args.pop("broker_id")
+    args.pop("propose", None)
     _reject_expr_comparisons(args.get("pipeline"))
+    if args.get("sort_by"):
+        args.setdefault("limit", 50)
+        args["pipeline"] = _with_sorted_preview_fields(
+            args.get("pipeline"), args["sort_by"]
+        )
     # A window nobody chose is the last day, rather than one guessed from
     # memory: a stale JD is rejected by the broker as an opaque 400, and the
     # caller cannot tell that from a pipeline that matches nothing.
-    if args.get("end_jd") is None and args.get("start_jd") is None:
+    if (
+        args.get("end_jd") is None
+        and args.get("start_jd") is None
+        and not args.get("object_ids")
+    ):
         from astropy.time import Time
 
         now = Time.now().jd
@@ -2075,33 +3028,76 @@ async def run_broker_filter(handler, args):
         "POST", f"/api/brokers/{broker_id}/filter/test", body=args
     )
     if (
-        isinstance(result, dict)
-        and result.get("count") == 0
-        and not args.get("sort_by")
+        args.get("sort_by")
+        and isinstance(result, dict)
+        and len(result.get("results") or []) >= args["limit"]
     ):
-        try:
-            probe = await handler.api(
-                "POST",
-                f"/api/brokers/{broker_id}/filter/test",
-                body={
-                    **args,
-                    "pipeline": [{"$match": {}}],
-                    "unsorted": True,
-                    "limit": 1,
-                },
+        result["results_cut_at_limit"] = (
+            f"Only the first {args['limit']} by {args['sort_by']}: more alerts "
+            "may pass. Count them without sort_by, and do not take these as "
+            "every value a field takes in the window."
+        )
+    start_jd, end_jd = args.get("start_jd"), args.get("end_jd")
+    if (
+        not isinstance(result, dict)
+        or start_jd is None
+        or end_jd is None
+        or args.get("object_ids")
+    ):
+        return result
+    quiet = await _quiet_nights(handler, broker_id, args)
+    if result.get("count") == 0 or result.get("results") == []:
+        if quiet is not None:
+            result["window_has_alerts"] = len(quiet) < _days(start_jd, end_jd)
+        else:
+            try:
+                result["window_has_alerts"] = await _stream_has_alerts(
+                    handler, broker_id, args, start_jd, end_jd
+                )
+            except APIError:
+                pass
+    return _with_window(result, start_jd, end_jd, quiet)
+
+
+def _days(start_jd, end_jd):
+    return math.ceil(round(float(end_jd) - float(start_jd), 3))
+
+
+async def _stream_has_alerts(handler, broker_id, args, start_jd, end_jd):
+    probe = await handler.api(
+        "POST",
+        f"/api/brokers/{broker_id}/filter/test",
+        body={
+            **args,
+            "pipeline": [{"$match": {}}],
+            "unsorted": True,
+            "limit": 1,
+            "start_jd": start_jd,
+            "end_jd": end_jd,
+        },
+    )
+    return bool(isinstance(probe, dict) and probe.get("results"))
+
+
+async def _quiet_nights(handler, broker_id, args):
+    start, end = float(args["start_jd"]), float(args["end_jd"])
+    days = _days(start, end)
+    if not 0 < days <= MAX_PROBED_NIGHTS:
+        return None
+    starts = [start + day for day in range(days)]
+    try:
+        found = await asyncio.gather(
+            *(
+                _stream_has_alerts(handler, broker_id, args, lo, min(lo + 1, end))
+                for lo in starts
             )
-            result = {
-                **result,
-                "window_has_alerts": bool(
-                    isinstance(probe, dict) and probe.get("results")
-                ),
-            }
-        except APIError:
-            pass
-    return _with_window(result, args.get("start_jd"), args.get("end_jd"))
+        )
+    except APIError:
+        return None
+    return [lo for lo, has_alerts in zip(starts, found) if not has_alerts]
 
 
-def _with_window(result, start_jd, end_jd):
+def _with_window(result, start_jd, end_jd, quiet=None):
     """State the window the count covers, in days and in dates.
 
     A count means nothing without the span it was taken over, and the span is
@@ -2120,8 +3116,14 @@ def _with_window(result, start_jd, end_jd):
         "start": _iso_for_jd(start_jd),
         "end": _iso_for_jd(end_jd),
     }
-    if nights > 0 and isinstance(result.get("count"), int):
-        window["count_per_night"] = round(result["count"] / nights, 2)
+    per_night = nights
+    if quiet is not None:
+        per_night = _days(start_jd, end_jd) - len(quiet)
+        window["nights_with_alerts"] = per_night
+        if quiet:
+            window["nights_without_alerts"] = [_iso_for_jd(jd) for jd in quiet]
+    if per_night > 0 and isinstance(result.get("count"), int):
+        window["count_per_night"] = round(result["count"] / per_night, 2)
     return {**result, "window": window}
 
 
@@ -2162,7 +3164,10 @@ async def preview_lasair_filter(handler, args):
     "post_broker_filter_version",
     "Add a version to a broker filter, from a compiled pipeline. The new "
     "version is not active until activate_broker_filter_version is called with "
-    "the fid this returns.",
+    "the fid this returns. The first version of a filter is its active_fid, but "
+    "active says whether the filter runs at all. Also says whether the broker's "
+    "required terminal $project was appended, and whether the version opens as "
+    "blocks in the filter builder, which needs a filters tree.",
     {
         "broker_id": _prop("integer", "Broker ID."),
         "filter_id": _prop("integer", "Filter ID."),
@@ -2192,13 +3197,35 @@ async def post_broker_filter_version(handler, args):
     record = await handler.api("GET", f"/api/brokers/{broker_id}/filters/{filter_id}")
     versions = _versions(record)
     fid = versions[-1][0] if versions else None
-    boom = ((record or {}).get("altdata") or {}).get("boom") or {}
+    altdata = (record or {}).get("altdata") or {}
+    boom = altdata.get("boom") or {}
+    stored = _stages(versions[-1][1]) if versions else []
+    sent = _stages(args.get("altdata"))
+    trees = {
+        tree.get("fid"): tree.get("version")
+        for tree in altdata.get("filters") or []
+        if isinstance(tree, dict)
+    }
     return {
         "id": (result or {}).get("id", filter_id),
         "fid": fid,
         "active_fid": (record or {}).get("active_fid"),
+        "active": (record or {}).get("active"),
         "validation": (boom.get("validations") or {}).get(fid),
+        "project_appended": bool(stored)
+        and "$project" in stored[-1]
+        and not (sent and "$project" in sent[-1]),
+        "opens_as_blocks": bool(trees.get(fid)),
     }
+
+
+def _stages(pipeline):
+    if isinstance(pipeline, str):
+        try:
+            pipeline = json.loads(pipeline)
+        except ValueError:
+            return []
+    return [stage for stage in pipeline or [] if isinstance(stage, dict)]
 
 
 @tool(
@@ -2232,6 +3259,10 @@ async def validate_broker_filter_version(handler, args):
         "filter_id": _prop("integer", "Filter ID."),
         "active_fid": _prop("string", "Version (fid) to activate."),
         "active": _prop("boolean", "Whether the filter itself is active."),
+        "autosave": _prop(
+            "boolean",
+            "Whether the alerts that pass are saved as sources to the filter's group.",
+        ),
     },
     required=("broker_id", "filter_id", "active_fid"),
     passthrough="PATCH /api/brokers/{broker_id}/filters/{filter_id}",
@@ -2241,6 +3272,8 @@ async def activate_broker_filter_version(handler, args):
     broker_id = args.pop("broker_id")
     filter_id = args.pop("filter_id")
     args.setdefault("active", True)
+    if "autosave" in args:
+        args["autoSave"] = args.pop("autosave")
     return await handler.api(
         "PATCH", f"/api/brokers/{broker_id}/filters/{filter_id}", body=args
     )
@@ -2281,6 +3314,520 @@ async def post_group(handler, args):
 )
 async def post_filter(handler, args):
     return await handler.api("POST", "/api/filters", body=args)
+
+
+@tool(
+    "search_literature",
+    "Search and filter astronomy preprints (arXiv astro-ph) and Valency Hub "
+    "papers via Valency Bond MCP. Supports semantic, abstract-keyword, and "
+    "title search as well as date-range, author, category, citation-sort, and "
+    "Valency Hub filtering. Omit query to browse by author or date range.",
+    {
+        "query": _prop(
+            "string",
+            "Optional natural-language topic, title keywords, or object "
+            "designation. Omit when filtering solely by author or date range.",
+        ),
+        "mode": _prop(
+            "string",
+            "Search mode when query is given: 'semantic' (default), 'keyword' "
+            "(abstract/full-text), or 'title'.",
+            enum=["semantic", "keyword", "title"],
+        ),
+        "start_date": _prop(
+            "string",
+            "Filter papers published on or after this date (YYYY, YYYY-MM, or YYYY-MM-DD).",
+        ),
+        "end_date": _prop(
+            "string",
+            "Filter papers published on or before this date (YYYY, YYYY-MM, or YYYY-MM-DD).",
+        ),
+        "author": _prop(
+            "string",
+            "Restrict results to papers matching this author name (combinable with query).",
+        ),
+        "category": _prop(
+            "string",
+            "Optional arXiv category filter (e.g. 'astro-ph', 'astro-ph.HE', "
+            "'astro-ph.SR', 'astro-ph.GA', 'astro-ph.CO', 'gr-qc', or 'all').",
+        ),
+        "sort_by": _prop(
+            "string",
+            "Result ordering: 'relevance' (default) or 'citations'.",
+            enum=["relevance", "citations"],
+        ),
+        "limit": _prop(
+            "integer",
+            "Maximum number of papers to return (1-25, default 5).",
+            minimum=1,
+            maximum=25,
+        ),
+        "hub_works_only": _prop(
+            "boolean",
+            "If true, restrict results to Valency Hub works.",
+        ),
+        "include_abstract": _prop(
+            "boolean",
+            "Include paper abstracts in the results (default true).",
+        ),
+    },
+    available=valency_search_enabled,
+)
+async def search_literature(handler, args):
+    if not any(
+        args.get(k)
+        for k in (
+            "query",
+            "author",
+            "start_date",
+            "end_date",
+            "category",
+            "hub_works_only",
+        )
+    ):
+        raise ToolError(
+            "Provide at least one of query, author, start_date, end_date, "
+            "category, or hub_works_only."
+        )
+    query = {
+        "search": True,
+        "q": args.get("query"),
+        "mode": args.get("mode", "semantic"),
+        "startDate": args.get("start_date"),
+        "endDate": args.get("end_date"),
+        "author": args.get("author"),
+        "category": args.get("category"),
+        "sortBy": args.get("sort_by", "relevance"),
+        "limit": args.get("limit", 5),
+        "hubOnly": bool(args.get("hub_works_only", False)),
+        "includeAbstract": bool(args.get("include_abstract", True)),
+    }
+    return await handler.api("GET", "/api/internal/paper_corner", query=query)
+
+
+@tool(
+    "find_similar_papers",
+    "Find astronomy preprints and Valency Hub papers semantically similar to "
+    "a given paper ID (e.g., an arXiv ID like '2211.16530' or a DOI) via "
+    "Valency Bond MCP, optionally restricted to a date range.",
+    {
+        "paper_id": _prop(
+            "string",
+            "Seed paper identifier (e.g., arXiv ID '2211.16530' or DOI).",
+        ),
+        "start_date": _prop(
+            "string",
+            "Optional start date filter (YYYY, YYYY-MM, or YYYY-MM-DD).",
+        ),
+        "end_date": _prop(
+            "string",
+            "Optional end date filter (YYYY, YYYY-MM, or YYYY-MM-DD).",
+        ),
+        "limit": _prop(
+            "integer",
+            "Maximum number of similar papers to return (1-25, default 5).",
+            minimum=1,
+            maximum=25,
+        ),
+        "include_abstract": _prop(
+            "boolean",
+            "Include paper abstracts in the results (default true).",
+        ),
+    },
+    required=("paper_id",),
+    available=valency_search_enabled,
+)
+async def find_similar_papers(handler, args):
+    query = {
+        "similarTo": args["paper_id"],
+        "startDate": args.get("start_date"),
+        "endDate": args.get("end_date"),
+        "limit": args.get("limit", 5),
+        "includeAbstract": bool(args.get("include_abstract", True)),
+    }
+    return await handler.api("GET", "/api/internal/paper_corner", query=query)
+
+
+@tool(
+    "get_citing_papers",
+    "Retrieve papers citing a given paper ID (e.g., arXiv ID '2211.16530' or "
+    "DOI) via Valency Bond MCP, ordered by citation count or publication year.",
+    {
+        "paper_id": _prop(
+            "string",
+            "Cited paper identifier (e.g., arXiv ID '2211.16530' or DOI).",
+        ),
+        "sort_by": _prop(
+            "string",
+            "Sort order: 'citations' (default), 'year' (newest first), or 'year_asc'.",
+            enum=["citations", "year", "year_asc"],
+        ),
+        "limit": _prop(
+            "integer",
+            "Maximum number of citing papers to return (1-25, default 10).",
+            minimum=1,
+            maximum=25,
+        ),
+    },
+    required=("paper_id",),
+    available=valency_search_enabled,
+)
+async def get_citing_papers(handler, args):
+    query = {
+        "citing": args["paper_id"],
+        "sortBy": args.get("sort_by", "citations"),
+        "limit": args.get("limit", 10),
+    }
+    return await handler.api("GET", "/api/internal/paper_corner", query=query)
+
+
+@tool(
+    "search_skyportal_openapi",
+    "Search the published SkyPortal API reference, including write operations. "
+    "Use keywords to find a route, an exact method and path for operation "
+    "details, or an exact schema name for its definition. This tool reads "
+    "documentation only.",
+    {
+        "query": _prop(
+            "string",
+            "Keywords, an OpenAPI schema name, or a route such as "
+            "GET /api/telescope/{telescope_id}.",
+            minLength=1,
+            maxLength=300,
+        ),
+        "limit": _prop(
+            "integer", "Maximum matches per category.", minimum=1, maximum=8
+        ),
+    },
+    required=("query",),
+)
+async def search_skyportal_openapi(handler, args):
+    document = await asyncio.to_thread(public_reference)
+    return search_reference(document, args["query"], int(args.get("limit", 5)))
+
+
+def _api_read_by_id(route, id_parameter, fields):
+    return {
+        "path": lambda params: f"{route}/{int(params[id_parameter])}",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                id_parameter: {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 2_147_483_647,
+                },
+            },
+            "required": [id_parameter],
+            "additionalProperties": False,
+        },
+        "fields": fields,
+    }
+
+
+API_READ_OPERATIONS = {
+    "telescope.get": _api_read_by_id(
+        "/api/telescope",
+        "telescope_id",
+        (
+            "id",
+            "name",
+            "nickname",
+            "lat",
+            "lon",
+            "elevation",
+            "diameter",
+            "fixed_location",
+            "robotic",
+        ),
+    ),
+    "instrument.get": _api_read_by_id(
+        "/api/instrument",
+        "instrument_id",
+        ("id", "name", "type", "band", "telescope_id", "filters"),
+    ),
+    "stream.get": _api_read_by_id(
+        "/api/streams", "stream_id", ("id", "name", "auto_join")
+    ),
+    "taxonomy.get": _api_read_by_id(
+        "/api/taxonomy", "taxonomy_id", ("id", "name", "version", "isLatest")
+    ),
+}
+
+
+@tool(
+    "read_skyportal_api",
+    "Look up metadata using an approved SkyPortal API read. Supported "
+    "operations are telescope.get (telescope_id), instrument.get (instrument_id), "
+    "stream.get (stream_id), and taxonomy.get (taxonomy_id).",
+    {
+        "operation": _prop("string", "API operation", enum=list(API_READ_OPERATIONS)),
+        "parameters": {
+            "type": "object",
+            "description": "Parameters for the selected operation.",
+            "anyOf": [spec["parameters"] for spec in API_READ_OPERATIONS.values()],
+        },
+    },
+    required=("operation", "parameters"),
+)
+async def read_skyportal_api(handler, args):
+    if not isinstance(handler.current_user, Token):
+        raise ToolError("API reads require a SkyPortal API token.")
+
+    operation = args["operation"]
+    spec = API_READ_OPERATIONS[operation]
+    parameters = args["parameters"]
+    validator = jsonschema.Draft202012Validator(spec["parameters"])
+    if not validator.is_valid(parameters):
+        raise ToolError(f"Invalid parameters for {operation}.")
+
+    # A worker crash must still leave a record of the attempted read.
+    started = time.monotonic()
+    async with new_async_session() as session:
+        audit = MCPAPIReadAudit(
+            user_id=handler.current_user.created_by_id,
+            operation=operation,
+            parameters=parameters,
+            outcome="started",
+        )
+        session.add(audit)
+        await session.flush()
+        audit_id = audit.id
+        await session.commit()
+
+    status = None
+    try:
+        data = await handler.api(
+            "GET",
+            spec["path"](parameters),
+            follow_redirects=False,
+            request_timeout=15,
+        )
+        status = 200
+        if not isinstance(data, dict):
+            raise ToolError("Expected a JSON object.")
+        result = {field: data[field] for field in spec["fields"] if field in data}
+    except APIError as exc:
+        status = exc.status
+        outcome = "api_error"
+    except Exception as exc:
+        log(f"API read audit {audit_id} failed with {type(exc).__name__}")
+        outcome = "error"
+    else:
+        outcome = "success"
+
+    async with new_async_session() as session:
+        await session.execute(
+            sa.update(MCPAPIReadAudit)
+            .where(MCPAPIReadAudit.id == audit_id)
+            .values(
+                outcome=outcome,
+                http_status=status,
+                duration_ms=int((time.monotonic() - started) * 1000),
+            )
+        )
+        await session.commit()
+
+    if outcome != "success":
+        detail = f"HTTP {status}" if outcome == "api_error" else "request failed"
+        raise ToolError(f"{operation}: {detail} (audit {audit_id}).")
+    return {"data": result, "audit_id": audit_id}
+
+
+def _compact_valency_draft_result(result: dict) -> dict:
+    """Return a concise co-author payload without multi-megabyte archive blobs."""
+    if not isinstance(result, dict):
+        return {}
+    facts = result.get("facts") or {}
+    return {
+        "title": (result.get("draft") or {}).get("title"),
+        "abstract": (result.get("draft") or {}).get("abstract"),
+        "sections": (result.get("draft") or {}).get("sections"),
+        "keywords": (result.get("draft") or {}).get("keywords"),
+        "version_notes": (result.get("draft") or {}).get("version_notes"),
+        "draft_mode": (result.get("draft") or {}).get("draft_mode"),
+        "verification": result.get("verification"),
+        "figures_included": {
+            "cutout": bool(result.get("has_cutout_plot")),
+            "lightcurve": bool(result.get("has_lightcurve_plot")),
+            "multiwavelength_lc": bool(result.get("has_multiwavelength_lc")),
+            "broadband_sed": bool(result.get("has_broadband_sed")),
+            "spectra": bool(result.get("has_spectra_plot")),
+            "phase_space": bool(result.get("has_phase_space_plot")),
+            "sample_grid": bool(result.get("has_sample_grid")),
+            "analysis_plots": int(result.get("analysis_plot_count") or 0),
+        },
+        "facts_lines": (facts.get("facts_lines") or [])[:45],
+        "cli_command": result.get("cli_command"),
+        "filename": result.get("filename"),
+        "size_bytes": result.get("size_bytes"),
+    }
+
+
+@tool(
+    "prepare_valency_draft",
+    "Prepare a read-only, publication-ready Valency Hub AstroNote / Research Note "
+    "draft for a SkyPortal source, complete with verified photometric diagnostics, "
+    "rest-frame blackbody SED fits, host/catalog context, SkyPortal fitter outputs "
+    "with plausibility checks, optional Valency Bond analog literature, figures, "
+    "and automated claim-to-fact verification. Does not submit or modify any records.",
+    {
+        "obj_id": _prop(
+            "string", "SkyPortal source / object ID (e.g. 'ZTF22aaajecp')."
+        ),
+        "include_literature": _prop(
+            "boolean",
+            "Include direct and physical-analog papers via Valency Bond (default true).",
+        ),
+        "analog_query": _prop(
+            "string",
+            "Optional physical-analog literature query (e.g. 'relativistic jetted TDE').",
+        ),
+        "author_notes": _prop(
+            "string",
+            "Optional astronomer guidance or emphasis to incorporate into the draft.",
+        ),
+        "include_cutout_plot": _prop(
+            "boolean",
+            "Render discovery triplet + archival host cutout figure (default true).",
+        ),
+        "include_color_panel": _prop(
+            "boolean",
+            "Include quasi-simultaneous g-r / r-i color subpanel on the light curve (default true).",
+        ),
+        "include_phase_space_plot": _prop(
+            "boolean",
+            "Include luminosity-timescale phase-space comparison figure (default true).",
+        ),
+        "use_assistant": _prop(
+            "boolean",
+            "Use SkyPortal Assistant LLM for prose synthesis; false uses deterministic template (default true).",
+        ),
+        "target_work_id": _prop(
+            "string",
+            "Optional Valency work UUID/permalink if preparing a revision of an existing paper.",
+        ),
+    },
+    required=("obj_id",),
+    writes=True,
+)
+async def prepare_valency_draft(handler, args):
+    obj_id = quote(args["obj_id"], safe="")
+    payload = {
+        "action": "draft",
+        "include_literature": bool(args.get("include_literature", True)),
+        "include_cutout_plot": bool(args.get("include_cutout_plot", True)),
+        "include_color_panel": bool(args.get("include_color_panel", True)),
+        "include_phase_space_plot": bool(args.get("include_phase_space_plot", True)),
+        "use_assistant": bool(args.get("use_assistant", True)),
+    }
+    if args.get("analog_query"):
+        payload["analog_query"] = str(args["analog_query"])
+    if args.get("author_notes"):
+        payload["author_notes"] = str(args["author_notes"])
+    if args.get("target_work_id"):
+        payload["target_work_id"] = str(args["target_work_id"])
+    res = await handler.api("POST", f"/api/sources/{obj_id}/valency", body=payload)
+    return _compact_valency_draft_result(res)
+
+
+@tool(
+    "prepare_gcn_valency_draft",
+    "Prepare a read-only Valency Hub multi-messenger follow-up report draft for "
+    "a SkyPortal GCN event, summarizing localization areas/distance, follow-up "
+    "observation plans, and vetted optical counterpart candidates. Does not submit.",
+    {
+        "dateobs": _prop(
+            "string",
+            "GCN event dateobs ISO timestamp (e.g. '2024-04-22T21:35:13').",
+        ),
+        "include_rejected": _prop(
+            "boolean",
+            "Include rejected optical candidates and rejection explanations (default true).",
+        ),
+        "include_literature": _prop(
+            "boolean",
+            "Include related literature via Valency Bond (default false).",
+        ),
+        "author_notes": _prop(
+            "string",
+            "Optional guidance or emphasis to incorporate into the report.",
+        ),
+        "use_assistant": _prop(
+            "boolean",
+            "Use SkyPortal Assistant LLM for prose synthesis (default true).",
+        ),
+    },
+    required=("dateobs",),
+)
+async def prepare_gcn_valency_draft(handler, args):
+    dateobs = quote(args["dateobs"], safe=":")
+    payload = {
+        "action": "draft",
+        "include_rejected": bool(args.get("include_rejected", True)),
+        "include_literature": bool(args.get("include_literature", False)),
+        "use_assistant": bool(args.get("use_assistant", True)),
+    }
+    if args.get("author_notes"):
+        payload["author_notes"] = str(args["author_notes"])
+    res = await handler.api("POST", f"/api/gcn_event/{dateobs}/valency", body=payload)
+    return _compact_valency_draft_result(res)
+
+
+@tool(
+    "prepare_group_valency_draft",
+    "Prepare a read-only Valency Hub sample digest paper draft for a SkyPortal "
+    "group, summarizing population demographics, object catalog, and a comparative "
+    "multi-object light-curve grid. Does not submit.",
+    {
+        "group_id": _prop("integer", "Numeric SkyPortal group ID."),
+        "start_date": _prop(
+            "string", "Optional ISO start date filter on Source.saved_at."
+        ),
+        "end_date": _prop("string", "Optional ISO end date filter on Source.saved_at."),
+        "max_sources": _prop(
+            "integer",
+            "Maximum number of recent sources to include (1-30, default 12).",
+            minimum=1,
+            maximum=30,
+        ),
+        "classification_filter": _prop(
+            "string",
+            "Optional classification substring filter (e.g. 'SN Ia', 'TDE').",
+        ),
+        "include_sample_grid": _prop(
+            "boolean",
+            "Render comparative multi-object light-curve grid figure (default true).",
+        ),
+        "include_literature": _prop(
+            "boolean",
+            "Include related sample literature via Valency Bond (default false).",
+        ),
+        "author_notes": _prop(
+            "string",
+            "Optional guidance or emphasis to incorporate into the digest.",
+        ),
+        "use_assistant": _prop(
+            "boolean",
+            "Use SkyPortal Assistant LLM for prose synthesis (default true).",
+        ),
+    },
+    required=("group_id",),
+)
+async def prepare_group_valency_draft(handler, args):
+    group_id = int(args["group_id"])
+    payload = {
+        "action": "draft",
+        "max_sources": int(args.get("max_sources", 12)),
+        "include_sample_grid": bool(args.get("include_sample_grid", True)),
+        "include_literature": bool(args.get("include_literature", False)),
+        "use_assistant": bool(args.get("use_assistant", True)),
+    }
+    for key in ("start_date", "end_date", "classification_filter", "author_notes"):
+        if args.get(key):
+            payload[key] = str(args[key])
+    res = await handler.api("POST", f"/api/groups/{group_id}/valency", body=payload)
+    return _compact_valency_draft_result(res)
 
 
 def _encode_query(query):
@@ -2531,6 +4078,7 @@ class MCPHandler(BaseHandler):
                         for k in ("name", "description", "inputSchema", "annotations")
                     }
                     for t in TOOLS.values()
+                    if t["available"] is None or t["available"](self.cfg)
                 ],
                 "ttlMs": LIST_TTL_MS,
                 "cacheScope": "public",
@@ -2573,25 +4121,41 @@ class MCPHandler(BaseHandler):
     def _tool_result(text, is_error=False):
         return {"content": [{"type": "text", "text": text}], "isError": is_error}
 
-    async def api(self, method, path, query=None, body=None):
+    async def api(
+        self,
+        method,
+        path,
+        query=None,
+        body=None,
+        *,
+        follow_redirects=True,
+        request_timeout=300,
+    ):
         """Call the REST API through the local server with the caller's token.
 
         Returns the response's `data` on success; raises APIError otherwise.
         """
-        url = f"http://localhost:{self.cfg['ports.app']}{path}"
         if query:
-            url += "?" + _encode_query(query)
-        request = HTTPRequest(
-            url,
-            method=method,
-            headers={
-                "Authorization": self.request.headers["Authorization"],
-                "Content-Type": "application/json",
-            },
-            body=json.dumps(body) if body is not None else None,
-            request_timeout=300,
-        )
-        response = await AsyncHTTPClient().fetch(request, raise_error=False)
+            path += "?" + _encode_query(query)
+        urls = app_worker_urls(path)
+        for url in urls:
+            request = HTTPRequest(
+                url,
+                method=method,
+                headers={
+                    "Authorization": self.request.headers["Authorization"],
+                    "Content-Type": "application/json",
+                },
+                body=json.dumps(body) if body is not None else None,
+                follow_redirects=follow_redirects,
+                request_timeout=request_timeout,
+            )
+            try:
+                response = await AsyncHTTPClient().fetch(request, raise_error=False)
+                break
+            except ConnectionRefusedError:
+                if url == urls[-1]:
+                    raise
         try:
             payload = json.loads(response.body or b"")
         except ValueError:

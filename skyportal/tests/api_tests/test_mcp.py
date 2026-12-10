@@ -1,10 +1,14 @@
+import ast
 import asyncio
 import base64
+import inspect
 import json
 import uuid
 
 import pytest
+import sqlalchemy as sa
 
+from baselayer.app.models import new_session
 from skyportal.handlers.mcp import (
     TOOLS,
     ToolError,
@@ -15,7 +19,9 @@ from skyportal.handlers.mcp import (
     _reject_expr_comparisons,
     _versions,
 )
-from skyportal.tests import cfg, session
+from skyportal.models import DBSession, GcnEvent, MCPAPIReadAudit
+from skyportal.tests import api, cfg, session
+from skyportal.tests.fixtures import AllocationFactory, InstrumentFactory
 
 VERSION = "2026-07-28"
 META = "io.modelcontextprotocol/"
@@ -121,6 +127,8 @@ def test_mcp_tools_list(view_only_token):
     names = [t["name"] for t in result["tools"]]
     assert set(names) == {
         "get_sources",
+        "read_skyportal_api",
+        "search_skyportal_openapi",
         "post_source",
         "get_photometry",
         "post_photometry",
@@ -132,14 +140,25 @@ def test_mcp_tools_list(view_only_token):
         "get_analyses",
         "get_analysis",
         "get_classifications",
+        "get_tns_submissions",
+        "get_tns_classification_reports",
         "run_analysis",
         "get_comments",
         "post_comment",
         "get_gcn_events",
         "get_gcn_event",
+        "get_localization_offsets",
+        "get_gcn_circulars",
+        "get_gcn_circular",
         "get_gcn_event_extractions",
         "get_gcn_event_comments",
         "post_gcn_event_comment",
+        "get_publication_reports",
+        "get_curated_references",
+        "check_publication_draft",
+        "draft_or_review_gcn_circular",
+        "draft_or_review_source_report",
+        "review_tns_submission",
         "get_observation_plan_allocations",
         "get_observation_plan_form",
         "post_observation_plan",
@@ -161,17 +180,20 @@ def test_mcp_tools_list(view_only_token):
         "post_filter",
         "list_brokers",
         "get_broker_alerts",
+        "get_broker_alerts_at_positions",
         "get_broker_alert_photometry",
         "crossmatch_broker_catalogs",
         "crossmatch_catalogs",
         "resolve_catalog_object",
-        "crossmatch_skyportal_catalogs",
         "find_objects_at_position",
         "get_workflow_help",
         "prepare_source_group_save",
         "get_groups",
         "list_forced_photometry_allocations",
         "get_forced_photometry_request",
+        "prepare_valency_draft",
+        "prepare_gcn_valency_draft",
+        "prepare_group_valency_draft",
     }
     tools = {t["name"]: t for t in result["tools"]}
     for t in tools.values():
@@ -184,6 +206,8 @@ def test_mcp_tools_list(view_only_token):
         "filter",
         "magsys",
     ]
+    assert tools["read_skyportal_api"]["annotations"]["readOnlyHint"] is True
+    assert tools["search_skyportal_openapi"]["annotations"]["readOnlyHint"] is True
     # Deterministic ordering
     _, again = mcp("tools/list", token=view_only_token)
     assert [t["name"] for t in again["result"]["tools"]] == names
@@ -252,7 +276,9 @@ def test_mcp_legacy_tools_list_and_call(view_only_token, public_source):
     """The whole point: the same tools, reachable without the 2026 envelope."""
     status, data = legacy("tools/list", token=view_only_token)
     assert status == 200, data
-    assert len(data["result"]["tools"]) == len(TOOLS)
+    _, current = mcp("tools/list", token=view_only_token)
+    names = [t["name"] for t in data["result"]["tools"]]
+    assert names == [t["name"] for t in current["result"]["tools"]]
 
     status, data = legacy(
         "tools/call",
@@ -405,6 +431,13 @@ def test_mcp_unknown_tool_and_invalid_arguments(view_only_token):
     is_error, text, _ = call_tool("get_sources", {"numPerPage": "ten"}, view_only_token)
     assert is_error and "numPerPage" in text
 
+    is_error, text, _ = call_tool(
+        "read_skyportal_api",
+        {"operation": "telescope.get", "parameters": {"telescope_id": 42, "limit": 1}},
+        view_only_token,
+    )
+    assert is_error and "Invalid arguments" in text
+
 
 class FakeHandler:
     """Records REST calls made by a tool and returns canned data."""
@@ -430,7 +463,10 @@ def test_mcp_tool_request_mapping():
         {"obj_id": "X", "includePhotometry": True},
         data={"id": "X", "groups": [{"id": 1}]},
     )
-    assert calls == [("GET", "/api/sources/X", {"includePhotometry": True}, None)]
+    assert calls == [
+        ("GET", "/api/sources/X", {"includePhotometry": True}, None),
+        ("GET", "/api/sources/X/colocated_records", None, None),
+    ]
     assert content == {"id": "X", "groups": [{"id": 1}]}
     calls, _ = run_tool("get_sources", {"ra": 1, "dec": 2, "radius": 0.1})
     assert calls[0][1] == "/api/sources"
@@ -680,6 +716,216 @@ def test_mcp_api_errors_become_tool_errors(view_only_token, upload_data_token):
     assert is_error, text
 
 
+@pytest.fixture()
+def telescope_allocation(public_group):
+    allocation = AllocationFactory(group=public_group)
+    yield allocation
+    AllocationFactory.teardown(allocation)
+
+
+def test_mcp_telescope_read_matches_rest_permissions(
+    telescope_allocation,
+    view_only_token,
+    view_only_token_no_groups,
+    user,
+    user_no_groups,
+):
+    allocation_id = telescope_allocation.id
+    telescope_id = telescope_allocation.instrument.telescope_id
+    args = {"operation": "telescope.get", "parameters": {"telescope_id": telescope_id}}
+
+    for token, actor_id, can_read_allocation in (
+        (view_only_token, user.id, True),
+        (view_only_token_no_groups, user_no_groups.id, False),
+    ):
+        status, direct = api("GET", f"telescope/{telescope_id}", token=token)
+        assert status == 200, direct
+        direct = direct["data"]
+        assert (
+            any(row["id"] == allocation_id for row in direct["allocations"])
+            == can_read_allocation
+        )
+
+        is_error, text, result = call_tool("read_skyportal_api", args, token)
+        assert not is_error, text
+        content = result["structuredContent"]
+        assert content["data"] == {
+            key: direct[key]
+            for key in (
+                "id",
+                "name",
+                "nickname",
+                "lat",
+                "lon",
+                "elevation",
+                "diameter",
+                "fixed_location",
+                "robotic",
+            )
+        }
+
+        with new_session() as db:
+            audit = db.get(MCPAPIReadAudit, content["audit_id"])
+            assert audit.user_id == actor_id
+            assert audit.operation == args["operation"]
+            assert audit.parameters == args["parameters"]
+            assert audit.outcome == "success"
+            assert audit.http_status == status
+            assert audit.duration_ms >= 0
+
+    status, _ = api("GET", f"telescope/{telescope_id}", token="not-a-token")
+    mcp_status, _ = mcp(
+        "tools/call",
+        {"name": "read_skyportal_api", "arguments": args},
+        token="not-a-token",
+    )
+    assert mcp_status == status == 401
+
+
+def test_mcp_telescope_api_failure_is_audited(view_only_token, user):
+    telescope_id = 2_147_483_647
+    status, _ = api("GET", f"telescope/{telescope_id}", token=view_only_token)
+    assert status != 200
+    args = {"operation": "telescope.get", "parameters": {"telescope_id": telescope_id}}
+    is_error, text, _ = call_tool("read_skyportal_api", args, view_only_token)
+
+    assert is_error
+    audit_id = int(text.split("(audit ")[1].split(")")[0])
+    with new_session() as db:
+        audit = db.get(MCPAPIReadAudit, audit_id)
+        assert audit.user_id == user.id
+        assert audit.operation == args["operation"]
+        assert audit.parameters == args["parameters"]
+        assert audit.outcome == "api_error"
+        assert audit.http_status == status
+
+
+def test_mcp_searches_openapi_operations_and_schemas(view_only_token):
+    is_error, text, result = call_tool(
+        "search_skyportal_openapi",
+        {"query": "observation plan", "limit": 4},
+        view_only_token,
+    )
+    assert not is_error, text
+    matches = result["structuredContent"]["operations"]
+    assert 1 <= len(matches) <= 4
+    assert any("observation_plan" in match["path"] for match in matches), matches
+    assert all("/internal/" not in match["path"] for match in matches)
+
+    is_error, text, result = call_tool(
+        "search_skyportal_openapi", {"query": "POST /api/sources"}, view_only_token
+    )
+    assert not is_error, text
+    (operation,) = result["structuredContent"]["operations"]
+    assert (operation["method"], operation["path"]) == ("POST", "/api/sources")
+    schema_ref = operation["requestBody"]["content"]["application/json"]["schema"][
+        "$ref"
+    ]
+    schema_name = schema_ref.rsplit("/", 1)[-1]
+
+    is_error, text, result = call_tool(
+        "search_skyportal_openapi", {"query": schema_name}, view_only_token
+    )
+    assert not is_error, text
+    schema = result["structuredContent"]["schema"]
+    assert schema["name"] == schema_name
+    assert "id" in schema["definition"]["properties"]
+
+    is_error, text, result = call_tool(
+        "search_skyportal_openapi", {"query": "MCPAPIReadAudit"}, view_only_token
+    )
+    assert not is_error, text
+    reference = result["structuredContent"]
+    assert "schema" not in reference
+    assert not any("MCPAPIReadAudit" in name for name in reference["schema_matches"])
+
+    is_error, _, _ = call_tool(
+        "read_skyportal_api",
+        {"operation": "source.post", "parameters": {"telescope_id": 1}},
+        view_only_token,
+    )
+    assert is_error
+
+
+@pytest.mark.parametrize(
+    ("operation", "path", "parameter", "fixture", "fields"),
+    [
+        (
+            "stream.get",
+            "streams",
+            "stream_id",
+            "public_stream",
+            ("id", "name", "auto_join"),
+        ),
+        (
+            "taxonomy.get",
+            "taxonomy",
+            "taxonomy_id",
+            "public_taxonomy",
+            ("id", "name", "version", "isLatest"),
+        ),
+    ],
+)
+def test_mcp_restricted_read_matches_direct_api(
+    operation,
+    path,
+    parameter,
+    fixture,
+    fields,
+    request,
+    view_only_token,
+    view_only_token_no_groups_no_streams,
+    user,
+    user_no_groups_no_streams,
+):
+    object_id = request.getfixturevalue(fixture).id
+    args = {"operation": operation, "parameters": {parameter: object_id}}
+
+    for token, actor_id, authorized in (
+        (view_only_token, user.id, True),
+        (view_only_token_no_groups_no_streams, user_no_groups_no_streams.id, False),
+    ):
+        status, direct = api("GET", f"{path}/{object_id}", token=token)
+        is_error, text, result = call_tool("read_skyportal_api", args, token)
+
+        if authorized:
+            assert status == 200, direct
+            assert not is_error, text
+            content = result["structuredContent"]
+            assert content["data"] == {key: direct["data"][key] for key in fields}
+            audit_id = content["audit_id"]
+        else:
+            assert status != 200, direct
+            assert is_error
+            assert "structuredContent" not in result
+            audit_id = int(text.split("(audit ")[1].split(")")[0])
+
+        with new_session() as db:
+            audit = db.get(MCPAPIReadAudit, audit_id)
+            assert audit.user_id == actor_id
+            assert audit.operation == operation
+            assert audit.parameters == args["parameters"]
+            assert audit.outcome == ("success" if authorized else "api_error")
+            assert audit.http_status == status
+
+
+def test_mcp_instrument_read_matches_direct_api(telescope_allocation, view_only_token):
+    instrument_id = telescope_allocation.instrument_id
+    status, direct = api("GET", f"instrument/{instrument_id}", token=view_only_token)
+    assert status == 200, direct
+
+    is_error, text, result = call_tool(
+        "read_skyportal_api",
+        {"operation": "instrument.get", "parameters": {"instrument_id": instrument_id}},
+        view_only_token,
+    )
+    assert not is_error, text
+    assert result["structuredContent"]["data"] == {
+        key: direct["data"][key]
+        for key in ("id", "name", "type", "band", "telescope_id", "filters")
+    }
+
+
 # ─── GCN event tools ────────────────────────────────────────────────────────
 
 
@@ -694,7 +940,7 @@ def test_mcp_get_gcn_event(gcn_GW190814, view_only_token):
     assert status == 200, data
     event = data["result"]["structuredContent"]
     assert event["dateobs"].startswith("2019-08-14")
-    assert "LVC#S190814bv" in event["aliases"]
+    assert "IGWN#S190814bv" in event["aliases"]
 
 
 def test_mcp_get_gcn_events_by_alias(gcn_GW190814, view_only_token):
@@ -717,6 +963,104 @@ def test_mcp_gcn_extractions_are_empty_before_any_are_written(
     )
     assert status == 200, data
     assert data["result"]["structuredContent"] == []
+
+
+def test_mcp_get_gcn_circulars_lists_the_newest_first(gcn_GW190814, view_only_token):
+    newest = 2_100_000_000 + uuid.uuid4().int % 1_000_000
+    DBSession().execute(
+        sa.update(GcnEvent)
+        .where(GcnEvent.id == gcn_GW190814.id)
+        .values(
+            circulars={
+                str(newest - 1): "LIGO/Virgo S190814bv: Identification",
+                str(newest): "LIGO/Virgo S190814bv: Optical upper limits",
+                "not-a-number": "skipped",
+            }
+        )
+    )
+    DBSession().commit()
+
+    status, data = _call("get_gcn_circulars", {"numPerPage": 2}, view_only_token)
+    assert status == 200, data
+    circulars = data["result"]["structuredContent"]
+    assert [c["circular_id"] for c in circulars] == [newest, newest - 1]
+    assert circulars[0]["subject"] == "LIGO/Virgo S190814bv: Optical upper limits"
+    assert circulars[0]["url"] == f"https://gcn.nasa.gov/circulars/{newest}"
+    assert circulars[0]["dateobs"].startswith("2019-08-14")
+    assert "IGWN#S190814bv" in circulars[0]["aliases"]
+
+
+@pytest.fixture()
+def alfosc():
+    # A sharing service takes only instruments TNS knows by name.
+    instrument = InstrumentFactory(name="ALFOSC")
+    yield instrument
+    InstrumentFactory.teardown(instrument)
+
+
+def test_mcp_get_tns_submissions_summarizes_a_sources_reports(
+    public_group, public_source, alfosc, super_admin_token, view_only_token
+):
+    status, data = api(
+        "PUT",
+        "sharing_service",
+        data={
+            "name": str(uuid.uuid4()),
+            "owner_group_ids": [public_group.id],
+            "instrument_ids": [alfosc.id],
+            "tns_bot_name": str(uuid.uuid4()),
+            "tns_bot_id": 10,
+            "tns_source_group_id": 200,
+            "_tns_altdata": '{"api_key": "test_key"}',
+        },
+        token=super_admin_token,
+    )
+    assert status == 200, data
+    sharing_service_id = data["data"]["id"]
+    try:
+        status, data = api(
+            "POST",
+            "sharing_service/submission",
+            data={
+                "sharing_service_id": sharing_service_id,
+                "obj_id": public_source.id,
+                "publish_to_tns": True,
+                "publishers": "A. Author, B. Author",
+                "archival": False,
+            },
+            token=super_admin_token,
+        )
+        assert status == 200, data
+        status, data = api(
+            "PATCH",
+            f"sources/{public_source.id}",
+            data={"tns_name": "AT 2026xyz"},
+            token=super_admin_token,
+        )
+        assert status == 200, data
+
+        status, data = _call(
+            "get_tns_submissions", {"obj_id": public_source.id}, view_only_token
+        )
+        assert status == 200, data
+        result = data["result"]["structuredContent"]
+        assert result["totalMatches"] == 1
+        (submission,) = result["submissions"]
+        assert submission["obj_id"] == public_source.id
+        assert submission["sharing_service_id"] == sharing_service_id
+        assert submission["tns_report_type"] == "at_report"
+        assert submission["tns_status"] == "pending"
+        assert submission["tns_url"] == "https://www.wis-tns.org/object/2026xyz"
+        assert "hermes_status" not in submission
+        assert "custom_publishing_string" not in submission
+    finally:
+        api("DELETE", f"sharing_service/{sharing_service_id}", token=super_admin_token)
+
+
+def test_mcp_get_tns_classification_reports(view_only_token):
+    status, data = _call("get_tns_classification_reports", {"days": 7}, view_only_token)
+    assert status == 200, data
+    assert set(data["result"]["structuredContent"]) == {"reported", "not_reported"}
 
 
 def test_mcp_gcn_comment_round_trip(gcn_GW190814, super_admin_token):
@@ -799,6 +1143,38 @@ def test_run_broker_filter_takes_a_pipeline_as_stages():
     assert "pipeline" in schema["required"]
 
 
+def test_a_sorted_preview_says_when_it_stops_at_its_limit():
+    args = {
+        "broker_id": 1,
+        "pipeline": [],
+        "sort_by": "candidate.jd",
+        "object_ids": ["X"],
+    }
+    rows = [{"objectId": str(i)} for i in range(15)]
+
+    _, content = run_tool("run_broker_filter", {**args, "limit": 15}, {"results": rows})
+    assert "results_cut_at_limit" in content
+
+    calls, content = run_tool("run_broker_filter", args, {"results": rows})
+    assert calls[0][3]["limit"] == 50
+    assert "results_cut_at_limit" not in content
+
+
+def test_activation_can_turn_autosave_on():
+    calls, _ = run_tool(
+        "activate_broker_filter_version",
+        {"broker_id": 1, "filter_id": 2, "active_fid": "a", "autosave": True},
+    )
+    assert calls == [
+        (
+            "PATCH",
+            "/api/brokers/1/filters/2",
+            None,
+            {"active_fid": "a", "active": True, "autoSave": True},
+        )
+    ]
+
+
 def test_posting_a_version_does_not_activate_it():
     # Activation is a separate step, so a bad version cannot go live by being
     # uploaded.
@@ -860,24 +1236,66 @@ def test_posting_a_plan_says_it_returns_only_a_request_id():
     assert "get_observation_plans" in description
 
 
-def test_every_state_changing_tool_is_marked_as_writing():
-    """The assistant offers only readOnlyHint tools, so a write mis-marked as
-    read-only is one it may call unprompted."""
-    from skyportal.handlers.mcp import TOOLS
+# Tools that POST yet save nothing, so they are read-only despite the method.
+READ_ONLY_POSTS = {
+    # previews a pipeline through /filter/test, which runs it and returns matches
+    "run_broker_filter",
+    # previews Lasair conditions through the same /filter/test endpoint
+    "preview_lasair_filter",
+    # drafts Valency manuscripts via POST action="draft" without saving or submitting
+    "prepare_gcn_valency_draft",
+    "prepare_group_valency_draft",
+    # cone-searches many positions in one body through /brokers/{id}/alerts
+    "get_broker_alerts_at_positions",
+    # checks a draft's text against a source's records without saving it
+    "check_publication_draft",
+}
 
-    offered = {
-        name for name, tool in TOOLS.items() if tool["annotations"]["readOnlyHint"]
+
+def _api_methods(fn_name, functions, seen):
+    """HTTP methods a function passes to handler.api, following helpers in mcp.py;
+    None stands for a method that is not a string literal."""
+    seen.add(fn_name)
+    methods = set()
+    for node in ast.walk(functions[fn_name]):
+        if not isinstance(node, ast.Call):
+            continue
+        if isinstance(node.func, ast.Attribute) and node.func.attr == "api":
+            method = next(
+                (k.value for k in node.keywords if k.arg == "method"),
+                node.args[0] if node.args else None,
+            )
+            methods.add(method.value if isinstance(method, ast.Constant) else None)
+        elif (
+            isinstance(node.func, ast.Name)
+            and node.func.id in functions
+            and node.func.id not in seen
+        ):
+            methods |= _api_methods(node.func.id, functions, seen)
+    return methods
+
+
+def test_writes_flag_matches_the_http_methods_each_tool_issues():
+    """A tool writes if it issues anything but GET, read statically from its
+    handler.api calls, so a mis-marked write fails here whatever its name."""
+    from skyportal.handlers import mcp
+
+    tree = ast.parse(inspect.getsource(mcp))
+    functions = {
+        node.name: node
+        for node in tree.body
+        if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef)
     }
-    # run_broker_filter previews a pipeline without saving, so it is genuinely read-only
-    write_shaped = {
-        name
-        for name in offered
-        if name.startswith(("post_", "delete_", "update_", "activate_"))
-        or (name.startswith("run_") and name != "run_broker_filter")
-    }
-    assert not write_shaped, (
-        f"offered to the assistant but changes state: {write_shaped}"
-    )
+    assert READ_ONLY_POSTS <= set(TOOLS)
+
+    mismatched = {}
+    for name, tool in TOOLS.items():
+        methods = _api_methods(tool["fn"].__name__, functions, set())
+        assert None not in methods, f"{name}: cannot read the HTTP method statically"
+        issues_writes = bool(methods - {"GET"}) and name not in READ_ONLY_POSTS
+        if issues_writes == tool["annotations"]["readOnlyHint"]:
+            mismatched[name] = sorted(methods)
+    assert not mismatched, f"writes= disagrees with the methods issued: {mismatched}"
 
 
 # A cut-down ZTF alert schema: nested records, a reused named type
@@ -1144,6 +1562,71 @@ def test_an_expr_nested_deep_in_a_pipeline_is_still_found():
     assert _expr_comparisons(buried) == [("y", "$gte", ["$y", 3])]
 
 
+AGE_CUT = {
+    "$expr": {
+        "$lte": [
+            {
+                "$subtract": [
+                    "$candidate.jd",
+                    "$properties.detection_history.first_activity_jd",
+                ]
+            },
+            6,
+        ]
+    }
+}
+
+
+def test_arithmetic_on_a_field_that_may_be_missing_is_refused():
+    with pytest.raises(ToolError) as caught:
+        _reject_expr_comparisons([{"$match": AGE_CUT}])
+    assert (
+        '{"properties.detection_history.first_activity_jd": {"$exists": true}}'
+        in str(caught.value)
+    )
+
+
+def test_arithmetic_is_allowed_once_its_field_is_required():
+    _reject_expr_comparisons(
+        [
+            {
+                "$match": {
+                    "$and": [
+                        {"properties.detection_history.first_activity_jd": {"$gt": 0}},
+                        AGE_CUT,
+                    ]
+                }
+            }
+        ]
+    )
+
+
+def test_arithmetic_a_missing_field_fails_is_allowed():
+    span = {"$subtract": ["$last_jd", "$first_jd"]}
+    _reject_expr_comparisons(
+        [{"$match": {"$expr": {"$and": [{"$gte": [span, 1]}, {"$lte": [span, 120]}]}}}]
+    )
+    _reject_expr_comparisons(
+        [
+            {
+                "$match": {
+                    "$expr": {
+                        "$lte": [
+                            {
+                                "$subtract": [
+                                    "$candidate.jd",
+                                    {"$ifNull": ["$first_jd", "$candidate.jd"]},
+                                ]
+                            },
+                            6,
+                        ]
+                    }
+                }
+            }
+        ]
+    )
+
+
 ALERT = {
     "objectId": "ZTF21aagwbjr",
     "candid": 1526224545015015016,
@@ -1219,6 +1702,24 @@ def test_one_alert_is_fetched_by_candid():
 def test_a_search_with_nothing_to_search_on_is_refused():
     with pytest.raises(ToolError):
         run_tool("get_broker_alerts", {"broker_id": 2})
+
+
+def test_positions_go_to_the_broker_in_one_post_and_come_back_trimmed():
+    positions = [
+        {"name": "3C273", "ra": 187.27791, "dec": 2.05239},
+        {"name": "quiet", "ra": 10.0, "dec": -5.0},
+    ]
+    calls, content = run_tool(
+        "get_broker_alerts_at_positions",
+        {"broker_id": 1, "positions": positions, "radius": 2, "jd_start": 2460000.0},
+        {"3C273": [ALERT], "quiet": []},
+    )
+    (method, path, query, body) = calls[0]
+    assert (method, path, query) == ("POST", "/api/brokers/1/alerts", None)
+    assert body == {"positions": positions, "radius": 2, "jd_start": 2460000.0}
+    assert content["quiet"] == []
+    (row,) = content["3C273"]
+    assert row["magpsf"] == 18.2 and "cutoutScience" not in row
 
 
 def test_alert_photometry_falls_back_to_the_default_broker():
@@ -1357,3 +1858,146 @@ def test_a_result_without_a_window_is_left_alone():
     assert _with_window({"count": 3}, None, None) == {"count": 3}
     # Sorted previews return rows rather than a count; nothing to divide.
     assert "count_per_night" not in _with_window({"results": []}, 1.0, 2.0)["window"]
+
+
+def test_mcp_get_gcn_circulars_of_one_event(gcn_GW190814, view_only_token):
+    circular_id = 2_000_000_000 + uuid.uuid4().int % 1_000_000
+    DBSession().execute(
+        sa.update(GcnEvent)
+        .where(GcnEvent.id == gcn_GW190814.id)
+        .values(circulars={str(circular_id): "LIGO/Virgo S190814bv: Identification"})
+    )
+    DBSession().commit()
+
+    dateobs = gcn_GW190814.dateobs.isoformat()
+    status, data = _call("get_gcn_circulars", {"dateobs": dateobs}, view_only_token)
+    assert status == 200, data
+    assert [c["circular_id"] for c in data["result"]["structuredContent"]] == [
+        circular_id
+    ]
+
+    status, data = _call(
+        "get_gcn_circulars", {"dateobs": "2001-01-01T00:00:00"}, view_only_token
+    )
+    assert status == 200, data
+    assert data["result"]["structuredContent"] == []
+
+
+def test_mcp_get_gcn_circular_reads_the_stored_text(gcn_GW190814, view_only_token):
+    from skyportal.models import GcnCircular
+
+    circular_id = 2_000_000_000 + uuid.uuid4().int % 1_000_000
+    DBSession().add(
+        GcnCircular(
+            circular_id=circular_id,
+            dateobs=gcn_GW190814.dateobs,
+            event_id="LIGO/Virgo S190814bv",
+            subject="LIGO/Virgo S190814bv: Optical upper limits",
+            body="We observed the localization of S190814bv.",
+        )
+    )
+    DBSession().commit()
+
+    status, data = _call(
+        "get_gcn_circular", {"circular_id": circular_id}, view_only_token
+    )
+    assert status == 200, data
+    circular = data["result"]["structuredContent"]
+    assert circular["body"] == "We observed the localization of S190814bv."
+    assert circular["dateobs"].startswith("2019-08-14")
+
+    status, data = _call(
+        "get_gcn_circular", {"circular_id": circular_id + 1}, view_only_token
+    )
+    assert status == 200, data
+    assert data["result"]["isError"] is True
+    assert "not stored in SkyPortal" in data["result"]["content"][0]["text"]
+
+
+def test_mcp_names_the_richer_record_and_checks_drafts_against_it(
+    public_group, ztf_camera, upload_data_token, comment_token, view_only_token
+):
+    ra, dec = 100 + uuid.uuid4().int % 100_000 / 1000, 20.0
+    sparse_id = f"tns{uuid.uuid4().hex[:10]}"
+    rich_id = f"ZTF{uuid.uuid4().hex[:10]}"
+    for obj_id, offset in ((sparse_id, 0.0), (rich_id, 0.3 / 3600)):
+        status, data = api(
+            "POST",
+            "sources",
+            data={
+                "id": obj_id,
+                "ra": ra,
+                "dec": dec + offset,
+                "group_ids": [public_group.id],
+            },
+            token=upload_data_token,
+        )
+        assert status == 200, data
+    status, data = api(
+        "POST",
+        f"sources/{rich_id}/comments",
+        data={"text": "Afterglow of GRB 251205A, GCN 43020."},
+        token=comment_token,
+    )
+    assert status == 200, data
+    # Forced photometry detects it a day before the first alert does.
+    for mjd, filt, mag, origin in (
+        (59000.0, "ztfr", 19.9, "fp"),
+        (59001.0, "ztfg", 19.5, None),
+    ):
+        status, data = api(
+            "POST",
+            "photometry",
+            data={
+                "obj_id": rich_id,
+                "instrument_id": ztf_camera.id,
+                "mjd": mjd,
+                "filter": filt,
+                "mag": mag,
+                "magerr": 0.1,
+                "limiting_mag": 21.0,
+                "magsys": "ab",
+                "origin": origin,
+                "group_ids": [public_group.id],
+            },
+            token=upload_data_token,
+        )
+        assert status == 200, data
+
+    status, data = _call("get_sources", {"obj_id": sparse_id}, view_only_token)
+    assert status == 200, data
+    source = data["result"]["structuredContent"]
+    [record] = source["colocated_records"]
+    assert record["obj_id"] == rich_id
+    assert record["is_richer"] is True
+    assert (record["n_comments"], record["n_photometry"]) == (1, 2)
+    assert source["colocated_note"].startswith(f'{rich_id}, 0.3" away')
+
+    status, data = _call(
+        "check_publication_draft",
+        {
+            "obj_id": sparse_id,
+            "title": "GRB 251205A: ZTF counterpart",
+            "text": "No redshift, classification or comment is recorded.",
+        },
+        view_only_token,
+    )
+    assert status == 200, data
+    claims = [f["claim"] for f in data["result"]["structuredContent"]["findings"]]
+    assert any(rich_id in claim for claim in claims), claims
+
+    status, data = _call(
+        "check_publication_draft",
+        {
+            "obj_id": rich_id,
+            "title": "GRB 251205A: ZTF counterpart",
+            "text": "Its first alert detection was r = 19.9.",
+        },
+        view_only_token,
+    )
+    assert status == 200, data
+    check = data["result"]["structuredContent"]
+    assert "First detection called an alert detection" in [
+        f["claim"] for f in check["findings"]
+    ]
+    assert "(forced photometry, not an alert)" in check["facts_text"]

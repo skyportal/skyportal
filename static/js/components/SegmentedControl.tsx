@@ -17,6 +17,9 @@ const SegmentedControl = <T,>({
   <Box
     sx={{
       display: "inline-flex",
+      maxWidth: "100%",
+      overflowX: { xs: "auto", sm: "visible" },
+      scrollbarWidth: "none",
       gap: 0.5,
       p: size === "small" ? 0.25 : 0.5,
       borderRadius: 999,

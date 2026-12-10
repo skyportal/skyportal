@@ -518,7 +518,7 @@ export const sourceApi = skyportalApi.injectEndpoints({
           body: paramsToSubmit,
         };
       },
-      invalidatesTags: ["Source"],
+      invalidatesTags: ["Source", "FollowupRequest"],
     }),
     deleteFollowupRequest: build.mutation<
       any,
@@ -591,6 +591,17 @@ export const sourceApi = skyportalApi.injectEndpoints({
         url: `api/sources/${id}/copy_photometry`,
         method: "POST",
         body: formData,
+      }),
+      invalidatesTags: (_result, _error, { id }) => sourceTag(id),
+    }),
+    confirmSourceDuplicate: build.mutation<
+      RouteData<"POST /api/super_objs">,
+      { id: number | string; duplicateId: string }
+    >({
+      query: ({ id, duplicateId }) => ({
+        url: "api/super_objs",
+        method: "POST",
+        body: { obj_ids: [id, duplicateId] },
       }),
       invalidatesTags: (_result, _error, { id }) => sourceTag(id),
     }),
@@ -851,6 +862,7 @@ export const {
   useShareDataMutation,
   useUploadPhotometryMutation,
   useCopySourcePhotometryMutation,
+  useConfirmSourceDuplicateMutation,
   useFetchAlmaMutation,
   useFetchGaiaMutation,
   useFetchWiseMutation,

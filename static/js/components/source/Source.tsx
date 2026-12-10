@@ -16,7 +16,6 @@ import Box from "@mui/material/Box";
 import { alpha } from "@mui/material/styles";
 import { deepPurple, teal } from "@mui/material/colors";
 import SendOutlinedIcon from "@mui/icons-material/SendOutlined";
-import Chip from "@mui/material/Chip";
 import Grid from "@mui/material/Grid";
 import Tooltip from "@mui/material/Tooltip";
 import Accordion from "@mui/material/Accordion";
@@ -58,20 +57,21 @@ import FollowupRequestForm from "../followup_request/FollowupRequestForm";
 import FollowupRequestLists from "../followup_request/FollowupRequestLists";
 import AssignmentForm from "../observing_run/AssignmentForm";
 import AssignmentList from "../observing_run/AssignmentList";
+import { awaitingItems } from "../classification_queue/AwaitingWarning";
 import SourceNotification from "./SourceNotification";
 import DisplayPhotStats from "./DisplayPhotStats";
-import DisplayTNSInfo from "./DisplayTNSInfo";
 import EditSourceGroups from "./EditSourceGroups";
 import SavedGroupChips from "../group/SavedGroupChips";
 import SimilarSources from "./SimilarSources";
 import SimilarObjects from "./SimilarObjects";
 import SourceAcknowledgment from "./SourceAcknowledgment";
 import SourceAlias from "./SourceAlias";
+import SourceOrigin from "./SourceOrigin";
+import SourceMPCAssociation from "./SourceMPCAssociation";
+import SourceTNSAssociation from "./SourceTNSAssociation";
 import UpdateSourceGCNCrossmatch from "./UpdateSourceGCNCrossmatch";
-import UpdateSourceMPC from "./UpdateSourceMPC";
 import UpdateSourceSummary from "./UpdateSourceSummary";
 import UpdateSourceT0 from "./UpdateSourceT0";
-import UpdateSourceTNS from "./UpdateSourceTNS";
 import WithholdFromTNS from "./WithholdFromTNS";
 import AssociatedObjs, { LinkedObjChip } from "./AssociatedObjs";
 import StartBotSummary from "../StartBotSummary";
@@ -92,6 +92,7 @@ import ShowSummaryHistory from "../summary/ShowSummaryHistory";
 import AnnotationsTable from "./AnnotationsTable";
 import GcnNotesTable from "../gcn/GcnNotesTable";
 import AnalysisList from "../analysis/AnalysisList";
+import AnalysisSummaryCards from "../analysis/AnalysisSummaryCards";
 import AnalysisForm from "../analysis/AnalysisForm";
 import SourceSaveHistory from "./SourceSaveHistory";
 import PhotometryTable from "../photometry/PhotometryTable";
@@ -109,12 +110,14 @@ import {
   useGetAssociatedGcnsQuery,
   useGetSourcePositionQuery,
   useAddSourceViewMutation,
+  useConfirmSourceDuplicateMutation,
 } from "../../ducks/source";
 
 import PhotometryPlot from "../plot/PhotometryPlot";
 import SpectraPlot from "../plot/SpectraPlot";
 import PhotometryMagsys from "../photometry/PhotometryMagsys";
 import SourcePublish from "./source_publish/SourcePublish";
+import ValencyPublish from "./source_publish/ValencyPublish";
 import SourceCoordinates from "./SourceCoordinates";
 import SharingServicesDialog from "../sharing_service/SharingServicesForm";
 import ThumbnailList from "../thumbnail/ThumbnailList";
@@ -326,6 +329,7 @@ const SourceContent = ({ source }: SourceContentProps) => {
 
   const [copyPhotometryDuplicate, setCopyPhotometryDuplicate] =
     useState<any>(null);
+  const [confirmSourceDuplicate] = useConfirmSourceDuplicateMutation();
   const [sendToDialogOpen, setSendToDialogOpen] = useState(false);
 
   // Needed for buttons that open popover menus, indicates where the popover should be anchored
@@ -367,6 +371,8 @@ const SourceContent = ({ source }: SourceContentProps) => {
       ) ?? [],
     [source.duplicates, source.associated_objs],
   );
+
+  const awaiting = awaitingItems(source, instrumentList, instrumentFormParams);
 
   const spectrumAnnotations: any[] = [];
   if (spectra) {
@@ -751,40 +757,22 @@ const SourceContent = ({ source }: SourceContentProps) => {
             >
               <Box className={classes.rowInfo} data-testid="tour-source-tns">
                 <FieldLabel>TNS</FieldLabel>
-                {source.tns_name && (
-                  <Chip
-                    size="small"
-                    label={source.tns_name}
-                    component="a"
-                    href={`https://www.wis-tns.org/object/${
-                      source.tns_name.trim().includes(" ")
-                        ? source.tns_name.split(" ")[1]
-                        : source.tns_name
-                    }`}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    clickable
-                  />
-                )}
-                {source.tns_info && (
-                  <DisplayTNSInfo
-                    tns_info={source.tns_info}
-                    display_header={false}
-                  />
-                )}
-                {!source.tns_name && !isReadOnly && (
-                  <UpdateSourceTNS
-                    sourceId={source.id}
-                    tnsRequest={source.tns_request}
-                  />
-                )}
+                <SourceTNSAssociation
+                  sourceId={source.id}
+                  name={source.tns_name}
+                  info={source.tns_info}
+                  tnsRequest={source.tns_request}
+                  readOnly={isReadOnly}
+                />
               </Box>
               <Box className={classes.rowInfo} sx={{ position: "relative" }}>
                 <FieldLabel>MPC</FieldLabel>
-                {source.mpc_name && (
-                  <Chip size="small" label={source.mpc_name} />
-                )}
-                {!isReadOnly && <UpdateSourceMPC source={source} button />}
+                <SourceMPCAssociation
+                  sourceId={source.id}
+                  name={source.mpc_name}
+                  firstDetected={source.first_detected}
+                  readOnly={isReadOnly}
+                />
               </Box>
               <Box className={classes.rowInfo} sx={{ position: "relative" }}>
                 <Tooltip title="Events this object was matched to by the GCN crossmatch or by hand">
@@ -809,6 +797,7 @@ const SourceContent = ({ source }: SourceContentProps) => {
                 )}
               </Box>
             </Box>
+            <SourceOrigin source={source} readOnly={isReadOnly} />
             <SourceHost
               source={source}
               brokerHosts={brokerHosts}
@@ -824,16 +813,35 @@ const SourceContent = ({ source }: SourceContentProps) => {
                     testId="duplicate-obj"
                     action={
                       !isReadOnly && (
-                        <Button
-                          size="small"
-                          variant="outlined"
-                          color="inherit"
-                          name={`copySourceButton${duplicate.obj_id}`}
-                          onClick={() => setCopyPhotometryDuplicate(duplicate)}
-                          sx={{ textTransform: "none", py: 0 }}
-                        >
-                          Copy photometry here
-                        </Button>
+                        <>
+                          <Button
+                            size="small"
+                            variant="outlined"
+                            color="inherit"
+                            name={`confirmDuplicateButton${duplicate.obj_id}`}
+                            onClick={() =>
+                              confirmSourceDuplicate({
+                                id: source.id,
+                                duplicateId: duplicate.obj_id,
+                              })
+                            }
+                            sx={{ textTransform: "none", py: 0 }}
+                          >
+                            Confirm same object
+                          </Button>
+                          <Button
+                            size="small"
+                            variant="outlined"
+                            color="inherit"
+                            name={`copySourceButton${duplicate.obj_id}`}
+                            onClick={() =>
+                              setCopyPhotometryDuplicate(duplicate)
+                            }
+                            sx={{ textTransform: "none", py: 0 }}
+                          >
+                            Copy photometry here
+                          </Button>
+                        </>
                       )
                     }
                   />
@@ -998,6 +1006,10 @@ const SourceContent = ({ source }: SourceContentProps) => {
                       />
                     }
                   />
+                  <ValencyPublish
+                    sourceId={source.id}
+                    sourceGroups={source.groups ?? []}
+                  />
                 </>
               )}
               {alertBroker ? (
@@ -1056,9 +1068,7 @@ const SourceContent = ({ source }: SourceContentProps) => {
                 />
               )}
               {!isReadOnly && <RequestDataAccess sourceID={source.id} />}
-              {(!source.tns_name || source.withhold_from_tns) && (
-                <WithholdFromTNS source={source} readOnly={isReadOnly} />
-              )}
+              <WithholdFromTNS source={source} readOnly={isReadOnly} />
             </Box>
             {showStarList && <StarList sourceId={source.id} />}
             {showSummary &&
@@ -1443,6 +1453,7 @@ const SourceContent = ({ source }: SourceContentProps) => {
                     instrumentFormParams={instrumentFormParams}
                     vlaRubinAlert={source.vla_rubin_alert}
                     associatedRequests={source.associated_followup_requests}
+                    awaiting={awaiting}
                     {...({ action: "createNew" } as any)}
                   />
                 )}
@@ -1536,6 +1547,7 @@ const SourceContent = ({ source }: SourceContentProps) => {
                     obj_id={source.id}
                     observingRunList={observingRunList}
                     associatedAssignments={source.associated_assignments}
+                    awaiting={awaiting}
                   />
                 )}
                 <AssignmentList
@@ -1553,36 +1565,50 @@ const SourceContent = ({ source }: SourceContentProps) => {
             order: 16,
           }}
         >
-          <Paper className={classes.flexColumn} sx={{ p: 2, gap: 1.5 }}>
-            <Typography
+          <Accordion
+            defaultExpanded
+            disableGutters
+            className={classes.flexColumn}
+          >
+            <AccordionSummary
+              expandIcon={<ExpandMoreIcon />}
+              aria-controls="analysis-content"
               id="analysis-header"
-              className={classes.accordionHeading}
             >
-              External Analysis
-            </Typography>
-            <AnalysisList
-              obj_id={source.id}
-              onAdd={isReadOnly ? undefined : () => setAnalysisDialogOpen(true)}
-            />
-            {!isReadOnly && (
-              <Dialog
-                open={analysisDialogOpen}
-                onClose={() => setAnalysisDialogOpen(false)}
-                maxWidth="md"
-                fullWidth
-              >
-                <DialogTitle>New analysis</DialogTitle>
-                <DialogContent>
-                  <div style={{ paddingTop: 8 }}>
-                    <AnalysisForm
-                      obj_id={source.id}
-                      onStarted={() => setAnalysisDialogOpen(false)}
-                    />
-                  </div>
-                </DialogContent>
-              </Dialog>
-            )}
-          </Paper>
+              <Typography className={classes.accordionHeading}>
+                External Analysis
+              </Typography>
+            </AccordionSummary>
+            <AccordionDetails
+              sx={{ display: "flex", flexDirection: "column", gap: 1.5 }}
+            >
+              <AnalysisSummaryCards obj_id={source.id} />
+              <AnalysisList
+                obj_id={source.id}
+                onAdd={
+                  isReadOnly ? undefined : () => setAnalysisDialogOpen(true)
+                }
+              />
+            </AccordionDetails>
+          </Accordion>
+          {!isReadOnly && (
+            <Dialog
+              open={analysisDialogOpen}
+              onClose={() => setAnalysisDialogOpen(false)}
+              maxWidth="md"
+              fullWidth
+            >
+              <DialogTitle>New analysis</DialogTitle>
+              <DialogContent>
+                <div style={{ paddingTop: 8 }}>
+                  <AnalysisForm
+                    obj_id={source.id}
+                    onStarted={() => setAnalysisDialogOpen(false)}
+                  />
+                </div>
+              </DialogContent>
+            </Dialog>
+          )}
         </Grid>
         {downLg || !rightPanelVisible
           ? rightPanelContent(downLg, rightPanelVisible)

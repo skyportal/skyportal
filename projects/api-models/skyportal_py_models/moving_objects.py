@@ -174,6 +174,7 @@ class MovingObjectTrackMPCPostBody(BaseModel):
     )
     obj_id: str = Field(description="One of the track's saved Objs, to file it under.")
     broker_id: int = Field(description="Broker the track is fetched from.")
+    survey: str = Field(default="ZTF", description="Survey the track is from.")
     submitter: str | None = Field(
         default=None,
         description='Name the submission is filed under, as the MPC writes it ("Q. Ye"). '

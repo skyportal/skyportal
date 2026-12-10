@@ -1,3 +1,4 @@
+import asyncio
 import traceback
 from typing import Annotated
 
@@ -251,20 +252,27 @@ class MovingObjectTrackHandler(BaseHandler):
             ):
                 return self.error(f"Broker {broker.name} does not serve cutouts.")
 
+            detections.sort(key=lambda d: d["jd"])
             measured, failures = [], []
-            for detection in sorted(detections, key=lambda d: d["jd"]):
-                # Geometry alone needs no pixels, so no broker call either.
-                if not body.measure_cutouts:
-                    measured.append(dict(detection))
-                    continue
-                try:
-                    row = await self._measure(broker, detection, body, session)
-                except Exception as e:
-                    failures.append(
-                        {"candid": str(detection["candid"]), "error": str(e)}
-                    )
-                    continue
-                measured.append(row)
+            # Geometry alone needs no pixels, so no broker call either.
+            if not body.measure_cutouts:
+                measured = [dict(d) for d in detections]
+            else:
+                permissions = await alert_permissions_async(self.current_user, session)
+                rows = await asyncio.gather(
+                    *(
+                        self._measure(broker, d, body, session, permissions)
+                        for d in detections
+                    ),
+                    return_exceptions=True,
+                )
+                for detection, row in zip(detections, rows):
+                    if isinstance(row, Exception):
+                        failures.append(
+                            {"candid": str(detection["candid"]), "error": str(row)}
+                        )
+                    else:
+                        measured.append(row)
 
             if not measured:
                 return self.error(
@@ -300,11 +308,10 @@ class MovingObjectTrackHandler(BaseHandler):
         )
         return await IOLoop.current().run_in_executor(None, check)
 
-    async def _measure(self, broker, detection, body, session):
+    async def _measure(self, broker, detection, body, session, permissions):
         """One detection measured in its difference cutout."""
         from ...broker_apis._thumbnails import decode_cutout
 
-        permissions = await alert_permissions_async(self.current_user, session)
         cutouts = await IOLoop.current().run_in_executor(
             None,
             lambda: broker.broker_class.get_cutouts(
@@ -472,6 +479,7 @@ class MovingObjectTrackKnownHandler(BaseHandler):
 
 class MovingObjectTrackMPCQuery(BaseModel):
     broker_id: int = Field(description="Broker the track is fetched from.")
+    survey: str = Field(default="ZTF", description="Survey the track is from.")
     sharing_service_id: int | None = Field(
         default=None,
         description="Sharing service whose MPC header to preview the submission with.",
@@ -495,7 +503,16 @@ def track_submissions(*track_ids):
 
 
 class MovingObjectTrackMPCHandler(BaseHandler):
-    async def _track(self, session, broker_id, track_id):
+    async def _track(self, session, broker_id, track_id, survey, sharing_service):
+        from ...utils.jpl_sbident import obscode_for_survey
+
+        filed_from = (sharing_service.mpc_altdata or {}).get("observatory_code")
+        observed_from = await obscode_for_survey(session, survey)
+        if filed_from != observed_from:
+            raise ValueError(
+                f"{sharing_service.name} files under {filed_from}, but {survey} "
+                f"observes from {observed_from}"
+            )
         broker = await session.scalar(
             Broker.select(self.current_user).where(Broker.id == broker_id)
         )
@@ -507,7 +524,7 @@ class MovingObjectTrackMPCHandler(BaseHandler):
         return await IOLoop.current().run_in_executor(
             None,
             lambda: broker.broker_class.get_track(
-                broker, track_id, session, survey="ZTF", permissions=permissions
+                broker, track_id, session, survey=survey, permissions=permissions
             ),
         )
 
@@ -517,7 +534,7 @@ class MovingObjectTrackMPCHandler(BaseHandler):
         ---
         summary: Preview a track's MPC submission
         description: |
-          The MPC submissions already made for a ZTF track and, given a sharing
+          The MPC submissions already made for a track and, given a sharing
           service, the ADES PSV it would be filed with now.
         tags:
           - moving objects
@@ -572,8 +589,12 @@ class MovingObjectTrackMPCHandler(BaseHandler):
             )
             exclude = [c for c in (query.exclude_candids or "").split(",") if c]
             try:
-                track = await self._track(session, query.broker_id, track_id)
-                data["psv"] = track_psv(track, sharing_service, submitter, exclude)
+                track = await self._track(
+                    session, query.broker_id, track_id, query.survey, sharing_service
+                )
+                data["psv"] = track_psv(
+                    track, query.survey, sharing_service, submitter, exclude
+                )
             except Exception as e:
                 return self.error(f"Cannot submit {track_id}: {e}")
             data["submitter"] = submitter
@@ -585,7 +606,7 @@ class MovingObjectTrackMPCHandler(BaseHandler):
     async def post(self, track_id: str, *, body: MovingObjectTrackMPCPostBody = None):
         """
         ---
-        summary: Submit a ZTF track to the MPC
+        summary: Submit a track to the MPC
         description: |
           Queue a vetted track for the Minor Planet Center, filed under the
           requester's name with the sharing service's MPC header. The PSV is
@@ -627,9 +648,11 @@ class MovingObjectTrackMPCHandler(BaseHandler):
             submitter = body.submitter or default_submitter(user, sharing_service)
             try:
                 ack_email(user, sharing_service)
-                track = await self._track(session, body.broker_id, track_id)
+                track = await self._track(
+                    session, body.broker_id, track_id, body.survey, sharing_service
+                )
                 psv = body.psv or track_psv(
-                    track, sharing_service, submitter, body.exclude_candids
+                    track, body.survey, sharing_service, submitter, body.exclude_candids
                 )
             except Exception as e:
                 return self.error(f"Cannot submit {track_id}: {e}")

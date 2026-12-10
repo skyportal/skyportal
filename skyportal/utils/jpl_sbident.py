@@ -172,7 +172,6 @@ def identify(
     (geocentric) is only right when the real site is unknown.
     """
     params = {
-        "sb-kind": "a",
         "mpc-code": obscode,
         "obs-time": obs_time.strftime("%Y-%m-%d_%H:%M:%S"),
         "fov-ra-center": _sexagesimal(ra, is_ra=True),
@@ -183,6 +182,8 @@ def identify(
         # thousands of rows to discard.
         "two-pass": "true",
         "suppress-first-pass": "true",
+        # Comets have no H magnitude, which JPL otherwise drops them for.
+        "mag-required": "false",
     }
     http = session or requests
     try:
@@ -257,6 +258,7 @@ MAX_RATE_DIFFERENCE_ARCSEC_PER_HOUR = 3.0
 # Below this a hit is simply where it was predicted to be, and the offset test
 # has nothing to say.
 CLOSE_ENOUGH_ARCSEC = 10.0
+MIN_DRIFT_BASELINE_DAYS = 0.5
 
 
 def _track_rates(detections):
@@ -295,6 +297,7 @@ def identify_across_arc(matches_by_epoch, detections):
         offsets = [h["offset_arcsec"] for h in hits]
         drift = max(offsets) - min(offsets)
         nearest = min(offsets)
+        baseline = max(h["jd"] for h in hits) - min(h["jd"] for h in hits)
         rates = [h for h in hits if h.get("ra_rate") is not None]
         rate_difference = None
         if rates and track_ra_rate is not None:
@@ -315,6 +318,12 @@ def identify_across_arc(matches_by_epoch, detections):
             )
         elif nearest <= CLOSE_ENOUGH_ARCSEC:
             identified, reason = True, "where it was predicted to be"
+        elif baseline < MIN_DRIFT_BASELINE_DAYS:
+            identified = False
+            reason = (
+                f"seen at {nearest:.0f} arcsec only within {baseline * 24:.1f} h, "
+                "too short for a different object to drift away"
+            )
         elif drift <= MAX_OFFSET_DRIFT_ARCSEC:
             identified = True
             reason = (

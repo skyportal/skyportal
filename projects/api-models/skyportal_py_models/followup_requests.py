@@ -93,6 +93,7 @@ class DefaultFollowupRequestResponse(BaseModel):
     validity_days: int | None = None
     comment: str | None = None
     implements_update: bool | None = None
+    active: bool | None = None
     allocation: AllocationResponse | None = None
     requester: UserResponse | None = None
     target_groups: list[GroupResponse] = Field(default_factory=list)
@@ -153,6 +154,7 @@ class DefaultFollowupRequestPost(BaseModel):
     target_group_ids: list[int] | None = None
     comment: str | None = None
     implements_update: bool | None = None
+    active: bool | None = None
     priority_order: str | None = None
     validity_days: int | None = None
     radius: float | None = None
@@ -277,7 +279,24 @@ class FollowupRequestGetQuery(BaseModel):
     )
     status: str | None = Field(
         default=None,
-        description="String to match status of request against",
+        description=(
+            "Status category to filter by (complete, submitted, pending, failed, "
+            "deleted or other), or any other string to match the status against."
+        ),
+    )
+    statusReason: str | None = Field(
+        default=None,
+        description=(
+            "Keep requests whose status is this reason, or starts with it "
+            'followed by ": " (e.g. "rejected" matches "rejected: invalid token").'
+        ),
+    )
+    statusCounts: bool = Field(
+        default=False,
+        description=(
+            "Return the number of matching requests for each status, with the "
+            "status's category, instead of the requests."
+        ),
     )
     includeObjThumbnails: bool = Field(
         default=True,
@@ -669,6 +688,10 @@ class DefaultFollowupRequestPostBody(BaseModel):
         description="Operator override: if false, never priority-bump an existing "
         "matching request even if the instrument supports updates. Defaults to true.",
     )
+    active: bool = Field(
+        default=True,
+        description="Whether this default follow-up request is triggered.",
+    )
 
 
 class DefaultFollowupRequestPatchBody(BaseModel):
@@ -717,6 +740,9 @@ class DefaultFollowupRequestPatchBody(BaseModel):
     validity_days: int | None = Field(default=None)
     comment: str | None = Field(default=None)
     implements_update: bool | None = Field(default=None)
+    active: bool | None = Field(
+        default=None, description="Whether this default follow-up request is triggered."
+    )
 
 
 class DefaultFollowupRequestPostResponse(BaseModel):
@@ -770,11 +796,54 @@ class PhotometryRequestGetQuery(BaseModel):
     )
 
 
+class ClassificationQueueGetQuery(BaseModel):
+    """Query parameters for the sources awaiting classification."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    days: int = Field(
+        default=30,
+        ge=1,
+        le=365,
+        description="Only include follow-up requests created in the last `days` days. Defaults to 30.",
+    )
+    completedDays: int = Field(
+        default=14,
+        ge=0,
+        le=365,
+        description="Keep completed requests and assignments changed in the last `completedDays` days. Defaults to 14.",
+    )
+    sourceID: str | None = Field(
+        default=None, description="Portion of the source ID to filter on"
+    )
+    instrumentIDs: list[int] = Field(
+        default_factory=list,
+        description="Comma-separated list of instrument IDs to filter on",
+    )
+    groupIDs: list[int] = Field(
+        default_factory=list,
+        description="Comma-separated list of group IDs the source must be saved to",
+    )
+    purpose: AssignmentPurpose | None = Field(
+        default=None,
+        description="Only keep observing run assignments with this purpose",
+    )
+    multipleOnly: bool = Field(
+        default=False,
+        description="Only include sources awaiting on more than one instrument",
+    )
+    pageNumber: int = Field(default=1, ge=1, description="Page number")
+    numPerPage: int = Field(
+        default=25, ge=1, le=500, description="Number of sources per page"
+    )
+
+
 __all__ = [
     "MAX_FOLLOWUP_REQUESTS",
     "AssignmentPostBody",
     "AssignmentPostResponse",
     "AssignmentPutBody",
+    "ClassificationQueueGetQuery",
     "FollowupRequestGetQuery",
     "FollowupRequestPostBody",
     "FollowupRequestPostResponse",

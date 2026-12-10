@@ -1,10 +1,9 @@
 import uuid
 
 from skyportal.handlers.api.internal.altdata_info import cache as altdata_info_cache
-from skyportal.handlers.api.internal.annotations_info import (
-    cache as annotations_info_cache,
-)
 from skyportal.tests import api
+from skyportal.utils.annotations_info import cache as annotations_info_cache
+from skyportal.utils.annotations_info import cache_key as annotations_info_cache_key
 
 
 def test_altdata_info(upload_data_token, view_only_token, public_group):
@@ -62,10 +61,7 @@ def test_annotations_info(upload_data_token, annotation_token, public_group):
     )
     assert status == 200
 
-    # Clear this user's cache so the new annotation is reflected.
-    status, profile = api("GET", "internal/profile", token=annotation_token)
-    assert status == 200
-    del annotations_info_cache[f"annotations_info_by_group_{profile['data']['id']}"]
+    del annotations_info_cache[annotations_info_cache_key]
 
     status, data = api("GET", "internal/annotations_info", token=annotation_token)
     assert status == 200
@@ -100,9 +96,7 @@ def test_annotations_info_restricted_to_groups(
     )
     assert status == 200
 
-    status, profile = api("GET", "internal/profile", token=annotation_token)
-    assert status == 200
-    del annotations_info_cache[f"annotations_info_by_group_{profile['data']['id']}"]
+    del annotations_info_cache[annotations_info_cache_key]
 
     for group_id, visible in ((public_group.id, True), (public_group2.id, False)):
         status, data = api(

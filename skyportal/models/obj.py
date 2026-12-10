@@ -231,7 +231,7 @@ class Obj(Base, conesearch_alchemy.Point):
         foreign_keys="Obj.host_id",
     )
     host_id = sa.Column(
-        sa.ForeignKey("galaxys.id", ondelete="CASCADE"),
+        sa.ForeignKey("galaxys.id", ondelete="SET NULL"),
         nullable=True,
         doc="The ID of the Galaxy to which this Obj is associated.",
     )
@@ -980,6 +980,8 @@ class Obj(Base, conesearch_alchemy.Point):
         except Exception:
             return None
 
+
+sa.Index("ix_objs_host_id", Obj.host_id, postgresql_where=Obj.host_id.isnot(None))
 
 Obj.candidates = relationship(
     Candidate,

@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { skipToken } from "@reduxjs/toolkit/query";
 import { Link, useParams, useSearchParams } from "react-router-dom";
 import useTabParam from "../../hooks/useTabParam";
 
@@ -19,20 +20,24 @@ import {
   useGetBrokersQuery,
   useLazyGetBrokerAlertsQuery,
 } from "../../ducks/brokers";
+import { useGetMovingObjectTrackQuery } from "../../ducks/moving_object_track";
 import BrokerAlertCard, { AlertOption, toAlertOption } from "./BrokerAlertCard";
 import BrokerAlertFilters from "./BrokerAlertFilters";
 import BrokerAlertSearch, {
   AlertSearch,
   DEFAULT_SEARCH,
   isComplete,
+  isTrackId,
   SearchMode,
   searchSurvey,
+  SSO_SURVEYS,
 } from "./BrokerAlertSearch";
 import BrokerCredentialsForm from "./BrokerCredentialsForm";
 import BrokerSchema from "./BrokerSchema";
 import FilterCatalog from "./FilterCatalog";
 import { AlertFilter, fieldsOf, flatten, matchesFilters } from "./alertFields";
 import NewFilterDialog from "../filter/NewFilterDialog";
+import TrackCandidateSummary from "../moving_object/TrackCandidateSummary";
 import Spinner from "../Spinner";
 import { dec_to_deg, ra_to_deg } from "../../units";
 
@@ -54,6 +59,7 @@ const Broker = () => {
   const [form, setForm] = useState<AlertSearch>(DEFAULT_SEARCH);
   const [queriedDesignation, setQueriedDesignation] = useState("");
   const [queriedSurvey, setQueriedSurvey] = useState("");
+  const [queriedTrack, setQueriedTrack] = useState("");
   const [page, setPage] = useState(1);
   const [tab, setTab] = useTabParam([
     "alerts",
@@ -66,11 +72,21 @@ const Broker = () => {
 
   const [triggerAlerts, { data, error, isFetching }] =
     useLazyGetBrokerAlertsQuery();
+  const {
+    data: track,
+    error: trackError,
+    isFetching: trackFetching,
+  } = useGetMovingObjectTrackQuery(
+    queriedTrack
+      ? { trackId: queriedTrack, brokerId, survey: "ZTF" }
+      : skipToken,
+  );
 
   const broker = brokers?.find((b) => b.id === brokerId);
   const surveys = broker?.surveys ?? [];
   const supportsDateFilter = broker?.broker_classname === "BOOMBROKER";
-  const designationSearch = supportsDateFilter && surveys.includes("ZTF");
+  const designationSearch =
+    supportsDateFilter && surveys.some((s) => SSO_SURVEYS.includes(s));
   const hasFilters = Boolean(broker && broker.filter_kind !== "none");
   const tabs = [
     {
@@ -102,6 +118,11 @@ const Broker = () => {
     const designation =
       query.mode === "designation" ? query.designation.trim() : "";
     const cone = query.mode === "position";
+    if (isTrackId(designation)) {
+      setQueriedTrack(designation);
+      return;
+    }
+    setQueriedTrack("");
     setPage(1);
     setFilters([]);
     setQueriedSurvey(survey);
@@ -251,7 +272,7 @@ const Broker = () => {
               surveys={surveys}
               designationSearch={designationSearch}
               supportsDateFilter={supportsDateFilter}
-              searching={isFetching}
+              searching={isFetching || trackFetching}
             />
           )}
 
@@ -272,7 +293,36 @@ const Broker = () => {
             />
           )}
 
-          {activeTab === 0 && (
+          {activeTab === 0 && queriedTrack && (
+            <>
+              {trackError && !trackFetching && (
+                <Alert severity="error" sx={{ mb: 2 }}>
+                  {(trackError as any)?.data?.message ||
+                    `No track ${queriedTrack}.`}
+                </Alert>
+              )}
+              {track && (
+                <Paper
+                  variant="outlined"
+                  sx={{
+                    p: 2,
+                    display: "flex",
+                    flexDirection: "column",
+                    gap: 1,
+                  }}
+                >
+                  <Typography variant="h6">{track.id}</Typography>
+                  <TrackCandidateSummary
+                    trackId={track.id}
+                    brokerId={brokerId}
+                    showId={false}
+                  />
+                </Paper>
+              )}
+            </>
+          )}
+
+          {activeTab === 0 && !queriedTrack && (
             <>
               {error && !isFetching && (
                 <Alert severity="error" sx={{ mb: 2 }}>

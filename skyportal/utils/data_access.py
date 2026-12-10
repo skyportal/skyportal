@@ -847,7 +847,11 @@ async def auto_classification_publishing_async(session, classification_id):
             selectinload(Spectrum.instrument),
         )
         .where(Spectrum.obj_id == obj.id)
-        .order_by((Spectrum.type == "source").desc(), Spectrum.observed_at.desc())
+        .order_by(
+            (Spectrum.type == "source").desc(),
+            Spectrum.observed_at.desc(),
+            Spectrum.created_at.desc(),
+        )
         .limit(1)
     )
     blocker = "no spectrum" if spectrum is None else auto_report_blocker(spectrum)

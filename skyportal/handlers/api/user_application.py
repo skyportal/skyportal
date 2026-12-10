@@ -6,6 +6,7 @@ import sqlalchemy as sa
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import func
 from sqlalchemy.orm import selectinload
+from tornado.ioloop import IOLoop
 
 from baselayer.app.access import auth_or_token
 from baselayer.app.env import load_env
@@ -117,18 +118,22 @@ def notify_deciders(session, application, endorser):
             f"{application.first_name} {application.last_name} "
             f"({application.contact_email})"
         )
-        try:
-            send_email(
-                recipients=addresses,
-                subject=cfg["user_applications.email_subject"],
-                body=(
-                    f"<p>{applicant} {email}</p>"
-                    + button(f"{get_app_base_url()}{url}", "Review the application")
-                ),
-            )
-        except Exception as e:
-            # The application is recorded either way; the in-app notification stands.
-            log(f"Failed to email {', '.join(addresses)}: {e}")
+        body = f"<p>{applicant} {email}</p>" + button(
+            f"{get_app_base_url()}{url}", "Review the application"
+        )
+
+        def deliver():
+            try:
+                send_email(
+                    recipients=addresses,
+                    subject=cfg["user_applications.email_subject"],
+                    body=body,
+                )
+            except Exception as e:
+                # The application is recorded either way; the in-app notification stands.
+                log(f"Failed to email {', '.join(addresses)}: {e}")
+
+        IOLoop.current().run_in_executor(None, deliver)
     return recipient_ids
 
 

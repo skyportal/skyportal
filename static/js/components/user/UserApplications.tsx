@@ -16,6 +16,7 @@ import Tabs from "@mui/material/Tabs";
 import TextField from "@mui/material/TextField";
 import Tooltip from "@mui/material/Tooltip";
 import Typography from "@mui/material/Typography";
+import AddIcon from "@mui/icons-material/Add";
 import DeleteIcon from "@mui/icons-material/DeleteOutlineOutlined";
 
 import { showNotification } from "baselayer/components/Notifications";
@@ -35,6 +36,7 @@ import {
   useGetUserApplicationsQuery,
 } from "../../ducks/userApplications";
 import SearchableValueSelect from "../SearchableValueSelect";
+import UserInvitations from "./UserInvitations";
 
 type Decision = "endorsed" | "declined";
 const TABS: UserApplication["status"][] = ["pending", "endorsed", "declined"];
@@ -86,6 +88,14 @@ const ENDORSER_COLUMN = {
   valueGetter: (_value: any, row: UserApplication) => endorserName(row),
 };
 
+const STATEMENT_COLUMN = {
+  field: "statement",
+  headerName: "Stated reason",
+  flex: 1.5,
+  minWidth: 160,
+  renderCell: textCell,
+};
+
 const DECIDED_COLUMNS = [
   {
     field: "endorsed_by",
@@ -109,13 +119,7 @@ const COLUMNS_BY_STATUS = {
   pending: [
     ...APPLICANT_COLUMNS,
     ENDORSER_COLUMN,
-    {
-      field: "statement",
-      headerName: "Stated reason",
-      flex: 1.5,
-      minWidth: 160,
-      renderCell: textCell,
-    },
+    STATEMENT_COLUMN,
     {
       field: "created_at",
       headerName: "Applied",
@@ -124,9 +128,15 @@ const COLUMNS_BY_STATUS = {
       valueGetter: formatDate,
     },
   ],
-  endorsed: [...APPLICANT_COLUMNS, ENDORSER_COLUMN, ...DECIDED_COLUMNS],
+  endorsed: [
+    ...APPLICANT_COLUMNS,
+    ENDORSER_COLUMN,
+    STATEMENT_COLUMN,
+    ...DECIDED_COLUMNS,
+  ],
   declined: [
     ...APPLICANT_COLUMNS,
+    STATEMENT_COLUMN,
     {
       field: "decline_reason",
       headerName: "Decline reason",
@@ -303,16 +313,26 @@ const DecisionDialog = ({
 };
 
 const UserApplications = () => {
-  const { canDecideUserApplications } = (useGetConfigQuery().data as any) ?? {};
-  const [tabIndex, setTabIndex] = useState(0);
+  const config = useGetConfigQuery().data as any;
+  const { canDecideUserApplications, canManageInvitations } = config ?? {};
+  const tabs: string[] = [
+    ...(canDecideUserApplications ? TABS : []),
+    ...(canManageInvitations ? ["invitations"] : []),
+  ];
+  const [selectedTab, setSelectedTab] = useState<string | null>(null);
+  const [inviteOpen, setInviteOpen] = useState(false);
   const [fetchParams, setFetchParams] = useState({
     pageNumber: 1,
     numPerPage: 25,
   });
-  const status = TABS[tabIndex] ?? "pending";
+  const tab = selectedTab ?? tabs[0];
+  const showInvitations = tab === "invitations";
+  const status = (
+    showInvitations ? "pending" : tab
+  ) as UserApplication["status"];
   const { data } = useGetUserApplicationsQuery(
     { status, ...fetchParams },
-    { skip: !canDecideUserApplications },
+    { skip: !canDecideUserApplications || showInvitations },
   );
   const [deleteApplication] = useDeleteUserApplicationMutation();
   const [deciding, setDeciding] = useState<{
@@ -321,7 +341,8 @@ const UserApplications = () => {
   } | null>(null);
   const [deleting, setDeleting] = useState<UserApplication | null>(null);
 
-  if (canDecideUserApplications === false)
+  if (!config) return null;
+  if (!tabs.length)
     return (
       <Typography variant="body2" color="textSecondary">
         You do not have permission to act on account applications, or they are
@@ -389,24 +410,54 @@ const UserApplications = () => {
     <Box sx={{ display: "flex", flexDirection: "column", gap: 2 }}>
       <Box>
         <Typography variant="h5">Account applications</Typography>
-        <Typography variant="body2" color="textSecondary">
-          People applying for an account name an existing user to vouch for
-          them. Endorsing one emails the applicant an invitation.
-        </Typography>
+        {canDecideUserApplications && (
+          <Typography variant="body2" color="textSecondary">
+            People applying for an account name an existing user to vouch for
+            them. Endorsing one emails the applicant an invitation.
+          </Typography>
+        )}
       </Box>
-      <Tabs
-        value={tabIndex}
-        onChange={(_event, value) => {
-          setTabIndex(value);
-          setFetchParams({ ...fetchParams, pageNumber: 1 });
+      <Box
+        sx={{
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "space-between",
+          borderBottom: 1,
+          borderColor: "divider",
         }}
-        sx={{ borderBottom: 1, borderColor: "divider" }}
       >
-        {TABS.map((tab) => (
-          <Tab key={tab} label={capitalize(tab)} />
-        ))}
-      </Tabs>
-      {data && applications.length === 0 ? (
+        <Tabs
+          value={tab}
+          onChange={(_event, value) => {
+            setSelectedTab(value);
+            setFetchParams({ ...fetchParams, pageNumber: 1 });
+          }}
+        >
+          {tabs.map((option) => (
+            <Tab key={option} value={option} label={capitalize(option)} />
+          ))}
+        </Tabs>
+        {canManageInvitations && (
+          <Button
+            primary
+            size="small"
+            endIcon={<AddIcon />}
+            data-testid="inviteUsersButton"
+            onClick={() => {
+              setSelectedTab("invitations");
+              setInviteOpen(true);
+            }}
+          >
+            Invite
+          </Button>
+        )}
+      </Box>
+      {showInvitations ? (
+        <UserInvitations
+          inviteOpen={inviteOpen}
+          onCloseInvite={() => setInviteOpen(false)}
+        />
+      ) : data && applications.length === 0 ? (
         <Paper variant="outlined" sx={{ p: 4, textAlign: "center" }}>
           <Typography variant="body2" color="textSecondary">
             {`No ${status} applications.`}

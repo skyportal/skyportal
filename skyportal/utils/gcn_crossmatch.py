@@ -93,6 +93,7 @@ DEFAULTS = {
     "delta_t_before": 1.0,
     "delta_t_after": 31.0,
     "max_radius_deg": 5.0,
+    "skip_radius_deg": None,
     "credible_level": 90,
     "cumprob": DEFAULT_CUMPROB,
     # Per-filter cut on a match's credible level. None keeps all of cumprob.
@@ -713,7 +714,9 @@ def match_cutouts(broker, data, session, survey, permissions):
         return None
 
 
-async def ingest_match_photometry(session, user, broker, obj_id, survey, permissions):
+async def ingest_match_photometry(
+    session, user, broker, obj_id, survey, permissions, group_ids=None
+):
     """Ingest the matched object's light curve and cutouts, so a scanner has
     something to judge it on.
 
@@ -724,6 +727,10 @@ async def ingest_match_photometry(session, user, broker, obj_id, survey, permiss
     ``permissions`` must be the same stream scope the alert query ran under.
     Brokers fail closed on it -- BOOM reads the accessible programids straight
     out of it -- so omitting it matches nothing instead of raising.
+
+    ``group_ids`` are the groups that scan the candidate. A scanner may belong
+    to the filter's group without being a member of the photometry's stream, so
+    the points are shared with those groups too.
 
     Best effort. A broker that cannot serve the history, or an object it no
     longer has, must not cost us the match itself.
@@ -741,7 +748,9 @@ async def ingest_match_photometry(session, user, broker, obj_id, survey, permiss
             log(f"No photometry for {obj_id}: {broker.name} returned no alert")
             return False
         cutouts = match_cutouts(broker, data, session, survey, permissions)
-        await save_object_photometry(data, survey, session, user, cutouts=cutouts)
+        await save_object_photometry(
+            data, survey, session, user, cutouts=cutouts, share_group_ids=group_ids
+        )
         return True
     except Exception as e:
         log(f"No photometry ingested for {obj_id}: {e}")
@@ -849,14 +858,21 @@ async def process_event_filter(
     cumprob = float(conf(config, "cumprob"))
     if cone_from_localization_name(localization.localization_name) is None:
         await load_skymap(session, localization)
-    cone = search_cone(
-        localization,
-        max_radius_deg=float(conf(config, "max_radius_deg")),
-        # never query narrower than containment accepts
-        credible_level=max(
-            int(conf(config, "credible_level")), math.ceil(cumprob * 100)
-        ),
-    )
+    # never query narrower than containment accepts
+    level = max(int(conf(config, "credible_level")), math.ceil(cumprob * 100))
+    cone = search_cone(localization, credible_level=level)
+    skip_radius = conf(config, "skip_radius_deg")
+    if cone is not None and skip_radius is not None and cone[2] > float(skip_radius):
+        log(
+            f"Localization {localization.id} ({localization.localization_name}) "
+            f"bounds to {cone[2]:.3f} deg, over the {float(skip_radius):.3f} deg "
+            f"skip radius of filter {filter_.id}; not searching it"
+        )
+        state.status = "skipped"
+        state.last_queried = utcnow_naive()
+        return 0
+    if cone is not None and cone[2] > float(conf(config, "max_radius_deg")):
+        cone = None
     # A localization no single cone bounds usefully is searched as its own
     # region instead. Only the pipeline path can carry one, so a provider
     # without filter support still has nothing to query with.
@@ -866,12 +882,7 @@ async def process_event_filter(
     )
     if cone is None and supports_moc:
         await load_skymap(session, localization)
-        moc = localization_moc(
-            localization,
-            credible_level=max(
-                int(conf(config, "credible_level")), math.ceil(cumprob * 100)
-            ),
-        )
+        moc = localization_moc(localization, credible_level=level)
 
     if cone is None and moc is None:
         state.status = "skipped"
@@ -1122,6 +1133,7 @@ async def process_event_filter(
     user_id = user.id
     event_id = event.id
     filter_id = filter_.id
+    filter_group_id = filter_.group_id
     distance_at = distance_lookup(localization) if levels else None
     window_start = Time(
         event_jd - float(conf(config, "delta_t_before")), format="jd"
@@ -1166,7 +1178,13 @@ async def process_event_filter(
                 association_position=association_position,
             )
             await ingest_match_photometry(
-                session, user, broker, object_id, survey, permissions
+                session,
+                user,
+                broker,
+                object_id,
+                survey,
+                permissions,
+                group_ids=[filter_group_id],
             )
             annotated = await annotate_match(
                 session,

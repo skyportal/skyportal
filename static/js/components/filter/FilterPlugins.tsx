@@ -38,7 +38,9 @@ const FilterPlugins = () => {
   };
 
   return (
-    <>
+    <Box
+      sx={{ flex: 1, minHeight: 0, display: "flex", flexDirection: "column" }}
+    >
       <Tabs
         value={tab}
         onChange={(_, value) => setTab(value)}
@@ -47,19 +49,21 @@ const FilterPlugins = () => {
         <Tab label="Filter builder" />
         <Tab label="GCN crossmatch" />
       </Tabs>
-      <Box sx={{ display: tab === 0 ? "block" : "none" }}>
-        {broker ? (
-          renderEditor()
-        ) : (
-          <Typography variant="body2" color="text.secondary" sx={{ mt: 2 }}>
-            This filter is not attached to a broker. To attach it, go to a
-            broker page and use the &ldquo;Filters&rdquo; tab to attach this
-            existing filter.
-          </Typography>
-        )}
+      <Box sx={{ flex: 1, minHeight: 0, overflowY: "auto" }}>
+        <Box sx={{ display: tab === 0 ? "block" : "none" }}>
+          {broker ? (
+            renderEditor()
+          ) : (
+            <Typography variant="body2" color="text.secondary" sx={{ mt: 2 }}>
+              This filter is not attached to a broker. To attach it, go to a
+              broker page and use the &ldquo;Filters&rdquo; tab to attach this
+              existing filter.
+            </Typography>
+          )}
+        </Box>
+        {tab === 1 && <GcnCrossmatchPlugin />}
       </Box>
-      {tab === 1 && <GcnCrossmatchPlugin />}
-    </>
+    </Box>
   );
 };
 

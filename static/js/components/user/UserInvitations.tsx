@@ -32,10 +32,7 @@ import utc from "dayjs/plugin/utc";
 import { showNotification } from "baselayer/components/Notifications";
 import Button from "../Button";
 import ExpandableCell from "../ExpandableCell";
-import StyledDataGrid, {
-  DataGridToolbar,
-  FULL_PAGE_HEIGHT_WITH_TABS,
-} from "../StyledDataGrid";
+import StyledDataGrid, { DataGridToolbar } from "../StyledDataGrid";
 import FormValidationError from "../FormValidationError";
 import ConfirmDeletionDialog from "../ConfirmDeletionDialog";
 import { useGetConfigQuery } from "../../ducks/config";
@@ -80,6 +77,8 @@ const expiredSx = (theme: any) => ({
   "& .expired": { bgcolor: alpha(theme.palette.error.main, 0.08) },
   "& .expired:hover": { bgcolor: alpha(theme.palette.error.main, 0.14) },
   "& .expired-date": { color: "error.main" },
+  "& .accepted": { bgcolor: alpha(theme.palette.success.main, 0.08) },
+  "& .accepted:hover": { bgcolor: alpha(theme.palette.success.main, 0.14) },
 });
 
 const formatDate = (date?: string) =>
@@ -113,8 +112,29 @@ const renderExpirationDateHeader = () => (
   </Box>
 );
 
-const InvitationsToolbar = ({ showExpired, onToggleExpired }: any) => (
-  <DataGridToolbar title="Pending Invitations" showFilter showExpandAll>
+const InvitationsToolbar = ({
+  showExpired,
+  onToggleExpired,
+  showAccepted,
+  onToggleAccepted,
+}: any) => (
+  <DataGridToolbar
+    title={showAccepted ? "Invitations" : "Pending Invitations"}
+    showFilter
+    showExpandAll
+  >
+    <FormControlLabel
+      control={
+        <Switch
+          checked={showAccepted}
+          onChange={onToggleAccepted}
+          color="primary"
+          data-testid="showAcceptedInvitationsToggle"
+        />
+      }
+      label="Show Accepted Invitations"
+      sx={{ mr: 2 }}
+    />
     <FormControlLabel
       control={
         <Switch
@@ -130,12 +150,14 @@ const InvitationsToolbar = ({ showExpired, onToggleExpired }: any) => (
   </DataGridToolbar>
 );
 
-const EditableCell = ({ children, onEdit, ...buttonProps }: any) => (
+const EditableCell = ({ children, onEdit, readOnly, ...buttonProps }: any) => (
   <Box sx={cellSx}>
     {children}
-    <IconButton size="small" onClick={onEdit} sx={{ p: 0 }} {...buttonProps}>
-      <EditIcon color="disabled" sx={{ fontSize: "1.125rem" }} />
-    </IconButton>
+    {!readOnly && (
+      <IconButton size="small" onClick={onEdit} sx={{ p: 0 }} {...buttonProps}>
+        <EditIcon color="disabled" sx={{ fontSize: "1.125rem" }} />
+      </IconButton>
+    )}
   </Box>
 );
 
@@ -143,20 +165,22 @@ const EntitiesCell = ({ kind, invitation, onAdd, onDelete }: any) => {
   const { field, singular } = ENTITIES[kind as EntityKind];
   return (
     <Box sx={chipCellSx}>
-      <IconButton
-        aria-label={`add-invitation-${field}`}
-        data-testid={`addInvitation${kind}Button${invitation.user_email}`}
-        onClick={onAdd}
-        size="small"
-        sx={{ p: 0.375 }}
-      >
-        <AddCircleIcon color="disabled" sx={{ fontSize: "1.125rem" }} />
-      </IconButton>
+      {!invitation.used && (
+        <IconButton
+          aria-label={`add-invitation-${field}`}
+          data-testid={`addInvitation${kind}Button${invitation.user_email}`}
+          onClick={onAdd}
+          size="small"
+          sx={{ p: 0.375 }}
+        >
+          <AddCircleIcon color="disabled" sx={{ fontSize: "1.125rem" }} />
+        </IconButton>
+      )}
       <ExpandableCell
         items={(invitation[field] ?? []).map((entity: any) => (
           <Chip
             label={entity.name}
-            onDelete={() => onDelete(entity.id)}
+            onDelete={invitation.used ? undefined : () => onDelete(entity.id)}
             key={entity.id}
             id={`invitation${singular}Chip_${invitation.id}_${entity.id}`}
           />
@@ -251,8 +275,9 @@ const UserInvitations = ({
   const { data: streams } = useGetStreamsQuery();
   const allGroups = useGetGroupsQuery().data?.all;
   const config = useGetConfigQuery().data as any;
+  const [showAccepted, setShowAccepted] = useState(false);
   const { data: invitationsData, isFetching: invitationsFetching } =
-    useGetInvitationsQuery();
+    useGetInvitationsQuery({ includeUsed: showAccepted });
   const [inviteUser] = useInviteUserMutation();
   const [updateInvitation] = useUpdateInvitationMutation();
   const [deleteInvitation] = useDeleteInvitationMutation();
@@ -283,7 +308,8 @@ const UserInvitations = ({
   const isAccountExpired = (invitation: any) =>
     isPast(invitation.user_expiration_date);
   const isExpired = (invitation: any) =>
-    isLinkExpired(invitation) || isAccountExpired(invitation);
+    !invitation.used &&
+    (isLinkExpired(invitation) || isAccountExpired(invitation));
 
   const invitations = invitationsData?.invitations ?? [];
   const rows = showExpired
@@ -471,14 +497,33 @@ const UserInvitations = ({
     ),
   });
 
+  const status = (invitation: any) => {
+    if (invitation.used) return "Accepted";
+    return isExpired(invitation) ? "Expired" : "Pending";
+  };
+
   const columns: any[] = [
     { field: "user_email", headerName: "Invitee Email", minWidth: 180 },
+    {
+      field: "status",
+      headerName: "Status",
+      minWidth: 110,
+      valueGetter: (_value: any, row: any) => status(row),
+      renderCell: ({ row }: any) => (
+        <Chip
+          size="small"
+          label={status(row)}
+          color={row.used ? "success" : isExpired(row) ? "error" : "default"}
+        />
+      ),
+    },
     {
       field: "role_id",
       headerName: "Role",
       minWidth: 150,
       renderCell: ({ row }: any) => (
         <EditableCell
+          readOnly={row.used}
           aria-label="edit-invitation-role"
           data-testid={`editInvitationRoleButton${row.user_email}`}
           onEdit={() => openInvitationDialog(row, "role")}
@@ -501,7 +546,7 @@ const UserInvitations = ({
       minWidth: 120,
       valueFormatter: formatDate,
       cellClassName: ({ row }: any) =>
-        isLinkExpired(row) ? "expired-date" : "",
+        !row.used && isLinkExpired(row) ? "expired-date" : "",
     },
     {
       field: "user_expiration_date",
@@ -509,9 +554,10 @@ const UserInvitations = ({
       minWidth: 180,
       renderHeader: renderExpirationDateHeader,
       cellClassName: ({ row }: any) =>
-        isAccountExpired(row) ? "expired-date" : "",
+        !row.used && isAccountExpired(row) ? "expired-date" : "",
       renderCell: ({ row }: any) => (
         <EditableCell
+          readOnly={row.used}
           aria-label="edit-expiration"
           onEdit={() => openInvitationDialog(row, "date")}
         >
@@ -527,15 +573,17 @@ const UserInvitations = ({
       filterable: false,
       renderCell: ({ row }: any) => (
         <Box sx={cellSx}>
-          <Tooltip title="Copy invitation link to clipboard">
-            <IconButton
-              aria-label="copy-invitation-link"
-              onClick={() => handleCopyInvitationLink(row)}
-              size="small"
-            >
-              <ContentCopyIcon />
-            </IconButton>
-          </Tooltip>
+          {!row.used && (
+            <Tooltip title="Copy invitation link to clipboard">
+              <IconButton
+                aria-label="copy-invitation-link"
+                onClick={() => handleCopyInvitationLink(row)}
+                size="small"
+              >
+                <ContentCopyIcon />
+              </IconButton>
+            </Tooltip>
+          )}
           <IconButton
             aria-label="delete-invitation"
             data-testid={`deleteInvitation_${row.user_email}`}
@@ -553,19 +601,22 @@ const UserInvitations = ({
     <>
       <Box data-testid="pendingInvitations">
         <StyledDataGrid
-          height={FULL_PAGE_HEIGHT_WITH_TABS}
+          autoHeight
           columns={columns}
           rows={rows}
           getRowHeight={() => "auto"}
           columnVisibilityModel={
             columnVisibility ?? {
+              status: showAccepted || showExpired,
               user_expiration_date: rows.some(
                 (row) => row.user_expiration_date,
               ),
             }
           }
           onColumnVisibilityModelChange={setColumnVisibility}
-          getRowClassName={({ row }: any) => (isExpired(row) ? "expired" : "")}
+          getRowClassName={({ row }: any) =>
+            row.used ? "accepted" : isExpired(row) ? "expired" : ""
+          }
           loading={invitationsFetching}
           initialState={{
             sorting: { sortModel: [{ field: "created_at", sort: "desc" }] },
@@ -575,6 +626,8 @@ const UserInvitations = ({
             toolbar: {
               showExpired,
               onToggleExpired: () => setShowExpired(!showExpired),
+              showAccepted,
+              onToggleAccepted: () => setShowAccepted(!showAccepted),
             },
           }}
           showToolbar

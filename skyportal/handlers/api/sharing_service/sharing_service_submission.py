@@ -362,14 +362,21 @@ class SharingServiceSubmissionHandler(BaseHandler):
                 )
 
         async with self.AsyncSession() as session:
-            sharing_service = await session.scalar(
-                SharingService.select(session.user_or_token).where(
-                    SharingService.id == query.sharing_service_id
+            # With no service named, the submissions' own access rule keeps a
+            # listing to the services the user can read.
+            by_service = sa.true()
+            if query.sharing_service_id is not None:
+                sharing_service = await session.scalar(
+                    SharingService.select(session.user_or_token).where(
+                        SharingService.id == query.sharing_service_id
+                    )
                 )
-            )
-            if sharing_service is None:
-                return self.error(
-                    f"Sharing service {query.sharing_service_id} not found"
+                if sharing_service is None:
+                    return self.error(
+                        f"Sharing service {query.sharing_service_id} not found"
+                    )
+                by_service = (
+                    SharingServiceSubmission.sharing_service_id == sharing_service.id
                 )
 
             if sharing_service_submission_id is not None:
@@ -377,14 +384,18 @@ class SharingServiceSubmissionHandler(BaseHandler):
                     SharingServiceSubmission.select(session.user_or_token)
                     .options(joinedload(SharingServiceSubmission.obj))
                     .where(
-                        SharingServiceSubmission.sharing_service_id
-                        == query.sharing_service_id,
+                        by_service,
                         SharingServiceSubmission.id == sharing_service_submission_id,
                     )
                 )
                 if submission is None:
                     return self.error(
-                        f"Submission {sharing_service_submission_id} not found for bot {query.sharing_service_id}"
+                        f"Submission {sharing_service_submission_id} not found"
+                        + (
+                            f" for bot {query.sharing_service_id}"
+                            if query.sharing_service_id is not None
+                            else ""
+                        )
                     )
                 submission_data = {
                     "tns_name": submission.obj.tns_name,
@@ -393,8 +404,7 @@ class SharingServiceSubmissionHandler(BaseHandler):
                 return self.success(data=submission_data)
             else:
                 stmt = SharingServiceSubmission.select(session.user_or_token).where(
-                    SharingServiceSubmission.sharing_service_id
-                    == query.sharing_service_id
+                    by_service
                 )
                 if obj_id is not None:
                     stmt = stmt.where(SharingServiceSubmission.obj_id == obj_id)
@@ -429,7 +439,7 @@ class SharingServiceSubmissionHandler(BaseHandler):
 
                 return self.success(
                     data={
-                        "sharing_service_id": sharing_service.id,
+                        "sharing_service_id": query.sharing_service_id,
                         "submissions": [
                             {"tns_name": s.obj.tns_name, **s.to_dict()}
                             for s in submissions

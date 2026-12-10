@@ -6,6 +6,7 @@ __all__ = [
     "GcnEventUser",
     "GcnProperty",
     "GcnEventExtraction",
+    "GcnCircular",
     "GcnReport",
     "GcnSummary",
     "GcnTrigger",
@@ -621,6 +622,58 @@ class GcnEventExtraction(Base):
     data = sa.Column(JSONB, nullable=False, doc="The extraction, in JSON format.")
 
 
+class GcnCircular(Base):
+    """The full text of a GCN circular about an event in the database, kept so
+    it can be read without going back to NASA's archive."""
+
+    read = AccessibleIfRelatedRowsAreAccessible(gcnevent="read")
+    create = update = delete = restricted
+
+    gcnevent = relationship(
+        "GcnEvent",
+        back_populates="circular_texts",
+        doc="The GcnEvent this circular reports on.",
+    )
+
+    dateobs = sa.Column(
+        sa.DateTime,
+        sa.ForeignKey("gcnevents.dateobs", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+
+    circular_id = sa.Column(
+        sa.Integer,
+        nullable=False,
+        unique=True,
+        index=True,
+        doc="The circular's number in GCN Circulars.",
+    )
+
+    event_id = sa.Column(
+        sa.String,
+        nullable=True,
+        doc="The designation GCN assigned the circular's event, e.g. 'GRB 251205A'.",
+    )
+
+    subject = sa.Column(sa.String, nullable=False, doc="The circular's subject.")
+
+    body = sa.Column(sa.Text, nullable=False, doc="The circular's text.")
+
+    submitter = sa.Column(sa.String, nullable=True, doc="Who submitted it.")
+
+    published_at = sa.Column(
+        sa.DateTime,
+        nullable=True,
+        index=True,
+        doc="When GCN published the circular, as opposed to when this row was written.",
+    )
+
+    format = sa.Column(
+        sa.String, nullable=True, doc="The body's format, e.g. 'text/markdown'."
+    )
+
+
 class GcnTag(Base):
     """Store qualitative tags for events."""
 
@@ -733,6 +786,15 @@ class GcnEvent(Base):
         passive_deletes=True,
         order_by="GcnEventExtraction.created_at",
         doc="Structured extractions associated with this GCN event.",
+    )
+
+    circular_texts = relationship(
+        "GcnCircular",
+        back_populates="gcnevent",
+        cascade="save-update, merge, refresh-expire, expunge, delete",
+        passive_deletes=True,
+        order_by="GcnCircular.circular_id",
+        doc="The full text of the circulars stored for this GCN event.",
     )
 
     reports = relationship(
@@ -937,7 +999,7 @@ class GcnEvent(Base):
                 (
                     a.split("#", 1)[1]
                     for a in self.aliases or []
-                    if a.startswith("LVC#")
+                    if a.startswith("IGWN#")
                 ),
                 None,
             )

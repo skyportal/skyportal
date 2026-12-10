@@ -239,7 +239,7 @@ def post_gcn_event_alias(client: httpx.Client, dateobs: str, alias: str) -> None
 def delete_gcn_event_alias(client: httpx.Client, dateobs: str, alias: str) -> None:
     """Remove an alias from a GCN event.
 
-    Aliases containing ``LVC#`` or ``FERMI#`` cannot be removed.
+    Aliases containing ``IGWN#`` or ``FERMI#`` cannot be removed.
 
     Parameters
     ----------
@@ -455,7 +455,7 @@ def post_gcn_event_gracedb(client: httpx.Client, dateobs: str) -> GcnEventIdResp
     """Scrape GraceDB for a gravitational-wave event's logs and labels.
 
     The scrape runs in the background; the event must already carry an
-    ``LVC#`` alias. Requires the ``Manage GCNs`` permission.
+    ``IGWN#`` alias. Requires the ``Manage GCNs`` permission.
 
     Parameters
     ----------

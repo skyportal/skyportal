@@ -5,6 +5,7 @@ import MuiLink from "@mui/material/Link";
 import Tooltip from "@mui/material/Tooltip";
 import CircularProgress from "@mui/material/CircularProgress";
 import CloseIcon from "@mui/icons-material/Close";
+import LogoutIcon from "@mui/icons-material/Logout";
 import IconButton from "@mui/material/IconButton";
 import TextField from "@mui/material/TextField";
 import Dialog from "@mui/material/Dialog";
@@ -15,11 +16,15 @@ import DialogTitle from "@mui/material/DialogTitle";
 import { showNotification } from "baselayer/components/Notifications";
 import { useAppDispatch } from "../../types/hooks";
 import { useGetProfileQuery } from "../../ducks/profile";
+import { useGetConfigQuery } from "../../ducks/config";
+import { useLazyGetGroupQuery } from "../../ducks/group";
+import { useDeleteGroupUserMutation } from "../../ducks/groups";
 import {
   useRequestGroupAdmissionMutation,
   useDeleteAdmissionRequestMutation,
 } from "../../ducks/groupAdmissionRequests";
 import Button from "../Button";
+import ConfirmDeletionDialog from "../ConfirmDeletionDialog";
 import StyledDataGrid, {
   DataGridToolbar,
   FULL_PAGE_HEIGHT,
@@ -28,7 +33,7 @@ import { Group } from "../../types";
 import WidgetCard, { muted } from "../widget/WidgetCard";
 
 const GroupListToolbar = ({ title, children }: any) => (
-  <DataGridToolbar title={title} showExport={false} showColumns={false}>
+  <DataGridToolbar title={title} showExport={false}>
     {children}
   </DataGridToolbar>
 );
@@ -56,6 +61,9 @@ const GroupList = ({
     useRequestGroupAdmissionMutation();
   const [deleteAdmissionRequest] = useDeleteAdmissionRequestMutation();
   const [requestingGroup, setRequestingGroup] = useState<any>(null);
+  const [fetchGroup] = useLazyGetGroupQuery();
+  const [deleteGroupUser] = useDeleteGroupUserMutation();
+  const [leavingGroup, setLeavingGroup] = useState<any>(null);
   const [reason, setReason] = useState("");
   const {
     id: currentUserID,
@@ -63,9 +71,15 @@ const GroupList = ({
     permissions,
     groupAdmissionRequests,
   } = (useGetProfileQuery().data as any) ?? {};
+  const { data: config } = useGetConfigQuery();
 
   if (!groups?.length) return null;
-  const multiUserGroups = groups.filter((group) => !group.single_user_group);
+  const isSystemAdmin = (permissions ?? []).includes("System admin");
+  const multiUserGroups = groups.filter(
+    (group) =>
+      !group.single_user_group &&
+      (isSystemAdmin || group.name !== config?.["publicGroupName"]),
+  );
 
   const getLink = (group: Group) =>
     linkToGroupSources ? `/group_sources/${group.id}` : `/group/${group.id}`;
@@ -102,15 +116,13 @@ const GroupList = ({
 
   const isMember = (group: Group) =>
     !memberGroupIds || memberGroupIds.includes(group.id);
-  const showAdmission = multiUserGroups.some((group) => !isMember(group));
-  if (showAdmission && currentUserID == null) return <CircularProgress />;
+  if (currentUserID == null) return <CircularProgress />;
 
   const findRequest = (group: any, status: string) =>
     groupAdmissionRequests?.find(
       (request: any) =>
         request.group_id === group.id && request.status === status,
     );
-  const isSystemAdmin = (permissions ?? []).includes("System admin");
   const userStreamIDs = new Set(
     (userStreams ?? []).map((stream: any) => stream.id),
   );
@@ -133,7 +145,42 @@ const GroupList = ({
 
   const renderAdmissionActions = (params: any) => {
     const group = params.row;
-    if (isMember(group)) return null;
+    if (isMember(group)) {
+      return (
+        memberGroupIds && (
+          <Box
+            sx={{ display: "flex", alignItems: "center", height: "100%" }}
+            onClick={(event) => event.stopPropagation()}
+          >
+            <Tooltip title="Leave group">
+              <IconButton
+                color="warning"
+                size="small"
+                onClick={async () => {
+                  const { data } = await fetchGroup(group.id);
+                  const users: any[] = (data as any)?.users ?? [];
+                  const isLastAdmin =
+                    users.find((u) => u.id === currentUserID)?.admin &&
+                    users.filter((u) => u.admin).length === 1;
+                  if (isLastAdmin) {
+                    dispatch(
+                      showNotification(
+                        "Make another member admin before leaving",
+                        "error",
+                      ),
+                    );
+                  } else {
+                    setLeavingGroup(group);
+                  }
+                }}
+              >
+                <LogoutIcon fontSize="small" />
+              </IconButton>
+            </Tooltip>
+          </Box>
+        )
+      );
+    }
     let label = group.auto_accept_requests ? "Join group" : "Request admission";
     let tooltip = "";
     let isDisable = false;
@@ -201,18 +248,14 @@ const GroupList = ({
   const columns = [
     { field: "name", headerName: "Name", flex: 1, minWidth: 120 },
     { field: "nickname", headerName: "Nickname", flex: 1, minWidth: 120 },
-    ...(showAdmission
-      ? [
-          {
-            field: "actions",
-            headerName: "Actions",
-            flex: 1,
-            minWidth: 160,
-            sortable: false,
-            renderCell: renderAdmissionActions,
-          },
-        ]
-      : []),
+    { field: "id", headerName: "ID", width: 90, type: "number" as const },
+    {
+      field: "actions",
+      headerName: "Actions",
+      width: multiUserGroups.every(isMember) ? 90 : 240,
+      sortable: false,
+      renderCell: renderAdmissionActions,
+    },
   ];
 
   const canOpen = (group: Group) => isMember(group) || isSystemAdmin;
@@ -226,17 +269,24 @@ const GroupList = ({
   return (
     <>
       <StyledDataGrid
-        data-testid="tour-groups-list"
         rows={multiUserGroups}
         columns={columns}
+        initialState={{ columns: { columnVisibilityModel: { id: false } } }}
         showToolbar
         onRowClick={(params: any) =>
           canOpen(params.row) && navigate(getLink(params.row))
         }
         getRowClassName={(params: any) => (canOpen(params.row) ? "open" : "")}
         slots={{ toolbar: GroupListToolbar }}
-        slotProps={{ toolbar: { title, children } as any }}
-        sx={{ height: FULL_PAGE_HEIGHT, "& .open": { cursor: "pointer" } }}
+        slotProps={{
+          root: { "data-testid": "tour-groups-list" },
+          toolbar: { title, children } as any,
+        }}
+        sx={{
+          height: FULL_PAGE_HEIGHT,
+          "& .open": { cursor: "pointer" },
+          "& .MuiDataGrid-toolbar": { flex: "none", flexWrap: "wrap" },
+        }}
       />
       <Dialog
         fullWidth
@@ -272,6 +322,22 @@ const GroupList = ({
           </Button>
         </DialogActions>
       </Dialog>
+      <ConfirmDeletionDialog
+        deleteFunction={async () => {
+          const group = leavingGroup;
+          setLeavingGroup(null);
+          const { error } = await deleteGroupUser({
+            userID: currentUserID,
+            group_id: group.id,
+          });
+          if (!error) dispatch(showNotification(`Left ${group.name}.`));
+        }}
+        dialogOpen={leavingGroup != null}
+        closeDialog={() => setLeavingGroup(null)}
+        resourceName="membership"
+        title={`Leave ${leavingGroup?.name}?`}
+        message="You will lose access to this group's sources and filters."
+      />
     </>
   );
 };

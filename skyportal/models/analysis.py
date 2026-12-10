@@ -738,6 +738,13 @@ def _default_analysis_rerun_blocked(analysis_service_id, obj_id):
             .scalar_subquery()
         )
 
+    def finished(n):
+        status = attempt(ObjAnalysis.status, n)
+        return or_(
+            status.is_not_distinct_from("failure"),
+            status.is_not_distinct_from("completed"),
+        )
+
     insufficient = func.coalesce(ObjAnalysis.status_message, "").ilike(
         "%insufficient_data%"
     )
@@ -764,8 +771,8 @@ def _default_analysis_rerun_blocked(analysis_service_id, obj_id):
         ),
         attempt(ObjAnalysis.status, 0).is_not_distinct_from("timed_out"),
         sa.and_(
-            attempt(ObjAnalysis.status, 0).is_not_distinct_from("failure"),
-            attempt(ObjAnalysis.status, 1).is_not_distinct_from("failure"),
+            finished(0),
+            finished(1),
             attempt(ObjAnalysis.status_message, 0).is_not_distinct_from(
                 attempt(ObjAnalysis.status_message, 1)
             ),

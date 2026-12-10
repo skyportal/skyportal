@@ -4,6 +4,8 @@ counterpart Obj and link it to the primary via a SuperObj (the "same physical
 object" grouping). These tests cover ``_ingest_survey_matches``."""
 
 import asyncio
+import random
+import string
 import time
 import uuid
 from concurrent.futures import ThreadPoolExecutor
@@ -280,3 +282,66 @@ def test_concurrent_survey_matches_share_one_super_obj(
         assert len({s for _, s in links}) == 1
     finally:
         _cleanup([main_id, lsst_id])
+
+
+def test_saved_obj_is_linked_to_its_position_counterparts(
+    monkeypatch, super_admin_user, survey_instruments
+):
+    from types import SimpleNamespace
+
+    from skyportal.broker_apis import boom
+
+    main_id, near_id, far_id = (
+        "ZTF26" + "".join(random.choices(string.ascii_lowercase, k=7)) for _ in range(3)
+    )
+    tns_id = f"2026{uuid.uuid4().hex[:10]}"
+    lsst_id = str(uuid.uuid4().int)[:18]
+    _make_obj(main_id)
+    _make_obj(near_id, dec=20.0 + 0.5 / 3600)
+    _make_obj(far_id, dec=20.0 + 1.5 / 3600)
+    _make_obj(tns_id, dec=20.0 + 1.5 / 3600)
+    photometry = _record(lsst_id)["survey_matches"]["lsst"]["photometry"]
+    data = {
+        "objectId": lsst_id,
+        "candidate": {"ra": 10.0, "dec": 20.0},
+        "prv_candidates": boom._boom_photometry_to_prv(photometry),
+        "fp_hists": boom._boom_photometry_to_prv(photometry, forced=True),
+    }
+    fetched, radii = [], {}
+    monkeypatch.setattr(
+        boom.BOOMBROKER,
+        "query_alerts",
+        lambda broker, session, survey, **kw: (
+            radii.__setitem__(survey, kw["radius"])
+            or {
+                "ZTF": [{"objectId": main_id}],
+                "LSST": [{"objectId": lsst_id}, {"objectId": lsst_id}],
+            }[survey]
+        ),
+    )
+    monkeypatch.setattr(
+        boom.BOOMBROKER,
+        "get_alert",
+        lambda broker, obj_id, session, **kw: fetched.append(obj_id) or data,
+    )
+    monkeypatch.setattr(boom, "_request", lambda *args, **kwargs: None)
+    brokers = [SimpleNamespace(altdata={"surveys": ["ZTF", "LSST"]})]
+
+    async def _run():
+        async with baselayer_models.async_plain_session_factory() as session:
+            user = await session.get(User, super_admin_user.id)
+            return await boom.link_position_counterparts(
+                main_id, brokers, session, user
+            )
+
+    try:
+        assert asyncio.run(_run()) == {near_id, tns_id, lsst_id}
+        assert fetched == [lsst_id]
+        assert radii == {"ZTF": 1.0, "LSST": 1.0}
+        links = _links([main_id, near_id, far_id, tns_id, lsst_id])
+        assert sorted(o for o, _ in links) == sorted(
+            [main_id, near_id, tns_id, lsst_id]
+        )
+        assert len({s for _, s in links}) == 1
+    finally:
+        _cleanup([main_id, near_id, far_id, tns_id, lsst_id])

@@ -80,6 +80,12 @@ class ObjMPCPostBody(BaseModel):
         default=1,
         description="Search radius for MPC [in arcmin]. Defaults to 1 arcminute.",
     )
+    mpc_name: str | None = Field(
+        default=None,
+        description="MPC designation to link the object to, such as 2010 RR154, "
+        "instead of searching. It is checked on the MPC and saved at once, "
+        "unchecked when the MPC cannot be reached.",
+    )
 
 
 class ObjBody(BaseModel):
@@ -212,6 +218,10 @@ class ObjAcknowledgmentGetQuery(BaseModel):
         default=None,
         description="Allocations not to cite. Omit to cite every one detected.",
     )
+    exclude_origin: bool = Field(
+        default=False,
+        description="When true, omit the object's origin from the assembled text.",
+    )
 
 
 class SuperObjGetQuery(BaseModel):
@@ -293,6 +303,11 @@ class ObjTNSGetQuery(BaseModel):
     radius: float = Field(
         default=2.0,
         description="Search radius, in arcsec, around the object. Defaults to 2.0.",
+    )
+    tns_name: str | None = Field(
+        default=None,
+        description="TNS name to link the object to, such as SN 2024ykl. It is checked "
+        "on TNS and saved at once, unchecked when TNS cannot be reached.",
     )
 
 

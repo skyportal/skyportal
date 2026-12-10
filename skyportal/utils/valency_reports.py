@@ -1,0 +1,1190 @@
+"""Multi-messenger (GCN Event) and multi-source (Group / Sample Digest) Valency reports."""
+
+from __future__ import annotations
+
+import csv
+import io
+import json
+import re
+import zipfile
+from datetime import UTC, datetime
+from typing import Any
+
+from .gcn_circulars import build_gcn_template_draft, extract_gcn_event_facts
+from .valency import (
+    DEFAULT_AI_CREDIT_ROLES,
+    MAX_ARCHIVE_BYTES,
+    VALENCY_DEFAULT_PRIMARY_FIELD,
+    VALENCY_PRIMARY_SUBJECT,
+    VALENCY_SUBMIT_URL,
+    _author_display_name,
+    _call_assistant_endpoint,
+    _filter_style,
+    _finite,
+    _normalize_person_author,
+    _strip_json_fences,
+    build_cli_v1_answers,
+    build_valency_tarball,
+    escape_latex,
+    format_latex_prose,
+    normalize_license,
+    render_valency_toml,
+    verify_valency_draft,
+)
+
+GCN_SECTION_ORDER = (
+    ("event_overview", "Trigger Overview and Localization"),
+    ("localization_and_followup", "Follow-up Observations and Coverage"),
+    ("counterpart_candidates", "Optical Counterpart Candidates and Vetting"),
+    ("conclusions_and_followup", "Conclusions and Ongoing Follow-up"),
+)
+
+GROUP_SECTION_ORDER = (
+    ("sample_overview", "Sample Overview and Selection"),
+    ("population_properties", "Population Properties and Demographics"),
+    ("notable_objects", "Notable Transients in the Sample"),
+    ("summary_and_outlook", "Summary and Follow-up Outlook"),
+)
+
+GCN_DRAFT_SYSTEM_PROMPT = """You are an astrophysicist writing a concise, \
+publication-ready GCN Circular / Research-Note-style multi-messenger follow-up \
+report for Valency Hub.
+
+Rules:
+- Ground every date, event ID/alias, localization area, distance estimate, \
+probability, observation plan, telescope, candidate coordinate, magnitude, \
+redshift, classification, vetting status, and literature citation strictly in \
+the Verified Facts provided below. Never invent measurements or citations.
+- Write crisp scientific paper prose referring naturally to the event/localization \
+table, follow-up coverage table, and candidate table.
+- Safe inline LaTeX math ($d_L$, $\\mathrm{deg}^2$, $z$, $M_{\\mathrm{AB}}$) and \
+bracketed citations [1], [2] matching listed literature are encouraged.
+- Clearly distinguish confirmed counterparts, ambiguous/pending candidates, and \
+ruled-out contaminants (explaining why rejected candidates were ruled out).
+- Keep the abstract concise and high-level (3-5 sentences), emphasizing event context, headline follow-up coverage, and counterpart status rather than listing individual telescope tallies or raw coordinates.
+- Return a single valid JSON object with keys:
+  - "title": concise scientific title naming the GCN event / trigger alias
+  - "abstract": 3-5 sentence high-level publication abstract
+  - "sections": object with string values for:
+      "event_overview",
+      "localization_and_followup",
+      "counterpart_candidates",
+      "conclusions_and_followup"
+  - "keywords": array of 3-6 short astronomy keywords
+  - "version_notes": one-sentence version note
+"""
+
+GROUP_DRAFT_SYSTEM_PROMPT = """You are an astrophysicist writing a concise, \
+publication-ready sample digest / survey-highlights paper on a curated group of \
+astronomical transients for Valency Hub.
+
+Rules:
+- Ground every count, date range, object ID, coordinate, redshift, peak magnitude, \
+classification, and literature reference strictly in the Verified Facts provided \
+below. Never invent measurements or citations.
+- Synthesize the population demographics (classification mix, redshift and \
+luminosity distribution, standout individual events) and refer naturally to the \
+sample summary table, object catalog table, and comparative light-curve grid figure.
+- Safe inline LaTeX math ($z$, $M_{\\mathrm{AB}}$) and bracketed citations [1], [2] \
+matching listed literature are encouraged.
+- Keep the abstract concise and high-level (3-5 sentences), highlighting population takeaways and standout transients rather than reciting full catalog counts or coordinates.
+- Return a single valid JSON object with keys:
+  - "title": concise scientific title naming the group / sample digest
+  - "abstract": 3-5 sentence high-level publication abstract
+  - "sections": object with string values for:
+      "sample_overview",
+      "population_properties",
+      "notable_objects",
+      "summary_and_outlook"
+  - "keywords": array of 3-6 short astronomy keywords
+  - "version_notes": one-sentence version note
+"""
+
+
+def _run_assistant_json(
+    system_prompt: str,
+    user_prompt: str,
+    assistant_cfg: dict[str, Any] | None,
+) -> tuple[dict[str, Any], str]:
+    cfg = assistant_cfg or {}
+    base_url = cfg.get("base_url")
+    if not base_url:
+        raise RuntimeError("Assistant base_url is not configured")
+
+    endpoints = [
+        {
+            "base_url": base_url,
+            "model": cfg.get("model") or "",
+            "api_key": cfg.get("api_key") or "",
+            "temperature": cfg.get("temperature"),
+        }
+    ]
+    raw_fallbacks = cfg.get("fallback")
+    if isinstance(raw_fallbacks, dict):
+        raw_fallbacks = [raw_fallbacks]
+    if isinstance(raw_fallbacks, list):
+        for fb in raw_fallbacks:
+            if isinstance(fb, dict) and fb.get("base_url"):
+                endpoints.append(
+                    {
+                        "base_url": fb["base_url"],
+                        "model": fb.get("model") or "",
+                        "api_key": fb.get("api_key") or "",
+                        "temperature": fb.get("temperature"),
+                    }
+                )
+
+    messages = [
+        {"role": "system", "content": system_prompt},
+        {"role": "user", "content": user_prompt},
+    ]
+    thinking = bool(cfg.get("thinking", False))
+    timeout = float(cfg.get("request_timeout", 120))
+    last_exc: Exception | None = None
+    for ep in endpoints:
+        try:
+            raw = _call_assistant_endpoint(
+                ep, messages, thinking=thinking, timeout=timeout
+            )
+            parsed = json.loads(_strip_json_fences(raw))
+            if isinstance(parsed, dict):
+                return parsed, str(ep.get("model") or "SkyPortal Assistant")
+            raise RuntimeError("Assistant response was not a JSON object")
+        except Exception as exc:
+            last_exc = exc
+    raise RuntimeError(f"Assistant drafting failed: {last_exc}")
+
+
+# ---------------------------------------------------------------------------
+# GCN Event / Multi-Messenger Follow-up Report
+# ---------------------------------------------------------------------------
+
+
+def draft_gcn_valency_analysis(
+    facts: dict[str, Any],
+    assistant_cfg: dict[str, Any] | None = None,
+    *,
+    use_assistant: bool = True,
+    author_notes: str | None = None,
+) -> dict[str, Any]:
+    """Draft a GCN Event follow-up report via SkyPortal Assistant or template fallback."""
+    fallback = build_gcn_template_draft(facts, author_notes=author_notes)
+    if not use_assistant or not (assistant_cfg or {}).get("base_url"):
+        return fallback
+
+    user_parts = [
+        f"Draft a multi-messenger GCN follow-up report for {facts['primary_alias']} ({facts['dateobs']}) using ONLY these verified facts:",
+        facts["facts_text"],
+    ]
+    if author_notes and author_notes.strip():
+        user_parts.append(f"Author guidance: {author_notes.strip()}")
+    parsed, used_model = _run_assistant_json(
+        GCN_DRAFT_SYSTEM_PROMPT, "\n\n".join(user_parts), assistant_cfg
+    )
+    raw_sections = (
+        parsed.get("sections") if isinstance(parsed.get("sections"), dict) else {}
+    )
+    sections = {
+        key: (
+            str(raw_sections[key]).strip()
+            if isinstance(raw_sections.get(key), str) and raw_sections[key].strip()
+            else fallback["sections"][key]
+        )
+        for key, _ in GCN_SECTION_ORDER
+    }
+    keywords = (
+        [str(k).strip() for k in parsed["keywords"] if str(k).strip()][:8]
+        if isinstance(parsed.get("keywords"), list)
+        else []
+    ) or fallback["keywords"]
+    return {
+        "title": (
+            str(parsed["title"]).strip()
+            if isinstance(parsed.get("title"), str) and parsed["title"].strip()
+            else fallback["title"]
+        ),
+        "abstract": (
+            str(parsed["abstract"]).strip()
+            if isinstance(parsed.get("abstract"), str) and parsed["abstract"].strip()
+            else fallback["abstract"]
+        ),
+        "sections": sections,
+        "keywords": keywords,
+        "version_notes": (
+            str(parsed["version_notes"]).strip()
+            if isinstance(parsed.get("version_notes"), str)
+            and parsed["version_notes"].strip()
+            else fallback["version_notes"]
+        ),
+        "draft_mode": "assistant",
+        "assistant_model": used_model,
+        "machine_contribution": {
+            "used_ai": True,
+            "statement": (
+                f"Initial GCN follow-up report drafted via SkyPortal Assistant ({used_model}) "
+                "from deterministic SkyPortal event summaries and reviewed by the authors."
+            ),
+            "tools": [
+                {
+                    "name": f"SkyPortal Assistant ({used_model})",
+                    "roles": list(DEFAULT_AI_CREDIT_ROLES),
+                }
+            ],
+        },
+    }
+
+
+def render_gcn_valency_latex(
+    draft: dict[str, Any],
+    facts: dict[str, Any],
+    *,
+    authors: list[dict[str, Any]] | None = None,
+    license_name: str = "CC-BY-4.0",
+    acknowledgments: str | None = None,
+    date_utc: str | None = None,
+) -> tuple[str, int]:
+    """Render LaTeX manuscript for a GCN Event follow-up report; returns (latex, n_tables)."""
+    norm_authors = [
+        _normalize_person_author(a, is_first=(i == 0))
+        for i, a in enumerate(authors or [{"name": "SkyPortal Collaboration"}])
+    ]
+    author_tex = r" \and ".join(
+        escape_latex(_author_display_name(a))
+        + (
+            rf" \\ \small {escape_latex(', '.join(aff['name'] for aff in a['affiliations']))}"
+            if a.get("affiliations")
+            else ""
+        )
+        for a in norm_authors
+    )
+    n_lit = len(facts.get("literature") or [])
+    resolved_date_utc = (
+        date_utc.strip()
+        if isinstance(date_utc, str) and date_utc.strip()
+        else datetime.now(UTC).strftime("%Y-%m-%d")
+    )
+    keywords_tex = ", ".join(escape_latex(k) for k in (draft.get("keywords") or []))
+    n_tables = 0
+
+    lines = [
+        r"\documentclass[11pt]{article}",
+        r"\usepackage[margin=1in]{geometry}",
+        r"\usepackage{amsmath,amssymb}",
+        r"\usepackage{booktabs}",
+        r"\usepackage{graphicx}",
+        r"\usepackage[hidelinks]{hyperref}",
+        "",
+        rf"\title{{{escape_latex(draft['title'])}}}",
+        rf"\author{{{author_tex}}}",
+        rf"\date{{{escape_latex(resolved_date_utc)}}}",
+        "",
+        r"\begin{document}",
+        r"\maketitle",
+        "",
+        r"\begin{abstract}",
+        format_latex_prose(draft["abstract"], n_literature=n_lit),
+        r"\end{abstract}",
+        "",
+    ]
+    if keywords_tex:
+        lines.extend([rf"\noindent\textbf{{Keywords:}} {keywords_tex}", ""])
+
+    for key, heading in GCN_SECTION_ORDER:
+        body = (draft.get("sections") or {}).get(key) or ""
+        if body.strip():
+            lines.append(rf"\section{{{escape_latex(heading)}}}")
+            lines.append(format_latex_prose(body.strip(), n_literature=n_lit))
+            lines.append("")
+
+        if key == "event_overview":
+            n_tables += 1
+            prop_rows = [("Event UTC", facts["dateobs"])]
+            if facts.get("aliases"):
+                prop_rows.append(("Aliases", ", ".join(facts["aliases"][:4])))
+            if facts.get("tags"):
+                prop_rows.append(("Tags", ", ".join(facts["tags"][:6])))
+            for loc in (facts.get("localizations") or [])[:2]:
+                desc = loc["localization_name"]
+                if loc.get("area_90_deg2") is not None:
+                    desc += f" (90\\% area: {loc['area_90_deg2']:.1f} deg^2)"
+                if loc.get("distmean_mpc") is not None:
+                    desc += f", d_L={loc['distmean_mpc']:.0f} Mpc"
+                prop_rows.append(("Localization", desc))
+            lines.extend(
+                [
+                    r"\begin{table}[htbp]",
+                    r"\centering",
+                    rf"\caption{{Trigger and localization summary for {escape_latex(facts['primary_alias'])}.}}",
+                    r"\label{tab:gcn_event}",
+                    r"\begin{tabular}{ll}",
+                    r"\toprule",
+                    r"Property & Value \\",
+                    r"\midrule",
+                ]
+            )
+            for k, v in prop_rows:
+                lines.append(rf"{escape_latex(k)} & {escape_latex(str(v))} \\")
+            lines.extend([r"\bottomrule", r"\end{tabular}", r"\end{table}", ""])
+
+        elif key == "localization_and_followup" and facts.get("observation_plans"):
+            n_tables += 1
+            lines.extend(
+                [
+                    r"\begin{table}[htbp]",
+                    r"\centering",
+                    rf"\caption{{Follow-up observation plans for {escape_latex(facts['primary_alias'])}.}}",
+                    r"\label{tab:gcn_plans}",
+                    r"\begin{tabular}{llccc}",
+                    r"\toprule",
+                    r"Instrument & Status & Prob. (\%) & Area ($\mathrm{deg}^2$) & $N_{\mathrm{obs}}$ \\",
+                    r"\midrule",
+                ]
+            )
+            for pl in facts["observation_plans"][:10]:
+                prob_s = (
+                    f"{pl['probability'] * 100:.1f}"
+                    if pl.get("probability") is not None
+                    else "--"
+                )
+                area_s = (
+                    f"{pl['area_deg2']:.1f}"
+                    if pl.get("area_deg2") is not None
+                    else "--"
+                )
+                nobs_s = (
+                    str(pl["num_observations"])
+                    if pl.get("num_observations") is not None
+                    else "--"
+                )
+                lines.append(
+                    rf"{escape_latex(pl['instrument'])} & {escape_latex(pl['status'])} & "
+                    rf"{prob_s} & {area_s} & {nobs_s} \\"
+                )
+            lines.extend([r"\bottomrule", r"\end{tabular}", r"\end{table}", ""])
+
+        elif key == "counterpart_candidates" and facts.get("candidates"):
+            n_tables += 1
+            lines.extend(
+                [
+                    r"\begin{table}[htbp]",
+                    r"\centering",
+                    rf"\caption{{Crossmatched optical counterpart candidates for {escape_latex(facts['primary_alias'])}.}}",
+                    r"\label{tab:gcn_candidates}",
+                    r"\begin{tabular}{llllp{5.5cm}}",
+                    r"\toprule",
+                    r"Object & Status & Class & $z$ / Peak Mag & Notes / Vetting \\",
+                    r"\midrule",
+                ]
+            )
+            for cand in facts["candidates"][:25]:
+                name = cand["obj_id"]
+                if cand.get("tns_name"):
+                    name += f" ({cand['tns_name']})"
+                zmag_bits = []
+                if cand.get("redshift") is not None:
+                    zmag_bits.append(f"z={cand['redshift']:.4f}")
+                if cand.get("peak_mag") is not None:
+                    zmag_bits.append(f"{cand['peak_mag']:.2f}")
+                note = cand.get("explanation") or cand.get("notes") or "--"
+                lines.append(
+                    rf"{escape_latex(name)} & {escape_latex(cand['status'])} & "
+                    rf"{escape_latex(str(cand.get('classification') or '--')[:24])} & "
+                    rf"{escape_latex(', '.join(zmag_bits) or '--')} & "
+                    rf"{escape_latex(str(note)[:140])} \\"
+                )
+            lines.extend([r"\bottomrule", r"\end{tabular}", r"\end{table}", ""])
+
+    mc = draft.get("machine_contribution") or {}
+    lines.extend(
+        [
+            r"\section*{Machine Contribution Statement}",
+            escape_latex(
+                mc.get("statement")
+                or "No AI tools were used to generate the text of this manuscript."
+            ),
+            "",
+            r"\section*{Acknowledgments}",
+            escape_latex(
+                acknowledgments.strip()
+                if acknowledgments and acknowledgments.strip()
+                else f"Prepared with SkyPortal and released under {normalize_license(license_name)}."
+            ),
+            "",
+        ]
+    )
+
+    lit = facts.get("literature") or []
+    if lit:
+        lines.append(r"\begin{thebibliography}{9}")
+        for idx, paper in enumerate(lit, start=1):
+            auth = ", ".join(paper.get("authors") or []) or "Valency Bond Literature"
+            yr = f" ({paper['year']})" if paper.get("year") else ""
+            title = paper.get("title") or "Untitled"
+            ref_id = f" arXiv:{paper['arxiv_id']}." if paper.get("arxiv_id") else ""
+            lines.append(
+                rf"\bibitem{{ref{idx}}} {escape_latex(auth)}{escape_latex(yr)}, "
+                rf"\textit{{{escape_latex(title)}}}.{escape_latex(ref_id)}"
+            )
+        lines.extend([r"\end{thebibliography}", ""])
+
+    lines.extend([r"\end{document}", ""])
+    return "\n".join(lines), n_tables
+
+
+def build_gcn_valency_bundle(
+    draft: dict[str, Any],
+    facts: dict[str, Any],
+    *,
+    authors: list[dict[str, Any]] | None = None,
+    license_name: str = "CC-BY-4.0",
+    primary_field: str = VALENCY_DEFAULT_PRIMARY_FIELD,
+    secondary_fields: list[str] | None = None,
+    topics: list[str] | None = None,
+    acknowledgments: str | None = None,
+    submit_url: str = VALENCY_SUBMIT_URL,
+) -> dict[str, Any]:
+    """Package a GCN Event multi-messenger follow-up report for Valency Hub."""
+    norm_license = normalize_license(license_name)
+    latex, n_tables = render_gcn_valency_latex(
+        draft,
+        facts,
+        authors=authors,
+        license_name=norm_license,
+        acknowledgments=acknowledgments,
+    )
+    verification = verify_valency_draft(draft, facts, n_tables=n_tables, n_figures=0)
+    answers = build_cli_v1_answers(
+        draft,
+        facts,
+        authors=authors,
+        license_name=norm_license,
+        primary_field=primary_field,
+        secondary_fields=secondary_fields,
+        topics=topics,
+    )
+    valency_toml = render_valency_toml(draft, answers, tex_path="main.tex")
+
+    manuscript_files: dict[str, bytes] = {
+        "main.tex": latex.encode("utf-8"),
+        "ancillary/gcn_facts.json": json.dumps(facts, indent=2, default=str).encode(
+            "utf-8"
+        ),
+    }
+    if facts.get("candidates"):
+        csv_buf = io.StringIO()
+        fields = [
+            "obj_id",
+            "tns_name",
+            "status",
+            "ra",
+            "dec",
+            "redshift",
+            "peak_mag",
+            "peak_filter",
+            "classification",
+            "explanation",
+        ]
+        writer = csv.DictWriter(csv_buf, fieldnames=fields, extrasaction="ignore")
+        writer.writeheader()
+        for c in facts["candidates"]:
+            writer.writerow({k: c.get(k) for k in fields})
+        manuscript_files["ancillary/candidates.csv"] = csv_buf.getvalue().encode(
+            "utf-8"
+        )
+
+    tarball = build_valency_tarball(manuscript_files)
+    safe_id = re.sub(r"[^A-Za-z0-9._-]+", "_", facts["primary_alias"])
+    metadata = {
+        "submit_url": submit_url,
+        "title": draft["title"],
+        "abstract": draft["abstract"],
+        "authors": answers["authors"],
+        "license": norm_license,
+        "primary_subject": VALENCY_PRIMARY_SUBJECT,
+        "fields": answers["fields"],
+        "keywords": answers["keywords"],
+        "version_notes": answers.get("version_notes") or "",
+        "machine_contribution": draft.get("machine_contribution")
+        or {"used_ai": False, "statement": "", "tools": []},
+        "ancillary_files": sorted(
+            p for p in manuscript_files if p.startswith("ancillary/")
+        ),
+        "archive_sha256": tarball["sha256"],
+        "gcn_dateobs": facts["dateobs"],
+        "generated_at_utc": datetime.now(UTC).isoformat(),
+    }
+
+    zip_buf = io.BytesIO()
+    with zipfile.ZipFile(zip_buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("valency.toml", valency_toml.encode("utf-8"))
+        zf.writestr(
+            "valency_metadata.json", json.dumps(metadata, indent=2).encode("utf-8")
+        )
+        for path, raw in sorted(manuscript_files.items()):
+            zf.writestr(path, raw)
+    bundle_bytes = zip_buf.getvalue()
+    if len(bundle_bytes) > MAX_ARCHIVE_BYTES:
+        raise ValueError("Valency ZIP bundle exceeds the 50 MiB limit.")
+
+    return {
+        "filename": f"valency_gcn_{safe_id}.zip",
+        "dir_name": f"valency_gcn_{safe_id}",
+        "bundle_bytes": bundle_bytes,
+        "size_bytes": len(bundle_bytes),
+        "tarball": tarball,
+        "latex": latex,
+        "valency_toml": valency_toml,
+        "answers": answers,
+        "metadata": metadata,
+        "verification": verification,
+    }
+
+
+# ---------------------------------------------------------------------------
+# Group / Sample Digest Report
+# ---------------------------------------------------------------------------
+
+
+def render_sample_grid_png(
+    group_name: str,
+    source_entries: list[dict[str, Any]],
+) -> bytes | None:
+    """Render a comparative multi-object light-curve grid (up to 6 sources)."""
+    plottable = []
+    for entry in source_entries or []:
+        dets = [
+            p
+            for p in (entry.get("photometry") or [])
+            if _finite(p.get("mjd")) is not None and _finite(p.get("mag")) is not None
+        ]
+        if len(dets) >= 2:
+            plottable.append((entry, dets))
+        if len(plottable) >= 6:
+            break
+    if not plottable:
+        return None
+
+    import matplotlib
+
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+
+    n = len(plottable)
+    ncols = 3 if n >= 3 else n
+    nrows = (n + ncols - 1) // ncols
+    fig, axes = plt.subplots(
+        nrows, ncols, figsize=(3.6 * ncols, 2.8 * nrows), dpi=190, squeeze=False
+    )
+    fallback_palette = list(plt.get_cmap("tab20").colors)
+
+    for idx in range(nrows * ncols):
+        ax = axes[idx // ncols][idx % ncols]
+        if idx >= n:
+            ax.axis("off")
+            continue
+        entry, dets = plottable[idx]
+        t0 = min(float(p["mjd"]) for p in dets)
+        filters = sorted({str(p.get("filter") or "unknown") for p in dets})
+        used_pairs: set[tuple[Any, str]] = set()
+        for f_idx, filt in enumerate(filters):
+            color, marker = _filter_style(filt, f_idx, fallback_palette, used_pairs)
+            pts = [p for p in dets if str(p.get("filter") or "unknown") == filt]
+            xs = [float(p["mjd"]) - t0 for p in pts]
+            mags = [float(p["mag"]) for p in pts]
+            errs = [
+                e if (e is not None and 0.0 < e <= 2.0) else 0.0
+                for e in (_finite(p.get("magerr")) for p in pts)
+            ]
+            ax.errorbar(
+                xs,
+                mags,
+                yerr=errs,
+                fmt=marker,
+                markersize=3.8,
+                elinewidth=0.8,
+                color=color,
+                label=filt,
+            )
+        ax.invert_yaxis()
+        cls_tag = f" ({entry['classification']})" if entry.get("classification") else ""
+        ax.set_title(f"{entry['obj_id']}{cls_tag}"[:34], fontsize=8.8)
+        ax.set_xlabel("Days since 1st det.", fontsize=7.8)
+        ax.set_ylabel("AB mag", fontsize=7.8)
+        ax.tick_params(labelsize=7.5)
+        ax.grid(True, linestyle=":", alpha=0.4)
+        ax.legend(frameon=False, fontsize=6.5, loc="best")
+
+    fig.suptitle(
+        f"{group_name} — Representative Sample Light Curves", fontsize=11, y=0.99
+    )
+    fig.tight_layout(rect=(0.0, 0.0, 1.0, 0.94))
+    buf = io.BytesIO()
+    fig.savefig(buf, format="png", bbox_inches="tight")
+    plt.close(fig)
+    return buf.getvalue()
+
+
+def extract_group_digest_facts(
+    group: dict[str, Any],
+    source_entries: list[dict[str, Any]],
+    *,
+    start_date: str | None = None,
+    end_date: str | None = None,
+    literature: list[dict[str, Any]] | None = None,
+) -> dict[str, Any]:
+    """Compile verified population and per-object facts for a Group / Sample Digest."""
+    group_id = group.get("id")
+    group_name = str(group.get("name") or f"Group {group_id}")
+    description = (group.get("description") or "").strip()
+
+    class_counts: dict[str, int] = {}
+    redshifts: list[float] = []
+    peak_mags: list[float] = []
+    catalog: list[dict[str, Any]] = []
+
+    for entry in source_entries:
+        cls = entry.get("classification") or "Unclassified"
+        class_counts[cls] = class_counts.get(cls, 0) + 1
+        z = _finite(entry.get("redshift"))
+        if z is not None:
+            redshifts.append(z)
+        pm = _finite(entry.get("peak_mag"))
+        if pm is not None:
+            peak_mags.append(pm)
+        catalog.append(
+            {
+                "obj_id": str(entry.get("obj_id") or entry.get("id") or "unknown"),
+                "tns_name": entry.get("tns_name"),
+                "ra": _finite(entry.get("ra")),
+                "dec": _finite(entry.get("dec")),
+                "redshift": round(z, 4) if z is not None else None,
+                "peak_mag": round(pm, 2) if pm is not None else None,
+                "peak_filter": entry.get("peak_filter"),
+                "peak_abs_mag": _finite(entry.get("peak_abs_mag")),
+                "classification": cls,
+                "n_detections": int(entry.get("n_detections") or 0),
+                "n_spectra": int(entry.get("n_spectra") or 0),
+            }
+        )
+
+    lit_summaries = [
+        {
+            "title": str(p.get("title") or "")[:260],
+            "year": p.get("year"),
+            "arxiv_id": p.get("arxiv_id"),
+            "authors": list(p.get("authors") or [])[:4],
+            "abstract": (p.get("abstract") or "").strip()[:260] or None,
+        }
+        for p in (literature or [])[:5]
+        if p.get("title")
+    ]
+
+    lines = [f"Group: {group_name} (ID {group_id})"]
+    if description:
+        lines.append(f"Group Description: {description}")
+    if start_date or end_date:
+        lines.append(
+            f"Selection Window: {start_date or 'beginning'} to {end_date or 'present'}"
+        )
+    lines.append(f"Sample Size: {len(catalog)} objects")
+    if class_counts:
+        breakdown = ", ".join(
+            f"{k}: {v}"
+            for k, v in sorted(class_counts.items(), key=lambda kv: (-kv[1], kv[0]))
+        )
+        lines.append(f"Classification Breakdown: {breakdown}")
+    if redshifts:
+        lines.append(
+            f"Redshift Range ({len(redshifts)} with z): z = {min(redshifts):.4f} to {max(redshifts):.4f}"
+        )
+    if peak_mags:
+        lines.append(
+            f"Peak Apparent Magnitude Range: {min(peak_mags):.2f} to {max(peak_mags):.2f} AB mag"
+        )
+    for row in catalog[:25]:
+        bits = [row["obj_id"]]
+        if row.get("tns_name"):
+            bits.append(f"({row['tns_name']})")
+        bits.append(f"[{row['classification']}]")
+        if row["redshift"] is not None:
+            bits.append(f"z={row['redshift']:.4f}")
+        if row["peak_mag"] is not None:
+            bits.append(
+                f"peak={row['peak_mag']:.2f} ({row.get('peak_filter') or 'AB'})"
+            )
+        bits.append(f"N_det={row['n_detections']}, N_spec={row['n_spectra']}")
+        lines.append("  - " + " ".join(bits))
+
+    return {
+        "scope": "group_digest",
+        "group_id": group_id,
+        "group_name": group_name,
+        "description": description or None,
+        "start_date": start_date,
+        "end_date": end_date,
+        "n_sources": len(catalog),
+        "classification_counts": class_counts,
+        "z_min": round(min(redshifts), 4) if redshifts else None,
+        "z_max": round(max(redshifts), 4) if redshifts else None,
+        "catalog": catalog,
+        "literature": lit_summaries,
+        "facts_lines": lines,
+        "facts_text": "\n".join(f"- {line}" for line in lines),
+    }
+
+
+def build_group_template_draft(
+    facts: dict[str, Any], *, author_notes: str | None = None
+) -> dict[str, Any]:
+    """Build a deterministic sample-digest paper from verified group facts."""
+    gname = facts["group_name"]
+    n_src = facts["n_sources"]
+    counts = facts.get("classification_counts") or {}
+    window_txt = (
+        f" spanning {facts.get('start_date') or 'start'} to {facts.get('end_date') or 'present'}"
+        if facts.get("start_date") or facts.get("end_date")
+        else ""
+    )
+
+    title = f"Transient Sample Digest: {gname} ({n_src} Objects)"
+    top_classes = ", ".join(
+        f"{k} ({v})"
+        for k, v in sorted(counts.items(), key=lambda kv: (-kv[1], kv[0]))[:4]
+    )
+    abstract = (
+        f"We present a public time-domain sample digest of {n_src} transient(s) "
+        f"compiled from SkyPortal group {gname}{window_txt}. "
+        + (
+            f"The sample spans classifications including {top_classes}. "
+            if top_classes
+            else ""
+        )
+        + (
+            f"Spectroscopic/recorded redshifts span z = {facts['z_min']:.4f} to {facts['z_max']:.4f}. "
+            if facts.get("z_min") is not None and facts.get("z_max") is not None
+            else ""
+        )
+        + "We summarize population demographics, individual photometric and spectroscopic highlights, and priorities for continued follow-up."
+    )
+
+    overview = (
+        f"This digest compiles {n_src} public-scoped sources from {gname}{window_txt}. "
+        + (facts["description"] if facts.get("description") else "")
+    ).strip()
+
+    pop_bits = []
+    if top_classes:
+        pop_bits.append(f"Recorded classifications are distributed as: {top_classes}.")
+    if facts.get("z_min") is not None:
+        pop_bits.append(
+            f"Sources with known redshifts span z = {facts['z_min']:.4f} to {facts['z_max']:.4f}."
+        )
+    pop_bits.append(
+        "Table 1 and Table 2 summarize the sample demographics and individual catalog entries."
+    )
+
+    notable_bits = []
+    brightest = [c for c in facts["catalog"] if c.get("peak_mag") is not None]
+    brightest.sort(key=lambda c: float(c["peak_mag"]))
+    if brightest:
+        b = brightest[0]
+        notable_bits.append(
+            f"The brightest source in the sample is {b['obj_id']} ({b['classification']}), "
+            f"reaching {b['peak_mag']:.2f} AB mag."
+        )
+    if author_notes and author_notes.strip():
+        notable_bits.append(author_notes.strip())
+    if not notable_bits:
+        notable_bits.append(
+            "Individual objects and detection counts are listed in Table 2."
+        )
+
+    outlook = (
+        "Continued spectroscopic classification of unclassified sample members and uniform "
+        "multi-band photometric monitoring will improve completeness for population studies."
+    )
+
+    return {
+        "title": title,
+        "abstract": abstract,
+        "sections": {
+            "sample_overview": overview,
+            "population_properties": " ".join(pop_bits),
+            "notable_objects": " ".join(notable_bits),
+            "summary_and_outlook": outlook,
+        },
+        "keywords": [
+            "time-domain astronomy",
+            "transient surveys",
+            "sample digest",
+            gname[:40],
+        ],
+        "version_notes": f"Initial sample digest for {gname} exported from SkyPortal.",
+        "draft_mode": "template",
+        "assistant_model": None,
+        "machine_contribution": {
+            "used_ai": False,
+            "statement": "No AI tools were used to write this draft (generated from structured SkyPortal templates).",
+            "tools": [],
+        },
+    }
+
+
+def draft_group_valency_analysis(
+    facts: dict[str, Any],
+    assistant_cfg: dict[str, Any] | None = None,
+    *,
+    use_assistant: bool = True,
+    author_notes: str | None = None,
+) -> dict[str, Any]:
+    """Draft a Group Sample Digest via SkyPortal Assistant or template fallback."""
+    fallback = build_group_template_draft(facts, author_notes=author_notes)
+    if not use_assistant or not (assistant_cfg or {}).get("base_url"):
+        return fallback
+
+    user_parts = [
+        f"Draft a sample digest paper for SkyPortal group '{facts['group_name']}' using ONLY these verified facts:",
+        facts["facts_text"],
+    ]
+    if author_notes and author_notes.strip():
+        user_parts.append(f"Author guidance: {author_notes.strip()}")
+    parsed, used_model = _run_assistant_json(
+        GROUP_DRAFT_SYSTEM_PROMPT, "\n\n".join(user_parts), assistant_cfg
+    )
+    raw_sections = (
+        parsed.get("sections") if isinstance(parsed.get("sections"), dict) else {}
+    )
+    sections = {
+        key: (
+            str(raw_sections[key]).strip()
+            if isinstance(raw_sections.get(key), str) and raw_sections[key].strip()
+            else fallback["sections"][key]
+        )
+        for key, _ in GROUP_SECTION_ORDER
+    }
+    keywords = (
+        [str(k).strip() for k in parsed["keywords"] if str(k).strip()][:8]
+        if isinstance(parsed.get("keywords"), list)
+        else []
+    ) or fallback["keywords"]
+    return {
+        "title": (
+            str(parsed["title"]).strip()
+            if isinstance(parsed.get("title"), str) and parsed["title"].strip()
+            else fallback["title"]
+        ),
+        "abstract": (
+            str(parsed["abstract"]).strip()
+            if isinstance(parsed.get("abstract"), str) and parsed["abstract"].strip()
+            else fallback["abstract"]
+        ),
+        "sections": sections,
+        "keywords": keywords,
+        "version_notes": (
+            str(parsed["version_notes"]).strip()
+            if isinstance(parsed.get("version_notes"), str)
+            and parsed["version_notes"].strip()
+            else fallback["version_notes"]
+        ),
+        "draft_mode": "assistant",
+        "assistant_model": used_model,
+        "machine_contribution": {
+            "used_ai": True,
+            "statement": (
+                f"Initial sample digest drafted via SkyPortal Assistant ({used_model}) "
+                "from deterministic SkyPortal group summaries and reviewed by the authors."
+            ),
+            "tools": [
+                {
+                    "name": f"SkyPortal Assistant ({used_model})",
+                    "roles": list(DEFAULT_AI_CREDIT_ROLES),
+                }
+            ],
+        },
+    }
+
+
+def render_group_valency_latex(
+    draft: dict[str, Any],
+    facts: dict[str, Any],
+    *,
+    authors: list[dict[str, Any]] | None = None,
+    license_name: str = "CC-BY-4.0",
+    acknowledgments: str | None = None,
+    has_sample_grid: bool = False,
+) -> tuple[str, int]:
+    """Render LaTeX manuscript for a Group Sample Digest; returns (latex, n_tables)."""
+    norm_authors = [
+        _normalize_person_author(a, is_first=(i == 0))
+        for i, a in enumerate(authors or [{"name": "SkyPortal Collaboration"}])
+    ]
+    author_tex = r" \and ".join(
+        escape_latex(_author_display_name(a))
+        + (
+            rf" \\ \small {escape_latex(', '.join(aff['name'] for aff in a['affiliations']))}"
+            if a.get("affiliations")
+            else ""
+        )
+        for a in norm_authors
+    )
+    n_lit = len(facts.get("literature") or [])
+    date_utc = datetime.now(UTC).strftime("%Y-%m-%d")
+    keywords_tex = ", ".join(escape_latex(k) for k in (draft.get("keywords") or []))
+    n_tables = 0
+
+    lines = [
+        r"\documentclass[11pt]{article}",
+        r"\usepackage[margin=1in]{geometry}",
+        r"\usepackage{amsmath,amssymb}",
+        r"\usepackage{booktabs}",
+        r"\usepackage{graphicx}",
+        r"\usepackage[hidelinks]{hyperref}",
+        "",
+        rf"\title{{{escape_latex(draft['title'])}}}",
+        rf"\author{{{author_tex}}}",
+        rf"\date{{{escape_latex(date_utc)}}}",
+        "",
+        r"\begin{document}",
+        r"\maketitle",
+        "",
+        r"\begin{abstract}",
+        format_latex_prose(draft["abstract"], n_literature=n_lit),
+        r"\end{abstract}",
+        "",
+    ]
+    if keywords_tex:
+        lines.extend([rf"\noindent\textbf{{Keywords:}} {keywords_tex}", ""])
+
+    for key, heading in GROUP_SECTION_ORDER:
+        body = (draft.get("sections") or {}).get(key) or ""
+        if body.strip():
+            lines.append(rf"\section{{{escape_latex(heading)}}}")
+            lines.append(format_latex_prose(body.strip(), n_literature=n_lit))
+            lines.append("")
+
+        if key == "population_properties":
+            n_tables += 1
+            counts = facts.get("classification_counts") or {}
+            lines.extend(
+                [
+                    r"\begin{table}[htbp]",
+                    r"\centering",
+                    rf"\caption{{Classification demographics of {escape_latex(facts['group_name'])}.}}",
+                    r"\label{tab:sample_summary}",
+                    r"\begin{tabular}{lc}",
+                    r"\toprule",
+                    r"Classification & Count \\",
+                    r"\midrule",
+                ]
+            )
+            for cls_name, cnt in sorted(counts.items(), key=lambda kv: (-kv[1], kv[0])):
+                lines.append(rf"{escape_latex(cls_name)} & {cnt} \\")
+            lines.extend([r"\bottomrule", r"\end{tabular}", r"\end{table}", ""])
+
+            if has_sample_grid:
+                lines.extend(
+                    [
+                        r"\begin{figure}[htbp]",
+                        r"\centering",
+                        r"\includegraphics[width=0.95\textwidth]{figures/sample_grid.png}",
+                        rf"\caption{{Comparative multi-band light curves of representative transients from {escape_latex(facts['group_name'])}.}}",
+                        r"\label{fig:sample_grid}",
+                        r"\end{figure}",
+                        "",
+                    ]
+                )
+
+        elif key == "notable_objects" and facts.get("catalog"):
+            n_tables += 1
+            lines.extend(
+                [
+                    r"\begin{table}[htbp]",
+                    r"\centering",
+                    rf"\caption{{Transient catalog compiled from {escape_latex(facts['group_name'])}.}}",
+                    r"\label{tab:sample_catalog}",
+                    r"\begin{tabular}{llcccc}",
+                    r"\toprule",
+                    r"Object & Classification & $z$ & Peak Mag & $N_{\mathrm{det}}$ & $N_{\mathrm{spec}}$ \\",
+                    r"\midrule",
+                ]
+            )
+            for row in facts["catalog"][:30]:
+                name = row["obj_id"]
+                if row.get("tns_name"):
+                    name += f" ({row['tns_name']})"
+                z_s = (
+                    f"{row['redshift']:.4f}"
+                    if row.get("redshift") is not None
+                    else "--"
+                )
+                pm_s = (
+                    f"{row['peak_mag']:.2f}"
+                    if row.get("peak_mag") is not None
+                    else "--"
+                )
+                lines.append(
+                    rf"{escape_latex(name)} & {escape_latex(row['classification'][:26])} & "
+                    rf"{z_s} & {pm_s} & {row['n_detections']} & {row['n_spectra']} \\"
+                )
+            lines.extend([r"\bottomrule", r"\end{tabular}", r"\end{table}", ""])
+
+    mc = draft.get("machine_contribution") or {}
+    lines.extend(
+        [
+            r"\section*{Machine Contribution Statement}",
+            escape_latex(
+                mc.get("statement")
+                or "No AI tools were used to generate the text of this manuscript."
+            ),
+            "",
+            r"\section*{Acknowledgments}",
+            escape_latex(
+                acknowledgments.strip()
+                if acknowledgments and acknowledgments.strip()
+                else f"Prepared with SkyPortal and released under {normalize_license(license_name)}."
+            ),
+            "",
+        ]
+    )
+
+    lit = facts.get("literature") or []
+    if lit:
+        lines.append(r"\begin{thebibliography}{9}")
+        for idx, paper in enumerate(lit, start=1):
+            auth = ", ".join(paper.get("authors") or []) or "Valency Bond Literature"
+            yr = f" ({paper['year']})" if paper.get("year") else ""
+            title = paper.get("title") or "Untitled"
+            ref_id = f" arXiv:{paper['arxiv_id']}." if paper.get("arxiv_id") else ""
+            lines.append(
+                rf"\bibitem{{ref{idx}}} {escape_latex(auth)}{escape_latex(yr)}, "
+                rf"\textit{{{escape_latex(title)}}}.{escape_latex(ref_id)}"
+            )
+        lines.extend([r"\end{thebibliography}", ""])
+
+    lines.extend([r"\end{document}", ""])
+    return "\n".join(lines), n_tables
+
+
+def build_group_valency_bundle(
+    draft: dict[str, Any],
+    facts: dict[str, Any],
+    *,
+    source_entries: list[dict[str, Any]] | None = None,
+    include_sample_grid: bool = True,
+    authors: list[dict[str, Any]] | None = None,
+    license_name: str = "CC-BY-4.0",
+    primary_field: str = VALENCY_DEFAULT_PRIMARY_FIELD,
+    secondary_fields: list[str] | None = None,
+    topics: list[str] | None = None,
+    acknowledgments: str | None = None,
+    submit_url: str = VALENCY_SUBMIT_URL,
+) -> dict[str, Any]:
+    """Package a Group / Sample Digest report for Valency Hub."""
+    norm_license = normalize_license(license_name)
+    grid_bytes = (
+        render_sample_grid_png(facts["group_name"], source_entries or [])
+        if include_sample_grid and source_entries
+        else None
+    )
+    latex, n_tables = render_group_valency_latex(
+        draft,
+        facts,
+        authors=authors,
+        license_name=norm_license,
+        acknowledgments=acknowledgments,
+        has_sample_grid=grid_bytes is not None,
+    )
+    verification = verify_valency_draft(
+        draft, facts, n_tables=n_tables, n_figures=int(grid_bytes is not None)
+    )
+    answers = build_cli_v1_answers(
+        draft,
+        facts,
+        authors=authors,
+        license_name=norm_license,
+        primary_field=primary_field,
+        secondary_fields=secondary_fields,
+        topics=topics,
+    )
+    valency_toml = render_valency_toml(draft, answers, tex_path="main.tex")
+
+    manuscript_files: dict[str, bytes] = {
+        "main.tex": latex.encode("utf-8"),
+        "ancillary/sample_facts.json": json.dumps(facts, indent=2, default=str).encode(
+            "utf-8"
+        ),
+    }
+    if grid_bytes is not None:
+        manuscript_files["figures/sample_grid.png"] = grid_bytes
+    if facts.get("catalog"):
+        csv_buf = io.StringIO()
+        fields = [
+            "obj_id",
+            "tns_name",
+            "ra",
+            "dec",
+            "redshift",
+            "peak_mag",
+            "peak_filter",
+            "peak_abs_mag",
+            "classification",
+            "n_detections",
+            "n_spectra",
+        ]
+        writer = csv.DictWriter(csv_buf, fieldnames=fields, extrasaction="ignore")
+        writer.writeheader()
+        for row in facts["catalog"]:
+            writer.writerow({k: row.get(k) for k in fields})
+        manuscript_files["ancillary/sample_catalog.csv"] = csv_buf.getvalue().encode(
+            "utf-8"
+        )
+
+    tarball = build_valency_tarball(manuscript_files)
+    safe_id = re.sub(
+        r"[^A-Za-z0-9._-]+", "_", f"{facts['group_name']}_{facts.get('group_id') or ''}"
+    ).strip("_")
+    metadata = {
+        "submit_url": submit_url,
+        "title": draft["title"],
+        "abstract": draft["abstract"],
+        "authors": answers["authors"],
+        "license": norm_license,
+        "primary_subject": VALENCY_PRIMARY_SUBJECT,
+        "fields": answers["fields"],
+        "keywords": answers["keywords"],
+        "version_notes": answers.get("version_notes") or "",
+        "machine_contribution": draft.get("machine_contribution")
+        or {"used_ai": False, "statement": "", "tools": []},
+        "ancillary_files": sorted(
+            p for p in manuscript_files if p.startswith("ancillary/")
+        ),
+        "archive_sha256": tarball["sha256"],
+        "group_id": facts.get("group_id"),
+        "generated_at_utc": datetime.now(UTC).isoformat(),
+    }
+
+    zip_buf = io.BytesIO()
+    with zipfile.ZipFile(zip_buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("valency.toml", valency_toml.encode("utf-8"))
+        zf.writestr(
+            "valency_metadata.json", json.dumps(metadata, indent=2).encode("utf-8")
+        )
+        for path, raw in sorted(manuscript_files.items()):
+            zf.writestr(path, raw)
+    bundle_bytes = zip_buf.getvalue()
+    if len(bundle_bytes) > MAX_ARCHIVE_BYTES:
+        raise ValueError("Valency ZIP bundle exceeds the 50 MiB limit.")
+
+    return {
+        "filename": f"valency_group_{safe_id}.zip",
+        "dir_name": f"valency_group_{safe_id}",
+        "bundle_bytes": bundle_bytes,
+        "size_bytes": len(bundle_bytes),
+        "tarball": tarball,
+        "latex": latex,
+        "valency_toml": valency_toml,
+        "answers": answers,
+        "metadata": metadata,
+        "verification": verification,
+        "has_sample_grid": grid_bytes is not None,
+    }

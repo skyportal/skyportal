@@ -15,6 +15,7 @@ import {
   Typography,
   Box,
 } from "@mui/material";
+import { styled } from "@mui/material/styles";
 import ViewColumnIcon from "@mui/icons-material/ViewColumn";
 import FilterListIcon from "@mui/icons-material/FilterList";
 import FileDownloadIcon from "@mui/icons-material/FileDownload";
@@ -104,6 +105,10 @@ const StyledDataGrid = ({
   </ExpandAllProvider>
 );
 
+const WrappingToolbar = styled(Toolbar)(({ theme }) => ({
+  [theme.breakpoints.down("sm")]: { flexWrap: "wrap", flex: "none" },
+}));
+
 const ExpandAllButton = () => {
   const { expandAll, setExpandAll } = useContext(ExpandAllContext);
   const label = expandAll ? "Collapse all" : "Expand all";
@@ -132,6 +137,7 @@ export const DataGridToolbar = ({
   showExport = true,
   showExpandAll = false,
   quickFilterTestId,
+  trailing,
   onClose,
   closeTestId,
 }: {
@@ -143,10 +149,12 @@ export const DataGridToolbar = ({
   showExport?: boolean;
   showExpandAll?: boolean;
   quickFilterTestId?: string;
+  // Rendered after the search box, at the right end of the toolbar.
+  trailing?: any;
   onClose?: () => void;
   closeTestId?: string;
 }) => (
-  <Toolbar>
+  <WrappingToolbar>
     {title && (
       <>
         <Typography variant="h6" sx={{ ml: 1, mr: 1 }}>
@@ -200,29 +208,35 @@ export const DataGridToolbar = ({
     )}
     {children}
     {showQuickFilter && (
-      <QuickFilter data-testid={quickFilterTestId}>
-        <QuickFilterControl
-          render={({ ref, ...controlProps }: any) => (
-            <TextField
-              {...controlProps}
-              inputRef={ref}
-              size="small"
-              placeholder="Search…"
-              aria-label="Search"
-              slotProps={{
-                input: {
-                  startAdornment: (
-                    <InputAdornment position="start">
-                      <SearchIcon fontSize="small" />
-                    </InputAdornment>
-                  ),
-                },
-              }}
-            />
-          )}
-        />
-      </QuickFilter>
+      <Box
+        sx={{ flexBasis: { xs: "100%", sm: "auto" }, order: { xs: 1, sm: 0 } }}
+      >
+        <QuickFilter data-testid={quickFilterTestId}>
+          <QuickFilterControl
+            render={({ ref, ...controlProps }: any) => (
+              <TextField
+                {...controlProps}
+                inputRef={ref}
+                size="small"
+                placeholder="Search…"
+                aria-label="Search"
+                sx={{ width: { xs: "100%", sm: "auto" } }}
+                slotProps={{
+                  input: {
+                    startAdornment: (
+                      <InputAdornment position="start">
+                        <SearchIcon fontSize="small" />
+                      </InputAdornment>
+                    ),
+                  },
+                }}
+              />
+            )}
+          />
+        </QuickFilter>
+      </Box>
     )}
+    {trailing}
     {onClose && (
       <Tooltip title="Close">
         <ToolbarButton
@@ -234,7 +248,7 @@ export const DataGridToolbar = ({
         </ToolbarButton>
       </Tooltip>
     )}
-  </Toolbar>
+  </WrappingToolbar>
 );
 
 export default StyledDataGrid;

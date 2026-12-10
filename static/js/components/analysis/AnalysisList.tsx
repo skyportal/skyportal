@@ -34,6 +34,7 @@ import Button from "../Button";
 import ConfirmDeletionDialog from "../ConfirmDeletionDialog";
 import StyledDataGrid, { DataGridToolbar } from "../StyledDataGrid";
 import AnalysisCornerPlot from "./AnalysisCornerPlot";
+import CollapseToggle from "./CollapseToggle";
 
 dayjs.extend(relativeTime);
 dayjs.extend(utc);
@@ -50,8 +51,29 @@ const STATUS_COLORS: Record<
   cancelled: "default",
 };
 
-const AnalysisToolbar = ({ onAdd }: { onAdd?: () => void }) => (
-  <DataGridToolbar title="Analysis Requests">
+const AnalysisToolbar = ({
+  onAdd,
+  open,
+  onToggle,
+}: {
+  onAdd?: () => void;
+  open: boolean;
+  onToggle: () => void;
+}) => (
+  <DataGridToolbar
+    title="Analysis Requests"
+    showColumns={open}
+    showExport={open}
+    showQuickFilter={open}
+    trailing={
+      <CollapseToggle
+        open={open}
+        onToggle={onToggle}
+        label="analysis requests"
+        testId="analysis-list-toggle"
+      />
+    }
+  >
     {onAdd && (
       <Tooltip title="New analysis">
         <IconButton onClick={onAdd} data-testid="new-analysis-button">
@@ -74,6 +96,7 @@ const AnalysisList = ({
   onAdd,
 }: AnalysisListProps) => {
   const dispatch = useAppDispatch();
+  const [open, setOpen] = useState(true);
   const [cornerAnalysis, setCornerAnalysis] = useState<any>(null);
   const [deleting, setDeleting] = useState<any>(null);
   const [shareTarget, setShareTarget] = useState<any>(null);
@@ -325,7 +348,9 @@ const AnalysisList = ({
         rows={analysesList}
         columns={columns}
         slots={{ toolbar: AnalysisToolbar }}
-        slotProps={{ toolbar: { onAdd } }}
+        slotProps={{
+          toolbar: { onAdd, open, onToggle: () => setOpen(!open) },
+        }}
         showToolbar
         localeText={{ noRowsLabel: "No analyses yet" }}
         initialState={{ pagination: { paginationModel: { pageSize: 5 } } }}
@@ -333,6 +358,12 @@ const AnalysisList = ({
         hideFooter={analysesList.length <= 5}
         sx={{
           "& .MuiDataGrid-cell": { display: "flex", alignItems: "center" },
+          // Collapsed, the grid keeps only its toolbar.
+          ...(!open && {
+            "& .MuiDataGrid-main, & .MuiDataGrid-footerContainer": {
+              display: "none",
+            },
+          }),
         }}
       />
       <ConfirmDeletionDialog

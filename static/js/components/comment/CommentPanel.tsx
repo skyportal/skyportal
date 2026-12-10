@@ -396,7 +396,7 @@ const CommentPanel = ({ inline = false }: CommentPanelProps) => {
         flexDirection: "column",
         overflow: "hidden",
         ...(inline
-          ? { height: "60vh" }
+          ? { height: { xs: "auto", lg: "60vh" }, maxHeight: "60vh" }
           : {
               position: "fixed",
               right: panelRight,

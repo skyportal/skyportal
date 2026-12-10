@@ -58,6 +58,9 @@ const useStyles = makeStyles()((theme) => ({
       color: "gray",
       fontWeight: "bold",
     },
+    [theme.breakpoints.down("sm")]: {
+      "&::after": { content: '""', display: "block", height: "7rem" },
+    },
   },
 }));
 

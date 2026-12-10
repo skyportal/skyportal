@@ -124,9 +124,9 @@ def gcn_notification_content(target, session):
 
     aliases = gcn_event.aliases
     links = {}
-    # look if there are aliases with LVC prefix, or Fermi prefix
+    # look if there are aliases with IGWN prefix, or Fermi prefix
     for alias in aliases:
-        if alias.startswith("LVC"):
+        if alias.startswith("IGWN#"):
             name = alias.split("#")[1]
             links["LVC"] = f"https://gracedb.ligo.org/superevents/{name}/view/"
         if alias.startswith("Fermi"):
@@ -633,7 +633,11 @@ async def followup_request_notification_content(target, session):
 
     # we want to loop over the payload, to build a dict like:
     # key: value as a string
-    payload = {key: str(value) for key, value in payload.items()}
+    payload = {
+        key: str(value)
+        for key, value in payload.items()
+        if not str(value).startswith("data:")
+    }
 
     # check if its a new request, or a request that has been updated
     # we don't have an easy way to check this since these entries are edited right after they are submitted to the database

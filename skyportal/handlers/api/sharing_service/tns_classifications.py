@@ -48,10 +48,10 @@ def _is_failed(submission):
     return (submission.tns_status or "").startswith("Error")
 
 
-def _tns_classification(obj):
+def _tns_object_type(obj):
     info = obj.tns_info if isinstance(obj.tns_info, dict) else {}
     object_type = info.get("object_type")
-    return object_type.get("name") if isinstance(object_type, dict) else None
+    return object_type if isinstance(object_type, dict) else {}
 
 
 def _reports_automatically(classification, group_ids, service_groups):
@@ -319,6 +319,7 @@ class TNSClassificationsHandler(BaseHandler):
                         .order_by(
                             (Spectrum.type == "source").desc(),
                             Spectrum.observed_at.desc(),
+                            Spectrum.created_at.desc(),
                         )
                     )
                 )
@@ -334,6 +335,8 @@ class TNSClassificationsHandler(BaseHandler):
                     continue
                 submissions = obj_submissions.get(obj_id, [])
                 tns_type = tns_classification_id(classification.classification)
+                if tns_type is not None and _tns_object_type(obj).get("id") == tns_type:
+                    continue
                 if any(
                     not _is_queued(s)
                     and not _is_failed(s)
@@ -362,7 +365,7 @@ class TNSClassificationsHandler(BaseHandler):
                     {
                         "obj_id": obj_id,
                         "tns_name": obj.tns_name,
-                        "tns_classification": _tns_classification(obj),
+                        "tns_classification": _tns_object_type(obj).get("name"),
                         "classification_id": classification.id,
                         "classification": classification.classification,
                         "classified_by": classification.author_name,

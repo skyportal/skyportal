@@ -52,10 +52,10 @@ of forking SkyPortal or re-deriving the same integration in every deployment.
 
 ## Operations
 
-Interactive (SkyPortal → broker): `query_alerts`, `get_alert`, `get_cutouts`,
-`cone_search`, `save_as_source`, `get_photometry`, and filter management
-(`get_filters`, `create_filter`, `update_filter`, `delete_filter`,
-`test_filter`, `filter_modules`).
+Interactive (SkyPortal → broker): `query_alerts`, `query_alerts_batch`,
+`get_alert`, `get_cutouts`, `cone_search`, `save_as_source`, `get_photometry`,
+and filter management (`get_filters`, `create_filter`, `update_filter`,
+`delete_filter`, `test_filter`, `filter_modules`).
 
 `save_as_source` and `get_photometry` come free with `get_alert`, but the
 photometry passthrough runs on every source page view under a 10s bound, so a
@@ -153,8 +153,12 @@ ingestion is consuming.
 
 - `GET/POST/PATCH/DELETE /api/brokers[/{id}]`, manage `Broker` records.
 - `GET /api/brokers/{id}/alerts`, query alerts by `objectId`, `candid`, or
-  `ra`/`dec`/`radius`. Records come back as the provider returns them, and
+  `ra`/`dec`/`radius` (at most 1 degree). Records come back as the provider returns them, and
   `jd_start`/`jd_end` apply only where the provider supports them.
+- `POST /api/brokers/{id}/alerts`, cone-search alerts around up to 100 named
+  `positions` (`{name, ra, dec}`) with one `radius` of at most 60 arcsec, in a
+  single request to the broker. Returns `{name: [alerts]}`; BOOM implements it
+  (`query_alerts_batch`).
 - `GET /api/brokers/{id}/objects/{object_id}`, one object as the provider
   returns it.
 - `GET /api/brokers/{id}/objects/{object_id}/photometry` and

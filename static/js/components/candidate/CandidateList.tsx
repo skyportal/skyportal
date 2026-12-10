@@ -1,5 +1,5 @@
 import { Suspense, lazy, useEffect, useMemo, useRef, useState } from "react";
-import type { ReactNode } from "react";
+import type { MouseEvent, ReactNode } from "react";
 import type { Theme } from "@mui/material/styles";
 import Box from "@mui/material/Box";
 import Chip from "@mui/material/Chip";
@@ -15,6 +15,7 @@ import ArrowBackIcon from "@mui/icons-material/ArrowBack";
 import ArrowDownward from "@mui/icons-material/ArrowDownward";
 import ArrowForwardIcon from "@mui/icons-material/ArrowForward";
 import ArrowUpward from "@mui/icons-material/ArrowUpward";
+import FilterAltOutlinedIcon from "@mui/icons-material/FilterAltOutlined";
 import HelpOutlineIcon from "@mui/icons-material/HelpOutlineOutlined";
 import OpenInNewIcon from "@mui/icons-material/OpenInNew";
 import SortIcon from "@mui/icons-material/Sort";
@@ -42,14 +43,19 @@ import { dec_to_dms, ra_to_hours } from "../../units";
 import { MAIN_CHANNEL } from "../comment/channels";
 import ThumbnailList from "../thumbnail/ThumbnailList";
 import EditSourceGroups from "../source/EditSourceGroups";
+import type { FoundByEntry } from "../source/originUtils";
 import SavedGroupChips from "../group/SavedGroupChips";
-import UpdateSourceMPC from "../source/UpdateSourceMPC";
+import SourceMPCAssociation from "../source/SourceMPCAssociation";
 import SourceGCNCrossmatchList from "../source/SourceGCNCrossmatchList";
 import DisplayPhotStats from "../source/DisplayPhotStats";
 import ObjectTags from "../ObjectTags";
 import RejectButton from "../RejectButton";
 import VegaPhotometry from "../plot/VegaPhotometry";
-import TrackCandidateSummary from "../moving_object/TrackCandidateSummary";
+import TrackCandidateSummary, {
+  MPC_SURVEYS,
+} from "../moving_object/TrackCandidateSummary";
+import TrackBatch from "../moving_object/TrackBatch";
+import type { SelectedTrack } from "../moving_object/TrackBatch";
 import BrokerHostChip from "../broker/BrokerHostChip";
 import Spinner from "../Spinner";
 import ErrorBoundary from "../ErrorBoundary";
@@ -83,6 +89,19 @@ const trackIdFor = (obj: any): string | null => {
     if (found) return String(found);
   }
   return null;
+};
+
+const batchTrack = (candidate: any): SelectedTrack | null => {
+  const trackId = trackIdFor(candidate);
+  const survey = surveyOf(candidate) ?? "ZTF";
+  if (!trackId || candidate.broker_id == null || !MPC_SURVEYS.includes(survey))
+    return null;
+  return {
+    trackId,
+    brokerId: candidate.broker_id,
+    objId: candidate.id,
+    survey,
+  };
 };
 
 const groupStacks = (candidates: any[]) => {
@@ -244,6 +263,88 @@ const CandidateTabs = ({ candidate, filterGroups }: CandidateTabsProps) => {
   );
 };
 
+const filterLink = (credit: FoundByEntry) =>
+  credit.filter_id != null
+    ? { component: Link, to: `/filter/${credit.filter_id}`, clickable: true }
+    : {};
+
+type CreditGroup = [FoundByEntry, ...FoundByEntry[]];
+
+const BrokerCredit = ({ matches }: { matches: CreditGroup }) => {
+  const [expanded, setExpanded] = useState(false);
+  const { broker, url, broker_id } = matches[0];
+  const filters = matches.filter((credit) => credit.filter);
+  const single = filters.length === 1 ? filters[0] : null;
+
+  let label = broker;
+  let title = `Found by ${broker}`;
+  let action = {};
+  if (filters.length > 1) {
+    label = `${broker} · ${filters.length} filters`;
+    title = expanded ? "Hide filters" : `Show the ${broker} filters it passed`;
+    action = { onClick: () => setExpanded(!expanded) };
+  } else if (single) {
+    label = `${broker} · ${single.filter}`;
+    title = `Passed "${single.filter}" on ${broker}`;
+    action = filterLink(single);
+  } else if (broker_id != null) {
+    action = { component: Link, to: `/brokers/${broker_id}`, clickable: true };
+  }
+
+  return (
+    <>
+      <Tooltip title={title}>
+        <Chip
+          size="small"
+          variant="outlined"
+          color="primary"
+          icon={<FilterAltOutlinedIcon />}
+          label={label}
+          {...action}
+          {...(url && {
+            deleteIcon: (
+              <OpenInNewIcon sx={{ fontSize: "0.9rem !important" }} />
+            ),
+            onDelete: (event: MouseEvent) => {
+              event.preventDefault();
+              window.open(url, "_blank", "noopener,noreferrer");
+            },
+          })}
+        />
+      </Tooltip>
+      {expanded &&
+        filters.map((credit) => (
+          <Chip
+            key={credit.filter_id ?? credit.filter}
+            size="small"
+            variant="outlined"
+            label={credit.filter}
+            {...filterLink(credit)}
+          />
+        ))}
+    </>
+  );
+};
+
+const FoundBy = ({ credits }: { credits: FoundByEntry[] }) => {
+  const byBroker = new Map<string, CreditGroup>();
+  for (const credit of credits) {
+    const key = `${credit.broker}|${credit.url ?? ""}`;
+    const group = byBroker.get(key);
+    if (group) group.push(credit);
+    else byBroker.set(key, [credit]);
+  }
+  if (byBroker.size === 0) return null;
+
+  return (
+    <InfoRow label="Found by:">
+      {[...byBroker].map(([key, matches]) => (
+        <BrokerCredit key={key} matches={matches} />
+      ))}
+    </InfoRow>
+  );
+};
+
 const CandidateLink = ({ candidate }: { candidate: any }) => (
   <MuiLink
     href={`/source/${candidate.id}`}
@@ -376,15 +477,17 @@ const CandidateInfo = ({
           ))}
         </InfoRow>
       )}
-      {(candidate.found_by ?? []).map((credit: any) => (
-        <InfoRow key={credit.filter} label="Found by:">
-          <b>{credit.broker}</b>
-          <span>{credit.filter}</span>
-          <a href={credit.url} target="_blank" rel="noopener noreferrer">
-            View on {credit.broker}
-          </a>
+      {candidate.origin && (
+        <InfoRow label="Origin:">
+          <Chip
+            size="small"
+            variant="outlined"
+            label={candidate.origin}
+            data-testid="candidateOriginChip"
+          />
         </InfoRow>
-      ))}
+      )}
+      <FoundBy key={candidate.id} credits={candidate.found_by ?? []} />
       {candidate.gcn_matches?.length > 0 && (
         <InfoRow
           label="GCN matches:"
@@ -433,16 +536,12 @@ const CandidateInfo = ({
         </InfoRow>
       )}
       <InfoRow label="MPC:">
-        {candidate.mpc_name && <Chip size="small" label={candidate.mpc_name} />}
-        {!isReadOnly && (
-          <UpdateSourceMPC
-            source={{
-              id: candidate.id,
-              mpc_name: candidate.mpc_name,
-              first_detected: candidate.last_detected_at,
-            }}
-          />
-        )}
+        <SourceMPCAssociation
+          sourceId={candidate.id}
+          name={candidate.mpc_name}
+          firstDetected={candidate.last_detected_at}
+          readOnly={isReadOnly}
+        />
       </InfoRow>
       <CandidatePlugins candidate={candidate} />
       <Box
@@ -594,6 +693,9 @@ const CandidateList = () => {
   const [scanMode, setScanMode] = useState<ScanView>("objects");
   const [filterGroups, setFilterGroups] = useState<Group[]>([]);
   const [reportDialogOpen, setReportDialogOpen] = useState(false);
+  const [selectedTracks, setSelectedTracks] = useState<
+    Record<string, SelectedTrack>
+  >({});
   const [searchParams, setSearchParams] = useState<Record<string, any> | null>(
     null,
   );
@@ -729,7 +831,7 @@ const CandidateList = () => {
             <Paper
               variant="outlined"
               sx={{
-                position: "sticky",
+                position: { xs: "static", sm: "sticky" },
                 top: appBarHeight,
                 zIndex: 3,
                 mb: 2,
@@ -770,6 +872,38 @@ const CandidateList = () => {
                   gap: 1,
                 }}
               >
+                {scanMode === "moving" && (
+                  <>
+                    <Button
+                      secondary
+                      size="small"
+                      onClick={() =>
+                        setSelectedTracks((current) => ({
+                          ...current,
+                          ...Object.fromEntries(
+                            candidates
+                              .map(batchTrack)
+                              .filter(
+                                (t: SelectedTrack | null): t is SelectedTrack =>
+                                  t !== null,
+                              )
+                              .map((t: SelectedTrack) => [t.trackId, t]),
+                          ),
+                        }))
+                      }
+                      disabled={isFetching}
+                    >
+                      Select page
+                    </Button>
+                    <TrackBatch
+                      selected={Object.values(selectedTracks)}
+                      onRemove={(trackId) =>
+                        setSelectedTracks(({ [trackId]: _, ...rest }) => rest)
+                      }
+                      onClear={() => setSelectedTracks({})}
+                    />
+                  </>
+                )}
                 {scanMode === "objects" && (
                   <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
                     <Typography variant="body2" color="text.secondary">
@@ -831,6 +965,7 @@ const CandidateList = () => {
                   primary
                   size="small"
                   onClick={() => window.scrollTo({ top: 0 })}
+                  sx={{ display: { xs: "none", sm: "inline-flex" } }}
                 >
                   Back to top <ArrowUpward />
                 </Button>
@@ -848,24 +983,41 @@ const CandidateList = () => {
               <Spinner />
             ) : scanMode === "moving" ? (
               <ViewportList items={candidates}>
-                {(candidate: any, index: number) => (
-                  <ErrorBoundary
-                    key={candidate.id}
-                    fallback={
-                      <Typography color="error" sx={{ mb: 2 }}>
-                        Could not display {candidate.id}.
-                      </Typography>
-                    }
-                  >
-                    <MovingObjectCandidate
-                      candidate={candidate}
-                      trackId={trackIdFor(candidate)}
-                      filterGroups={filterGroups}
-                      index={(pageNumber - 1) * numPerPage + index + 1}
-                      totalMatches={totalMatches}
-                    />
-                  </ErrorBoundary>
-                )}
+                {(candidate: any, index: number) => {
+                  const track = batchTrack(candidate);
+                  return (
+                    <ErrorBoundary
+                      key={candidate.id}
+                      fallback={
+                        <Typography color="error" sx={{ mb: 2 }}>
+                          Could not display {candidate.id}.
+                        </Typography>
+                      }
+                    >
+                      <MovingObjectCandidate
+                        candidate={candidate}
+                        trackId={trackIdFor(candidate)}
+                        filterGroups={filterGroups}
+                        index={(pageNumber - 1) * numPerPage + index + 1}
+                        totalMatches={totalMatches}
+                        selected={Boolean(
+                          track && selectedTracks[track.trackId],
+                        )}
+                        onToggleSelected={
+                          track
+                            ? () =>
+                                setSelectedTracks(
+                                  ({ [track.trackId]: was, ...rest }) =>
+                                    was
+                                      ? rest
+                                      : { ...rest, [track.trackId]: track },
+                                )
+                            : undefined
+                        }
+                      />
+                    </ErrorBoundary>
+                  );
+                }}
               </ViewportList>
             ) : (
               <ViewportList items={stacks}>

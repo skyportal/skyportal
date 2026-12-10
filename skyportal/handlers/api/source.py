@@ -60,6 +60,7 @@ from baselayer.app.model_util import recursive_to_dict
 from baselayer.app.models import AsyncVerifiedSession
 from baselayer.log import make_log
 
+from ...broker_apis.interface import collect_found_by
 from ...models import (
     Allocation,
     Annotation,
@@ -95,6 +96,7 @@ from ...models import (
     TNSRetrievalRequest,
     Token,
     User,
+    serialize_obj_tag,
 )
 from ...utils.asynchronous import run_async
 from ...utils.cache import Cache, cache_folder, dict_to_bytes
@@ -666,16 +668,15 @@ async def get_source(
             setter.to_dict() if setter is not None else None
         )
 
-    if not source_info.get("tns_name"):
-        tns_request = await session.scalar(
-            TNSRetrievalRequest.select(session.user_or_token)
-            .where(TNSRetrievalRequest.obj_id == s.id)
-            .order_by(TNSRetrievalRequest.created_at.desc())
-            .limit(1)
-        )
-        source_info["tns_request"] = (
-            tns_request.to_dict() if tns_request is not None else None
-        )
+    tns_request = await session.scalar(
+        TNSRetrievalRequest.select(session.user_or_token)
+        .where(TNSRetrievalRequest.obj_id == s.id)
+        .order_by(TNSRetrievalRequest.created_at.desc())
+        .limit(1)
+    )
+    source_info["tns_request"] = (
+        tns_request.to_dict() if tns_request is not None else None
+    )
 
     annotations_result = await session.scalars(
         Annotation.select(user)
@@ -817,14 +818,17 @@ async def get_source(
                 ]
             )
     if include_tags:
+        user_group_ids = set(await accessible_group_ids_async(user, session))
         tags_result = await session.scalars(
             ObjTag.select(user)
-            .options(selectinload(ObjTag.objtagoption))
+            .options(
+                selectinload(ObjTag.objtagoption),
+                selectinload(ObjTag.groups),
+            )
             .where(ObjTag.obj_id.in_(aggregated_obj_ids))
         )
-        tags = tags_result.all()
-        tags = [{**tag.to_dict(), "name": tag.objtagoption.name} for tag in tags]
-        source_info["tags"] = tags
+        tags = tags_result.unique().all()
+        source_info["tags"] = [serialize_obj_tag(tag, user_group_ids) for tag in tags]
     source_query = Source.select(user).where(Source.obj_id == source_info["id"])
     source_query = apply_active_or_requested_filtering(
         source_query, include_requested, requested_only
@@ -876,6 +880,23 @@ async def get_source(
             ],
             key=lambda x: x["passed_at"],
             reverse=True,
+        )
+        candidate_filters = [
+            c.filter
+            for c in sorted(
+                candidates_for_source, key=lambda x: x.passed_at, reverse=True
+            )
+            if c.filter is not None
+        ]
+        broker_ids = {f.broker_id for f in candidate_filters if f.broker_id is not None}
+        brokers_by_id = {}
+        if broker_ids:
+            brokers_result = await session.scalars(
+                sa.select(Broker).where(Broker.id.in_(broker_ids))
+            )
+            brokers_by_id = {b.id: b for b in brokers_result.all()}
+        source_info["found_by"] = collect_found_by(
+            candidate_filters, brokers_by_id, obj_id
         )
         vla_rubin_alert = await _get_vla_rubin_alert(s, user, session)
         if vla_rubin_alert is not None:
@@ -1873,6 +1894,9 @@ class SourceHandler(BaseHandler):
                     num_per_page=num_per_page,
                     sort_by=query.sortBy,
                     sort_order=query.sortOrder,
+                    priority_metric_id=query.priorityMetricId,
+                    priority_scored_only=query.priorityScoredOnly,
+                    include_expired_priority_scores=query.includeExpiredPriorityScores,
                     group_ids=query.group_ids,
                     user_accessible_group_ids=user_accessible_group_ids,
                     save_summary=query.saveSummary,
@@ -2129,7 +2153,7 @@ class SourceOffsetsGetQuery(BaseModel):
     )
     use_ztfref: bool = Field(
         default=True,
-        description="Use ZTFref catalog for offset star positions, otherwise Gaia DR3",
+        description="Use ZTFref catalog for offset star positions, otherwise Gaia DR4",
     )
     observing_run_id: int | None = Field(
         default=None,
@@ -2618,7 +2642,7 @@ class SourceFinderGetQuery(BaseModel):
     )
     use_ztfref: bool = Field(
         default=True,
-        description="Use ZTFref catalog for offset star positions, otherwise DR3",
+        description="Use ZTFref catalog for offset star positions, otherwise Gaia DR4",
     )
     obstime: str | None = Field(
         default=None,

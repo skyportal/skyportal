@@ -1,3 +1,4 @@
+import base64
 import uuid
 
 from skyportal.tests import api
@@ -99,6 +100,49 @@ def test_team_list_reports_num_members(
     team = next(t for t in data["data"]["teams"] if t["id"] == team_id)
     assert "users" not in team
     assert team["num_members"] == len(member_ids)
+
+
+def test_uploaded_team_logo_served_separately(manage_teams_token, public_group):
+    logo = b"\x89PNG\r\n\x1a\n" + bytes(range(256)) * 100
+    status, data = api(
+        "POST",
+        "teams",
+        data={
+            "name": str(uuid.uuid4()),
+            "logo_url": f"data:image/png;base64,{base64.b64encode(logo).decode()}",
+            "group_ids": [public_group.id],
+        },
+        token=manage_teams_token,
+    )
+    assert status == 200
+    team_id = data["data"]["id"]
+
+    status, data = api("GET", "teams", token=manage_teams_token)
+    assert status == 200
+    team = next(t for t in data["data"]["teams"] if t["id"] == team_id)
+    assert team["logo_url"].startswith(f"/api/teams/{team_id}/logo?v=")
+
+    response = api(
+        "GET",
+        team["logo_url"].removeprefix("/api/"),
+        token=manage_teams_token,
+        raw_response=True,
+    )
+    assert response.status_code == 200
+    assert response.headers["Content-Type"] == "image/png"
+    assert response.content == logo
+
+    status, data = api(
+        "PUT",
+        f"teams/{team_id}",
+        data={"logo_url": team["logo_url"], "description": "edited"},
+        token=manage_teams_token,
+    )
+    assert status == 200
+    response = api(
+        "GET", f"teams/{team_id}/logo", token=manage_teams_token, raw_response=True
+    )
+    assert response.content == logo
 
 
 def test_recent_sources_scoped_to_team(

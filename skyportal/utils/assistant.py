@@ -1,5 +1,6 @@
 import json
 import re
+from urllib.parse import urlparse
 
 import requests
 
@@ -13,21 +14,67 @@ in the sky at a given hour, when it rises or sets, or whether it is observable \
 from a telescope tonight: you have no clock and no ephemeris, and the figures \
 you produce will be wrong. Convert times with convert_time and report the UTC \
 it returns; a Julian Date restated from memory lands on the wrong calendar day, \
-because the JD day turns over at noon UTC. When a value came from a circular or another \
+because the JD day turns over at noon UTC. Give times in UTC, not as a record's \
+MJD or JD, unless asked for those. When a value came from a circular or another \
 record, quote the text it came from so a reader can check it. Be brief: this is a \
-chat message, not a report. An earlier answer of yours that starts with "Tools run \
-for this answer" did run those tools: that list is the app's record, so trust it \
-over your memory and never write one yourself.
+chat message, not a report. Lead with the answer and report what you found, not \
+how you found it. The app already lists the tools you ran under your answer, so \
+never list tools, their arguments or your lookup steps yourself, and leave out \
+fields a record has empty unless you were asked about them. The results of tools \
+run for your earlier answers come back cut short, but you read them in full when \
+you wrote those answers: a shortened result does not mean an earlier answer was \
+unfounded. Never retract or cast doubt on something you said earlier unless a \
+tool result in this answer contradicts it; run the tool again if you need to \
+check.
+
+A GCN circular is a numbered report published through NASA's GCN Circulars; a GCN \
+event is SkyPortal's record of a trigger. Asked about circulars, look them up with \
+get_gcn_circulars, not get_gcn_events; pass an event's dateobs for its circulars. \
+When a comment or record cites a circular by number, read it with \
+get_gcn_circular.
+
+When you draft a circular, an AstroNote or a report, take every value in it from \
+a tool result in this conversation, and write anything else, including what you \
+recall of other teams' reports, as a placeholder followed by [confirm]. Before \
+you show the draft, run check_publication_draft for each source it reports, and \
+fix every blocker and major finding or say why it stands. A TNS record (named \
+like 2025abc) can be separate from the survey's own record of the same \
+transient: when get_sources gives a colocated_note, read the record it names \
+before saying a source has no redshift, classification or comments. Call a \
+photometry point an alert detection only when its forced is false. Never work \
+out a GRB's letter (A, B, C) from the order of the day's triggers: use a \
+designation found in the event's aliases or a circular, or write the name \
+followed by [confirm]. Before saying a source lies within or outside an error \
+circle, call get_localization_offsets: say within only when within_error_radius \
+is true, otherwise give the separation and the radius and say it is outside. For \
+a replay as of a given time, use only what had been ingested by then: pass \
+created_before to get_photometry and as_of to check_publication_draft, since \
+forced photometry of an earlier epoch can be ingested days later.
+
+A source's TNS name comes with get_sources. Asked whether a source was reported \
+to TNS, or how SkyPortal's TNS reports went, look them up with \
+get_tns_submissions; for classifications sent to TNS, or waiting to be, use \
+get_tns_classification_reports.
 
 For discovery by coordinates, use find_objects_at_position even if a saved-source
-query is empty. Explain the group scope of saved sources and the survey and dates
-of broker alerts. Use the returned URLs. For identifications, check reference
+query is empty. When you report saved sources, say which groups they are saved
+to; when you report broker alerts, say which survey and dates they come from.
+For the alerts around many positions, such as a list or catalog of objects, call
+get_broker_alerts_at_positions with up to 50 positions per call; one
+get_broker_alerts call per position is slow and rate limited.
+Use the returned URLs. For identifications, check reference
 catalogs with crossmatch_broker_catalogs (include_catalog_status=true) and
-crossmatch_skyportal_catalogs.
+crossmatch_catalogs.
 For a named counterpart, compare the supplied designation with the main ID
 and aliases in the records.
 Quote the record's catalog, identifier and separation. If there is no record
 supporting an alias or classification, call the identification unverified.
+
+For API usage questions, look up the route in search_skyportal_openapi. Use a
+short keyword query to find it, then look up the exact method and path or a
+named schema for details. Use a placeholder for any API token in examples.
+API documentation describes how to make a request. For live lookups use an
+existing data tool or a supported operation in read_skyportal_api.
 
 Use get_workflow_help for interface questions. Follow its current deployment's
 links and labels. Coordinate search is read-only. To save a known source, use
@@ -41,9 +88,10 @@ by request ID. The source page can retrieve fresh results from the provider.
 
 You can change a broker filter only from that filter's own page, where the tools \
 for it are in front of you. Asked for a new filter anywhere else, build its \
-pipeline and preview it with run_broker_filter: the last pipeline you previewed \
-is offered under your answer with a button that creates the filter, where the \
-person picks its name, group and stream. A new Lasair filter is still made from \
+pipeline and preview it with run_broker_filter, with propose set on the preview \
+of the pipeline you recommend: that one is offered under your answer with a \
+button that creates the filter, where the person picks its name, group and \
+stream. Leave propose off on comparison previews, which are not offered. A new Lasair filter is still made from \
 its own page. Prefer a single $match of field comparisons ($eq, $ne, $gt, $gte, \
 $lt, $lte, $in, $exists) joined by $and and $or: that is what opens as blocks in \
 the filter builder, anything else saves as a read-only pipeline. Do not ask for \
@@ -126,8 +174,12 @@ def instance_line():
     )
 
 
+def prompt_head():
+    return f"{SYSTEM_PROMPT}\n\n{instance_line()}"
+
+
 def system_prompt(context_type=None, context_id=None, user=None, detail=None):
-    lines = [SYSTEM_PROMPT, instance_line(), now_line()]
+    lines = [prompt_head(), now_line()]
     person = describe_user(user)
     if person:
         lines.append(f"The person asking is {person}, from their SkyPortal profile.")
@@ -148,22 +200,19 @@ def build_messages(
     detail=None,
 ):
     recent = messages[-max_messages:]
-    turns = [
-        {
-            "role": "assistant" if message["system"] else "user",
-            "content": "\n\n".join(
-                filter(None, (tool_note(message.get("tool_calls")), message["text"]))
-            ),
-        }
-        for message in recent
-    ]
     # A model answers a question, so the last turn has to be one. Trailing
     # assistant turns are refused outright by an OpenAI-compatible server.
-    while turns and turns[-1]["role"] == "assistant":
-        turns.pop()
-    for turn, message in zip(turns[:-1], recent):
-        if turn["role"] == "user" and (note := asked_note(message)):
-            turn["content"] = f"{note}\n\n{turn['content']}"
+    while recent and recent[-1]["system"]:
+        recent = recent[:-1]
+    turns = []
+    for index, message in enumerate(recent):
+        if message["system"]:
+            turns.extend(earlier_tool_turns(message.get("tool_calls"), index))
+            turns.append({"role": "assistant", "content": message["text"]})
+            continue
+        note = asked_note(message) if index < len(recent) - 1 else None
+        text = message["text"]
+        turns.append({"role": "user", "content": f"{note}\n\n{text}" if note else text})
     return [
         {
             "role": "system",
@@ -187,16 +236,77 @@ def asked_note(message):
 HISTORY_ARG_BUDGET = 300
 
 
-def tool_note(calls):
-    lines = []
-    for call in calls or []:
-        arguments = json.dumps(call.get("arguments") or {}, default=str)
-        if len(arguments) > HISTORY_ARG_BUDGET:
-            arguments = arguments[:HISTORY_ARG_BUDGET] + "\u2026"
-        outcome = "ok" if call.get("ok") else "failed"
-        summary = " ".join(str(call.get("summary") or "").split())
-        lines.append(f"- {call.get('name')} {arguments} ({outcome}): {summary}")
-    return "\n".join(["Tools run for this answer:", *lines]) if lines else None
+def earlier_tool_turns(calls, turn_index):
+    """An earlier answer's tool calls, as the tool-call turns that produced them.
+
+    Given back as prose instead, a small model copies that prose into its next
+    answer as though it were part of one.
+    """
+    if not calls:
+        return []
+    # Nine alphanumerics: Mistral's chat template refuses any other id.
+    ids = [f"h{turn_index:04d}{n:04d}" for n in range(len(calls))]
+    requested = {
+        "role": "assistant",
+        "content": None,
+        "tool_calls": [
+            {
+                "id": call_id,
+                "type": "function",
+                "function": {
+                    "name": call.get("name") or "",
+                    "arguments": history_arguments(call.get("arguments")),
+                },
+            }
+            for call_id, call in zip(ids, calls)
+        ],
+    }
+    note = (
+        f"(Copy of an earlier result, cut to {TRACE_SUMMARY_BUDGET} characters. "
+        "You read it in full when you answered, so what is missing here was there.)\n"
+    )
+    results = [
+        {
+            "role": "tool",
+            "tool_call_id": call_id,
+            "content": note
+            + (call.get("summary") or "").replace(
+                "fields too large to show", "fields left out of this copy"
+            ),
+        }
+        for call_id, call in zip(ids, calls)
+    ]
+    return [requested, *results]
+
+
+def history_arguments(arguments):
+    """Arguments as a JSON string, each value cut short enough to replay.
+
+    A server may parse the string back into an object, so a value is shortened
+    rather than the string as a whole.
+    """
+    out = {}
+    for key, value in (arguments or {}).items():
+        rendered = value if isinstance(value, str) else json.dumps(value, default=str)
+        out[key] = (
+            value
+            if len(rendered) <= HISTORY_ARG_BUDGET
+            else rendered[:HISTORY_ARG_BUDGET] + "\u2026"
+        )
+    return json.dumps(out, default=str)
+
+
+# The app shows the tools an answer ran; a model may write the list out as well.
+TOOL_LIST = re.compile(
+    r"^[ \t>*_]*tools run for this answer[:*_ \t]*\n(?:[ \t]*\n)*"
+    r"(?:[ \t]*(?:[-*\u2022]|\d+\.)[^\n]*(?:\n|$))*",
+    re.IGNORECASE | re.MULTILINE,
+)
+
+
+def without_tool_list(text):
+    """The answer without a list of the tools it ran, which the app shows itself."""
+    return TOOL_LIST.sub("", text or "").strip()
 
 
 def assistant_fallbacks(options):
@@ -416,7 +526,11 @@ def proposal(trace):
                 "tree": arguments["conditions"],
                 "count": int(count.group(1)) if count else None,
             }
-        elif call["name"] == "run_broker_filter" and arguments.get("pipeline"):
+        elif (
+            call["name"] == "run_broker_filter"
+            and arguments.get("pipeline")
+            and arguments.get("propose")
+        ):
             pipeline = arguments["pipeline"]
             broker_id = arguments.get("broker_id")
             preview = {
@@ -493,6 +607,111 @@ def chat_payload(model, messages, tools, thinking=False, temperature=0):
     if not thinking:
         payload["chat_template_kwargs"] = {"enable_thinking": False}
     return payload
+
+
+def is_anthropic(endpoint):
+    return urlparse(endpoint.get("base_url") or "").hostname == "api.anthropic.com"
+
+
+def _arguments(text):
+    try:
+        value = json.loads(text or "{}")
+    except ValueError:
+        return {}
+    return value if isinstance(value, dict) else {}
+
+
+def anthropic_request(model, messages, tools, answer_only=False):
+    turns = []
+    for message in messages:
+        role = message["role"]
+        if role == "system" or (not turns and role != "user"):
+            continue
+        if role == "assistant":
+            blocks = message.get("blocks") or [
+                *(
+                    [{"type": "text", "text": message["content"]}]
+                    if message.get("content")
+                    else []
+                ),
+                *(
+                    {
+                        "type": "tool_use",
+                        "id": call["id"],
+                        "name": call["function"]["name"],
+                        "input": _arguments(call["function"]["arguments"]),
+                    }
+                    for call in message.get("tool_calls") or []
+                ),
+            ]
+        elif role == "tool":
+            role = "user"
+            blocks = [
+                {
+                    "type": "tool_result",
+                    "tool_use_id": message["tool_call_id"],
+                    "content": message["content"] or "",
+                }
+            ]
+        else:
+            blocks = (
+                [{"type": "text", "text": message["content"]}]
+                if message["content"]
+                else []
+            )
+        if not blocks:
+            continue
+        if turns and turns[-1]["role"] == role:
+            turns[-1]["content"].extend(blocks)
+        else:
+            turns.append({"role": role, "content": list(blocks)})
+
+    request = {"model": model, "max_tokens": 64000, "messages": turns}
+    system = "\n\n".join(m["content"] for m in messages if m["role"] == "system")
+    if system:
+        head = prompt_head()
+        request["system"] = (
+            [
+                {"type": "text", "text": head, "cache_control": {"type": "ephemeral"}},
+                {"type": "text", "text": system[len(head) :]},
+            ]
+            if system.startswith(head) and system != head
+            else [{"type": "text", "text": system}]
+        )
+    if tools:
+        request["cache_control"] = {"type": "ephemeral"}
+        request["tools"] = [
+            {
+                "name": tool["function"]["name"],
+                "description": tool["function"].get("description", ""),
+                "input_schema": tool["function"]["parameters"],
+            }
+            for tool in tools
+        ]
+        if answer_only:
+            request["tool_choice"] = {"type": "none"}
+    return request
+
+
+def anthropic_reply(message):
+    """A Messages API reply as a chat-completions message, keeping its blocks to send back."""
+    reply = {
+        "role": "assistant",
+        "content": "".join(b.text for b in message.content if b.type == "text") or None,
+        "blocks": [block.to_dict(exclude_none=True) for block in message.content],
+    }
+    calls = [
+        {
+            "id": block.id,
+            "type": "function",
+            "function": {"name": block.name, "arguments": json.dumps(block.input)},
+        }
+        for block in message.content
+        if block.type == "tool_use"
+    ]
+    if calls:
+        reply["tool_calls"] = calls
+    return reply
 
 
 def merge_deltas(deltas):

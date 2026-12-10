@@ -47,13 +47,15 @@ Tools run with that token's permissions.
 
 ## GCN events
 
-Five tools cover multi-messenger events, so an assistant can answer questions
+Six tools cover multi-messenger events, so an assistant can answer questions
 about a trigger and reply in the discussion on it.
 
 | Tool                        | Purpose                                                                      |
 | --------------------------- | ---------------------------------------------------------------------------- |
 | `get_gcn_events`            | List or search events; `partialdateobs` matches a dateobs prefix or an alias |
 | `get_gcn_event`             | One event in full, including its GCN circulars                               |
+| `get_localization_offsets`  | How far a source lies from each error circle, against its radius             |
+| `get_gcn_circulars`         | The newest circulars recorded on any event, with the event each one is about |
 | `get_gcn_event_extractions` | Structured data a pipeline extracted from the circulars                      |
 | `get_gcn_event_comments`    | The discussion on the event                                                  |
 | `post_gcn_event_comment`    | Reply in that discussion                                                     |
@@ -62,6 +64,20 @@ about a trigger and reply in the discussion on it.
 producer may store machine-readable values parsed out of an event's prose.
 `origin` names the producer and the payload is that producer's own shape, so
 filter by `origin` when you care which pipeline it came from.
+
+## TNS reports
+
+Two read-only tools say what SkyPortal has reported to the Transient Name
+Server. A source's TNS name and TNS's own record of it come with `get_sources`.
+
+| Tool                             | Purpose                                                                          |
+| -------------------------------- | -------------------------------------------------------------------------------- |
+| `get_tns_submissions`            | Reports sent or queued through the sharing services, newest first, with statuses |
+| `get_tns_classification_reports` | Classification reports sent, and recent classifications not sent, with reasons   |
+
+`get_tns_submissions` lists across every sharing service the caller can read,
+and leaves out each submission's author list, payloads and photometry options.
+The same submission's Hermes, TROVE and MPC statuses come with it.
 
 ## Broker filters
 
@@ -111,24 +127,28 @@ credentials, and none of that reaches the model.
 | Tool                     | Purpose                                                                                  |
 | ------------------------ | ---------------------------------------------------------------------------------------- |
 | `resolve_catalog_object` | Find a canonical name and coordinates by name or alias, including SIMBAD where installed |
-| `crossmatch_catalogs`    | Search local point catalogs and footprints at a position                                 |
+| `crossmatch_catalogs`    | Search Galaxy, SIMBAD and footprint catalogs at a position                               |
 
-Both tools use the local catalog API with the caller’s permissions. A point
-match returns its angular separation. A footprint match contains the requested
-position. A nearby point does not establish an identification.
+Both tools use the local catalog API with the caller’s permissions and return
+the catalogs searched. A point match returns its angular separation. A
+footprint match contains the requested position and returns its region. The
+crossmatch limit applies per catalog, so many SIMBAD matches do not displace
+a Galaxy or footprint match. A nearby point does not establish an
+identification.
 
 ## Broker data
 
-Four tools read the alert stream itself, rather than the filters that run on
+Five tools read the alert stream itself, rather than the filters that run on
 it: what a survey saw at a position, what an object did over time, and what
 catalogs say is already there.
 
-| Tool                          | Purpose                                                         |
-| ----------------------------- | --------------------------------------------------------------- |
-| `list_brokers`                | Broker ids and the operations each one supports                 |
-| `get_broker_alerts`           | Alerts by object, by position and time window, or one by candid |
-| `get_broker_alert_photometry` | An object's alert photometry as a light curve                   |
-| `crossmatch_broker_catalogs`  | A position against the broker's reference catalogs              |
+| Tool                             | Purpose                                                         |
+| -------------------------------- | --------------------------------------------------------------- |
+| `list_brokers`                   | Broker ids and the operations each one supports                 |
+| `get_broker_alerts`              | Alerts by object, by position and time window, or one by candid |
+| `get_broker_alerts_at_positions` | Alerts around up to 50 named positions in one call              |
+| `get_broker_alert_photometry`    | An object's alert photometry as a light curve                   |
+| `crossmatch_broker_catalogs`     | A position against the broker's reference catalogs              |
 
 - **`broker_id` is not guessable, and capabilities differ.** `list_brokers`
   reports both, and strips `altdata` for the reason given above. A broker
@@ -137,6 +157,10 @@ catalogs say is already there.
   object's whole previous-detection history; `get_broker_alerts` returns the
   photometry and vetting fields with the history reduced to a count, and
   `full=true` for the whole packet when that is really wanted.
+- **Search a list of positions in one call.** `get_broker_alerts_at_positions`
+  sends up to 50 named positions to the broker at once, within one radius of
+  at most 60 arcsec, and returns the alerts keyed by name. A broker answers it
+  only when `list_brokers` shows `query_alerts_batch`.
 - **Bound a positional search in time.** Without `jd_start` and `jd_end` a cone
   search returns every alert ever recorded at that position, which for a
   well-observed field is large and rarely what was meant. `convert_time` turns
@@ -178,10 +202,9 @@ passes nothing. The filter page renders both under the answer.
 `find_objects_at_position` calls `GET /api/source_position_search`, which
 returns visible SkyPortal saves and BOOM alert objects separately, with angular separations and the alert survey and JD
 window. Its link opens the same cone and date window in the broker's **Alerts**
-tab. `crossmatch_skyportal_catalogs` calls `GET /api/catalog_crossmatch` to
-search visible galaxy catalogs and check
-whether the position falls inside any visible Spatial Catalog region, such as
-4FGL-DR2.
+tab. `crossmatch_catalogs` calls `GET /api/catalogs/crossmatch` to search
+visible Galaxy and SIMBAD catalogs in a cone and check whether the position
+falls inside any visible footprint, such as 4FGL-DR2.
 
 The assistant queries the reference catalogs advertised by the configured
 broker and reports which ones answered.

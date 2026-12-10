@@ -439,8 +439,12 @@ app:
       anonymous_ok: true
     - path: "/followup_requests"
       component: followup_request/FollowupRequestPage
+    - path: "/classification_queue"
+      component: classification_queue/ClassificationQueuePage
     - path: "/user_management"
       component: user/UserManagement
+    - path: "/peer_instances"
+      component: peer_instance/PeerInstancesPage
     - path: "/user_applications"
       component: user/UserApplications
     - path: "/upload_spectrum/:id"
@@ -497,6 +501,8 @@ app:
       component: sharing_service/SharingServiceSubmissionsPage
     - path: "/sharing_services/tns_classifications"
       component: sharing_service/TNSClassificationsPage
+    - path: "/sharing_services/publication_reports"
+      component: sharing_service/PublicationReportsPage
     - path: "/moving_objects/obsplan"
       component: moving_object/MovingObjectObsPlanPage
 
@@ -554,6 +560,10 @@ app:
         - name: Followup Requests
           icon: WorkOutlined
           url: /followup_requests
+
+        - name: Classification Queue
+          icon: PlaylistAddCheck
+          url: /classification_queue
 
         - name: Analysis Requests
           icon: Analytics
@@ -667,7 +677,7 @@ app:
 
         - name: Account applications
           icon: HowToReg
-          enabled_if: canDecideUserApplications # a /api/config flag
+          enabled_if: [canDecideUserApplications, canManageInvitations] # /api/config flags, any of them
           url: /user_applications
 
         - name: Deployments
@@ -686,6 +696,10 @@ app:
           icon: Group
           permissions: ["Manage users", "System admin"]
           url: /user_management
+        - name: Peer instances
+          icon: Sync
+          permissions: ["System admin"]
+          url: /peer_instances
 
   # See https://github.com/STRML/react-grid-layout for more on the grid package
   homepage_grid:
@@ -736,7 +750,8 @@ app:
   assistant:
     # Conversational assistant users chat with from any page. It answers through
     # an OpenAI-compatible endpoint, using SkyPortal's own MCP tools to look
-    # things up. Leave base_url unset to disable it and hide the panel.
+    # things up. Leave base_url unset to disable it and hide the panel. An
+    # api.anthropic.com base_url goes through Claude's own API, which caches the prompt.
     base_url: # e.g. https://babamul.umn.edu/llm/qwen3-27b/v1
     model: ""
     api_key: ""
@@ -765,9 +780,23 @@ app:
       claude-sonnet-5-5:
         input: 2
         output: 10
+        cache_read: 0.1
+        cache_write: 2.5
     # Master switch for autonomous triage: on completion
     analysis_triage:
       enabled: false
+
+  valency:
+    # Valency Hub CLI API v1 (/api/cli/v1/*) configuration.
+    # Leave hub_token unset to export valency.toml + LaTeX bundles for
+    # `valency submit` or allow users to supply a per-submission token.
+    hub_url: https://hub.valency.io
+    hub_token:
+    submit_url: https://hub.valency.io/submit
+    default_license: "CC-BY-4.0"
+    default_primary_field: "physics-and-astronomy"
+    request_timeout: 60
+    poll_timeout: 120
 
   homepage_widgets:
     # This section describes the specific widgets shown on the Home Page and how
@@ -1057,11 +1086,14 @@ zygote:
 
 paper_corner:
   ads_token:
+  valency_token:
+  valency_mcp_url: https://mcp.valency.io/
   refresh_interval_seconds: 3600
-  # Eligible TNS sources considered per refresh, grouped into ADS searches.
+  # Eligible TNS sources considered per refresh, grouped into searches.
   batch_size: 1000
   # Includes pagination requests. The default allows up to 2,400 per day.
   max_requests_per_refresh: 100
+  valency_max_requests_per_refresh: 600
 
 # Alert brokers (BOOM, Fink, Lasair, ...) are configured at runtime as
 # `Broker` database records (name + provider class + encrypted credentials), not
@@ -1289,7 +1321,7 @@ spectrum_types:
 
 cross_match:
   gaia:
-    catalog: gaiadr3.gaia_source
+    catalog: gaiadr4.gaia_source
     radius: 2.0
     limmag: 20.5
     number: 1
@@ -1596,6 +1628,17 @@ gcn:
   client_group_id:
   client_id:
   client_secret:
+  # Optional NASA GCN Circular submitter OAuth2 Authorization Code client
+  # Register callback URL: <app_base_url>/api/gcn_circulars/auth/callback
+  circular_submitter:
+    base_url: https://gcn.nasa.gov
+    authorize_url: https://auth.gcn.nasa.gov/oauth2/authorize
+    token_url: https://auth.gcn.nasa.gov/oauth2/token
+    client_id:
+    client_secret:
+    scopes:
+      - openid
+      - gcn.nasa.gov/circular-submitter
   notice_types:
     # notices come in 2 formats: VOEVENT and JSON
     # You can get the notice types from the GCN website

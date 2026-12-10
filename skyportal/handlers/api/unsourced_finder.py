@@ -2,6 +2,8 @@ import functools
 import io
 from typing import Literal
 
+import astropy.units as u
+from astropy.coordinates import SkyCoord
 from astropy.time import Time
 from dateutil.parser import isoparse
 from numpy import ma
@@ -73,7 +75,7 @@ class UnsourcedFinderGetQuery(BaseModel):
     use_ztfref: bool = Field(
         default=True,
         description=(
-            "Use ZTFref catalog for offset star positions, otherwise DR3. "
+            "Use ZTFref catalog for offset star positions, otherwise Gaia DR4. "
             "Defaults to True."
         ),
     )
@@ -177,7 +179,12 @@ class UnsourcedFinderHandler(BaseHandler):
                 return self.error(
                     "Invalid value for `dec`: must be in the range [-90,90]"
                 )
-            obj_id = f"{ra:0.6g}{dec:+0.6g}"
+            coord = SkyCoord(ra, dec, unit="deg")
+            ra_str = coord.ra.to_string(unit=u.hour, sep="", precision=2, pad=True)
+            dec_str = coord.dec.to_string(
+                sep="", precision=2, alwayssign=True, pad=True
+            )
+            obj_id = f"J{ra_str[:4]}{dec_str[:5]}"
             extra_display_string = ""
 
         output_type = query.type
@@ -221,6 +228,7 @@ class UnsourcedFinderHandler(BaseHandler):
             queries_issued=0,
             use_ztfref=use_ztfref,
             extra_display_string=extra_display_string,
+            link_starlist=False,
         )
 
         self.push_notification(

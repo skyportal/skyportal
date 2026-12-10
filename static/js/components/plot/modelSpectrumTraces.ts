@@ -31,7 +31,7 @@ export const spectrumKey = (
 
 // Not every service reports the instrument, so the observation time alone
 // finds the spectrum when it is missing.
-const findSourceSpectrum = (source: any, spectra: any[]) => {
+export const findSourceSpectrum = (source: any, spectra: any[]) => {
   const minute = minuteOf(source.observed_at);
   if (!minute) return undefined;
   return spectra.find(
@@ -87,7 +87,7 @@ export interface ModelSpectrumFit {
 }
 
 // |median flux|, used to put a model on the plot's per-spectrum normalized scale.
-const medianAbs = (ys: number[]): number => {
+export const medianAbs = (ys: number[]): number => {
   const finite = ys.filter((y) => Number.isFinite(y));
   if (!finite.length) return 1;
   const sorted = [...finite].sort((a, b) => a - b);
@@ -97,6 +97,15 @@ const medianAbs = (ys: number[]): number => {
   return Math.abs(m) || 1;
 };
 
+// Y-axis title of the spectrum plot: raw fluxes carry their units when all the
+// plotted spectra share them.
+export const fluxAxisTitle = (spectra: any[], raw: boolean): string => {
+  if (!raw) return "Flux";
+  const units = new Set(spectra.map((s) => s.units || ""));
+  const [only] = units;
+  return units.size === 1 && only ? `Flux (${only})` : "Flux";
+};
+
 // Build a Plotly line trace per model fit to overlay a best-fit template spectrum
 // on the (median-normalized) spectrum plot. The model is normalized the same way
 // (by |median flux|) so it lines up with the data; a color per entry keeps
@@ -104,6 +113,9 @@ const medianAbs = (ys: number[]): number => {
 export function buildModelSpectrumTraces(
   fits: ModelSpectrumFit[],
   colorOf: (i: number) => string,
+  // Raw-flux mode: the flux that the model's normalized median is scaled back
+  // to, so it sits on the spectrum it was fitted against.
+  scaleOf?: (fit: ModelSpectrumFit) => number,
 ): any[] {
   if (!Array.isArray(fits)) return [];
   const traces: any[] = [];
@@ -113,7 +125,10 @@ export function buildModelSpectrumTraces(
     const xs = pts.map((p) => p[0]);
     const ysRaw = pts.map((p) => p[1]!);
     const norm = medianAbs(ysRaw);
-    const ys = ysRaw.map((y) => (Number.isFinite(y) ? y / norm : null));
+    const scale = scaleOf ? scaleOf(fit) : 1;
+    const ys = ysRaw.map((y) =>
+      Number.isFinite(y) ? (y / norm) * scale : null,
+    );
     const title = fit.label ? `Fit: ${fit.label}` : "Model spectrum";
     // Classification headline is constant across the trace, so bake it into the hover.
     const summaryLine = fit.summary ? `${fit.summary}<br>` : "";
@@ -135,7 +150,7 @@ export function buildModelSpectrumTraces(
         dash: fit.dash || "solid",
       },
       hoverlabel: { align: "left" },
-      hovertemplate: `<b>${title}</b><br>${summaryLine}%{x:.1f} &#8491;<br>model flux %{y:.3f}<extra></extra>`,
+      hovertemplate: `<b>${title}</b><br>${summaryLine}%{x:.1f} &#8491;<br>model flux %{y:${scaleOf ? ".4g" : ".3f"}}<extra></extra>`,
       visible: true,
     });
   });

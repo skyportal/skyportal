@@ -12,12 +12,13 @@ import pytest
 
 from skyportal import models
 from skyportal.facility_apis import observation_plan as facility
+from skyportal.facility_apis.ztf import ZTFMMAAPI
 from skyportal.utils import m4opt_plan
 
 GWEMOPT_ONLY = ("filter_strategy", "schedule_type", "schedule_strategy")
 
 
-def build_schema():
+def build_schema(api=facility.MMAAPI, *, references=False):
     """The real form schema, with the two queries it makes stubbed out."""
     instrument = mock.MagicMock()
     instrument.name = "ZTF"
@@ -27,8 +28,11 @@ def build_schema():
     # instruments with reference filters
     session.query.return_value.filter.return_value.count.return_value = 0
     with mock.patch.object(models, "DBSession", return_value=session):
-        return facility.MMAAPI.custom_json_schema(
-            instrument, None, galaxy_catalog_names=[]
+        return api.custom_json_schema(
+            instrument,
+            None,
+            galaxy_catalog_names=[],
+            instrument_ids_with_references={1} if references else set(),
         )
 
 
@@ -126,3 +130,22 @@ def test_a_request_carrying_the_other_scheduler_settings_is_rejected(with_m4opt)
         if "m4opt" in b["properties"]["scheduler"]["enum"]
     )
     assert "schedule_type" not in branch["properties"]
+
+
+@pytest.mark.parametrize(
+    ("deployment", "visible"), [("remote", True), ("local", False)]
+)
+def test_ztf_controls_match_the_m4opt_deployment(monkeypatch, deployment, visible):
+    monkeypatch.setattr(
+        m4opt_plan,
+        "_config",
+        lambda: {"enabled": True, "deployment": deployment, "missions": {"ZTF": "ztf"}},
+    )
+    schema = build_schema(ZTFMMAAPI, references=True)
+    branches = {
+        branch["properties"]["scheduler"]["enum"][0]: branch["properties"]
+        for branch in schema["dependencies"]["scheduler"]["oneOf"]
+    }
+    settings = {"maximum_airmass", "use_primary", "use_secondary", "use_references"}
+    assert settings <= branches["gwemopt"].keys()
+    assert settings & branches["m4opt"].keys() == (settings if visible else set())

@@ -44,6 +44,7 @@ from skyportal.utils.tns import (
     read_tns_spectrum,
     should_replace_tns_name,
     tns_designation,
+    tns_error_message,
 )
 
 env, cfg = load_env()
@@ -441,7 +442,7 @@ def process_queue(queue):
 
                 if status_code != 200:
                     log(f"Error getting TNS data for {tns_name}: {r.text}")
-                    request_error = f"TNS returned status {status_code}"
+                    request_error = tns_error_message(status_code)
                     continue
 
                 try:

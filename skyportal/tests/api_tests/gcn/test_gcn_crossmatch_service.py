@@ -22,6 +22,7 @@ from astropy.time import Time
 
 from baselayer.app import models
 from skyportal.broker_apis import GENERICBROKER
+from skyportal.broker_apis._save import save_object_photometry
 from skyportal.models import (
     Annotation,
     Candidate,
@@ -31,6 +32,7 @@ from skyportal.models import (
     GcnEventObj,
     GcnTag,
     Group,
+    GroupPhotometry,
     Instrument,
     Localization,
     Obj,
@@ -955,6 +957,64 @@ def test_crossmatch_ingests_photometry_for_a_match(
     assert len(points) > 0, "the match was saved without any photometry"
 
 
+def test_crossmatch_shares_photometry_with_the_filter_group(
+    broker,
+    crossmatch_filter,
+    crossmatch_event,
+    ztf_instrument,
+    monkeypatch,
+):
+    """The filter's group scans the candidate, so it must be able to read every
+    point of its light curve, including points another ingest stored first."""
+    dateobs, _, ra, dec = crossmatch_event
+    event_jd = float(Time(dateobs).jd)
+    filter_group_id = crossmatch_filter.group_id
+
+    obj_id = _unique_id("XM_share")
+    history = [
+        {
+            "magpsf": mag,
+            "sigmapsf": 0.1,
+            "jd": event_jd + dt,
+            "band": "ztfg",
+            "ra": ra,
+            "dec": dec,
+            "programid": 2,
+        }
+        for mag, dt in ((19.4, -1.0), (19.1, 0.1))
+    ]
+    alert = _alert(obj_id, ra, dec, event_jd + 0.2)
+
+    async def ingest_earlier_point():
+        async with models.async_plain_session_factory() as session:
+            user = await session.get(User, 1)
+            await save_object_photometry(
+                {**alert, "prv_candidates": history[:1]}, "ZTF", session, user
+            )
+
+    asyncio.run(ingest_earlier_point())
+
+    _stub_provider_with_photometry(monkeypatch, [alert], {}, ra, dec, history)
+    asyncio.run(run_cycle({"archival": False}))
+
+    with models.DBSession() as session:
+        point_ids = set(
+            session.scalars(
+                sa.select(Photometry.id).where(Photometry.obj_id == obj_id)
+            ).all()
+        )
+        shared_ids = set(
+            session.scalars(
+                sa.select(GroupPhotometry.photometr_id).where(
+                    GroupPhotometry.group_id == filter_group_id,
+                    GroupPhotometry.photometr_id.in_(point_ids),
+                )
+            ).all()
+        )
+    assert len(point_ids) == len(history), point_ids
+    assert shared_ids == point_ids, "the filter's group cannot read every point"
+
+
 def test_annotation_records_how_deep_in_the_localization_a_match_is(
     broker,
     crossmatch_filter,
@@ -999,6 +1059,43 @@ def test_annotation_records_how_deep_in_the_localization_a_match_is(
     assert levels[centre] < levels[edge], levels
     # Gaussian of sigma = the quoted error radius: 0.9 sigma encloses ~33%
     assert levels[edge] == pytest.approx(1 - np.exp(-0.5 * 0.81), abs=1e-3)
+
+
+def test_crossmatch_does_not_search_localizations_wider_than_the_skip_radius(
+    broker,
+    crossmatch_filter,
+    crossmatch_event,
+    monkeypatch,
+):
+    dateobs, _, ra, dec = crossmatch_event
+    filter_id = crossmatch_filter.id
+    obj_id = _unique_id("XM_wide")
+    recorded = {}
+    _stub_provider(
+        monkeypatch,
+        [_alert(obj_id, ra, dec, float(Time(dateobs).jd) + 0.5)],
+        recorded,
+        ra,
+        dec,
+    )
+
+    asyncio.run(run_cycle({"archival": False, "skip_radius_deg": ERROR / 2}))
+
+    assert not _calls_at(recorded, "query_kwargs", ra)
+    assert obj_id not in _objs_created([obj_id])
+    with models.DBSession() as session:
+        status = session.scalar(
+            sa.select(GcnEventCrossmatchState.status)
+            .join(
+                Localization,
+                Localization.id == GcnEventCrossmatchState.localization_id,
+            )
+            .where(
+                Localization.dateobs == dateobs,
+                GcnEventCrossmatchState.filter_id == filter_id,
+            )
+        )
+    assert status == "skipped", status
 
 
 def test_filter_can_cut_on_credible_level(

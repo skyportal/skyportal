@@ -2618,6 +2618,8 @@ def register_components(spec):
     )
 
     for name, schema in schemas:
+        if getattr(getattr(schema.opts, "model", None), "__openapi_exclude__", False):
+            continue
         spec.components.schema(name, schema=schema)
 
         single = "Single" + name

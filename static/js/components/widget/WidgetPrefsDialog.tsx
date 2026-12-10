@@ -29,6 +29,15 @@ const LABELS: Record<string, string> = {
   candidatesOnly: "Only if source has candidate(s)",
   categories: "Show",
   includeCommentsFromBots: "Comments from bots",
+  includeAutomaticSaves: "Automatic saves",
+  includeAutomaticUploads: "Automatic uploads",
+};
+
+const TOOLTIPS: Record<string, string> = {
+  includeCommentsFromBots:
+    "Bot comments are those posted programmatically using API tokens",
+  includeAutomaticSaves: "Sources saved by TNS, filter auto-save or bots",
+  includeAutomaticUploads: "Spectra and photometry uploaded by TNS or bots",
 };
 
 const labelFor = (key: string) =>
@@ -101,11 +110,11 @@ const WidgetPrefsDialog = ({
                   label={labelFor(subKey)}
                 />
               );
-              return subKey === "includeCommentsFromBots" ? (
+              return TOOLTIPS[subKey] ? (
                 <Tooltip
                   key={subKey}
                   placement="right"
-                  title="Bot comments are those posted programmatically using API tokens"
+                  title={TOOLTIPS[subKey]}
                 >
                   {checkbox}
                 </Tooltip>

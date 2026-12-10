@@ -110,8 +110,10 @@ class Cache:
             return
 
         fn = self._hash_filename(name)
-        with open(fn, "wb") as f:
+        tmp = fn.with_suffix(f".{os.getpid()}.tmp")
+        with open(tmp, "wb") as f:
             f.write(data)
+        os.replace(tmp, fn)
 
         log(f"save [{name}] to [{os.path.basename(fn)}]")
 

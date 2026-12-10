@@ -22,6 +22,8 @@ import GroupAdmissionRequestsManagement from "./GroupAdmissionRequestsManagement
 import GroupFiltersStreams from "./GroupFiltersStreams";
 import GroupSources from "./GroupSources";
 import GroupSettingsForm from "./GroupSettingsForm";
+import GroupSyncLinks from "./GroupSyncLinks";
+import ValencyReportDialog from "../valency/ValencyReportDialog";
 
 import { useGetProfileQuery } from "../../ducks/profile";
 import { useGetGroupQuery } from "../../ducks/group";
@@ -30,6 +32,7 @@ import {
   useDeleteGroupUserMutation,
 } from "../../ducks/groups";
 import { useGetStreamsQuery } from "../../ducks/streams";
+import { useGetConfigQuery } from "../../ducks/config";
 
 const Group = () => {
   const [deleteGroup, { isLoading: isDeleting, isSuccess: isDeleted }] =
@@ -45,6 +48,7 @@ const Group = () => {
     skip: !id || isDeleting || isDeleted || isLeaving || hasLeft,
   });
   const { data: currentUser } = useGetProfileQuery();
+  const { data: config } = useGetConfigQuery();
   const { error: streamsError } = useGetStreamsQuery();
 
   const isAdmin = (aUser: any) =>
@@ -52,8 +56,18 @@ const Group = () => {
     aUser.permissions?.includes("System admin") ||
     aUser.permissions?.includes("Manage groups");
   const canManage = currentUser != null && isAdmin(currentUser);
+  const canSync =
+    currentUser != null &&
+    (group?.["users"]?.some((u: any) => u.id === currentUser.id && u.admin) ||
+      currentUser.permissions?.includes("System admin"));
   const tabNames = canManage
-    ? ["members", "admissions", "sources", "filters"]
+    ? [
+        "members",
+        "admissions",
+        "sources",
+        "filters",
+        ...(canSync ? ["sync_links"] : []),
+      ]
     : ["members", "sources", "filters"];
   const [tab, setTab] = useTabParam(tabNames);
   const tabName = tabNames[tab];
@@ -72,8 +86,8 @@ const Group = () => {
 
   const groupUsers: any[] = group["users"] ?? [];
   const membership = groupUsers.find((u) => u.id === currentUser.id);
-  const canLeave = membership != null && !group["single_user_group"];
-  const canScan = canLeave;
+  const canScan = membership != null && !group["single_user_group"];
+  const canLeave = canScan && group["name"] !== config?.["publicGroupName"];
   const isLastAdmin =
     membership?.admin && groupUsers.filter((u) => u.admin).length === 1;
 
@@ -121,15 +135,21 @@ const Group = () => {
         {(canScan || canManage) && (
           <Box sx={{ display: "flex", alignItems: "center", gap: 0.5, mr: 1 }}>
             {canScan && (
-              <Button
-                primary
-                size="small"
-                component={Link}
-                to={`/candidates?groupIDs=${groupID}`}
-                data-testid="scanGroupCandidatesButton"
-              >
-                Scan candidates
-              </Button>
+              <>
+                <Button
+                  primary
+                  size="small"
+                  component={Link}
+                  to={`/candidates?groupIDs=${groupID}`}
+                  data-testid="scanGroupCandidatesButton"
+                >
+                  Scan candidates
+                </Button>
+                <ValencyReportDialog
+                  scope="group"
+                  resourceId={String(groupID)}
+                />
+              </>
             )}
             {canManage && (
               <>
@@ -180,6 +200,7 @@ const Group = () => {
         {canManage && <Tab label="Admissions" />}
         <Tab label="Sources" />
         <Tab label="Streams and filters" data-testid="tour-group-filters" />
+        {canSync && <Tab label="Sync with other groups" />}
       </Tabs>
       {tabName === "members" && (
         <GroupUsers group={group} currentUser={currentUser} isAdmin={isAdmin} />
@@ -199,6 +220,9 @@ const Group = () => {
           currentUser={currentUser}
           isAdmin={isAdmin}
         />
+      )}
+      {tabName === "sync_links" && canSync && (
+        <GroupSyncLinks groupID={groupID} />
       )}
       <ConfirmDeletionDialog
         deleteFunction={handleDeleteGroup}

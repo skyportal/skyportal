@@ -13,6 +13,7 @@ from ..utils import http
 from ..utils.app import get_app_base_url
 from . import FollowUpAPI
 from .interface import push_followup_refresh
+from .manual import observation_choices
 
 env, cfg = load_env()
 
@@ -45,8 +46,9 @@ class SLACKRequest:
               username: SkyPortal username of requester
         """
 
+        choices = observation_choices(request.instrument)
         for filt in request.payload["observation_choices"]:
-            if filt not in request.instrument.to_dict()["filters"]:
+            if filt not in choices:
                 raise ValueError(f"Improper observation_choice {filt}")
 
         if (
@@ -75,12 +77,15 @@ class SLACKRequest:
         c = SkyCoord(ra=request.obj.ra * u.degree, dec=request.obj.dec * u.degree)
 
         app_url = get_app_base_url()
+        setup = request.payload.get("setup")
+        setup_line = f"Setup: {setup}\n" if setup else ""
         skyportal_url = f"{app_url}/source/{request.obj.id}"
         text = (
             f"Name: {target['name']}\n"
             f"SkyPortal Link: {skyportal_url}\n"
             f"RA / Dec: {c.ra.to_string(sep=':')} {c.dec.to_string(sep=':')} ({target['ra']} {target['dec']})\n"
-            f"Filters: {target['filters']}\n"
+            f"Request: {target['filters']}\n"
+            f"{setup_line}"
             f"Exposure time: {target['exposure_time']}\n"
             f"Exposure counts: {target['exposure_counts']}\n"
             f"Username: {target['username']}"
@@ -91,6 +96,8 @@ class SLACKRequest:
 
 class SLACKAPI(FollowUpAPI):
     """An interface to SLACK operations."""
+
+    manual_status = True
 
     # subclasses *must* implement the method below
     @staticmethod
@@ -211,7 +218,7 @@ class SLACKAPI(FollowUpAPI):
                     "title": "Desired Observations",
                     "items": {
                         "type": "string",
-                        "enum": instrument.to_dict()["filters"],
+                        "enum": observation_choices(instrument),
                     },
                     "uniqueItems": True,
                     "minItems": 1,
@@ -226,6 +233,7 @@ class SLACKAPI(FollowUpAPI):
                     "type": "number",
                     "default": 1,
                 },
+                "setup": {"type": "string", "title": "Setup"},
             },
             "required": [
                 "observation_choices",

@@ -71,9 +71,8 @@ class UserNotification(Base):
 @event.listens_for(EventObservationPlan, "after_insert")
 @event.listens_for(FollowupRequest, "after_update")
 def add_user_notifications(mapper, connection, target):
-    # later updates of a completed analysis would notify its completion again
     if (
-        isinstance(target, ObjAnalysis)
+        isinstance(target, (ObjAnalysis, FollowupRequest))
         and not inspect(target).attrs.status.history.has_changes()
     ):
         return

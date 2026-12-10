@@ -105,6 +105,14 @@ async def _annotation_groups(handler, session, group_ids):
     return groups
 
 
+def _crossmatch_data(matches):
+    """The nearest match's fields, plus every match when there are several."""
+    data = dict(matches[0])
+    if len(matches) > 1:
+        data["matches"] = matches
+    return data
+
+
 class GaiaQueryBody(BaseModel):
     """Request body for posting Gaia cross-match annotations."""
 
@@ -148,7 +156,7 @@ class GaiaQueryHandler(BaseHandler):
         summary: Add Gaia annotations
         description: |
             get Gaia parallax and magnitudes and post them as an annotation,
-            based on cross-match to the Gaia DR3.
+            based on cross-match to the Gaia DR4.
         tags:
             - annotations
         responses:
@@ -268,7 +276,7 @@ class GaiaQueryHandler(BaseHandler):
             if groups is None:
                 return
 
-            annotations = []
+            matches = []
             for index, row in df.iterrows():
                 row_dict = row.to_dict()
                 annotation_data = {}
@@ -277,23 +285,30 @@ class GaiaQueryHandler(BaseHandler):
                     if not np.isnan(value):
                         annotation_data[local_key] = value
                 if annotation_data:
-                    if len(df) > 1:
-                        origin = f"{catalog}-{row['ra']}-{row['dec']}"
-                    else:
-                        origin = catalog
-                    annotation = Annotation(
-                        data=annotation_data,
-                        obj_id=obj_id,
-                        origin=origin,
-                        author_id=author_id,
-                        groups=groups,
-                    )
-                    annotations.append(annotation)
+                    matches.append(annotation_data)
 
-            if len(annotations) == 0:
+            if len(matches) == 0:
                 return self.error("No Gaia Photometry available.")
 
-            session.add_all(annotations)
+            if catalog != "gaiadr3.gaia_source":
+                dr3_annotation = await session.scalar(
+                    sa.select(Annotation).where(
+                        Annotation.obj_id == obj_id,
+                        Annotation.origin == "gaiadr3.gaia_source",
+                    )
+                )
+                if dr3_annotation is not None:
+                    await session.delete(dr3_annotation)
+
+            session.add(
+                Annotation(
+                    data=_crossmatch_data(matches),
+                    obj_id=obj_id,
+                    origin=catalog,
+                    author_id=author_id,
+                    groups=groups,
+                )
+            )
             try:
                 await session.commit()
             except IntegrityError:
@@ -376,28 +391,33 @@ class IRSAQueryWISEHandler(BaseHandler):
                 "w4mpro",
                 "w4sigmpro",
             ]
-            annotations = []
+            df["dist"] = [
+                great_circle_distance(obj.ra, obj.dec, ra, dec)
+                for ra, dec in zip(df["ra"], df["dec"])
+            ]
+            df.sort_values(by=["dist"], inplace=True)
+
+            matches = []
             for index, row in df.iterrows():
                 annotation_data = {
                     k: row.to_dict().get(k, None)
                     for k in keys
                     if not np.isnan(row.to_dict().get(k, None))
                 }
+                matches.append(annotation_data)
 
-                origin = f"{catalog}-{row['ra']}-{row['dec']}"
-                annotation = Annotation(
-                    data=annotation_data,
+            if len(matches) == 0:
+                return self.error("No WISE Photometry available.")
+
+            session.add(
+                Annotation(
+                    data=_crossmatch_data(matches),
                     obj_id=obj_id,
-                    origin=origin,
+                    origin=catalog,
                     author_id=author_id,
                     groups=groups,
                 )
-                annotations.append(annotation)
-
-            if len(annotations) == 0:
-                return self.error("No WISE Photometry available.")
-
-            session.add_all(annotations)
+            )
             try:
                 await session.commit()
             except IntegrityError:
@@ -658,7 +678,7 @@ class VizierQueryHandler(BaseHandler):
             try:
                 tl = await IOLoop.current().run_in_executor(
                     None,
-                    lambda: Vizier.query_region(
+                    lambda: Vizier(columns=["*", "+_r"]).query_region(
                         coordinates=candidate_coord,
                         catalog=catalog,
                         radius=radius_arcsec * u.arcsec,
@@ -686,27 +706,29 @@ class VizierQueryHandler(BaseHandler):
             else:
                 keys = df.columns
 
-            annotations = []
+            matches = []
             for index, row in df.iterrows():
                 annotation_data = {
                     k: row.to_dict().get(k, None)
                     for k in keys
                     if row.to_dict().get(k, None) != -99
                 }
-                origin = f"{catalog}-{row['Name']}"
-                annotation = Annotation(
-                    data=annotation_data,
+                if "Name" in row:
+                    annotation_data["Name"] = str(row["Name"])
+                matches.append(annotation_data)
+
+            if len(matches) == 0:
+                return self.error("No crossmatch annotation available.")
+
+            session.add(
+                Annotation(
+                    data=_crossmatch_data(matches),
                     obj_id=obj_id,
-                    origin=origin,
+                    origin=catalog,
                     author_id=author_id,
                     groups=groups,
                 )
-                annotations.append(annotation)
-
-            if len(annotations) == 0:
-                return self.error("No crossmatch annotation available.")
-
-            session.add_all(annotations)
+            )
             try:
                 await session.commit()
             except IntegrityError:
@@ -792,30 +814,30 @@ class DatalabQueryHandler(BaseHandler):
             except qc.queryClientError as e:
                 return self.error(f"Error initializing query: {str(e)}")
 
-            df = pd.read_table(StringIO(query), sep=",")
-            annotations = []
-            for index, row in df.iterrows():
-                source_id = row[id_col]
-                origin = f"{catalog}-{source_id}"
-                row.drop(index=[id_col], inplace=True)
-                annotation_data = row.to_dict()
-                annotation = Annotation(
-                    data=annotation_data,
-                    obj_id=obj_id,
-                    origin=origin,
-                    author_id=author_id,
-                    groups=groups,
-                )
-                annotations.append(annotation)
+            df = pd.read_table(StringIO(query), sep=",", dtype={id_col: str})
+            df["dist"] = [
+                great_circle_distance(obj.ra, obj.dec, ra, dec)
+                for ra, dec in zip(df["ra"], df["dec"])
+            ]
+            df.sort_values(by=["dist"], inplace=True)
+            matches = [row.drop(index="dist").to_dict() for _, row in df.iterrows()]
 
-            if len(annotations) == 0:
+            if len(matches) == 0:
                 if catalog.startswith("desi_"):
                     return self.error(
                         f"No {catalog.replace('_', ' ').upper()} spec_z within {radius_arcsec:g}″"
                     )
                 return self.error("No photo z's available.")
 
-            session.add_all(annotations)
+            session.add(
+                Annotation(
+                    data=_crossmatch_data(matches),
+                    obj_id=obj_id,
+                    origin=catalog,
+                    author_id=author_id,
+                    groups=groups,
+                )
+            )
             try:
                 await session.commit()
             except IntegrityError:
@@ -936,7 +958,7 @@ class PS1QueryHandler(BaseHandler):
             if groups is None:
                 return
 
-            annotations = []
+            matches = []
 
             # convert the dataframe to a list of dicts
             entries = df.to_dict("records")
@@ -956,20 +978,21 @@ class PS1QueryHandler(BaseHandler):
                     if not np.isnan(value):
                         annotation_data[local_key] = value
                 if annotation_data:
-                    origin = f"{catalog}-{entry['objID']}"
-                    annotation = Annotation(
-                        data=annotation_data,
-                        obj_id=obj_id,
-                        origin=origin,
-                        author_id=author_id,
-                        groups=groups,
-                    )
-                    annotations.append(annotation)
+                    annotation_data["objID"] = str(entry["objID"])
+                    matches.append(annotation_data)
 
-            if len(annotations) == 0:
+            if len(matches) == 0:
                 return self.error("No PS1 sources available.")
 
-            session.add_all(annotations)
+            session.add(
+                Annotation(
+                    data=_crossmatch_data(matches),
+                    obj_id=obj_id,
+                    origin=catalog,
+                    author_id=author_id,
+                    groups=groups,
+                )
+            )
             try:
                 await session.commit()
             except IntegrityError:

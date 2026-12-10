@@ -1,4 +1,4 @@
-import React, { useState, createContext, useEffect } from "react";
+import React, { useState, createContext, useEffect, useMemo } from "react";
 import { useFilterManipulation, useFilterFactories } from "../hooks/useFilter";
 import { useDialogStates } from "../hooks/useDialog";
 import {
@@ -16,6 +16,8 @@ import { flattenFieldOptions } from "../constants/filterConstants";
 import { isRawMongoPipeline } from "../components/filter/boom/pipelineFormat";
 
 export const UnifiedBuilderContext = createContext<any>(undefined);
+
+export const VARIABLE_KINDS = ["variables", "listVariables", "switchCases"];
 
 interface UnifiedBuilderProviderProps {
   children: React.ReactNode;
@@ -40,13 +42,7 @@ export const UnifiedBuilderProvider = ({
   // Projection fields state (primarily for annotations)
   const [projectionFields, setProjectionFields] = useState<any[]>([]);
 
-  // Custom data state
-  const [customBlocks, setCustomBlocks] = useState<any[]>([]);
-  const [customVariables, setCustomVariables] = useState<any[]>([]);
-  const [customListVariables, setCustomListVariables] = useState<any[]>([]);
-  const [customSwitchCases, setCustomSwitchCases] = useState<any[]>([]);
-  const [catalogLoaded, setCatalogLoaded] = useState(false);
-  const [catalogNames, setCatalogNames] = useState<string[]>([]);
+  const [pinnedVariables, setPinnedVariables] = useState<any>(null);
 
   // Local filters updater function reference (for FilterBuilderContent)
   const [localFiltersUpdater, setLocalFiltersUpdater] = useState<any>(null);
@@ -66,63 +62,102 @@ export const UnifiedBuilderProvider = ({
   const { data: boomFilterVersion } = useBoomFilterVersion();
   const currentStream = boomFilterVersion?.stream?.name;
 
-  // Load saved data on mount (similar to useFilterBuilderData)
+  const [catalog, setCatalog] = useState<any>(null);
+
   useEffect(() => {
-    const loadData = async () => {
-      setCatalogLoaded(false);
-      try {
-        // Load all saved data in parallel using the same pattern as FilterBuilderData
-        const blocks: any = await fetchAllElements({ elements: "blocks" });
-        const variables: any = await fetchAllElements({
-          elements: "variables",
-        });
-        const listVariables: any = await fetchAllElements({
-          elements: "listVariables",
-        });
-        const switchCases: any = await fetchAllElements({
-          elements: "switchCases",
-        });
+    setCatalog(null);
+    Promise.all(
+      ["blocks", ...VARIABLE_KINDS].map((elements) =>
+        fetchAllElements({ elements }),
+      ),
+    ).then((results: any[]) =>
+      setCatalog(Object.assign({}, ...results.map((result) => result.data))),
+    );
+  }, [fetchAllElements, mode]);
 
-        // Filter variables by stream - only show variables matching current stream or with no stream set
-        // If no current stream is set, show all variables
-        const filterByStream = (items: any) => {
-          if (!items) return [];
-          if (!currentStream) return items; // Show all variables if no current stream
-          const streamName = currentStream.split(" ")[0];
-          return items.filter(
-            (item: any) =>
-              !item.streams ||
-              item.streams.length === 0 ||
-              item.streams.includes(streamName),
-          );
-        };
+  const streamName = currentStream?.split(" ")[0];
+  const shared: any = useMemo(() => {
+    const filterByStream = (items: any) =>
+      (items || []).filter(
+        (item: any) =>
+          !streamName ||
+          !item.streams?.length ||
+          item.streams.includes(streamName),
+      );
+    return Object.fromEntries(
+      ["blocks", ...VARIABLE_KINDS].map((kind) => [
+        kind,
+        filterByStream(catalog?.[kind]),
+      ]),
+    );
+  }, [catalog, streamName]);
 
-        setCatalogNames(
-          [
-            variables.data.variables,
-            listVariables.data.listVariables,
-            switchCases.data.switchCases,
-          ].flatMap((items: any) => (items || []).map((v: any) => v.name)),
-        );
-        setCustomBlocks(filterByStream(blocks.data.blocks));
-        setCustomVariables(filterByStream(variables.data.variables));
-        setCustomListVariables(
-          filterByStream(listVariables.data.listVariables),
-        );
-        setCustomSwitchCases(filterByStream(switchCases.data.switchCases));
-      } catch (error) {
-        console.error("Error loading unified builder data:", error);
-        // Set empty arrays as fallback
-        setCustomBlocks([]);
-        setCustomVariables([]);
-        setCustomListVariables([]);
-        setCustomSwitchCases([]);
-      }
-      setCatalogLoaded(true);
-    };
+  const [customVariables, customListVariables, customSwitchCases] = useMemo(
+    () =>
+      VARIABLE_KINDS.map((kind) => {
+        const pinned = pinnedVariables?.[kind] ?? [];
+        return [
+          ...shared[kind].map((v: any) => {
+            const own = pinned.find((p: any) => p.name === v.name);
+            if (
+              !own?.listCondition ||
+              own.listCondition.field !== v.listCondition?.field
+            ) {
+              return own ?? v;
+            }
+            const options = own.listCondition.subFieldOptions ?? [];
+            return {
+              ...own,
+              listCondition: {
+                ...own.listCondition,
+                subFieldOptions: [
+                  ...options,
+                  ...(v.listCondition.subFieldOptions ?? []).filter(
+                    (o: any) => !options.some((x: any) => x.label === o.label),
+                  ),
+                ],
+              },
+            };
+          }),
+          ...pinned.filter(
+            (p: any) => !shared[kind].some((v: any) => v.name === p.name),
+          ),
+        ];
+      }),
+    [shared, pinnedVariables],
+  );
 
-    loadData();
-  }, [fetchAllElements, mode, currentStream]);
+  const catalogNames = useMemo(
+    () =>
+      VARIABLE_KINDS.flatMap((kind) =>
+        (catalog?.[kind] || []).map((v: any) => v.name),
+      ),
+    [catalog],
+  );
+
+  const [
+    setCustomBlocks,
+    setCustomVariables,
+    setCustomListVariables,
+    setCustomSwitchCases,
+  ] = useMemo(
+    () =>
+      ["blocks", ...VARIABLE_KINDS].map(
+        (kind) => (update: (items: any[]) => any[]) => {
+          setCatalog((prev: any) => ({
+            ...prev,
+            [kind]: update(prev?.[kind] ?? []),
+          }));
+          if (kind !== "blocks") {
+            setPinnedVariables(
+              (prev: any) =>
+                prev && { ...prev, [kind]: update(prev[kind] ?? []) },
+            );
+          }
+        },
+      ),
+    [],
+  );
 
   const currentData = filters;
   const setCurrentData = setFilters;
@@ -132,92 +167,151 @@ export const UnifiedBuilderProvider = ({
   const factories = useFilterFactories();
   const dialogs = useDialogStates();
 
-  const generateMongoQuery = () =>
-    compileFilterPipeline({
-      filters,
-      projectionFields,
-      schema,
-      fieldOptions,
-      customVariables,
-      customListVariables,
-      customSwitchCases,
-    });
-
-  const getFormattedMongoQuery = () => {
-    const pipeline = generateMongoQuery();
-    return formatMongoAggregation(pipeline);
-  };
-
-  const hasValidQuery = () => {
-    // Use localFilterData if it exists and has been modified, otherwise use filters
-    const dataToCheck =
-      hasBeenModified && localFilterData ? localFilterData : filters;
-    // Already a raw pipeline (active in boom); no need to re-run the
-    // block-tree validator over it.
-    if (isRawMongoPipeline(dataToCheck)) {
-      return true;
-    }
-    const pipeline = convertToMongoAggregation(
-      dataToCheck,
-      schema,
-      fieldOptions,
-      customVariables,
-      customListVariables,
-      customSwitchCases,
-      [], // No annotation fields for validation
-      false, // Not in annotation mode for validation
-    );
-    return isValidPipeline(pipeline);
-  };
-
-  const value = {
-    mode,
+  const generateMongoQuery = useMemo(() => {
+    let pipeline: any;
+    return () =>
+      (pipeline ??= compileFilterPipeline({
+        filters,
+        projectionFields,
+        schema,
+        fieldOptions,
+        customVariables,
+        customListVariables,
+        customSwitchCases,
+      }));
+  }, [
+    filters,
+    projectionFields,
     schema,
     fieldOptions,
-
-    filters: currentData,
-    setFilters: setCurrentData,
-    collapsedBlocks,
-    setCollapsedBlocks,
-    hasInitialized,
-    setHasInitialized,
-
-    // Local filter state management
-    localFilterData,
-    setLocalFilterData,
-    hasBeenModified,
-    setHasBeenModified,
-
-    // Projection fields state
-    projectionFields,
-    setProjectionFields,
-
-    // Custom data
-    customBlocks,
-    setCustomBlocks,
     customVariables,
-    setCustomVariables,
     customListVariables,
-    setCustomListVariables,
     customSwitchCases,
-    setCustomSwitchCases,
-    catalogLoaded,
-    catalogNames,
+  ]);
 
-    // Local filters updater (for filter mode)
-    localFiltersUpdater,
-    setLocalFiltersUpdater,
+  const getFormattedMongoQuery = useMemo(() => {
+    let text: string | undefined;
+    return () => (text ??= formatMongoAggregation(generateMongoQuery()));
+  }, [generateMongoQuery]);
 
-    // Spread hook functionalities
-    ...dataManipulation,
-    ...factories,
-    ...dialogs,
+  const hasValidQuery = useMemo(() => {
+    let valid: boolean | undefined;
+    const check = () => {
+      // Use localFilterData if it exists and has been modified, otherwise use filters
+      const dataToCheck =
+        hasBeenModified && localFilterData ? localFilterData : filters;
+      // Already a raw pipeline (active in boom); no need to re-run the
+      // block-tree validator over it.
+      if (isRawMongoPipeline(dataToCheck)) {
+        return true;
+      }
+      const pipeline = convertToMongoAggregation(
+        dataToCheck,
+        schema,
+        fieldOptions,
+        customVariables,
+        customListVariables,
+        customSwitchCases,
+        [], // No annotation fields for validation
+        false, // Not in annotation mode for validation
+      );
+      return isValidPipeline(pipeline);
+    };
+    return () => (valid ??= check());
+  }, [
+    hasBeenModified,
+    localFilterData,
+    filters,
+    schema,
+    fieldOptions,
+    customVariables,
+    customListVariables,
+    customSwitchCases,
+  ]);
 
-    // MongoDB aggregation functions
-    generateMongoQuery,
-    getFormattedMongoQuery,
-    hasValidQuery,
-  };
+  const value = useMemo(
+    () => ({
+      mode,
+      schema,
+      fieldOptions,
+
+      filters: currentData,
+      setFilters: setCurrentData,
+      collapsedBlocks,
+      setCollapsedBlocks,
+      hasInitialized,
+      setHasInitialized,
+
+      // Local filter state management
+      localFilterData,
+      setLocalFilterData,
+      hasBeenModified,
+      setHasBeenModified,
+
+      // Projection fields state
+      projectionFields,
+      setProjectionFields,
+
+      // Custom data
+      customBlocks: shared.blocks,
+      setCustomBlocks,
+      customVariables,
+      setCustomVariables,
+      customListVariables,
+      setCustomListVariables,
+      customSwitchCases,
+      setCustomSwitchCases,
+      catalogLoaded: !!catalog,
+      catalogNames,
+      sharedVariables: shared,
+      pinnedVariables,
+      setPinnedVariables,
+
+      // Local filters updater (for filter mode)
+      localFiltersUpdater,
+      setLocalFiltersUpdater,
+
+      // Spread hook functionalities
+      ...dataManipulation,
+      ...factories,
+      ...dialogs,
+
+      // MongoDB aggregation functions
+      generateMongoQuery,
+      getFormattedMongoQuery,
+      hasValidQuery,
+    }),
+    [
+      mode,
+      schema,
+      fieldOptions,
+      currentData,
+      setCurrentData,
+      collapsedBlocks,
+      hasInitialized,
+      localFilterData,
+      hasBeenModified,
+      projectionFields,
+      setCustomBlocks,
+      customVariables,
+      setCustomVariables,
+      customListVariables,
+      setCustomListVariables,
+      customSwitchCases,
+      setCustomSwitchCases,
+      catalog,
+      catalogNames,
+      shared,
+      pinnedVariables,
+      localFiltersUpdater,
+      dataManipulation,
+      factories,
+      dialogs,
+      generateMongoQuery,
+      getFormattedMongoQuery,
+      hasValidQuery,
+    ],
+  );
 
   return (
     <UnifiedBuilderContext.Provider value={value}>

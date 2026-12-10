@@ -57,7 +57,7 @@ def test_news_feed_refreshes_on_logo_click(
     )
     new_source_xpath = (
         '//div[@data-testid="newsFeedItem"]'
-        '[.//p[text()="New source saved"]]'
+        '[.//p[contains(text(),"saved to")]]'
         f'[.//a[@href="/source/{obj_id_base}_0"]]'
     )
     expect(page.locator(new_source_xpath).first).to_be_hidden()
@@ -90,14 +90,14 @@ def test_news_feed_prefs_widget(
     for i in range(2):
         expect(
             page.locator(
-                f'//div[@data-testid="newsFeedItem"][.//p[text()="New source saved"]][.//a[@href="/source/{obj_id_base}_{i}"]]'
+                f'//div[@data-testid="newsFeedItem"][.//p[contains(text(),"saved to")]][.//a[@href="/source/{obj_id_base}_{i}"]]'
             ).first
         ).to_be_visible()
         expect(
             page.locator(f'//p[contains(text(),"comment_text_{i}")]').first
         ).to_be_visible()
 
-    source_added_item_xpath = f'//div[@data-testid="newsFeedItem"][.//p[text()="New source saved"]][.//a[@href="/source/{obj_id_base}_0"]]'
+    source_added_item_xpath = f'//div[@data-testid="newsFeedItem"][.//p[contains(text(),"saved to")]][.//a[@href="/source/{obj_id_base}_0"]]'
 
     page.locator('//*[@id="newsFeedSettingsIcon"]').first.click()
     _set_num_items(page, "2")
@@ -115,7 +115,7 @@ def test_news_feed_prefs_widget(
     for i in range(2):
         expect(
             page.locator(
-                f'//div[@data-testid="newsFeedItem"][.//p[text()="New source saved"]][.//a[@href="/source/{obj_id_base}_{i}"]]'
+                f'//div[@data-testid="newsFeedItem"][.//p[contains(text(),"saved to")]][.//a[@href="/source/{obj_id_base}_{i}"]]'
             ).first
         ).to_be_hidden()
 

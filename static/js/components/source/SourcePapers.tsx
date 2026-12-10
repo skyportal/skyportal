@@ -27,7 +27,7 @@ const SourcePapers = ({ objID }: { objID: string }) => {
           sx={{ color: "text.secondary", typography: "body2" }}
         >
           {data.pending
-            ? "Waiting for the first ADS refresh."
+            ? "Waiting for the first Paper Corner refresh."
             : "No matching papers."}
         </Box>
       )}

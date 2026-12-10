@@ -1,10 +1,10 @@
 import { useMemo } from "react";
 
-import Alert from "@mui/material/Alert";
 import Box from "@mui/material/Box";
 import Chip from "@mui/material/Chip";
 import IconButton from "@mui/material/IconButton";
 import Paper from "@mui/material/Paper";
+import Skeleton from "@mui/material/Skeleton";
 import Tooltip from "@mui/material/Tooltip";
 import Typography from "@mui/material/Typography";
 import CloseIcon from "@mui/icons-material/Close";
@@ -15,10 +15,12 @@ import { useTheme } from "@mui/material/styles";
 import {
   KnownObjectVerdict,
   MeasuredEpoch,
+  TrackAnalysis,
+  TrackEpoch,
   TrackLookup,
   TrackMeasurement,
 } from "../../ducks/moving_object_track";
-import KnownObjectVerdictPanel from "./KnownObjectVerdictPanel";
+import KnownObjectChip, { sbdbUrl } from "./KnownObjectChip";
 
 const Plot = createPlotlyComponent(Plotly);
 
@@ -221,7 +223,9 @@ const CutoutStrip = ({
 
 interface TrackVettingPanelProps {
   track: TrackLookup;
-  measurement: TrackMeasurement;
+  analysis: TrackAnalysis;
+  measurement: TrackMeasurement | null;
+  measurementFailed: boolean;
   knownObject: KnownObjectVerdict | null | undefined;
   checkingKnown: boolean;
   excluded: string[];
@@ -236,17 +240,19 @@ interface TrackVettingPanelProps {
  */
 const TrackVettingPanel = ({
   track,
+  analysis,
   measurement,
+  measurementFailed,
   knownObject,
   checkingKnown,
   excluded,
   onToggleExcluded,
 }: TrackVettingPanelProps) => {
   const theme = useTheme();
-  const { detections, motion, position_angles: angles } = measurement;
+  const { detections, motion, position_angles: angles } = analysis;
 
   const byBand = useMemo(() => {
-    const groups: Record<string, MeasuredEpoch[]> = {};
+    const groups: Record<string, TrackEpoch[]> = {};
     detections.forEach((d) => {
       (groups[d.band ?? "?"] ||= []).push(d);
     });
@@ -258,9 +264,10 @@ const TrackVettingPanel = ({
     (d) => d.residual_ra != null && d.residual_dec != null,
   );
   const { activity } = track;
-  const faintest = Math.min(...detections.map((d) => d.snr));
-  const offCentre = detections.filter((d) => d.centroid_offset_px > 1).length;
-  const disagreeing = measurement.band_flux.filter((p) => !p.agrees).length;
+  const measured = measurement?.detections ?? [];
+  const faintest = Math.min(...measured.map((d) => d.snr));
+  const offCentre = measured.filter((d) => d.centroid_offset_px > 1).length;
+  const disagreeing = analysis.band_flux.filter((p) => !p.agrees).length;
   const first = angles[0];
   const last = angles[angles.length - 1];
   const turn =
@@ -287,35 +294,50 @@ const TrackVettingPanel = ({
           <Chip
             size="small"
             color="error"
+            component="a"
+            href={sbdbUrl(track.designation)}
+            target="_blank"
+            rel="noopener noreferrer"
+            clickable
             label={`known: ${track.designation}`}
           />
         )}
-        <Chip size="small" label={`${measurement.n_detections} detections`} />
+        <KnownObjectChip verdict={knownObject} checking={checkingKnown} />
+        <Chip size="small" label={`${analysis.n_detections} detections`} />
+        <Chip size="small" label={`${analysis.arc_days.toFixed(1)} day arc`} />
         <Chip
           size="small"
-          label={`${measurement.arc_days.toFixed(1)} day arc`}
-        />
-        <Chip
-          size="small"
-          label={`${measurement.n_object_ids} object ids`}
+          label={`${analysis.n_object_ids} object ids`}
           title="A positional survey renames a moving object almost every visit"
         />
-        <Chip
-          size="small"
-          color={faintest >= 3 ? "success" : "warning"}
-          label={`faintest ${faintest.toFixed(1)}σ`}
-        />
-        <Chip
-          size="small"
-          color={offCentre === 0 ? "success" : "warning"}
-          label={offCentre === 0 ? "all centred" : `${offCentre} off centre`}
-        />
+        {measured.length > 0 && (
+          <>
+            <Chip
+              size="small"
+              color={faintest >= 3 ? "success" : "warning"}
+              label={`faintest ${faintest.toFixed(1)}σ`}
+            />
+            <Chip
+              size="small"
+              color={offCentre === 0 ? "success" : "warning"}
+              label={
+                offCentre === 0 ? "all centred" : `${offCentre} off centre`
+              }
+            />
+          </>
+        )}
         <Chip size="small" label={`turns ${turn.toFixed(0)}°`} />
-        {motion && (
+        {motion ? (
           <Chip
             size="small"
             label={`${motion.rms_arcsec.toFixed(2)}" rms (deg ${motion.degree})`}
             title={`about a degree-${motion.degree} fit through ${motion.n_points} points`}
+          />
+        ) : (
+          <Chip
+            size="small"
+            label="no motion fit"
+            title="Too few detections to fit a motion model. The arc has to grow before a residual means anything."
           />
         )}
         {disagreeing > 0 && (
@@ -333,16 +355,15 @@ const TrackVettingPanel = ({
             title={`Median over ${activity.n_detections} untrailed detections: FWHM ${activity.fwhm_ratio.toFixed(2)}x the PSF, classtar ${activity.classtar?.toFixed(2) ?? "?"}`}
           />
         )}
+        {analysis.failures.length > 0 && (
+          <Chip
+            size="small"
+            color="warning"
+            label={`${analysis.failures.length} not measured`}
+            title={analysis.failures[0]?.error}
+          />
+        )}
       </Box>
-
-      {!motion && (
-        <Alert severity="info" sx={{ fontSize: "0.75rem" }}>
-          Too few detections to fit a motion model. The arc has to grow before a
-          residual means anything.
-        </Alert>
-      )}
-
-      <KnownObjectVerdictPanel verdict={knownObject} checking={checkingKnown} />
 
       {track.orbit && <OrbitElements orbit={track.orbit} />}
 
@@ -365,12 +386,28 @@ const TrackVettingPanel = ({
             />
           </Tooltip>
         </Typography>
-        <CutoutStrip
-          detections={detections}
-          expectedRms={track.orbit?.expected_rms_arcsec ?? null}
-          excluded={excluded}
-          onToggle={onToggleExcluded}
-        />
+        {measurement ? (
+          <CutoutStrip
+            detections={measurement.detections}
+            expectedRms={track.orbit?.expected_rms_arcsec ?? null}
+            excluded={excluded}
+            onToggle={onToggleExcluded}
+          />
+        ) : measurementFailed ? (
+          <Typography sx={{ fontSize: "0.75rem", color: "warning.main" }}>
+            The cutouts could not be measured
+          </Typography>
+        ) : (
+          <Box sx={{ display: "flex", gap: "0.35rem", overflowX: "auto" }}>
+            {detections.map((d) => (
+              <Skeleton
+                key={d.candid}
+                variant="rectangular"
+                sx={{ width: "5rem", height: "5rem", flex: "0 0 auto" }}
+              />
+            ))}
+          </Box>
+        )}
       </Paper>
 
       <Box
@@ -499,13 +536,6 @@ const TrackVettingPanel = ({
           </Paper>
         )}
       </Box>
-
-      {measurement.failures.length > 0 && (
-        <Alert severity="warning" sx={{ fontSize: "0.75rem" }}>
-          {measurement.failures.length} detection(s) could not be measured:{" "}
-          {measurement.failures[0]?.error}
-        </Alert>
-      )}
     </Box>
   );
 };

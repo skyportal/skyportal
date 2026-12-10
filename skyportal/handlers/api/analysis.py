@@ -4,10 +4,12 @@ import functools
 import io
 import json
 import os
+import re
 from concurrent.futures import ThreadPoolExecutor
 from typing import Annotated
 from urllib.parse import urljoin, urlparse
 
+import arrow
 import numpy as np
 import pandas as pd
 import requests
@@ -47,6 +49,7 @@ from ...enum_types import (
     DEFAULT_ANALYSIS_FILTER_TYPES,
     DEFAULT_ANALYSIS_LIST_FILTERS,
     DEFAULT_ANALYSIS_SCALAR_FILTERS,
+    WEBHOOK_STATUS_TYPES,
 )
 from ...models import (
     AnalysisService,
@@ -64,7 +67,8 @@ from ...models import (
 from ...utils.app import get_app_base_url
 from ...utils.extinction import calculate_extinction
 from ...utils.naive_datetime import utcnow_naive
-from ...utils.parse import str_to_bool
+from ...utils.parse import get_page_and_n_per_page, str_to_bool
+from ...utils.summary_card import analysis_summary_card, served_card
 from ..base import BaseHandler, format_doc
 from .photometry import serialize
 
@@ -85,6 +89,20 @@ ResourceId = Annotated[
 ]
 
 log = make_log("app/analysis")
+
+
+def summary_card_or_none(analysis, service_name, full=True):
+    """The summary card of an analysis; None (logged) when it cannot be built."""
+    try:
+        card = analysis_summary_card(
+            analysis.data, service_name, analysis.number_of_analysis_plots
+        )
+        return served_card(card, analysis.show_plots is not False, full)
+    except Exception as e:
+        log(f"Could not build the summary card of analysis {analysis.id}: {e}")
+        return None
+
+
 _analysis_executor = ThreadPoolExecutor(max_workers=8)
 
 _, cfg = load_env()
@@ -1421,6 +1439,34 @@ class AnalysisServiceHandler(BaseHandler):
             return self.success()
 
 
+def status_message_summary(message):
+    """Mirror of statusMessageSummary in static/js/utils/format.js."""
+    lines = [
+        line.strip()
+        for line in (message or "").split("\n")
+        if re.search(r"[A-Za-z0-9]", line)
+    ]
+    if len(lines) <= 1:
+        summary = lines[0] if lines else ""
+    elif lines[0].endswith(":") and not lines[0].startswith("Traceback"):
+        summary = f"{lines[0]} {lines[-1]}"
+    else:
+        summary = lines[-1]
+    return summary or "No message"
+
+
+def status_reason(summary):
+    """Mirror of reasonOf in static/js/components/StatusSummary.tsx."""
+    return re.split(r":\s", summary)[0].strip() or summary
+
+
+ANALYSIS_SORT_COLUMNS = {
+    "created_at": ObjAnalysis.created_at,
+    "status": ObjAnalysis.status,
+    "obj_id": ObjAnalysis.obj_id,
+}
+
+
 class AnalysisHandler(BaseHandler):
     @permissions(["Run Analyses"])
     async def post(
@@ -1684,13 +1730,23 @@ class AnalysisHandler(BaseHandler):
                     if query.includeFilename:
                         analysis_dict["filename"] = analysis._full_name
                     analysis_dict["groups"] = analysis.groups
+                    if query.includeSummaryCard:
+                        analysis_dict["summary_card"] = summary_card_or_none(
+                            analysis, analysis_dict.get("analysis_service_name")
+                        )
                     if query.includeAnalysisData:
                         analysis_dict["data"] = analysis.data
 
                     return self.success(data=analysis_dict)
 
-                # retrieve multiple analyses
-                stmt = ObjAnalysis.select(self.current_user)
+                # retrieve multiple analyses. Access control joins through each
+                # analysis's groups and repeats it per group, so select by id to
+                # keep counts and pages to one row per analysis.
+                stmt = sa.select(ObjAnalysis).where(
+                    ObjAnalysis.id.in_(
+                        ObjAnalysis.select(self.current_user, columns=[ObjAnalysis.id])
+                    )
+                )
                 if obj_id:
                     # groups are only serialized for the per-source view; skip the
                     # eager load (a big secondary query) for the global list.
@@ -1700,6 +1756,86 @@ class AnalysisHandler(BaseHandler):
                     stmt = stmt.where(
                         ObjAnalysis.analysis_service_id == query.analysisServiceID
                     )
+                activity = func.coalesce(
+                    ObjAnalysis.last_activity, ObjAnalysis.created_at
+                )
+                if query.startDate:
+                    stmt = stmt.where(
+                        activity >= arrow.get(query.startDate.strip()).naive
+                    )
+                if query.endDate:
+                    stmt = stmt.where(
+                        activity <= arrow.get(query.endDate.strip()).naive
+                    )
+                if query.status:
+                    if query.status not in WEBHOOK_STATUS_TYPES:
+                        return self.error(f"Invalid status: {query.status}")
+                    stmt = stmt.where(ObjAnalysis.status == query.status)
+
+                if query.statusCounts:
+                    matched = stmt.subquery()
+                    rows = await session.execute(
+                        sa.select(
+                            matched.c.status, matched.c.status_message, func.count()
+                        ).group_by(matched.c.status, matched.c.status_message)
+                    )
+                    counts = {}
+                    for status, message, count in rows:
+                        key = (status, status_message_summary(message))
+                        counts[key] = counts.get(key, 0) + count
+                    return self.success(
+                        data={
+                            "statusCounts": [
+                                {"status": status, "message": message, "count": count}
+                                for (status, message), count in counts.items()
+                            ]
+                        }
+                    )
+
+                if query.statusReason:
+                    # The reason is derived from the summarized message, which SQL
+                    # can't compute, so match it against each distinct message.
+                    matched = stmt.subquery()
+                    messages = await session.scalars(
+                        sa.select(matched.c.status_message).distinct()
+                    )
+                    reason = query.statusReason.strip()
+                    reason_messages = [
+                        m
+                        for m in messages
+                        if status_reason(status_message_summary(m)) == reason
+                    ]
+                    stmt = stmt.where(
+                        sa.or_(
+                            ObjAnalysis.status_message.in_(
+                                [m for m in reason_messages if m is not None]
+                            ),
+                            ObjAnalysis.status_message.is_(None)
+                            if None in reason_messages
+                            else sa.false(),
+                        )
+                    )
+
+                if query.numPerPage is not None:
+                    try:
+                        page_number, n_per_page = get_page_and_n_per_page(
+                            query.pageNumber, query.numPerPage
+                        )
+                    except ValueError as e:
+                        return self.error(str(e))
+                    total_matches = await session.scalar(
+                        sa.select(func.count()).select_from(stmt.subquery())
+                    )
+                    column = ANALYSIS_SORT_COLUMNS[query.sortBy]
+                    stmt = (
+                        stmt.order_by(
+                            column.asc() if query.sortOrder == "asc" else column.desc(),
+                            ObjAnalysis.id.desc(),
+                        )
+                        .limit(n_per_page)
+                        .offset((page_number - 1) * n_per_page)
+                    )
+
                 result = await session.scalars(stmt)
                 analyses = result.unique().all()
 
@@ -1721,6 +1857,14 @@ class AnalysisHandler(BaseHandler):
                             "analysis_service_description": s.description,
                             "analysis_serivce_display_as_summary": s.is_summary,
                         }
+                # Older runs of a service only feed its run history on the source page.
+                latest = {}
+                for a in analyses:
+                    if a.status == "completed":
+                        latest.setdefault(a.analysis_service_id, []).append(
+                            (a.created_at, a.id)
+                        )
+                latest_ids = {max(runs)[1] for runs in latest.values()}
                 for a in analyses:
                     # Per-source queries (objID) feed the photometry overlay and
                     # need the full record + model light curve (loaded from disk).
@@ -1790,6 +1934,12 @@ class AnalysisHandler(BaseHandler):
                         analysis_dict["analysis_service_description"] = service_info[
                             "analysis_service_description"
                         ]
+                    if obj_id:
+                        analysis_dict["summary_card"] = summary_card_or_none(
+                            a,
+                            analysis_dict.get("analysis_service_name"),
+                            full=a.id in latest_ids,
+                        )
 
                     if query.summaryOnly and (
                         service_info is None
@@ -1798,6 +1948,15 @@ class AnalysisHandler(BaseHandler):
                         # not a summary service (or not accessible); skip returning it
                         continue
                     ret_array.append(analysis_dict)
+                if query.numPerPage is not None:
+                    return self.success(
+                        data={
+                            "analyses": ret_array,
+                            "totalMatches": int(total_matches),
+                            "pageNumber": page_number,
+                            "numPerPage": n_per_page,
+                        }
+                    )
             elif analysis_resource_type.lower() == "gcn_event":
                 from ...models import GcnEventAnalysis
 
@@ -1835,8 +1994,6 @@ class AnalysisHandler(BaseHandler):
                     selectinload(GcnEventAnalysis.groups)
                 )
                 if dateobs:
-                    import arrow
-
                     stmt = stmt.where(
                         GcnEventAnalysis.dateobs == arrow.get(dateobs).naive
                     )
@@ -2326,13 +2483,21 @@ class AnalysisUploadOnlyHandler(BaseHandler):
             return self.success(data={"id": analysis.id, "message": message})
 
 
+# The service ID is optional in the route only so GET can list every service's.
+SERVICE_ID_REQUIRED = "An analysis service ID is required."
+
+
 class DefaultAnalysisHandler(BaseHandler):
     # this handler is a handler to post and get default analyses
     # a DefaultAnalysis is a reference to an analysis service, and a set of parameters, and a set of source_filter, that are criteria
     # for a default analysis to be run on an object
 
     @auth_or_token
-    async def get(self, analysis_service_id: int, default_analysis_id: int):
+    async def get(
+        self,
+        analysis_service_id: int | None = None,
+        default_analysis_id: int | None = None,
+    ):
         """
         ---
         single:
@@ -2351,7 +2516,9 @@ class DefaultAnalysisHandler(BaseHandler):
                   schema: Error
         multiple:
           summary: Get all default analyses
-          description: Retrieve all default analyses
+          description: |
+            Retrieve the default analyses of an analysis service, or of every
+            service at /api/analysis_service/default_analysis.
           tags:
             - default analyses
           responses:
@@ -2364,6 +2531,9 @@ class DefaultAnalysisHandler(BaseHandler):
                 application/json:
                   schema: Error
         """
+
+        if analysis_service_id is None and default_analysis_id is not None:
+            return self.error(SERVICE_ID_REQUIRED)
 
         async with self.AsyncSession() as session:
             try:
@@ -2456,6 +2626,9 @@ class DefaultAnalysisHandler(BaseHandler):
                     application/json:
                         schema: Error
         """
+        if analysis_service_id is None:
+            return self.error(SERVICE_ID_REQUIRED)
+
         body = self.parse_body(DefaultAnalysisPostBody)
         try:
             analysis_service_id = int(analysis_service_id)
@@ -2673,6 +2846,9 @@ class DefaultAnalysisHandler(BaseHandler):
               application/json:
                 schema: Error
         """
+        if analysis_service_id is None:
+            return self.error(SERVICE_ID_REQUIRED)
+
         body = self.parse_body(DefaultAnalysisPatchBody)
         if default_analysis_id is None:
             return self.error("Missing required parameter: default_analysis_id")
@@ -2841,6 +3017,9 @@ class DefaultAnalysisHandler(BaseHandler):
               application/json:
                 schema: Error
         """
+        if analysis_service_id is None:
+            return self.error(SERVICE_ID_REQUIRED)
+
         if default_analysis_id is None:
             return self.error("Missing required parameter: default_analysis_id")
 

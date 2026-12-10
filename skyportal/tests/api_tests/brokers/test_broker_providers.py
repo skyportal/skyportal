@@ -290,6 +290,82 @@ def test_boom_query_alerts_infers_survey_from_object_id(monkeypatch):
     }
 
 
+def test_boom_query_alerts_lsst_designation_goes_through_aux(monkeypatch):
+    import skyportal.broker_apis.boom as boom_mod
+
+    calls = []
+
+    def fake_request(broker, method, path, *, params=None, json=None, timeout=None):
+        calls.append(json)
+        return [{"_id": "sso23699230932611122"}] if len(calls) == 1 else []
+
+    monkeypatch.setattr(boom_mod, "_request", fake_request)
+    BOOMBROKER.query_alerts(
+        _MockBroker({}),
+        None,
+        designation="1002 T-2",
+        survey="LSST",
+        permissions=None,
+    )
+    assert calls[0]["catalog_name"] == "LSST_alerts_aux"
+    assert calls[0]["filter"] == {"designation": "1002 T-2"}
+    assert calls[1]["catalog_name"] == "LSST_alerts"
+    assert calls[1]["filter"] == {"objectId": {"$in": ["sso23699230932611122"]}}
+
+
+def test_boom_query_alerts_batch_sends_one_scoped_cone_search(monkeypatch):
+    """Every position goes to BOOM in one cone search, under the requester's
+    programids and JD window, and each comes back under its own name."""
+    import skyportal.broker_apis.boom as boom_mod
+
+    alert = {"objectId": "ZTF18acvgvir", "candidate": {"ra": 187.2779, "dec": 2.0522}}
+    calls = _capture_boom_request(monkeypatch, result={"3C273": [alert]})
+    broker = _MockBroker({"survey": "ZTF"})
+
+    result = BOOMBROKER.query_alerts_batch(
+        broker,
+        None,
+        {"3C273": (187.27791, 2.05239), "empty": (10.0, -5.0)},
+        2,
+        radius_units="arcsec",
+        jd_start=2460000,
+        jd_end=2460100,
+        permissions={"ZTF": [1, 2]},
+    )
+
+    assert len(calls) == 1
+    payload = calls[0]["json"]
+    assert payload["catalog_name"] == "ZTF_alerts"
+    assert payload["object_coordinates"] == {
+        "3C273": [187.27791, 2.05239],
+        "empty": [10.0, -5.0],
+    }
+    assert payload["filter"] == {
+        "candidate.programid": {"$in": [1, 2]},
+        "candidate.jd": {"$gte": 2460000.0, "$lte": 2460100.0},
+    }
+    assert payload["radius"] == 2.0
+    assert payload["unit"] == "Arcseconds"
+    assert calls[0]["timeout"] == boom_mod.BATCH_TIMEOUT
+    assert result == {"3C273": [alert], "empty": []}
+
+
+def test_boom_query_alerts_batch_fails_closed_without_scope(monkeypatch):
+    calls = _capture_boom_request(monkeypatch, result={})
+    BOOMBROKER.query_alerts_batch(_MockBroker({}), None, {"a": (1.0, 2.0)}, 2)
+    assert calls[0]["json"]["filter"] == {"candidate.programid": {"$in": []}}
+
+
+def test_boom_query_alerts_single_cone_returns_its_alerts(monkeypatch):
+    alert = {"objectId": "ZTF18acvgvir", "candidate": {}}
+    calls = _capture_boom_request(monkeypatch, result={"query": [alert]})
+    result = BOOMBROKER.query_alerts(
+        _MockBroker({}), None, ra=187.2, dec=2.0, radius=3, permissions=None
+    )
+    assert calls[0]["json"]["object_coordinates"] == {"query": [187.2, 2.0]}
+    assert result == [alert]
+
+
 def test_boom_get_alert_infers_lsst_from_solar_system_object_id(monkeypatch):
     calls = _capture_boom_request(monkeypatch)
     broker = _MockBroker({"survey": "ZTF"})

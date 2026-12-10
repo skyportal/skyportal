@@ -52,6 +52,31 @@ def altdata_filter_modules(broker, elements, name=None):
     return next((i for i in items if i.get("name") == name), None)
 
 
+def collect_found_by(filters, brokers_by_id, obj_id):
+    """Build deduplicated ``found_by`` credits for an object across filters.
+
+    Shared by candidate scanning and source detail handlers so both endpoints
+    credit every broker consistently.
+    """
+    credits = []
+    seen = set()
+    for f in filters:
+        if f is None or f.broker_id is None:
+            continue
+        broker = brokers_by_id.get(f.broker_id)
+        if broker is None:
+            continue
+        credit = broker.broker_class.found_by(broker, f, obj_id)
+        if not credit:
+            continue
+        key = (credit.get("broker"), credit.get("filter"))
+        if key in seen:
+            continue
+        seen.add(key)
+        credits.append(credit)
+    return credits
+
+
 class BrokerAPI(_Base):
     """An interface that broker providers must implement.
 
@@ -108,6 +133,32 @@ class BrokerAPI(_Base):
         raise NotImplementedError
 
     @staticmethod
+    def query_alerts_batch(broker, session, positions, radius, **kwargs):
+        """Cone-search alerts around many positions in one request to the broker.
+
+        Parameters
+        ----------
+        broker: skyportal.models.Broker
+            The configured broker instance.
+        session: sqlalchemy.orm.Session
+            A database session.
+        positions: dict
+            ``{name: (ra, dec)}``, in degrees.
+        radius: float
+            Search radius around each position, in ``radius_units``.
+        kwargs: dict
+            ``radius_units`` (default arcsec), ``survey``, ``jd_start`` /
+            ``jd_end`` and ``permissions``, as for ``query_alerts``.
+
+        Returns
+        -------
+        dict
+            ``{name: [alert, ...]}`` with an entry for every position, empty when
+            no alert falls within the radius.
+        """
+        raise NotImplementedError
+
+    @staticmethod
     def get_alert(broker, alert_id, session, **kwargs):
         """Return one object (``alert_id`` = objectId), with its detection
         history if available."""
@@ -120,10 +171,22 @@ class BrokerAPI(_Base):
         raise NotImplementedError
 
     @staticmethod
-    def found_by(broker, filter_row, obj_id):
-        """Credit for an object one of this broker's filters passed, as
-        ``{broker, filter, url}`` with the url of the object on the broker."""
+    def object_url(broker, obj_id):
+        """Public web URL for ``obj_id`` on this broker, or None if there is none."""
         return None
+
+    @classmethod
+    def found_by(cls, broker, filter_row, obj_id):
+        """Credit for an object one of this broker's filters passed, as
+        ``{broker, filter, url, filter_id, broker_id}`` (with ``url`` None if
+        the broker has no public object page)."""
+        return {
+            "broker": broker.name,
+            "filter": filter_row.name,
+            "url": cls.object_url(broker, obj_id),
+            "filter_id": filter_row.id,
+            "broker_id": broker.id,
+        }
 
     @staticmethod
     def get_cutouts(broker, alert_id, session, **kwargs):
@@ -149,7 +212,7 @@ class BrokerAPI(_Base):
 
     @staticmethod
     def gaia_cone_search(broker, ra, dec, radius_degrees, columns):
-        """Gaia DR3 sources within ``radius_degrees`` of a position, as dicts with
+        """Gaia DR4 sources within ``radius_degrees`` of a position, as dicts with
         the Gaia ``source_id`` as ``_id`` and the requested ``columns``."""
         raise NotImplementedError
 

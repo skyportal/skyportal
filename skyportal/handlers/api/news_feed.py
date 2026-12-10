@@ -18,6 +18,7 @@ from ...models import (
     Photometry,
     Source,
     Spectrum,
+    User,
     basic_user_display_info,
 )
 from ...utils.data_access import team_scoped_group_ids
@@ -28,6 +29,13 @@ from ..base import BaseHandler
 # costs about a second on a large instance. Widened only when a window comes
 # up short, so a quiet group still fills its feed.
 FEED_WINDOWS_DAYS = (30, 365, None)
+
+# The account TNS retrieval and broker auto-saves run as.
+SYSTEM_USER_ID = 1
+
+AUTOMATIC_USER_IDS = sa.select(User.id).where(
+    or_(User.id == SYSTEM_USER_ID, User.is_bot.is_(True))
+)
 
 
 class NewsFeedHandler(BaseHandler):
@@ -88,6 +96,7 @@ class NewsFeedHandler(BaseHandler):
         # to be loaded explicitly under async; otherwise SQLAlchemy raises
         # MissingGreenlet when the iteration touches the attribute.
         loader_options = {
+            Source: [selectinload(Source.saved_by), selectinload(Source.group)],
             Comment: [selectinload(Comment.author)],
             Classification: [selectinload(Classification.author)],
             Spectrum: [
@@ -130,17 +139,26 @@ class NewsFeedHandler(BaseHandler):
                 window_days,
                 include_bot_comments,
                 include_ml_classifications,
+                include_automatic,
             ):
                 stmt = model.select(self.associated_user_object).options(
                     *loader_options.get(model, [])
                 )
-                if model == Photometry:
+                if model == Source and not include_automatic:
+                    stmt = stmt.where(Source.saved_by_id.not_in(AUTOMATIC_USER_IDS))
+                elif model == Spectrum and not include_automatic:
+                    stmt = stmt.where(Spectrum.owner_id.not_in(AUTOMATIC_USER_IDS))
+                elif model == Photometry:
                     stmt = stmt.where(
                         or_(
                             Photometry.followup_request_id.isnot(None),
                             Photometry.assignment_id.isnot(None),
                         )
                     )
+                    if not include_automatic:
+                        stmt = stmt.where(
+                            Photometry.owner_id.not_in(AUTOMATIC_USER_IDS)
+                        )
                 elif model == Comment:
                     stmt = stmt.where(Comment.channel.is_(None))
                     if not include_bot_comments:
@@ -203,7 +221,10 @@ class NewsFeedHandler(BaseHandler):
                     classifications_by_obj[c.obj_id].append(c)
 
             async def fetch_newest(
-                model, include_bot_comments=False, include_ml_classifications=False
+                model,
+                include_bot_comments=False,
+                include_ml_classifications=False,
+                include_automatic=False,
             ):
                 newest = []
                 windows = list(FEED_WINDOWS_DAYS)
@@ -214,6 +235,7 @@ class NewsFeedHandler(BaseHandler):
                         window_days,
                         include_bot_comments,
                         include_ml_classifications,
+                        include_automatic,
                     )
                     fetch_result = await session.scalars(stmt)
                     newest = fetch_result.unique().all()
@@ -252,32 +274,42 @@ class NewsFeedHandler(BaseHandler):
                     pass
                 return classification
 
+            def saver_name(user):
+                full_name = f"{user.first_name or ''} {user.last_name or ''}".strip()
+                return full_name or user.username
+
             news_feed_items = []
             if (
                 preferences.get("newsFeed", {})
                 .get("categories", {})
                 .get("sources", True)
             ):
-                sources = await fetch_newest(Source)
-                source_seen = set()
-                # Iterate in reverse so that we arrive at re-saved sources second
-                for s in reversed(sources):
-                    if s.obj_id in source_seen:
-                        message = "Source saved to new group"
-                    else:
-                        message = "New source saved"
-                        source_seen.add(s.obj_id)
-
-                    # Prepend since we are iterating in reverse
-                    news_feed_items.insert(
-                        0,
+                include_automatic_saves = (
+                    preferences.get("newsFeed", {})
+                    .get("categories", {})
+                    .get("includeAutomaticSaves", False)
+                )
+                sources = await fetch_newest(
+                    Source, include_automatic=include_automatic_saves
+                )
+                for s in sources:
+                    saver = s.saved_by
+                    news_feed_items.append(
                         {
                             "type": "source",
                             "time": s.created_at,
-                            "message": message,
+                            "message": (
+                                f"{saver_name(saver)} saved to {s.group.name}"
+                                if saver
+                                else f"Saved to {s.group.name}"
+                            ),
                             "source_id": s.obj_id,
+                            "group": {"id": s.group.id, "name": s.group.name},
+                            "author_info": basic_user_display_info(saver)
+                            if saver
+                            else None,
                             "classification": latest_classification(s.obj_id),
-                        },
+                        }
                     )
             if (
                 preferences.get("newsFeed", {})
@@ -319,18 +351,26 @@ class NewsFeedHandler(BaseHandler):
                             "time": c.created_at,
                             "message": f"New classification for {c.obj_id} added by {c.author.username}: {c.classification}",
                             "source_id": c.obj_id,
+                            "classified_as": c.classification,
                             "author_info": basic_user_display_info(c.author),
                             "classification": latest_classification(c.obj_id),
                         }
                         for c in classifications
                     ]
                 )
+            include_automatic_uploads = (
+                preferences.get("newsFeed", {})
+                .get("categories", {})
+                .get("includeAutomaticUploads", False)
+            )
             if (
                 preferences.get("newsFeed", {})
                 .get("categories", {})
                 .get("spectra", True)
             ):
-                spectra = await fetch_newest(Spectrum)
+                spectra = await fetch_newest(
+                    Spectrum, include_automatic=include_automatic_uploads
+                )
                 # Add latest spectra
                 news_feed_items.extend(
                     [
@@ -339,6 +379,10 @@ class NewsFeedHandler(BaseHandler):
                             "time": s.created_at,
                             "message": f"{s.owner.first_name} {s.owner.last_name} uploaded a new spectrum taken with {s.instrument.name} for {s.obj_id}",
                             "source_id": s.obj_id,
+                            "instrument": {
+                                "id": s.instrument.id,
+                                "name": s.instrument.name,
+                            },
                             "author_info": basic_user_display_info(s.owner),
                             "classification": latest_classification(s.obj_id),
                         }
@@ -350,7 +394,9 @@ class NewsFeedHandler(BaseHandler):
                 .get("categories", {})
                 .get("photometry", True)
             ):
-                photometry = await fetch_newest(Photometry)
+                photometry = await fetch_newest(
+                    Photometry, include_automatic=include_automatic_uploads
+                )
                 # Add latest follow-up photometry
                 news_feed_items.extend(
                     [
@@ -359,6 +405,10 @@ class NewsFeedHandler(BaseHandler):
                             "time": p.created_at,
                             "message": f"{p.owner.first_name} {p.owner.last_name} uploaded new follow-up photometry taken with {p.instrument.name} for {p.obj_id}",
                             "source_id": p.obj_id,
+                            "instrument": {
+                                "id": p.instrument.id,
+                                "name": p.instrument.name,
+                            },
                             "author_info": basic_user_display_info(p.owner),
                             "classification": latest_classification(p.obj_id),
                         }

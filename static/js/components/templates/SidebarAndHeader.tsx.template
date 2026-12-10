@@ -223,6 +223,13 @@ const SidebarAndHeader = () => {
     }
   }, [isSmall, dispatch]);
 
+  const { pathname } = useLocation();
+  useEffect(() => {
+    if (isSmall) {
+      dispatch(Actions.setSidebar(false));
+    }
+  }, [pathname, isSmall, dispatch]);
+
   const drawerType = isSmall ? "temporary" : "permanent";
 
   const hydrateIfDashboardClicked = (url: string) => {
@@ -279,7 +286,11 @@ const SidebarAndHeader = () => {
       false) &&
       {% endif %}
       {% if item.enabled_if %}
-      config?.{{ item.enabled_if }} &&
+      (
+      {% for flag in ([item.enabled_if] if item.enabled_if is string else item.enabled_if) %}
+        config?.{{ flag }} ||
+      {% endfor %}
+      false) &&
       {% endif %}
       {% if not item.anonymous_ok %}
       !currentUser?.is_anonymous &&

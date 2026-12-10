@@ -16,6 +16,7 @@ it, triage is skipped.
 """
 
 import math
+from datetime import timedelta
 
 import sqlalchemy as sa
 
@@ -26,15 +27,18 @@ from ..models import (
     AssistantQuery,
     AssistantQuerySubscription,
     GroupUser,
+    Photometry,
     Source,
     User,
 )
 from .assistant import is_enabled
 from .cosmology import establish_cosmology
+from .naive_datetime import utcnow_naive
 
 log = make_log("assistant_triage")
 
 SKYBOT_USERNAME = "skybot"
+REPEAT_WINDOW = timedelta(hours=6)
 
 # Appended to every query run so the answer ends with a machine-readable urgency
 # marker; the assistant service posts the comment either way but only notifies
@@ -152,7 +156,9 @@ async def enqueue_query_run(session, analysis, queries) -> int | None:
         return None
     runnable = []
     for query in queries:
-        if await _query_members_have_access(session, query, skybot.id):
+        if await _query_members_have_access(
+            session, query, skybot.id
+        ) and not await _nothing_new(session, query, analysis.obj_id):
             runnable.append(query)
     if not runnable:
         return None
@@ -186,6 +192,25 @@ async def _query_bot(session):
     return await session.scalar(
         sa.select(User).where(User.username == SKYBOT_USERNAME, User.is_bot.is_(True))
     )
+
+
+async def _nothing_new(session, query, obj_id):
+    """Whether this query triaged this object lately, with no photometry since."""
+    last = await session.scalar(
+        sa.select(sa.func.max(AssistantMessage.created_at)).where(
+            AssistantMessage.channel == f"query:{query.id}:{obj_id}"
+        )
+    )
+    if last is None or last < utcnow_naive() - REPEAT_WINDOW:
+        return False
+    newer = await session.scalar(
+        sa.select(Photometry.id)
+        .where(Photometry.obj_id == obj_id, Photometry.created_at > last)
+        .limit(1)
+    )
+    if newer is None:
+        log(f"query {query.id} triaged {obj_id} at {last} with no photometry since")
+    return newer is None
 
 
 async def _query_members_have_access(session, query, bot_id):
@@ -240,7 +265,7 @@ async def task_message(
     )
 
 
-HOST_CATALOGS = ("LSDR9", "LSDR10", "NED", "DESI_DR1", "AllWISE", "Gaia_DR3", "LSPSC")
+HOST_CATALOGS = ("LSDR9", "LSDR10", "NED", "DESI_DR1", "AllWISE", "Gaia_DR4", "LSPSC")
 CROSSMATCH_RADIUS_ARCSEC = 10.0
 
 FACTS_PROMPT = (
@@ -463,11 +488,11 @@ def _host_facts(flare, source, catalogs, peak_mag):
                     else "(not AGN-like, below 0.8)."
                 )
             )
-        sep, gaia = _nearest(catalogs.get("Gaia_DR3"), source)
+        sep, gaia = _nearest(catalogs.get("Gaia_DR4"), source)
         if gaia is None:
-            facts.append(f"Gaia DR3: no source within {radius}.")
+            facts.append(f"Gaia DR4: no source within {radius}.")
         else:
-            line = f'Gaia DR3: source {sep:.2f}" away'
+            line = f'Gaia DR4: source {sep:.2f}" away'
             if gaia.get("phot_g_mean_mag") is not None:
                 line += f", G = {gaia['phot_g_mean_mag']:.2f}"
             if gaia.get("parallax") is not None and gaia.get("parallax_error"):

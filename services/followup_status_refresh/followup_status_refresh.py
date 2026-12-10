@@ -11,6 +11,7 @@ from baselayer.app.flow import Flow
 from baselayer.app.models import init_db, session_context_id
 from baselayer.log import make_log
 from skyportal.facility_apis.lco import LCOAPI
+from skyportal.facility_apis.soar import SOARAPI
 from skyportal.models import Allocation, FollowupRequest, Instrument
 from skyportal.utils.naive_datetime import utcnow_naive
 from skyportal.utils.services import check_loaded
@@ -22,7 +23,9 @@ init_db(**cfg["database"])
 
 INTERVAL_SECONDS = 3600
 LOOK_BACK_DAYS = 60
-API_CLASSNAMES = [api.__name__ for api in LCOAPI.__subclasses__()]
+API_CLASSNAMES = [
+    api.__name__ for api in LCOAPI.__subclasses__() + SOARAPI.__subclasses__()
+]
 
 
 async def refresh(request_id):

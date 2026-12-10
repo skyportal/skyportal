@@ -70,6 +70,7 @@ const ALERT_COLLECTIONS: Record<string, string> = {
   DECAM: "DECAM_alerts",
   ARGUS: "ARGUS_alerts",
   ASKAP: "ASKAP_alerts",
+  ROMAN: "ROMAN_alerts",
 };
 
 const useStyles = makeStyles()((_theme) => ({
@@ -235,6 +236,7 @@ const MongoQueryDialog = () => {
   };
 
   useEffect(() => {
+    if (!mongoDialog?.open) return;
     if (hasValidQuery()) {
       const currentQueryString = getFormattedMongoQuery();
 
@@ -251,7 +253,13 @@ const MongoQueryDialog = () => {
         resetQueryState();
       }
     }
-  }, [hasValidQuery, getFormattedMongoQuery, lastQueryString, dispatch]);
+  }, [
+    mongoDialog?.open,
+    hasValidQuery,
+    getFormattedMongoQuery,
+    lastQueryString,
+    dispatch,
+  ]);
 
   useEffect(() => {
     const newCollection =

@@ -250,6 +250,60 @@ def test_update_default_analysis(super_admin_token, public_group, public_group2)
     assert status == 200
 
 
+def test_get_default_analyses_of_all_services(super_admin_token, public_group):
+    default_analysis_ids = []
+    for _ in range(2):
+        name = str(uuid.uuid4())
+        status, data = api(
+            "POST",
+            "analysis_service",
+            data={
+                "name": name,
+                "display_name": "test default analysis list",
+                "url": f"http://localhost:5000/analysis/{name}",
+                "authentication_type": "none",
+                "analysis_type": "lightcurve_fitting",
+                "input_data_types": ["photometry"],
+                "group_ids": [public_group.id],
+            },
+            token=super_admin_token,
+        )
+        assert status == 200
+        analysis_service_id = data["data"]["id"]
+
+        status, data = api(
+            "POST",
+            f"analysis_service/{analysis_service_id}/default_analysis",
+            data={
+                "source_filter": {"group_id": public_group.id},
+                "daily_limit": 1,
+                "group_ids": [public_group.id],
+            },
+            token=super_admin_token,
+        )
+        assert status == 200
+        default_analysis_ids.append(data["data"]["id"])
+
+    status, data = api(
+        "GET", "analysis_service/default_analysis", token=super_admin_token
+    )
+    assert status == 200
+    listed = {d["id"]: d for d in data["data"]}
+    for default_analysis_id in default_analysis_ids:
+        assert default_analysis_id in listed
+        assert listed[default_analysis_id]["groups"][0]["id"] == public_group.id
+
+    # Writes still need a service ID.
+    status, data = api(
+        "POST",
+        "analysis_service/default_analysis",
+        data={"source_filter": {"group_id": public_group.id}, "daily_limit": 1},
+        token=super_admin_token,
+    )
+    assert status == 400
+    assert "analysis service ID is required" in data["message"]
+
+
 def test_get_two_analysis_services(analysis_service_token, public_group):
     name = str(uuid.uuid4())
     post_data = {
@@ -844,6 +898,101 @@ def test_delete_analysis(
     assert data["status"] == "success"
 
 
+def test_get_analyses_by_date(
+    analysis_service_token, analysis_token, public_group, public_source
+):
+    post_data = {
+        "name": str(uuid.uuid4()),
+        "display_name": "test analysis service name",
+        "description": "A test analysis service description",
+        "version": "1.0",
+        "contact_name": "Vera Rubin",
+        "contact_email": "vr@ls.st",
+        "url": f"http://localhost:{analysis_port}/analysis/demo_analysis",
+        "authentication_type": "none",
+        "analysis_type": "lightcurve_fitting",
+        "input_data_types": ["photometry", "redshift"],
+        "timeout": 60,
+        "group_ids": [public_group.id],
+    }
+    status, data = api(
+        "POST", "analysis_service", data=post_data, token=analysis_service_token
+    )
+    assert status == 200
+    analysis_service_id = data["data"]["id"]
+
+    status, data = api(
+        "POST",
+        f"obj/{public_source.id}/analysis/{analysis_service_id}",
+        token=analysis_token,
+    )
+    assert status == 200
+    analysis_id = data["data"]["id"]
+
+    def matching_ids(**params):
+        status, data = api(
+            "GET",
+            "obj/analysis",
+            params={"analysisServiceID": analysis_service_id, **params},
+            token=analysis_token,
+        )
+        assert status == 200
+        return [a["id"] for a in data["data"]]
+
+    assert analysis_id in matching_ids(startDate="2000-01-01")
+    assert analysis_id not in matching_ids(startDate="2100-01-01")
+    assert analysis_id not in matching_ids(endDate="2000-01-01")
+    assert analysis_id in matching_ids(startDate="2000-01-01", endDate="2100-01-01")
+
+    status, data = api(
+        "POST",
+        f"obj/{public_source.id}/analysis/{analysis_service_id}",
+        token=analysis_token,
+    )
+    assert status == 200
+    analysis_ids = {analysis_id, data["data"]["id"]}
+
+    def get(**params):
+        status, data = api(
+            "GET",
+            "obj/analysis",
+            params={"analysisServiceID": analysis_service_id, **params},
+            token=analysis_token,
+        )
+        assert status == 200
+        return data["data"]
+
+    def settled():
+        analyses = get()
+        assert all(a["status"] not in ["queued", "pending"] for a in analyses)
+        return {a["id"]: a["status"] for a in analyses}
+
+    statuses = retry_until(settled, timeout=100)
+    counts = get(statusCounts=True)["statusCounts"]
+    assert sum(row["count"] for row in counts) == 2
+    assert all(row["message"] for row in counts)
+
+    first = get(numPerPage=1, sortOrder="asc")
+    assert first["totalMatches"] == 2
+    assert [a["id"] for a in first["analyses"]] == [min(analysis_ids)]
+    second = get(numPerPage=1, pageNumber=2, sortOrder="asc")
+    assert [a["id"] for a in second["analyses"]] == [max(analysis_ids)]
+
+    a_status = statuses[analysis_id]
+    page = get(numPerPage=10, status=a_status)
+    assert analysis_id in [a["id"] for a in page["analyses"]]
+    assert all(a["status"] == a_status for a in page["analyses"])
+
+    reason = next(row["message"] for row in counts if row["status"] == a_status)
+    page = get(numPerPage=10, status=a_status, statusReason=reason.split(": ")[0])
+    assert page["totalMatches"] >= 1
+
+    status, data = api(
+        "GET", "obj/analysis", params={"status": "bogus"}, token=analysis_token
+    )
+    assert status == 400
+
+
 def test_delete_analysis_service_cascades_to_delete_associated_analysis(
     analysis_service_token, analysis_token, public_group, public_source
 ):
@@ -1083,13 +1232,23 @@ def test_upload_analysis(
 
     # this should succeed as the correct endpoint is being used for an
     # upload_only service
+    summary_card = {
+        "version": 1,
+        "title": "Test classifier",
+        "prediction": {"label": "Ia", "probability": 0.9},
+        "blocks": [
+            {"type": "scores", "scores": {"Ia": 0.9, "II": 0.1}},
+            {"type": "text", "text": "a note"},
+        ],
+    }
     params = {
         "show_parameters": True,
         "analysis": {
             "results": {
                 "format": "json",
                 "data": {"external_provenance_id": str(uuid.uuid4())},
-            }
+            },
+            "summary_card": summary_card,
         },
     }
     status, data = api(
@@ -1100,6 +1259,51 @@ def test_upload_analysis(
     )
     assert status == 200
     assert data["status"] == "success"
+    analysis_id = data["data"]["id"]
+
+    # the summary card comes back with the analysis on request and with the
+    # source's list
+    status, data = api("GET", f"obj/analysis/{analysis_id}", token=analysis_token)
+    assert status == 200
+    assert "summary_card" not in data["data"]
+    status, data = api(
+        "GET",
+        f"obj/analysis/{analysis_id}",
+        params={"includeSummaryCard": True},
+        token=analysis_token,
+    )
+    assert status == 200
+    assert data["data"]["summary_card"] == summary_card
+    status, data = api(
+        "GET",
+        "obj/analysis",
+        params={"objID": public_source.id},
+        token=analysis_token,
+    )
+    assert status == 200
+    assert [a["summary_card"] for a in data["data"] if a["id"] == analysis_id] == [
+        summary_card
+    ]
+
+    # a newer run gets the full card; the older one keeps what its history reads
+    status, data = api(
+        "POST",
+        f"obj/{public_source.id}/analysis_upload/{analysis_service_id}",
+        token=analysis_token,
+        data=params,
+    )
+    assert status == 200
+    newer_id = data["data"]["id"]
+    status, data = api(
+        "GET",
+        "obj/analysis",
+        params={"objID": public_source.id},
+        token=analysis_token,
+    )
+    assert status == 200
+    cards = {a["id"]: a["summary_card"] for a in data["data"]}
+    assert cards[newer_id] == summary_card
+    assert cards[analysis_id] == {**summary_card, "blocks": summary_card["blocks"][:1]}
 
     # this should succeed but we should be warned that we didn't
     # provide any analysis results
