@@ -34,12 +34,13 @@ export const periodFromData = (
   return null;
 };
 
-// The period of the most recently modified annotation that has one.
+// The period of the most recently created annotation that has one. Creation time, not modification
+// time, so that a bulk edit of older annotations does not override a newer one.
 export const findAnnotationPeriod = (
   annotations: PeriodAnnotation[] | null | undefined,
 ): number | null => {
   const time = (a: PeriodAnnotation) =>
-    new Date(a.modified ?? a.created_at ?? 0).getTime() || 0;
+    new Date(a.created_at ?? a.modified ?? 0).getTime() || 0;
   // `annotations` may be frozen RTK Query data, so copy before sorting.
   const sorted = [...(annotations ?? [])].sort((a, b) => time(b) - time(a));
   for (const annotation of sorted) {

@@ -39,19 +39,35 @@ describe("periodFromData", () => {
 });
 
 describe("findAnnotationPeriod", () => {
-  it("uses the most recently modified annotation with a period", () => {
+  it("uses the most recently created annotation with a period", () => {
     const annotations = [
-      { data: { period: 1 }, modified: "2026-01-01T00:00:00" },
-      { data: { period_f146: 2 }, modified: "2026-03-01T00:00:00" },
-      { data: { mag: 20 }, modified: "2026-04-01T00:00:00" },
+      { data: { period: 1 }, created_at: "2026-01-01T00:00:00" },
+      { data: { period_f146: 2 }, created_at: "2026-03-01T00:00:00" },
+      { data: { mag: 20 }, created_at: "2026-04-01T00:00:00" },
     ];
     expect(findAnnotationPeriod(annotations)).toBe(2);
   });
 
-  it("falls back to created_at and handles missing annotations", () => {
+  it("orders by creation even when an older annotation was modified later", () => {
     const annotations = [
-      { data: { period: 1 }, created_at: "2026-05-01T00:00:00" },
-      { data: { period: 3 }, created_at: "2026-02-01T00:00:00" },
+      {
+        data: { period_f146: 0.13 },
+        created_at: "2026-01-01T00:00:00",
+        modified: "2026-06-01T00:00:00",
+      },
+      {
+        data: { period: 0.26 },
+        created_at: "2026-02-01T00:00:00",
+        modified: "2026-02-01T00:00:00",
+      },
+    ];
+    expect(findAnnotationPeriod(annotations)).toBe(0.26);
+  });
+
+  it("falls back to modified and handles missing annotations", () => {
+    const annotations = [
+      { data: { period: 1 }, modified: "2026-05-01T00:00:00" },
+      { data: { period: 3 }, modified: "2026-02-01T00:00:00" },
     ];
     expect(findAnnotationPeriod(annotations)).toBe(1);
     expect(findAnnotationPeriod(null)).toBe(null);
@@ -60,8 +76,8 @@ describe("findAnnotationPeriod", () => {
 
   it("does not sort frozen input in place", () => {
     const annotations = Object.freeze([
-      Object.freeze({ data: { period: 1 }, modified: "2026-01-01T00:00:00" }),
-      Object.freeze({ data: { period: 2 }, modified: "2026-02-01T00:00:00" }),
+      Object.freeze({ data: { period: 1 }, created_at: "2026-01-01T00:00:00" }),
+      Object.freeze({ data: { period: 2 }, created_at: "2026-02-01T00:00:00" }),
     ]);
     expect(findAnnotationPeriod(annotations as any)).toBe(2);
   });
