@@ -17,7 +17,6 @@ from baselayer.app.access import auth_or_token, permissions
 from baselayer.app.env import load_env
 from baselayer.app.flow import Flow
 from baselayer.app.model_util import recursive_to_dict
-from baselayer.log import make_log
 
 from ...models import (
     ClassicalAssignment,
@@ -31,8 +30,6 @@ from ...models import (
 from ...models.schema import ObservingRunGetWithAssignments, ObservingRunPost
 from ...utils.naive_datetime import utcnow_naive
 from ..base import BaseHandler
-
-log = make_log("api/observing_run")
 
 _, cfg = load_env()
 
@@ -77,21 +74,16 @@ async def post_observing_run(data, user_id, session):
             )
         ).all()
     run.groups = list(groups)
+    run.instrument = await session.scalar(
+        sa.select(Instrument)
+        .options(selectinload(Instrument.telescope))
+        .where(Instrument.id == run.instrument_id)
+    )
+    if run.instrument is None:
+        raise ValidationError(f"Cannot find instrument with ID {run.instrument_id}.")
+    run.calculate_run_end_utc()
 
     session.add(run)
-    await session.commit()
-
-    # reload with instrument/telescope eagerly so calculate_run_end_utc()
-    # (which traverses run.instrument.telescope.observer) doesn't lazy-load
-    # under the async session.
-    run = await session.scalar(
-        sa.select(ObservingRun)
-        .options(
-            selectinload(ObservingRun.instrument).selectinload(Instrument.telescope)
-        )
-        .where(ObservingRun.id == run.id)
-    )
-    run.calculate_run_end_utc()
     await session.commit()
 
     flow = Flow()
@@ -276,8 +268,8 @@ class ObservingRunHandler(BaseHandler):
                 .order_by(ObservingRun.calendar_date.asc())
             )
             if query.upcomingOnly:
-                # run_end_utc is backfilled lazily just below, so fall back to
-                # the calendar date for runs that have not been through that.
+                # Runs whose telescope has no observer have no run_end_utc, so
+                # fall back to the calendar date for them.
                 # Runs ended in the last two days are kept: with UT dates, a
                 # night looks over by the local afternoon when targets are
                 # still being assigned to it.
@@ -299,18 +291,6 @@ class ObservingRunHandler(BaseHandler):
 
             result = await session.scalars(stmt)
             runs = result.all()
-
-            # temporary, until we have migrated and called the handler once
-            try:
-                updated = False
-                for run in runs:
-                    if run.run_end_utc is None:
-                        run.calculate_run_end_utc()
-                        updated = True
-                if updated:
-                    await session.commit()
-            except Exception as e:
-                log(f"Error calculating run_end_utc: {e}")
 
             runs_list = [run.to_dict() for run in runs]
 
