@@ -6,36 +6,10 @@ import Switch from "@mui/material/Switch";
 import { useGetSourcePhotometryMinimalQuery } from "../../ducks/photometry_minimal";
 import { useGetConfigQuery } from "../../ducks/config";
 import { asDetectionOrLimit } from "../../utils/photometrySignificance";
+import { findAnnotationPeriod } from "./annotationPeriod";
 
 const VegaPlot = React.lazy(() => import("./VegaPlot"));
 const VegaFoldedPlot = React.lazy(() => import("./VegaFoldedPlot"));
-
-const findPeriodInAnnotations = (annotations: any[] = []) => {
-  // sort the annotations by modified date descending
-  // so we can find the most recent period
-  // `annotations` may be frozen RTK Query data, so copy before sorting in place.
-  const sortedAnnotations = [...annotations].sort((a, b) => {
-    const aDate = new Date(a.modified);
-    const bDate = new Date(b.modified);
-    return bDate.getTime() - aDate.getTime();
-  });
-  let periodAnnotationKey: string | null = null;
-  const periodAnnotation = sortedAnnotations.find((annotation) => {
-    // look if there is a key like period, Period, or PERIOD
-    const periodKey = Object.keys(annotation.data || {}).find(
-      (key) => key.toLowerCase() === "period",
-    );
-    if (periodKey && typeof annotation.data[periodKey] === "number") {
-      periodAnnotationKey = periodKey;
-      return true;
-    }
-    return false;
-  });
-  if (periodAnnotation && periodAnnotationKey) {
-    return periodAnnotation.data[periodAnnotationKey];
-  }
-  return null;
-};
 
 const PlotSkeleton = ({ style }: { style: React.CSSProperties }) => (
   <Skeleton
@@ -185,7 +159,7 @@ const VegaPhotometry = (props: VegaPhotometryProps) => {
   ]);
 
   useEffect(() => {
-    const p = findPeriodInAnnotations(annotations || []);
+    const p = findAnnotationPeriod(annotations);
     if (folded && p !== undefined && p !== null) {
       setPeriod(p);
     }
