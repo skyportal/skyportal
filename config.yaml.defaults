@@ -1580,8 +1580,8 @@ tess:
   # TESS coverage. Create an instrument named below first; its fields fill in.
   enabled: False
   instrument_name: TESS
-  interval_seconds: 3600
-  batch_size: 500 # objects annotated per cycle
+  interval_seconds: 600
+  batch_size: 1000 # objects annotated per cycle
   group_ids: [] # groups the annotations are visible to
   bot_user_id: # user recorded as the annotation author
 
