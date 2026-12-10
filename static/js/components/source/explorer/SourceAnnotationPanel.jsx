@@ -38,19 +38,7 @@ const PRESETS_STORAGE_KEY = "mntleaf.sourceExplorer.presets";
 const BUILTIN_PRESET_NAME = "Long tE Events (Recent)";
 const BLANK_OPTION = "__blank__";
 const SourceExplorerPlot = React.lazy(() => import("./SourceExplorerPlot"));
-const MICROLENSING_DEFAULT_COLUMNS = [
-  "obj_id",
-  "ra",
-  "dec",
-  "l",
-  "b",
-  "default.t0",
-  "default.tE",
-  "default.piE",
-  "default.rho",
-  "Roman.Roman_GBTDS",
-];
-const MICROLENSING_DEFAULT_PLOT = { x: "l", y: "b" };
+const DEFAULT_PLOT = { x: "l", y: "b" };
 
 const DEFAULT_FILTER_OPERATORS = [
   ">",
@@ -397,17 +385,14 @@ export default function SourceAnnotationPanel({ mode = "table" }) {
     const queryPresetName = searchParams.get("preset") || "";
     const queryColumns = searchParams.get("columns");
     const presetColumns = queryPresetName ? presets[queryPresetName] : null;
-    const microlensingColumns = getAvailableColumns(
-      metadata.columns,
-      MICROLENSING_DEFAULT_COLUMNS,
-    );
     const nextColumns =
       (queryColumns ? queryColumns.split(",").filter(Boolean) : null) ||
       presetColumns ||
-      microlensingColumns ||
       metadata.defaultTableColumns;
-    const nextX = searchParams.get("x") || MICROLENSING_DEFAULT_PLOT.x;
-    const nextY = searchParams.get("y") || MICROLENSING_DEFAULT_PLOT.y;
+    const nextX =
+      searchParams.get("x") || metadata.defaultPlot?.x || DEFAULT_PLOT.x;
+    const nextY =
+      searchParams.get("y") || metadata.defaultPlot?.y || DEFAULT_PLOT.y;
     const nextColor = searchParams.get("color") || null;
     const nextXError = searchParams.get("xError") || null;
     const nextYError = searchParams.get("yError") || null;
@@ -562,8 +547,8 @@ export default function SourceAnnotationPanel({ mode = "table" }) {
       getAvailableColumns(metadata.columns, metadata.defaultTableColumns),
     );
     const nextPlotConfig = {
-      xColumn: metadata.defaultPlot?.x || MICROLENSING_DEFAULT_PLOT.x,
-      yColumn: metadata.defaultPlot?.y || MICROLENSING_DEFAULT_PLOT.y,
+      xColumn: metadata.defaultPlot?.x || DEFAULT_PLOT.x,
+      yColumn: metadata.defaultPlot?.y || DEFAULT_PLOT.y,
       colorColumn: null,
       xErrorColumn: null,
       yErrorColumn: null,
@@ -869,20 +854,23 @@ export default function SourceAnnotationPanel({ mode = "table" }) {
                   alignItems="center"
                   flexWrap="wrap"
                 >
-                  <TextField
-                    select
-                    label="Filter preset"
-                    value={builtinPresetName}
-                    onChange={(event) =>
-                      handleApplyBuiltinPreset(event.target.value)
-                    }
-                    sx={{ minWidth: 260 }}
-                  >
-                    <MenuItem value="">None</MenuItem>
-                    <MenuItem value={BUILTIN_PRESET_NAME}>
-                      {BUILTIN_PRESET_NAME}
-                    </MenuItem>
-                  </TextField>
+                  {numericColumns.includes("default.tE") &&
+                    numericColumns.includes("default.t0") && (
+                      <TextField
+                        select
+                        label="Filter preset"
+                        value={builtinPresetName}
+                        onChange={(event) =>
+                          handleApplyBuiltinPreset(event.target.value)
+                        }
+                        sx={{ minWidth: 260 }}
+                      >
+                        <MenuItem value="">None</MenuItem>
+                        <MenuItem value={BUILTIN_PRESET_NAME}>
+                          {BUILTIN_PRESET_NAME}
+                        </MenuItem>
+                      </TextField>
+                    )}
                   {isPlot && (
                     <>
                       <Tooltip title="Refresh Plot applies the current axis, color, error-bar, log-scale, and filter settings to the scatter plot without changing the paginated table behavior.">

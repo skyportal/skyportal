@@ -41,11 +41,6 @@ DEFAULT_TABLE_COLUMNS = [
     "dec",
     "l",
     "b",
-    "default.t0",
-    "default.tE",
-    "default.piE",
-    "default.rho",
-    "Roman.Roman_GBTDS",
 ]
 DEFAULT_PLOT = {"x": "l", "y": "b"}
 

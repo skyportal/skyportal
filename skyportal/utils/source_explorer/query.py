@@ -147,6 +147,8 @@ def _apply_default_microlensing_columns(rows, annotation_columns):
     }
 
     for parameter in default_parameters:
+        if not any(parameter_matches[parameter]):
+            continue
         default_column = f"default.{parameter}"
         derived_columns.append(default_column)
         for row in rows:

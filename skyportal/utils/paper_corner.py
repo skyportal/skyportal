@@ -73,28 +73,6 @@ def valency_search_enabled(cfg):
     return bool(cfg.get("paper_corner.valency_token"))
 
 
-def microlensing_designations(designation):
-    match = re.fullmatch(
-        r"(OB|OD|OG|MB|ML|KB|PB)([0-9]{2})([0-9]{3,4})", designation, re.I
-    )
-    if not match:
-        return []
-    prefix, year, number = match.groups()
-    survey, field = {
-        "OB": ("OGLE", "BLG"),
-        "OD": ("OGLE", "DG"),
-        "OG": ("OGLE", "GD"),
-        "MB": ("MOA", "BLG"),
-        "ML": ("MOA", "LMC"),
-        "KB": ("KMT", "BLG"),
-        "PB": ("PRIME", "BLG"),
-    }[prefix.upper()]
-    numbers = [number]
-    if survey == "MOA":
-        numbers.extend([str(int(number)), f"{int(number):04d}"])
-    return [f"{survey}-20{year}-{field}-{value}" for value in dict.fromkeys(numbers)]
-
-
 def designation_patterns(designation):
     words = re.findall(r"[^\W_]+", designation)
     phrases = [designation]
@@ -297,11 +275,10 @@ class ValencyArgumentError(Exception):
 
 
 class ADSClient:
-    def __init__(self, token, max_requests, *, refereed=False):
+    def __init__(self, token, max_requests):
         self.token = token
         self.remaining = max_requests
         self.resume_at = 0
-        self.refereed = refereed
 
     def _page(self, query, offset):
         if self.remaining <= 0:
@@ -348,8 +325,6 @@ class ADSClient:
         ]
         query = " OR ".join(f'abs:"{phrase}"' for phrase in quoted)
         query = f"({query}) AND database:astronomy"
-        if self.refereed:
-            query += " AND property:refereed"
 
         offset = 0
         seen = set()

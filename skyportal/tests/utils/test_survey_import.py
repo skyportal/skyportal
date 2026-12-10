@@ -7,8 +7,7 @@ from astropy.coordinates import SkyCoord
 from skyportal_py_models.photometric_series import PhotometricSeriesPostBody
 
 from skyportal.utils.microlensing_footprints import roman_gps_membership
-from skyportal.utils.paper_corner import microlensing_designations
-from tools import import_microlensing
+from tools import import_survey_data
 
 
 def test_light_curve_keeps_kmtnet_site_and_sort_order():
@@ -22,7 +21,7 @@ def test_light_curve_keeps_kmtnet_site_and_sort_order():
         }
     )
     args = Namespace(
-        survey="KMTNET",
+        origin="KMTNET",
         filter="I",
         filter_map=[("I", "standard::i")],
         site_instrument=[("KMTC", 12), ("KMTS", 13)],
@@ -31,7 +30,7 @@ def test_light_curve_keeps_kmtnet_site_and_sort_order():
         exposure=60,
     )
 
-    chile, south_africa = import_microlensing.light_curve_payloads(
+    chile, south_africa = import_survey_data.light_curve_payloads(
         frame, "KB260001", args, {"ra": 267, "dec": -29}
     )
     assert PhotometricSeriesPostBody.model_validate(chile).instrument_id == 12
@@ -57,7 +56,7 @@ def test_footprint_updates_preserve_other_membership_flags(monkeypatch):
         dry_run=False,
     )
 
-    import_microlensing.upload_footprints(api, args)
+    import_survey_data.upload_footprints(api, args)
 
     api.request.assert_called_with(
         "PUT",
@@ -71,14 +70,7 @@ def test_roman_gps_rejects_invalid_coordinates():
         roman_gps_membership(317, 91)
 
 
-def test_moa_literature_aliases_cover_both_number_spellings():
-    assert microlensing_designations("MB190284") == [
-        "MOA-2019-BLG-0284",
-        "MOA-2019-BLG-284",
-    ]
-
-
-def test_bagle_upload_uses_the_configured_service_and_groups(tmp_path):
+def test_analysis_upload_uses_the_configured_service_and_groups(tmp_path):
     import json
 
     from skyportal_py_models.analysis import AnalysisUploadBody
@@ -101,7 +93,7 @@ def test_bagle_upload_uses_the_configured_service_and_groups(tmp_path):
         dry_run=False,
     )
 
-    import_microlensing.upload_bagle(api, args)
+    import_survey_data.upload_analysis(api, args)
 
     assert api.request.call_args.args == ("POST", "obj/OB260001/analysis_upload/15")
     payload = AnalysisUploadBody.model_validate(api.request.call_args.kwargs["json"])
@@ -117,17 +109,121 @@ def test_existing_alert_is_saved_to_the_requested_group(monkeypatch):
         {"groups": [{"id": 42, "active": True}, {"id": 44, "active": False}]},
         {},
     ]
-    args = Namespace(survey="OGLE", dry_run=False, year=2026, group=[42, 44])
+    args = Namespace(
+        survey="OGLE", input=None, dry_run=False, year=2026, group=[42, 44]
+    )
     monkeypatch.setattr(
-        import_microlensing,
+        import_survey_data,
         "alert_payloads",
         lambda *_: [{"id": "OB260001", "group_ids": [42, 44]}],
     )
 
-    import_microlensing.upload_alerts(api, args)
+    import_survey_data.upload_sources(api, args)
 
     api.request.assert_called_with(
         "POST",
         "source_groups",
         json={"objId": "OB260001", "inviteGroupIds": [44], "saveOnly": True},
     )
+
+
+def test_local_catalog_preserves_ids_and_uses_configured_origin(tmp_path, capsys):
+    catalog = tmp_path / "sources.csv"
+    catalog.write_text("id,ra,dec\n001,15.5,-30\nCustom.B,120,45\n")
+    import_survey_data.main(
+        [
+            "--origin",
+            "ExampleSurvey",
+            "--group",
+            "42",
+            "--dry-run",
+            "sources",
+            "--input",
+            str(catalog),
+        ]
+    )
+    import json
+
+    rows = [json.loads(row) for row in capsys.readouterr().out.splitlines()]
+    assert rows == [
+        {
+            "id": "001",
+            "ra": 15.5,
+            "dec": -30.0,
+            "origin": "ExampleSurvey",
+            "group_ids": [42],
+        },
+        {
+            "id": "Custom.B",
+            "ra": 120.0,
+            "dec": 45.0,
+            "origin": "ExampleSurvey",
+            "group_ids": [42],
+        },
+    ]
+
+
+def test_local_photometry_uses_the_api_schema_and_disk_safe_series_names(tmp_path):
+    catalog = tmp_path / "lightcurve.csv"
+    catalog.write_text(
+        "mjd,mag,magerr,site,filter\n61000.1,19,0.2,Site One,wide/r\n61000.0,18,0.1,,\n"
+    )
+    api = Mock()
+    api.request.side_effect = [
+        {"ra": 10.0, "dec": 20.0},
+        {"series": []},
+        {"id": 1},
+        {"series": []},
+        {"id": 2},
+    ]
+    args = Namespace(
+        input=catalog,
+        source="Custom.B",
+        origin="Custom",
+        filter="standard::g",
+        instrument=12,
+        site_instrument=[("Site One", 14)],
+        filter_map=[("wide/r", "standard::r")],
+        exposure=30,
+        group=[42],
+        dry_run=False,
+        update_existing=False,
+    )
+
+    import_survey_data.upload_light_curve(api, args)
+
+    from skyportal.utils.files import check_path_string
+
+    posts = [
+        PhotometricSeriesPostBody.model_validate(call.kwargs["json"])
+        for call in api.request.call_args_list
+        if call.args[0] == "POST"
+    ]
+    assert {(post.instrument_id, post.filter) for post in posts} == {
+        (12, "standard::g"),
+        (14, "standard::r"),
+    }
+    for post in posts:
+        assert post.obj_id == "Custom.B"
+        assert post.origin == "Custom"
+        check_path_string(post.series_obj_id)
+        check_path_string(post.series_name)
+
+
+def test_local_annotation_dry_run_prints_an_arbitrary_json_payload(tmp_path, capsys):
+    annotation = tmp_path / "fit.json"
+    annotation.write_text('{"period_days": 1.5}')
+    import_survey_data.main(
+        [
+            "--origin",
+            "Pipeline",
+            "--group",
+            "42",
+            "--dry-run",
+            "annotation",
+            "MyTarget",
+            "--input",
+            str(annotation),
+        ]
+    )
+    assert capsys.readouterr().out.strip() == '{"period_days": 1.5}'

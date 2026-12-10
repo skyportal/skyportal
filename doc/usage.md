@@ -89,6 +89,44 @@ status, data = api(
 
 - Classifications can be modified and deleted with the `PUT` and `DELETE` requests, respectively. These requests require the integer classification ID provided by the `GET` request. Both requests are made to the endpoint `'classification/{classification_id}'`.
 
+## Exploring source annotations
+
+Open **Sources → Annotation columns** to filter saved sources by their fields
+and group-visible annotations. Choose which columns to display, save column
+presets, or export the matching rows as CSV. **Plot filtered sources** opens
+the same filter set under **Source Statistics → Annotation plots**, where you
+can choose axes, colors, and error bars. Share either URL to share its settings.
+
+## Looking up Gaia astrometry
+
+Expand **Astrometry** on a source to look up a Gaia DR3 counterpart. The
+panel shows proper motion, parallax, uncertainties, match separation, and
+the number of Gaia candidates within the configured search radius. The API
+is available at `/api/sources/<id>/gaia_astrometry`.
+
+## Observation logs
+
+Use **Observation Log** on a saved source to record achieved exposure, seeing,
+status, reduction details, and notes. The compact view and full-screen view
+share the same data, and the full record is available as CSV. Creating a log requires the Annotate permission and an accessible active
+source group. Authors and users who share an active saved group with the
+log can edit it if they have the Annotate permission.
+
+The API supports GET, POST, and PATCH at
+`/api/sources/<id>/observation_log` and PUT and DELETE on individual rows
+at `/api/sources/<id>/observation_log/<row-id>`.
+
+To compare a historical Quality Details export to the current log, set
+`SKYPORTAL_TOKEN` and run
+
+```bash
+uv run python tools/import_observation_log.py OB190017 \
+  --host https://skyportal.example.org --input "Quality Details.csv" --dry-run
+```
+
+The importer writes a local review CSV. Remove `--dry-run` to create missing
+rows. Use `--update-existing` to replace rows whose field values differ.
+
 ## Important Makefile targets
 
 Run `make` to get a list of Makefile targets. Here are some commonly

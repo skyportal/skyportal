@@ -2,6 +2,7 @@
 
 import argparse
 import base64
+import hashlib
 import json
 import os
 import re
@@ -16,12 +17,6 @@ from astropy.coordinates import SkyCoord
 
 from skyportal.utils import microlensing_footprints as footprints
 from skyportal.utils import microlensing_surveys as surveys
-from skyportal.utils.paper_corner import (
-    ADSClient,
-    ProviderRequestLimit,
-    collect_papers,
-    microlensing_designations,
-)
 
 ALERTS = {
     "OGLE": surveys.get_ogle_alerts,
@@ -36,6 +31,9 @@ LIGHT_CURVES = {
     "KMTNET": surveys.get_kmtnet_lightcurve,
     "PRIME": surveys.get_prime_lightcurve,
 }
+
+SOURCE_ID = re.compile(r"(?!\.\.?$)[0-9A-Za-z_.+-]+")
+FILENAME_COMPONENT = re.compile(r"[0-9A-Za-z_+-]+")
 
 PREFIXES = {
     "OGLE": {"OB", "OD", "OG", "OL", "OS"},
@@ -88,8 +86,44 @@ def alert_payloads(survey, year, group_ids):
         }
 
 
-def upload_alerts(api, args):
-    for payload in alert_payloads(args.survey, args.year, args.group):
+def catalog_payloads(path, origin, group_ids):
+    catalog = pd.read_csv(path, dtype={"id": str}, keep_default_na=False)
+    fields = {"id", "ra", "dec"}
+    if missing := fields - set(catalog):
+        raise ValueError(
+            f"Missing source catalog columns: {', '.join(sorted(missing))}."
+        )
+    ids = catalog["id"].str.strip()
+    if (
+        catalog.empty
+        or not ids.str.fullmatch(SOURCE_ID).all()
+        or ids.duplicated().any()
+    ):
+        raise ValueError("The catalog must contain unique, valid source IDs.")
+    ra = pd.to_numeric(catalog["ra"], errors="coerce")
+    dec = pd.to_numeric(catalog["dec"], errors="coerce")
+    if not (ra.ge(0) & ra.lt(360) & dec.between(-90, 90)).all():
+        raise ValueError(
+            "Catalog coordinates must be in degrees with 0 ≤ RA < 360 and −90 ≤ Dec ≤ 90."
+        )
+    return (
+        {
+            "id": source,
+            "ra": float(r),
+            "dec": float(d),
+            "origin": origin,
+            "group_ids": group_ids,
+        }
+        for source, r, d in zip(ids, ra, dec)
+    )
+
+
+def upload_sources(api, args):
+    if args.input:
+        payloads = catalog_payloads(args.input, args.origin, args.group)
+    else:
+        payloads = alert_payloads(args.survey, args.year, args.group)
+    for payload in payloads:
         if args.dry_run:
             print(json.dumps(payload))
             continue
@@ -112,43 +146,73 @@ def upload_alerts(api, args):
             )
 
 
+def series_component(value):
+    if FILENAME_COMPONENT.fullmatch(value):
+        return value
+    # Distinguish labels such as "a:b" and "a-b" after making a disk-safe name.
+    slug = re.sub(r"[^0-9A-Za-z_+-]+", "-", value).strip("-")
+    digest = hashlib.sha256(value.encode()).hexdigest()[:12]
+    return f"{slug}-{digest}"
+
+
 def light_curve_payloads(frame, source, args, position):
-    frame = frame.rename(columns={"mag_err": "magerr"}).copy()
+    frame = frame.copy()
+    for adapter, standard in (
+        ("mag_err", "magerr"),
+        ("telescope_site", "site"),
+        ("filter_band", "filter"),
+    ):
+        if standard not in frame and adapter in frame:
+            frame = frame.rename(columns={adapter: standard})
     fields = ["mjd", "mag", "magerr"]
+    if missing := set(fields) - set(frame):
+        raise ValueError(f"Missing photometry columns: {', '.join(sorted(missing))}.")
     frame[fields] = frame[fields].apply(pd.to_numeric, errors="coerce")
     frame = frame[np.isfinite(frame[fields]).all(axis=1) & (frame.magerr > 0)]
     if frame.empty:
         raise ValueError(f"No valid photometry for {source}.")
-    frame["site"] = frame.get("telescope_site", args.survey)
-    frame["filter"] = frame.get("filter_band", args.filter)
-    frame["filter"] = frame["filter"].fillna(args.filter)
+    for field, default in (("site", args.origin), ("filter", args.filter)):
+        if field in frame:
+            frame[field] = frame[field].astype("string").str.strip().replace("", None)
+            if default is not None:
+                frame[field] = frame[field].fillna(default)
+        else:
+            frame[field] = default
+    if frame["filter"].isna().any():
+        raise ValueError("Supply a filter for every row or specify --filter.")
     sites = dict(args.site_instrument)
     filters = dict(args.filter_map)
     for (site, band), observations in frame.groupby(["site", "filter"]):
         instrument = sites.get(site, args.instrument)
         bandpass = filters.get(band, band)
-        name = f"microlensing-{args.survey.lower()}-{site.lower()}-{bandpass}"
+        components = (args.origin, site, bandpass)
+        name = "survey-" + "-".join(series_component(value) for value in components)
         if instrument is None:
             raise ValueError(f"Specify an instrument for {site}.")
         ordered = observations.sort_values("mjd", kind="stable")[fields]
         for offset in range(0, len(ordered), 10_000):
             yield {
                 "obj_id": source,
-                "series_obj_id": source,
+                "series_obj_id": series_component(source),
                 "series_name": f"{name}-{offset // 10_000 + 1}",
                 "instrument_id": instrument,
                 "group_ids": args.group,
                 "ra": position["ra"],
                 "dec": position["dec"],
                 "filter": bandpass,
-                "origin": args.survey,
+                "origin": args.origin,
                 "exp_time": args.exposure,
                 "data": ordered.iloc[offset : offset + 10_000].to_dict("list"),
             }
 
 
 def upload_light_curve(api, args):
-    frame = LIGHT_CURVES[args.survey](args.source)
+    if args.input:
+        frame = pd.read_csv(
+            args.input, dtype={"site": str, "filter": str}, keep_default_na=False
+        )
+    else:
+        frame = LIGHT_CURVES[args.survey](args.source)
     if frame is None or frame.empty:
         raise ValueError(f"No survey photometry for {args.source}.")
     position = api.request("GET", f"sources/{quote(args.source, safe='')}")
@@ -158,7 +222,7 @@ def upload_light_curve(api, args):
             "GET",
             "photometric_series",
             params={
-                "seriesObjID": args.source,
+                "seriesObjID": payload["series_obj_id"],
                 "seriesName": payload["series_name"],
                 "instrumentID": payload["instrument_id"],
             },
@@ -259,7 +323,15 @@ def save_annotation(api, args, origin, data, *, merge=False):
 
 
 def upload_annotation(api, args):
-    save_annotation(api, args, args.survey, annotation_data(args.survey, args.source))
+    data = (
+        json.loads(args.input.read_text())
+        if args.input
+        else annotation_data(args.survey, args.source)
+    )
+    if not isinstance(data, dict):
+        raise ValueError("Annotation input must be a JSON object.")
+    json.dumps(data, allow_nan=False)
+    save_annotation(api, args, args.origin, data)
 
 
 def upload_footprints(api, args):
@@ -293,43 +365,11 @@ def upload_footprints(api, args):
         save_annotation(api, args, "Euclid", {"Euclid_GBS": euclid}, merge=True)
 
 
-def literature(api, args):
-    token = os.getenv("ADS_API_KEY")
-    if not token:
-        raise ValueError("Set ADS_API_KEY before looking up literature.")
-    path = f"sources/{quote(args.source, safe='')}"
-    position = api.request("GET", path)
-    aliases = position.get("alias") or []
-    if isinstance(aliases, str):
-        aliases = [aliases]
-    designations = list(
-        dict.fromkeys([args.source, *microlensing_designations(args.source), *aliases])
-    )[:20]
-    matches = ADSClient(token, max_requests=5, refereed=True).search(designations)
-    papers = collect_papers(
-        ((args.source, paper) for rows in matches.values() for paper in rows), 30
-    )
-    lines = [f"### Refereed ADS papers for {args.source}", ""]
-    for paper in papers:
-        if paper.get("bibcode"):
-            lines.append(
-                f"- [{paper['title']}](https://ui.adsabs.harvard.edu/abs/{quote(paper['bibcode'], safe='')})"
-            )
-    if len(lines) == 2:
-        lines.append("No papers matched the source designations.")
-    summary = "\n".join(lines)
-    print(summary)
-    if args.post_comment and not args.dry_run:
-        api.request(
-            "POST", f"{path}/comments", json={"text": summary, "group_ids": args.group}
-        )
-
-
-def upload_bagle(api, args):
+def upload_analysis(api, args):
     results = json.loads(args.results.read_text()) if args.results else {}
     if not isinstance(results, dict):
         raise ValueError(
-            "BAGLE results must be a JSON object of parameter names and values."
+            "Analysis results must be a JSON object of parameter names and values."
         )
     plots = []
     if args.plot_list:
@@ -346,7 +386,7 @@ def upload_bagle(api, args):
     if not results and not plots:
         raise ValueError("Supply at least one plot or fit result.")
     payload = {
-        "message": f"BAGLE analysis for model: {args.model}",
+        "message": f"Analysis for model {args.model}",
         "show_parameters": bool(results),
         "show_plots": bool(plots),
         "analysis": {
@@ -385,26 +425,34 @@ def instrument_mapping(value):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(
-        description="Import public microlensing survey data."
+        description="Import survey catalogs, photometric series, and annotations."
     )
     parser.add_argument(
         "--host", help="SkyPortal base URL. Reads the token from SKYPORTAL_TOKEN."
     )
-    parser.add_argument("--survey", choices=ALERTS)
+    provenance = parser.add_mutually_exclusive_group()
+    provenance.add_argument("--survey", choices=ALERTS, help="Built-in survey adapter.")
+    provenance.add_argument("--origin", help="Provenance for data from a local file.")
     parser.add_argument("--group", type=int, action="append", required=True)
     parser.add_argument("--dry-run", action="store_true")
     commands = parser.add_subparsers(dest="command", required=True)
-    alerts = commands.add_parser("alerts")
-    alerts.add_argument("year", type=int)
-    alerts.set_defaults(run=upload_alerts)
+    sources = commands.add_parser("sources")
+    sources.add_argument(
+        "year", type=int, nargs="?", help="Year for a built-in alert list."
+    )
+    sources.add_argument(
+        "--input", type=Path, help="Local CSV catalog with id, ra, and dec."
+    )
+    sources.set_defaults(run=upload_sources)
     photometry = commands.add_parser("photometry")
     photometry.add_argument("source")
+    photometry.add_argument("--input", type=Path, help="Local photometry CSV.")
     photometry.add_argument("--instrument", type=int)
     photometry.add_argument(
         "--site-instrument", type=instrument_mapping, action="append", default=[]
     )
     photometry.add_argument(
-        "--filter", required=True, help="Default bandpass when a survey row lacks one."
+        "--filter", help="Default bandpass when an input row lacks one."
     )
     photometry.add_argument("--filter-map", type=mapping, action="append", default=[])
     photometry.add_argument("--exposure", type=float, required=True)
@@ -412,6 +460,7 @@ def main(argv=None):
     photometry.set_defaults(run=upload_light_curve)
     annotations = commands.add_parser("annotation")
     annotations.add_argument("source")
+    annotations.add_argument("--input", type=Path, help="Local JSON annotation object.")
     annotations.add_argument("--update-existing", action="store_true")
     annotations.set_defaults(run=upload_annotation)
     coverage = commands.add_parser("footprint")
@@ -421,35 +470,44 @@ def main(argv=None):
     )
     coverage.add_argument("--update-existing", action="store_true")
     coverage.set_defaults(run=upload_footprints)
-    papers = commands.add_parser("literature")
-    papers.add_argument("source")
-    papers.add_argument("--post-comment", action="store_true")
-    papers.set_defaults(run=literature)
-    bagle = commands.add_parser("bagle")
-    bagle.add_argument("source")
-    bagle.add_argument("--service", type=int, required=True)
-    bagle.add_argument("--model", required=True)
-    bagle.add_argument("--plot-list", type=Path)
-    bagle.add_argument(
+    analysis = commands.add_parser("analysis")
+    analysis.add_argument("source")
+    analysis.add_argument("--service", type=int, required=True)
+    analysis.add_argument("--model", required=True)
+    analysis.add_argument("--plot-list", type=Path)
+    analysis.add_argument(
         "--results", type=Path, help="JSON object of best-fit parameters."
     )
-    bagle.set_defaults(run=upload_bagle)
+    analysis.set_defaults(run=upload_analysis)
     args = parser.parse_args(argv)
-    if args.command in {"alerts", "photometry", "annotation"} and not args.survey:
-        parser.error("--survey is required for this command.")
+    if args.command in {"sources", "photometry", "annotation"}:
+        if args.input:
+            if not args.origin or not re.fullmatch(r"[0-9A-Za-z_.+-]+", args.origin):
+                parser.error(
+                    "Local files require --origin containing only letters, numbers, or ._+-."
+                )
+        elif not args.survey:
+            parser.error(
+                "Specify --survey for a built-in adapter, or --origin and --input for a local file."
+            )
+        if args.command == "sources" and (args.year is None) != bool(args.input):
+            parser.error(
+                "Specify a year for a built-in alert list or --input for a local catalog."
+            )
+        args.origin = args.origin or args.survey
     if any(group < 1 for group in args.group):
         parser.error("Group IDs must be positive integers.")
-    if args.command != "alerts":
+    if args.command != "sources":
         if args.survey:
             args.source = args.source.upper()
-        if not re.fullmatch(r"[0-9A-Za-z_.+-]+", args.source):
+        if not SOURCE_ID.fullmatch(args.source):
             parser.error("Invalid source ID.")
         if args.survey and (
             not re.fullmatch(r"[A-Z]{2}[0-9]{5,6}", args.source)
             or args.source[:2] not in PREFIXES[args.survey]
         ):
             parser.error("Source ID must match the selected survey.")
-    if args.command == "bagle" and args.service < 1:
+    if args.command == "analysis" and args.service < 1:
         parser.error("Analysis service ID must be positive.")
     if args.command == "photometry" and (
         args.exposure <= 0
@@ -459,7 +517,7 @@ def main(argv=None):
     ):
         parser.error("Exposure and instrument ID must be positive.")
     api = None
-    if not args.dry_run or args.command in {"photometry", "footprint", "literature"}:
+    if not args.dry_run or args.command in {"photometry", "footprint"}:
         token = os.getenv("SKYPORTAL_TOKEN")
         host = urlsplit(args.host or "")
         if not token or host.scheme not in {"http", "https"} or not host.hostname:
@@ -467,7 +525,7 @@ def main(argv=None):
         api = SkyPortalAPI(args.host, token)
     try:
         args.run(api, args)
-    except (OSError, ProviderRequestLimit, RuntimeError, ValueError) as error:
+    except (OSError, RuntimeError, ValueError) as error:
         parser.exit(1, f"{error}\n")
 
 
