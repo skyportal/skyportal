@@ -1,10 +1,12 @@
 import { useEffect, useMemo, useState } from "react";
 import { Controller, useForm, useWatch } from "react-hook-form";
+import CloseIcon from "@mui/icons-material/Close";
 import EditIcon from "@mui/icons-material/Edit";
 import Autocomplete from "@mui/material/Autocomplete";
 import Box from "@mui/material/Box";
 import Chip from "@mui/material/Chip";
 import IconButton from "@mui/material/IconButton";
+import InputAdornment from "@mui/material/InputAdornment";
 import Link from "@mui/material/Link";
 import TextField from "@mui/material/TextField";
 import Tooltip from "@mui/material/Tooltip";
@@ -88,7 +90,6 @@ const SourceMPCAssociation = ({
 
   const trimmed = newName.trim().replace(/\s+/g, " ");
   const edited = trimmed !== (name ?? "");
-  const editing = !name || editMode;
 
   const field = (key: "date" | "search_radius" | "limiting_magnitude") => {
     const { ref, ...rest } = register(key, {
@@ -189,24 +190,31 @@ const SourceMPCAssociation = ({
         title="MPC"
         closeLabel="Close"
         actions={
-          <Button
-            primary
-            onClick={handleSubmit(search)}
-            disabled={pending !== null}
-            data-testid="mpcSearchButton"
-          >
-            Search MPC
-          </Button>
+          name && (
+            <Button
+              primary
+              onClick={handleSubmit(search)}
+              disabled={pending !== null}
+              data-testid="mpcSearchButton"
+            >
+              Search MPC
+            </Button>
+          )
         }
       >
-        {editing ? (
+        {editMode ? (
           <Box sx={{ display: "flex", alignItems: "flex-start", gap: 1.5 }}>
             <TextField
               variant="standard"
               data-testid="updateMPCNameTextfield"
               placeholder="2010 RR154"
               error={!!nameError}
-              helperText={nameError || "Checked on the MPC before it is saved"}
+              helperText={
+                nameError ||
+                (trimmed
+                  ? "Checked on the MPC before it is saved"
+                  : "Save to remove the MPC name")
+              }
               value={newName}
               onChange={(e) => {
                 setNewName(e.target.value);
@@ -215,7 +223,25 @@ const SourceMPCAssociation = ({
               autoFocus
               fullWidth
               slotProps={{
-                input: { sx: { fontSize: "1.25rem", fontWeight: 600 } },
+                input: {
+                  sx: { fontSize: "1.25rem", fontWeight: 600 },
+                  endAdornment: newName && (
+                    <InputAdornment position="end">
+                      <IconButton
+                        size="small"
+                        aria-label="Clear the name"
+                        onClick={() => {
+                          setNewName("");
+                          setNameError("");
+                        }}
+                        data-testid="clearMPCNameButton"
+                        sx={{ color: "text.secondary" }}
+                      >
+                        <CloseIcon sx={{ fontSize: "1rem" }} />
+                      </IconButton>
+                    </InputAdornment>
+                  ),
+                },
                 htmlInput: { "aria-label": "MPC name" },
               }}
             />
@@ -223,24 +249,51 @@ const SourceMPCAssociation = ({
               primary
               size="small"
               sx={{ mt: 0.75, flexShrink: 0 }}
-              onClick={save}
-              disabled={pending !== null || !trimmed || !edited}
+              onClick={trimmed ? save : clear}
+              disabled={pending !== null || (!trimmed && !name) || !edited}
               data-testid="updateMPCNameSubmitButton"
             >
               {pending === "save" ? "Checking MPC" : "Save"}
             </Button>
-            {name && (
-              <Button
-                secondary
-                size="small"
-                sx={{ mt: 0.75, flexShrink: 0 }}
-                onClick={clear}
-                disabled={pending !== null}
-                data-testid="clearMPCNameButton"
-              >
-                Clear
-              </Button>
-            )}
+            <Button
+              secondary
+              size="small"
+              sx={{ mt: 0.75, flexShrink: 0 }}
+              onClick={() => {
+                setEditMode(false);
+                setNewName(name ?? "");
+                setNameError("");
+              }}
+              disabled={pending !== null}
+              data-testid="cancelMPCEditButton"
+            >
+              Cancel
+            </Button>
+          </Box>
+        ) : !name ? (
+          <Box sx={{ display: "flex", alignItems: "center", gap: 1.5 }}>
+            <Button
+              primary
+              onClick={handleSubmit(search)}
+              disabled={pending !== null}
+              data-testid="mpcSearchButton"
+            >
+              Search MPC
+            </Button>
+            <Link
+              component="button"
+              variant="body2"
+              underline="none"
+              onClick={() => setEditMode(true)}
+              data-testid="enterMPCNameButton"
+              sx={{
+                ml: "auto",
+                color: "text.secondary",
+                "&:hover": { color: "primary.main" },
+              }}
+            >
+              Enter name
+            </Link>
           </Box>
         ) : (
           <Box sx={{ display: "flex", alignItems: "center", gap: 0.5 }}>
