@@ -6,8 +6,9 @@ import React, {
   useRef,
   useState,
 } from "react";
+import PropTypes from "prop-types";
 import { useDispatch } from "react-redux";
-import { useLocation } from "react-router-dom";
+import { Link, useLocation, useSearchParams } from "react-router-dom";
 import { showNotification } from "baselayer/components/Notifications";
 import AddIcon from "@mui/icons-material/Add";
 import DeleteIcon from "@mui/icons-material/Delete";
@@ -26,13 +27,12 @@ import Grid from "@mui/material/Grid";
 import IconButton from "@mui/material/IconButton";
 import MenuItem from "@mui/material/MenuItem";
 import Stack from "@mui/material/Stack";
-import Tab from "@mui/material/Tab";
-import Tabs from "@mui/material/Tabs";
 import TextField from "@mui/material/TextField";
 import Tooltip from "@mui/material/Tooltip";
 import Typography from "@mui/material/Typography";
 import SourceExplorerTable from "./SourceExplorerTable";
 import Button from "../../Button";
+import { sourceAnnotationLocation } from "./sourceAnnotationLocation";
 
 const PRESETS_STORAGE_KEY = "mntleaf.sourceExplorer.presets";
 const BUILTIN_PRESET_NAME = "Long tE Events (Recent)";
@@ -153,15 +153,17 @@ function ensureColumnsSelected(currentColumns, columnsToAdd) {
   );
 }
 
-export default function SourceExplorerPage() {
+export default function SourceAnnotationPanel({ mode = "table" }) {
+  const isPlot = mode === "plot";
   const dispatch = useDispatch();
   const location = useLocation();
+  const [, setSearchParams] = useSearchParams();
+  const [initialSearch] = useState(location.search);
   const tableStateRef = useRef(initialTableState);
   const initializedRef = useRef(false);
   const tableRequestRef = useRef(0);
   const plotRequestRef = useRef(0);
 
-  const [tabIndex, setTabIndex] = useState(0);
   const [metadata, setMetadata] = useState(null);
   const [selectedColumns, setSelectedColumns] = useState([]);
   const [xColumn, setXColumn] = useState(null);
@@ -391,7 +393,7 @@ export default function SourceExplorerPage() {
     if (!metadata || initializedRef.current) {
       return;
     }
-    const searchParams = new URLSearchParams(location.search);
+    const searchParams = new URLSearchParams(initialSearch);
     const queryPresetName = searchParams.get("preset") || "";
     const queryColumns = searchParams.get("columns");
     const presetColumns = queryPresetName ? presets[queryPresetName] : null;
@@ -400,8 +402,8 @@ export default function SourceExplorerPage() {
       MICROLENSING_DEFAULT_COLUMNS,
     );
     const nextColumns =
-      presetColumns ||
       (queryColumns ? queryColumns.split(",").filter(Boolean) : null) ||
+      presetColumns ||
       microlensingColumns ||
       metadata.defaultTableColumns;
     const nextX = searchParams.get("x") || MICROLENSING_DEFAULT_PLOT.x;
@@ -434,12 +436,12 @@ export default function SourceExplorerPage() {
       logX: nextLogX,
       logY: nextLogY,
     });
-    setTabIndex(searchParams.get("tab") === "plot" ? 1 : 0);
     initializedRef.current = true;
-  }, [location.search, metadata, presets]);
+  }, [initialSearch, metadata, presets]);
 
   useEffect(() => {
     if (
+      isPlot ||
       !metadata ||
       !initializedRef.current ||
       selectedColumns.length === 0 ||
@@ -451,13 +453,13 @@ export default function SourceExplorerPage() {
       columns: selectedColumns,
       pageNumber: 1,
     });
-  }, [debouncedFilters, fetchTable, metadata, selectedColumns]);
+  }, [debouncedFilters, fetchTable, isPlot, metadata, selectedColumns]);
 
   useEffect(() => {
     if (
       !metadata ||
       !initializedRef.current ||
-      tabIndex !== 1 ||
+      !isPlot ||
       !appliedPlotConfig.xColumn ||
       !appliedPlotConfig.yColumn
     ) {
@@ -469,14 +471,11 @@ export default function SourceExplorerPage() {
     appliedPlotFilters,
     fetchPlot,
     metadata,
-    tabIndex,
+    isPlot,
     plotRefresh,
   ]);
 
-  useEffect(() => {
-    if (!metadata || !initializedRef.current) {
-      return;
-    }
+  const annotationSearch = useMemo(() => {
     const searchParams = new URLSearchParams();
     searchParams.set("columns", selectedColumns.join(","));
     if (xColumn) {
@@ -504,35 +503,49 @@ export default function SourceExplorerPage() {
     if (logY) {
       searchParams.set("logY", "true");
     }
-    if (tabIndex === 1) {
-      searchParams.set("tab", "plot");
-    }
-    const nextSearch = searchParams.toString();
-    const nextUrl = nextSearch
-      ? `${location.pathname}?${nextSearch}`
-      : location.pathname;
-    window.history.replaceState(window.history.state, "", nextUrl);
+    return searchParams.toString();
   }, [
     colorColumn,
-    location.pathname,
     logX,
     logY,
-    metadata,
     normalizedFilters,
     presetName,
     selectedColumns,
-    tabIndex,
     xColumn,
     xErrorColumn,
     yColumn,
     yErrorColumn,
   ]);
 
+  useEffect(() => {
+    if (!metadata || selectedColumns.length === 0) return;
+    const next = new URLSearchParams(annotationSearch);
+    next.set("view", "annotations");
+    const priorityMetricId = new URLSearchParams(location.search).get(
+      "priorityMetricId",
+    );
+    if (priorityMetricId) next.set("priorityMetricId", priorityMetricId);
+    if (next.toString() !== location.search.slice(1)) {
+      setSearchParams(next, { replace: true, preventScrollReset: true });
+    }
+  }, [
+    annotationSearch,
+    location.search,
+    metadata,
+    selectedColumns.length,
+    setSearchParams,
+  ]);
+
+  const otherView = sourceAnnotationLocation(
+    isPlot ? "table" : "plot",
+    annotationSearch,
+  );
+
   const handleRefresh = async () => {
     setRefreshing(true);
     try {
       await fetchMetadata(true);
-      dispatch(showNotification("Source Explorer refreshed"));
+      dispatch(showNotification("Source annotations refreshed"));
     } catch (error) {
       dispatch(showNotification(error.message, "error"));
     } finally {
@@ -570,7 +583,7 @@ export default function SourceExplorerPage() {
     setPlotAxisState({ xRange: null, yRange: null });
     setAppliedPlotConfig(nextPlotConfig);
     setAppliedPlotFilters(normalizedFilters);
-    dispatch(showNotification("Explorer defaults restored"));
+    dispatch(showNotification("Annotation defaults restored"));
   };
 
   const handleDownloadCsv = () => {
@@ -625,8 +638,9 @@ export default function SourceExplorerPage() {
       return;
     }
     if (name === BUILTIN_PRESET_NAME) {
-      setFilters(getRecentLongTeFilters());
-      setTabIndex(1);
+      const presetFilters = getRecentLongTeFilters();
+      setFilters(presetFilters);
+      if (isPlot) setAppliedPlotFilters(presetFilters);
     }
   };
 
@@ -668,43 +682,26 @@ export default function SourceExplorerPage() {
               }}
             >
               <Box>
-                <Typography variant="h4" gutterBottom>
-                  Source Explorer
+                <Typography variant="body2" color="text.secondary">
+                  {metadata?.totalRows.toLocaleString() ?? 0} accessible saved
+                  sources
                 </Typography>
-                <Typography
-                  variant="body2"
-                  color="text.secondary"
-                  sx={{ mt: 1 }}
-                >
-                  Choose visible columns to explore source properties and
-                  annotations, and edit or remove filters to change the sample.
-                  All filters must match; the table updates automatically.
-                  Choose plot axes and click Refresh Plot to apply your current
-                  filters and plot settings. Save column presets for reuse,
-                  download the filtered table as CSV, or click a source ID to
-                  open its source page. Refresh retrieves the latest source and
-                  annotation data. Shared URLs preserve your selected columns
-                  and filters.
-                </Typography>
-                <Typography
-                  variant="body2"
-                  color="text.secondary"
-                  sx={{ mt: 1 }}
-                >
-                  Cached rows: {metadata?.totalRows ?? 0}
-                  {metadata?.cachedAt ? ` • Updated ${metadata.cachedAt}` : ""}
-                </Typography>
+                <Link to={otherView}>
+                  {isPlot ? "Open filtered sources" : "Plot filtered sources"}
+                </Link>
               </Box>
               <Stack direction="row" spacing={1} flexWrap="wrap">
-                <Button
-                  secondary
-                  onClick={handleDownloadCsv}
-                  endIcon={<DownloadIcon />}
-                >
-                  Download CSV
-                </Button>
+                {!isPlot && (
+                  <Button
+                    secondary
+                    onClick={handleDownloadCsv}
+                    endIcon={<DownloadIcon />}
+                  >
+                    Download CSV
+                  </Button>
+                )}
                 <Button secondary onClick={handleResetDefaultParameters}>
-                  Refresh default parameters
+                  Restore defaults
                 </Button>
                 <Button
                   primary
@@ -725,126 +722,146 @@ export default function SourceExplorerPage() {
         <Card>
           <CardContent>
             <Grid container spacing={2}>
-              <Grid size={{ xs: 12, md: 4 }}>
-                <Autocomplete
-                  multiple
-                  options={metadata?.columns || []}
-                  value={selectedColumns}
-                  onChange={(_, values) => {
-                    setPresetName("");
-                    const deduped = Array.from(new Set(["obj_id", ...values]));
-                    setSelectedColumns(deduped);
-                  }}
-                  renderInput={(params) => (
-                    <TextField {...params} label="Visible table columns" />
-                  )}
-                />
-              </Grid>
-              <Grid size={{ xs: 12, md: 2 }}>
-                <Autocomplete
-                  options={numericColumns}
-                  value={xColumn}
-                  onChange={(_, value) => setXColumn(value)}
-                  renderInput={(params) => (
-                    <TextField {...params} label="Plot X column" />
-                  )}
-                />
-              </Grid>
-              <Grid size={{ xs: 12, md: 1 }}>
-                <Autocomplete
-                  options={errorOptions}
-                  value={xErrorColumn ?? BLANK_OPTION}
-                  onChange={(_, value) =>
-                    setXErrorColumn(
-                      value === BLANK_OPTION ? null : value || null,
-                    )
-                  }
-                  getOptionLabel={getDropdownOptionLabel}
-                  isOptionEqualToValue={(option, value) => option === value}
-                  renderOption={(props, option) => (
-                    <li {...props}>
-                      {option === BLANK_OPTION ? <span>&nbsp;</span> : option}
-                    </li>
-                  )}
-                  renderInput={(params) => (
-                    <TextField {...params} label="X error" />
-                  )}
-                />
-              </Grid>
-              <Grid size={{ xs: 12, md: 2 }}>
-                <Autocomplete
-                  options={numericColumns}
-                  value={yColumn}
-                  onChange={(_, value) => setYColumn(value)}
-                  renderInput={(params) => (
-                    <TextField {...params} label="Plot Y column" />
-                  )}
-                />
-              </Grid>
-              <Grid size={{ xs: 12, md: 1 }}>
-                <Autocomplete
-                  options={errorOptions}
-                  value={yErrorColumn ?? BLANK_OPTION}
-                  onChange={(_, value) =>
-                    setYErrorColumn(
-                      value === BLANK_OPTION ? null : value || null,
-                    )
-                  }
-                  getOptionLabel={getDropdownOptionLabel}
-                  isOptionEqualToValue={(option, value) => option === value}
-                  renderOption={(props, option) => (
-                    <li {...props}>
-                      {option === BLANK_OPTION ? <span>&nbsp;</span> : option}
-                    </li>
-                  )}
-                  renderInput={(params) => (
-                    <TextField {...params} label="Y error" />
-                  )}
-                />
-              </Grid>
-              <Grid size={{ xs: 12, md: 2 }}>
-                <Autocomplete
-                  options={colorOptions}
-                  value={colorColumn ?? BLANK_OPTION}
-                  onChange={(_, value) =>
-                    setColorColumn(
-                      value === BLANK_OPTION ? null : value || null,
-                    )
-                  }
-                  getOptionLabel={getDropdownOptionLabel}
-                  isOptionEqualToValue={(option, value) => option === value}
-                  renderOption={(props, option) => (
-                    <li {...props}>
-                      {option === BLANK_OPTION ? <span>&nbsp;</span> : option}
-                    </li>
-                  )}
-                  renderInput={(params) => (
-                    <TextField {...params} label="Color by" />
-                  )}
-                />
-              </Grid>
-              <Grid size={12}>
-                <Stack direction="row" spacing={2} flexWrap="wrap">
-                  <FormControlLabel
-                    control={
-                      <Checkbox
-                        checked={logX}
-                        onChange={(event) => setLogX(event.target.checked)}
-                      />
-                    }
-                    label="Log X"
+              {!isPlot && (
+                <Grid size={{ xs: 12, md: 4 }}>
+                  <Autocomplete
+                    multiple
+                    options={metadata?.columns || []}
+                    value={selectedColumns}
+                    onChange={(_, values) => {
+                      setPresetName("");
+                      const deduped = Array.from(
+                        new Set(["obj_id", ...values]),
+                      );
+                      setSelectedColumns(deduped);
+                    }}
+                    renderInput={(params) => (
+                      <TextField {...params} label="Visible table columns" />
+                    )}
                   />
-                  <FormControlLabel
-                    control={
-                      <Checkbox
-                        checked={logY}
-                        onChange={(event) => setLogY(event.target.checked)}
+                </Grid>
+              )}
+              {isPlot && (
+                <>
+                  <Grid size={{ xs: 12, md: 2 }}>
+                    <Autocomplete
+                      options={numericColumns}
+                      value={xColumn}
+                      onChange={(_, value) => setXColumn(value)}
+                      renderInput={(params) => (
+                        <TextField {...params} label="Plot X column" />
+                      )}
+                    />
+                  </Grid>
+                  <Grid size={{ xs: 12, md: 1 }}>
+                    <Autocomplete
+                      options={errorOptions}
+                      value={xErrorColumn ?? BLANK_OPTION}
+                      onChange={(_, value) =>
+                        setXErrorColumn(
+                          value === BLANK_OPTION ? null : value || null,
+                        )
+                      }
+                      getOptionLabel={getDropdownOptionLabel}
+                      isOptionEqualToValue={(option, value) => option === value}
+                      renderOption={(props, option) => (
+                        <li {...props}>
+                          {option === BLANK_OPTION ? (
+                            <span>&nbsp;</span>
+                          ) : (
+                            option
+                          )}
+                        </li>
+                      )}
+                      renderInput={(params) => (
+                        <TextField {...params} label="X error" />
+                      )}
+                    />
+                  </Grid>
+                  <Grid size={{ xs: 12, md: 2 }}>
+                    <Autocomplete
+                      options={numericColumns}
+                      value={yColumn}
+                      onChange={(_, value) => setYColumn(value)}
+                      renderInput={(params) => (
+                        <TextField {...params} label="Plot Y column" />
+                      )}
+                    />
+                  </Grid>
+                  <Grid size={{ xs: 12, md: 1 }}>
+                    <Autocomplete
+                      options={errorOptions}
+                      value={yErrorColumn ?? BLANK_OPTION}
+                      onChange={(_, value) =>
+                        setYErrorColumn(
+                          value === BLANK_OPTION ? null : value || null,
+                        )
+                      }
+                      getOptionLabel={getDropdownOptionLabel}
+                      isOptionEqualToValue={(option, value) => option === value}
+                      renderOption={(props, option) => (
+                        <li {...props}>
+                          {option === BLANK_OPTION ? (
+                            <span>&nbsp;</span>
+                          ) : (
+                            option
+                          )}
+                        </li>
+                      )}
+                      renderInput={(params) => (
+                        <TextField {...params} label="Y error" />
+                      )}
+                    />
+                  </Grid>
+                  <Grid size={{ xs: 12, md: 2 }}>
+                    <Autocomplete
+                      options={colorOptions}
+                      value={colorColumn ?? BLANK_OPTION}
+                      onChange={(_, value) =>
+                        setColorColumn(
+                          value === BLANK_OPTION ? null : value || null,
+                        )
+                      }
+                      getOptionLabel={getDropdownOptionLabel}
+                      isOptionEqualToValue={(option, value) => option === value}
+                      renderOption={(props, option) => (
+                        <li {...props}>
+                          {option === BLANK_OPTION ? (
+                            <span>&nbsp;</span>
+                          ) : (
+                            option
+                          )}
+                        </li>
+                      )}
+                      renderInput={(params) => (
+                        <TextField {...params} label="Color by" />
+                      )}
+                    />
+                  </Grid>
+                  <Grid size={12}>
+                    <Stack direction="row" spacing={2} flexWrap="wrap">
+                      <FormControlLabel
+                        control={
+                          <Checkbox
+                            checked={logX}
+                            onChange={(event) => setLogX(event.target.checked)}
+                          />
+                        }
+                        label="Log X"
                       />
-                    }
-                    label="Log Y"
-                  />
-                </Stack>
-              </Grid>
+                      <FormControlLabel
+                        control={
+                          <Checkbox
+                            checked={logY}
+                            onChange={(event) => setLogY(event.target.checked)}
+                          />
+                        }
+                        label="Log Y"
+                      />
+                    </Stack>
+                  </Grid>
+                </>
+              )}
               <Grid size={12}>
                 <Stack
                   direction="row"
@@ -854,7 +871,7 @@ export default function SourceExplorerPage() {
                 >
                   <TextField
                     select
-                    label="Explorer preset"
+                    label="Filter preset"
                     value={builtinPresetName}
                     onChange={(event) =>
                       handleApplyBuiltinPreset(event.target.value)
@@ -866,78 +883,86 @@ export default function SourceExplorerPage() {
                       {BUILTIN_PRESET_NAME}
                     </MenuItem>
                   </TextField>
-                  <Tooltip title="Refresh Plot applies the current axis, color, error-bar, log-scale, and filter settings to the scatter plot without changing the paginated table behavior.">
-                    <Button
-                      secondary
-                      onClick={handleRefreshPlot}
-                      endIcon={<RefreshIcon />}
-                    >
-                      Refresh Plot
-                    </Button>
-                  </Tooltip>
-                  <Tooltip title="Tip: zoom and pan in the scatter plot, tweak filters or color choices, then use Refresh Plot when you want the plot to catch up. Clicking a point opens that source in a new tab.">
-                    <IconButton size="small">
-                      <HelpOutlineIcon fontSize="small" />
-                    </IconButton>
-                  </Tooltip>
+                  {isPlot && (
+                    <>
+                      <Tooltip title="Refresh Plot applies the current axis, color, error-bar, log-scale, and filter settings to the scatter plot without changing the paginated table behavior.">
+                        <Button
+                          secondary
+                          onClick={handleRefreshPlot}
+                          endIcon={<RefreshIcon />}
+                        >
+                          Refresh Plot
+                        </Button>
+                      </Tooltip>
+                      <Tooltip title="Tip: zoom and pan in the scatter plot, tweak filters or color choices, then use Refresh Plot when you want the plot to catch up. Clicking a point opens that source in a new tab.">
+                        <IconButton size="small">
+                          <HelpOutlineIcon fontSize="small" />
+                        </IconButton>
+                      </Tooltip>
+                    </>
+                  )}
                 </Stack>
               </Grid>
-              <Grid size={12}>
-                <Typography variant="h6" gutterBottom>
-                  Column Presets
-                </Typography>
-                <Grid container spacing={2} alignItems="center">
-                  <Grid size={{ xs: 12, md: 3 }}>
-                    <TextField
-                      fullWidth
-                      label="Preset name"
-                      value={presetInput}
-                      onChange={(event) => setPresetInput(event.target.value)}
-                    />
-                  </Grid>
-                  <Grid size={{ xs: 12, md: 3 }}>
-                    <TextField
-                      fullWidth
-                      select
-                      label="Saved presets"
-                      value={presetName}
-                      onChange={(event) => handleLoadPreset(event.target.value)}
-                    >
-                      <MenuItem value="">None</MenuItem>
-                      {Object.keys(presets).map((name) => (
-                        <MenuItem key={name} value={name}>
-                          {name}
-                        </MenuItem>
-                      ))}
-                    </TextField>
-                  </Grid>
-                  <Grid size={{ xs: 12, md: 6 }}>
-                    <Stack
-                      direction="row"
-                      spacing={1}
-                      useFlexGap
-                      flexWrap="wrap"
-                    >
-                      <Button
-                        secondary
-                        onClick={handleSavePreset}
-                        endIcon={<SaveIcon />}
+              {!isPlot && (
+                <Grid size={12}>
+                  <Typography variant="h6" gutterBottom>
+                    Column Presets
+                  </Typography>
+                  <Grid container spacing={2} alignItems="center">
+                    <Grid size={{ xs: 12, md: 3 }}>
+                      <TextField
+                        fullWidth
+                        label="Preset name"
+                        value={presetInput}
+                        onChange={(event) => setPresetInput(event.target.value)}
+                      />
+                    </Grid>
+                    <Grid size={{ xs: 12, md: 3 }}>
+                      <TextField
+                        fullWidth
+                        select
+                        label="Saved presets"
+                        value={presetName}
+                        onChange={(event) =>
+                          handleLoadPreset(event.target.value)
+                        }
                       >
-                        Save preset
-                      </Button>
-                      <Button
-                        secondary
-                        onClick={() => handleLoadPreset(presetInput)}
+                        <MenuItem value="">None</MenuItem>
+                        {Object.keys(presets).map((name) => (
+                          <MenuItem key={name} value={name}>
+                            {name}
+                          </MenuItem>
+                        ))}
+                      </TextField>
+                    </Grid>
+                    <Grid size={{ xs: 12, md: 6 }}>
+                      <Stack
+                        direction="row"
+                        spacing={1}
+                        useFlexGap
+                        flexWrap="wrap"
                       >
-                        Load preset
-                      </Button>
-                      <Button secondary onClick={handleDeletePreset}>
-                        Delete preset
-                      </Button>
-                    </Stack>
+                        <Button
+                          secondary
+                          onClick={handleSavePreset}
+                          endIcon={<SaveIcon />}
+                        >
+                          Save preset
+                        </Button>
+                        <Button
+                          secondary
+                          onClick={() => handleLoadPreset(presetInput)}
+                        >
+                          Load preset
+                        </Button>
+                        <Button secondary onClick={handleDeletePreset}>
+                          Delete preset
+                        </Button>
+                      </Stack>
+                    </Grid>
                   </Grid>
                 </Grid>
-              </Grid>
+              )}
               <Grid size={12}>
                 <Typography variant="h6" gutterBottom>
                   Filters
@@ -1087,12 +1112,8 @@ export default function SourceExplorerPage() {
       <Grid size={12}>
         <Card>
           <CardContent>
-            <Tabs value={tabIndex} onChange={(_, value) => setTabIndex(value)}>
-              <Tab label="Table" />
-              <Tab label="Scatter Plot" />
-            </Tabs>
-            <Box sx={{ pt: 2 }}>
-              {tabIndex === 0 ? (
+            <Box>
+              {!isPlot ? (
                 loadingTable && tableState.data.length === 0 ? (
                   <Box sx={{ display: "flex", justifyContent: "center", p: 4 }}>
                     <CircularProgress />
@@ -1213,3 +1234,7 @@ export default function SourceExplorerPage() {
     </Grid>
   );
 }
+
+SourceAnnotationPanel.propTypes = {
+  mode: PropTypes.oneOf(["table", "plot"]),
+};

@@ -1,10 +1,14 @@
 # Microlensing workflows
 
-Open **Source Explorer** in the sidebar to filter and plot saved sources you
-can access and their group-visible annotations. The table supports sorting,
-column presets, shareable URLs, and CSV export. Microlensing columns use
-the first available value from BAGLE, OGLE, MOA, KMTNet, PRIME, or PUZLE. Select
-Roman membership and OGLE origin as filters to reproduce the MNTLEAF view.
+Open **Sources → Annotation columns** to combine filters on source fields and
+group-visible annotations. Choose which columns to display, save column
+presets, or export the matching rows as CSV. **Plot filtered sources** opens
+the same filters under **Source Statistics → Annotation plots**, where you
+can choose axes, colors, and error bars. Share either URL to share its settings.
+
+Microlensing columns use the first available value from BAGLE, OGLE, MOA,
+KMTNet, PRIME, or PUZLE. Select Roman membership and OGLE origin as filters to
+reproduce the MNTLEAF view.
 
 The source page has an **Astrometry** panel for a live Gaia DR3 counterpart,
 including separation, astrometric uncertainties, and the number of candidates
@@ -99,7 +103,7 @@ curated `posts` under `props`.
 ## Switching a MNTLEAF deployment to base SkyPortal
 
 Use the base application entry point and the base frontend. If your deployment
-overrides the route list, point `/source-explorer` at
-`source/explorer/SourceExplorerPage`. Keep your deployment's instrument and
-bandpass definitions, groups, taxonomy, and branding in its configuration.
+overrides the route list, use
+`source/explorer/SourceExplorerRedirect` for legacy `/source-explorer` links. Configure your deployment's instruments, bandpasses, groups, taxonomy,
+and branding as needed.
 The observation log reads the existing annotation documents directly.

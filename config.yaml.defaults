@@ -355,7 +355,7 @@ app:
       component: source/SourceList
       anonymous_ok: true
     - path: "/source-explorer"
-      component: source/explorer/SourceExplorerPage
+      component: source/explorer/SourceExplorerRedirect
     - path: "/source/:id"
       component: source/Source
       anonymous_ok: true
@@ -521,10 +521,6 @@ app:
           icon: Storage
           url: /sources
           anonymous_ok: true
-
-        - name: Source Explorer
-          icon: Insights
-          url: /source-explorer
 
         - name: Candidates
           icon: Search
