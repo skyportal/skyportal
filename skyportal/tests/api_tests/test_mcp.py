@@ -129,6 +129,8 @@ def test_mcp_tools_list(view_only_token):
         "get_sources",
         "read_skyportal_api",
         "search_skyportal_openapi",
+        "search_code",
+        "read_code",
         "post_source",
         "get_photometry",
         "post_photometry",

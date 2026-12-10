@@ -23,6 +23,7 @@ import time
 from urllib.parse import quote, urlencode, urlsplit
 
 import jsonschema
+import requests
 import sqlalchemy as sa
 from skyportal_py_models.brokers import (
     MAX_ALERT_POSITIONS_RADIUS_ARCSEC,
@@ -40,7 +41,7 @@ from ..enum_types import WEBHOOK_STATUS_TYPES
 from ..models.assistant import MCPAPIReadAudit
 from ..models.photometry import PHOT_DETECTION_THRESHOLD
 from ..openapi import public_reference, search_reference
-from ..utils import sso
+from ..utils import source_code, sso
 from ..utils.app import app_worker_urls, get_app_base_url
 from ..utils.broker_alerts import summarize_alerts
 from ..utils.gcn_circulars import compute_localization_offset
@@ -3504,6 +3505,79 @@ async def get_citing_papers(handler, args):
 async def search_skyportal_openapi(handler, args):
     document = await asyncio.to_thread(public_reference)
     return search_reference(document, args["query"], int(args.get("limit", 5)))
+
+
+_CODE_REPO = _prop(
+    "string",
+    "skyportal for the code this instance runs, boom for the latest BOOM release.",
+    enum=["skyportal", "boom"],
+)
+
+
+@tool(
+    "search_code",
+    "Search the source code of SkyPortal or BOOM, line by line, to find how "
+    "something works: what a page or the filter builder shows, how a value is "
+    "computed, what a field or a config key means. Returns matching lines with "
+    "their file and line number; read around them with read_code.",
+    {
+        "repo": _CODE_REPO,
+        "pattern": _prop(
+            "string",
+            "Regular expression or plain text, matched case-insensitively.",
+            minLength=2,
+            maxLength=200,
+        ),
+        "path": _prop(
+            "string",
+            "Only search under this file or directory, e.g. static/js/components "
+            "or src/alert.",
+        ),
+        "limit": _prop("integer", "Maximum matching lines.", minimum=1, maximum=100),
+    },
+    required=("repo", "pattern"),
+)
+async def search_code(handler, args):
+    try:
+        return await asyncio.to_thread(
+            source_code.search_code,
+            args["repo"],
+            args["pattern"],
+            args.get("path"),
+            int(args.get("limit", 30)),
+        )
+    except requests.RequestException as exc:
+        raise ToolError(f"Could not fetch the BOOM code: {exc}") from exc
+
+
+@tool(
+    "read_code",
+    "Read a file of SkyPortal or BOOM source code, with line numbers, or list "
+    "a directory. Use the paths search_code returns; an empty path lists the "
+    "top of the repository.",
+    {
+        "repo": _CODE_REPO,
+        "path": _prop("string", "File or directory path from the repository root."),
+        "start_line": _prop("integer", "First line to read.", minimum=1),
+        "line_count": _prop(
+            "integer", "Number of lines to read.", minimum=1, maximum=400
+        ),
+    },
+    required=("repo", "path"),
+)
+async def read_code(handler, args):
+    try:
+        return await asyncio.to_thread(
+            source_code.read_code,
+            args["repo"],
+            args["path"],
+            int(args.get("start_line", 1)),
+            int(args.get("line_count", 200)),
+        )
+    except FileNotFoundError as exc:
+        raise ToolError(f"{exc}; find paths with search_code.") from exc
+    except requests.RequestException as exc:
+        raise ToolError(f"Could not fetch the BOOM code: {exc}") from exc
 
 
 def _api_read_by_id(route, id_parameter, fields):
