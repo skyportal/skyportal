@@ -1083,6 +1083,7 @@ zygote:
     - spectral_cube_analysis_service
     - health_monitor
     - rspack
+    - status_server
 
 paper_corner:
   ads_token:
