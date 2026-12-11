@@ -294,11 +294,11 @@ async def send_observation_plan(
                     "Counterpart association no longer meets the campaign rule"
                 )
         if (
-            settings.get("across_visibility")
-            and arrow.get(observation_plan_request.payload["end_date"]).naive
-            <= utcnow_naive()
-        ):
-            raise ValueError("The ACROSS observing window has ended")
+            settings.get("check_observability") or settings.get("across_visibility")
+        ) and arrow.get(
+            observation_plan_request.payload["end_date"]
+        ).naive <= utcnow_naive():
+            raise ValueError("The observing window has ended")
 
     if observation_plan_request.status != "complete":
         raise ValueError(

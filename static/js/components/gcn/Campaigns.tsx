@@ -70,10 +70,10 @@ const Campaigns = ({ eventId }: { eventId: number }) => {
                   T0 + {step.start_minute}–{step.end_minute} min
                   {step.auto_send && " · Automatic facility submission"}
                   {step.counterpart &&
-                    ` · ${step.counterpart === "confirmed" ? "Confirmed counterpart" : "BOOM candidate"} required`}
+                    ` · ${step.counterpart === "confirmed" ? "Confirmed counterpart" : "Broker candidate"} required`}
                   {step.context?.counterpart &&
                     ` · Target ${step.context.counterpart.obj_id}`}
-                  {step.across_visibility && " · ACROSS feasibility"}
+                  {step.check_observability && " · Observability check"}
                   {step.start_after && ` · After ${step.start_after} observes`}
                   {step.fallback_for && ` · Fallback for ${step.fallback_for}`}
                   {step.cancel_if_observed &&

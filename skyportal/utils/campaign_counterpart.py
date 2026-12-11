@@ -12,14 +12,14 @@ from ..models import (
 )
 
 
-def boom_counterpart(
+def broker_counterpart(
     session, filter_ids, group_id, dateobs, localization_id, confirmed=False
 ):
     if not filter_ids:
         return None
     statuses = ("confirmed",) if confirmed else ("confirmed", "pending")
     result = session.execute(
-        sa.select(Candidate, GcnEventObj, Obj)
+        sa.select(Candidate, GcnEventObj, Obj, Broker.id)
         .select_from(Candidate)
         .join(Filter, Filter.id == Candidate.filter_id)
         .join(Broker, Broker.id == Filter.broker_id)
@@ -28,7 +28,6 @@ def boom_counterpart(
         .where(
             Filter.id.in_(filter_ids),
             Filter.group_id == group_id,
-            Broker.broker_classname == "BOOMBROKER",
             Broker.active.is_(True),
             GcnEventObj.dateobs == dateobs,
             GcnEventObj.status.in_(statuses),
@@ -50,10 +49,11 @@ def boom_counterpart(
     ).first()
     if result is None:
         return None
-    candidate, association, obj = result
+    candidate, association, obj, broker_id = result
     return {
         "obj_id": obj.id,
         "candidate_id": candidate.id,
+        "broker_id": broker_id,
         "filter_id": candidate.filter_id,
         "association_id": association.id,
         "status": association.status,

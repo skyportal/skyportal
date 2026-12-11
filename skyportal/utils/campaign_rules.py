@@ -1,7 +1,7 @@
 from math import isfinite
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import AliasChoices, BaseModel, ConfigDict, Field, model_validator
 
 GW_PHASES = {"prompt": (0, 60), "search": (60, 1440), "characterization": (1440, 20160)}
 
@@ -15,7 +15,10 @@ class GwTriggerCriteria(CampaignInput):
     max_distance_mpc: float | None = Field(default=300, gt=0, allow_inf_nan=False)
     min_has_ns: float = Field(default=0.5, gt=0, le=1)
     require_grb: bool = False
-    require_boom_match: bool = False
+    require_broker_match: bool = Field(
+        default=False,
+        validation_alias=AliasChoices("require_broker_match", "require_boom_match"),
+    )
 
 
 class CampaignStepInput(CampaignInput):
@@ -27,7 +30,10 @@ class CampaignStepInput(CampaignInput):
     payload: dict
     auto_send: bool = False
     counterpart: Literal["candidate", "confirmed"] | None = None
-    across_visibility: bool = False
+    check_observability: bool = Field(
+        default=False,
+        validation_alias=AliasChoices("check_observability", "across_visibility"),
+    )
     start_after: str | None = None
     cancel_if_observed: str | None = None
     fallback_for: str | None = None
@@ -38,8 +44,8 @@ class CampaignStepInput(CampaignInput):
             raise ValueError("The default template marker is reserved")
         if not 0 <= self.start_minute < self.end_minute:
             raise ValueError("Step windows require a nonnegative start before the end")
-        if self.across_visibility and not self.counterpart:
-            raise ValueError("ACROSS feasibility requires a counterpart target")
+        if self.check_observability and not self.counterpart:
+            raise ValueError("Observability checks require a counterpart target")
         if self.counterpart and (
             self.payload.get("scheduler", "gwemopt") != "gwemopt"
             or self.payload.get("schedule_strategy") != "tiling"
@@ -55,8 +61,10 @@ class CampaignPlanInput(CampaignInput):
     enabled: bool = True
     trigger_type: Literal["gw"] = "gw"
     criteria: GwTriggerCriteria = Field(default_factory=GwTriggerCriteria)
-    boom_filter_ids: list[Annotated[int, Field(gt=0)]] = Field(
-        default_factory=list, max_length=30
+    broker_filter_ids: list[Annotated[int, Field(gt=0)]] = Field(
+        default_factory=list,
+        max_length=30,
+        validation_alias=AliasChoices("broker_filter_ids", "boom_filter_ids"),
     )
     steps: list[CampaignStepInput] = Field(default_factory=list, max_length=30)
 
@@ -65,11 +73,11 @@ class CampaignPlanInput(CampaignInput):
         if self.enabled and not self.steps:
             raise ValueError("An enabled plan requires at least one step")
         if (
-            self.criteria.require_boom_match
+            self.criteria.require_broker_match
             or any(step.counterpart for step in self.steps)
-        ) and not self.boom_filter_ids:
+        ) and not self.broker_filter_ids:
             raise ValueError(
-                "BOOM activation and counterpart steps require boom_filter_ids"
+                "Broker activation and counterpart steps require broker_filter_ids"
             )
         seen = set()
         for step in self.steps:

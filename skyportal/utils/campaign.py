@@ -22,8 +22,7 @@ from ..models import (
     ObservationPlanRequest,
     User,
 )
-from .across import campaign_window
-from .campaign_counterpart import boom_counterpart, fields_covering_counterpart
+from .campaign_counterpart import broker_counterpart, fields_covering_counterpart
 from .campaign_rules import (
     TERMINAL_STEPS,
     CampaignStepInput,
@@ -31,6 +30,7 @@ from .campaign_rules import (
 )
 from .gw_campaign_trigger import discover_gw_campaigns
 from .naive_datetime import utcnow_naive
+from .target_visibility import observability_inputs, observability_window
 
 log = make_log("campaign")
 SUBMITTED = {"submitted", "submitted to telescope queue"}
@@ -118,12 +118,12 @@ def create_step_request(session, campaign, row, step, operator, now):
     end = campaign.event.dateobs + timedelta(minutes=step.end_minute)
     context = row.context or {}
     start = now
-    window = context.get("across", {}).get("window")
+    window = (context.get("visibility") or context.get("across") or {}).get("window")
     if window:
         start = max(now, datetime.fromisoformat(window[0]))
         end = min(end, datetime.fromisoformat(window[1]))
         if end <= start:
-            raise ValueError("ACROSS observing window ended")
+            raise ValueError("Observing window ended")
     payload = plan_payload(step, start, end, f"campaign-{campaign.id}-{step.key}")
     if "field_ids" in context:
         payload["field_ids"] = context["field_ids"]
@@ -142,16 +142,18 @@ def create_step_request(session, campaign, row, step, operator, now):
 
 
 def prepare_counterpart(session, campaign, row, step, now, allow_check):
-    counterpart = boom_counterpart(
+    counterpart = broker_counterpart(
         session,
-        campaign.plan.definition.get("boom_filter_ids"),
+        campaign.plan.definition.get(
+            "broker_filter_ids", campaign.plan.definition.get("boom_filter_ids")
+        ),
         campaign.group_id,
         campaign.event.dateobs,
         campaign.localization_id,
         confirmed=step.counterpart == "confirmed",
     )
     if counterpart is None:
-        row.message = "Waiting for a BOOM counterpart match"
+        row.message = "Waiting for a broker counterpart match"
         return False, None
 
     allocation = session.get(Allocation, step.allocation_id)
@@ -174,29 +176,33 @@ def prepare_counterpart(session, campaign, row, step, now, allow_check):
     context = row.context or {}
     previous = context.get("counterpart", {})
     check = (
-        context.get("across", {})
+        context.get("visibility", {})
         if previous.get("obj_id") == counterpart["obj_id"]
         and (previous.get("ra"), previous.get("dec"))
         == (counterpart["ra"], counterpart["dec"])
         else {}
     )
-    row.context = {"counterpart": counterpart, "field_ids": field_ids, "across": check}
-    if not step.across_visibility:
+    row.context = {
+        "counterpart": counterpart,
+        "field_ids": field_ids,
+        "visibility": check,
+    }
+    if not step.check_observability:
         row.message = None
         return True, None
 
-    instrument_id = allocation.instrument.across_id
-    if not instrument_id:
+    inputs = observability_inputs(allocation.instrument)
+    if inputs is None:
         row.state, row.message = (
             "failed",
-            "ACROSS instrument mapping is no longer available",
+            "No ACROSS mapping or fixed ground site available",
         )
         return False, None
     window = check.get("window")
     if (
         window
         and datetime.fromisoformat(window[1]) > now
-        and check.get("instrument_id") == instrument_id
+        and check.get("inputs") == inputs
     ):
         row.message = None
         return True, None
@@ -210,26 +216,27 @@ def prepare_counterpart(session, campaign, row, step, now, allow_check):
     requested_at = now.isoformat()
     row.context = {
         **row.context,
-        "across": {"requested_at": requested_at, "instrument_id": instrument_id},
+        "visibility": {"requested_at": requested_at, "inputs": inputs},
     }
-    row.message = "Checking ACROSS visibility and published schedule"
+    row.message = "Checking target observability"
     return False, (
         "visibility",
         row.id,
         {
             "requested_at": requested_at,
-            "instrument_id": instrument_id,
+            "inputs": inputs,
             "ra": counterpart["ra"],
             "dec": counterpart["dec"],
             "start": now,
             "end": campaign.event.dateobs + timedelta(minutes=step.end_minute),
             "duration_seconds": step.payload.get("exposure_time", 0),
+            "max_airmass": step.payload.get("maximum_airmass"),
         },
     )
 
 
 async def fetch_step_visibility(params):
-    return await campaign_window(
+    return await observability_window(
         **{key: value for key, value in params.items() if key != "requested_at"}
     )
 
@@ -239,20 +246,22 @@ def finish_visibility_check(session, row_id, params, window, failed):
     if row is None or row.state != "waiting":
         return
     context = row.context or {}
-    check = context.get("across", {})
+    check = context.get("visibility", {})
     if check.get("requested_at") != params["requested_at"]:
         return
     if failed:
-        row.message = "ACROSS feasibility unavailable. Waiting to retry."
+        row.message = "Observability check unavailable. Waiting to retry."
     elif window is None:
         row.state, row.message = (
             "failed",
-            "No visible window outside the published schedule",
+            "No visible window outside the published schedule"
+            if "across_id" in params["inputs"]
+            else "No visible window at the ground site",
         )
     else:
         row.context = {
             **context,
-            "across": {
+            "visibility": {
                 **check,
                 "window": [t.replace(tzinfo=None).isoformat() for t in window],
             },

@@ -16,7 +16,7 @@ export interface Campaign {
     end_minute: number;
     auto_send: boolean;
     counterpart: "candidate" | "confirmed" | null;
-    across_visibility: boolean;
+    check_observability: boolean;
     context: { counterpart?: { obj_id: string } } | null;
     start_after: string | null;
     fallback_for: string | null;

@@ -2,33 +2,27 @@ import asyncio
 from datetime import UTC, datetime, timedelta, timezone
 
 import aiohttp
-import numpy as np
 import sqlalchemy as sa
-from astropy import time as ap_time
 from tornado.ioloop import IOLoop
 
 from baselayer.app.access import auth_or_token
-from baselayer.app.env import load_env
 
 from ....models import Instrument, Obj, Telescope
 from ....utils.across import (
     ACROSS_TIMEOUT,
-    DEFAULT_MIN_VIS,
     across_datetime,
     visibility_windows,
 )
 from ....utils.parse import get_list_typed
+from ....utils.target_visibility import (
+    GROUND_MAX_AIRMASS,
+    ground_site,
+    ground_visibility_windows,
+)
 from ...base import BaseHandler
-
-env, cfg = load_env()
 
 MAX_TELESCOPES = 8
 MAX_WINDOW_DAYS = 14  # long windows time out on the ACROSS side
-
-# Ground visibility (astroplan): source below the airmass limit at night,
-# matching the airmass/hours-below panels so the two agree.
-GROUND_MAX_AIRMASS = float(cfg.get("misc.hours_below_airmass_threshold", 2.9) or 2.9)
-GROUND_STEP_MINUTES = 10
 
 
 def _merge(intervals):
@@ -92,70 +86,6 @@ def _joint_windows(single):
         }
         for b, e in current
     ]
-
-
-def _compute_ground_windows(telescopes, ra, dec, begin, end):
-    """Blocking astroplan visibility (source above GROUND_MIN_ALTITUDE at night)
-    for ground telescopes, over a time grid. Runs in a thread executor.
-    Returns {telescope_id: {"windows": [...], "error": str|None}}."""
-    import astropy.units as u
-    from astroplan import (
-        AirmassConstraint,
-        AtNightConstraint,
-        FixedTarget,
-        Observer,
-        is_event_observable,
-    )
-    from astropy.coordinates import SkyCoord
-
-    target = FixedTarget(coord=SkyCoord(ra * u.deg, dec * u.deg))
-    n_steps = int((end - begin).total_seconds() / (GROUND_STEP_MINUTES * 60)) + 1
-    times = ap_time.Time(begin) + np.arange(n_steps) * GROUND_STEP_MINUTES * u.min
-    grid = [t.replace(tzinfo=None) for t in times.datetime]
-    # Airmass below the site limit while the Sun is down, matching the airmass
-    # panels (AtNightConstraint default: Sun below the horizon).
-    constraints = [
-        AirmassConstraint(max=GROUND_MAX_AIRMASS),
-        AtNightConstraint(),
-    ]
-
-    out = {}
-    for tel in telescopes:
-        try:
-            observer = Observer(
-                longitude=tel["lon"] * u.deg,
-                latitude=tel["lat"] * u.deg,
-                elevation=(tel["elevation"] or 0.0) * u.m,
-            )
-            mask = is_event_observable(constraints, observer, target, times=times)[0]
-            windows = []
-            run_start = None
-            for i, ok in enumerate(mask):
-                if ok and run_start is None:
-                    run_start = grid[i]
-                elif not ok and run_start is not None:
-                    run_end = grid[i - 1]
-                    windows.append((run_start, run_end))
-                    run_start = None
-            if run_start is not None:
-                windows.append((run_start, grid[-1]))
-            out[tel["id"]] = {
-                "windows": [
-                    {
-                        "begin": b.isoformat(),
-                        "end": e.isoformat(),
-                        "duration_hr": (e - b).total_seconds() / 3600.0,
-                        "start_reason": "Airmass/night",
-                        "end_reason": "Airmass/night",
-                    }
-                    for b, e in windows
-                    if (e - b).total_seconds() >= DEFAULT_MIN_VIS
-                ],
-                "error": None,
-            }
-        except Exception as e:
-            out[tel["id"]] = {"windows": [], "error": str(e)}
-    return out
 
 
 class AcrossInstrumentsHandler(BaseHandler):
@@ -302,16 +232,8 @@ class AcrossJointVisibilityHandler(BaseHandler):
                 across_inst = next((i for i in tel.instruments if i.across_id), None)
                 if across_inst is not None:
                     space.append((tel, across_inst.across_id))
-                elif tel.fixed_location and tel.lat is not None and tel.lon is not None:
-                    ground.append(
-                        {
-                            "id": tel.id,
-                            "name": tel.nickname or tel.name,
-                            "lat": tel.lat,
-                            "lon": tel.lon,
-                            "elevation": tel.elevation,
-                        }
-                    )
+                elif site := ground_site(tel):
+                    ground.append(site)
             # preserve request order with a name/kind lookup
             order = {tid: idx for idx, tid in enumerate(telescope_ids)}
             names = {tel.id: (tel.nickname or tel.name) for tel in telescopes}
@@ -334,7 +256,7 @@ class AcrossJointVisibilityHandler(BaseHandler):
             # Ground (astroplan, in executor) and space (ACROSS HTTP) in parallel.
             ground_future = (
                 IOLoop.current().run_in_executor(
-                    None, _compute_ground_windows, ground, ra, dec, begin, end
+                    None, ground_visibility_windows, ground, ra, dec, begin, end
                 )
                 if ground
                 else None
