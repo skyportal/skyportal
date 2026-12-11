@@ -47,6 +47,9 @@ function downloadPhotometryToCsv(data, filename) {
   const isFloat = (x) =>
     typeof x === "number" && Number.isFinite(x) && Math.floor(x) !== x;
 
+  const replacer = (key, value) =>
+    key === "magsys" && value === null ? "ab" : value;
+
   const csv_data = [
     headers.join(","),
     ...photometry.map((element) =>
@@ -55,7 +58,7 @@ function downloadPhotometryToCsv(data, filename) {
           if (isFloat(element[header])) {
             return element[header].toFixed(header === "mjd" ? 8 : 2);
           }
-          return element[header];
+          return replacer(header, element[header]);
         })
         .join(","),
     ),
