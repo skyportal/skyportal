@@ -6,7 +6,6 @@ import urllib
 from datetime import timedelta
 
 import aiohttp
-import astropy
 import numpy as np
 import pandas as pd
 import requests
@@ -307,6 +306,58 @@ class ZTFRequest:
         return json_data
 
 
+def _parse_forced_photometry(content):
+    from ..models.photometry import PHOT_ZP
+    from ..models.schema import PHOT_DETECTION_THRESHOLD
+
+    df = ascii.read(content, header_start=0, data_start=1, comment="#").to_pandas()
+    df.columns = df.columns.str.replace(",", "")
+    columns = {
+        "jd": "mjd",
+        "forcediffimflux": "flux",
+        "forcediffimfluxunc": "fluxerr",
+        "diffmaglim": "limiting_mag",
+        "zpdiff": "zp",
+    }
+    if not {*columns, "filter", "procstatus"}.issubset(df.columns):
+        raise ValueError("Missing expected column")
+
+    df = df.loc[df["procstatus"].astype(str).str.strip() == "0"].rename(columns=columns)
+    for name in columns.values():
+        df[name] = (
+            pd.to_numeric(df[name], errors="coerce")
+            .astype(float)
+            .replace([np.inf, -np.inf], np.nan)
+        )
+
+    measured = df["flux"].notna() & (df["fluxerr"] > 0) & df["zp"].notna()
+    df = df.loc[df["mjd"].notna() & (measured | df["limiting_mag"].notna())].copy()
+    unmeasured = ~measured.reindex(df.index)
+    # A reported depth can still represent an epoch without a usable flux.
+    df.loc[unmeasured, "flux"] = np.nan
+    df.loc[unmeasured, "zp"] = PHOT_ZP
+    df.loc[unmeasured, "fluxerr"] = (
+        10 ** (-0.4 * (df.loc[unmeasured, "limiting_mag"] - PHOT_ZP))
+        / PHOT_DETECTION_THRESHOLD
+    )
+
+    df["mjd"] = Time(df["mjd"], format="jd").mjd
+    df["filter"] = df["filter"].str.replace("_", "").str.lower()
+    payload = (
+        df[[*columns.values(), "filter"]]
+        .astype(object)
+        .where(lambda frame: frame.notna(), None)
+        .to_dict(orient="list")
+    )
+    if "rfid" in df:
+        rfid = pd.to_numeric(df["rfid"], errors="coerce")
+        payload["altdata"] = [
+            {"rfid": int(value)} if np.isfinite(value) and value > 0 else {}
+            for value in rfid
+        ]
+    return payload
+
+
 def commit_photometry(
     url,
     altdata,
@@ -352,68 +403,7 @@ def commit_photometry(
                 altdata["ipac_http_user"], altdata["ipac_http_password"]
             ),
         )
-        df = ascii.read(
-            r.content.decode(), header_start=0, data_start=1, comment="#"
-        ).to_pandas()
-
-        df.columns = df.columns.str.replace(",", "")
-        desired_columns = {
-            "jd",
-            "forcediffimflux",
-            "forcediffimfluxunc",
-            "diffmaglim",
-            "zpdiff",
-            "filter",
-            "procstatus",
-        }
-        if not desired_columns.issubset(set(df.columns)):
-            raise ValueError("Missing expected column")
-
-        # filter on the procstatus, only keeping data where procstatus = 0
-        valid_index = [
-            i for i, x in enumerate(df["procstatus"]) if str(x).strip() == "0"
-        ]
-        df = df.iloc[valid_index]
-        df.drop(columns=["procstatus"], inplace=True)
-
-        df.rename(
-            columns={"diffmaglim": "limiting_mag"},
-            inplace=True,
-        )
-        df = df.replace({"null": np.nan})
-        df["mjd"] = astropy.time.Time(df["jd"], format="jd").mjd
-        df["filter"] = df["filter"].str.replace("_", "")
-        df["filter"] = df["filter"].str.lower()
-        df = df.astype({"forcediffimflux": "float64", "forcediffimfluxunc": "float64"})
-
-        df["mag"] = df["zpdiff"] - 2.5 * np.log10(df["forcediffimflux"])
-        df["magerr"] = 1.0857 * df["forcediffimfluxunc"] / df["forcediffimflux"]
-
-        snr = df["forcediffimflux"] / df["forcediffimfluxunc"] < 3
-        df.loc[snr, "mag"] = None
-        df.loc[snr, "magerr"] = None
-
-        iszero = df["forcediffimfluxunc"] == 0.0
-        df.loc[iszero, "mag"] = None
-        df.loc[iszero, "magerr"] = None
-
-        isnan = np.isnan(df["forcediffimflux"])
-        df.loc[isnan, "mag"] = None
-        df.loc[isnan, "magerr"] = None
-
-        df = df.replace({np.nan: None})
-
-        drop_columns = list(
-            set(df.columns.values)
-            - {"mjd", "ra", "dec", "mag", "magerr", "limiting_mag", "filter"}
-        )
-
-        df.drop(
-            columns=drop_columns,
-            inplace=True,
-        )
-        df["magsys"] = "ab"
-        df["origin"] = "fp"
+        photometry = _parse_forced_photometry(r.content.decode())
 
         # data is visible to the group attached to the allocation
         # as well as to any of the allocation's default share groups
@@ -430,14 +420,16 @@ def commit_photometry(
                     )
                 )
             ),
-            **df.to_dict(orient="list"),
+            "magsys": "ab",
+            "origin": "fp",
+            **photometry,
         }
 
         import asyncio
 
         from skyportal.handlers.api.photometry import commit_external_photometry
 
-        if len(df.index) > 0:
+        if photometry["mjd"]:
             # add_external_photometry is async; bridge to it from this sync
             # facility worker. The request's obj is already saved, so the
             # bridge's separate session sees it.
@@ -447,6 +439,7 @@ def commit_photometry(
                     user_id,
                     duplicates=duplicates,
                     refresh=True,
+                    update_flux=True,
                 )
             )
             if ids is None:

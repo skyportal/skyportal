@@ -84,6 +84,12 @@ import { getValidationStatus } from "../photometry/PhotometryValidation";
 import { SsoPoint } from "./ssoTransforms";
 import ScatterPlotIcon from "@mui/icons-material/ScatterPlot";
 import CornerPlot from "./CornerPlot";
+import {
+  binPhotometryInTime,
+  binnedPhotometryMagnitude,
+  fluxToMagnitude,
+  magnitudeToFlux,
+} from "./photometryTimeBins";
 import RemovableChip from "../RemovableChip";
 import SearchableSelectWidget from "../SearchableSelectWidget";
 
@@ -165,6 +171,24 @@ const FLUX_UNIT_FACTORS: Record<string, number> = {
   mJy: 1e-3,
   Jy: 1e-6,
 };
+
+const TIME_BIN_OPTIONS = [
+  { value: 0, label: "Off" },
+  { value: 1, label: "1 min" },
+  { value: 5, label: "5 min" },
+  { value: 15, label: "15 min" },
+  { value: 60, label: "1 hr" },
+  { value: 360, label: "6 hr" },
+  { value: 1440, label: "1 day" },
+  { value: 4320, label: "3 days" },
+  { value: 10080, label: "7 days" },
+  { value: 43200, label: "30 days" },
+  { value: 129600, label: "90 days" },
+  { value: 525600, label: "365 days" },
+] as const;
+
+const getTimeBin = (index: number) =>
+  TIME_BIN_OPTIONS[index] ?? TIME_BIN_OPTIONS[0];
 
 const CADENCE_SIZE_SCALE: Record<string, number> = {
   "1s": 0.4,
@@ -801,6 +825,8 @@ const PhotometryPlot = ({
   const [displayXAxisInlog, setDisplayXAxisInlog] = useState(false);
   const [displayFluxAxisInLog, setDisplayFluxAxisInLog] = useState(false);
   const [fluxUnit, setFluxUnit] = useState<string>("µJy");
+  const [timeBinIndex, setTimeBinIndex] = useState(0);
+  const timeBin = getTimeBin(timeBinIndex);
   const [showNonDetections, setShowNonDetections] = useState(true);
   const [showForcedPhotometry, setshowForcedPhotometry] = useState(true);
   // A measurement below this is shown as an upper limit unless asked for.
@@ -867,9 +893,13 @@ const PhotometryPlot = ({
         newPoint.sec_since_t0 = newPoint.mjd - t0!;
       }
       if (newPoint.mag !== null) {
-        newPoint.flux = 10 ** (-0.4 * (newPoint.mag - PHOT_ZP));
-        newPoint.fluxerr =
-          (newPoint.magerr / (2.5 / Math.log(10))) * newPoint.flux;
+        const measurement = magnitudeToFlux(
+          newPoint.mag,
+          newPoint.magerr,
+          PHOT_ZP,
+        );
+        newPoint.flux = measurement.flux;
+        newPoint.fluxerr = measurement.error;
         newPoint.snr = newPoint.flux / newPoint.fluxerr;
         if (newPoint.snr < 0) {
           newPoint.snr = null;
@@ -982,7 +1012,7 @@ const PhotometryPlot = ({
         <br>Limiting Mag: ${
           newPoint.limiting_mag ? newPoint.limiting_mag.toFixed(3) : "NaN"
         }
-        <br>${fluxLabel}: ${fluxToShow ? fluxToShow.toFixed(3) : "NaN"}
+        <br>${fluxLabel}: ${Number.isFinite(fluxToShow) ? fluxToShow.toFixed(3) : "NaN"}
       `;
       if (
         newPoint.mag ||
@@ -1180,11 +1210,6 @@ const PhotometryPlot = ({
             plotType === "flux" && showNegativeFluxValue
               ? point.measuredFlux !== null && point.measuredFlux !== undefined
               : point.mag !== null;
-          const detections = groupedPhotometry[key].filter(isMeasurement);
-          const upperLimits = groupedPhotometry[key].filter(
-            (point: any) => !isMeasurement(point),
-          );
-
           const cadence = groupedPhotometry[key][0].origin;
           const greyed = isGreyed(cadence);
           // TEMPORARY: until we have a mapper for each sncosmo filter, we force the color to be black
@@ -1209,9 +1234,108 @@ const PhotometryPlot = ({
             isRadioFilter(groupedPhotometry[key][0].filter);
           const onRadioPanel = radio && photometryStats.hasOptical;
           const inMag = plotType === "mag" && !radio;
+          const showSignedFlux = plotType === "flux" && showNegativeFluxValue;
+          const plottedPoints = binPhotometryInTime<any>(
+            groupedPhotometry[key],
+            timeBin.value,
+            // Legend labels can merge distinct instruments or truncate origins.
+            (point) =>
+              JSON.stringify([
+                point.obj_id,
+                point.instrument_id ?? getPhotometryInstrumentLabel(point),
+                point.filter,
+                point.origin,
+                point.magsys,
+                point.altdata?.rfid,
+              ]),
+            (point) => {
+              const unitScale = inMag ? 1 : (FLUX_UNIT_FACTORS[fluxUnit] ?? 1);
+              const forced = ["fp", "alert_fp"].includes(point.origin);
+              if (
+                forced &&
+                Number.isFinite(point.measuredFlux) &&
+                point.measuredFluxerr > 0
+              ) {
+                const extinctionScale = showExtinctionCorrectionValue
+                  ? 10 ** (0.4 * (point.extinction ?? 0))
+                  : 1;
+                return {
+                  flux: point.measuredFlux * extinctionScale * unitScale,
+                  error: point.measuredFluxerr * extinctionScale * unitScale,
+                };
+              }
+              if (!isMeasurement(point)) return { flux: NaN, error: NaN };
+              if (inMag) {
+                return magnitudeToFlux(
+                  point.magDisplay ?? point.mag,
+                  point.magerr,
+                  PHOT_ZP,
+                );
+              }
+              if (showExtinctionCorrectionValue && point.flux_corr != null) {
+                // The API returns corrected flux on the stored AB scale.
+                const zpScale =
+                  10 ** (-0.4 * ((point.zp ?? PHOT_ZP) - PHOT_ZP));
+                const extinctionScale = 10 ** (0.4 * point.extinction);
+                return {
+                  flux: point.fluxDisplay,
+                  error:
+                    (point.measuredFluxerr / zpScale) *
+                    extinctionScale *
+                    unitScale,
+                };
+              }
+              return {
+                flux: point.fluxDisplay ?? point.flux,
+                error: point.fluxerr,
+              };
+            },
+            (point, mjd, flux, error, count) => {
+              const magnitude = binnedPhotometryMagnitude(
+                flux,
+                error,
+                PHOT_ZP,
+                showLowSignificance ? 0 : LOW_SIGNIFICANCE_SNR,
+              );
+              const isLimit = !showSignedFlux && !magnitude;
+              const limitFlux = 5 * error;
+              const limitingMag = fluxToMagnitude(
+                limitFlux,
+                error,
+                PHOT_ZP,
+              ).value;
+              const label = inMag ? "Magnitude" : `Flux (${fluxUnit})`;
+              const value = inMag ? magnitude?.value : flux;
+              const uncertainty = inMag ? magnitude?.uncertainty : error;
+              const limit = inMag ? limitingMag : limitFlux;
+              const summary = isLimit
+                ? `5σ upper limit (${label}): ${limit.toPrecision(5)}`
+                : `${label}: ${value?.toPrecision(5)} ± ${uncertainty?.toPrecision(3)}`;
+              return {
+                ...point,
+                id: null,
+                altdata: null,
+                mjd,
+                sec_since_t0:
+                  t0 && displayXAxisInlog ? daysToSec(mjd - t0) : undefined,
+                measuredFlux: flux,
+                mag: magnitude?.value ?? null,
+                magDisplay: magnitude?.value ?? null,
+                fluxDisplay: isLimit ? limitFlux : flux,
+                limiting_mag: limitingMag,
+                magerr: magnitude?.uncertainty ?? null,
+                fluxerr: error,
+                text: `MJD: ${mjd.toFixed(6)}<br>${count} measurements in a ${timeBin.label} bin<br>${summary}`,
+              };
+            },
+          );
+          const detections = plottedPoints.filter(isMeasurement);
+          const upperLimits = plottedPoints.filter(
+            (point) => !isMeasurement(point),
+          );
 
           const detectionisFP =
-            detections?.length > 0 &&
+            detections.length > 0 &&
             ["fp", "alert_fp"].includes(detections[0].origin);
 
           const upperLimitisFP =
@@ -1643,11 +1767,39 @@ const PhotometryPlot = ({
     photStatsArg: any,
     dm_value: any,
     showExtinctionCorrectionValue: any,
+    traces: any[],
   ): any => {
     const photStats_value =
       plotType === "mag" ? withModelFitRanges(photStatsArg) : photStatsArg;
     const radioOnly = photStats_value.hasRadio && !photStats_value.hasOptical;
     const newLayouts: any = {};
+    const magnitudeAxis =
+      plotType === "period" || (plotType === "mag" && !radioOnly);
+    const axisStats = magnitudeAxis
+      ? photStats_value.mag
+      : photStats_value.flux;
+    const range = [...axisStats.range];
+    if (timeBin.value && plotType !== "period") {
+      for (const trace of traces) {
+        if (
+          !["detections", "upperLimits"].includes(trace.dataType) ||
+          trace.yaxis === "y3" ||
+          trace.visible === false
+        )
+          continue;
+        trace.y.forEach((value: number, index: number) => {
+          if (!Number.isFinite(value)) return;
+          const error = trace.error_y?.array[index] ?? 0;
+          if (magnitudeAxis) {
+            range[0] = Math.max(range[0], value + error + 0.1);
+            range[1] = Math.min(range[1], value - error - 0.1);
+          } else {
+            range[0] = Math.min(range[0], value - error);
+            range[1] = Math.max(range[1], value + error);
+          }
+        });
+      }
+    }
     if (plotType === "mag" || plotType === "flux") {
       if (t0 && displayXAxisInlog) {
         newLayouts.xaxis = {
@@ -1726,7 +1878,7 @@ const PhotometryPlot = ({
       };
     }
 
-    if (plotType === "period" || (plotType === "mag" && !radioOnly)) {
+    if (magnitudeAxis) {
       const magLabel = showExtinctionCorrectionValue
         ? magsys.toUpperCase().concat(" Mag (Extinction-Corrected)")
         : magsys.toUpperCase().concat(" Mag");
@@ -1734,7 +1886,7 @@ const PhotometryPlot = ({
         title: {
           text: magLabel,
         },
-        range: [...photStats_value.mag.range],
+        range,
         zeroline: false,
         ...BASE_LAYOUT,
         ...axisTheme,
@@ -1744,10 +1896,7 @@ const PhotometryPlot = ({
           title: {
             text: "m - DM",
           },
-          range: [
-            photStats_value.mag.range[0] - dm_value,
-            photStats_value.mag.range[1] - dm_value,
-          ],
+          range: [range[0] - dm_value, range[1] - dm_value],
           overlaying: "y",
           side: "right",
           showgrid: false,
@@ -1771,7 +1920,7 @@ const PhotometryPlot = ({
               : "Flux"
           } (${fluxUnit})`;
       if (displayFluxAxisInLog) {
-        const [fluxMin, fluxMax] = photStats_value.flux.range;
+        const [fluxMin, fluxMax] = range;
         // A log axis can't show non-positive flux, so clamp the lower bound.
         const lo = fluxMin > 0 ? fluxMin : fluxMax / 1e4;
         newLayouts.yaxis = {
@@ -1792,10 +1941,10 @@ const PhotometryPlot = ({
           },
           range: radioOnly
             ? [
-                Math.min(0, photStats_value.flux.min),
-                photStats_value.flux.max * 1.1,
+                Math.min(0, timeBin.value ? range[0] : axisStats.min),
+                Math.max(axisStats.max * 1.1, timeBin.value ? range[1] : 0),
               ]
-            : [...photStats_value.flux.range],
+            : range,
           ...BASE_LAYOUT,
           ...axisTheme,
         };
@@ -1969,6 +2118,7 @@ const PhotometryPlot = ({
         newPhotStats,
         dm,
         showExtinctionCorrection,
+        traces,
       );
       setLayouts((current: any) =>
         userZoomed.current
@@ -1989,6 +2139,7 @@ const PhotometryPlot = ({
     displayFluxAxisInLog,
     fluxUnit,
     showOnlyValidated,
+    timeBin,
     shownModelFits,
     showLowSignificance,
     showNegativeFlux,
@@ -2053,6 +2204,7 @@ const PhotometryPlot = ({
         photStats,
         dm,
         showExtinctionCorrection,
+        traces,
       );
       setLayouts(newLayouts);
     }
@@ -2065,6 +2217,7 @@ const PhotometryPlot = ({
         photStats,
         dm,
         showExtinctionCorrection,
+        plotData || [],
       );
       setLayouts(newLayouts);
       setLayoutRevision((revision) => revision + 1);
@@ -2799,6 +2952,23 @@ const PhotometryPlot = ({
         )}
         {/* The rest drive the mag/flux/period plots only. */}
         <div style={{ display: isSolarSystemTab ? "none" : "contents" }}>
+          {(tabIndex === 0 || tabIndex === 1) && (
+            <div className={classes.gridItemWide}>
+              <Typography id="photometry-time-bin">
+                Time bin: {timeBin.label}
+              </Typography>
+              <Slider
+                aria-labelledby="photometry-time-bin"
+                getAriaValueText={(index) => getTimeBin(index).label}
+                valueLabelFormat={(index) => getTimeBin(index).label}
+                valueLabelDisplay="auto"
+                value={timeBinIndex}
+                min={0}
+                max={TIME_BIN_OPTIONS.length - 1}
+                onChange={(_event, index) => setTimeBinIndex(Number(index))}
+              />
+            </div>
+          )}
           <div className={classes.gridItem} style={{ columnGap: 0 }}>
             <div
               style={{ display: "flex", gap: "0.25rem", alignItems: "center" }}

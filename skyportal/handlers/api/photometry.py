@@ -1888,7 +1888,9 @@ async def add_external_photometry(
         return None, None
 
 
-async def commit_external_photometry(data, user_id, duplicates="update", refresh=False):
+async def commit_external_photometry(
+    data, user_id, duplicates="update", refresh=False, *, update_flux=False
+):
     """Sync-to-async bridge for ``add_external_photometry``.
 
     Opens its own ``async_plain_session_factory()`` session, re-loads the
@@ -1907,7 +1909,7 @@ async def commit_external_photometry(data, user_id, duplicates="update", refresh
         only the id.
     duplicates : {"error", "ignore", "update"}
         Forwarded to ``add_external_photometry``.
-    refresh : bool
+    refresh, update_flux : bool
         Forwarded to ``add_external_photometry``.
 
     Returns
@@ -1920,7 +1922,12 @@ async def commit_external_photometry(data, user_id, duplicates="update", refresh
     async with baselayer_models.async_plain_session_factory() as async_session:
         user = await async_session.get(User, user_id)
         ids, _ = await add_external_photometry(
-            data, user, async_session, duplicates=duplicates, refresh=refresh
+            data,
+            user,
+            async_session,
+            duplicates=duplicates,
+            refresh=refresh,
+            update_flux=update_flux,
         )
         return ids
 

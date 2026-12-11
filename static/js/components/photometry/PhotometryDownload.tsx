@@ -37,6 +37,8 @@ const DEFAULT_COLUMN_ORDER = [
   "origin",
   "flux",
   "fluxerr",
+  "zp",
+  "rfid",
   "flux_corr",
   "ra",
   "dec",
@@ -59,6 +61,7 @@ const DEFAULT_COLUMNS = [
   "instrument_name",
   "flux",
   "fluxerr",
+  "rfid",
   "flux_corr",
 ];
 
@@ -115,6 +118,7 @@ const PhotometryDownload = ({
       ...(t0 != null ? ["t-t0"] : []),
       "flux",
       "fluxerr",
+      ...(data.some((phot) => phot.altdata?.rfid != null) ? ["rfid"] : []),
     ];
     const filteredKeys = allKeys.filter(
       (key) => !["groups", "obj_id", "validations"].includes(key),
@@ -291,9 +295,11 @@ const PhotometryDownload = ({
               case "streams":
                 return streamsData;
               case "flux":
-                return fluxValue;
+                return phot.flux === undefined ? fluxValue : phot.flux;
               case "fluxerr":
-                return fluxerrValue;
+                return phot.fluxerr === undefined ? fluxerrValue : phot.fluxerr;
+              case "rfid":
+                return phot.altdata?.rfid;
               case "snr":
                 return phot.snr;
               case "utc":

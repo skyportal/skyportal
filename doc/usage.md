@@ -89,6 +89,25 @@ status, data = api(
 
 - Classifications can be modified and deleted with the `PUT` and `DELETE` requests, respectively. These requests require the integer classification ID provided by the `GET` request. Both requests are made to the endpoint `'classification/{classification_id}'`.
 
+## Binning photometry in time
+
+On a source's photometry plot, use **Time bin** in the magnitude or flux view
+to combine measurements over a fixed duration. Each source, instrument,
+filter, and origin is binned separately. The plot uses an inverse-variance
+weighted mean in flux and shows the propagated one-sigma uncertainty.
+Hover over a combined point to see how many measurements contributed.
+
+When binning is on, forced photometry contributes every signed flux measurement
+with a valid uncertainty, including measurements below 3σ. ZTF points with
+different reference images are stacked separately when the reference IDs are
+available. The plot applies the detection threshold to the combined flux and
+shows a 5σ upper limit for a bin below the threshold. Upper-limit-only records
+stay at their original times.
+
+In the flux view, **Show negative flux** displays signed flux values, including
+the values of bins below the detection threshold. Choose **Off** to return to
+individual measurements. Binning changes only the plot.
+
 ## Important Makefile targets
 
 Run `make` to get a list of Makefile targets. Here are some commonly
