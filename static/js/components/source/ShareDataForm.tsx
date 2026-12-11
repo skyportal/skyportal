@@ -10,6 +10,7 @@ import DialogContent from "@mui/material/DialogContent";
 import Grid from "@mui/material/Grid";
 import Box from "@mui/material/Box";
 import Paper from "@mui/material/Paper";
+import Chip from "@mui/material/Chip";
 import DeleteIcon from "@mui/icons-material/Delete";
 import GetAppIcon from "@mui/icons-material/GetApp";
 import KeyboardArrowDownIcon from "@mui/icons-material/KeyboardArrowDown";
@@ -40,7 +41,10 @@ import {
   useDeleteSpectrumMutation,
   useLazyFetchSpectrumOriginalFileQuery,
 } from "../../ducks/spectra";
-import { useShareDataMutation } from "../../ducks/source";
+import {
+  useShareDataMutation,
+  useUnsharePhotometryMutation,
+} from "../../ducks/source";
 import { useGetGroupsQuery } from "../../ducks/groups";
 import { useGetProfileQuery } from "../../ducks/profile";
 
@@ -225,6 +229,7 @@ interface ShareDataFormProps {
 const ShareDataForm = ({ route }: ShareDataFormProps) => {
   const dispatch = useAppDispatch();
   const [shareData] = useShareDataMutation();
+  const [unsharePhotometry] = useUnsharePhotometryMutation();
   const [selectedPhotRows, setSelectedPhotRows] = useState<any[]>([]);
   const [selectedSpecRows, setSelectedSpecRows] = useState<any[]>([]);
   const [openedSpecRows, setOpenedSpecRows] = useState<any[]>([]);
@@ -275,8 +280,18 @@ const ShareDataForm = ({ route }: ShareDataFormProps) => {
       limiting_mag: Number(phot.limiting_mag).toFixed(2),
       instrument: phot.instrument_name,
       filter: phot.filter,
-      groups: groupNames(phot),
+      // Keep the raw array so the Groups column can render a chip per group.
+      groups: phot.groups ?? [],
     }));
+
+  const onUnshare = async (photometryID: number, groupID: number) => {
+    try {
+      await unsharePhotometry({ photometryID, groupID }).unwrap();
+      dispatch(showNotification("Group removed from photometry."));
+    } catch {
+      // error notification handled by the baseQuery
+    }
+  };
 
   const specRows = (spectra ?? []).map((spec: any) => ({
     ...spec,
@@ -308,7 +323,25 @@ const ShareDataForm = ({ route }: ShareDataFormProps) => {
       field: "groups",
       headerName: "Currently visible to",
       flex: 2,
-      minWidth: 150,
+      minWidth: 200,
+      sortable: false,
+      filterable: false,
+      renderCell: ({ row }: any) => (
+        <Box sx={{ display: "flex", flexWrap: "wrap", gap: "4px", py: 0.5 }}>
+          {row.groups.map((group: any) => (
+            <Chip
+              key={group.id}
+              label={group.name}
+              size="small"
+              onDelete={
+                row.groups.length > 1
+                  ? () => onUnshare(row.id, group.id)
+                  : undefined
+              }
+            />
+          ))}
+        </Box>
+      ),
     },
   ];
 

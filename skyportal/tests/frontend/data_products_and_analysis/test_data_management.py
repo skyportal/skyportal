@@ -21,12 +21,17 @@ def test_share_data(
     page.locator('//*[text()="Submit"]').first.click()
     expect(page.locator('//*[text()="Data successfully shared"]').first).to_be_visible()
 
-    groups_str = ", ".join([public_group.name, public_group2.name])
-    groups_str_alt = ", ".join([public_group2.name, public_group.name])
+    # Groups cell renders an MUI Chip per group; assert both labels are present.
+    row = page.locator('//div[@data-rowindex="0"]')
     expect(
-        page.locator(f"//div[text()='{groups_str}']")
-        .or_(page.locator(f"//div[text()='{groups_str_alt}']"))
-        .first
+        row.locator(
+            f'//span[contains(@class, "MuiChip-label") and text()="{public_group.name}"]'
+        ).first
+    ).to_be_visible()
+    expect(
+        row.locator(
+            f'//span[contains(@class, "MuiChip-label") and text()="{public_group2.name}"]'
+        ).first
     ).to_be_visible()
 
 

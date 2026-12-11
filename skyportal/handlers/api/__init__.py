@@ -85,7 +85,11 @@ from .data_access_request import (
     DuplicateSchedulingHandler,
     ScheduledObservationsHandler,
 )
-from .data_sharing import BulkDataShareHandler, SpectrumGroupsHandler
+from .data_sharing import (
+    BulkDataShareHandler,
+    PhotometryGroupsHandler,
+    SpectrumGroupsHandler,
+)
 from .db_stats import StatsHandler, StatsHistoryHandler
 from .deployment import DeploymentHandler, InstanceManagerHandler
 from .discussion import (

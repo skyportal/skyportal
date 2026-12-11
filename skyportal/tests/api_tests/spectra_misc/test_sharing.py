@@ -374,3 +374,172 @@ def test_can_share_photometry_limited_to_own_groups(
     )
     assert status == 200
     assert data["status"] == "success"
+
+
+def _share_photometry_with(token, photometry_id, group_id):
+    status, data = api(
+        "POST",
+        "sharing",
+        data={"photometryIDs": [photometry_id], "groupIDs": [group_id]},
+        token=token,
+    )
+    assert status == 200, data
+
+
+def test_owner_can_unshare_photometry(
+    upload_data_token_two_groups,
+    public_source_two_groups,
+    public_group,
+    public_group2,
+    view_only_token,
+    ztf_camera,
+):
+    photometry_id = _upload_photometry(
+        upload_data_token_two_groups,
+        public_source_two_groups.id,
+        public_group2.id,
+        ztf_camera.id,
+    )
+    _share_photometry_with(upload_data_token_two_groups, photometry_id, public_group.id)
+
+    # view_only_token is in public_group only; it can see the point via that share.
+    status, data = api(
+        "GET", f"photometry/{photometry_id}?format=flux", token=view_only_token
+    )
+    assert status == 200
+
+    status, data = api(
+        "DELETE",
+        f"photometry/{photometry_id}/groups/{public_group.id}",
+        token=upload_data_token_two_groups,
+    )
+    assert status == 200, data
+    assert data["status"] == "success"
+
+    status, data = api(
+        "GET", f"photometry/{photometry_id}?format=flux", token=view_only_token
+    )
+    assert status == 400
+
+
+def test_unshare_refuses_last_group(
+    upload_data_token, public_source, public_group, ztf_camera
+):
+    photometry_id = _upload_photometry(
+        upload_data_token, public_source.id, public_group.id, ztf_camera.id
+    )
+
+    # Uploads auto-attach the owner's single-user group; peel it off first.
+    status, data = api(
+        "GET", f"photometry/{photometry_id}?format=flux", token=upload_data_token
+    )
+    assert status == 200
+    attached_group_ids = [g["id"] for g in data["data"]["groups"]]
+    for gid in attached_group_ids:
+        if gid == public_group.id:
+            continue
+        status, _ = api(
+            "DELETE",
+            f"photometry/{photometry_id}/groups/{gid}",
+            token=upload_data_token,
+        )
+        assert status == 200
+
+    status, data = api(
+        "DELETE",
+        f"photometry/{photometry_id}/groups/{public_group.id}",
+        token=upload_data_token,
+    )
+    assert status == 400
+    assert "only group" in data["message"].lower()
+
+
+def test_unshare_absent_group_is_idempotent(
+    upload_data_token, public_source, public_group, public_group2, ztf_camera
+):
+    photometry_id = _upload_photometry(
+        upload_data_token, public_source.id, public_group.id, ztf_camera.id
+    )
+    status, data = api(
+        "DELETE",
+        f"photometry/{photometry_id}/groups/{public_group2.id}",
+        token=upload_data_token,
+    )
+    assert status == 200
+    assert "not on this photometry" in data["data"]["message"]
+
+
+def test_non_owner_cannot_unshare_without_can_share(
+    upload_data_token,
+    upload_data_token_two_groups,
+    public_source,
+    public_group,
+    public_group2,
+    ztf_camera,
+):
+    photometry_id = _upload_photometry(
+        upload_data_token, public_source.id, public_group.id, ztf_camera.id
+    )
+    _share_photometry_with(upload_data_token, photometry_id, public_group2.id)
+
+    # upload_data_token_two_groups is a member of public_group2 but not the owner
+    # and has no can_share_photometry on any of the point's groups.
+    status, data = api(
+        "DELETE",
+        f"photometry/{photometry_id}/groups/{public_group2.id}",
+        token=upload_data_token_two_groups,
+    )
+    assert status == 400
+    assert "sharing rights" in data["message"].lower()
+
+
+def test_can_share_photometry_grants_unshare(
+    upload_data_token,
+    upload_data_token_two_groups,
+    user_two_groups,
+    super_admin_token,
+    public_source,
+    public_group,
+    public_group2,
+    ztf_camera,
+):
+    photometry_id = _upload_photometry(
+        upload_data_token, public_source.id, public_group.id, ztf_camera.id
+    )
+    _share_photometry_with(upload_data_token, photometry_id, public_group2.id)
+
+    status, data = api(
+        "PATCH",
+        f"groups/{public_group.id}/users",
+        data={"userID": user_two_groups.id, "canSharePhotometry": True},
+        token=super_admin_token,
+    )
+    assert status == 200
+
+    status, data = api(
+        "DELETE",
+        f"photometry/{photometry_id}/groups/{public_group2.id}",
+        token=upload_data_token_two_groups,
+    )
+    assert status == 200, data
+
+
+def test_system_admin_can_unshare_unowned_photometry(
+    upload_data_token,
+    super_admin_token,
+    public_source,
+    public_group,
+    public_group2,
+    ztf_camera,
+):
+    photometry_id = _upload_photometry(
+        upload_data_token, public_source.id, public_group.id, ztf_camera.id
+    )
+    _share_photometry_with(upload_data_token, photometry_id, public_group2.id)
+
+    status, data = api(
+        "DELETE",
+        f"photometry/{photometry_id}/groups/{public_group2.id}",
+        token=super_admin_token,
+    )
+    assert status == 200, data

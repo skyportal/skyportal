@@ -15704,6 +15704,58 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/photometry/{photometry_id}/groups/{group_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Remove a group from a photometry point
+         * @description <b>Permission(s) required:</b> <em>Upload data (or System admin)</em><br><br>Revoke a single group's access to one photometry point. Mirrors the
+         *     share path's permission model: the owner, a system admin, or a user
+         *     with ``can_share_photometry`` in one of the point's current groups
+         *     may unshare. Refuses to remove the point's only group.
+         */
+        delete: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    photometry_id: string;
+                    group_id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Success"];
+                    };
+                };
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/photometry/{photometry_id}": {
         parameters: {
             query?: never;
