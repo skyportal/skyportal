@@ -176,25 +176,27 @@ def test_observationplan_request(
         ).first
     ).to_be_visible()
 
-    status, data = api("GET", "observation_plan", token=super_admin_token)
+    status, data = api(
+        "GET",
+        "observation_plan",
+        params={"dateobs": dateobs, "instrumentID": instrument_id},
+        token=super_admin_token,
+    )
     assert status == 200
-
-    observation_plan_request_id = data["data"]["requests"][-1]["observation_plans"][0][
-        "observation_plan_request_id"
-    ]
-    page.locator(
-        f'//div[contains(@data-testid, "{instrument_name}_observationplanRequestsTable")]//button[normalize-space(.)="Download"]'
-    ).first.click()
-    page.locator(
-        f'//a[contains(@data-testid, "gcnRequest_{observation_plan_request_id}")]'
-    ).first.click()
+    (request,) = data["data"]["requests"]
+    observation_plan_request_id = request["id"]
+    download_button = page.get_by_test_id(
+        f"{instrument_name}_observationplanRequestsTable"
+    ).get_by_role("button", name="Download", exact=True)
+    # Firefox can lose pointer clicks when the virtualized grid moves focus.
+    expect(download_button).to_be_visible()
+    download_button.dispatch_event("click")
+    page.get_by_test_id(f"gcnRequest_{observation_plan_request_id}").click()
     page.locator(
         f'//button[contains(@data-testid, "treasuremapRequest_{observation_plan_request_id}")]'
     ).first.click()
-    page.locator(
-        f'//div[contains(@data-testid, "{instrument_name}_observationplanRequestsTable")]//button[normalize-space(.)="Download"]'
-    ).first.click()
-    page.locator('//li[contains(., "ZTF compatible")]').first.click()
+    download_button.dispatch_event("click")
+    page.get_by_role("menuitem", name="ZTF compatible").click()
     page.locator(
         f'//button[contains(@data-testid, "addObservingRunButton_{observation_plan_request_id}")]'
     ).first.click()
