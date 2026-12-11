@@ -1167,6 +1167,8 @@ RESENT_FLUX_TOLERANCE = 0.01
 
 
 def _resent_distance(posted, p):
+    if pd.isna(p.flux) and not pd.isna(posted["flux"]):
+        return np.inf
     if pd.isna(posted["flux"]) != pd.isna(p.flux):
         return None
     scale = max(abs(posted["fluxerr"]), abs(p.fluxerr))
@@ -1729,7 +1731,8 @@ async def add_external_photometry(
         With ``duplicates="update"``, a posted point whose object, instrument,
         origin, mjd and filter match a stored point, with a flux and error within
         ``RESENT_FLUX_TOLERANCE`` of its error, overwrites them instead of being
-        inserted beside it. For brokers that recompute the flux of points they
+        inserted beside it, and a stored upper limit at that epoch takes the
+        posted measurement. For brokers that recompute the flux of points they
         already sent.
     """
     if duplicates not in ["error", "ignore", "update"]:
@@ -1888,7 +1891,9 @@ async def add_external_photometry(
         return None, None
 
 
-async def commit_external_photometry(data, user_id, duplicates="update", refresh=False):
+async def commit_external_photometry(
+    data, user_id, duplicates="update", refresh=False, *, update_flux=False
+):
     """Sync-to-async bridge for ``add_external_photometry``.
 
     Opens its own ``async_plain_session_factory()`` session, re-loads the
@@ -1907,7 +1912,7 @@ async def commit_external_photometry(data, user_id, duplicates="update", refresh
         only the id.
     duplicates : {"error", "ignore", "update"}
         Forwarded to ``add_external_photometry``.
-    refresh : bool
+    refresh, update_flux : bool
         Forwarded to ``add_external_photometry``.
 
     Returns
@@ -1920,7 +1925,12 @@ async def commit_external_photometry(data, user_id, duplicates="update", refresh
     async with baselayer_models.async_plain_session_factory() as async_session:
         user = await async_session.get(User, user_id)
         ids, _ = await add_external_photometry(
-            data, user, async_session, duplicates=duplicates, refresh=refresh
+            data,
+            user,
+            async_session,
+            duplicates=duplicates,
+            refresh=refresh,
+            update_flux=update_flux,
         )
         return ids
 

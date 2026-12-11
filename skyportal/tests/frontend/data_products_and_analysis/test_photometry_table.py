@@ -36,6 +36,7 @@ ALL_PHOTOMETRY_COLUMNS = DEFAULT_PHOTOMETRY_COLUMNS + [
     "snr",
     "streams",
     "utc",
+    "zp",
 ]
 
 
@@ -101,7 +102,7 @@ def test_download_photometry_table_default(page, super_admin_user, public_source
         phot = public_source.photometry[0].to_dict()
         assert csv_data[0]["filter"] == phot["filter"]
         assert int(csv_data[0]["id"]) == phot["id"]
-        assert float(csv_data[0]["flux"]) - phot["flux"] < 0.001
+        assert float(csv_data[0]["flux"]) == pytest.approx(phot["flux"], abs=0.001)
     finally:
         os.remove(file_path)
 
@@ -136,7 +137,7 @@ def test_download_photometry_table_all(page, super_admin_user, public_source):
         phot = public_source.photometry[0].to_dict()
         assert csv_data[0]["filter"] == phot["filter"]
         assert int(csv_data[0]["id"]) == phot["id"]
-        assert float(csv_data[0]["flux"]) - phot["flux"] < 0.001
+        assert float(csv_data[0]["flux"]) == pytest.approx(phot["flux"], abs=0.001)
         phot_utc = Time(phot["mjd"], format="mjd")
         assert datetime.fromisoformat(
             csv_data[0]["utc"][:-1] + "+00:00"
