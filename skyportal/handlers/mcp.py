@@ -2628,19 +2628,34 @@ async def get_broker_filter(handler, args):
         path += f"/{filter_id}"
     record = await handler.api("GET", path, query=args)
     if filter_id is not None and isinstance(record, dict):
-        # Ingestion reads the autosave column; altdata.autoSave is never read.
-        if isinstance(record.get("altdata"), dict):
-            record["altdata"].pop("autoSave", None)
         # Every pipeline at once outgrows the result budget, which then drops them all.
         active = record.get("active_fid")
+        fids = []
         for version in record.get("fv") or []:
-            if isinstance(version, dict) and version.get("fid") != active:
-                version.pop("pipeline", None)
+            if isinstance(version, dict):
+                fids.append(version.get("fid"))
+                if version.get("fid") != active:
+                    version.pop("pipeline", None)
         record["filters"] = [
             version
             for version in record.get("filters") or []
             if isinstance(version, dict) and version.get("fid") == active
         ]
+        altdata = record.get("altdata")
+        if isinstance(altdata, dict):
+            # Ingestion reads the autosave column; altdata.autoSave is never read.
+            altdata.pop("autoSave", None)
+            altdata.pop("filters", None)
+            boom = altdata.get("boom")
+            if (
+                isinstance(boom, dict)
+                and isinstance(boom.get("versions"), dict)
+                and active in fids
+            ):
+                kept = set(fids[fids.index(active) :])
+                boom["versions"] = {
+                    fid: note for fid, note in boom["versions"].items() if fid in kept
+                }
         broker = await handler.api("GET", f"/api/brokers/{broker_id}")
         record["broker"] = {
             "name": broker.get("name"),
