@@ -313,19 +313,19 @@ const Reminders = ({
     { field: "text", headerName: "Text", flex: 1, minWidth: 160 },
     {
       field: "next_reminder",
-      headerName: "Next Reminder (UTC)",
+      headerName: "Next (UTC)",
       flex: 1,
       minWidth: 180,
     },
     {
       field: "number_of_reminders",
-      headerName: "Number of Reminders",
+      headerName: "Remaining",
       flex: 1,
       minWidth: 160,
     },
     {
       field: "reminder_delay",
-      headerName: "Reminder Delay",
+      headerName: "Every",
       flex: 1,
       minWidth: 140,
       valueFormatter: (value: number) => {

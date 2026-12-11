@@ -104,6 +104,7 @@ const CustomGroupsWidget = ({
         {group.label}
       </span>
     )}
+    size="medium"
     fullWidth
   />
 );

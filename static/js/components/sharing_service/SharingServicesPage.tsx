@@ -1049,7 +1049,12 @@ const SharingServicesPage = () => {
               <BugReportIcon sx={{ color: "orange" }} />
             </Tooltip>
           )}
-          <Typography variant="body1">{row.name}</Typography>
+          <Typography
+            variant="body1"
+            sx={{ minWidth: 0, overflowWrap: "anywhere" }}
+          >
+            {row.name}
+          </Typography>
         </Box>
       ),
     },

@@ -214,7 +214,7 @@ const AllocationTable = ({
     },
     {
       field: "instrument_name",
-      headerName: "Instrument Name",
+      headerName: "Instrument",
       flex: 1,
       minWidth: 150,
       filterable: false,
@@ -223,7 +223,7 @@ const AllocationTable = ({
     },
     telescopeInfo && {
       field: "telescope_name",
-      headerName: "Telescope Nickname",
+      headerName: "Telescope",
       flex: 1,
       minWidth: 150,
       filterable: false,

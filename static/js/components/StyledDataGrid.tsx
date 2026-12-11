@@ -35,8 +35,12 @@ const baseSx = (theme: any) => ({
   borderRadius: 1,
   overflow: "hidden",
   "& .MuiDataGrid-cell": {
-    padding: "0.5rem 0.75rem",
+    paddingInline: "0.75rem",
     borderColor: theme.palette.divider,
+  },
+  "& .MuiDataGrid-row--dynamicHeight > .MuiDataGrid-cell": {
+    paddingBlock: "0.5rem",
+    alignContent: "center",
   },
   "& .MuiDataGrid-columnHeaders": {
     borderBottom: `1px solid ${theme.palette.divider}`,

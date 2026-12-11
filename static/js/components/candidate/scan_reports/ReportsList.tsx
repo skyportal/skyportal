@@ -121,17 +121,22 @@ const ReportsList = () => {
                 <Fields>
                   <Field>{displayDate(scanReport.created_at)}</Field>
                   <Field>{scanReport.author}</Field>
-                  <Field>
+                  <Field
+                    sx={{
+                      display: "flex",
+                      flexDirection: "column",
+                      alignItems: "flex-start",
+                      gap: 0.5,
+                    }}
+                  >
                     {scanReport.groups.map((group: any) => (
-                      <div key={group.name}>
-                        <Chip
-                          label={group.name.substring(0, 15)}
-                          key={group.id}
-                          size="small"
-                          onClick={() => navigate(`/group/${group.id}`)}
-                        />
-                        <br />
-                      </div>
+                      <Chip
+                        label={group.name}
+                        title={group.name}
+                        key={group.id}
+                        size="small"
+                        onClick={() => navigate(`/group/${group.id}`)}
+                      />
                     ))}
                   </Field>
                   <Field sx={{ justifyContent: "right" }}>
