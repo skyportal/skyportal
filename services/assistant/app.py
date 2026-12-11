@@ -451,10 +451,8 @@ def answer(
             calls_made += 1
             arguments, ok = {}, True
             try:
-                arguments = decode_json_arguments(
-                    json.loads(call["function"]["arguments"] or "{}"),
-                    parameters.get(name),
-                )
+                arguments = json.loads(call["function"]["arguments"] or "{}")
+                arguments = decode_json_arguments(arguments, parameters.get(name))
                 result = call_tool(
                     token, name, arguments, offered, context_id, min(120, left)
                 )
