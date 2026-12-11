@@ -7,6 +7,7 @@ import Dialog from "@mui/material/Dialog";
 import DialogActions from "@mui/material/DialogActions";
 import DialogContent from "@mui/material/DialogContent";
 import DialogTitle from "@mui/material/DialogTitle";
+import Link from "@mui/material/Link";
 import Table from "@mui/material/Table";
 import TableBody from "@mui/material/TableBody";
 import TableCell from "@mui/material/TableCell";
@@ -34,6 +35,11 @@ import {
 import Button from "../Button";
 import softButtonsSx from "../softButtons";
 import EventInfoRow from "../gcn/EventInfoRow";
+import {
+  allocationTriggerState,
+  followupTriggerCounts,
+  type FollowupTriggerRequest,
+} from "./allocationTriggerState";
 
 const STATE_LABELS: Record<string, string> = {
   triggered: "Triggered",
@@ -98,6 +104,8 @@ const tableSx = {
 interface AllocationTriggersProps {
   gcnEvent?: any;
   sourceId?: string;
+  followupRequests?: FollowupTriggerRequest[];
+  onShowFollowup?: () => void;
   readOnly?: boolean;
   showTriggered?: boolean;
   showPassed?: boolean;
@@ -108,6 +116,8 @@ interface AllocationTriggersProps {
 const AllocationTriggers = ({
   gcnEvent,
   sourceId,
+  followupRequests = [],
+  onShowFollowup,
   readOnly = false,
   showTriggered = true,
   showPassed = false,
@@ -162,6 +172,7 @@ const AllocationTriggers = ({
   const triggers = sourceId
     ? (sourceTriggers ?? [])
     : (gcnEvent?.gcn_triggers ?? []);
+  const counts = followupTriggerCounts(followupRequests);
   const instruments_triggered: Record<string, any> = {};
 
   instrumentList.forEach((instrument: any) => {
@@ -187,12 +198,8 @@ const AllocationTriggers = ({
         allocation_triggered: [],
       };
     }
-    let triggered = "not_set";
-    if (t?.triggered === true) {
-      triggered = "triggered";
-    } else if (t?.triggered === false) {
-      triggered = "passed";
-    }
+    const followupCount = counts.get(Number(allocation_id)) ?? 0;
+    const triggered = allocationTriggerState(t?.triggered, followupCount);
     const instrumentTrigger =
       instruments_triggered[allocationLookUp[allocation_id]];
     if (triggered !== "not_set") {
@@ -208,7 +215,8 @@ const AllocationTriggers = ({
         allocationLookUp[allocation_id]
       ].allocation_triggered.push({
         triggered,
-        trigger_id: t?.id || null,
+        followupCount,
+        hasManualFlag: t !== null,
         allocation: [...allocationListApiObsplan, ...allocationList].find(
           (allocation: any) => allocation.id === parseInt(allocation_id, 10),
         ),
@@ -298,9 +306,9 @@ const AllocationTriggers = ({
             label={instrument}
             key={instrument}
             id={`${instrument}_${filtered_instruments_triggered[instrument].triggered}`}
-            clickable={permission || false}
+            clickable={Boolean(permission || sourceId)}
             onClick={() => {
-              if (permission) {
+              if (permission || sourceId) {
                 setSelectedInstrument(instrument);
               } else {
                 dispatch(
@@ -326,12 +334,18 @@ const AllocationTriggers = ({
               <TableRow>
                 <TableCell>Allocation</TableCell>
                 <TableCell>State</TableCell>
-                <TableCell align="right">Set to</TableCell>
+                {permission && <TableCell align="right">Set to</TableCell>}
               </TableRow>
             </TableHead>
             <TableBody>
               {selectedAllocations.map((allocationTrigger: any) => {
-                const { allocation } = allocationTrigger;
+                const { allocation, followupCount, hasManualFlag } =
+                  allocationTrigger;
+                const stateOptions = STATE_OPTIONS.filter(({ state }) =>
+                  followupCount > 0
+                    ? hasManualFlag && state === "not_set"
+                    : state !== allocationTrigger.triggered,
+                );
                 return (
                   <TableRow key={allocation?.id}>
                     <TableCell>
@@ -354,31 +368,49 @@ const AllocationTriggers = ({
                         label={STATE_LABELS[allocationTrigger.triggered]}
                         id={`${allocation?.id}_current`}
                       />
+                      {followupCount > 0 && (
+                        <Link
+                          sx={{ display: "block" }}
+                          variant="caption"
+                          href="#followup-header"
+                          onClick={() => {
+                            setSelectedInstrument(null);
+                            onShowFollowup?.();
+                          }}
+                        >
+                          {followupCount} follow-up{" "}
+                          {followupCount === 1 ? "request" : "requests"}
+                        </Link>
+                      )}
                     </TableCell>
-                    <TableCell>
-                      <Box
-                        sx={{
-                          display: "flex",
-                          justifyContent: "flex-end",
-                          gap: 0.75,
-                        }}
-                      >
-                        {STATE_OPTIONS.filter(
-                          ({ state }) => state !== allocationTrigger.triggered,
-                        ).map(({ state, idSuffix, value }) => (
-                          <Button
-                            key={state}
-                            secondary
-                            size="small"
-                            id={`${allocation?.id}_${idSuffix}`}
-                            disabled={pending}
-                            onClick={() => updateTrigger(allocation?.id, value)}
-                          >
-                            {STATE_LABELS[state]}
-                          </Button>
-                        ))}
-                      </Box>
-                    </TableCell>
+                    {permission && (
+                      <TableCell>
+                        <Box
+                          sx={{
+                            display: "flex",
+                            justifyContent: "flex-end",
+                            gap: 0.75,
+                          }}
+                        >
+                          {stateOptions.map(({ state, idSuffix, value }) => (
+                            <Button
+                              key={state}
+                              secondary
+                              size="small"
+                              id={`${allocation?.id}_${idSuffix}`}
+                              disabled={pending}
+                              onClick={() =>
+                                updateTrigger(allocation?.id, value)
+                              }
+                            >
+                              {followupCount > 0
+                                ? "Clear manual flag"
+                                : STATE_LABELS[state]}
+                            </Button>
+                          ))}
+                        </Box>
+                      </TableCell>
+                    )}
                   </TableRow>
                 );
               })}

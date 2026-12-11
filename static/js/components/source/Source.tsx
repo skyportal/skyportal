@@ -341,6 +341,7 @@ const SourceContent = ({ source }: SourceContentProps) => {
 
   const [showStarList, setShowStarList] = useState(false);
   const [showPhotometry, setShowPhotometry] = useState(false);
+  const [followupExpanded, setFollowupExpanded] = useState(true);
   const closePhotometryTable = useCallback(() => setShowPhotometry(false), []);
   const [rightPanelVisible, setRightPanelVisible] = useState(true);
   const [analysisDialogOpen, setAnalysisDialogOpen] = useState(false);
@@ -705,6 +706,8 @@ const SourceContent = ({ source }: SourceContentProps) => {
             <AllocationTriggers
               key={source.id}
               sourceId={source.id}
+              followupRequests={source.followup_requests}
+              onShowFollowup={() => setFollowupExpanded(true)}
               readOnly={isReadOnly}
               showPassed
               showUnset
@@ -1442,7 +1445,8 @@ const SourceContent = ({ source }: SourceContentProps) => {
           }}
         >
           <Accordion
-            defaultExpanded
+            expanded={followupExpanded}
+            onChange={(_event, expanded) => setFollowupExpanded(expanded)}
             disableGutters
             className={classes.flexColumn}
             data-testid="tour-source-followup"

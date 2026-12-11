@@ -98,7 +98,7 @@ optionally supply the lower and upper error sizes in the same units. For an
 upper limit, fill in `upper_limit` and leave the measurement and errors blank.
 A row can also include the Chandra observation ID.
 
-```csv
+```text
 mjd,energy_min,energy_max,value,error_minus,error_plus,upper_limit,obsid
 60620.25,0.5,7,2.4e-14,0.5e-14,0.7e-14,,28400
 60631.72,0.5,7,,,,1.2e-14,28401

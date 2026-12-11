@@ -47,9 +47,15 @@ When creating an allocation from the web interface, upon selecting an instrument
 Use **Triggered** at the top of a source page to record a decision against a
 SkyPortal observing allocation. For Chandra, use a triggered allocation
 associated with the proposal and its ACIS or HRC instrument. A facility API
-is optional. Select the instrument, then mark the allocation **Triggered**,
-**Skipped**, or **Not set**. This records the team decision in SkyPortal.
-Submit any observing request through the facility's normal process.
+is optional. A submitted, queued, running, or completed observing request for
+this source marks its allocation **Triggered** automatically. Use the request
+link in the panel to open **Follow-up**. A draft, failed submission, or
+forced-photometry request does not mark an allocation as triggered.
+
+To record a decision without a qualifying request in SkyPortal, select the
+instrument and mark the allocation **Triggered**, **Skipped**, or **Not set**.
+A qualifying request takes precedence while it is in one of the statuses above.
+Submit external requests through the facility's normal process.
 
 You need **Manage allocations** and access to the source and allocation to
 change the decision.
