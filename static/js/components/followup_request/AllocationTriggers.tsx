@@ -1,3 +1,4 @@
+import { skipToken } from "@reduxjs/toolkit/query";
 import { useGetProfileQuery } from "../../ducks/profile";
 import { useState } from "react";
 import Box from "@mui/material/Box";
@@ -26,9 +27,13 @@ import {
   useGetAllocationsApiObsplanQuery,
 } from "../../ducks/allocations";
 import { useGetInstrumentsQuery } from "../../ducks/instruments";
+import {
+  useGetSourceAllocationTriggersQuery,
+  useSetSourceAllocationTriggerMutation,
+} from "../../ducks/source";
 import Button from "../Button";
 import softButtonsSx from "../softButtons";
-import EventInfoRow from "./EventInfoRow";
+import EventInfoRow from "../gcn/EventInfoRow";
 
 const STATE_LABELS: Record<string, string> = {
   triggered: "Triggered",
@@ -90,28 +95,35 @@ const tableSx = {
   },
 };
 
-interface GcnEventAllocationTriggersProps {
-  gcnEvent: any;
+interface AllocationTriggersProps {
+  gcnEvent?: any;
+  sourceId?: string;
+  readOnly?: boolean;
   showTriggered?: boolean;
   showPassed?: boolean;
   showUnset?: boolean;
   showTitle?: boolean;
 }
 
-const GcnEventAllocationTriggers = ({
+const AllocationTriggers = ({
   gcnEvent,
+  sourceId,
+  readOnly = false,
   showTriggered = true,
   showPassed = false,
   showUnset = false,
   showTitle = false,
-}: GcnEventAllocationTriggersProps) => {
+}: AllocationTriggersProps) => {
   const dispatch = useAppDispatch();
   const [putGcnTrigger] = usePutGcnTriggerMutation();
   const [deleteGcnTrigger] = useDeleteGcnTriggerMutation();
+  const { currentData: sourceTriggers, isSuccess: sourceTriggersLoaded } =
+    useGetSourceAllocationTriggersQuery(sourceId ?? skipToken);
+  const [setSourceAllocationTrigger] = useSetSourceAllocationTriggerMutation();
 
   const { data: currentUser } = useGetProfileQuery();
   const { data: allocationListApiObsplan = [] } =
-    useGetAllocationsApiObsplanQuery();
+    useGetAllocationsApiObsplanQuery(undefined, { skip: Boolean(sourceId) });
   const { data: allocationList = [] } = useGetAllocationsQuery();
 
   const { data: instrumentList = [] } = useGetInstrumentsQuery();
@@ -122,30 +134,34 @@ const GcnEventAllocationTriggers = ({
   const [pending, setPending] = useState(false);
 
   const permission =
-    currentUser?.permissions?.includes("System admin") ||
-    currentUser?.permissions?.includes("Manage allocations");
+    !readOnly &&
+    (currentUser?.permissions?.includes("System admin") ||
+      currentUser?.permissions?.includes("Manage allocations"));
 
   const instNameLookUp: Record<string, any> = {};
   instrumentList?.forEach((instrumentObj: any) => {
-    instNameLookUp[instrumentObj.id] = instrumentObj.name;
+    if (instrumentObj.name.trim().toUpperCase() !== "UVOT") {
+      instNameLookUp[instrumentObj.id] = instrumentObj.name;
+    }
   });
 
   const allocationLookUp: Record<string, any> = {};
-  // link the allocation_id to the instrument name
-  if (showUnset === false) {
-    // we do not need to find instruments that haven't set a triggered status
-    allocationList?.forEach((allocation: any) => {
-      allocationLookUp[allocation.id] =
-        instNameLookUp[allocation.instrument_id];
-    });
-  } else {
-    allocationListApiObsplan?.forEach((allocation: any) => {
-      allocationLookUp[allocation.id] =
-        instNameLookUp[allocation.instrument_id];
-    });
-  }
+  const allocations = sourceId
+    ? allocationList.filter((allocation) =>
+        allocation.types?.includes("triggered"),
+      )
+    : showUnset
+      ? allocationListApiObsplan
+      : allocationList;
+  allocations.forEach((allocation) => {
+    if (allocation.id == null || allocation.instrument_id == null) return;
+    const name = instNameLookUp[allocation.instrument_id];
+    if (name) allocationLookUp[allocation.id] = name;
+  });
 
-  const triggers = gcnEvent?.gcn_triggers || [];
+  const triggers = sourceId
+    ? (sourceTriggers ?? [])
+    : (gcnEvent?.gcn_triggers ?? []);
   const instruments_triggered: Record<string, any> = {};
 
   instrumentList.forEach((instrument: any) => {
@@ -231,12 +247,21 @@ const GcnEventAllocationTriggers = ({
     }
   });
 
-  if (!Object.keys(filtered_instruments_triggered).length) return null;
+  if (
+    (sourceId && !sourceTriggersLoaded) ||
+    !Object.keys(filtered_instruments_triggered).length
+  )
+    return null;
 
   const updateTrigger = (allocationID: number, triggered: boolean | null) => {
     setPending(true);
-    const request: Promise<unknown> =
-      triggered === null
+    const request: Promise<unknown> = sourceId
+      ? setSourceAllocationTrigger({
+          sourceId,
+          allocationID,
+          triggered,
+        }).unwrap()
+      : triggered === null
         ? deleteGcnTrigger({ dateobs: gcnEvent.dateobs, allocationID }).unwrap()
         : putGcnTrigger({
             dateobs: gcnEvent.dateobs,
@@ -263,7 +288,9 @@ const GcnEventAllocationTriggers = ({
     <>
       <Box
         sx={{ display: "flex", flexWrap: "wrap", gap: 0.5 }}
-        {...({ name: "gcn_triggers-chips" } as any)}
+        {...({
+          name: sourceId ? "source_triggers-chips" : "gcn_triggers-chips",
+        } as any)}
       >
         {Object.keys(filtered_instruments_triggered).map((instrument) => (
           <StateChip
@@ -278,7 +305,7 @@ const GcnEventAllocationTriggers = ({
               } else {
                 dispatch(
                   showNotification(
-                    "You do not have permission to edit this GCN event allocation triggers",
+                    "You do not have permission to edit allocation triggers.",
                     "error",
                   ),
                 );
@@ -373,4 +400,4 @@ const GcnEventAllocationTriggers = ({
   );
 };
 
-export default GcnEventAllocationTriggers;
+export default AllocationTriggers;

@@ -470,6 +470,29 @@ export const sourceApi = skyportalApi.injectEndpoints({
       }),
       invalidatesTags: (_result, _error, { sourceID }) => sourceTag(sourceID),
     }),
+    getSourceAllocationTriggers: build.query<
+      { allocation_id: number; triggered: boolean }[],
+      string
+    >({
+      query: (sourceId) =>
+        `api/sources/${encodeURIComponent(sourceId)}/triggers`,
+      providesTags: (_result, _error, sourceId) => sourceTag(sourceId),
+    }),
+    setSourceAllocationTrigger: build.mutation<
+      unknown,
+      { sourceId: string; allocationID: number; triggered: boolean | null }
+    >({
+      query: ({ sourceId, allocationID, triggered }) => ({
+        url: `api/sources/${encodeURIComponent(sourceId)}/triggers/${allocationID}`,
+        ...(triggered === null
+          ? { method: "DELETE" }
+          : {
+              method: "PUT",
+              body: { triggered },
+            }),
+      }),
+      invalidatesTags: (_result, _error, { sourceId }) => sourceTag(sourceId),
+    }),
     addSourceLabels: build.mutation<
       any,
       { id: number | string; data: Record<string, any> }
@@ -850,6 +873,8 @@ export const {
   useDeleteCommentOnSpectrumMutation,
   useAddAnnotationMutation,
   useDeleteAnnotationMutation,
+  useGetSourceAllocationTriggersQuery,
+  useSetSourceAllocationTriggerMutation,
   useAddSourceLabelsMutation,
   useDeleteSourceLabelsMutation,
   useSubmitFollowupRequestMutation,

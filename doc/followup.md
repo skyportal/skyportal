@@ -41,3 +41,15 @@ In addition to sending requests to their respective API, the `SEDM`, `Swift`, `W
 _We plan on adding this notification functionality to all follow-up instruments in the future._
 
 When creating an allocation from the web interface, upon selecting an instrument the relevant `altdata` fields will be displayed in the form. When editing an existing allocation, these `altdata` fields will also be displayed, along with a new field `replace_altdata`. This checkbox field allows the user to choose whether to replace all altdata fields or update only the specified ones.
+
+## Recording a source trigger
+
+Use **Triggered** at the top of a source page to record a decision against a
+SkyPortal observing allocation. For Chandra, use a triggered allocation
+associated with the proposal and its ACIS or HRC instrument. A facility API
+is optional. Select the instrument, then mark the allocation **Triggered**,
+**Skipped**, or **Not set**. This records the team decision in SkyPortal.
+Submit any observing request through the facility's normal process.
+
+You need **Manage allocations** and access to the source and allocation to
+change the decision.

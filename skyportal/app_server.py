@@ -250,6 +250,7 @@ from skyportal.handlers.api import (
     SimilarityVettingHandler,
     SimilarSourcesHandler,
     SkymapTriggerAPIHandler,
+    SourceAllocationTriggerHandler,
     SourceColocatedRecordsHandler,
     SourceCopyPhotometryHandler,
     SourceExistsHandler,
@@ -783,6 +784,10 @@ skyportal_handlers = [
     (
         r"/api/(sources|spectra|photometry)(/[0-9A-Za-z-_\.\+]+)/annotations(/[0-9]+)?",
         AnnotationHandler,
+    ),
+    (
+        r"/api/sources(/[0-9A-Za-z-_\.\+]+)/triggers(/[0-9]+)?",
+        SourceAllocationTriggerHandler,
     ),
     (r"/api/sources(/[^/]*)?", SourceHandler),
     (r"/api/source_exists(/.*)?", SourceExistsHandler),

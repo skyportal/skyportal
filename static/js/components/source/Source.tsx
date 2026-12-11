@@ -91,6 +91,7 @@ import { useGetDataAvailabilityQuery } from "../../ducks/dataAccessRequests";
 import ShowSummaryHistory from "../summary/ShowSummaryHistory";
 import AnnotationsTable from "./AnnotationsTable";
 import XrayPhotometryPanel from "./XrayPhotometryPanel";
+import AllocationTriggers from "../followup_request/AllocationTriggers";
 import GcnNotesTable from "../gcn/GcnNotesTable";
 import AnalysisList from "../analysis/AnalysisList";
 import AnalysisSummaryCards from "../analysis/AnalysisSummaryCards";
@@ -701,6 +702,14 @@ const SourceContent = ({ source }: SourceContentProps) => {
               </Box>
             )}
             <SourceCoordinates source={sourceWithPosition} />
+            <AllocationTriggers
+              key={source.id}
+              sourceId={source.id}
+              readOnly={isReadOnly}
+              showPassed
+              showUnset
+              showTitle
+            />
             <Box
               sx={{
                 display: "flex",

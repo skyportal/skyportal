@@ -43,7 +43,7 @@ import DisplayGraceDB from "./DisplayGraceDB";
 import GcnAdvocates from "./GcnAdvocates";
 import GcnAliases from "./GcnAliases";
 import GcnCirculars from "./GcnCirculars";
-import GcnEventAllocationTriggers from "./GcnEventAllocationTriggers";
+import AllocationTriggers from "../followup_request/AllocationTriggers";
 import GcnEventAssociationSummary from "./GcnEventAssociationSummary";
 import GenerateGcnEventSummary from "./GenerateGcnEventSummary";
 import ValencyReportDialog from "../valency/ValencyReportDialog";
@@ -258,7 +258,7 @@ const GcnEventPage = ({ route }: GcnEventPageProps) => {
                   />
                 )}
               </EventInfoRow>
-              <GcnEventAllocationTriggers
+              <AllocationTriggers
                 gcnEvent={gcnEvent}
                 showPassed
                 showUnset
