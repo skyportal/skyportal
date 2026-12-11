@@ -52,6 +52,11 @@ from .broker import (
     PhotometryAlertHandler,
 )
 from .broker_apis import BrokerAPIsHandler
+from .campaign import (
+    CampaignDecisionHandler,
+    CampaignHandler,
+    CampaignPlanHandler,
+)
 from .candidate.candidate import BulkDeleteCandidatesHandler, CandidateHandler
 from .candidate.candidate_filter import CandidateFilterHandler
 from .candidate.scan_report import ScanReportHandler

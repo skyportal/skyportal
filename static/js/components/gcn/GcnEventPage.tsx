@@ -53,6 +53,7 @@ import UpdateSummary from "../summary/UpdateSummary";
 import GcnLocalizationsTable from "./GcnLocalizationsTable";
 import GcnProperties from "./GcnProperties";
 import GcnTags from "./GcnTags";
+import Campaigns from "./Campaigns";
 import EventInfoRow from "./EventInfoRow";
 import Reminders from "../Reminders";
 
@@ -209,6 +210,10 @@ const GcnEventPage = ({ route }: GcnEventPageProps) => {
   const isGW =
     gcnEvent.aliases?.some((alias: string) => alias.startsWith("IGWN#")) ||
     Object.keys(gcnEvent.gracedb_labels ?? {}).length > 0;
+  const hasGwNotice = gcnEvent.gcn_notices?.some(
+    (notice: { notice_type?: string | null }) =>
+      notice.notice_type?.startsWith("LVC_"),
+  );
 
   const tabs = [
     {
@@ -284,6 +289,9 @@ const GcnEventPage = ({ route }: GcnEventPageProps) => {
             {gcnEvent.localizations?.length > 0 ? (
               <>
                 <ObservationPlanRequestForm dateobs={dateobs} />
+                {gcnEvent.id && (isGW || hasGwNotice) && (
+                  <Campaigns eventId={gcnEvent.id} />
+                )}
                 <ObservationPlanRequestLists dateobs={dateobs} />
               </>
             ) : (

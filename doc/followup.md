@@ -47,3 +47,74 @@ In addition to sending requests to their respective API, the `SEDM`, `Swift`, `W
 _We plan on adding this notification functionality to all follow-up instruments in the future._
 
 When creating an allocation from the web interface, upon selecting an instrument the relevant `altdata` fields will be displayed in the form. When editing an existing allocation, these `altdata` fields will also be displayed, along with a new field `replace_altdata`. This checkbox field allows the user to choose whether to replace all altdata fields or update only the specified ones.
+
+## Coordinated observing campaigns
+
+A group admin with **Manage observation plans** can publish an observing campaign plan using `POST /api/campaign_plans/{group_id}`. Use a group that holds the participating facility allocations. Each publication creates a version. Versions are scoped to a group and trigger type. The latest version applies to new events when enabled. A version with `enabled: false` pauses new matches and existing campaigns retain their original versions.
+
+Gravitational-wave follow-up is the first supported trigger type (`"trigger_type": "gw"`). The `campaign` service matches new production LVK/IGWN alerts after the localization is ready. It records the triggering notice, 90% credible area, distance, neutron-star probability (HasNS), and whether SkyPortal has a confirmed GRB association. The default cuts are 300 square degrees, 300 Mpc, and HasNS of at least 0.5. Set `max_distance_mpc` to `null` to allow events with no distance estimate. Set `require_grb` to `true` to wait for a confirmed association.
+
+Each step supplies a unique `key`, `phase`, `allocation_id`, `start_minute`, `end_minute`, and its instrument-specific observation-plan `payload`. Times are minutes after the GW trigger. Use `prompt` for 0–60 minutes, `search` for 60–1440, and `characterization` for 1440–20160. SkyPortal sets the queue name and observing window. Use these optional rules to refer to steps listed earlier in the plan:
+
+- `start_after` waits for verified execution of the earlier step.
+- `cancel_if_observed` skips the step or requests removal of its facility queue after verified execution of the earlier step. Apply this rule to steps with equivalent observing goals. One matching exposure satisfies a step.
+- `fallback_for` releases the step when its primary fails, is canceled, or reaches its deadline without verified execution. A subsequently verified primary causes the fallback to be skipped or removed if still queued.
+
+For example, this excerpt sends a wide-field search to the primary allocation first, then generates a backup plan in the same phase if the primary fails or its window ends. Replace the group and allocation IDs with those for your observing program and use each facility's supported payload fields.
+
+```json
+{
+  "group_id": 42,
+  "trigger_type": "gw",
+  "steps": [
+    {
+      "key": "search-primary",
+      "phase": "search",
+      "allocation_id": 101,
+      "start_minute": 60,
+      "end_minute": 240,
+      "auto_send": true,
+      "payload": {
+        "filters": "g,r",
+        "filter_strategy": "block",
+        "schedule_type": "greedy",
+        "schedule_strategy": "tiling",
+        "exposure_time": 120,
+        "maximum_airmass": 2,
+        "integrated_probability": 90
+      }
+    },
+    {
+      "key": "search-backup",
+      "phase": "search",
+      "allocation_id": 102,
+      "start_minute": 60,
+      "end_minute": 1440,
+      "fallback_for": "search-primary",
+      "payload": {
+        "filters": "r",
+        "filter_strategy": "block",
+        "schedule_type": "greedy",
+        "schedule_strategy": "tiling",
+        "exposure_time": 180,
+        "maximum_airmass": 2,
+        "integrated_probability": 90
+      }
+    }
+  ]
+}
+```
+
+The event page lists matching campaigns in **Observation plans**. Approval is required before the service creates any requests. Requests use the normal SkyPortal observation plan queue. A step with `auto_send: true` is sent after plan generation when its facility adapter supports both submission and removal. With `auto_send: false`, the generated plan is available for an operator to submit during the step's window. An operator can stop the campaign from the same panel. A GCN retraction also stops future dispatch and initiates removal of outstanding facility requests.
+
+To operate via API, use `GET /api/campaigns/event/{event_id}` and `POST /api/campaigns/{campaign_id}/decision` with `{"action":"approve"}` or `{"action":"stop"}`. The service verifies automatically attributed executions against the exact unique queue name, instrument, time window, planned field, and filter. For facilities that omit queue names, an operator can link verified exposures with `{"action":"confirm_execution","step":"search-primary","observation_ids":[12345]}`. The campaign stores those links and the confirming user. Check the facility directly when the campaign reports that a submission or cancellation needs review.
+
+### Broker counterparts and target observability
+
+Set `broker_filter_ids` to the SkyPortal IDs of filters on active brokers in the campaign group. Use filters with the GCN cross-match enabled so SkyPortal records event associations. Set `criteria.require_broker_match` to wait for a broker candidate cross-matched to the event before creating its pending campaign. The usual GW criteria and operator approval still apply.
+
+Set a step's `counterpart` to `"candidate"` to accept a proposed or confirmed match, or to `"confirmed"` to wait for vetting. The step uses only instrument fields that cover the counterpart and runs through the gwemopt tiling planner with SkyPortal fields enabled. Rejected and ambiguous matches are excluded.
+
+Set `check_observability: true` on a counterpart step to use the same visibility calculations as the observability page. ACROSS-linked instruments use ACROSS target visibility and exclude conflicts with published telescope schedules. Other fixed-site instruments use the ground calculation, which combines darkness and airmass and respects a tighter airmass limit in the step payload. Ground visibility estimates feasibility from the site. The facility queue handles availability and booking.
+
+The planner receives the first suitable window long enough for the exposure. If no window fits, the step fails and its fallback can run. Unavailable observability results are retried during the step window. These checks apply to point targets. Native ACROSS ToO submission and visibility over an entire skymap remain separate integrations.

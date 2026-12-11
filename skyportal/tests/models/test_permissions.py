@@ -195,10 +195,51 @@ def mcp_api_read_audit(user):
     models.DBSession.commit()
 
 
+@pytest.fixture
+def public_campaign_plan(public_group):
+    plan = models.CampaignPlan(
+        group=public_group, trigger_type="gw", version=1, enabled=True, definition={}
+    )
+    models.DBSession.add(plan)
+    models.DBSession.commit()
+    yield plan
+    models.DBSession.delete(plan)
+    models.DBSession.commit()
+
+
+@pytest.fixture
+def public_campaign(public_campaign_plan, public_gcnevent):
+    campaign = models.Campaign(
+        plan=public_campaign_plan,
+        group_id=public_campaign_plan.group_id,
+        event=public_gcnevent,
+        trigger_type=public_campaign_plan.trigger_type,
+        activation={},
+    )
+    models.DBSession.add(campaign)
+    models.DBSession.commit()
+    yield campaign
+    models.DBSession.delete(campaign)
+    models.DBSession.commit()
+
+
+@pytest.fixture
+def public_campaign_step(public_campaign):
+    step = models.CampaignStep(campaign=public_campaign, key="prompt")
+    models.DBSession.add(step)
+    models.DBSession.commit()
+    yield step
+    models.DBSession.delete(step)
+    models.DBSession.commit()
+
+
 # Object fixture -> the model class it instantiates, verified at runtime rather
 # than guessed (e.g. ``public_source_object`` is a GroupObj and
 # ``public_candidate_object`` is a Candidate). Drives the coverage ratchet.
 FIXTURE_MODEL = {
+    "public_campaign_plan": "CampaignPlan",
+    "public_campaign": "Campaign",
+    "public_campaign_step": "CampaignStep",
     "broker": "Broker",
     "deployment": "Deployment",
     "instance_manager": "InstanceManager",
@@ -3630,6 +3671,57 @@ CASES = [
     ("super_admin_user", "public_obj_priority_score", "read", True),
     ("super_admin_user", "public_obj_priority_score", "update", True),
     ("super_admin_user", "public_obj_priority_score", "delete", True),
+    # --- CampaignPlan  (public_campaign_plan) ---
+    ("user", "public_campaign_plan", "create", False),
+    ("user", "public_campaign_plan", "read", True),
+    ("user", "public_campaign_plan", "update", False),
+    ("user", "public_campaign_plan", "delete", False),
+    ("user_group2", "public_campaign_plan", "create", False),
+    ("user_group2", "public_campaign_plan", "read", False),
+    ("user_group2", "public_campaign_plan", "update", False),
+    ("user_group2", "public_campaign_plan", "delete", False),
+    ("group_admin_user", "public_campaign_plan", "create", True),
+    ("group_admin_user", "public_campaign_plan", "read", True),
+    ("group_admin_user", "public_campaign_plan", "update", False),
+    ("group_admin_user", "public_campaign_plan", "delete", False),
+    ("super_admin_user", "public_campaign_plan", "create", True),
+    ("super_admin_user", "public_campaign_plan", "read", True),
+    ("super_admin_user", "public_campaign_plan", "update", True),
+    ("super_admin_user", "public_campaign_plan", "delete", True),
+    # --- Campaign  (public_campaign) ---
+    ("user", "public_campaign", "create", False),
+    ("user", "public_campaign", "read", True),
+    ("user", "public_campaign", "update", False),
+    ("user", "public_campaign", "delete", False),
+    ("user_group2", "public_campaign", "create", False),
+    ("user_group2", "public_campaign", "read", False),
+    ("user_group2", "public_campaign", "update", False),
+    ("user_group2", "public_campaign", "delete", False),
+    ("group_admin_user", "public_campaign", "create", False),
+    ("group_admin_user", "public_campaign", "read", True),
+    ("group_admin_user", "public_campaign", "update", True),
+    ("group_admin_user", "public_campaign", "delete", False),
+    ("super_admin_user", "public_campaign", "create", True),
+    ("super_admin_user", "public_campaign", "read", True),
+    ("super_admin_user", "public_campaign", "update", True),
+    ("super_admin_user", "public_campaign", "delete", True),
+    # --- CampaignStep  (public_campaign_step) ---
+    ("user", "public_campaign_step", "create", False),
+    ("user", "public_campaign_step", "read", True),
+    ("user", "public_campaign_step", "update", False),
+    ("user", "public_campaign_step", "delete", False),
+    ("user_group2", "public_campaign_step", "create", False),
+    ("user_group2", "public_campaign_step", "read", False),
+    ("user_group2", "public_campaign_step", "update", False),
+    ("user_group2", "public_campaign_step", "delete", False),
+    ("group_admin_user", "public_campaign_step", "create", False),
+    ("group_admin_user", "public_campaign_step", "read", True),
+    ("group_admin_user", "public_campaign_step", "update", True),
+    ("group_admin_user", "public_campaign_step", "delete", False),
+    ("super_admin_user", "public_campaign_step", "create", True),
+    ("super_admin_user", "public_campaign_step", "read", True),
+    ("super_admin_user", "public_campaign_step", "update", True),
+    ("super_admin_user", "public_campaign_step", "delete", True),
 ]
 
 

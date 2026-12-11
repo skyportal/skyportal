@@ -8274,6 +8274,148 @@ export interface paths {
         };
         trace?: never;
     };
+    "/api/campaign_plans/{group_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List versions of a group's coordinated observing plan */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    group_id: number;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Plan versions, most recent first */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        put?: never;
+        /**
+         * Publish a new version of a group's coordinated observing plan
+         * @description <b>Permission(s) required:</b> <em>Manage observation plans (or System admin)</em><br><br>
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    group_id: number;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["CampaignPlanInput"];
+                };
+            };
+            responses: {
+                /** @description Saved plan version */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/campaigns/event/{event_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List coordinated campaigns for an event */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    event_id: number;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Visible campaigns and their facility steps */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/campaigns/{campaign_id}/decision": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Approve or stop a coordinated campaign, or confirm a facility execution
+         * @description <b>Permission(s) required:</b> <em>Manage observation plans (or System admin)</em><br><br>
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    campaign_id: number;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["CampaignDecision"];
+                };
+            };
+            responses: {
+                /** @description Campaign decision recorded */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/gcn_association_rules/{rule_id}": {
         parameters: {
             query?: never;
@@ -29410,6 +29552,178 @@ export interface components {
             message?: string;
             data?: components["schemas"]["BrokerNoID"][];
         };
+        Campaign: {
+            readonly plan?: components["schemas"]["CampaignPlan"];
+            readonly group?: components["schemas"]["Group"];
+            readonly event?: components["schemas"]["GcnEvent"];
+            readonly steps?: components["schemas"]["CampaignStep"][];
+            plan_id: number;
+            group_id: number;
+            event_id: number;
+            localization_id?: number | null;
+            trigger_type: string;
+            activation: {
+                [key: string]: unknown;
+            };
+            state?: string;
+            approved_by_id?: number | null;
+            /** Format: date-time */
+            approved_at?: string | null;
+            stopped_by_id?: number | null;
+            /** Format: date-time */
+            stopped_at?: string | null;
+            stop_reason?: string | null;
+            /** @description Unique object identifier. */
+            id?: number;
+        };
+        SingleCampaign: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["Campaign"];
+        };
+        ArrayOfCampaigns: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["Campaign"][];
+        };
+        CampaignNoID: {
+            readonly plan?: components["schemas"]["CampaignPlan"];
+            readonly group?: components["schemas"]["Group"];
+            readonly event?: components["schemas"]["GcnEvent"];
+            readonly steps?: components["schemas"]["CampaignStep"][];
+            plan_id: number;
+            group_id: number;
+            event_id: number;
+            localization_id?: number | null;
+            trigger_type: string;
+            activation: {
+                [key: string]: unknown;
+            };
+            state?: string;
+            approved_by_id?: number | null;
+            /** Format: date-time */
+            approved_at?: string | null;
+            stopped_by_id?: number | null;
+            /** Format: date-time */
+            stopped_at?: string | null;
+            stop_reason?: string | null;
+        };
+        SingleCampaignNoID: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["CampaignNoID"];
+        };
+        ArrayOfCampaignNoIDs: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["CampaignNoID"][];
+        };
+        CampaignPlan: {
+            readonly group?: components["schemas"]["Group"];
+            group_id: number;
+            trigger_type: string;
+            version: number;
+            enabled: boolean;
+            definition: {
+                [key: string]: unknown;
+            };
+            /** @description Unique object identifier. */
+            id?: number;
+        };
+        SingleCampaignPlan: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["CampaignPlan"];
+        };
+        ArrayOfCampaignPlans: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["CampaignPlan"][];
+        };
+        CampaignPlanNoID: {
+            readonly group?: components["schemas"]["Group"];
+            group_id: number;
+            trigger_type: string;
+            version: number;
+            enabled: boolean;
+            definition: {
+                [key: string]: unknown;
+            };
+        };
+        SingleCampaignPlanNoID: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["CampaignPlanNoID"];
+        };
+        ArrayOfCampaignPlanNoIDs: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["CampaignPlanNoID"][];
+        };
+        CampaignStep: {
+            readonly campaign?: components["schemas"]["Campaign"];
+            readonly request?: components["schemas"]["ObservationPlanRequest"];
+            campaign_id: number;
+            key: string;
+            state?: string;
+            message?: string | null;
+            request_id?: number | null;
+            evidence?: {
+                [key: string]: unknown;
+            } | null;
+            context?: {
+                [key: string]: unknown;
+            } | null;
+            /** @description Unique object identifier. */
+            id?: number;
+        };
+        SingleCampaignStep: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["CampaignStep"];
+        };
+        ArrayOfCampaignSteps: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["CampaignStep"][];
+        };
+        CampaignStepNoID: {
+            readonly campaign?: components["schemas"]["Campaign"];
+            readonly request?: components["schemas"]["ObservationPlanRequest"];
+            campaign_id: number;
+            key: string;
+            state?: string;
+            message?: string | null;
+            request_id?: number | null;
+            evidence?: {
+                [key: string]: unknown;
+            } | null;
+            context?: {
+                [key: string]: unknown;
+            } | null;
+        };
+        SingleCampaignStepNoID: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["CampaignStepNoID"];
+        };
+        ArrayOfCampaignStepNoIDs: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["CampaignStepNoID"][];
+        };
         Candidate: {
             /** @description The Obj that passed a filter */
             readonly obj?: components["schemas"]["Obj"];
@@ -49346,6 +49660,118 @@ export interface components {
              * @default null
              */
             explanation: string | null;
+        };
+        /** CampaignStepInput */
+        CampaignStepInput: {
+            /** Key */
+            key: string;
+            /** Phase */
+            phase: string;
+            /** Allocation Id */
+            allocation_id: number;
+            /** Start Minute */
+            start_minute: number;
+            /** End Minute */
+            end_minute: number;
+            /** Payload */
+            payload: {
+                [key: string]: unknown;
+            };
+            /**
+             * Auto Send
+             * @default false
+             */
+            auto_send: boolean;
+            /**
+             * Counterpart
+             * @default null
+             * @enum {string|null}
+             */
+            counterpart: "candidate" | "confirmed" | null;
+            /**
+             * Check Observability
+             * @default false
+             */
+            check_observability: boolean;
+            /**
+             * Start After
+             * @default null
+             */
+            start_after: string | null;
+            /**
+             * Cancel If Observed
+             * @default null
+             */
+            cancel_if_observed: string | null;
+            /**
+             * Fallback For
+             * @default null
+             */
+            fallback_for: string | null;
+        };
+        /** GwTriggerCriteria */
+        GwTriggerCriteria: {
+            /**
+             * Max Area Deg2
+             * @default 300
+             */
+            max_area_deg2: number;
+            /**
+             * Max Distance Mpc
+             * @default 300
+             */
+            max_distance_mpc: number | null;
+            /**
+             * Min Has Ns
+             * @default 0.5
+             */
+            min_has_ns: number;
+            /**
+             * Require Grb
+             * @default false
+             */
+            require_grb: boolean;
+            /**
+             * Require Broker Match
+             * @default false
+             */
+            require_broker_match: boolean;
+        };
+        /** CampaignPlanInput */
+        CampaignPlanInput: {
+            /** Group Id */
+            group_id: number;
+            /**
+             * Enabled
+             * @default true
+             */
+            enabled: boolean;
+            /**
+             * Trigger Type
+             * @default gw
+             * @constant
+             */
+            trigger_type: "gw";
+            criteria?: components["schemas"]["GwTriggerCriteria"];
+            /** Broker Filter Ids */
+            broker_filter_ids?: number[];
+            /** Steps */
+            steps?: components["schemas"]["CampaignStepInput"][];
+        };
+        /** CampaignDecision */
+        CampaignDecision: {
+            /**
+             * Action
+             * @enum {string}
+             */
+            action: "approve" | "stop" | "confirm_execution";
+            /**
+             * Step
+             * @default null
+             */
+            step: string | null;
+            /** Observation Ids */
+            observation_ids?: number[];
         };
         /**
          * GcnAssociationRuleBody
