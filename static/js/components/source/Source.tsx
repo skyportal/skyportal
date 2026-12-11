@@ -90,6 +90,7 @@ import UnsharedSpectra from "./UnsharedSpectra";
 import { useGetDataAvailabilityQuery } from "../../ducks/dataAccessRequests";
 import ShowSummaryHistory from "../summary/ShowSummaryHistory";
 import AnnotationsTable from "./AnnotationsTable";
+import XrayPhotometryPanel from "./XrayPhotometryPanel";
 import GcnNotesTable from "../gcn/GcnNotesTable";
 import AnalysisList from "../analysis/AnalysisList";
 import AnalysisSummaryCards from "../analysis/AnalysisSummaryCards";
@@ -1344,6 +1345,15 @@ const SourceContent = ({ source }: SourceContentProps) => {
               </Grid>
             </AccordionDetails>
           </Accordion>
+          <XrayPhotometryPanel
+            key={source.id}
+            sourceId={source.id}
+            annotations={source.annotations ?? []}
+            canUpload={
+              !isReadOnly &&
+              Boolean(currentUser?.permissions?.includes("Annotate"))
+            }
+          />
         </Grid>
         <Grid
           size={12}
