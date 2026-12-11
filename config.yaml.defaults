@@ -306,7 +306,7 @@ app:
     bot_id:
     bot_name:
     api_key:
-    look_back_days: 1
+    look_back_days: 2
     min_request_interval: 3 # Seconds between TNS requests, to stay inside the bot's rate limit
     name_refresh:
       enabled: True # Re-query TNS for classified objects still named AT
@@ -756,14 +756,14 @@ app:
     model: ""
     api_key: ""
     # Cap on tool round-trips per question, so a looping model cannot run away.
-    max_tool_calls: 8
+    max_tool_calls: 40
     # Let a reasoning model think before it answers. It roughly doubles how long
     # a question takes, for an answer that is quoting tool results either way.
     thinking: false
     # Empty: not sent, for models that reject it.
     temperature: 0
     # Budget for a whole question, across all its round-trips.
-    answer_timeout: 180
+    answer_timeout: 900
     # Characters of one tool result the model sees. A result larger than this is
     # cut down, never dropped, so raising it buys breadth rather than accuracy.
     result_budget: 20000
@@ -924,7 +924,7 @@ app:
         xs: [0, 18, 4, 3]
 
     PaperCorner:
-      show: false
+      show: true
       resizeable: true
       minW: 2
       layouts:
@@ -983,7 +983,7 @@ database:
     max_client_conn: 1000
     # Seconds before the pooler force-closes a connection left idle in a
     # transaction; guards the pool against leaked transactions (0 = disabled).
-    idle_transaction_timeout: 0
+    idle_transaction_timeout: 300
     # Hand back a clean backend after every transaction, not only after a
     # session. In transaction pooling pgbouncer runs its reset query only when
     # this is on, so anything a client SETs -- a read-only default, a
@@ -1083,6 +1083,7 @@ zygote:
     - spectral_cube_analysis_service
     - health_monitor
     - rspack
+    - status_server
 
 paper_corner:
   ads_token:
@@ -1228,7 +1229,7 @@ external_logging:
     # Set traces_sample_rate to 1.0 to capture 100%
     # of transactions for performance monitoring.
     # Sentry recommends adjusting this value in production.
-    traces_sample_rate: 0.25
+    traces_sample_rate: 0.1
     # Set profiles_sample_rate to 1.0 to profile 100%
     # of sampled transactions.
     # We recommend adjusting this value in production.
@@ -1263,7 +1264,8 @@ twilio: # TODO: DEPRECATED Twilio Sendgrid no longer offers a free tier. Use SMT
   sms_account_sid:
   sms_auth_token:
 smtp:
-  from_email: # This is both the email used to authenticate with smtplib and the sender address
+  from_email: # Sender address, also used to authenticate unless username is set
+  username: # Login for providers whose SMTP user differs from the sender (SES, SendGrid, Resend)
   password:
   host: smtp.gmail.com # Default Gmail settings; modify as needed
   port: 587 # Default Gmail settings; modify as needed
@@ -1580,8 +1582,8 @@ tess:
   # TESS coverage. Create an instrument named below first; its fields fill in.
   enabled: False
   instrument_name: TESS
-  interval_seconds: 3600
-  batch_size: 500 # objects annotated per cycle
+  interval_seconds: 600
+  batch_size: 1000 # objects annotated per cycle
   group_ids: [] # groups the annotations are visible to
   bot_user_id: # user recorded as the annotation author
 
@@ -1659,7 +1661,7 @@ gcn:
       - gcn.classic.voevent.SNEWS
       - gcn.classic.voevent.ICECUBE_ASTROTRACK_GOLD
       - gcn.classic.voevent.ICECUBE_ASTROTRACK_BRONZE
-      # - gcn.classic.voevent.MAXI_UNKNOWN
+      - gcn.classic.voevent.MAXI_UNKNOWN
     json:
       - igwn.gwalert
       - gcn.notices.einstein_probe.wxt.alert
@@ -1669,7 +1671,7 @@ gcn:
       # roughly a quarter are retractions of an earlier detection.
       - gcn.notices.dsa110.frb
       - gcn.notices.chime.frb
-      # - gcn.notices.icecube.lvk_nu_track_search
+      - gcn.notices.icecube.lvk_nu_track_search
   # Circulars are prose follow-up reports. Ingesting them keeps each event's
   # circular list and aliases current in real time, where the TACH backfill
   # (POST /gcn_event/<dateobs>/tach) only fills them in on demand and lags.

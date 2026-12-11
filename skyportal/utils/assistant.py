@@ -86,6 +86,12 @@ then submit a request in the source page's Forced Photometry section.
 Use get_forced_photometry_request to check status and read stored measurements
 by request ID. The source page can retrieve fresh results from the provider.
 
+Asked how SkyPortal or BOOM work, such as what a page or the filter builder \
+shows, how a value is computed, or what a field, option or config key means, \
+read their code with search_code and read_code rather than answering from \
+memory, and say which file the answer comes from. The SkyPortal code is the \
+version this instance runs; the BOOM code is its latest release.
+
 You can change a broker filter only from that filter's own page, where the tools \
 for it are in front of you. Asked for a new filter anywhere else, build its \
 pipeline and preview it with run_broker_filter, with propose set on the preview \

@@ -17,7 +17,6 @@ from baselayer.app.access import auth_or_token, permissions
 from baselayer.app.env import load_env
 from baselayer.app.flow import Flow
 from baselayer.app.model_util import recursive_to_dict
-from baselayer.log import make_log
 
 from ...models import (
     ClassicalAssignment,
@@ -31,8 +30,6 @@ from ...models import (
 from ...models.schema import ObservingRunGetWithAssignments, ObservingRunPost
 from ...utils.naive_datetime import utcnow_naive
 from ..base import BaseHandler
-
-log = make_log("api/observing_run")
 
 _, cfg = load_env()
 
@@ -276,8 +273,6 @@ class ObservingRunHandler(BaseHandler):
                 .order_by(ObservingRun.calendar_date.asc())
             )
             if query.upcomingOnly:
-                # run_end_utc is backfilled lazily just below, so fall back to
-                # the calendar date for runs that have not been through that.
                 # Runs ended in the last two days are kept: with UT dates, a
                 # night looks over by the local afternoon when targets are
                 # still being assigned to it.
@@ -299,18 +294,6 @@ class ObservingRunHandler(BaseHandler):
 
             result = await session.scalars(stmt)
             runs = result.all()
-
-            # temporary, until we have migrated and called the handler once
-            try:
-                updated = False
-                for run in runs:
-                    if run.run_end_utc is None:
-                        run.calculate_run_end_utc()
-                        updated = True
-                if updated:
-                    await session.commit()
-            except Exception as e:
-                log(f"Error calculating run_end_utc: {e}")
 
             runs_list = [run.to_dict() for run in runs]
 
