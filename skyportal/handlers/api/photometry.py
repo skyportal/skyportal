@@ -73,6 +73,7 @@ from ...utils.parse import str_to_bool
 from ...utils.sync_marker import (
     SyncMarkerRefused,
     expect_marker_kind,
+    refuse_own_marker,
     reject_edit_on_copy,
     require_bot_for_marker,
     resolve_sync_bot_link,
@@ -1956,6 +1957,7 @@ class PhotometryHandler(BaseHandler):
                 bot_link = await resolve_sync_bot_link(session, self.current_user)
                 try:
                     require_bot_for_marker(marker, bot_link)
+                    refuse_own_marker(marker)
                     expect_marker_kind(marker, "photometry")
                 except SyncMarkerRefused as exc:
                     return self.error(str(exc))
@@ -2403,6 +2405,15 @@ class PhotometryHandler(BaseHandler):
         magsys = data.get("magsys", "ab")
 
         async with self.AsyncSession() as session:
+            copy_marker = await session.scalar(
+                sa.select(PhotometrySyncCopy.sync_marker).where(
+                    PhotometrySyncCopy.photometry_id == photometry_id
+                )
+            )
+            try:
+                reject_edit_on_copy(copy_marker, "edit")
+            except SyncMarkerRefused as exc:
+                return self.error(str(exc), status=403)
             photometry = (
                 await session.scalars(
                     Photometry.select(session.user_or_token, mode="update")
@@ -2434,16 +2445,6 @@ class PhotometryHandler(BaseHandler):
                 return self.error(
                     f"Cannot find photometry point with ID: {photometry_id}."
                 )
-
-            copy_marker = await session.scalar(
-                sa.select(PhotometrySyncCopy.sync_marker).where(
-                    PhotometrySyncCopy.photometry_id == photometry_id
-                )
-            )
-            try:
-                reject_edit_on_copy(copy_marker, "edit")
-            except SyncMarkerRefused as exc:
-                return self.error(str(exc), status=403)
 
             original_user_data = copy.deepcopy(data)
 
@@ -2601,6 +2602,15 @@ class PhotometryHandler(BaseHandler):
                 schema: Error
         """
         async with self.AsyncSession() as session:
+            copy_marker = await session.scalar(
+                sa.select(PhotometrySyncCopy.sync_marker).where(
+                    PhotometrySyncCopy.photometry_id == photometry_id
+                )
+            )
+            try:
+                reject_edit_on_copy(copy_marker, "delete")
+            except SyncMarkerRefused as exc:
+                return self.error(str(exc), status=403)
             photometry = (
                 await session.scalars(
                     Photometry.select(session.user_or_token, mode="delete").where(
@@ -2628,16 +2638,6 @@ class PhotometryHandler(BaseHandler):
                 return self.error(
                     f"Cannot find photometry point with ID: {photometry_id}."
                 )
-
-            copy_marker = await session.scalar(
-                sa.select(PhotometrySyncCopy.sync_marker).where(
-                    PhotometrySyncCopy.photometry_id == photometry_id
-                )
-            )
-            try:
-                reject_edit_on_copy(copy_marker, "delete")
-            except SyncMarkerRefused as exc:
-                return self.error(str(exc), status=403)
 
             obj_id = photometry.obj_id
 

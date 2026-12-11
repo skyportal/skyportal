@@ -42,5 +42,5 @@ class PhotometrySyncCopy(Base):
         sa.String,
         nullable=False,
         unique=True,
-        doc="Origin marker '<sender>:<author>:photometry:<local_id>'.",
+        doc="Origin marker '<sender_url>|<author>|photometry|<local_id>'.",
     )

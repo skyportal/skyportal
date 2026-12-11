@@ -35,6 +35,7 @@ from ...utils.data_access import auto_classification_publishing_async
 from ...utils.sync_marker import (
     SyncMarkerRefused,
     expect_marker_kind,
+    refuse_own_marker,
     reject_edit_on_copy,
     require_bot_for_marker,
     resolve_sync_bot_link,
@@ -133,6 +134,7 @@ async def post_classification(data, user_id, session):
         bot_link = await resolve_sync_bot_link(session, session.user_or_token)
         try:
             require_bot_for_marker(marker, bot_link)
+            refuse_own_marker(marker)
             expect_marker_kind(marker, "classification")
         except SyncMarkerRefused as exc:
             raise ValueError(str(exc)) from exc
@@ -390,6 +392,15 @@ class ClassificationHandler(BaseHandler):
         body = self.parse_body(ClassificationPutBody)
 
         async with self.AsyncSession() as session:
+            marker = await session.scalar(
+                sa.select(Classification.sync_marker).where(
+                    Classification.id == classification_id
+                )
+            )
+            try:
+                reject_edit_on_copy(marker, "edit")
+            except SyncMarkerRefused as exc:
+                return self.error(str(exc), status=403)
             c = await session.scalar(
                 Classification.select(session.user_or_token, mode="update")
                 .options(
@@ -402,10 +413,6 @@ class ClassificationHandler(BaseHandler):
                 return self.error(
                     f"Cannot find a classification with ID: {classification_id}."
                 )
-            try:
-                reject_edit_on_copy(c.sync_marker, "edit")
-            except SyncMarkerRefused as exc:
-                return self.error(str(exc), status=403)
 
             data = body.model_dump(exclude_unset=True)
             group_ids = data.pop("group_ids", None)
@@ -493,6 +500,15 @@ class ClassificationHandler(BaseHandler):
             return self.error(f"Invalid classification ID: {classification_id}")
 
         async with self.AsyncSession() as session:
+            marker = await session.scalar(
+                sa.select(Classification.sync_marker).where(
+                    Classification.id == classification_id
+                )
+            )
+            try:
+                reject_edit_on_copy(marker, "delete")
+            except SyncMarkerRefused as exc:
+                return self.error(str(exc), status=403)
             c = await session.scalar(
                 Classification.select(session.user_or_token, mode="delete")
                 .options(
@@ -505,10 +521,6 @@ class ClassificationHandler(BaseHandler):
                 return self.error(
                     f"Cannot find a classification with ID: {classification_id}."
                 )
-            try:
-                reject_edit_on_copy(c.sync_marker, "delete")
-            except SyncMarkerRefused as exc:
-                return self.error(str(exc), status=403)
 
             obj_key = c.obj.internal_key
             obj_id = c.obj.id

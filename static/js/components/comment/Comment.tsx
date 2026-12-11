@@ -99,14 +99,14 @@ interface CommentProps {
   sync_marker?: string | null;
 }
 
-// Marker format: "<instance>:<author>:<kind>:<local_id>"
+// Marker format: "<sender_url>|<author>|<kind>|<local_id>"
 const parseSyncMarker = (
   marker?: string | null,
-): { instance: string; author: string } | null => {
+): { senderUrl: string; author: string } | null => {
   if (!marker) return null;
-  const parts = marker.split(":");
+  const parts = marker.split("|");
   if (parts.length !== 4) return null;
-  return { instance: parts[0], author: parts[1] };
+  return { senderUrl: parts[0], author: parts[1] };
 };
 
 const Comment = ({
@@ -304,9 +304,9 @@ const Comment = ({
             }}
           >
             {syncOrigin ? (
-              <Tooltip title={`Sync copy from ${syncOrigin.instance}`}>
+              <Tooltip title={`Sync copy from ${syncOrigin.senderUrl}`}>
                 <Box component="span">
-                  {syncOrigin.author} @ {syncOrigin.instance}
+                  {syncOrigin.author} @ {syncOrigin.senderUrl}
                 </Box>
               </Tooltip>
             ) : bot ? (

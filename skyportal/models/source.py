@@ -111,5 +111,5 @@ Source.unsaved_at = sa.Column(
 Source.sync_marker = sa.Column(
     sa.String,
     nullable=True,
-    doc="Origin marker '<sender>:<author>:source:<local_id>'. NULL on local saves.",
+    doc="Origin marker '<sender_url>|<author>|source|<local_id>'. NULL on local saves.",
 )

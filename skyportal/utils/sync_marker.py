@@ -4,23 +4,45 @@ A sync copy is any record whose ``sync_marker`` column is set. On the
 receiving side, these helpers:
 
 - find out whether the current request is authenticated as a sync bot,
+- refuse a marker whose sender URL equals this instance's own URL (loop guard),
 - resolve the local GroupSyncLink the copy came in through,
 - refuse marker edits by local users.
-
-Loop prevention is a sender-side invariant: the enqueue function does not
-queue a record that carries a marker, so a copy is never sent back.
 """
 
 from __future__ import annotations
 
 import sqlalchemy as sa
+from skyportal_py_models.peer_instances import normalize_peer_url
 
 from ..models.group_sync_link import GroupSyncLink
 from ..models.sync_copy import MARKER_KINDS, SyncCopyError, parse_sync_marker
+from .app import get_app_base_url
 
 
 class SyncMarkerRefused(Exception):
     """Raised with a user-visible message when an incoming marker is invalid."""
+
+
+def _this_instance_url() -> str:
+    """Canonical base URL for this instance, matching PR 1's peer identity."""
+    return normalize_peer_url(get_app_base_url())
+
+
+def refuse_own_marker(marker: str) -> None:
+    """Refuse a marker whose sender URL is this instance's own URL.
+    Second guard against a sync loop (first guard: copies are never queued)."""
+    try:
+        sender_url, _, _, _ = parse_sync_marker(marker)
+    except SyncCopyError as exc:
+        raise SyncMarkerRefused(str(exc)) from exc
+    try:
+        sender_url = normalize_peer_url(sender_url)
+    except ValueError as exc:
+        raise SyncMarkerRefused(f"Marker carries an invalid sender URL: {exc}") from exc
+    if sender_url == _this_instance_url():
+        raise SyncMarkerRefused(
+            f"Refusing a sync_marker whose sender URL is this instance ({sender_url!r})."
+        )
 
 
 def expect_marker_kind(marker: str, kind: str) -> None:

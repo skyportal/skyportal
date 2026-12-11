@@ -181,9 +181,10 @@ const ClassificationList = ({ obj }: ClassificationListProps) => {
     edits,
     sync_marker,
   }: any) => {
+    // Marker: "<sender_url>|<author>|<kind>|<local_id>"
     const syncParts: string[] | null =
-      sync_marker && sync_marker.split(":").length === 4
-        ? sync_marker.split(":")
+      sync_marker && sync_marker.split("|").length === 4
+        ? sync_marker.split("|")
         : null;
     const authorDisplay = syncParts
       ? `${syncParts[1]} @ ${syncParts[0]}`

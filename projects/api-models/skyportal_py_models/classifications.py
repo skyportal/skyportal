@@ -109,7 +109,7 @@ class ClassificationPostItem(BaseModel):
     sync_marker: str | None = Field(
         default=None,
         description=(
-            "Origin marker '<sender>:<author>:classification:<local_id>' when this "
+            "Origin marker '<sender_url>|<author>|classification|<local_id>' when this "
             "classification is a copy pushed by a group sync bot. Only sync bots "
             "may post with a sync_marker."
         ),

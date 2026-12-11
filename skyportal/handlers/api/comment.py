@@ -49,6 +49,7 @@ from ...utils.sizeof import SIZE_WARNING_THRESHOLD, sizeof
 from ...utils.sync_marker import (
     SyncMarkerRefused,
     expect_marker_kind,
+    refuse_own_marker,
     reject_edit_on_copy,
     require_bot_for_marker,
     resolve_sync_bot_link,
@@ -440,6 +441,7 @@ class CommentHandler(BaseHandler):
                     )
                     try:
                         require_bot_for_marker(marker, sync_bot_link)
+                        refuse_own_marker(marker)
                         expect_marker_kind(marker, "comment")
                     except SyncMarkerRefused as exc:
                         return self.error(str(exc))
@@ -743,7 +745,10 @@ class CommentHandler(BaseHandler):
                         f'Unknown resource type "{associated_resource_type}".'
                     )
 
-                if existing is not None:
+                if existing is not None and marker is None:
+                    # Bot content-dedup shortcut: an identical comment already
+                    # exists, no new write. The marker path falls through to
+                    # commit so attribute updates on the existing row persist.
                     return self.success(
                         data={
                             "comment_id": existing.id,
@@ -953,6 +958,16 @@ class CommentHandler(BaseHandler):
                     )
                 table, resource_id_col = mapping
                 schema = table.__schema__()
+                # Marker check before the access-controlled load: tell the
+                # user clearly a sync copy is read-only, and also block the
+                # sync bot (its author) from editing its own copies.
+                marker = await session.scalar(
+                    sa.select(table.sync_marker).where(table.id == comment_id)
+                )
+                try:
+                    reject_edit_on_copy(marker, "edit")
+                except SyncMarkerRefused as exc:
+                    return self.error(str(exc), status=403)
                 c = await session.scalar(
                     table.select(session.user_or_token, mode="update")
                     .options(selectinload(table.groups))
@@ -962,10 +977,6 @@ class CommentHandler(BaseHandler):
                     return self.error(
                         "Could not find any accessible comments.", status=403
                     )
-                try:
-                    reject_edit_on_copy(getattr(c, "sync_marker", None), "edit")
-                except SyncMarkerRefused as exc:
-                    return self.error(str(exc), status=403)
                 comment_resource_id_str = str(getattr(c, resource_id_col))
 
                 data = body.model_dump(exclude_unset=True)
@@ -1097,6 +1108,13 @@ class CommentHandler(BaseHandler):
                     f'Unsupported associated_resource_type "{associated_resource_type}".'
                 )
             table, resource_id_col = mapping
+            marker = await session.scalar(
+                sa.select(table.sync_marker).where(table.id == comment_id)
+            )
+            try:
+                reject_edit_on_copy(marker, "delete")
+            except SyncMarkerRefused as exc:
+                return self.error(str(exc), status=403)
             c = await session.scalar(
                 table.select(session.user_or_token, mode="delete").where(
                     table.id == comment_id
@@ -1104,10 +1122,6 @@ class CommentHandler(BaseHandler):
             )
             if c is None:
                 return self.error("Could not find any accessible comments.", status=403)
-            try:
-                reject_edit_on_copy(getattr(c, "sync_marker", None), "delete")
-            except SyncMarkerRefused as exc:
-                return self.error(str(exc), status=403)
             comment_resource_id_str = str(getattr(c, resource_id_col))
 
             # Resolve push-refresh targets BEFORE deletion using async lookups

@@ -80,10 +80,10 @@ const SourceSaveHistory = ({ groups }: SourceSaveHistoryProps) => {
                 field: "sync_marker",
                 headerName: "From",
                 flex: 1,
-                // Marker format: <instance>:<author>:<kind>:<local_id>
+                // Marker format: <sender_url>|<author>|<kind>|<local_id>
                 valueGetter: (value: string | null | undefined) => {
                   if (!value) return "";
-                  const parts = value.split(":");
+                  const parts = value.split("|");
                   return parts.length === 4 ? `${parts[1]} @ ${parts[0]}` : "";
                 },
               },

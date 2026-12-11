@@ -446,7 +446,7 @@ class PhotometryPostBody(PhotometryFlexibleBody):
     sync_marker: str | None = Field(
         default=None,
         description=(
-            "Origin marker '<sender>:<author>:photometry:<local_id>' when this point "
+            "Origin marker '<sender_url>|<author>|photometry|<local_id>' when this point "
             "is a copy pushed by a group sync bot. Only sync bots may post with a "
             "sync_marker; exactly one photometry row is required when set."
         ),

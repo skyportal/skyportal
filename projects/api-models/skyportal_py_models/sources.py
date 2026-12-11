@@ -1571,7 +1571,7 @@ class SourcePostBody(ObjBody):
     sync_marker: str | None = Field(
         None,
         description=(
-            "Origin marker '<sender>:<author>:source:<local_id>' when this save is "
+            "Origin marker '<sender_url>|<author>|source|<local_id>' when this save is "
             "pushed by a group sync bot. Only sync bots may post with a sync_marker; "
             "exactly one group_id is required when set."
         ),

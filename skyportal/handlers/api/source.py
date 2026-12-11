@@ -131,6 +131,7 @@ from ...utils.survey import instrument_name, survey_from_object_id
 from ...utils.sync_marker import (
     SyncMarkerRefused,
     expect_marker_kind,
+    refuse_own_marker,
     require_bot_for_marker,
     resolve_sync_bot_link,
 )
@@ -1086,6 +1087,7 @@ async def post_source_async(data, user_id, session, refresh_source=True):
         bot_link = await resolve_sync_bot_link(session, session.user_or_token)
         try:
             require_bot_for_marker(marker, bot_link)
+            refuse_own_marker(marker)
             expect_marker_kind(marker, "source")
         except SyncMarkerRefused as exc:
             raise AttributeError(str(exc)) from exc
