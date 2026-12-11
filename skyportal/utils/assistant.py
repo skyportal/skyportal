@@ -490,8 +490,11 @@ def decode_json_arguments(arguments, parameters):
             continue
         try:
             decoded = json.loads(value)
-        except ValueError:
-            continue
+        except ValueError as exc:
+            raise ValueError(
+                f"{key} must be a JSON {type_}, and the string sent is not valid "
+                f"JSON: {exc}"
+            ) from exc
         if isinstance(decoded, expected):
             out[key] = decoded
     return out
