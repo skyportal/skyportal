@@ -40616,6 +40616,8 @@ export interface components {
             fluxerr: number | number[];
             /** @description Magnitude zeropoint, given by `zp` in the equation `m = -2.5 log10(flux) + zp`. `m` is the magnitude of the object in the magnitude system `magsys`. Can be given as a scalar or a 1D list. Null values not allowed. */
             zp: number | number[];
+            /** @description Optional limiting magnitude reported by the survey in the magnitude system `magsys`. Can be a scalar or a 1D list. */
+            limiting_mag?: number | number[];
             /** @description Flux of the reference image in counts. Can be given as a scalar or a 1D list. If a scalar, will be broadcast to all values given as lists. Null values allowed if no reference is given. */
             ref_flux?: number | number[];
             /** @description Gaussian error on the reference flux in counts. Can be given as a scalar or a 1D list. If a scalar, will be broadcast to all values given as lists. Null values allowed. */
