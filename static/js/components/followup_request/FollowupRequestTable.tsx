@@ -109,36 +109,40 @@ const ToolbarAction = ({
   </Tooltip>
 );
 
-// "GROUP on INSTR1, INSTR2" per group, for each of your requests another group overlaps.
-const clashLabelsByRequest = (clashes: SchedulingCollision[]) => {
-  const byRequest: Record<number, Record<string, Set<string>>> = {};
-  clashes.forEach(({ request_ids, group_name, instrument_name }) => {
-    request_ids.forEach((id) => {
-      byRequest[id] ??= {};
-      byRequest[id][group_name] ??= new Set();
-      byRequest[id][group_name].add(instrument_name);
+// "GROUP on INSTR1, INSTR2" per group, for each of your requests or objects another group overlaps.
+const clashLabelsBy = (
+  clashes: SchedulingCollision[],
+  keysOf: (clash: SchedulingCollision) => (number | string)[],
+) => {
+  const byKey: Record<string, Record<string, Set<string>>> = {};
+  clashes.forEach((clash) => {
+    const { group_name, instrument_name } = clash;
+    keysOf(clash).forEach((key) => {
+      byKey[key] ??= {};
+      byKey[key][group_name] ??= new Set();
+      byKey[key][group_name].add(instrument_name);
     });
   });
   return Object.fromEntries(
-    Object.entries(byRequest).map(([id, groups]) => [
-      id,
+    Object.entries(byKey).map(([key, groups]) => [
+      key,
       Object.entries(groups).map(
         ([group, instruments]) => `${group} on ${[...instruments].join(", ")}`,
       ),
     ]),
-  ) as Record<number, string[]>;
+  ) as Record<string, string[]>;
 };
 
 const FollowupRequestTableToolbar = ({
   onDownload,
   onSchedule,
   onPrioritize,
-  clashCount,
+  objectClashLabels,
 }: {
   onDownload: () => void;
   onSchedule: () => void;
   onPrioritize: () => void;
-  clashCount: number;
+  objectClashLabels: Record<string, string[]>;
 }) => (
   <DataGridToolbar
     title="Follow-up Requests"
@@ -146,15 +150,26 @@ const FollowupRequestTableToolbar = ({
     showQuickFilter={false}
     showExpandAll
   >
-    {clashCount > 0 && (
-      <Chip
-        size="small"
-        color="warning"
-        variant="outlined"
-        icon={<WarningAmberIcon />}
-        label={`${clashCount} also scheduled by another group`}
-        sx={{ mx: 1 }}
-      />
+    {Object.keys(objectClashLabels).length > 0 && (
+      <Tooltip
+        title={Object.entries(objectClashLabels).map(([objId, labels]) => (
+          <div key={objId}>
+            <Link to={`/source/${objId}`} style={{ color: "inherit" }}>
+              {objId}
+            </Link>
+            : {labels.join("; ")}
+          </div>
+        ))}
+      >
+        <Chip
+          size="small"
+          color="warning"
+          variant="outlined"
+          icon={<WarningAmberIcon />}
+          label={`${Object.keys(objectClashLabels).length} also scheduled by another group`}
+          sx={{ mx: 1 }}
+        />
+      </Tooltip>
     )}
     <ToolbarAction title="Download CSV" onClick={onDownload}>
       <DownloadIcon fontSize="small" />
@@ -202,14 +217,7 @@ const FollowupRequestTable = ({
   const { data: clashes = [] } = useGetDuplicateSchedulingQuery(undefined, {
     pollingInterval: 5 * 60 * 1000,
   });
-  const clashLabels = clashLabelsByRequest(clashes);
-  const rowClashLabels = (row: any) => clashLabels[row.id] ?? [];
-  // Only the objects shown on this page, so the count matches the chips in the rows.
-  const shownClashCount = new Set(
-    requests
-      .filter((row) => rowClashLabels(row).length > 0)
-      .map((row) => row.obj_id),
-  ).size;
+  const clashLabels = clashLabelsBy(clashes, (clash) => clash.request_ids);
 
   const renderActions = (row: any, actions: "delete" | "update") => {
     const instrumentParams = instrumentFormParams[row.allocation.instrument_id];
@@ -244,7 +252,7 @@ const FollowupRequestTable = ({
       ...objectColumn,
       minWidth: 190,
       renderCell: ({ row, value }: any) => {
-        const labels = rowClashLabels(row);
+        const labels = clashLabels[row.id] ?? [];
         return (
           <Box sx={{ py: 0.5 }}>
             <Link to={`/source/${row.obj_id}`}>{value}</Link>
@@ -333,7 +341,9 @@ const FollowupRequestTable = ({
             onDownload: () => downloadRequestsCsv(onDownload),
             onSchedule: () => setDialog("schedule"),
             onPrioritize: () => setDialog("prioritize"),
-            clashCount: shownClashCount,
+            objectClashLabels: clashLabelsBy(clashes, (clash) => [
+              clash.obj_id,
+            ]),
           },
         }}
         showToolbar
