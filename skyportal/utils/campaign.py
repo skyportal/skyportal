@@ -1,6 +1,7 @@
 import asyncio
 from datetime import datetime, timedelta
 
+import aiohttp
 import sqlalchemy as sa
 from jsonschema import ValidationError as PayloadValidationError
 from marshmallow import ValidationError as PlanValidationError
@@ -16,10 +17,13 @@ from ..models import (
     DBSession,
     ExecutedObservation,
     GcnEvent,
+    GcnEventObj,
     Group,
     ObservationPlanRequest,
     User,
 )
+from .across import campaign_window
+from .campaign_counterpart import boom_counterpart, fields_covering_counterpart
 from .campaign_rules import (
     TERMINAL_STEPS,
     CampaignStepInput,
@@ -112,20 +116,148 @@ def create_step_request(session, campaign, row, step, operator, now):
     if allocation is None:
         raise ValueError("Allocation is no longer accessible in the campaign group")
     end = campaign.event.dateobs + timedelta(minutes=step.end_minute)
+    context = row.context or {}
+    start = now
+    window = context.get("across", {}).get("window")
+    if window:
+        start = max(now, datetime.fromisoformat(window[0]))
+        end = min(end, datetime.fromisoformat(window[1]))
+        if end <= start:
+            raise ValueError("ACROSS observing window ended")
+    payload = plan_payload(step, start, end, f"campaign-{campaign.id}-{step.key}")
+    if "field_ids" in context:
+        payload["field_ids"] = context["field_ids"]
     request = build_observation_plan(
         {
             "gcnevent_id": campaign.event_id,
             "localization_id": campaign.localization_id,
             "allocation_id": allocation.id,
-            "payload": plan_payload(
-                step, now, end, f"campaign-{campaign.id}-{step.key}"
-            ),
+            "payload": payload,
         },
         operator.id,
         session,
     )
     row.request = request
     row.state = "planning"
+
+
+def prepare_counterpart(session, campaign, row, step, now, allow_check):
+    counterpart = boom_counterpart(
+        session,
+        campaign.plan.definition.get("boom_filter_ids"),
+        campaign.group_id,
+        campaign.event.dateobs,
+        campaign.localization_id,
+        confirmed=step.counterpart == "confirmed",
+    )
+    if counterpart is None:
+        row.message = "Waiting for a BOOM counterpart match"
+        return False, None
+
+    allocation = session.get(Allocation, step.allocation_id)
+    if allocation is None or allocation.group_id != campaign.group_id:
+        row.state, row.message = "failed", "Campaign allocation is no longer available"
+        return False, None
+    field_ids = fields_covering_counterpart(
+        session,
+        allocation.instrument_id,
+        counterpart["healpix"],
+        step.payload.get("field_ids"),
+    )
+    if not field_ids:
+        row.state, row.message = (
+            "failed",
+            "No allowed instrument field covers the counterpart",
+        )
+        return False, None
+
+    context = row.context or {}
+    previous = context.get("counterpart", {})
+    check = (
+        context.get("across", {})
+        if previous.get("obj_id") == counterpart["obj_id"]
+        and (previous.get("ra"), previous.get("dec"))
+        == (counterpart["ra"], counterpart["dec"])
+        else {}
+    )
+    row.context = {"counterpart": counterpart, "field_ids": field_ids, "across": check}
+    if not step.across_visibility:
+        row.message = None
+        return True, None
+
+    instrument_id = allocation.instrument.across_id
+    if not instrument_id:
+        row.state, row.message = (
+            "failed",
+            "ACROSS instrument mapping is no longer available",
+        )
+        return False, None
+    window = check.get("window")
+    if (
+        window
+        and datetime.fromisoformat(window[1]) > now
+        and check.get("instrument_id") == instrument_id
+    ):
+        row.message = None
+        return True, None
+
+    if not allow_check or (
+        check.get("requested_at")
+        and now - datetime.fromisoformat(check["requested_at"]) < timedelta(minutes=1)
+    ):
+        return False, None
+
+    requested_at = now.isoformat()
+    row.context = {
+        **row.context,
+        "across": {"requested_at": requested_at, "instrument_id": instrument_id},
+    }
+    row.message = "Checking ACROSS visibility and published schedule"
+    return False, (
+        "visibility",
+        row.id,
+        {
+            "requested_at": requested_at,
+            "instrument_id": instrument_id,
+            "ra": counterpart["ra"],
+            "dec": counterpart["dec"],
+            "start": now,
+            "end": campaign.event.dateobs + timedelta(minutes=step.end_minute),
+            "duration_seconds": step.payload.get("exposure_time", 0),
+        },
+    )
+
+
+async def fetch_step_visibility(params):
+    return await campaign_window(
+        **{key: value for key, value in params.items() if key != "requested_at"}
+    )
+
+
+def finish_visibility_check(session, row_id, params, window, failed):
+    row = session.get(CampaignStep, row_id)
+    if row is None or row.state != "waiting":
+        return
+    context = row.context or {}
+    check = context.get("across", {})
+    if check.get("requested_at") != params["requested_at"]:
+        return
+    if failed:
+        row.message = "ACROSS feasibility unavailable. Waiting to retry."
+    elif window is None:
+        row.state, row.message = (
+            "failed",
+            "No visible window outside the published schedule",
+        )
+    else:
+        row.context = {
+            **context,
+            "across": {
+                **check,
+                "window": [t.replace(tzinfo=None).isoformat() for t in window],
+            },
+        }
+        row.message = None
 
 
 def advance_campaign(session, campaign, now):
@@ -188,8 +320,25 @@ def advance_campaign(session, campaign, now):
         if row.state in TERMINAL_STEPS:
             continue
         request = row.request
+        counterpart = (
+            (row.context or {}).get("counterpart") if request is not None else None
+        )
+        withdrawn = False
+        if counterpart:
+            match = session.get(GcnEventObj, counterpart["association_id"])
+            allowed = (
+                {"confirmed"}
+                if step.counterpart == "confirmed"
+                else {"pending", "confirmed"}
+            )
+            withdrawn = match is None or match.status not in allowed
+            if withdrawn:
+                row.message = (
+                    "Counterpart association no longer meets the campaign rule"
+                )
         stop_step = (
-            campaign.stopped_at
+            withdrawn
+            or campaign.stopped_at
             or (
                 step.cancel_if_observed
                 and steps[step.cancel_if_observed].state == "observed"
@@ -231,6 +380,14 @@ def advance_campaign(session, campaign, now):
                 step, {key: other.state for key, other in steps.items()}, minute
             )
             if state == "ready":
+                if step.counterpart:
+                    ready, check_action = prepare_counterpart(
+                        session, campaign, row, step, now, allow_check=action is None
+                    )
+                    if check_action is not None:
+                        action = check_action
+                    if not ready:
+                        continue
                 try:
                     with session.begin_nested():
                         create_step_request(session, campaign, row, step, operator, now)
@@ -308,6 +465,30 @@ def run_campaigns(runner):
                 session.commit()
             if action is not None:
                 kind, row_id, request_id = action
+                if kind == "visibility":
+                    try:
+                        window = runner.run(fetch_step_visibility(request_id))
+                        failed = False
+                    except (
+                        aiohttp.ClientError,
+                        TimeoutError,
+                        ValueError,
+                        KeyError,
+                        TypeError,
+                        AttributeError,
+                    ):
+                        window, failed = None, True
+                    with DBSession() as session:
+                        session.scalar(
+                            sa.select(Campaign.id)
+                            .where(Campaign.id == campaign_id)
+                            .with_for_update()
+                        )
+                        finish_visibility_check(
+                            session, row_id, request_id, window, failed
+                        )
+                        session.commit()
+                    continue
                 try:
                     runner.run(
                         asyncio.wait_for(perform_facility_action(kind, request_id), 45)

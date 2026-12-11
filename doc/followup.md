@@ -103,4 +103,12 @@ The event page lists matching campaigns in **Observation plans**. Approval is re
 
 To operate via API, use `GET /api/campaigns/event/{event_id}` and `POST /api/campaigns/{campaign_id}/decision` with `{"action":"approve"}` or `{"action":"stop"}`. The service verifies automatically attributed executions against the exact unique queue name, instrument, time window, planned field, and filter. For facilities that omit queue names, an operator can link verified exposures with `{"action":"confirm_execution","step":"search-primary","observation_ids":[12345]}`. The campaign stores those links and the confirming user. Check the facility directly when the campaign reports that a submission or cancellation needs review.
 
-The campaign uses existing SkyPortal localization planners and facility adapters. BOOM-driven activation, ACROSS schedule and visibility gating, and NASA ToO submission require separate integration.
+### BOOM counterparts and ACROSS feasibility
+
+Set `boom_filter_ids` to the SkyPortal IDs of active BOOM-backed filters in the campaign group. Use filters with the GCN cross-match enabled so SkyPortal records event associations. Set `criteria.require_boom_match` to wait for a BOOM candidate cross-matched to the event before creating its pending campaign. The usual GW criteria and operator approval still apply.
+
+Set a step's `counterpart` to `"candidate"` to accept a proposed or confirmed match, or to `"confirmed"` to wait for vetting. The step uses only instrument fields that cover the counterpart and runs through the gwemopt tiling planner with SkyPortal fields enabled. Rejected and ambiguous matches are excluded.
+
+For a counterpart step on an ACROSS-linked instrument, set `across_visibility: true`. SkyPortal checks visibility for the candidate position and removes intervals with published scheduled observations on that telescope. The planner receives the first remaining window long enough for the exposure. If no window fits, the step fails and its fallback can run. Unavailable ACROSS responses are retried during the step window. Published schedules can be incomplete, so facility submission remains the authoritative booking step.
+
+This check applies to point targets and uses the same visibility service as the observability page. Native ACROSS ToO submission and visibility over an entire skymap remain separate integrations.

@@ -89,7 +89,9 @@ def campaign(rows, definitions, *, state="active", retracted=False):
 
 
 def row(key, request=None, state="waiting"):
-    return SimpleNamespace(id=1, key=key, state=state, request=request, evidence=None)
+    return SimpleNamespace(
+        id=1, key=key, state=state, request=request, evidence=None, context=None
+    )
 
 
 def queued_request():
@@ -171,3 +173,57 @@ def test_fallback_releases_when_primary_window_closes(monkeypatch):
         session, run, run.event.dateobs + timedelta(minutes=120)
     )
     assert [item.state for item in run.steps] == ["expired", "planning"]
+
+
+def test_boom_and_across_require_explicit_target_configuration():
+    target = step(
+        "target",
+        counterpart="confirmed",
+        across_visibility=True,
+    )
+    target["payload"] = {"schedule_strategy": "tiling"}
+    with pytest.raises(ValidationError, match="boom_filter_ids"):
+        CampaignPlanInput(group_id=1, steps=[target])
+    plan = CampaignPlanInput(group_id=1, boom_filter_ids=[7], steps=[target])
+    assert plan.steps[0].across_visibility
+    with pytest.raises(ValidationError, match="requires a counterpart"):
+        CampaignPlanInput(group_id=1, steps=[step("wide", across_visibility=True)])
+
+
+def test_counterpart_step_waits_for_boom_then_checks_visibility(monkeypatch):
+    target = step("target", counterpart="confirmed", across_visibility=True)
+    target["payload"] = {"schedule_strategy": "tiling", "exposure_time": 180}
+    run = campaign([row("target")], [target])
+    run.group_id = 3
+    run.plan.definition["boom_filter_ids"] = [7]
+    allocation = SimpleNamespace(
+        group_id=3,
+        instrument_id=8,
+        instrument=SimpleNamespace(across_id="across-inst"),
+    )
+    session = SimpleNamespace(get=lambda *_: allocation)
+    monkeypatch.setattr(campaign_workflow, "approved_operator", lambda *_: object())
+    monkeypatch.setattr(campaign_workflow, "boom_counterpart", lambda *_, **__: None)
+    now = run.event.dateobs + timedelta(minutes=70)
+    assert campaign_workflow.advance_campaign(session, run, now) is None
+    assert run.steps[0].message == "Waiting for a BOOM counterpart match"
+
+    counterpart = {"obj_id": "source", "ra": 40.0, "dec": 10.0, "healpix": 123}
+    monkeypatch.setattr(
+        campaign_workflow, "boom_counterpart", lambda *_, **__: counterpart
+    )
+    monkeypatch.setattr(
+        campaign_workflow, "fields_covering_counterpart", lambda *_: [9]
+    )
+    action, row_id, params = campaign_workflow.advance_campaign(session, run, now)
+    assert action == "visibility"
+    assert row_id == run.steps[0].id
+    assert params["ra"] == counterpart["ra"]
+    assert run.steps[0].context["field_ids"] == [9]
+    assert campaign_workflow.advance_campaign(session, run, now) is None
+
+    session.get = lambda *_: run.steps[0]
+    campaign_workflow.finish_visibility_check(session, row_id, params, None, True)
+    assert run.steps[0].state == "waiting"
+    campaign_workflow.finish_visibility_check(session, row_id, params, None, False)
+    assert run.steps[0].state == "failed"

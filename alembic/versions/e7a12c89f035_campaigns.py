@@ -102,6 +102,7 @@ def upgrade():
             unique=True,
         ),
         sa.Column("evidence", JSONB()),
+        sa.Column("context", JSONB()),
         sa.UniqueConstraint("campaign_id", "key"),
     )
 

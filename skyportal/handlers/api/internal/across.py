@@ -11,21 +11,17 @@ from baselayer.app.access import auth_or_token
 from baselayer.app.env import load_env
 
 from ....models import Instrument, Obj, Telescope
+from ....utils.across import (
+    ACROSS_TIMEOUT,
+    DEFAULT_MIN_VIS,
+    across_datetime,
+    visibility_windows,
+)
 from ....utils.parse import get_list_typed
 from ...base import BaseHandler
 
 env, cfg = load_env()
 
-# NASA ACROSS public API (unauthenticated GET). See
-# https://across.sciencecloud.nasa.gov and https://api.across.sciencecloud.nasa.gov/v1/docs
-ACROSS_API_URL = (
-    cfg.get("across.api_url") or "https://api.across.sciencecloud.nasa.gov/v1"
-).rstrip("/")
-# hi_res=true routinely exceeds the ACROSS gateway timeout; low-res is fast.
-ACROSS_HI_RES = bool(cfg.get("across.hi_res", False))
-ACROSS_TIMEOUT = float(cfg.get("across.request_timeout", 20.0))
-
-DEFAULT_MIN_VIS = 300  # seconds; ignore windows shorter than 5 minutes
 MAX_TELESCOPES = 8
 MAX_WINDOW_DAYS = 14  # long windows time out on the ACROSS side
 
@@ -33,30 +29,6 @@ MAX_WINDOW_DAYS = 14  # long windows time out on the ACROSS side
 # matching the airmass/hours-below panels so the two agree.
 GROUND_MAX_AIRMASS = float(cfg.get("misc.hours_below_airmass_threshold", 2.9) or 2.9)
 GROUND_STEP_MINUTES = 10
-
-
-def _parse_windows(payload):
-    """Normalize an ACROSS visibility payload to a list of window dicts."""
-    windows = []
-    for w in payload.get("visibility_windows", []):
-        begin = w["window"]["begin"]["datetime"]
-        end = w["window"]["end"]["datetime"]
-        duration_s = w.get("max_visibility_duration")
-        if duration_s is None:
-            duration_s = (
-                datetime.fromisoformat(end) - datetime.fromisoformat(begin)
-            ).total_seconds()
-        reason = w.get("constraint_reason") or {}
-        windows.append(
-            {
-                "begin": begin,
-                "end": end,
-                "duration_hr": float(duration_s) / 3600.0,
-                "start_reason": reason.get("start_reason"),
-                "end_reason": reason.get("end_reason"),
-            }
-        )
-    return windows
 
 
 def _merge(intervals):
@@ -98,8 +70,8 @@ def _joint_windows(single):
     sets = [
         [
             (
-                datetime.fromisoformat(w["begin"]),
-                datetime.fromisoformat(w["end"]),
+                across_datetime(w["begin"]),
+                across_datetime(w["end"]),
             )
             for w in s["windows"]
         ]
@@ -350,26 +322,10 @@ class AcrossJointVisibilityHandler(BaseHandler):
                 "(need a fixed location or an ACROSS instrument)"
             )
 
-        base_params = {
-            "ra": ra,
-            "dec": dec,
-            "date_range_begin": begin.replace(microsecond=0).isoformat(),
-            "date_range_end": end.replace(microsecond=0).isoformat(),
-            "hi_res": "true" if ACROSS_HI_RES else "false",
-            "min_visibility_duration": DEFAULT_MIN_VIS,
-        }
-        timeout = aiohttp.ClientTimeout(total=ACROSS_TIMEOUT)
-
         async def fetch_space(http, tel, across_id):
             try:
-                async with http.get(
-                    f"{ACROSS_API_URL}/tools/visibility-calculator/windows/{across_id}",
-                    params=base_params,
-                    headers={"accept": "application/json"},
-                ) as r:
-                    r.raise_for_status()
-                    payload = await r.json()
-                return tel.id, {"windows": _parse_windows(payload), "error": None}
+                windows = await visibility_windows(http, across_id, ra, dec, begin, end)
+                return tel.id, {"windows": windows, "error": None}
             except Exception as e:
                 return tel.id, {"windows": [], "error": str(e)}
 
@@ -385,7 +341,9 @@ class AcrossJointVisibilityHandler(BaseHandler):
             )
             space_results = {}
             if space:
-                async with aiohttp.ClientSession(timeout=timeout) as http:
+                async with aiohttp.ClientSession(
+                    timeout=aiohttp.ClientTimeout(total=ACROSS_TIMEOUT)
+                ) as http:
                     for tid, res in await asyncio.gather(
                         *[fetch_space(http, tel, aid) for tel, aid in space]
                     ):

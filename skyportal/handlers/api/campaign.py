@@ -5,17 +5,21 @@ import sqlalchemy as sa
 from sqlalchemy.orm import selectinload
 
 from baselayer.app.access import auth_or_token, permissions
+from baselayer.app.env import load_env
 from baselayer.app.models import UserAccessControl
 
 from ...models import (
     Allocation,
+    Broker,
     Campaign,
     CampaignPlan,
     CampaignStep,
+    Filter,
     GcnEvent,
     Group,
 )
 from ...utils.campaign import MANAGE, SUBMITTED, observation_evidence, plan_payload
+from ...utils.campaign_counterpart import boom_counterpart
 from ...utils.campaign_rules import (
     TERMINAL_STEPS,
     CampaignDecision,
@@ -23,6 +27,8 @@ from ...utils.campaign_rules import (
 )
 from ...utils.naive_datetime import utcnow_naive
 from ..base import BaseHandler
+
+_, cfg = load_env()
 
 
 class CampaignPlanHandler(BaseHandler):
@@ -67,6 +73,24 @@ class CampaignPlanHandler(BaseHandler):
             if group is None:
                 return self.error("Group admin access required", status=403)
 
+            if body.boom_filter_ids:
+                configured_ids = set(
+                    await session.scalars(
+                        Filter.select(actor, columns=[Filter.id])
+                        .join(Broker, Broker.id == Filter.broker_id)
+                        .where(
+                            Filter.group_id == group.id,
+                            Filter.id.in_(body.boom_filter_ids),
+                            Broker.broker_classname == "BOOMBROKER",
+                            Broker.active.is_(True),
+                        )
+                    )
+                )
+                if configured_ids != set(body.boom_filter_ids):
+                    return self.error(
+                        "BOOM filters must be active and accessible in the campaign group"
+                    )
+
             for step in body.steps:
                 allocation = await session.scalar(
                     Allocation.select(actor)
@@ -81,6 +105,13 @@ class CampaignPlanHandler(BaseHandler):
                         f"{step.key} needs an allocation in the campaign group"
                     )
                 instrument = allocation.instrument
+                if (
+                    step.counterpart
+                    and not cfg["app.observation_plan.use_skyportal_fields"]
+                ):
+                    return self.error(f"{step.key} needs SkyPortal instrument fields")
+                if step.across_visibility and not instrument.across_id:
+                    return self.error(f"{step.key} needs an ACROSS instrument mapping")
                 api = (
                     instrument.api_class_obsplan
                     if instrument.api_classname_obsplan
@@ -185,7 +216,7 @@ class CampaignHandler(BaseHandler):
                             {
                                 **step.to_dict(),
                                 **{
-                                    key: settings[key]
+                                    key: settings.get(key)
                                     for key in (
                                         "phase",
                                         "start_minute",
@@ -195,6 +226,8 @@ class CampaignHandler(BaseHandler):
                                         "fallback_for",
                                         "cancel_if_observed",
                                         "auto_send",
+                                        "counterpart",
+                                        "across_visibility",
                                     )
                                 },
                                 "request_status": step.request.status
@@ -265,6 +298,21 @@ class CampaignDecisionHandler(BaseHandler):
                     or now >= campaign.event.dateobs + timedelta(minutes=end)
                 ):
                     return self.error("Campaign cannot be approved", status=409)
+                definition = campaign.plan.definition
+                if definition["criteria"].get("require_boom_match"):
+                    match = await session.run_sync(
+                        lambda sync: boom_counterpart(
+                            sync,
+                            definition.get("boom_filter_ids"),
+                            campaign.group_id,
+                            campaign.event.dateobs,
+                            campaign.localization_id,
+                        )
+                    )
+                    if match is None:
+                        return self.error(
+                            "No eligible BOOM counterpart match remains", status=409
+                        )
                 campaign.state = "active"
                 campaign.approved_by_id = user_id
                 campaign.approved_at = now

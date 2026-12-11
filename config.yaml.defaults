@@ -1209,7 +1209,7 @@ across:
   # NASA ACROSS joint-visibility integration. Uses the public, unauthenticated
   # ACROSS API to compute per-instrument visibility for a source; joint windows
   # are intersected locally. See https://across.sciencecloud.nasa.gov
-  api_url: https://api.across.sciencecloud.nasa.gov/v1
+  api_url: https://science.data.nasa.gov/across/api/v1
   # hi_res=true routinely exceeds the ACROSS gateway timeout; keep it off.
   hi_res: False
   request_timeout: 20.0

@@ -27,12 +27,9 @@ import sys
 import requests
 
 from baselayer.app.env import load_env
+from skyportal.utils.across import ACROSS_API_URL
 
 env, cfg = load_env()
-
-ACROSS_API_URL = (
-    cfg.get("across.api_url") or "https://api.across.sciencecloud.nasa.gov/v1"
-).rstrip("/")
 
 # ACROSS-imported telescopes have no meaningful aperture; use a placeholder.
 PLACEHOLDER_DIAMETER = 0.0

@@ -80,5 +80,6 @@ class CampaignStep(Base):
     )
     request = relationship("ObservationPlanRequest")
     evidence = sa.Column(JSONB)
+    context = sa.Column(JSONB)
 
     __table_args__ = (sa.UniqueConstraint("campaign_id", "key"),)

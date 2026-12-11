@@ -93,6 +93,7 @@ from ...models import (
     DefaultObservationPlanRequest,
     EventObservationPlan,
     GcnEvent,
+    GcnEventObj,
     GcnNotice,
     GcnTrigger,
     Group,
@@ -276,6 +277,28 @@ async def send_observation_plan(
 
     if observation_plan_request is None:
         raise ValueError(f"Cannot find observation plan with ID {plan_id}")
+
+    if campaign_info is not None:
+        context = step.context or {}
+        if "counterpart" in context:
+            match = await session.get(
+                GcnEventObj, context["counterpart"]["association_id"]
+            )
+            eligible = (
+                {"confirmed"}
+                if settings.get("counterpart") == "confirmed"
+                else {"confirmed", "pending"}
+            )
+            if match is None or match.status not in eligible:
+                raise ValueError(
+                    "Counterpart association no longer meets the campaign rule"
+                )
+        if (
+            settings.get("across_visibility")
+            and arrow.get(observation_plan_request.payload["end_date"]).naive
+            <= utcnow_naive()
+        ):
+            raise ValueError("The ACROSS observing window has ended")
 
     if observation_plan_request.status != "complete":
         raise ValueError(

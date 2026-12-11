@@ -19,6 +19,7 @@ from ..models import (
     Localization,
     LocalizationProperty,
 )
+from .campaign_counterpart import boom_counterpart
 from .campaign_rules import CampaignPlanInput, finite_number, matches_trigger
 
 _, cfg = load_env()
@@ -161,6 +162,17 @@ def discover_gw_campaigns(session, now):
                 definition.criteria, area, distance, has_ns, has_grb
             ):
                 continue
+            counterpart = None
+            if definition.criteria.require_boom_match:
+                counterpart = boom_counterpart(
+                    session,
+                    definition.boom_filter_ids,
+                    plan.group_id,
+                    event.dateobs,
+                    localization.id,
+                )
+                if counterpart is None:
+                    continue
             campaign_id = session.scalar(
                 insert(Campaign)
                 .values(
@@ -175,6 +187,7 @@ def discover_gw_campaigns(session, now):
                         "distance_mpc": distance,
                         "has_ns": has_ns,
                         "confirmed_grb": has_grb,
+                        **({"boom_match": counterpart} if counterpart else {}),
                     },
                 )
                 .on_conflict_do_nothing(
