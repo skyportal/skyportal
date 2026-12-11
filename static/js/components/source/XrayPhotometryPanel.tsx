@@ -5,6 +5,7 @@ import AccordionSummary from "@mui/material/AccordionSummary";
 import Alert from "@mui/material/Alert";
 import Autocomplete from "@mui/material/Autocomplete";
 import Button from "@mui/material/Button";
+import Link from "@mui/material/Link";
 import MenuItem from "@mui/material/MenuItem";
 import Stack from "@mui/material/Stack";
 import TextField from "@mui/material/TextField";
@@ -70,6 +71,15 @@ const XrayPhotometryPanel = ({ sourceId, annotations, canUpload }: Props) => {
     ? selectedQuantity
     : available[0];
   const traces = displayed ? xrayTraces(datasets, displayed) : [];
+  const references = [
+    ...new Set(
+      datasets.flatMap((dataset) =>
+        dataset.quantity === displayed && dataset.reference
+          ? [dataset.reference]
+          : [],
+      ),
+    ),
+  ];
 
   if (!canUpload && !datasets.length) return null;
 
@@ -117,7 +127,7 @@ const XrayPhotometryPanel = ({ sourceId, annotations, canUpload }: Props) => {
         <Stack spacing={2}>
           {displayed ? (
             <>
-              {available.length > 1 && (
+              {available.length > 1 ? (
                 <TextField
                   select
                   label="Quantity"
@@ -134,6 +144,10 @@ const XrayPhotometryPanel = ({ sourceId, annotations, canUpload }: Props) => {
                     </MenuItem>
                   ))}
                 </TextField>
+              ) : (
+                <Typography variant="body2">
+                  {XRAY_QUANTITIES[displayed].label}
+                </Typography>
               )}
               <Plot
                 data={traces}
@@ -151,16 +165,43 @@ const XrayPhotometryPanel = ({ sourceId, annotations, canUpload }: Props) => {
                     ...BASE_LAYOUT,
                     ...plotAxisTheme(theme),
                     title: {
-                      text: `${XRAY_QUANTITIES[displayed].label} (${XRAY_QUANTITIES[displayed].unit})`,
+                      text: XRAY_QUANTITIES[displayed].unit,
                     },
                     exponentformat: "e",
                   },
-                  legend: { orientation: "h", y: -0.25 },
+                  legend: {
+                    orientation: "h",
+                    y: -0.22,
+                    entrywidthmode: "fraction",
+                    entrywidth: 1,
+                  },
                 }}
-                config={{ responsive: true, displaylogo: false }}
-                style={{ width: "100%", height: "23rem" }}
+                config={{
+                  responsive: true,
+                  displaylogo: false,
+                  toImageButtonOptions: {
+                    filename: `${sourceId}-xray-photometry`,
+                    width: null,
+                    height: null,
+                  },
+                }}
+                style={{
+                  width: "100%",
+                  height: traces.length > 4 ? "30rem" : "23rem",
+                }}
                 useResizeHandler
               />
+              {references.map((reference) => (
+                <Link
+                  key={reference}
+                  href={reference}
+                  target="_blank"
+                  rel="noreferrer"
+                  variant="caption"
+                >
+                  DOI {reference.replace("https://doi.org/", "")}
+                </Link>
+              ))}
             </>
           ) : (
             <Typography variant="body2">

@@ -27,8 +27,9 @@ type Epoch = {
 };
 export type XrayDataset = {
   version: 1;
-  instrument: XrayInstrument;
+  instrument: string;
   quantity: XrayQuantity;
+  reference?: string;
   epochs: Epoch[];
 };
 
@@ -148,12 +149,12 @@ export function readXrayDataset(
   )
     return null;
 
-  const { version, instrument, quantity, epochs } =
+  const { version, instrument, quantity, reference, epochs } =
     data as Partial<XrayDataset>;
   if (
     version !== 1 ||
-    !instrument ||
-    !XRAY_INSTRUMENTS.includes(instrument) ||
+    typeof instrument !== "string" ||
+    !/^[a-zA-Z0-9][a-zA-Z0-9 .()+/-]{0,79}$/.test(instrument) ||
     !quantity ||
     !Object.prototype.hasOwnProperty.call(XRAY_QUANTITIES, quantity) ||
     !Array.isArray(epochs) ||
@@ -161,7 +162,16 @@ export function readXrayDataset(
   )
     return null;
   try {
-    return { version, instrument, quantity, epochs: epochs.map(parseEpoch) };
+    return {
+      version,
+      instrument,
+      quantity,
+      ...(typeof reference === "string" &&
+      /^https:\/\/doi\.org\/10\.\d+\/[\w.\/-]+$/.test(reference)
+        ? { reference }
+        : {}),
+      epochs: epochs.map(parseEpoch),
+    };
   } catch {
     return null;
   }
