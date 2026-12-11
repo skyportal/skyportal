@@ -22,6 +22,7 @@ import os
 import time
 
 import fastavro
+import numpy as np
 import pytest
 import requests
 import vcr
@@ -2126,6 +2127,86 @@ def test_decode_cutout_accepts_gzipped_and_plain_fits():
     for label, payload in (("gzipped", gzipped), ("plain", plain)):
         data, _ = decode_cutout(base64.b64encode(payload).decode(), "LSST")
         assert data[0][0] == 7.0, f"base64 {label}"
+
+
+def test_decode_cutout_reads_an_image_extension():
+    """Roman cutouts have an empty primary HDU and the image in HDU 1."""
+    import base64
+    import io
+
+    from astropy.io import fits
+
+    from skyportal.broker_apis._thumbnails import decode_cutout
+
+    buff = io.BytesIO()
+    fits.HDUList(
+        [fits.PrimaryHDU(), fits.ImageHDU(np.full((4, 4), 7.0, dtype=np.float32))]
+    ).writeto(buff)
+
+    data, header = decode_cutout(base64.b64encode(buff.getvalue()).decode(), "ROMAN")
+    assert data.shape == (4, 4)
+    assert data[0][0] == 7.0
+    assert header["XTENSION"] == "IMAGE"
+
+
+# A real Roman CD matrix: N and E 87.2 deg apart, pixels 0.1085" x 0.1032".
+ROMAN_CD = [
+    [-1.9897029527906e-05, 2.1358675546214e-05],
+    [2.2648631796576e-05, 1.9108881142275e-05],
+]
+
+
+def _rotation_cd(theta):
+    t, scale = np.radians(theta), 0.106 / 3600
+    return scale * np.array([[-np.cos(t), np.sin(t)], [np.sin(t), np.cos(t)]])
+
+
+@pytest.mark.parametrize("mirrored", [False, True])
+@pytest.mark.parametrize(
+    "cd",
+    [_rotation_cd(t) for t in (0.0, 45.0, 47.0, 68.4, -30.0)] + [np.array(ROMAN_CD)],
+)
+def test_orient_cutout_turns_roman_north_up(cd, mirrored):
+    """Roman stamps keep the detector's roll and skew; the CD matrix says where
+    North and East are."""
+    from astropy.wcs import WCS
+
+    from skyportal.broker_apis._thumbnails import orient_cutout
+
+    if mirrored:
+        cd = cd @ np.diag([-1.0, 1.0])
+    scale = np.sqrt(abs(np.linalg.det(cd)))  # one output pixel
+    wcs = WCS(naxis=2)
+    wcs.wcs.ctype = ["RA---TAN", "DEC--TAN"]
+    wcs.wcs.crpix, wcs.wcs.crval, wcs.wcs.cd = [65, 65], [59.0, -49.0], cd
+
+    def star(img, ra, dec, flux):
+        x, y = wcs.world_to_pixel_values(ra, dec)
+        img[round(float(y)), round(float(x))] = flux
+
+    img = np.zeros((129, 129))
+    img[:, :12] = np.nan  # a masked strip, as in Roman difference stamps
+    star(img, 59.0, -49.0 + 20 * scale, 10.0)  # 20 px north
+    star(img, 59.0 + 10 * scale / np.cos(np.radians(49.0)), -49.0, 5.0)  # 10 px east
+    header = {f"CD{i}_{j}": cd[i - 1][j - 1] for i in (1, 2) for j in (1, 2)}
+
+    out = orient_cutout(img, "ROMAN", header)
+    # cropped to the square with data at any roll, still centred on the source
+    assert out.shape == (91, 91)
+    north = np.unravel_index(np.nanargmax(out), out.shape)
+    out[north[0] - 3 : north[0] + 4, north[1] - 3 : north[1] + 4] = 0
+    east = np.unravel_index(np.nanargmax(out), out.shape)
+    # rows grow upward on screen (imshow origin="lower")
+    assert abs(north[0] - 65) <= 1 and abs(north[1] - 45) <= 1
+    assert abs(east[0] - 45) <= 1 and abs(east[1] - 35) <= 1
+
+
+def test_orient_cutout_leaves_roman_without_wcs_alone():
+
+    from skyportal.broker_apis._thumbnails import orient_cutout
+
+    img = np.arange(16.0).reshape(4, 4)
+    assert (orient_cutout(img, "ROMAN", {}) == img).all()
 
 
 def test_decode_cutout_rejects_a_url_placeholder():
