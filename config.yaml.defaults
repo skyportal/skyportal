@@ -881,18 +881,6 @@ app:
         sm: [0, 8, 3, 3]
         xs: [0, 12, 4, 3]
 
-    NeedsAttention:
-      # Open obligations rather than events: objects you have scheduled that
-      # another group has scheduled too.
-      resizeable: true
-      minW: 2
-      layouts:
-        xlg: [0, 6, 10, 3]
-        lg: [0, 6, 7, 3]
-        md: [0, 9, 5, 3]
-        sm: [3, 11, 3, 3]
-        xs: [0, 21, 4, 3]
-
     TopSources:
       resizeable: true
       minW: 2
@@ -933,15 +921,6 @@ app:
         md: [0, 15, 5, 3]
         sm: [0, 19, 6, 3]
         xs: [0, 29, 4, 3]
-    TopicFeed:
-      resizeable: true
-      minW: 2
-      layouts:
-        xlg: [0, 9, 8, 3]
-        lg: [0, 9, 6, 3]
-        md: [0, 12, 5, 3]
-        sm: [0, 16, 6, 3]
-        xs: [0, 26, 4, 3]
 
     # Use linkToGroupSources: true in props to link to the group sources page instead.
     GroupList:

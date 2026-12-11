@@ -1,12 +1,18 @@
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import Box from "@mui/material/Box";
+import Chip from "@mui/material/Chip";
 import Tooltip from "@mui/material/Tooltip";
 import { ToolbarButton } from "@mui/x-data-grid";
 import DownloadIcon from "@mui/icons-material/Download";
 import EventNoteIcon from "@mui/icons-material/EventNote";
 import LowPriorityIcon from "@mui/icons-material/LowPriority";
+import WarningAmberIcon from "@mui/icons-material/WarningAmber";
 
+import {
+  type SchedulingCollision,
+  useGetDuplicateSchedulingQuery,
+} from "../../ducks/duplicateScheduling";
 import { useGetInstrumentFormsQuery } from "../../ducks/instruments";
 import { download } from "../../utils/download";
 import StyledDataGrid, { DataGridToolbar } from "../StyledDataGrid";
@@ -103,14 +109,40 @@ const ToolbarAction = ({
   </Tooltip>
 );
 
+// "GROUP on INSTR1, INSTR2" per group, for each of your requests or objects another group overlaps.
+const clashLabelsBy = (
+  clashes: SchedulingCollision[],
+  keysOf: (clash: SchedulingCollision) => (number | string)[],
+) => {
+  const byKey: Record<string, Record<string, Set<string>>> = {};
+  clashes.forEach((clash) => {
+    const { group_name, instrument_name } = clash;
+    keysOf(clash).forEach((key) => {
+      byKey[key] ??= {};
+      byKey[key][group_name] ??= new Set();
+      byKey[key][group_name].add(instrument_name);
+    });
+  });
+  return Object.fromEntries(
+    Object.entries(byKey).map(([key, groups]) => [
+      key,
+      Object.entries(groups).map(
+        ([group, instruments]) => `${group} on ${[...instruments].join(", ")}`,
+      ),
+    ]),
+  ) as Record<string, string[]>;
+};
+
 const FollowupRequestTableToolbar = ({
   onDownload,
   onSchedule,
   onPrioritize,
+  objectClashLabels,
 }: {
   onDownload: () => void;
   onSchedule: () => void;
   onPrioritize: () => void;
+  objectClashLabels: Record<string, string[]>;
 }) => (
   <DataGridToolbar
     title="Follow-up Requests"
@@ -118,6 +150,27 @@ const FollowupRequestTableToolbar = ({
     showQuickFilter={false}
     showExpandAll
   >
+    {Object.keys(objectClashLabels).length > 0 && (
+      <Tooltip
+        title={Object.entries(objectClashLabels).map(([objId, labels]) => (
+          <div key={objId}>
+            <Link to={`/source/${objId}`} style={{ color: "inherit" }}>
+              {objId}
+            </Link>
+            : {labels.join("; ")}
+          </div>
+        ))}
+      >
+        <Chip
+          size="small"
+          color="warning"
+          variant="outlined"
+          icon={<WarningAmberIcon />}
+          label={`${Object.keys(objectClashLabels).length} also scheduled by another group`}
+          sx={{ mx: 1 }}
+        />
+      </Tooltip>
+    )}
     <ToolbarAction title="Download CSV" onClick={onDownload}>
       <DownloadIcon fontSize="small" />
     </ToolbarAction>
@@ -160,6 +213,11 @@ const FollowupRequestTable = ({
   const [dialog, setDialog] = useState<"schedule" | "prioritize" | null>(null);
   const [requestIdToEdit, setRequestIdToEdit] = useState<number | null>(null);
   const requestToEdit = requests.find(({ id }) => id === requestIdToEdit);
+  // Polled: clashes come from other groups' requests, which don't refresh this page.
+  const { data: clashes = [] } = useGetDuplicateSchedulingQuery(undefined, {
+    pollingInterval: 5 * 60 * 1000,
+  });
+  const clashLabels = clashLabelsBy(clashes, (clash) => clash.request_ids);
 
   const renderActions = (row: any, actions: "delete" | "update") => {
     const instrumentParams = instrumentFormParams[row.allocation.instrument_id];
@@ -190,7 +248,30 @@ const FollowupRequestTable = ({
     actionsColumn("update", "Edit", 60, (row: any) =>
       renderActions(row, "update"),
     ),
-    objectColumn,
+    {
+      ...objectColumn,
+      minWidth: 190,
+      renderCell: ({ row, value }: any) => {
+        const labels = clashLabels[row.id] ?? [];
+        return (
+          <Box sx={{ py: 0.5 }}>
+            <Link to={`/source/${row.obj_id}`}>{value}</Link>
+            {labels.map((label) => (
+              <Tooltip key={label} title={`Also scheduled by ${label}`}>
+                <Chip
+                  size="small"
+                  color="warning"
+                  variant="outlined"
+                  icon={<WarningAmberIcon />}
+                  label={label}
+                  sx={{ display: "flex", width: "fit-content", mt: 0.5 }}
+                />
+              </Tooltip>
+            ))}
+          </Box>
+        );
+      },
+    },
     {
       field: "instrument",
       headerName: "Instrument",
@@ -260,6 +341,9 @@ const FollowupRequestTable = ({
             onDownload: () => downloadRequestsCsv(onDownload),
             onSchedule: () => setDialog("schedule"),
             onPrioritize: () => setDialog("prioritize"),
+            objectClashLabels: clashLabelsBy(clashes, (clash) => [
+              clash.obj_id,
+            ]),
           },
         }}
         showToolbar
