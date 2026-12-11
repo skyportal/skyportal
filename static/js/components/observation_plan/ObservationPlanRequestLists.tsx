@@ -504,8 +504,13 @@ const ObservationPlanRequestLists = ({
         flex: 1,
         minWidth: 240,
         sortable: false,
-        renderCell: ({ value }: any) => {
+        renderCell: ({ value, row }: any) => {
           const [label, ...reason] = value.split(": ");
+          const notes = [
+            reason.join(": "),
+            row.payload?.extended_to_next_night &&
+              "Night almost over: plan extended to the next night",
+          ].filter(Boolean);
           return (
             <Box>
               <Chip
@@ -514,14 +519,15 @@ const ObservationPlanRequestLists = ({
                 label={label}
                 color={statusColor(label)}
               />
-              {reason.length > 0 && (
+              {notes.map((note) => (
                 <Typography
+                  key={note}
                   variant="caption"
                   sx={{ display: "block", color: "text.secondary", mt: 0.5 }}
                 >
-                  {reason.join(": ")}
+                  {note}
                 </Typography>
-              )}
+              ))}
             </Box>
           );
         },
