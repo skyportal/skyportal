@@ -4,7 +4,8 @@ from sqlalchemy.dialects.postgresql import insert
 
 from baselayer.app.access import auth_or_token, permissions
 
-from ...models import Allocation, Obj, SourceAllocationTrigger
+from ...models import Allocation, Obj, Source, SourceAllocationTrigger
+from ...models.source_trigger import readable_saved_source_ids
 from ...utils.naive_datetime import utcnow_naive
 from ..base import BaseHandler
 
@@ -29,9 +30,9 @@ class SourceAllocationTriggerHandler(BaseHandler):
         """
         async with self.AsyncSession() as session:
             source_id = await session.scalar(
-                Obj.select(session.user_or_token, columns=[Obj.id]).where(
-                    Obj.id == obj_id
-                )
+                readable_saved_source_ids(session.user_or_token)
+                .where(Source.obj_id == obj_id)
+                .limit(1)
             )
             if source_id is None:
                 return self.error("Source not found", status=404)
@@ -56,7 +57,10 @@ class SourceAllocationTriggerHandler(BaseHandler):
     async def _write(self, obj_id, allocation_id, triggered):
         async with self.AsyncSession() as session:
             obj = await session.scalar(
-                Obj.select(session.user_or_token).where(Obj.id == obj_id)
+                Obj.select(session.user_or_token).where(
+                    Obj.id == obj_id,
+                    Obj.id.in_(readable_saved_source_ids(session.user_or_token)),
+                )
             )
             if obj is None:
                 return self.error("Source not found", status=404)
