@@ -60,6 +60,7 @@ import {
 import { useGetConfigQuery } from "../../ducks/config";
 import { useGetAnalysesQuery } from "../../ducks/source";
 import AnalysisForm from "../analysis/AnalysisForm";
+import { findAnnotationPeriod } from "./annotationPeriod";
 import PhotometryCutoutStrip, { CutoutPin } from "./PhotometryCutoutStrip";
 import {
   buildModelLightcurveTraces,
@@ -2105,28 +2106,9 @@ const PhotometryPlot = ({
 
   useEffect(() => {
     if (initialized && annotations !== null) {
-      // each annotation has a data key, which is an object with key value pairs
-      // try to find keys named 'period'
-      // for each, get its value and the created_at value of the annotation
-      // then set the period state variable to the value of the most recent period annotation
-      const periodAnnotations = annotations.filter(
-        (annotation) => annotation.data.period !== undefined,
-      );
-      if (periodAnnotations.length > 0) {
-        let mostRecentPeriod = periodAnnotations[0].data.period;
-        let mostRecentPeriodCreatedAt = new Date(
-          periodAnnotations[0].created_at,
-        );
-        periodAnnotations.forEach((annotation) => {
-          if (
-            new Date(annotation.created_at) > mostRecentPeriodCreatedAt &&
-            !Number.isNaN(parseFloat(annotation.data.period))
-          ) {
-            mostRecentPeriod = annotation.data.period;
-            mostRecentPeriodCreatedAt = new Date(annotation.created_at);
-          }
-        });
-        setPeriod(parseFloat(mostRecentPeriod));
+      const annotationPeriod = findAnnotationPeriod(annotations);
+      if (annotationPeriod !== null) {
+        setPeriod(annotationPeriod);
       }
     }
   }, [initialized && annotations]);
