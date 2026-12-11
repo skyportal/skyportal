@@ -102,8 +102,9 @@ def decode_cutout(cutout_data, survey):
         with gzip.open(io.BytesIO(cutout_data), "rb") as f:
             cutout_data = f.read()
 
-    with fits.open(io.BytesIO(cutout_data), ignore_missing_simple=True) as hdu:
-        return np.array(hdu[0].data), dict(hdu[0].header)
+    with fits.open(io.BytesIO(cutout_data), ignore_missing_simple=True) as hdul:
+        hdu = next((h for h in hdul if h.data is not None), hdul[0])
+        return np.array(hdu.data), dict(hdu.header)
 
 
 def orient_cutout(data_array, survey, header):
