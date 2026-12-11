@@ -774,8 +774,9 @@ def counterpart_radius_arcsec(survey, other):
 
 
 async def link_position_counterparts(obj_id, brokers, session, user):
-    """Link ``obj_id`` to the objs BOOM would match it to across surveys: those
-    already in the database, and those ``brokers`` detected, which are ingested."""
+    """Link ``obj_id`` to the nearest obj of each other survey that BOOM would
+    match it to: one already in the database, or one ``brokers`` detected, which
+    is ingested."""
     import asyncio
 
     import conesearch_alchemy as ca
@@ -790,6 +791,17 @@ async def link_position_counterparts(obj_id, brokers, session, user):
         return set()
     ra, dec = obj.ra, obj.dec
     obj_survey = survey_from_object_id(obj_id)
+    nearest = {}
+
+    def consider(survey, other_id, other_ra, other_dec, broker=None):
+        if survey == obj_survey or other_ra is None or other_dec is None:
+            return
+        separation = great_circle_distance(ra, dec, other_ra, other_dec) * 3600
+        if separation > counterpart_radius_arcsec(obj_survey, survey):
+            return
+        if survey not in nearest or separation < nearest[survey][0]:
+            nearest[survey] = (separation, other_id, broker)
+
     nearby = await session.execute(
         sa.select(Obj.id, Obj.ra, Obj.dec).where(
             Obj.within(
@@ -799,14 +811,12 @@ async def link_position_counterparts(obj_id, brokers, session, user):
             Obj.is_roid.isnot(True),
         )
     )
-    counterparts = {
-        other_id
-        for other_id, other_ra, other_dec in nearby
-        if great_circle_distance(ra, dec, other_ra, other_dec) * 3600
-        <= counterpart_radius_arcsec(obj_survey, survey_from_object_id(other_id))
-    }
+    for other_id, other_ra, other_dec in nearby:
+        consider(survey_from_object_id(other_id), other_id, other_ra, other_dec)
     for broker in brokers:
         for survey in BOOMBROKER.configured_surveys(broker.altdata):
+            if survey == obj_survey:
+                continue
             try:
                 alerts = await asyncio.to_thread(
                     BOOMBROKER.query_alerts,
@@ -821,28 +831,41 @@ async def link_position_counterparts(obj_id, brokers, session, user):
             except Exception as e:
                 log(f"{survey} cone search around {obj_id} failed: {e}")
                 continue
-            match_ids = {str(a["objectId"]) for a in alerts or [] if a.get("objectId")}
-            for match_id in match_ids - {obj_id}:
-                try:
-                    data = await asyncio.to_thread(
-                        BOOMBROKER.get_alert,
+            for alert in alerts or []:
+                candidate = alert.get("candidate") or {}
+                if alert.get("objectId"):
+                    consider(
+                        survey,
+                        str(alert["objectId"]),
+                        candidate.get("ra"),
+                        candidate.get("dec"),
                         broker,
-                        match_id,
-                        None,
-                        survey=survey,
-                        permissions=None,
                     )
-                except Exception as e:
-                    log(f"{survey}/{match_id} fetch failed: {e}")
-                    continue
-                if not data:
-                    continue
-                if await _ingest_counterpart(broker, survey, data, session, user):
-                    await session.commit()
-                    counterparts.add(match_id)
-                else:
-                    await session.rollback()
-                    await session.refresh(user)
+    counterparts = set()
+    for survey, (_, match_id, broker) in nearest.items():
+        if broker is None:
+            counterparts.add(match_id)
+            continue
+        try:
+            data = await asyncio.to_thread(
+                BOOMBROKER.get_alert,
+                broker,
+                match_id,
+                None,
+                survey=survey,
+                permissions=None,
+            )
+        except Exception as e:
+            log(f"{survey}/{match_id} fetch failed: {e}")
+            continue
+        if not data:
+            continue
+        if await _ingest_counterpart(broker, survey, data, session, user):
+            await session.commit()
+            counterparts.add(match_id)
+        else:
+            await session.rollback()
+            await session.refresh(user)
     await associate_super_obj(session, obj_id, counterparts)
     await session.commit()
     return counterparts
