@@ -313,7 +313,7 @@ const AllocationTriggers = ({
               } else {
                 dispatch(
                   showNotification(
-                    "You do not have permission to edit allocation triggers.",
+                    "You do not have permission to edit this GCN event allocation triggers",
                     "error",
                   ),
                 );
