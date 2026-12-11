@@ -946,7 +946,7 @@ def answer_message(message_id):
             notify = message.notify
             preferred_model = message.model
             task = message.run_status is not None
-            if already_answered(session, message):
+            if task and already_answered(session, message):
                 log(f"message {message_id} already has an answer; not answering twice")
                 return
             conversation = conversation_of(
