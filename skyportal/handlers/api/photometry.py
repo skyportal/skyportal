@@ -1167,6 +1167,8 @@ RESENT_FLUX_TOLERANCE = 0.01
 
 
 def _resent_distance(posted, p):
+    if pd.isna(p.flux) and not pd.isna(posted["flux"]):
+        return np.inf
     if pd.isna(posted["flux"]) != pd.isna(p.flux):
         return None
     scale = max(abs(posted["fluxerr"]), abs(p.fluxerr))
@@ -1729,7 +1731,8 @@ async def add_external_photometry(
         With ``duplicates="update"``, a posted point whose object, instrument,
         origin, mjd and filter match a stored point, with a flux and error within
         ``RESENT_FLUX_TOLERANCE`` of its error, overwrites them instead of being
-        inserted beside it. For brokers that recompute the flux of points they
+        inserted beside it, and a stored upper limit at that epoch takes the
+        posted measurement. For brokers that recompute the flux of points they
         already sent.
     """
     if duplicates not in ["error", "ignore", "update"]:
