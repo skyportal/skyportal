@@ -24,7 +24,7 @@ from astropy.visualization import (  # noqa: E402
     LinearStretch,
     LogStretch,
 )
-from scipy.ndimage import rotate  # noqa: E402
+from scipy.ndimage import affine_transform, rotate  # noqa: E402
 
 from baselayer.log import make_log  # noqa: E402
 
@@ -42,7 +42,7 @@ BRIGHT_STAR_RATIO = 5
 
 # Side, in pixels, of a survey's full stamp. One taken near a chip edge comes
 # clipped, which leaves the detection off-centre.
-STAMP_SIZE = {"ZTF": 63}
+STAMP_SIZE = {"ZTF": 63, "ROMAN": 129}
 
 
 def edge_padding(cutouts, survey):
@@ -102,8 +102,10 @@ def decode_cutout(cutout_data, survey):
         with gzip.open(io.BytesIO(cutout_data), "rb") as f:
             cutout_data = f.read()
 
-    with fits.open(io.BytesIO(cutout_data), ignore_missing_simple=True) as hdu:
-        return np.array(hdu[0].data), dict(hdu[0].header)
+    # Roman leaves the primary HDU empty and puts the image in an extension.
+    with fits.open(io.BytesIO(cutout_data), ignore_missing_simple=True) as hdul:
+        hdu = next((h for h in hdul if h.data is not None), hdul[0])
+        return np.array(hdu.data), dict(hdu.header)
 
 
 def orient_cutout(data_array, survey, header):
@@ -119,7 +121,49 @@ def orient_cutout(data_array, survey, header):
                 )
             except Exception as e:
                 log(f"Failed to rotate LSST cutout: {e}")
+    if survey.upper() == "ROMAN":
+        cd = cd_matrix(header)
+        if cd is not None:
+            # Fill masked pixels first, or the interpolation spreads them.
+            data_array = clean_image_array(np.array(data_array, dtype=float))
+            return north_up(data_array, cd)
     return data_array
+
+
+def cd_matrix(header):
+    """A cutout's CD matrix, or None if its header has no invertible one."""
+    try:
+        cd = np.array(
+            [[header["CD1_1"], header["CD1_2"]], [header["CD2_1"], header["CD2_2"]]],
+            dtype=float,
+        )
+    except (KeyError, TypeError, ValueError):
+        return None
+    return cd if np.isfinite(cd).all() and np.linalg.det(cd) != 0 else None
+
+
+def north_up(data_array, cd):
+    """Resample a square cutout through its CD matrix so North is up, East left
+    and pixels are square on the sky, cropped to the largest centred square with
+    data at any roll (91 of 129 px). Roman's roll follows the Sun and its pixels
+    are skewed, so a plain rotation is not enough."""
+    size = min(data_array.shape)
+    side = int(size / np.sqrt(2))
+    scale = np.sqrt(abs(np.linalg.det(cd)))  # deg per output pixel
+    inv = np.linalg.inv(cd)
+    # output (row, col) = (North, West) steps -> input (row, col) = (y, x)
+    matrix = scale * np.array([[inv[1, 1], -inv[1, 0]], [inv[0, 1], -inv[0, 0]]])
+    centre_in = (np.array(data_array.shape) - 1) / 2
+    centre_out = np.full(2, (side - 1) / 2)
+    return affine_transform(
+        data_array,
+        matrix,
+        offset=centre_in - matrix @ centre_out,
+        output_shape=(side, side),
+        order=1,
+        mode="constant",
+        cval=np.nan,
+    )
 
 
 def clean_image_array(img):

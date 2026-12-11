@@ -36,6 +36,7 @@ export const SURVEY_FIELD_OF_VIEW_ARCSEC: Record<string, number> = {
   ZTF: 64,
   LSST: 6,
   DECAM: 17,
+  ROMAN: 10,
 };
 
 const formatFieldOfView = (arcsec: number) =>

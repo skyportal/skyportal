@@ -36,14 +36,18 @@ def cutout_broker():
     DBSession().commit()
 
 
-def stub_provider(monkeypatch, cutouts, capabilities=None, seen=None):
+def stub_provider(monkeypatch, cutouts, capabilities=None, seen=None, alert=None):
     """Point GENERICBROKER at canned responses instead of the network. ``seen``
     collects the kwargs each call received."""
 
     def get_alert(broker, alert_id, session, **kw):
         if seen is not None:
             seen["get_alert"] = kw
-        return {"candid": 1234567890, "survey": "ZTF", "candidate": {"jd": 2461232.5}}
+        return alert or {
+            "candid": 1234567890,
+            "survey": "ZTF",
+            "candidate": {"jd": 2461232.5},
+        }
 
     def get_cutouts(broker, alert_id, session, **kw):
         if seen is not None:
@@ -93,6 +97,26 @@ def test_rebuild_posts_thumbnails_from_broker_cutouts(monkeypatch, cutout_broker
             2461232.5,
         )
     ]
+
+
+def test_rebuild_takes_the_survey_from_the_obj_id(monkeypatch, cutout_broker):
+    """An alert that does not name its survey must not fall back to ZTF."""
+    seen, posted = {}, []
+
+    async def fake_add_thumbnails(obj_id, cutouts, survey, session, user_id=1, jd=None):
+        posted.append(survey)
+
+    stub_provider(
+        monkeypatch,
+        {"cutoutScience": b"fits"},
+        seen=seen,
+        alert={"candid": 1234567890, "candidate": {"jd": 2461232.5}},
+    )
+    monkeypatch.setattr(_thumbnails, "add_thumbnails", fake_add_thumbnails)
+
+    assert rebuild("ROMAN-1502025759267774933", USER_ID) is True
+    assert seen["get_cutouts"]["survey"] == "ROMAN"
+    assert posted == ["ROMAN"]
 
 
 def test_rebuild_passes_the_requester_stream_scope(monkeypatch, cutout_broker):

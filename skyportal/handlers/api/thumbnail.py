@@ -23,6 +23,7 @@ from baselayer.app.models import utcnow
 from baselayer.log import make_log
 
 from ...models import Broker, Obj, Thumbnail, User
+from ...utils.survey import survey_from_object_id
 from ...utils.thumbnail import image_is_grayscale
 from ..base import BaseHandler
 
@@ -542,7 +543,11 @@ async def recreate_thumbnails_from_broker(obj_id, user_id, session):
             candid = data.get("candid") or (data.get("candidate") or {}).get("candid")
             if candid is None:
                 continue
-            survey = data.get("survey") or (broker.altdata or {}).get("survey")
+            survey = (
+                data.get("survey")
+                or (broker.altdata or {}).get("survey")
+                or survey_from_object_id(obj_id)
+            )
             cutouts = broker.broker_class.get_cutouts(
                 broker, candid, session, survey=survey, permissions=permissions
             )
