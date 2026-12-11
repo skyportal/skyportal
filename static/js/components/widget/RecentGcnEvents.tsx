@@ -19,7 +19,7 @@ import {
   RecentGcnExtraction,
 } from "../../ducks/recentGcnExtractions";
 import GcnTags from "../gcn/GcnTags";
-import GcnEventAllocationTriggers from "../gcn/GcnEventAllocationTriggers";
+import AllocationTriggers from "../followup_request/AllocationTriggers";
 import WidgetCard, { WidgetEmpty, muted } from "./WidgetCard";
 import WidgetPrefsDialog from "./WidgetPrefsDialog";
 import WidgetLoading from "./WidgetLoading";
@@ -183,7 +183,7 @@ const GcnEventRow = ({
         }}
       >
         <GcnTags gcnEvent={gcnEvent} addTags={false} />
-        <GcnEventAllocationTriggers gcnEvent={gcnEvent} />
+        <AllocationTriggers gcnEvent={gcnEvent} />
       </Box>
       {extractions.length > 0 && (
         <Box

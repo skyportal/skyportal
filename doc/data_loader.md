@@ -82,3 +82,33 @@ photometry:
 Here, `phot.csv` has columns `filter`, `mjd`, etc., so each of those
 would become an entry in the posted object, each with a list of
 values.
+
+## Chandra X-ray photometry
+
+On a source page, open **X-ray Photometry** and select **Upload X-ray CSV**.
+Choose Chandra ACIS or HRC, the quantity, and the groups that should be able to
+view the measurements. You need the **Annotate** permission. Use one quantity
+per upload. **Energy flux** is for observed flux and **Unabsorbed energy flux**
+is for flux corrected for absorption. Both use erg cm⁻² s⁻¹. **Photon flux**
+uses photons cm⁻² s⁻¹, and **Count rate** uses counts s⁻¹.
+
+Export the reduced measurements from your analysis to a CSV with an observation
+time in MJD and energy bounds in keV. For a measurement, fill in `value` and
+optionally supply the lower and upper error sizes in the same units. For an
+upper limit, fill in `upper_limit` and leave the measurement and errors blank.
+A row can also include the Chandra observation ID.
+
+```text
+mjd,energy_min,energy_max,value,error_minus,error_plus,upper_limit,obsid
+60620.25,0.5,7,2.4e-14,0.5e-14,0.7e-14,,28400
+60631.72,0.5,7,,,,1.2e-14,28401
+```
+
+Use the energy bounds and limits reported by your reduction. Chandra CIAO's
+[srcflux documentation](https://cxc.cfa.harvard.edu/ciao/ahelp/srcflux.html)
+describes its available flux products and energy bands.
+
+The plot draws separate series for each instrument and energy band. Uploads
+are group-visible source annotations with an origin beginning with
+`X-ray photometry/`. You can inspect or remove an upload in the source's
+annotations, subject to your permissions.

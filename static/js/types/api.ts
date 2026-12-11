@@ -20507,6 +20507,99 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/sources/{obj_id}/triggers/{allocation_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get an object's trigger decision for an allocation */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    obj_id: string;
+                    allocation_id: number;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: never;
+        };
+        /**
+         * Record an allocation trigger decision for a source
+         * @description <b>Permission(s) required:</b> <em>Manage allocations (or System admin)</em><br><br>
+         */
+        put: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    obj_id: string;
+                    allocation_id: number;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["SourceAllocationTriggerPutBody"];
+                };
+            };
+            responses: never;
+        };
+        post?: never;
+        /**
+         * Clear an allocation trigger decision for a source
+         * @description <b>Permission(s) required:</b> <em>Manage allocations (or System admin)</em><br><br>
+         */
+        delete: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    obj_id: string;
+                    allocation_id: number;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: never;
+        };
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sources/{obj_id}/triggers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List an object's allocation trigger decisions */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    obj_id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: never;
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/sources/{obj_id}": {
         parameters: {
             query?: never;
@@ -43237,6 +43330,46 @@ export interface components {
             message?: string;
             data?: components["schemas"]["ShiftUserNoID"][];
         };
+        SourceAllocationTrigger: {
+            readonly obj?: components["schemas"]["Obj"];
+            readonly allocation?: components["schemas"]["Allocation"];
+            obj_id: string;
+            allocation_id: number;
+            triggered: boolean;
+            /** @description Unique object identifier. */
+            id?: number;
+        };
+        SingleSourceAllocationTrigger: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["SourceAllocationTrigger"];
+        };
+        ArrayOfSourceAllocationTriggers: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["SourceAllocationTrigger"][];
+        };
+        SourceAllocationTriggerNoID: {
+            readonly obj?: components["schemas"]["Obj"];
+            readonly allocation?: components["schemas"]["Allocation"];
+            obj_id: string;
+            allocation_id: number;
+            triggered: boolean;
+        };
+        SingleSourceAllocationTriggerNoID: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["SourceAllocationTriggerNoID"];
+        };
+        ArrayOfSourceAllocationTriggerNoIDs: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["SourceAllocationTriggerNoID"][];
+        };
         SourceInterest: {
             /** @description The Obj the record relates to. */
             readonly obj?: components["schemas"]["Obj"];
@@ -54057,6 +54190,11 @@ export interface components {
              * @default null
              */
             group_ids: number[] | null;
+        };
+        /** SourceAllocationTriggerPutBody */
+        SourceAllocationTriggerPutBody: {
+            /** Triggered */
+            triggered: boolean;
         };
         /**
          * SourcePostBody

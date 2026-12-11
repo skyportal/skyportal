@@ -61,6 +61,7 @@ from .source import *
 from .source_interest import *
 from .source_label import *
 from .source_notification import *
+from .source_trigger import *
 from .source_view import *
 from .spatial_catalog import *
 from .spectrum import *

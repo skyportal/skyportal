@@ -90,6 +90,8 @@ import UnsharedSpectra from "./UnsharedSpectra";
 import { useGetDataAvailabilityQuery } from "../../ducks/dataAccessRequests";
 import ShowSummaryHistory from "../summary/ShowSummaryHistory";
 import AnnotationsTable from "./AnnotationsTable";
+import XrayPhotometryPanel from "./XrayPhotometryPanel";
+import AllocationTriggers from "../followup_request/AllocationTriggers";
 import GcnNotesTable from "../gcn/GcnNotesTable";
 import AnalysisList from "../analysis/AnalysisList";
 import AnalysisSummaryCards from "../analysis/AnalysisSummaryCards";
@@ -339,6 +341,7 @@ const SourceContent = ({ source }: SourceContentProps) => {
 
   const [showStarList, setShowStarList] = useState(false);
   const [showPhotometry, setShowPhotometry] = useState(false);
+  const [followupExpanded, setFollowupExpanded] = useState(true);
   const closePhotometryTable = useCallback(() => setShowPhotometry(false), []);
   const [rightPanelVisible, setRightPanelVisible] = useState(true);
   const [analysisDialogOpen, setAnalysisDialogOpen] = useState(false);
@@ -700,6 +703,16 @@ const SourceContent = ({ source }: SourceContentProps) => {
               </Box>
             )}
             <SourceCoordinates source={sourceWithPosition} />
+            <AllocationTriggers
+              key={source.id}
+              sourceId={source.id}
+              followupRequests={source.followup_requests}
+              onShowFollowup={() => setFollowupExpanded(true)}
+              readOnly={isReadOnly}
+              showPassed
+              showUnset
+              showTitle
+            />
             <Box
               sx={{
                 display: "flex",
@@ -1344,6 +1357,15 @@ const SourceContent = ({ source }: SourceContentProps) => {
               </Grid>
             </AccordionDetails>
           </Accordion>
+          <XrayPhotometryPanel
+            key={source.id}
+            sourceId={source.id}
+            annotations={source.annotations ?? []}
+            canUpload={
+              !isReadOnly &&
+              Boolean(currentUser?.permissions?.includes("Annotate"))
+            }
+          />
         </Grid>
         <Grid
           size={12}
@@ -1423,7 +1445,8 @@ const SourceContent = ({ source }: SourceContentProps) => {
           }}
         >
           <Accordion
-            defaultExpanded
+            expanded={followupExpanded}
+            onChange={(_event, expanded) => setFollowupExpanded(expanded)}
             disableGutters
             className={classes.flexColumn}
             data-testid="tour-source-followup"
