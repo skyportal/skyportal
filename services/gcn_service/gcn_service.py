@@ -229,6 +229,10 @@ def poll_events(*args, **kwargs):
                         payload["notice_type"] = notice_type
                     tags = get_json_tags(payload)
 
+                    if payload.get("alert_tense") == "test":
+                        log(f"Rejecting gcn_event from {topic}: test alert")
+                        continue
+
                     if payload["notice_type"] == "icecube.lvk_nu_track_search":
                         # 2 sigma
                         pval_bayesian = payload.get("pval_bayesian", 1)

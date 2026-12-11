@@ -1127,6 +1127,8 @@ async def post_gcnevent_from_json(
         instrument = payload["type"].replace(" ", "-")
     elif get_frb_mission(payload) is not None:
         instrument = get_frb_mission(payload)
+    elif payload.get("mission"):
+        instrument = payload["mission"]
     else:
         instrument = "Unknown"
 

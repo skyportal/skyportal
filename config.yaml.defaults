@@ -1666,6 +1666,7 @@ gcn:
       - igwn.gwalert
       - gcn.notices.einstein_probe.wxt.alert
       - gcn.notices.swift.bat.guano
+      - gcn.notices.snews2.coincidence
       # FRB notices. Both facilities publish the same core schema, so they
       # share an ingestion path. CHIME runs at a few notices a day, of which
       # roughly a quarter are retractions of an earlier detection.
