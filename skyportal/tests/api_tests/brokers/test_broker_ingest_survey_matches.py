@@ -295,7 +295,7 @@ def test_saved_obj_is_linked_to_its_position_counterparts(
         "ZTF26" + "".join(random.choices(string.ascii_lowercase, k=7)) for _ in range(3)
     )
     tns_id = f"2026{uuid.uuid4().hex[:10]}"
-    lsst_id = str(uuid.uuid4().int)[:18]
+    lsst_id, other_lsst_id = (str(uuid.uuid4().int)[:18] for _ in range(2))
     _make_obj(main_id)
     _make_obj(near_id, dec=20.0 + 0.5 / 3600)
     _make_obj(far_id, dec=20.0 + 1.5 / 3600)
@@ -314,8 +314,16 @@ def test_saved_obj_is_linked_to_its_position_counterparts(
         lambda broker, session, survey, **kw: (
             radii.__setitem__(survey, kw["radius"])
             or {
-                "ZTF": [{"objectId": main_id}],
-                "LSST": [{"objectId": lsst_id}, {"objectId": lsst_id}],
+                "LSST": [
+                    {
+                        "objectId": other_lsst_id,
+                        "candidate": {"ra": 10.0, "dec": 20.0 + 0.6 / 3600},
+                    },
+                    {
+                        "objectId": lsst_id,
+                        "candidate": {"ra": 10.0, "dec": 20.0 + 0.2 / 3600},
+                    },
+                ],
             }[survey]
         ),
     )
@@ -335,13 +343,11 @@ def test_saved_obj_is_linked_to_its_position_counterparts(
             )
 
     try:
-        assert asyncio.run(_run()) == {near_id, tns_id, lsst_id}
+        assert asyncio.run(_run()) == {tns_id, lsst_id}
         assert fetched == [lsst_id]
-        assert radii == {"ZTF": 1.0, "LSST": 1.0}
-        links = _links([main_id, near_id, far_id, tns_id, lsst_id])
-        assert sorted(o for o, _ in links) == sorted(
-            [main_id, near_id, tns_id, lsst_id]
-        )
+        assert radii == {"LSST": 1.0}
+        links = _links([main_id, near_id, far_id, tns_id, lsst_id, other_lsst_id])
+        assert sorted(o for o, _ in links) == sorted([main_id, tns_id, lsst_id])
         assert len({s for _, s in links}) == 1
     finally:
-        _cleanup([main_id, near_id, far_id, tns_id, lsst_id])
+        _cleanup([main_id, near_id, far_id, tns_id, lsst_id, other_lsst_id])
