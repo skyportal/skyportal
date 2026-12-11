@@ -3554,7 +3554,18 @@ def add_observation_plans(localization_id, user_id, parent_session=None):
             if allocation is None:
                 continue
 
-            end_date = allocation.instrument.telescope.next_sunrise()
+            telescope = allocation.instrument.telescope
+            end_date = telescope.next_sunrise()
+            night_end = telescope.next_twilight_morning_nautical()
+            extended_to_next_night = (
+                end_date is not None
+                and night_end is not None
+                and (night_end > end_date or night_end.jd - Time.now().jd < 1 / 24)
+            )
+            if extended_to_next_night:
+                end_date = telescope.next_sunrise(
+                    time=Time(end_date.jd + 1 / 24, format="jd")
+                )
             if end_date is None:
                 end_date = str(utcnow_naive() + datetime.timedelta(days=1)).replace(
                     "T", ""
@@ -3570,6 +3581,8 @@ def add_observation_plans(localization_id, user_id, parent_session=None):
             }
             if "default" in gcn_observation_plan:
                 payload["default"] = gcn_observation_plan["default"]
+            if extended_to_next_night:
+                payload["extended_to_next_night"] = True
             plan = {
                 "payload": payload,
                 "allocation_id": allocation.id,
