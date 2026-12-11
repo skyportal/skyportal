@@ -1,6 +1,6 @@
 import { skyportalApi } from "../api/skyportalApi";
 
-export interface GwCampaign {
+export interface Campaign {
   id: number;
   group_id: number;
   plan_version: number;
@@ -24,18 +24,18 @@ export interface GwCampaign {
   }[];
 }
 
-export const { useGetGwCampaignsQuery, useDecideGwCampaignMutation } =
+export const { useGetCampaignsQuery, useDecideCampaignMutation } =
   skyportalApi.injectEndpoints({
     endpoints: (build) => ({
-      getGwCampaigns: build.query<GwCampaign[], number>({
-        query: (eventId) => `api/gw_campaigns/event/${eventId}`,
+      getCampaigns: build.query<Campaign[], number>({
+        query: (eventId) => `api/campaigns/event/${eventId}`,
       }),
-      decideGwCampaign: build.mutation<
+      decideCampaign: build.mutation<
         unknown,
         { campaignId: number; action: "approve" | "stop" }
       >({
         query: ({ campaignId, action }) => ({
-          url: `api/gw_campaigns/${campaignId}/decision`,
+          url: `api/campaigns/${campaignId}/decision`,
           method: "POST",
           body: { action },
         }),

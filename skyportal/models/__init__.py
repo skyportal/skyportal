@@ -11,6 +11,7 @@ from .assignment import *
 from .assistant import *
 from .broker import *
 from .broker_credential import *
+from .campaign import *
 from .candidate import *
 from .classification import *
 from .comment import *
@@ -31,7 +32,6 @@ from .gcn_event_obj import *
 from .group import *
 from .group_joins import *
 from .group_sync_link import *
-from .gw_campaign import *
 from .instrument import *
 from .invitation import *
 from .listing import *

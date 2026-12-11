@@ -52,6 +52,11 @@ from .broker import (
     PhotometryAlertHandler,
 )
 from .broker_apis import BrokerAPIsHandler
+from .campaign import (
+    CampaignDecisionHandler,
+    CampaignHandler,
+    CampaignPlanHandler,
+)
 from .candidate.candidate import BulkDeleteCandidatesHandler, CandidateHandler
 from .candidate.candidate_filter import CandidateFilterHandler
 from .candidate.scan_report import ScanReportHandler
@@ -183,11 +188,6 @@ from .group_sync_link import (
     SyncPeerHandshakeHandler,
 )
 from .group_valency import GroupValencyAnalysisHandler
-from .gw_campaign import (
-    GwCampaignDecisionHandler,
-    GwCampaignHandler,
-    GwCampaignPlanHandler,
-)
 from .healpix import HealpixUpdateHandler
 from .instrument import InstrumentFieldHandler, InstrumentHandler
 from .instrument_log import (

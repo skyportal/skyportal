@@ -3,14 +3,14 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-PHASES = {"prompt": (0, 60), "search": (60, 1440), "characterization": (1440, 20160)}
+GW_PHASES = {"prompt": (0, 60), "search": (60, 1440), "characterization": (1440, 20160)}
 
 
 class CampaignInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
 
-class TriggerCriteria(CampaignInput):
+class GwTriggerCriteria(CampaignInput):
     max_area_deg2: float = Field(default=300, gt=0, allow_inf_nan=False)
     max_distance_mpc: float | None = Field(default=300, gt=0, allow_inf_nan=False)
     min_has_ns: float = Field(default=0.5, gt=0, le=1)
@@ -19,7 +19,7 @@ class TriggerCriteria(CampaignInput):
 
 class CampaignStepInput(CampaignInput):
     key: str = Field(pattern=r"^[a-z0-9][a-z0-9_-]{0,23}$")
-    phase: Literal["prompt", "search", "characterization"]
+    phase: str = Field(min_length=1, max_length=40)
     allocation_id: int = Field(gt=0)
     start_minute: int
     end_minute: int
@@ -30,14 +30,11 @@ class CampaignStepInput(CampaignInput):
     fallback_for: str | None = None
 
     @model_validator(mode="after")
-    def validate_window(self):
+    def validate_step(self):
         if "default" in self.payload:
             raise ValueError("The default template marker is reserved")
-        start, end = PHASES[self.phase]
-        if not start <= self.start_minute < self.end_minute <= end:
-            raise ValueError(
-                f"{self.phase} windows must be within minutes {start}–{end}"
-            )
+        if not 0 <= self.start_minute < self.end_minute:
+            raise ValueError("Step windows require a nonnegative start before the end")
         if self.start_after and self.fallback_for:
             raise ValueError("Use either start_after or fallback_for")
         return self
@@ -46,15 +43,24 @@ class CampaignStepInput(CampaignInput):
 class CampaignPlanInput(CampaignInput):
     group_id: int = Field(gt=0)
     enabled: bool = True
-    criteria: TriggerCriteria = Field(default_factory=TriggerCriteria)
+    trigger_type: Literal["gw"] = "gw"
+    criteria: GwTriggerCriteria = Field(default_factory=GwTriggerCriteria)
     steps: list[CampaignStepInput] = Field(default_factory=list, max_length=30)
 
     @model_validator(mode="after")
-    def validate_dependencies(self):
+    def validate_steps(self):
         if self.enabled and not self.steps:
             raise ValueError("An enabled plan requires at least one step")
         seen = set()
         for step in self.steps:
+            window = GW_PHASES.get(step.phase)
+            if window is None:
+                raise ValueError(f"Unknown GW observing phase {step.phase}")
+            start, end = window
+            if not start <= step.start_minute < step.end_minute <= end:
+                raise ValueError(
+                    f"{step.phase} windows must be within minutes {start}–{end}"
+                )
             if step.key in seen:
                 raise ValueError(f"Duplicate step key {step.key}")
             for dependency in (

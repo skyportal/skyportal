@@ -3,23 +3,25 @@ import Stack from "@mui/material/Stack";
 import Typography from "@mui/material/Typography";
 
 import {
-  useDecideGwCampaignMutation,
-  useGetGwCampaignsQuery,
-} from "../../ducks/gwCampaign";
+  useDecideCampaignMutation,
+  useGetCampaignsQuery,
+} from "../../ducks/campaign";
 import Button from "../Button";
 import Paper from "../Paper";
 
 const showState = (state: string) => state.replaceAll("_", " ");
 
-const GwCampaigns = ({ eventId }: { eventId: number }) => {
-  const { data, isError, refetch } = useGetGwCampaignsQuery(eventId, {
+const Campaigns = ({ eventId }: { eventId: number }) => {
+  const { data, isError, refetch } = useGetCampaignsQuery(eventId, {
     pollingInterval: 15_000,
   });
-  const [decide, { isLoading }] = useDecideGwCampaignMutation();
+  const [decide, { isLoading }] = useDecideCampaignMutation();
 
   if (isError) {
     return (
-      <Alert severity="error">Could not load coordinated GW follow-up.</Alert>
+      <Alert severity="error">
+        Could not load coordinated observing campaigns.
+      </Alert>
     );
   }
   if (!data?.length) {
@@ -47,7 +49,7 @@ const GwCampaigns = ({ eventId }: { eventId: number }) => {
   return (
     <Paper>
       <Stack spacing={2}>
-        <Typography variant="h6">Coordinated GW follow-up</Typography>
+        <Typography variant="h6">Coordinated observing campaigns</Typography>
         {data.map((campaign) => (
           <Stack key={campaign.id} spacing={1}>
             <Typography variant="subtitle1">
@@ -106,4 +108,4 @@ const GwCampaigns = ({ eventId }: { eventId: number }) => {
   );
 };
 
-export default GwCampaigns;
+export default Campaigns;

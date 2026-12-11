@@ -1,4 +1,4 @@
-"""Persist coordinated GW campaigns and versioned observing plans."""
+"""Persist coordinated observing campaigns and versioned observing plans."""
 
 import sqlalchemy as sa
 from sqlalchemy.dialects.postgresql import JSONB
@@ -21,7 +21,7 @@ def row_columns():
 
 def upgrade():
     op.create_table(
-        "gwcampaignplans",
+        "campaignplans",
         *row_columns(),
         sa.Column(
             "group_id",
@@ -29,18 +29,19 @@ def upgrade():
             sa.ForeignKey("groups.id", ondelete="CASCADE"),
             nullable=False,
         ),
+        sa.Column("trigger_type", sa.String(), nullable=False),
         sa.Column("version", sa.Integer(), nullable=False),
         sa.Column("enabled", sa.Boolean(), nullable=False),
         sa.Column("definition", JSONB(), nullable=False),
-        sa.UniqueConstraint("group_id", "version"),
+        sa.UniqueConstraint("group_id", "trigger_type", "version"),
     )
     op.create_table(
-        "gwcampaigns",
+        "campaigns",
         *row_columns(),
         sa.Column(
             "plan_id",
             sa.Integer(),
-            sa.ForeignKey("gwcampaignplans.id", ondelete="CASCADE"),
+            sa.ForeignKey("campaignplans.id", ondelete="CASCADE"),
             nullable=False,
             index=True,
         ),
@@ -62,6 +63,7 @@ def upgrade():
             sa.ForeignKey("localizations.id", ondelete="SET NULL"),
             index=True,
         ),
+        sa.Column("trigger_type", sa.String(), nullable=False),
         sa.Column("activation", JSONB(), nullable=False),
         sa.Column("state", sa.String(), nullable=False, index=True),
         sa.Column(
@@ -79,15 +81,15 @@ def upgrade():
         ),
         sa.Column("stopped_at", sa.DateTime()),
         sa.Column("stop_reason", sa.String()),
-        sa.UniqueConstraint("event_id", "group_id"),
+        sa.UniqueConstraint("event_id", "group_id", "trigger_type"),
     )
     op.create_table(
-        "gwcampaignsteps",
+        "campaignsteps",
         *row_columns(),
         sa.Column(
             "campaign_id",
             sa.Integer(),
-            sa.ForeignKey("gwcampaigns.id", ondelete="CASCADE"),
+            sa.ForeignKey("campaigns.id", ondelete="CASCADE"),
             nullable=False,
         ),
         sa.Column("key", sa.String(), nullable=False),
@@ -105,6 +107,6 @@ def upgrade():
 
 
 def downgrade():
-    op.drop_table("gwcampaignsteps")
-    op.drop_table("gwcampaigns")
-    op.drop_table("gwcampaignplans")
+    op.drop_table("campaignsteps")
+    op.drop_table("campaigns")
+    op.drop_table("campaignplans")

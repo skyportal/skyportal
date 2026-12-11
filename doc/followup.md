@@ -42,11 +42,11 @@ _We plan on adding this notification functionality to all follow-up instruments 
 
 When creating an allocation from the web interface, upon selecting an instrument the relevant `altdata` fields will be displayed in the form. When editing an existing allocation, these `altdata` fields will also be displayed, along with a new field `replace_altdata`. This checkbox field allows the user to choose whether to replace all altdata fields or update only the specified ones.
 
-## Coordinated gravitational-wave follow-up
+## Coordinated observing campaigns
 
-A group admin with **Manage observation plans** can publish a compact-binary-merger plan using `POST /api/gw_campaign_plans/{group_id}`. Use a group that holds the participating facility allocations. Each publication creates a version. The newest enabled version applies to new events. A version with `enabled: false` pauses new matches and existing campaigns retain their original versions.
+A group admin with **Manage observation plans** can publish an observing campaign plan using `POST /api/campaign_plans/{group_id}`. Use a group that holds the participating facility allocations. Each publication creates a version. Versions are scoped to a group and trigger type. The latest version applies to new events when enabled. A version with `enabled: false` pauses new matches and existing campaigns retain their original versions.
 
-The `gw_campaign` service matches new production LVK/IGWN alerts after the localization is ready. It records the triggering notice, 90% credible area, distance, neutron-star probability (HasNS), and whether SkyPortal has a confirmed GRB association. The default cuts are 300 square degrees, 300 Mpc, and HasNS of at least 0.5. Set `max_distance_mpc` to `null` to allow events with no distance estimate. Set `require_grb` to `true` to wait for a confirmed association.
+Gravitational-wave follow-up is the first supported trigger type (`"trigger_type": "gw"`). The `campaign` service matches new production LVK/IGWN alerts after the localization is ready. It records the triggering notice, 90% credible area, distance, neutron-star probability (HasNS), and whether SkyPortal has a confirmed GRB association. The default cuts are 300 square degrees, 300 Mpc, and HasNS of at least 0.5. Set `max_distance_mpc` to `null` to allow events with no distance estimate. Set `require_grb` to `true` to wait for a confirmed association.
 
 Each step supplies a unique `key`, `phase`, `allocation_id`, `start_minute`, `end_minute`, and its instrument-specific observation-plan `payload`. Times are minutes after the GW trigger. Use `prompt` for 0–60 minutes, `search` for 60–1440, and `characterization` for 1440–20160. SkyPortal sets the queue name and observing window. Use these optional rules to refer to steps listed earlier in the plan:
 
@@ -59,6 +59,7 @@ For example, this excerpt sends a wide-field search to the primary allocation fi
 ```json
 {
   "group_id": 42,
+  "trigger_type": "gw",
   "steps": [
     {
       "key": "search-primary",
@@ -100,6 +101,6 @@ For example, this excerpt sends a wide-field search to the primary allocation fi
 
 The event page lists matching campaigns in **Observation plans**. Approval is required before the service creates any requests. Requests use the normal SkyPortal observation plan queue. A step with `auto_send: true` is sent after plan generation when its facility adapter supports both submission and removal. With `auto_send: false`, the generated plan is available for an operator to submit during the step's window. An operator can stop the campaign from the same panel. A GCN retraction also stops future dispatch and initiates removal of outstanding facility requests.
 
-To operate via API, use `GET /api/gw_campaigns/event/{event_id}` and `POST /api/gw_campaigns/{campaign_id}/decision` with `{"action":"approve"}` or `{"action":"stop"}`. The service verifies automatically attributed executions against the exact unique queue name, instrument, time window, planned field, and filter. For facilities that omit queue names, an operator can link verified exposures with `{"action":"confirm_execution","step":"search-primary","observation_ids":[12345]}`. The campaign stores those links and the confirming user. Check the facility directly when the campaign reports that a submission or cancellation needs review.
+To operate via API, use `GET /api/campaigns/event/{event_id}` and `POST /api/campaigns/{campaign_id}/decision` with `{"action":"approve"}` or `{"action":"stop"}`. The service verifies automatically attributed executions against the exact unique queue name, instrument, time window, planned field, and filter. For facilities that omit queue names, an operator can link verified exposures with `{"action":"confirm_execution","step":"search-primary","observation_ids":[12345]}`. The campaign stores those links and the confirming user. Check the facility directly when the campaign reports that a submission or cancellation needs review.
 
 The campaign uses existing SkyPortal localization planners and facility adapters. BOOM-driven activation, ACROSS schedule and visibility gating, and NASA ToO submission require separate integration.

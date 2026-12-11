@@ -88,14 +88,14 @@ from skyportal.utils.observation_plan import (
 
 from ...models import (
     Allocation,
+    Campaign,
+    CampaignStep,
     DefaultObservationPlanRequest,
     EventObservationPlan,
     GcnEvent,
     GcnNotice,
     GcnTrigger,
     Group,
-    GwCampaign,
-    GwCampaignStep,
     Instrument,
     InstrumentField,
     Localization,
@@ -224,14 +224,14 @@ async def send_observation_plan(
     """
     campaign_info = (
         await session.execute(
-            sa.select(GwCampaign, GwCampaignStep)
-            .join(GwCampaignStep, GwCampaignStep.campaign_id == GwCampaign.id)
-            .where(GwCampaignStep.request_id == int(plan_id))
+            sa.select(Campaign, CampaignStep)
+            .join(CampaignStep, CampaignStep.campaign_id == Campaign.id)
+            .where(CampaignStep.request_id == int(plan_id))
             .options(
-                selectinload(GwCampaign.event).selectinload(GcnEvent._tags),
-                selectinload(GwCampaign.plan),
+                selectinload(Campaign.event).selectinload(GcnEvent._tags),
+                selectinload(Campaign.plan),
             )
-            .with_for_update(of=GwCampaign)
+            .with_for_update(of=Campaign)
         )
     ).one_or_none()
     if campaign_info is not None:

@@ -9,14 +9,14 @@ from baselayer.app.models import UserAccessControl
 
 from ...models import (
     Allocation,
+    Campaign,
+    CampaignPlan,
+    CampaignStep,
     GcnEvent,
     Group,
-    GwCampaign,
-    GwCampaignPlan,
-    GwCampaignStep,
 )
-from ...utils.gw_campaign import MANAGE, SUBMITTED, observation_evidence, plan_payload
-from ...utils.gw_campaign_rules import (
+from ...utils.campaign import MANAGE, SUBMITTED, observation_evidence, plan_payload
+from ...utils.campaign_rules import (
     TERMINAL_STEPS,
     CampaignDecision,
     CampaignPlanInput,
@@ -25,12 +25,12 @@ from ...utils.naive_datetime import utcnow_naive
 from ..base import BaseHandler
 
 
-class GwCampaignPlanHandler(BaseHandler):
+class CampaignPlanHandler(BaseHandler):
     @auth_or_token
     async def get(self, group_id: int):
         """
         ---
-        summary: List versions of a group's coordinated GW observing plan
+        summary: List versions of a group's coordinated observing plan
         tags:
           - gcn events
         responses:
@@ -39,9 +39,9 @@ class GwCampaignPlanHandler(BaseHandler):
         """
         async with self.AsyncSession() as session:
             plans = await session.scalars(
-                GwCampaignPlan.select(session.user_or_token)
-                .where(GwCampaignPlan.group_id == int(group_id))
-                .order_by(GwCampaignPlan.version.desc())
+                CampaignPlan.select(session.user_or_token)
+                .where(CampaignPlan.group_id == int(group_id))
+                .order_by(CampaignPlan.trigger_type, CampaignPlan.version.desc())
             )
             return self.success(data=plans.unique().all())
 
@@ -49,7 +49,7 @@ class GwCampaignPlanHandler(BaseHandler):
     async def post(self, group_id: int, *, body: CampaignPlanInput = None):
         """
         ---
-        summary: Publish a new version of a group's coordinated GW observing plan
+        summary: Publish a new version of a group's coordinated observing plan
         tags:
           - gcn events
         responses:
@@ -110,7 +110,10 @@ class GwCampaignPlanHandler(BaseHandler):
                 try:
                     jsonschema.validate(
                         plan_payload(
-                            step, now, now + timedelta(hours=1), f"gw-1-{step.key}"
+                            step,
+                            now,
+                            now + timedelta(hours=1),
+                            f"campaign-1-{step.key}",
                         ),
                         schema,
                     )
@@ -121,13 +124,15 @@ class GwCampaignPlanHandler(BaseHandler):
                 sa.select(Group.id).where(Group.id == group.id).with_for_update()
             )
             latest_version = await session.scalar(
-                sa.select(sa.func.max(GwCampaignPlan.version)).where(
-                    GwCampaignPlan.group_id == group.id
+                sa.select(sa.func.max(CampaignPlan.version)).where(
+                    CampaignPlan.group_id == group.id,
+                    CampaignPlan.trigger_type == body.trigger_type,
                 )
             )
-            plan = GwCampaignPlan(
+            plan = CampaignPlan(
                 group_id=group.id,
                 enabled=body.enabled,
+                trigger_type=body.trigger_type,
                 version=(latest_version or 0) + 1,
                 definition=body.model_dump(mode="json"),
             )
@@ -136,12 +141,12 @@ class GwCampaignPlanHandler(BaseHandler):
             return self.success(data=plan)
 
 
-class GwCampaignHandler(BaseHandler):
+class CampaignHandler(BaseHandler):
     @auth_or_token
     async def get(self, event_id: int):
         """
         ---
-        summary: List coordinated GW campaigns for an event
+        summary: List coordinated campaigns for an event
         tags:
           - gcn events
         responses:
@@ -150,11 +155,11 @@ class GwCampaignHandler(BaseHandler):
         """
         async with self.AsyncSession() as session:
             result = await session.scalars(
-                GwCampaign.select(session.user_or_token)
-                .where(GwCampaign.event_id == int(event_id))
+                Campaign.select(session.user_or_token)
+                .where(Campaign.event_id == int(event_id))
                 .options(
-                    selectinload(GwCampaign.plan),
-                    selectinload(GwCampaign.steps).selectinload(GwCampaignStep.request),
+                    selectinload(Campaign.plan),
+                    selectinload(Campaign.steps).selectinload(CampaignStep.request),
                 )
             )
             campaigns = result.unique().all()
@@ -208,12 +213,12 @@ class GwCampaignHandler(BaseHandler):
             )
 
 
-class GwCampaignDecisionHandler(BaseHandler):
+class CampaignDecisionHandler(BaseHandler):
     @permissions([MANAGE])
     async def post(self, campaign_id: int, *, body: CampaignDecision = None):
         """
         ---
-        summary: Approve or stop a coordinated GW campaign, or confirm a facility execution
+        summary: Approve or stop a coordinated campaign, or confirm a facility execution
         tags:
           - gcn events
         responses:
@@ -225,7 +230,7 @@ class GwCampaignDecisionHandler(BaseHandler):
             actor = session.user_or_token
             campaign_id = int(campaign_id)
             visible = await session.scalar(
-                GwCampaign.select(actor).where(GwCampaign.id == campaign_id)
+                Campaign.select(actor).where(Campaign.id == campaign_id)
             )
             if visible is None:
                 return self.error("Campaign not found", status=404)
@@ -235,11 +240,11 @@ class GwCampaignDecisionHandler(BaseHandler):
             if group_id is None:
                 return self.error("Group admin access required", status=403)
             campaign = await session.scalar(
-                sa.select(GwCampaign)
-                .where(GwCampaign.id == campaign_id)
+                sa.select(Campaign)
+                .where(Campaign.id == campaign_id)
                 .options(
-                    selectinload(GwCampaign.event).selectinload(GcnEvent._tags),
-                    selectinload(GwCampaign.plan),
+                    selectinload(Campaign.event).selectinload(GcnEvent._tags),
+                    selectinload(Campaign.plan),
                 )
                 .execution_options(populate_existing=True)
                 .with_for_update()
@@ -273,12 +278,12 @@ class GwCampaignDecisionHandler(BaseHandler):
                 campaign.stop_reason = "Stopped by an operator"
             else:
                 step = await session.scalar(
-                    sa.select(GwCampaignStep)
+                    sa.select(CampaignStep)
                     .where(
-                        GwCampaignStep.campaign_id == campaign.id,
-                        GwCampaignStep.key == body.step,
+                        CampaignStep.campaign_id == campaign.id,
+                        CampaignStep.key == body.step,
                     )
-                    .options(selectinload(GwCampaignStep.request))
+                    .options(selectinload(CampaignStep.request))
                 )
                 if (
                     step is None

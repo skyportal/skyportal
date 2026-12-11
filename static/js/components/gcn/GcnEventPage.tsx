@@ -53,7 +53,7 @@ import UpdateSummary from "../summary/UpdateSummary";
 import GcnLocalizationsTable from "./GcnLocalizationsTable";
 import GcnProperties from "./GcnProperties";
 import GcnTags from "./GcnTags";
-import GwCampaigns from "./GwCampaigns";
+import Campaigns from "./Campaigns";
 import EventInfoRow from "./EventInfoRow";
 import Reminders from "../Reminders";
 
@@ -290,7 +290,7 @@ const GcnEventPage = ({ route }: GcnEventPageProps) => {
               <>
                 <ObservationPlanRequestForm dateobs={dateobs} />
                 {gcnEvent.id && (isGW || hasGwNotice) && (
-                  <GwCampaigns eventId={gcnEvent.id} />
+                  <Campaigns eventId={gcnEvent.id} />
                 )}
                 <ObservationPlanRequestLists dateobs={dateobs} />
               </>

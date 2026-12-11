@@ -5,12 +5,13 @@ from types import SimpleNamespace
 import pytest
 from pydantic import ValidationError
 
-from skyportal.utils import gw_campaign
-from skyportal.utils.gw_campaign_rules import (
+from skyportal.utils import campaign as campaign_workflow
+from skyportal.utils.campaign_rules import (
     CampaignPlanInput,
-    TriggerCriteria,
+    GwTriggerCriteria,
     matches_trigger,
 )
+from skyportal.utils.gw_campaign_trigger import production_notice_properties
 
 
 def step(key, start=60, end=120, **kwargs):
@@ -26,14 +27,14 @@ def step(key, start=60, end=120, **kwargs):
 
 
 def test_matches_trigger_requires_measured_values_and_confirmed_coincidence():
-    criteria = TriggerCriteria(require_grb=True)
+    criteria = GwTriggerCriteria(require_grb=True)
     assert matches_trigger(criteria, 250, 200, 0.9, True)
     assert not matches_trigger(criteria, 250, 200, 0.9, False)
     assert not matches_trigger(criteria, 250, None, 0.9, True)
     assert not matches_trigger(criteria, 250, 200, float("nan"), True)
     assert not matches_trigger(criteria, 301, 200, 0.9, True)
     assert matches_trigger(
-        TriggerCriteria(max_distance_mpc=None), 250, None, 0.9, False
+        GwTriggerCriteria(max_distance_mpc=None), 250, None, 0.9, False
     )
 
 
@@ -52,14 +53,8 @@ def test_only_production_gw_notices(superevent, significant, expected):
             "event": {"significant": significant, "properties": {"HasNS": 0.9}},
         }
     )
-    assert (
-        gw_campaign.production_notice_properties("LVC_INITIAL", "json", content)
-        == expected
-    )
-    assert (
-        gw_campaign.production_notice_properties("LVC_RETRACTION", "json", content)
-        is None
-    )
+    assert production_notice_properties("LVC_INITIAL", "json", content) == expected
+    assert production_notice_properties("LVC_RETRACTION", "json", content) is None
 
 
 def test_invalid_dependencies_and_windows_cannot_be_saved():
@@ -69,6 +64,15 @@ def test_invalid_dependencies_and_windows_cannot_be_saved():
         CampaignPlanInput(group_id=1, steps=[step("a", start=0)])
     with pytest.raises(ValidationError, match="reserved"):
         CampaignPlanInput(group_id=1, steps=[{**step("a"), "payload": {"default": 8}}])
+
+
+def test_campaign_plan_declares_supported_trigger_type():
+    plan = CampaignPlanInput(group_id=1, trigger_type="gw", steps=[step("search")])
+    assert plan.model_dump()["trigger_type"] == "gw"
+    with pytest.raises(ValidationError, match="trigger_type"):
+        CampaignPlanInput(
+            group_id=1, trigger_type="unregistered", steps=[step("search")]
+        )
 
 
 def campaign(rows, definitions, *, state="active", retracted=False):
@@ -98,9 +102,9 @@ def queued_request():
 
 def test_pending_campaign_never_creates_requests(monkeypatch):
     run = campaign([row("primary")], [step("primary")], state="pending")
-    monkeypatch.setattr(gw_campaign, "approved_operator", pytest.fail)
+    monkeypatch.setattr(campaign_workflow, "approved_operator", pytest.fail)
     assert (
-        gw_campaign.advance_campaign(
+        campaign_workflow.advance_campaign(
             None, run, run.event.dateobs + timedelta(minutes=90)
         )
         is None
@@ -116,19 +120,19 @@ def test_queued_primary_cancels_backup_only_after_execution(monkeypatch):
         ],
         [step("primary"), step("backup", cancel_if_observed="primary")],
     )
-    monkeypatch.setattr(gw_campaign, "approved_operator", lambda *_: object())
-    monkeypatch.setattr(gw_campaign, "observation_evidence", lambda *_: [])
+    monkeypatch.setattr(campaign_workflow, "approved_operator", lambda *_: object())
+    monkeypatch.setattr(campaign_workflow, "observation_evidence", lambda *_: [])
     now = run.event.dateobs + timedelta(minutes=90)
-    assert gw_campaign.advance_campaign(None, run, now) is None
+    assert campaign_workflow.advance_campaign(None, run, now) is None
     assert [item.state for item in run.steps] == ["queued", "queued"]
 
     evidence = [{"observation_id": 5, "field_id": 2}]
     monkeypatch.setattr(
-        gw_campaign,
+        campaign_workflow,
         "observation_evidence",
         lambda _, request: evidence if request is run.steps[0].request else [],
     )
-    assert gw_campaign.advance_campaign(None, run, now) == ("cancel", 1, 3)
+    assert campaign_workflow.advance_campaign(None, run, now) == ("cancel", 1, 3)
     assert [item.state for item in run.steps] == ["observed", "canceling"]
     assert run.steps[0].evidence["observations"] == evidence
 
@@ -137,8 +141,8 @@ def test_retraction_cancels_a_queued_step(monkeypatch):
     run = campaign(
         [row("primary", queued_request(), "queued")], [step("primary")], retracted=True
     )
-    monkeypatch.setattr(gw_campaign, "observation_evidence", lambda *_: [])
-    assert gw_campaign.advance_campaign(
+    monkeypatch.setattr(campaign_workflow, "observation_evidence", lambda *_: [])
+    assert campaign_workflow.advance_campaign(
         None, run, run.event.dateobs + timedelta(minutes=90)
     ) == ("cancel", 1, 3)
     assert run.stop_reason == "GCN retraction"
@@ -149,21 +153,21 @@ def test_fallback_releases_when_primary_window_closes(monkeypatch):
         [row("primary", queued_request(), "queued"), row("backup")],
         [step("primary"), step("backup", start=110, end=180, fallback_for="primary")],
     )
-    monkeypatch.setattr(gw_campaign, "approved_operator", lambda *_: object())
-    monkeypatch.setattr(gw_campaign, "observation_evidence", lambda *_: [])
+    monkeypatch.setattr(campaign_workflow, "approved_operator", lambda *_: object())
+    monkeypatch.setattr(campaign_workflow, "observation_evidence", lambda *_: [])
     monkeypatch.setattr(
-        gw_campaign,
+        campaign_workflow,
         "create_step_request",
         lambda _, campaign, step_row, *args: setattr(step_row, "state", "planning"),
     )
     from contextlib import nullcontext
 
     session = SimpleNamespace(begin_nested=nullcontext)
-    gw_campaign.advance_campaign(
+    campaign_workflow.advance_campaign(
         session, run, run.event.dateobs + timedelta(minutes=119)
     )
     assert run.steps[1].state == "waiting"
-    gw_campaign.advance_campaign(
+    campaign_workflow.advance_campaign(
         session, run, run.event.dateobs + timedelta(minutes=120)
     )
     assert [item.state for item in run.steps] == ["expired", "planning"]

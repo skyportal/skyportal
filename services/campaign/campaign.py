@@ -4,11 +4,11 @@ import time
 from baselayer.app.env import load_env
 from baselayer.app.models import init_db
 from baselayer.log import make_log
-from skyportal.utils.gw_campaign import run_campaigns
+from skyportal.utils.campaign import run_campaigns
 from skyportal.utils.services import check_loaded
 
 _, cfg = load_env()
-log = make_log("gw_campaign")
+log = make_log("campaign")
 init_db(**cfg["database"])
 
 
@@ -19,7 +19,7 @@ def service(*args, **kwargs):
             try:
                 run_campaigns(runner)
             except Exception as exc:  # noqa: BLE001
-                log(f"Could not scan for GW campaigns: {type(exc).__name__}")
+                log(f"Could not scan for campaigns: {type(exc).__name__}")
             time.sleep(15)
 
 
