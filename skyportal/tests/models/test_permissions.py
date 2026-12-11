@@ -195,6 +195,20 @@ def mcp_api_read_audit(user):
     models.DBSession.commit()
 
 
+@pytest.fixture
+def source_allocation_trigger(public_source, public_group2_sedm_allocation):
+    trigger = models.SourceAllocationTrigger(
+        obj_id=public_source.id,
+        allocation_id=public_group2_sedm_allocation.id,
+        triggered=True,
+    )
+    models.DBSession.add(trigger)
+    models.DBSession.commit()
+    yield trigger
+    models.DBSession.delete(trigger)
+    models.DBSession.commit()
+
+
 # Object fixture -> the model class it instantiates, verified at runtime rather
 # than guessed (e.g. ``public_source_object`` is a GroupObj and
 # ``public_candidate_object`` is a Candidate). Drives the coverage ratchet.
@@ -333,6 +347,7 @@ FIXTURE_MODEL = {
     "public_shift": "Shift",
     "public_source_interest": "SourceInterest",
     "public_source_label": "SourceLabel",
+    "source_allocation_trigger": "SourceAllocationTrigger",
     "public_source_view": "SourceView",
     "public_tns_retrieval_request": "TNSRetrievalRequest",
     "public_gcn_event_obj": "GcnEventObj",
@@ -3630,6 +3645,23 @@ CASES = [
     ("super_admin_user", "public_obj_priority_score", "read", True),
     ("super_admin_user", "public_obj_priority_score", "update", True),
     ("super_admin_user", "public_obj_priority_score", "delete", True),
+    # --- SourceAllocationTrigger (source_allocation_trigger) ---
+    ("user", "source_allocation_trigger", "create", False),
+    ("user", "source_allocation_trigger", "read", False),
+    ("user", "source_allocation_trigger", "update", False),
+    ("user", "source_allocation_trigger", "delete", False),
+    ("user_group2", "source_allocation_trigger", "create", False),
+    ("user_group2", "source_allocation_trigger", "read", False),
+    ("user_group2", "source_allocation_trigger", "update", False),
+    ("user_group2", "source_allocation_trigger", "delete", False),
+    ("user_two_groups", "source_allocation_trigger", "create", True),
+    ("user_two_groups", "source_allocation_trigger", "read", True),
+    ("user_two_groups", "source_allocation_trigger", "update", True),
+    ("user_two_groups", "source_allocation_trigger", "delete", True),
+    ("super_admin_user", "source_allocation_trigger", "create", True),
+    ("super_admin_user", "source_allocation_trigger", "read", True),
+    ("super_admin_user", "source_allocation_trigger", "update", True),
+    ("super_admin_user", "source_allocation_trigger", "delete", True),
 ]
 
 
