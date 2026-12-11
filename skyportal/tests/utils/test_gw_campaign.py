@@ -1,0 +1,169 @@
+import json
+from datetime import datetime, timedelta
+from types import SimpleNamespace
+
+import pytest
+from pydantic import ValidationError
+
+from skyportal.utils import gw_campaign
+from skyportal.utils.gw_campaign_rules import (
+    CampaignPlanInput,
+    TriggerCriteria,
+    matches_trigger,
+)
+
+
+def step(key, start=60, end=120, **kwargs):
+    return {
+        "key": key,
+        "phase": "search",
+        "allocation_id": 1,
+        "payload": {},
+        "start_minute": start,
+        "end_minute": end,
+        **kwargs,
+    }
+
+
+def test_matches_trigger_requires_measured_values_and_confirmed_coincidence():
+    criteria = TriggerCriteria(require_grb=True)
+    assert matches_trigger(criteria, 250, 200, 0.9, True)
+    assert not matches_trigger(criteria, 250, 200, 0.9, False)
+    assert not matches_trigger(criteria, 250, None, 0.9, True)
+    assert not matches_trigger(criteria, 250, 200, float("nan"), True)
+    assert not matches_trigger(criteria, 301, 200, 0.9, True)
+    assert matches_trigger(
+        TriggerCriteria(max_distance_mpc=None), 250, None, 0.9, False
+    )
+
+
+@pytest.mark.parametrize(
+    "superevent,significant,expected",
+    [
+        ("S270101a", True, {"HasNS": 0.9}),
+        ("M270101a", True, None),
+        ("S270101a", False, None),
+    ],
+)
+def test_only_production_gw_notices(superevent, significant, expected):
+    content = json.dumps(
+        {
+            "superevent_id": superevent,
+            "event": {"significant": significant, "properties": {"HasNS": 0.9}},
+        }
+    )
+    assert (
+        gw_campaign.production_notice_properties("LVC_INITIAL", "json", content)
+        == expected
+    )
+    assert (
+        gw_campaign.production_notice_properties("LVC_RETRACTION", "json", content)
+        is None
+    )
+
+
+def test_invalid_dependencies_and_windows_cannot_be_saved():
+    with pytest.raises(ValidationError, match="earlier step"):
+        CampaignPlanInput(group_id=1, steps=[step("a", start_after="b"), step("b")])
+    with pytest.raises(ValidationError, match="windows"):
+        CampaignPlanInput(group_id=1, steps=[step("a", start=0)])
+    with pytest.raises(ValidationError, match="reserved"):
+        CampaignPlanInput(group_id=1, steps=[{**step("a"), "payload": {"default": 8}}])
+
+
+def campaign(rows, definitions, *, state="active", retracted=False):
+    return SimpleNamespace(
+        state=state,
+        id=1,
+        localization_id=2,
+        stopped_at=None,
+        stop_reason=None,
+        event=SimpleNamespace(dateobs=datetime(2027, 1, 1), retracted=retracted),
+        plan=SimpleNamespace(definition={"group_id": 1, "steps": definitions}),
+        steps=rows,
+    )
+
+
+def row(key, request=None, state="waiting"):
+    return SimpleNamespace(id=1, key=key, state=state, request=request, evidence=None)
+
+
+def queued_request():
+    api = SimpleNamespace(implements=lambda: {"remove": True})
+    instrument = SimpleNamespace(api_class_obsplan=api, api_classname_obsplan="someAPI")
+    return SimpleNamespace(
+        id=3, status="submitted to telescope queue", instrument=instrument
+    )
+
+
+def test_pending_campaign_never_creates_requests(monkeypatch):
+    run = campaign([row("primary")], [step("primary")], state="pending")
+    monkeypatch.setattr(gw_campaign, "approved_operator", pytest.fail)
+    assert (
+        gw_campaign.advance_campaign(
+            None, run, run.event.dateobs + timedelta(minutes=90)
+        )
+        is None
+    )
+    assert run.steps[0].state == "waiting"
+
+
+def test_queued_primary_cancels_backup_only_after_execution(monkeypatch):
+    run = campaign(
+        [
+            row("primary", queued_request(), "queued"),
+            row("backup", queued_request(), "queued"),
+        ],
+        [step("primary"), step("backup", cancel_if_observed="primary")],
+    )
+    monkeypatch.setattr(gw_campaign, "approved_operator", lambda *_: object())
+    monkeypatch.setattr(gw_campaign, "observation_evidence", lambda *_: [])
+    now = run.event.dateobs + timedelta(minutes=90)
+    assert gw_campaign.advance_campaign(None, run, now) is None
+    assert [item.state for item in run.steps] == ["queued", "queued"]
+
+    evidence = [{"observation_id": 5, "field_id": 2}]
+    monkeypatch.setattr(
+        gw_campaign,
+        "observation_evidence",
+        lambda _, request: evidence if request is run.steps[0].request else [],
+    )
+    assert gw_campaign.advance_campaign(None, run, now) == ("cancel", 1, 3)
+    assert [item.state for item in run.steps] == ["observed", "canceling"]
+    assert run.steps[0].evidence["observations"] == evidence
+
+
+def test_retraction_cancels_a_queued_step(monkeypatch):
+    run = campaign(
+        [row("primary", queued_request(), "queued")], [step("primary")], retracted=True
+    )
+    monkeypatch.setattr(gw_campaign, "observation_evidence", lambda *_: [])
+    assert gw_campaign.advance_campaign(
+        None, run, run.event.dateobs + timedelta(minutes=90)
+    ) == ("cancel", 1, 3)
+    assert run.stop_reason == "GCN retraction"
+
+
+def test_fallback_releases_when_primary_window_closes(monkeypatch):
+    run = campaign(
+        [row("primary", queued_request(), "queued"), row("backup")],
+        [step("primary"), step("backup", start=110, end=180, fallback_for="primary")],
+    )
+    monkeypatch.setattr(gw_campaign, "approved_operator", lambda *_: object())
+    monkeypatch.setattr(gw_campaign, "observation_evidence", lambda *_: [])
+    monkeypatch.setattr(
+        gw_campaign,
+        "create_step_request",
+        lambda _, campaign, step_row, *args: setattr(step_row, "state", "planning"),
+    )
+    from contextlib import nullcontext
+
+    session = SimpleNamespace(begin_nested=nullcontext)
+    gw_campaign.advance_campaign(
+        session, run, run.event.dateobs + timedelta(minutes=119)
+    )
+    assert run.steps[1].state == "waiting"
+    gw_campaign.advance_campaign(
+        session, run, run.event.dateobs + timedelta(minutes=120)
+    )
+    assert [item.state for item in run.steps] == ["expired", "planning"]

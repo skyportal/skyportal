@@ -31,6 +31,7 @@ from .gcn_event_obj import *
 from .group import *
 from .group_joins import *
 from .group_sync_link import *
+from .gw_campaign import *
 from .instrument import *
 from .invitation import *
 from .listing import *

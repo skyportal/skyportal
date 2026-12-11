@@ -1,0 +1,316 @@
+from datetime import timedelta
+
+import jsonschema
+import sqlalchemy as sa
+from sqlalchemy.orm import selectinload
+
+from baselayer.app.access import auth_or_token, permissions
+from baselayer.app.models import UserAccessControl
+
+from ...models import (
+    Allocation,
+    GcnEvent,
+    Group,
+    GwCampaign,
+    GwCampaignPlan,
+    GwCampaignStep,
+)
+from ...utils.gw_campaign import MANAGE, SUBMITTED, observation_evidence, plan_payload
+from ...utils.gw_campaign_rules import (
+    TERMINAL_STEPS,
+    CampaignDecision,
+    CampaignPlanInput,
+)
+from ...utils.naive_datetime import utcnow_naive
+from ..base import BaseHandler
+
+
+class GwCampaignPlanHandler(BaseHandler):
+    @auth_or_token
+    async def get(self, group_id: int):
+        """
+        ---
+        summary: List versions of a group's coordinated GW observing plan
+        tags:
+          - gcn events
+        responses:
+          200:
+            description: Plan versions, most recent first
+        """
+        async with self.AsyncSession() as session:
+            plans = await session.scalars(
+                GwCampaignPlan.select(session.user_or_token)
+                .where(GwCampaignPlan.group_id == int(group_id))
+                .order_by(GwCampaignPlan.version.desc())
+            )
+            return self.success(data=plans.unique().all())
+
+    @permissions([MANAGE])
+    async def post(self, group_id: int, *, body: CampaignPlanInput = None):
+        """
+        ---
+        summary: Publish a new version of a group's coordinated GW observing plan
+        tags:
+          - gcn events
+        responses:
+          200:
+            description: Saved plan version
+        """
+        body = self.parse_body(CampaignPlanInput)
+        if int(group_id) != body.group_id:
+            return self.error("Plan group must match the URL")
+        async with self.AsyncSession() as session:
+            actor = session.user_or_token
+            group = await session.scalar(
+                Group.select(actor, mode="update").where(Group.id == body.group_id)
+            )
+            if group is None:
+                return self.error("Group admin access required", status=403)
+
+            for step in body.steps:
+                allocation = await session.scalar(
+                    Allocation.select(actor)
+                    .where(
+                        Allocation.id == step.allocation_id,
+                        Allocation.group_id == group.id,
+                    )
+                    .options(selectinload(Allocation.instrument))
+                )
+                if allocation is None:
+                    return self.error(
+                        f"{step.key} needs an allocation in the campaign group"
+                    )
+                instrument = allocation.instrument
+                api = (
+                    instrument.api_class_obsplan
+                    if instrument.api_classname_obsplan
+                    else None
+                )
+                if api is None or not api.implements().get("submit"):
+                    return self.error(
+                        f"{step.key} needs a facility that generates observation plans"
+                    )
+                if step.auto_send and not (
+                    api.implements().get("send") and api.implements().get("remove")
+                ):
+                    return self.error(
+                        f"{step.key} needs a facility that supports sending and removing plans"
+                    )
+                try:
+                    schema = await session.run_sync(
+                        lambda _, api=api, instrument=instrument: (
+                            api.custom_json_schema(
+                                instrument, self.associated_user_object
+                            )
+                        )
+                    )
+                except AttributeError:
+                    schema = api.form_json_schema
+                now = utcnow_naive()
+                try:
+                    jsonschema.validate(
+                        plan_payload(
+                            step, now, now + timedelta(hours=1), f"gw-1-{step.key}"
+                        ),
+                        schema,
+                    )
+                except jsonschema.ValidationError as exc:
+                    return self.error(f"{step.key}: {exc.message}")
+
+            await session.scalar(
+                sa.select(Group.id).where(Group.id == group.id).with_for_update()
+            )
+            latest_version = await session.scalar(
+                sa.select(sa.func.max(GwCampaignPlan.version)).where(
+                    GwCampaignPlan.group_id == group.id
+                )
+            )
+            plan = GwCampaignPlan(
+                group_id=group.id,
+                enabled=body.enabled,
+                version=(latest_version or 0) + 1,
+                definition=body.model_dump(mode="json"),
+            )
+            session.add(plan)
+            await session.commit()
+            return self.success(data=plan)
+
+
+class GwCampaignHandler(BaseHandler):
+    @auth_or_token
+    async def get(self, event_id: int):
+        """
+        ---
+        summary: List coordinated GW campaigns for an event
+        tags:
+          - gcn events
+        responses:
+          200:
+            description: Visible campaigns and their facility steps
+        """
+        async with self.AsyncSession() as session:
+            result = await session.scalars(
+                GwCampaign.select(session.user_or_token)
+                .where(GwCampaign.event_id == int(event_id))
+                .options(
+                    selectinload(GwCampaign.plan),
+                    selectinload(GwCampaign.steps).selectinload(GwCampaignStep.request),
+                )
+            )
+            campaigns = result.unique().all()
+            actor = session.user_or_token
+            admin_groups = set()
+            if campaigns and {MANAGE, "System admin"} & set(
+                self.current_user.permissions
+            ):
+                admin_groups = set(
+                    await session.scalars(
+                        Group.select(actor, mode="update", columns=[Group.id]).where(
+                            Group.id.in_({campaign.group_id for campaign in campaigns})
+                        )
+                    )
+                )
+            return self.success(
+                data=[
+                    {
+                        **campaign.to_dict(),
+                        "plan_version": campaign.plan.version,
+                        "can_manage": campaign.group_id in admin_groups,
+                        "steps": [
+                            {
+                                **step.to_dict(),
+                                **{
+                                    key: settings[key]
+                                    for key in (
+                                        "phase",
+                                        "start_minute",
+                                        "end_minute",
+                                        "allocation_id",
+                                        "start_after",
+                                        "fallback_for",
+                                        "cancel_if_observed",
+                                        "auto_send",
+                                    )
+                                },
+                                "request_status": step.request.status
+                                if step.request
+                                else None,
+                            }
+                            for step, settings in zip(
+                                campaign.steps,
+                                campaign.plan.definition["steps"],
+                                strict=True,
+                            )
+                        ],
+                    }
+                    for campaign in campaigns
+                ]
+            )
+
+
+class GwCampaignDecisionHandler(BaseHandler):
+    @permissions([MANAGE])
+    async def post(self, campaign_id: int, *, body: CampaignDecision = None):
+        """
+        ---
+        summary: Approve or stop a coordinated GW campaign, or confirm a facility execution
+        tags:
+          - gcn events
+        responses:
+          200:
+            description: Campaign decision recorded
+        """
+        body = self.parse_body(CampaignDecision)
+        async with self.AsyncSession() as session:
+            actor = session.user_or_token
+            campaign_id = int(campaign_id)
+            visible = await session.scalar(
+                GwCampaign.select(actor).where(GwCampaign.id == campaign_id)
+            )
+            if visible is None:
+                return self.error("Campaign not found", status=404)
+            group_id = await session.scalar(
+                Group.select(actor, mode="update").where(Group.id == visible.group_id)
+            )
+            if group_id is None:
+                return self.error("Group admin access required", status=403)
+            campaign = await session.scalar(
+                sa.select(GwCampaign)
+                .where(GwCampaign.id == campaign_id)
+                .options(
+                    selectinload(GwCampaign.event).selectinload(GcnEvent._tags),
+                    selectinload(GwCampaign.plan),
+                )
+                .execution_options(populate_existing=True)
+                .with_for_update()
+            )
+            if campaign is None:
+                return self.error("Campaign not found", status=404)
+            now = utcnow_naive()
+            user_id = UserAccessControl.user_id_from_user_or_token(actor)
+            if body.action == "approve":
+                end = max(
+                    step["end_minute"] for step in campaign.plan.definition["steps"]
+                )
+                if (
+                    campaign.state != "pending"
+                    or campaign.stopped_at
+                    or campaign.event.retracted
+                    or campaign.localization_id is None
+                    or now >= campaign.event.dateobs + timedelta(minutes=end)
+                ):
+                    return self.error("Campaign cannot be approved", status=409)
+                campaign.state = "active"
+                campaign.approved_by_id = user_id
+                campaign.approved_at = now
+            elif body.action == "stop":
+                if campaign.state not in {"pending", "active"} or campaign.stopped_at:
+                    return self.error(
+                        "Campaign has already ended or is stopping", status=409
+                    )
+                campaign.stopped_by_id = user_id
+                campaign.stopped_at = now
+                campaign.stop_reason = "Stopped by an operator"
+            else:
+                step = await session.scalar(
+                    sa.select(GwCampaignStep)
+                    .where(
+                        GwCampaignStep.campaign_id == campaign.id,
+                        GwCampaignStep.key == body.step,
+                    )
+                    .options(selectinload(GwCampaignStep.request))
+                )
+                if (
+                    step is None
+                    or step.request is None
+                    or not body.observation_ids
+                    or step.state
+                    in (TERMINAL_STEPS - {"expired", "observed"})
+                    | {"sending", "canceling"}
+                    or step.request.status not in SUBMITTED
+                ):
+                    return self.error(
+                        "A submitted step and executed observation IDs are required"
+                    )
+                evidence = await session.run_sync(
+                    lambda sync: observation_evidence(
+                        sync, step.request, body.observation_ids
+                    )
+                )
+                if {item["observation_id"] for item in evidence} != set(
+                    body.observation_ids
+                ):
+                    return self.error(
+                        "Execution must match the instrument, planned fields, filters, and window"
+                    )
+                if step.state != "observed":
+                    step.state = "observed"
+                    step.evidence = {
+                        "observations": evidence,
+                        "source": "operator",
+                        "confirmed_by_id": user_id,
+                        "confirmed_at": now.isoformat(),
+                    }
+
+            await session.commit()
+            return self.success(data={"id": campaign.id, "state": campaign.state})

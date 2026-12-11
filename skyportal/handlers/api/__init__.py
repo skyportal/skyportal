@@ -183,6 +183,11 @@ from .group_sync_link import (
     SyncPeerHandshakeHandler,
 )
 from .group_valency import GroupValencyAnalysisHandler
+from .gw_campaign import (
+    GwCampaignDecisionHandler,
+    GwCampaignHandler,
+    GwCampaignPlanHandler,
+)
 from .healpix import HealpixUpdateHandler
 from .instrument import InstrumentFieldHandler, InstrumentHandler
 from .instrument_log import (
