@@ -82,3 +82,39 @@ photometry:
 Here, `phot.csv` has columns `filter`, `mjd`, etc., so each of those
 would become an entry in the posted object, each with a list of
 values.
+
+## Importing source catalogs and annotations
+
+Run `python -m tools.import_survey_data` from the repository root. Set
+`SKYPORTAL_TOKEN` for the destination instance and supply the group IDs whose
+members should have access. Repeat `--group` to select multiple groups.
+
+A local catalog CSV takes `id`, `ra`, and `dec` columns. Coordinates are in
+ICRS degrees. The importer creates missing sources and saves existing sources
+to the requested groups. Give the data a provenance label with `--origin`.
+
+```bash
+uv run python -m tools.import_survey_data \
+  --host https://skyportal.example.org --origin ExampleSurvey --group 42 --dry-run \
+  sources --input sources.csv
+```
+
+Use `annotation <source-id> --input parameters.json` with the same options to
+import a JSON object as a source annotation. Pass `--update-existing` to
+replace the annotation from that origin. Both local file commands can preview
+their data without contacting SkyPortal.
+
+The built-in OGLE, MOA, KMTNet, and PRIME adapters replace `--origin` and
+`--input` with `--survey`. For example, `--survey OGLE --group 42 --dry-run
+sources 2026` reads an alert list for that year, and `--survey OGLE --group 42
+--dry-run annotation OB260001` reads the survey fit parameters for an event.
+
+The `footprint` command annotates sources with Roman GBTDS, Roman GPS, or
+Euclid GBS membership. Use an environment with `pysiaf` for GBTDS detector
+polygons. Preview the fields before writing them.
+
+```bash
+uv run python -m tools.import_survey_data \
+  --host https://skyportal.example.org --group 42 --dry-run \
+  footprint OB260001 --coverage gps euclid
+```

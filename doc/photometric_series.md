@@ -69,6 +69,30 @@ Some optional information can be given to the request body:
 Any of the above request body parameters can be given
 as metadata inside the photometry HDF5 file.
 
+### Importing a series from CSV
+
+Use the `photometry` command in `tools.import_survey_data` to upload a CSV
+for a source that already exists in SkyPortal. The CSV needs `mjd`, `mag`,
+and `magerr` columns. Optional `site` and `filter` columns let one file
+contain observations from multiple sites or bands. Supply `--instrument`
+and `--filter` as defaults, use repeatable `--site-instrument SITE=ID` options
+to select instruments per site, and use `--filter-map INPUT=BANDPASS` to map
+input filter names to registered SkyPortal bandpasses. The importer preserves
+the reported magnitudes.
+
+```bash
+uv run python -m tools.import_survey_data \
+  --host https://skyportal.example.org --origin ExampleSurvey --group 42 --dry-run \
+  photometry ExampleTarget --input lightcurve.csv --instrument 11 --filter standard::i --exposure 60
+```
+
+Set `SKYPORTAL_TOKEN` before connecting to a SkyPortal instance. With
+`--dry-run --host`, the command reads the source and checks for existing
+series. Omit `--host` in a dry run to preview the series without connecting
+to SkyPortal. Add `--update-existing` to update series with matching names. There are also built-in OGLE, MOA, KMTNet, and PRIME
+adapters that fetch a series for a named event. Choose one with `--survey`
+in place of `--origin` and omit `--input`.
+
 ### Sharing and Access Control
 
 PhotometricSeries data is subject to SkyPortal's permission-based access control system.

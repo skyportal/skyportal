@@ -66,6 +66,10 @@ export const getThumbnailAltAndLink = (
       link = `https://www.legacysurvey.org/viewer?ra=${ra}&dec=${dec}&layer=ls-dr10&photoz-dr9&zoom=16&mark=${ra},${dec}`;
       thumbnailName = "LEGACY SURVEY DR10";
       break;
+    case "2mass":
+      alt = "Link to 2MASS Finder Chart";
+      link = `https://irsa.ipac.caltech.edu/applications/finderchart/servlet/api?mode=getResult&subsetsize=4.0&locstr=${encodeURIComponent(`${ra} ${dec}`)}&survey=2MASS`;
+      break;
     case "ps1":
       alt = "Link to PanSTARRS-1 Image Access";
       link = `https://ps1images.stsci.edu/cgi-bin/ps1cutouts?pos=${ra}+${dec}&filter=color&filter=g&filter=r&filter=i&filter=z&filter=y&filetypes=stack&auxiliary=data&size=240&output_size=0&verbose=0&autoscale=99.500000&catlist=`;

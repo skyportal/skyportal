@@ -1,0 +1,315 @@
+from skyportal.handlers.api.observation_log import _clean_observation, _normalize_log
+from skyportal.utils.source_explorer.common import (
+    apply_filters,
+    flatten_annotation_payload,
+    infer_column_metadata,
+)
+from skyportal.utils.source_explorer.query import _apply_default_microlensing_columns
+from skyportal.utils.source_explorer.serialize import (
+    build_csv_bytes,
+    build_table_payload,
+)
+
+
+def test_flatten_annotation_payload_namespaces_nested_keys():
+    payload = {
+        "fit": {"chi2": 3.2, "meta": {"solver": "fast"}},
+        "flagged": False,
+    }
+
+    flattened = flatten_annotation_payload(payload, "BAGLE")
+
+    assert flattened == {
+        "BAGLE.fit.chi2": 3.2,
+        "BAGLE.fit.meta.solver": "fast",
+        "BAGLE.flagged": False,
+    }
+
+
+def test_apply_default_microlensing_columns_uses_priority_order():
+    rows = [
+        {
+            "obj_id": "A",
+            "OGLE.tE": 120.0,
+            "MOA.tE": 150.0,
+            "BAGLE.fit.tE": 99.0,
+            "KMTNET.tE_err": 5.0,
+            "OGLE.tE_err": 3.0,
+        }
+    ]
+    annotation_columns = [
+        "OGLE.tE",
+        "MOA.tE",
+        "BAGLE.fit.tE",
+        "KMTNET.tE_err",
+        "OGLE.tE_err",
+    ]
+
+    derived_columns = _apply_default_microlensing_columns(rows, annotation_columns)
+
+    assert "default.tE" in derived_columns
+    assert "default.tE_err" in derived_columns
+    assert rows[0]["default.tE"] == 99.0
+    assert rows[0]["default.tE_err"] == 3.0
+
+
+def test_table_payload_sorts_numeric_columns_descending():
+    dataset = {
+        "default_table_columns": ["obj_id", "metric"],
+        "rows": [
+            {"obj_id": "A", "metric": 1.5},
+            {"obj_id": "B", "metric": 3.0},
+            {"obj_id": "C", "metric": None},
+        ],
+        "total_rows": 3,
+        "cached_at": "2026-01-01T00:00:00+00:00",
+    }
+
+    payload = build_table_payload(
+        dataset,
+        columns="obj_id,metric",
+        sort_by="metric",
+        sort_order="desc",
+        page_number=1,
+        num_per_page=10,
+    )
+
+    assert payload["data"] == [["B", 3.0], ["A", 1.5], ["C", None]]
+
+
+def test_table_payload_samples_plot_rows_but_reports_full_count():
+    dataset = {
+        "default_table_columns": ["obj_id"],
+        "rows": [{"obj_id": str(index)} for index in range(101)],
+    }
+
+    payload = build_table_payload(dataset, include_all=True, sample_size=10)
+
+    assert len(payload["data"]) == 10
+    assert payload["totalRows"] == 101
+    assert payload["data"][0] == ["0"]
+    assert payload["data"][-1] == ["100"]
+
+
+def test_column_metadata_handles_sparse_and_mixed_values():
+    rows = [{"n": 1, "flag": False}, {"n": None, "flag": True}, {"n": "2"}]
+    metadata, numeric = infer_column_metadata(rows, ["n", "flag", "missing"])
+
+    assert numeric == []
+    assert metadata == [
+        {"name": "n", "type": "string", "numeric": False, "nullable": True},
+        {"name": "flag", "type": "boolean", "numeric": False, "nullable": True},
+        {"name": "missing", "type": "unknown", "numeric": False, "nullable": True},
+    ]
+
+
+def test_observation_log_payload_is_normalized_for_storage():
+    observation = _clean_observation(
+        {
+            "observationDate": "2026-06-30",
+            "observingRun": "KAPA Commissioning",
+            "instrument": "OSIRIS-K1 / Keck I",
+            "observer": "Lu",
+            "exposureMinutes": "12.5",
+            "seeing": "Good",
+            "status": "Observed",
+            "notes": "High clouds",
+            "googleDocUrl": " https://example.com/doc ",
+            "commentUrl": "",
+            "details": {
+                "target": "OB110022",
+                "use": "yes",
+                "nFrames": "12",
+                "red2025": "legacy",
+                "stf": "legacy",
+                "mod": "legacy",
+                "ignored": "not stored",
+            },
+            "nightMetadata": {
+                "utDate": "2026-06-30",
+                "program": "KAPA",
+                "ignored": "not stored",
+            },
+            "ignored": "not stored",
+        }
+    )
+
+    assert observation["id"]
+    assert observation["exposureMinutes"] == 12.5
+    assert observation["seeing"] == 1.0
+    assert observation["googleDocUrl"] == "https://example.com/doc"
+    assert observation["details"]["target"] == "OB110022"
+    assert observation["details"]["usable"] == "yes"
+    assert observation["details"]["nFrames"] == "12"
+    assert observation["details"]["red2025"] == "legacy"
+    assert observation["details"]["stf"] == "legacy"
+    assert observation["details"]["mod"] == "legacy"
+    assert observation["nightMetadata"]["utDate"] == "2026-06-30"
+    assert observation["nightMetadata"]["program"] == "KAPA"
+    assert "ignored" not in observation
+    assert "ignored" not in observation["details"]
+    assert "ignored" not in observation["nightMetadata"]
+
+
+def test_observation_log_accepts_numeric_seeing():
+    observation = _clean_observation({"seeing": "1.4"})
+
+    assert observation["seeing"] == 1.4
+
+
+def test_observation_log_drops_relative_urls():
+    observation = _clean_observation(
+        {
+            "googleDocUrl": "https://example.com/doc",
+            "commentUrl": "OB110022",
+            "nightMetadata": {"nightLogUrl": "/source/OB110022"},
+        }
+    )
+
+    assert observation["googleDocUrl"] == "https://example.com/doc"
+    assert observation["commentUrl"] == ""
+    assert observation["nightMetadata"]["nightLogUrl"] == ""
+
+
+def test_observation_log_normalization_discards_invalid_container():
+    assert _normalize_log(None) == {
+        "version": 1,
+        "targetDocumentUrl": "",
+        "logStatus": "Inactive",
+        "observations": [],
+    }
+
+
+def test_observation_log_normalization_preserves_target_document_url():
+    normalized = _normalize_log(
+        {
+            "targetDocumentUrl": " https://example.com/target-doc ",
+            "logStatus": "inactive",
+            "observations": [],
+        }
+    )
+
+    assert normalized["targetDocumentUrl"] == "https://example.com/target-doc"
+    assert normalized["logStatus"] == "Inactive"
+
+
+def test_apply_filters_handles_numeric_between_and_contains():
+    rows = [
+        {"obj_id": "A", "metric": 12.0, "label": "alpha beta"},
+        {"obj_id": "B", "metric": 8.0, "label": "gamma"},
+        {"obj_id": "C", "metric": None, "label": "alpha"},
+    ]
+    metadata = {
+        "metric": {"type": "number"},
+        "label": {"type": "string"},
+    }
+
+    filtered = apply_filters(
+        rows,
+        [
+            {"column": "metric", "op": "between", "value": 10, "value2": 15},
+            {"column": "label", "op": "contains", "value": "beta"},
+        ],
+        metadata,
+    )
+
+    assert [row["obj_id"] for row in filtered] == ["A"]
+
+
+def test_build_csv_bytes_respects_filters_sort_and_visible_columns():
+    dataset = {
+        "default_table_columns": ["obj_id", "metric"],
+        "column_metadata": [
+            {"name": "obj_id", "type": "string"},
+            {"name": "metric", "type": "number"},
+            {"name": "label", "type": "string"},
+        ],
+        "rows": [
+            {"obj_id": "A", "metric": 2.0, "label": "keep"},
+            {"obj_id": "B", "metric": 5.0, "label": "keep"},
+            {"obj_id": "C", "metric": 1.0, "label": "drop"},
+        ],
+    }
+
+    csv_bytes = build_csv_bytes(
+        dataset,
+        columns="obj_id,metric",
+        filters='[{"column":"label","op":"=","value":"keep"}]',
+        sort_by="metric",
+        sort_order="desc",
+    )
+
+    assert csv_bytes.decode("utf-8").splitlines() == [
+        "obj_id,metric",
+        "B,5.0",
+        "A,2.0",
+    ]
+
+
+def test_roman_ogle_default_filters_require_both_conditions():
+    rows = [
+        {"obj_id": "included", "origin": "OGLE", "Roman.Roman_GBTDS": True},
+        {"obj_id": "outside", "origin": "OGLE", "Roman.Roman_GBTDS": False},
+        {"obj_id": "other", "origin": "MOA", "Roman.Roman_GBTDS": True},
+        {"obj_id": "missing", "origin": "OGLE"},
+    ]
+    filters = [
+        {"column": "Roman.Roman_GBTDS", "op": "=", "value": "True"},
+        {"column": "origin", "op": "=", "value": "OGLE"},
+    ]
+    metadata = {
+        "Roman.Roman_GBTDS": {"type": "boolean"},
+        "origin": {"type": "string"},
+    }
+
+    assert [row["obj_id"] for row in apply_filters(rows, filters, metadata)] == [
+        "included"
+    ]
+
+
+def test_observation_log_collaboration_is_scoped_to_the_same_active_group():
+    # Exercise the ACL query with ordinary relational tables, without server fixtures.
+    import sqlalchemy as sa
+
+    from skyportal.models import Annotation, User
+
+    with sa.create_engine("sqlite://").begin() as db:
+        db.exec_driver_sql("CREATE TABLE users (id INTEGER)")
+        db.exec_driver_sql("CREATE TABLE groups (id INTEGER)")
+        db.exec_driver_sql(
+            "CREATE TABLE group_users (group_id INTEGER, user_id INTEGER)"
+        )
+        db.exec_driver_sql(
+            "CREATE TABLE sources (obj_id TEXT, group_id INTEGER, active BOOLEAN)"
+        )
+        db.exec_driver_sql(
+            "CREATE TABLE annotations (id INTEGER, obj_id TEXT, origin TEXT, "
+            "author_id INTEGER, created_at TEXT, modified TEXT, data TEXT)"
+        )
+        db.exec_driver_sql(
+            "CREATE TABLE group_annotations (annotation_id INTEGER, group_id INTEGER)"
+        )
+        db.exec_driver_sql("INSERT INTO users VALUES (1), (2)")
+        db.exec_driver_sql("INSERT INTO groups VALUES (10), (11), (12)")
+        db.exec_driver_sql("INSERT INTO group_users VALUES (10, 1), (11, 1)")
+        db.exec_driver_sql(
+            "INSERT INTO sources VALUES ('A', 10, true), ('B', 10, false), "
+            "('B', 11, true), ('C', 12, true)"
+        )
+        db.exec_driver_sql(
+            "INSERT INTO annotations (id, obj_id, author_id, origin) VALUES "
+            "(1, 'A', 2, 'MNTLEAF_OBSERVATION_LOG'), "
+            "(2, 'B', 2, 'MNTLEAF_OBSERVATION_LOG'), "
+            "(3, 'C', 2, 'MNTLEAF_OBSERVATION_LOG'), "
+            "(4, 'A', 2, 'SCIENCE'), (5, 'A', 1, 'SCIENCE')"
+        )
+        db.exec_driver_sql(
+            "INSERT INTO group_annotations VALUES (1, 10), (2, 10), (3, 12), "
+            "(4, 10), (5, 10)"
+        )
+        user = User(id=1)
+        result = db.scalars(
+            Annotation.select(user, mode="update", columns=[Annotation.id])
+        ).all()
+
+    assert set(result) == {1, 5}
