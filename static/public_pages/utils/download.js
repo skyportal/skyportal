@@ -48,7 +48,7 @@ function downloadPhotometryToCsv(data, filename) {
     typeof x === "number" && Number.isFinite(x) && Math.floor(x) !== x;
 
   const replacer = (key, value) =>
-    key === "magsys" && value === null ? "ab" : value;
+    key === "magsys" && value == null ? "ab" : value;
 
   const csv_data = [
     headers.join(","),
