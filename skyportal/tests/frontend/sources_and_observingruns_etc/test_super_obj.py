@@ -148,7 +148,7 @@ def test_super_obj_photometry_on_source_page(
         page.goto(f"/become_user/{user.id}")
         page.goto(f"/source/{public_source.id}")
         expect(
-            page.locator("#photometry-plot .legendtext", has_text=f"{obj2}/").first
+            page.locator("#photometry-plot .legendtext", has_text=obj2).first
         ).to_be_visible()
     finally:
         teardown()

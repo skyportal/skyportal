@@ -195,7 +195,7 @@ function photometryPlot(
       text: data.map((point) => getHoverText(point)),
       mode: "markers",
       type: "scatter",
-      name: key + (isDetection ? "" : " (UL)"),
+      name: key,
       legendgroup: key + dataType,
       marker: {
         line: {
