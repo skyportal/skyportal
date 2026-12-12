@@ -537,7 +537,7 @@ class MMAAPI(FollowUpAPI):
             "properties": {
                 "queue_name": {
                     "type": "string",
-                    "default": f"ToO_{str(utcnow_naive()).replace(' ', 'T')}",
+                    "default": str(utcnow_naive()).replace(" ", "T"),
                 },
                 "start_date": {
                     "type": "string",
