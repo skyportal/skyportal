@@ -29,6 +29,7 @@ from urllib.parse import urlencode
 
 import requests
 
+from .publication_text import normalize_ascii_typography
 from .curated_references import (
     format_curated_reference_block,
     merge_literature_references,
@@ -349,6 +350,8 @@ def format_gcn_circular(
             circulars=first_g.get("circulars"),
         )
 
+    subject = normalize_ascii_typography(subject)
+    body = normalize_ascii_typography(body)
     return {
         "subject": subject,
         "body": body,
