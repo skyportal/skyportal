@@ -17,7 +17,7 @@ export default function SiteAnnouncementBanner() {
     refetchOnReconnect: true,
   });
   const [dismissedId, setDismissedId] = useState(() =>
-    window.sessionStorage.getItem(storageKey),
+    window.localStorage.getItem(storageKey),
   );
   const latest = data?.[0];
 
@@ -29,7 +29,7 @@ export default function SiteAnnouncementBanner() {
       sx={{ mx: 1.5, my: 1, overflowWrap: "anywhere" }}
       onClose={() => {
         const id = String(latest.id);
-        window.sessionStorage.setItem(storageKey, id);
+        window.localStorage.setItem(storageKey, id);
         setDismissedId(id);
       }}
     >
