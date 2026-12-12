@@ -57,6 +57,7 @@ from .scan_report.scan_report_item import *
 from .schema import setup_schema
 from .sharing_service import *
 from .shift import *
+from .site_announcement import *
 from .source import *
 from .source_interest import *
 from .source_label import *

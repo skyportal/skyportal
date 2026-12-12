@@ -43237,6 +43237,94 @@ export interface components {
             message?: string;
             data?: components["schemas"]["ShiftUserNoID"][];
         };
+        SiteAnnouncement: {
+            /** Format: uuid */
+            request_id: string;
+            author_id?: number | null;
+            title: string;
+            message: string;
+            /** @description Unique object identifier. */
+            id?: number;
+        };
+        SingleSiteAnnouncement: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["SiteAnnouncement"];
+        };
+        ArrayOfSiteAnnouncements: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["SiteAnnouncement"][];
+        };
+        SiteAnnouncementEmail: {
+            announcement_id: number;
+            recipient: string;
+            attempts?: number;
+            /** Format: date-time */
+            next_attempt_at?: string;
+            /** Format: date-time */
+            sent_at?: string | null;
+            /** Format: date-time */
+            failed_at?: string | null;
+            /** @description Unique object identifier. */
+            id?: number;
+        };
+        SingleSiteAnnouncementEmail: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["SiteAnnouncementEmail"];
+        };
+        ArrayOfSiteAnnouncementEmails: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["SiteAnnouncementEmail"][];
+        };
+        SiteAnnouncementEmailNoID: {
+            announcement_id: number;
+            recipient: string;
+            attempts?: number;
+            /** Format: date-time */
+            next_attempt_at?: string;
+            /** Format: date-time */
+            sent_at?: string | null;
+            /** Format: date-time */
+            failed_at?: string | null;
+        };
+        SingleSiteAnnouncementEmailNoID: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["SiteAnnouncementEmailNoID"];
+        };
+        ArrayOfSiteAnnouncementEmailNoIDs: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["SiteAnnouncementEmailNoID"][];
+        };
+        SiteAnnouncementNoID: {
+            /** Format: uuid */
+            request_id: string;
+            author_id?: number | null;
+            title: string;
+            message: string;
+        };
+        SingleSiteAnnouncementNoID: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["SiteAnnouncementNoID"];
+        };
+        ArrayOfSiteAnnouncementNoIDs: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["SiteAnnouncementNoID"][];
+        };
         SourceInterest: {
             /** @description The Obj the record relates to. */
             readonly obj?: components["schemas"]["Obj"];

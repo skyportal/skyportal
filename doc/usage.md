@@ -12,6 +12,21 @@ Access to resources in Skyportal is controlled in two ways:
 **Roles** are collections of _ACLs_, and are a convenient way of giving
 users the same subset of permissions.
 
+## Site announcements
+
+Open **Other → Announcements** to read recent site notices. The newest notice
+also appears in a dismissible banner for signed-in users.
+
+Users with **System admin** permission can enter a title and message, choose
+**Review announcement**, and confirm **Publish and email**. The message is
+posted in the app and queued for delivery to active, non-bot accounts with a
+valid contact email address. SkyPortal sends to each address individually.
+Site announcement emails are independent of personal notification preferences.
+
+Configure SMTP or SendGrid and run the notification queue service to deliver
+emails. The Announcements page shows pending, sent, and failed counts to
+system admins. Failed attempts are retried twice.
+
 ## Adding roles to users
 
 - User permissions can be managed on the `/users/` page (click through from profile)

@@ -182,6 +182,7 @@ export const TAG_TYPES = [
   "TrackMPC",
   "Telescopes",
   "TermsOfService",
+  "SiteAnnouncement",
   "Weather",
   "Allocation",
   "Config",

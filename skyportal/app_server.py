@@ -345,6 +345,7 @@ from skyportal.handlers.api.internal import (
     TelegramLinkHandler,
     TokenHandler,
 )
+from skyportal.handlers.api.site_announcement import SiteAnnouncementHandler
 from skyportal.handlers.mcp import MCPHandler
 from skyportal.handlers.public import (
     ApplyPageHandler,
@@ -821,6 +822,7 @@ skyportal_handlers = [
     (r"/api/db_stats/history", StatsHistoryHandler),
     (r"/api/sysinfo", SysInfoHandler),
     (r"/api/deployments", DeploymentHandler),
+    (r"/api/site_announcements", SiteAnnouncementHandler),
     (r"/api/instance_managers(/[0-9]+)?", InstanceManagerHandler),
     (r"/api/feedback(/[0-9]+)?", FeedbackHandler),
     (r"/api/feedback/([0-9]+)/replies", FeedbackReplyHandler),
