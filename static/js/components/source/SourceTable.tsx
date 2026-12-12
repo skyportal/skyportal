@@ -99,6 +99,7 @@ import {
   originKeyForAnnotationField,
 } from "./sourceTableColumns";
 import ConfirmSourceInGCN from "./ConfirmSourceInGCN";
+import AnomalyReviewCell, { ANOMALY_METRIC_ORIGIN } from "./AnomalyReviewCell";
 import ConfirmDeletionDialog from "../ConfirmDeletionDialog";
 
 const SourceDetailPanel = React.lazy(() => import("./SourceDetailPanel"));
@@ -995,6 +996,31 @@ const SourceTable = ({
             },
           ]
         : []),
+      ...(selectedPriorityMetric?.origin === ANOMALY_METRIC_ORIGIN &&
+      selectedPriorityMetric.groups?.length === 1
+        ? [
+            {
+              field: "anomaly_review",
+              headerName: "Anomaly review",
+              minWidth: 145,
+              sortable: false,
+              filterable: false,
+              renderCell: ({ row, tabIndex }: any) =>
+                !row.__detail && (
+                  <AnomalyReviewCell
+                    key={selectedPriorityMetric.id}
+                    source={row}
+                    metric={selectedPriorityMetric}
+                    canReview={
+                      !isReadOnly &&
+                      !!currentUser?.permissions.includes("Annotate")
+                    }
+                    tabIndex={tabIndex}
+                  />
+                ),
+            },
+          ]
+        : []),
       {
         field: "tns",
         headerName: "TNS",
@@ -1325,6 +1351,8 @@ const SourceTable = ({
     openedRows,
     priorityMetricId,
     selectedPriorityMetric,
+    isReadOnly,
+    currentUser,
   ]);
 
   const displayRows = useMemo(() => {
