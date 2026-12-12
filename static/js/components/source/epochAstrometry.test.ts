@@ -3,6 +3,7 @@ import { describe, expect, it } from "bun:test";
 import type { Annotation } from "../../types/domain";
 import {
   astrometryFromAnnotations,
+  astrometryPlotCoordinates,
   projectedError,
   skyPlaneErrorSegments,
 } from "./epochAstrometry";
@@ -129,5 +130,82 @@ describe("epoch astrometry", () => {
     expect(series?.points).toHaveLength(2000);
     expect(series?.points[0]?.mjd).toBe(58000);
     expect(series?.points.at(-1)?.mjd).toBe(60009);
+  });
+  it("plots a supplied Gaia fit in the same sky plane and time scale", () => {
+    const item = gaia([epoch]);
+    const [dataset] = astrometryFromAnnotations(source, [
+      {
+        ...item,
+        data: {
+          ...item.data,
+          model: {
+            name: " Synthetic fit ",
+            points: [
+              { t: 58002, ra: 2, dec: 4 },
+              { t: 58000, ra: -1, dec: 3 },
+              { t: 58001, ra: 0, dec: 2 },
+              { t: 58001, ra: 90, dec: 90 },
+              { t: 58003, ra: null, dec: 6 },
+            ],
+          },
+        },
+      },
+    ]);
+    expect(dataset?.model?.name).toBe("Synthetic fit");
+    const points = dataset!.model!.points;
+    expect(astrometryPlotCoordinates(points, "sky")).toEqual({
+      x: [-1, 0, 2],
+      y: [3, 2, 4],
+    });
+    expect(astrometryPlotCoordinates(points, "ra")).toEqual({
+      x: [58000, 58001, 58002],
+      y: [-1, 0, 2],
+    });
+    expect(astrometryPlotCoordinates(points, "dec")).toEqual({
+      x: [58000, 58001, 58002],
+      y: [3, 2, 4],
+    });
+    expect(dataset?.points[0]?.errorAxes).toHaveLength(1);
+  });
+
+  it("uses the legacy dataset's decimal year epochs for model positions", () => {
+    const [dataset] = astrometryFromAnnotations(source, [
+      annotation(
+        {
+          observations: [{ t: 2020.5, ra: 2, dec: 1 }],
+          model: {
+            points: [
+              { t: 2020, ra: 1, dec: 0 },
+              { t: 2020.5, ra: 2, dec: 1 },
+            ],
+          },
+        },
+        "MNTLEAF_ASTROMETRY_KECK",
+      ),
+    ]);
+    expect(dataset?.model?.points.map(({ mjd }) => mjd)).toEqual([
+      58849, 59032,
+    ]);
+    expect(dataset?.points[0]?.mjd).toBe(dataset?.model?.points[1]?.mjd);
+  });
+
+  it("keeps the observations when there are too few usable fit samples", () => {
+    const item = gaia([epoch]);
+    const [dataset] = astrometryFromAnnotations(source, [
+      {
+        ...item,
+        data: {
+          ...item.data,
+          model: {
+            points: [
+              { t: 58000, ra: 1, dec: 1 },
+              { t: 58002, ra: 2, dec: false },
+            ],
+          },
+        },
+      },
+    ]);
+    expect(dataset?.model).toBeUndefined();
+    expect(dataset?.points).toHaveLength(1);
   });
 });

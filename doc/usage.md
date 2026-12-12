@@ -146,6 +146,30 @@ observation fields are `t`, `ra`, and `dec`, plus optional `ra_error` and
 `dec_error` in the same units. The panel also accepts the MNTLEAF prototype's
 `MNTLEAF_ASTROMETRY_` origins and `decimal year` epochs.
 
+### Overlaying a best-fit model
+
+Add a `model` object to the same astrometry annotation's `data`, with an
+optional `name` and at least two predicted positions at distinct epochs.
+
+```json
+{
+  "model": {
+    "name": "Synthetic fit",
+    "points": [
+      { "t": 58421.2, "ra": 1.1, "dec": 0.5 },
+      { "t": 58451.2, "ra": 1.4, "dec": 0.8 }
+    ]
+  }
+}
+```
+
+Use the dataset's epoch format, time scale and coordinate units. For Gaia,
+`ra` and `dec` are east and north offsets in mas from the same ICRS tangent
+point, already expressed in the sky plane. Supply the fitted trajectory from
+your analysis. SkyPortal connects those samples in epoch order and overlays
+the dashed curve in all three views. **Show best-fit model** controls the
+overlay without changing the measurements or their error bars.
+
 ## Binning photometry in time
 
 On a source's photometry plot, use **Time bin** in the magnitude or flux view

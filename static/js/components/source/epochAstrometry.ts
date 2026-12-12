@@ -8,11 +8,10 @@ type CoordinateType = "offset" | "absolute" | "gaia_scan";
 type CoordinateUnit = "mas" | "arcsec" | "deg";
 type TimeUnit = "mjd" | "decimal year";
 type Offset = { ra: number; dec: number };
+type EpochPosition = Offset & { mjd: number };
+export type AstrometryView = "sky" | "ra" | "dec";
 
-export interface AstrometryPoint {
-  mjd: number;
-  ra: number;
-  dec: number;
+export interface AstrometryPoint extends EpochPosition {
   errorAxes: Offset[];
   scanAngle?: number;
   calculatedAcrossScan?: boolean;
@@ -27,6 +26,7 @@ export interface AstrometrySeries {
   reference?: Offset;
   points: AstrometryPoint[];
   totalPoints: number;
+  model?: { name?: string; points: EpochPosition[] };
 }
 
 function finite(value: unknown): number | undefined {
@@ -64,6 +64,42 @@ function epochMjd(t: number, unit: TimeUnit): number {
   const start = startOfYear(year);
   const end = startOfYear(year + 1);
   return EPOCH_MJD + (start + (t - year) * (end - start)) / MS_PER_DAY;
+}
+
+function sampleEpochs<T>(points: T[]): T[] {
+  if (points.length <= MAX_PLOT_POINTS) return points;
+  return Array.from(
+    { length: MAX_PLOT_POINTS },
+    (_, index) =>
+      points[
+        Math.floor((index * (points.length - 1)) / (MAX_PLOT_POINTS - 1))
+      ]!,
+  );
+}
+
+function parseModel(
+  value: unknown,
+  timeUnit: TimeUnit,
+): AstrometrySeries["model"] {
+  if (!value || typeof value !== "object") return undefined;
+  const { name, points } = value as { name?: unknown; points?: unknown };
+  if (!Array.isArray(points)) return undefined;
+  const byEpoch = new Map<number, EpochPosition>();
+  for (const point of points) {
+    if (!point || typeof point !== "object") continue;
+    const row = point as Record<string, unknown>;
+    const t = finite(row["t"]);
+    const coordinates = position(row["ra"], row["dec"]);
+    if (t === undefined || !coordinates) continue;
+    const mjd = epochMjd(t, timeUnit);
+    if (!Number.isFinite(mjd) || byEpoch.has(mjd)) continue;
+    byEpoch.set(mjd, { mjd, ...coordinates });
+  }
+  if (byEpoch.size < 2) return undefined;
+  return {
+    ...(typeof name === "string" && name.trim() && { name: name.trim() }),
+    points: sampleEpochs([...byEpoch.values()].sort((a, b) => a.mjd - b.mjd)),
+  };
 }
 
 function pointFromRow(
@@ -184,6 +220,7 @@ export function astrometryFromAnnotations(
     const timeScale =
       typeof data["time_scale"] === "string" ? data["time_scale"].trim() : "";
     const totalPoints = points.length;
+    const model = parseModel(data["model"], timeUnit);
     return [
       {
         id,
@@ -193,21 +230,21 @@ export function astrometryFromAnnotations(
         ...(timeScale && { timeScale }),
         ...(reference && { reference }),
         totalPoints,
-        points:
-          totalPoints > MAX_PLOT_POINTS
-            ? Array.from(
-                { length: MAX_PLOT_POINTS },
-                (_, index) =>
-                  points[
-                    Math.floor(
-                      (index * (totalPoints - 1)) / (MAX_PLOT_POINTS - 1),
-                    )
-                  ]!,
-              )
-            : points,
+        points: sampleEpochs(points),
+        ...(model && { model }),
       },
     ];
   });
+}
+
+export function astrometryPlotCoordinates(
+  points: readonly EpochPosition[],
+  view: AstrometryView,
+) {
+  return {
+    x: points.map((point) => (view === "sky" ? point.ra : point.mjd)),
+    y: points.map((point) => (view === "ra" ? point.ra : point.dec)),
+  };
 }
 
 export function skyPlaneErrorSegments(points: readonly AstrometryPoint[]) {

@@ -3,6 +3,8 @@ import { useState } from "react";
 import Accordion from "@mui/material/Accordion";
 import AccordionDetails from "@mui/material/AccordionDetails";
 import AccordionSummary from "@mui/material/AccordionSummary";
+import Checkbox from "@mui/material/Checkbox";
+import FormControlLabel from "@mui/material/FormControlLabel";
 import Grid from "@mui/material/Grid";
 import MenuItem from "@mui/material/MenuItem";
 import TextField from "@mui/material/TextField";
@@ -15,20 +17,23 @@ import createPlotlyComponent from "react-plotly.js/factory";
 import { plotAxisTheme, plotCanvasTheme } from "../../utils";
 import {
   type AstrometrySeries,
+  type AstrometryView,
+  astrometryPlotCoordinates,
   projectedError,
   skyPlaneErrorSegments,
 } from "./epochAstrometry";
 
 const Plot = createPlotlyComponent(Plotly);
-const VIEWS = ["sky", "ra", "dec"] as const;
-type View = (typeof VIEWS)[number];
+const VIEWS: AstrometryView[] = ["sky", "ra", "dec"];
 
 function AstrometryPlot({
   series,
   view,
+  showModel,
 }: {
   series: AstrometrySeries;
-  view: View;
+  view: AstrometryView;
+  showModel: boolean;
 }) {
   const theme = useTheme();
   const { points, type, unit, timeScale } = series;
@@ -51,8 +56,7 @@ function AstrometryPlot({
   const positions = {
     type: "scatter",
     mode: "markers",
-    x: points.map((point) => (isSky ? point.ra : point.mjd)),
-    y: points.map((point) => point[coordinate]),
+    ...astrometryPlotCoordinates(points, view),
     marker: {
       color,
       size: 7,
@@ -81,7 +85,7 @@ function AstrometryPlot({
     }),
     hovertemplate: "%{text}<br>x %{x:.8~g}<br>y %{y:.8~g}<extra></extra>",
   };
-  const traces = isSky
+  const observations = isSky
     ? [
         {
           ...skyPlaneErrorSegments(points),
@@ -93,6 +97,29 @@ function AstrometryPlot({
         positions,
       ]
     : [positions];
+  const model = showModel && series.model;
+  const traces = model
+    ? [
+        {
+          ...astrometryPlotCoordinates(model.points, view),
+          type: "scatter",
+          mode: "lines",
+          name: model.name ?? "Best-fit model",
+          line: {
+            color:
+              theme.palette.mode === "dark"
+                ? theme.palette.warning.light
+                : theme.palette.warning.dark,
+            dash: "dash",
+            width: 2,
+          },
+          customdata: model.points.map((point) => point.mjd),
+          hovertemplate:
+            "Best-fit model<br>MJD %{customdata:.5f}<br>x %{x:.8~g}<br>y %{y:.8~g}<extra></extra>",
+        },
+        ...observations,
+      ]
+    : observations;
 
   return (
     <Grid size={view === "sky" ? 12 : { xs: 12, lg: 6 }} sx={{ minWidth: 0 }}>
@@ -136,6 +163,7 @@ export default function EpochAstrometryPanel({
 }) {
   const [selected, setSelected] = useState<number>();
   const [expanded, setExpanded] = useState(true);
+  const [showModel, setShowModel] = useState(true);
   const displayed = series.find((item) => item.id === selected) ?? series[0];
   if (!displayed) return null;
 
@@ -187,6 +215,21 @@ export default function EpochAstrometryPanel({
             {displayed.totalPoints.toLocaleString()} epochs.
           </Typography>
         )}
+        {displayed.model && (
+          <FormControlLabel
+            control={
+              <Checkbox
+                checked={showModel}
+                onChange={(_, checked) => setShowModel(checked)}
+              />
+            }
+            label={
+              displayed.model.name
+                ? `Show best-fit model (${displayed.model.name})`
+                : "Show best-fit model"
+            }
+          />
+        )}
         {expanded && (
           <Grid container spacing={2} sx={{ mt: 1 }}>
             {VIEWS.map((view) => (
@@ -194,6 +237,7 @@ export default function EpochAstrometryPanel({
                 key={`${displayed.id}-${view}`}
                 series={displayed}
                 view={view}
+                showModel={showModel}
               />
             ))}
           </Grid>
