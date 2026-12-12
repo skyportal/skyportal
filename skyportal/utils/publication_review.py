@@ -35,6 +35,7 @@ import requests
 
 from .atels import ATEL_DISALLOWED_HTML_TAGS, ATEL_MAX_CHARS, format_atel
 from .curated_references import format_curated_reference_block
+from .publication_text import normalize_ascii_typography
 
 PUBLICATION_DRAFT_PREFIX = "publication_draft:"
 
@@ -371,7 +372,7 @@ def _collect_draft_text(payload: dict[str, Any]) -> str:
         for val in payload["sections"].values():
             if isinstance(val, str) and val.strip():
                 parts.append(val.strip())
-    return "\n\n".join(parts)
+    return normalize_ascii_typography("\n\n".join(parts))
 
 
 def _has_affirmative_within_error_claim(text: str) -> bool:
