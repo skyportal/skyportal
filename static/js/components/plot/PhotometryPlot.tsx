@@ -821,6 +821,37 @@ const PhotometryPlot = ({
 
   const [layoutReset, setLayoutReset] = useState(false);
 
+  // Kept stable: Plotly rebuilds the whole plot (losing e.g. the legend's
+  // scroll position) whenever the config changes between renders.
+  const plotConfig = useMemo(
+    () => ({
+      // scrollZoom: true, // this is not working properly, creating issues when we are around the default zooming level. TOFIX
+      responsive: true,
+      displaylogo: false,
+      showAxisDragHandles: false,
+      // the native autoScale2d and resetScale2d buttons are not working
+      // as they are not resetting to the specified ranges
+      // so, we remove them and add our own
+      modeBarButtonsToRemove: [
+        "autoScale2d",
+        "resetScale2d",
+        "select2d",
+        "lasso2d",
+      ],
+      modeBarButtonsToAdd: [
+        {
+          name: "Reset",
+          icon: Plotly.Icons.home,
+          click: () => {
+            userZoomed.current = false;
+            setLayoutReset(true);
+          },
+        },
+      ],
+    }),
+    [],
+  );
+
   const [t0Max, setT0Max] = useState(mjdnow());
   const [displayXAxisSinceT0, setDisplayXAxisSinceT0] = useState(false);
   const [displayXAxisInlog, setDisplayXAxisInlog] = useState(false);
@@ -1021,6 +1052,9 @@ const PhotometryPlot = ({
       ) {
         newPoint.text += `<br>Fluxerr: ${newPoint.fluxerr.toFixed(3) || "NaN"}`;
       }
+      if (newPoint.obj_id && newPoint.obj_id !== obj_id) {
+        newPoint.text += `<br>Object: ${newPoint.obj_id}`;
+      }
       newPoint.text += `
         <br>Filter: ${newPoint.filter}
         <br>Instrument: ${getPhotometryInstrumentLabel(newPoint)}
@@ -1122,17 +1156,12 @@ const PhotometryPlot = ({
     return [newPhotometryData, stats];
   };
 
-  const groupPhotometry = (photometryData: any[], usingDuplicates = false) => {
+  const groupPhotometry = (photometryData: any[]) => {
     // before grouping, we compute the max and min for mag, flux, and days or sec since T0
     // we will use these values to set the range of the plot
-
     const groupedPhotometry = photometryData.reduce((acc: any, point: any) => {
       const instrumentLabel = getPhotometryInstrumentLabel(point);
       let key = `${instrumentLabel}/${point.filter}`;
-      // if we are using duplicates, put the obj_id at the beginning of the key
-      if (usingDuplicates) {
-        key = `${point.obj_id}/${key}`;
-      }
       if (
         point?.origin !== "None" &&
         point.origin !== "" &&
@@ -1140,12 +1169,16 @@ const PhotometryPlot = ({
         point.origin !== undefined
       ) {
         // the origin is less relevant, so we crop it to not have more than 23 characters + 3 x ...
-        const remaining = (usingDuplicates ? 33 : 23) - key.length;
+        const remaining = 23 - key.length;
         if (remaining < point.origin.length) {
           key += `/${point.origin.substring(0, Math.max(remaining - 3, 3))}...`;
         } else {
           key += `/${point.origin}`;
         }
+      }
+      // other objects' traces are listed under their id in the legend
+      if (point.obj_id !== obj_id) {
+        key = `${point.obj_id}/${key}`;
       }
       if (!acc[key]) {
         acc[key] = [];
@@ -1196,12 +1229,29 @@ const PhotometryPlot = ({
     const existingTracesVisibilities: any = {};
     if (existingPlotData && existingPlotData?.length > 0) {
       existingPlotData.forEach((trace: any) => {
-        existingTracesVisibilities[trace.legendgroup] = trace.visible;
+        existingTracesVisibilities[trace.traceKey] = trace.visible;
       });
     }
+    // one legend group per object; other objects get their id as a header
+    const legendEntry = (key: string) => {
+      const objId = groupedPhotometry[key][0].obj_id;
+      const isOther = objId !== obj_id;
+      return {
+        name: isOther ? key.slice(objId.length + 1) : key,
+        legendgroup: objId,
+        // Plotly has no header offset, so indent with non-breaking spaces
+        ...(isOther && {
+          legendgrouptitle: { text: `\u00a0\u00a0${objId}` },
+        }),
+      };
+    };
+    // the page's own source first, then each other object
+    const byObject = (a: string, b: string) =>
+      Number(groupedPhotometry[a][0].obj_id !== obj_id) -
+        Number(groupedPhotometry[b][0].obj_id !== obj_id) || a.localeCompare(b);
     if (plotType === "mag" || plotType === "flux") {
       const newPlotData = Object.keys(groupedPhotometry)
-        .sort()
+        .sort(byObject)
         .map((key) => {
           // Showing negative flux, anything with a measured flux is a
           // measurement with an uncertainty; only a point with no flux at all is
@@ -1359,8 +1409,8 @@ const PhotometryPlot = ({
             text: upperLimits.map((point: any) => point.text),
             mode: "markers",
             type: "scatter",
-            name: `${key} (UL)`,
-            legendgroup: `${key}upperLimits`,
+            ...legendEntry(key),
+            traceKey: `${key}upperLimits`,
             marker: {
               line: {
                 width: 1,
@@ -1420,8 +1470,8 @@ const PhotometryPlot = ({
             text: detections.map((point: any) => point.text),
             mode: "markers",
             type: "scatter",
-            name: key,
-            legendgroup: `${key}detections`,
+            ...legendEntry(key),
+            traceKey: `${key}detections`,
             marker: {
               line: {
                 // A pinned epoch is ringed, so a strip of cutouts can be read
@@ -1524,7 +1574,7 @@ const PhotometryPlot = ({
             !photometryStats?.hasOptical ||
             !isRadioFilter(groupedPhotometry[key][0].filter),
         )
-        .sort()
+        .sort(byObject)
         .map((key) => {
           // using the period state variable, calculate the phase of each point
           // and then plot the phase vs mag
@@ -1627,8 +1677,8 @@ const PhotometryPlot = ({
             text: detectionsText,
             mode: "markers",
             type: "scatter",
-            name: key,
-            legendgroup: `${key}detections`,
+            ...legendEntry(key),
+            traceKey: `${key}detections`,
             marker: {
               line: {
                 width: 1,
@@ -1660,8 +1710,8 @@ const PhotometryPlot = ({
             text: upperLimitsText,
             mode: "markers",
             type: "scatter",
-            name: `${key} (UL)`,
-            legendgroup: `${key}upperLimits`,
+            ...legendEntry(key),
+            traceKey: `${key}upperLimits`,
             marker: {
               line: {
                 width: 1,
@@ -2051,10 +2101,7 @@ const PhotometryPlot = ({
         showLowSignificance,
         showNegativeFlux,
       );
-      const groupedPhotometry = groupPhotometry(
-        newPhotometry,
-        selectedDuplicates?.length > 0,
-      );
+      const groupedPhotometry = groupPhotometry(newPhotometry);
       setPhotStats(newPhotStats);
       setData(groupedPhotometry);
 
@@ -2604,7 +2651,8 @@ const PhotometryPlot = ({
               y: mode === "desktop" ? 1 : plotData?.length > 10 ? -0.4 : -0.3,
               x: mode === "desktop" ? (dm ? 1.15 : 1) : 0,
               font: { size: 14 },
-              tracegroupgap: 0,
+              groupclick: "toggleitem",
+              tracegroupgap: 8,
             },
             showlegend: true,
             autosize: true,
@@ -2632,31 +2680,7 @@ const PhotometryPlot = ({
               },
             })),
           }}
-          config={{
-            // scrollZoom: true, // this is not working properly, creating issues when we are around the default zooming level. TOFIX
-            responsive: true,
-            displaylogo: false,
-            showAxisDragHandles: false,
-            // the native autoScale2d and resetScale2d buttons are not working
-            // as they are not resetting to the specified ranges
-            // so, we remove them and add our own
-            modeBarButtonsToRemove: [
-              "autoScale2d",
-              "resetScale2d",
-              "select2d",
-              "lasso2d",
-            ],
-            modeBarButtonsToAdd: [
-              {
-                name: "Reset",
-                icon: Plotly.Icons.home,
-                click: () => {
-                  userZoomed.current = false;
-                  setLayoutReset(true);
-                },
-              },
-            ],
-          }}
+          config={plotConfig}
           useResizeHandler
           onRelayout={(event: any) => {
             const keys = Object.keys(event || {});
