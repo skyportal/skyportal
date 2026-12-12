@@ -1289,6 +1289,29 @@ def _detect_jet_break(
     return out
 
 
+
+def _reliable_photometry_points(
+    pts: list[dict[str, Any]],
+    *,
+    primary_max_magerr: float = 0.5,
+    fallback_max_magerr: float = 2.0,
+) -> list[dict[str, Any]]:
+    """Filter out sentinel (e.g. magerr=99) and very low-SNR points with graceful fallback."""
+    strict = [
+        p
+        for p in pts
+        if (merr := _finite(p.get("magerr"))) is None or (0.0 <= merr < primary_max_magerr)
+    ]
+    if strict:
+        return strict
+    relaxed = [
+        p
+        for p in pts
+        if (merr := _finite(p.get("magerr"))) is None or (0.0 <= merr < fallback_max_magerr)
+    ]
+    return relaxed or pts
+
+
 def _compute_lightcurve_diagnostics(
     detections: list[dict[str, Any]],
     by_filter: dict[str, list[dict[str, Any]]],
@@ -1344,7 +1367,7 @@ def _compute_lightcurve_diagnostics(
     # Post-peak decline rates (mag/day) and power-law decay indices alpha.
     rates = []
     for filt, pts in sorted(by_filter.items()):
-        good = [p for p in pts if (_finite(p.get("magerr")) or 0.0) < 5.0]
+        good = _reliable_photometry_points(pts, primary_max_magerr=0.5, fallback_max_magerr=2.0)
         if len(good) < 3:
             continue
         peak_idx = min(range(len(good)), key=lambda i: float(good[i]["mag"]))
@@ -2511,8 +2534,11 @@ def extract_source_facts(
     brightest_overall: dict[str, Any] | None = None
     for filt in sorted(by_filter):
         pts = by_filter[filt]
-        brightest = min(pts, key=lambda p: float(p["mag"]))
-        latest = pts[-1]
+        reliable_pts = _reliable_photometry_points(
+            pts, primary_max_magerr=0.5, fallback_max_magerr=2.0
+        )
+        brightest = min(reliable_pts, key=lambda p: float(p["mag"]))
+        latest = reliable_pts[-1]
         entry = {
             "filter": filt,
             "n_detections": len(pts),
