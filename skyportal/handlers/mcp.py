@@ -2913,6 +2913,127 @@ async def convert_time(handler, args):
     }
 
 
+def _observation_airmasses(telescope, samples):
+    from astropy import units as u
+    from astropy.coordinates import SkyCoord
+    from astropy.time import Time
+
+    from ..utils.calculations import airmass_from_altitude, get_observer
+
+    moments = []
+    for i, sample in enumerate(samples, start=1):
+        if not (math.isfinite(sample["ra"]) and math.isfinite(sample["dec"])):
+            raise ToolError(f"Sample {i} needs finite sky coordinates.")
+        try:
+            if "utc" in sample:
+                value = sample["utc"].replace(" ", "T", 1)
+                moment = Time(value, format="isot", scale="utc")
+            else:
+                moment = Time(sample["jd"], format="jd", scale="utc")
+        except ValueError as exc:
+            raise ToolError(f"Sample {i} needs a valid observation timestamp.") from exc
+        moments.append(moment)
+    times = Time(moments)
+    targets = SkyCoord(
+        ra=[sample["ra"] for sample in samples],
+        dec=[sample["dec"] for sample in samples],
+        unit=u.deg,
+    )
+    observer = get_observer({**telescope, "elevation": telescope.get("elevation") or 0})
+    altitudes = observer.altaz(times, targets).alt.degree
+    airmasses = airmass_from_altitude(altitudes)
+    return [
+        {
+            "ra": sample["ra"],
+            "dec": sample["dec"],
+            "utc": time.isot + "Z",
+            "altitude_deg": round(float(altitude), 2),
+            "airmass": round(float(airmass), 2) if altitude > 0 else None,
+        }
+        for sample, time, altitude, airmass in zip(samples, times, altitudes, airmasses)
+    ]
+
+
+@tool(
+    "estimate_observation_airmass",
+    "Estimate airmass at a fixed ground-based telescope from ICRS coordinates "
+    "and observation times. Use one sample per exposure (or several positions "
+    "per wide field), taken from executed observations or broker alerts. "
+    "Planned inputs only estimate conditions at the scheduled time. Results "
+    "follow the input order. Airmass is null at or below the horizon. "
+    "Give either the telescope ID or the instrument ID from the observation "
+    "or its plan or allocation.",
+    {
+        "telescope_id": _prop("integer", "Telescope ID.", minimum=1),
+        "instrument_id": _prop("integer", "Instrument ID.", minimum=1),
+        "samples": _prop(
+            "array",
+            "Positions and times at which to estimate airmass.",
+            minItems=1,
+            maxItems=50,
+            items={
+                "type": "object",
+                "properties": {
+                    "ra": _prop(
+                        "number",
+                        "ICRS right ascension in degrees.",
+                        minimum=0,
+                        maximum=360,
+                    ),
+                    "dec": _prop(
+                        "number",
+                        "ICRS declination in degrees.",
+                        minimum=-90,
+                        maximum=90,
+                    ),
+                    "utc": _prop(
+                        "string", "ISO UTC timestamp, e.g. 2026-01-01T04:00:00Z."
+                    ),
+                    "jd": _prop(
+                        "number", "Julian Date in UTC, e.g. from a broker alert."
+                    ),
+                },
+                "required": ["ra", "dec"],
+                "oneOf": [{"required": ["utc"]}, {"required": ["jd"]}],
+                "additionalProperties": False,
+            },
+        ),
+    },
+    required=("samples",),
+)
+async def estimate_observation_airmass(handler, args):
+    telescope_id = args.get("telescope_id")
+    instrument_id = args.get("instrument_id")
+    if (telescope_id is None) == (instrument_id is None):
+        raise ToolError("Give exactly one of telescope_id or instrument_id.")
+    if instrument_id is not None:
+        instrument = await handler.api("GET", f"/api/instrument/{instrument_id}")
+        telescope_id = instrument.get("telescope_id")
+        if telescope_id is None:
+            raise ToolError("The selected instrument has no telescope.")
+
+    telescope = await handler.api("GET", f"/api/telescope/{telescope_id}")
+    lat, lon = telescope.get("lat"), telescope.get("lon")
+    if not (
+        telescope.get("fixed_location")
+        and lat is not None
+        and lon is not None
+        and -90 <= lat <= 90
+        and -360 <= lon <= 360
+    ):
+        raise ToolError(
+            "The telescope needs a fixed ground site with latitude and longitude."
+        )
+    return {
+        "telescope_id": telescope_id,
+        "telescope": telescope["name"],
+        "method": "Pickering (2002) geometric estimate",
+        "samples": await asyncio.to_thread(
+            _observation_airmasses, telescope, args["samples"]
+        ),
+    }
+
+
 SORTED_PREVIEW_FIELDS = (
     "objectId",
     "candid",

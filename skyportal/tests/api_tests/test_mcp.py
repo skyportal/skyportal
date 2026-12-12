@@ -173,6 +173,7 @@ def test_mcp_tools_list(view_only_token):
         "get_broker_filter",
         "diff_broker_filter_versions",
         "convert_time",
+        "estimate_observation_airmass",
         "run_broker_filter",
         "preview_lasair_filter",
         "post_broker_filter_version",
