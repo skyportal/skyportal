@@ -1309,7 +1309,7 @@ def _reliable_photometry_points(
         for p in pts
         if (merr := _finite(p.get("magerr"))) is None or (0.0 <= merr < fallback_max_magerr)
     ]
-    return relaxed or pts
+    return relaxed
 
 
 def _compute_lightcurve_diagnostics(
@@ -2537,6 +2537,8 @@ def extract_source_facts(
         reliable_pts = _reliable_photometry_points(
             pts, primary_max_magerr=0.5, fallback_max_magerr=2.0
         )
+        if not reliable_pts:
+            continue
         brightest = min(reliable_pts, key=lambda p: float(p["mag"]))
         latest = reliable_pts[-1]
         entry = {
