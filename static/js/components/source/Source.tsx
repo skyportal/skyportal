@@ -130,11 +130,13 @@ import {
   useGetBrokersQuery,
 } from "../../ducks/brokers";
 import SourceHost from "./SourceHost";
+import { astrometryFromAnnotations } from "./epochAstrometry";
 import FieldLabel from "./FieldLabel";
 import { SourceCatalogMatches } from "../spatial_catalog/CatalogSearch";
 import softButtonsSx from "../softButtons";
 
 const VegaHR = React.lazy(() => import("../plot/VegaHR"));
+const EpochAstrometryPanel = React.lazy(() => import("./EpochAstrometryPanel"));
 
 const CentroidPlot = React.lazy(
   () => import(/* webpackChunkName: "CentroidPlot" */ "../plot/CentroidPlot"),
@@ -339,6 +341,10 @@ const SourceContent = ({ source }: SourceContentProps) => {
 
   const [showStarList, setShowStarList] = useState(false);
   const [showPhotometry, setShowPhotometry] = useState(false);
+  const epochAstrometry = useMemo(
+    () => astrometryFromAnnotations(source.id, source.annotations ?? []),
+    [source.id, source.annotations],
+  );
   const closePhotometryTable = useCallback(() => setShowPhotometry(false), []);
   const [rightPanelVisible, setRightPanelVisible] = useState(true);
   const [analysisDialogOpen, setAnalysisDialogOpen] = useState(false);
@@ -1345,6 +1351,13 @@ const SourceContent = ({ source }: SourceContentProps) => {
             </AccordionDetails>
           </Accordion>
         </Grid>
+        {epochAstrometry.length > 0 && (
+          <Grid size={12} sx={{ order: { xs: 4, md: 6 } }}>
+            <Suspense fallback={<CircularProgress size={24} />}>
+              <EpochAstrometryPanel key={source.id} series={epochAstrometry} />
+            </Suspense>
+          </Grid>
+        )}
         <Grid
           size={12}
           sx={{
