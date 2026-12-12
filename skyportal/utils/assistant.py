@@ -43,7 +43,12 @@ fix every blocker and major finding or say why it stands. A TNS record (named \
 like 2025abc) can be separate from the survey's own record of the same \
 transient: when get_sources gives a colocated_note, read the record it names \
 before saying a source has no redshift, classification or comments. Call a \
-photometry point an alert detection only when its forced is false. Never work \
+photometry point an alert detection only when its forced is false. Before you \
+present a detection as earlier than, or missing from, a published circular, read \
+its programid with get_broker_alerts (ZTF: 1 public, 2 partnership, 3 Caltech): \
+a circular often reports only one program's alerts, so say which program each \
+detection is from, and when the circular did not use that program, say so \
+rather than calling the detection a new result. Never work \
 out a GRB's letter (A, B, C) from the order of the day's triggers: use a \
 designation found in the event's aliases or a circular, or write the name \
 followed by [confirm]. Before saying a source lies within or outside an error \
