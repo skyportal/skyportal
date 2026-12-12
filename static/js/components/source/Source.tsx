@@ -105,6 +105,7 @@ import Button from "../Button";
 
 import ObjectTags from "../ObjectTags";
 import { useFetchSourceSpectraQuery } from "../../ducks/spectra";
+import useAssociatedSpectra from "./useAssociatedSpectra";
 import {
   useGetSourceQuery,
   useGetAssociatedGcnsQuery,
@@ -304,7 +305,21 @@ const SourceContent = ({ source }: SourceContentProps) => {
   const groups = ((useGetGroupsQuery().data?.all ?? null) || []).filter(
     (g: any) => !g.single_user_group,
   );
-  const { data: spectra } = useFetchSourceSpectraQuery({ id: source.id });
+  const {
+    currentData: spectra,
+    isFetching: fetchingSpectra,
+    isError: failedSpectra,
+  } = useFetchSourceSpectraQuery({ id: source.id });
+  const associatedSpectra = useAssociatedSpectra(
+    source.id,
+    source.associated_objs,
+  );
+  const plottedSpectra = useMemo(
+    () => [...(spectra ?? []), ...associatedSpectra.spectra],
+    [spectra, associatedSpectra.spectra],
+  );
+  const waitingForSpectra =
+    (fetchingSpectra && spectra === undefined) || associatedSpectra.isLoading;
   // Spectra exist that the viewer cannot open: "no spectrum exists" would be
   // the wrong thing to say, and there is something to ask for.
   const { data: dataAvailability } = useGetDataAvailabilityQuery(source.id, {
@@ -1368,19 +1383,19 @@ const SourceContent = ({ source }: SourceContentProps) => {
             <AccordionDetails className={classes.accordionPlot}>
               <Grid container id="spectroscopy-container">
                 <div className={classes.plotContainer}>
-                  {!source.spectrum_exists &&
-                    (!spectra || spectra?.length === 0) &&
+                  {plottedSpectra.length === 0 && waitingForSpectra && (
+                    <CircularProgress color="secondary" />
+                  )}
+                  {plottedSpectra.length === 0 &&
+                    !waitingForSpectra &&
                     unsharedSpectraCount === 0 && (
                       <div style={{ marginLeft: "1rem" }}>
-                        {" "}
-                        No spectrum exists{" "}
+                        {failedSpectra || associatedSpectra.isError
+                          ? "Could not load spectra"
+                          : "No spectrum exists"}
                       </div>
                     )}
-                  {source.spectrum_exists &&
-                    (!spectra || spectra?.length === 0) && (
-                      <CircularProgress color="secondary" />
-                    )}
-                  {source?.spectrum_exists && (spectra?.length ?? 0) > 0 && (
+                  {plottedSpectra.length > 0 && (
                     <Suspense
                       fallback={
                         <div>
@@ -1389,7 +1404,8 @@ const SourceContent = ({ source }: SourceContentProps) => {
                       }
                     >
                       <SpectraPlot
-                        spectra={spectra ?? []}
+                        spectra={plottedSpectra}
+                        sourceId={source.id}
                         redshift={source.redshift || 0}
                         plotStyle={{
                           height: rightPanelVisible ? "55vh" : "70vh",
