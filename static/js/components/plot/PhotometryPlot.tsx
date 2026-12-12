@@ -58,6 +58,7 @@ import {
   rgba,
 } from "../../utils";
 import { useGetConfigQuery } from "../../ducks/config";
+import { useGetEnumTypesQuery } from "../../ducks/enum_types";
 import { useGetAnalysesQuery } from "../../ducks/source";
 import AnalysisForm from "../analysis/AnalysisForm";
 import { findAnnotationPeriod } from "./annotationPeriod";
@@ -450,6 +451,7 @@ const PhotometryPlot = ({
   const { data: profile } = useGetProfileQuery();
   const isReadOnly = useIsReadOnly();
   const { data: config } = useGetConfigQuery() as { data: any };
+  const { data: enumTypes } = useGetEnumTypesQuery();
   const dispatch = useAppDispatch();
   const [runFitOpen, setRunFitOpen] = useState(false);
 
@@ -2306,12 +2308,15 @@ const PhotometryPlot = ({
 
   useEffect(() => {
     if (initialized && annotations !== null) {
-      const annotationPeriod = findAnnotationPeriod(annotations);
+      const annotationPeriod = findAnnotationPeriod(
+        annotations,
+        enumTypes?.["ALLOWED_BANDPASSES"],
+      );
       if (annotationPeriod !== null) {
         setPeriod(annotationPeriod);
       }
     }
-  }, [initialized && annotations]);
+  }, [initialized && annotations, enumTypes]);
 
   useEffect(() => {
     if (plotData) {
