@@ -106,10 +106,16 @@ Source.unsaved_at = sa.Column(
 )
 
 # Copy marker: a Source row with sync_marker set is a copy received from
-# another SkyPortal instance via a group sync link. Uniqueness enforced by a partial index declared in
-# the alembic migration (WHERE sync_marker IS NOT NULL).
+# another SkyPortal instance via a group sync link. Partial unique index below
+# must match the alembic migration (WHERE sync_marker IS NOT NULL).
 Source.sync_marker = sa.Column(
     sa.String,
     nullable=True,
     doc="Origin marker '<sender_url>|<author>|source|<local_id>'. NULL on local saves.",
+)
+sa.Index(
+    "ix_sources_sync_marker",
+    Source.sync_marker,
+    unique=True,
+    postgresql_where=sa.text("sync_marker IS NOT NULL"),
 )

@@ -347,17 +347,23 @@ class ClassificationHandler(BaseHandler):
         async with self.AsyncSession() as session:
             if body.classifications is not None:
                 classification_ids = []
+                # Sync copies must not re-report to TNS: the owner already did
+                # on its side. Only queue TNS reports for locally-authored rows.
+                locally_authored_ids = []
                 for classification in body.classifications:
+                    item_data = classification.model_dump(exclude_unset=True)
                     try:
                         classification_id = await post_classification(
-                            classification.model_dump(exclude_unset=True),
+                            item_data,
                             self.associated_user_object.id,
                             session,
                         )
                     except Exception as e:
                         return self.error(f"Error posting classification: {str(e)}")
                     classification_ids.append(classification_id)
-                await self._queue_tns_classification_reports(classification_ids)
+                    if item_data.get("sync_marker") is None:
+                        locally_authored_ids.append(classification_id)
+                await self._queue_tns_classification_reports(locally_authored_ids)
                 return self.success(data={"classification_ids": classification_ids})
             else:
                 data = body.model_dump(exclude_unset=True)
@@ -368,7 +374,8 @@ class ClassificationHandler(BaseHandler):
                     )
                 except Exception as e:
                     return self.error(f"Error posting classification: {str(e)}")
-                await self._queue_tns_classification_reports([classification_id])
+                if data.get("sync_marker") is None:
+                    await self._queue_tns_classification_reports([classification_id])
                 return self.success(data={"classification_id": classification_id})
 
     @permissions(["Classify"])
@@ -641,6 +648,15 @@ class ObjClassificationHandler(BaseHandler):
                 .where(Classification.obj_id == obj_id)
             )
             classifications = result.unique().all()
+
+            # Skip sync copies: only the owner instance may remove them.
+            copies = [c for c in classifications if c.sync_marker is not None]
+            if copies:
+                return self.error(
+                    f"Cannot bulk-delete: {len(copies)} classifications are "
+                    "sync copies that only their owner instance may remove.",
+                    status=403,
+                )
 
             obj_key = None
             for c in classifications:

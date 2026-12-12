@@ -313,6 +313,317 @@ def test_source_copy_can_be_unsaved_locally(
         _cleanup(peer_id, bot_id)
 
 
+def test_owner_retry_does_not_resave_unsaved_copy(
+    super_admin_token,
+    group_admin_user_two_groups,
+    public_group,
+    public_group2,
+    public_source,
+):
+    """A local unsave of a copy must survive subsequent owner retries;
+    posting the same marker again does not flip ``active`` back to True.
+    """
+    peer_id = _plug_self(super_admin_token)
+    ga_token = _issue_group_admin_token(
+        group_admin_user_two_groups.id, [public_group.id, public_group2.id]
+    )
+    _, _, bot_id = _propose_and_accept(
+        ga_token,
+        peer_id,
+        public_group.id,
+        public_group2.id,
+        data_types=("saved_sources",),
+    )
+    outgoing_link = models.DBSession().scalar(
+        sa.select(models.GroupSyncLink).where(
+            models.GroupSyncLink.direction == "outgoing",
+            models.GroupSyncLink.state == "active",
+        )
+    )
+    bot_token = outgoing_link.bot_token
+    marker = _marker("source", 101)
+    try:
+        # Receiver side: a sync bot "saves" the source into group2 with a marker.
+        status, data = api(
+            "POST",
+            "sources",
+            data={
+                "id": public_source.id,
+                "group_ids": [public_group2.id],
+                "sync_marker": marker,
+            },
+            token=bot_token,
+        )
+        assert status == 200, data
+
+        # Partner member unsaves locally.
+        status, data = api(
+            "DELETE",
+            f"sources/{public_source.id}",
+            data={"group_id": public_group2.id},
+            token=super_admin_token,
+        )
+        assert status == 200, data
+
+        models.DBSession().expire_all()
+        row = models.DBSession().scalar(
+            sa.select(models.Source).where(models.Source.sync_marker == marker)
+        )
+        assert row is not None and row.active is False
+
+        # Owner retries (same marker). Must not flip active back on.
+        status, data = api(
+            "POST",
+            "sources",
+            data={
+                "id": public_source.id,
+                "group_ids": [public_group2.id],
+                "sync_marker": marker,
+            },
+            token=bot_token,
+        )
+        assert status == 200, data
+
+        models.DBSession().expire_all()
+        row = models.DBSession().scalar(
+            sa.select(models.Source).where(models.Source.sync_marker == marker)
+        )
+        assert row is not None
+        assert row.active is False, (
+            "Owner retry must not re-save a locally unsaved copy"
+        )
+    finally:
+        models.DBSession().execute(
+            sa.delete(models.Source).where(models.Source.sync_marker == marker)
+        )
+        models.DBSession().commit()
+        _cleanup(peer_id, bot_id)
+
+
+def test_marked_source_skips_auto_publishing(
+    super_admin_token,
+    group_admin_user_two_groups,
+    public_group,
+    public_group2,
+    public_source,
+):
+    """A marker on POST /api/sources must suppress auto_source_publishing.
+
+    Sync copies are not re-reported to TNS/Hermes/TROVE/public page: the owner
+    already did that on its side, and this sync is meant to replace Hermes.
+    """
+    peer_id = _plug_self(super_admin_token)
+    ga_token = _issue_group_admin_token(
+        group_admin_user_two_groups.id, [public_group.id, public_group2.id]
+    )
+    _, _, bot_id = _propose_and_accept(
+        ga_token,
+        peer_id,
+        public_group.id,
+        public_group2.id,
+        data_types=("saved_sources",),
+    )
+    outgoing_link = models.DBSession().scalar(
+        sa.select(models.GroupSyncLink).where(
+            models.GroupSyncLink.direction == "outgoing",
+            models.GroupSyncLink.state == "active",
+        )
+    )
+    bot_token = outgoing_link.bot_token
+    marker = _marker("source", 202)
+    calls: list[dict] = []
+
+    async def _fake_publish(**kwargs):
+        calls.append(kwargs)
+
+    from skyportal.handlers.api import source as source_handler
+
+    original = source_handler.auto_source_publishing_async
+    source_handler.auto_source_publishing_async = _fake_publish
+    try:
+        status, data = api(
+            "POST",
+            "sources",
+            data={
+                "id": public_source.id,
+                "group_ids": [public_group2.id],
+                "sync_marker": marker,
+            },
+            token=bot_token,
+        )
+        assert status == 200, data
+        assert calls == [], f"expected no auto-publishing, got {calls}"
+    finally:
+        source_handler.auto_source_publishing_async = original
+        models.DBSession().execute(
+            sa.delete(models.Source).where(models.Source.sync_marker == marker)
+        )
+        models.DBSession().commit()
+        _cleanup(peer_id, bot_id)
+
+
+def test_photometry_marker_atomic_and_idempotent(
+    super_admin_token,
+    group_admin_user_two_groups,
+    public_group,
+    public_group2,
+    public_source,
+    ztf_camera,
+):
+    """Photometry sync-copy row is written atomically with the point: a retry
+    hits the ON CONFLICT path and does not duplicate, raise, or orphan rows.
+    """
+    peer_id = _plug_self(super_admin_token)
+    ga_token = _issue_group_admin_token(
+        group_admin_user_two_groups.id, [public_group.id, public_group2.id]
+    )
+    _, _, bot_id = _propose_and_accept(
+        ga_token,
+        peer_id,
+        public_group.id,
+        public_group2.id,
+        data_types=("photometry",),
+    )
+    outgoing_link = models.DBSession().scalar(
+        sa.select(models.GroupSyncLink).where(
+            models.GroupSyncLink.direction == "outgoing",
+            models.GroupSyncLink.state == "active",
+        )
+    )
+    bot_token = outgoing_link.bot_token
+    marker = _marker("photometry", 303)
+    payload = {
+        "obj_id": public_source.id,
+        "mjd": 58234.5,
+        "instrument_id": ztf_camera.id,
+        "flux": 1.23,
+        "fluxerr": 0.1,
+        "zp": 25.0,
+        "magsys": "ab",
+        "filter": "ztfg",
+        "group_ids": [public_group2.id],
+        "sync_marker": marker,
+    }
+    try:
+        status, data = api("POST", "photometry", data=payload, token=bot_token)
+        assert status == 200, data
+        first_ids = data["data"]["ids"]
+        assert len(first_ids) == 1
+        first_id = first_ids[0]
+
+        # Retry with same marker: same photometry id, no duplicate side-table row.
+        status, data = api("POST", "photometry", data=payload, token=bot_token)
+        assert status == 200, data
+        assert data["data"]["ids"] == [first_id]
+
+        models.DBSession().expire_all()
+        copies = (
+            models.DBSession()
+            .execute(
+                sa.select(models.PhotometrySyncCopy).where(
+                    models.PhotometrySyncCopy.sync_marker == marker
+                )
+            )
+            .scalars()
+            .all()
+        )
+        assert len(copies) == 1
+        assert copies[0].photometry_id == first_id
+    finally:
+        models.DBSession().execute(
+            sa.delete(models.PhotometrySyncCopy).where(
+                models.PhotometrySyncCopy.sync_marker == marker
+            )
+        )
+        models.DBSession().execute(
+            sa.delete(models.Photometry).where(
+                models.Photometry.obj_id == public_source.id,
+                models.Photometry.mjd == 58234.5,
+            )
+        )
+        models.DBSession().commit()
+        _cleanup(peer_id, bot_id)
+
+
+def test_sharing_refuses_photometry_copies(
+    super_admin_token,
+    group_admin_user_two_groups,
+    public_group,
+    public_group2,
+    public_source,
+    ztf_camera,
+):
+    """/api/sharing must refuse to re-share a photometry sync copy with
+    another local group. Copies stay visible only to the group they arrived in.
+    """
+    peer_id = _plug_self(super_admin_token)
+    ga_token = _issue_group_admin_token(
+        group_admin_user_two_groups.id, [public_group.id, public_group2.id]
+    )
+    _, _, bot_id = _propose_and_accept(
+        ga_token,
+        peer_id,
+        public_group.id,
+        public_group2.id,
+        data_types=("photometry",),
+    )
+    outgoing_link = models.DBSession().scalar(
+        sa.select(models.GroupSyncLink).where(
+            models.GroupSyncLink.direction == "outgoing",
+            models.GroupSyncLink.state == "active",
+        )
+    )
+    bot_token = outgoing_link.bot_token
+    marker = _marker("photometry", 404)
+    try:
+        status, data = api(
+            "POST",
+            "photometry",
+            data={
+                "obj_id": public_source.id,
+                "mjd": 58500.0,
+                "instrument_id": ztf_camera.id,
+                "flux": 2.5,
+                "fluxerr": 0.1,
+                "zp": 25.0,
+                "magsys": "ab",
+                "filter": "ztfg",
+                "group_ids": [public_group2.id],
+                "sync_marker": marker,
+            },
+            token=bot_token,
+        )
+        assert status == 200, data
+        phot_id = data["data"]["ids"][0]
+
+        # A local user tries to share the copy with another group → refused.
+        status, data = api(
+            "POST",
+            "sharing",
+            data={
+                "photometryIDs": [phot_id],
+                "groupIDs": [public_group.id],
+            },
+            token=super_admin_token,
+        )
+        assert status == 400
+        assert "sync copies" in data["message"].lower()
+    finally:
+        models.DBSession().execute(
+            sa.delete(models.PhotometrySyncCopy).where(
+                models.PhotometrySyncCopy.sync_marker == marker
+            )
+        )
+        models.DBSession().execute(
+            sa.delete(models.Photometry).where(
+                models.Photometry.obj_id == public_source.id,
+                models.Photometry.mjd == 58500.0,
+            )
+        )
+        models.DBSession().commit()
+        _cleanup(peer_id, bot_id)
+
+
 def test_marker_format_helpers_roundtrip():
     from skyportal.models.sync_copy import (
         SyncCopyError,

@@ -958,16 +958,16 @@ class CommentHandler(BaseHandler):
                     )
                 table, resource_id_col = mapping
                 schema = table.__schema__()
-                # Marker check before the access-controlled load: tell the
-                # user clearly a sync copy is read-only, and also block the
-                # sync bot (its author) from editing its own copies.
-                marker = await session.scalar(
-                    sa.select(table.sync_marker).where(table.id == comment_id)
-                )
-                try:
-                    reject_edit_on_copy(marker, "edit")
-                except SyncMarkerRefused as exc:
-                    return self.error(str(exc), status=403)
+                # Source comments only; marker check is before access control so
+                # the error names the copy and the bot can't edit its own copies.
+                if table is Comment:
+                    marker = await session.scalar(
+                        sa.select(Comment.sync_marker).where(Comment.id == comment_id)
+                    )
+                    try:
+                        reject_edit_on_copy(marker, "edit")
+                    except SyncMarkerRefused as exc:
+                        return self.error(str(exc), status=403)
                 c = await session.scalar(
                     table.select(session.user_or_token, mode="update")
                     .options(selectinload(table.groups))
@@ -1108,13 +1108,14 @@ class CommentHandler(BaseHandler):
                     f'Unsupported associated_resource_type "{associated_resource_type}".'
                 )
             table, resource_id_col = mapping
-            marker = await session.scalar(
-                sa.select(table.sync_marker).where(table.id == comment_id)
-            )
-            try:
-                reject_edit_on_copy(marker, "delete")
-            except SyncMarkerRefused as exc:
-                return self.error(str(exc), status=403)
+            if table is Comment:
+                marker = await session.scalar(
+                    sa.select(Comment.sync_marker).where(Comment.id == comment_id)
+                )
+                try:
+                    reject_edit_on_copy(marker, "delete")
+                except SyncMarkerRefused as exc:
+                    return self.error(str(exc), status=403)
             c = await session.scalar(
                 table.select(session.user_or_token, mode="delete").where(
                     table.id == comment_id
@@ -1493,6 +1494,25 @@ class CommentChannelHandler(BaseHandler):
             )
             if not comment_ids:
                 return self.error("Invalid channel")
+
+            # Refuse to delete a channel that contains any sync copy: only the
+            # owner instance may remove its copies.
+            if table is Comment:
+                copy_markers = (
+                    await session.scalars(
+                        sa.select(Comment.sync_marker).where(
+                            Comment.id.in_(comment_ids),
+                            Comment.sync_marker.isnot(None),
+                        )
+                    )
+                ).all()
+                if copy_markers:
+                    return self.error(
+                        "Cannot delete the channel: it contains "
+                        f"{len(copy_markers)} sync copies that only their "
+                        "owner instance may remove.",
+                        status=403,
+                    )
 
             await session.execute(sa.delete(table).where(table.id.in_(comment_ids)))
             await session.commit()

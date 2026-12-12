@@ -26,10 +26,9 @@ class PhotometrySyncCopy(Base):
     create = update = delete = restricted
 
     photometry_id = sa.Column(
+        sa.BigInteger,
         sa.ForeignKey("photometry.id", ondelete="CASCADE"),
-        unique=True,
         nullable=False,
-        index=True,
         doc="ID of the Photometry row this copy marker applies to.",
     )
     photometry = relationship(
@@ -41,6 +40,16 @@ class PhotometrySyncCopy(Base):
     sync_marker = sa.Column(
         sa.String,
         nullable=False,
-        unique=True,
         doc="Origin marker '<sender_url>|<author>|photometry|<local_id>'.",
+    )
+
+    # Match the migration exactly so alembic autogenerate / migra see no diff.
+    __table_args__ = (
+        sa.UniqueConstraint(
+            "photometry_id", name="uq_photometry_sync_copies_photometry_id"
+        ),
+        sa.UniqueConstraint(
+            "sync_marker", name="uq_photometry_sync_copies_sync_marker"
+        ),
+        sa.Index("ix_photometry_sync_copies_photometry_id", "photometry_id"),
     )

@@ -1368,6 +1368,7 @@ async def insert_new_photometry_data(
     validate=True,
     refresh=False,
     duplicates=None,
+    sync_marker=None,
 ):
     # validate=True ⇒ ON CONFLICT DO NOTHING + raise if any row conflicted
     # (preserves the user-visible "duplicates already exist" error path).
@@ -1593,6 +1594,13 @@ async def insert_new_photometry_data(
             phot_stat_by_obj[obj_id].full_update(phot_by_obj.get(obj_id, []))
         for p in all_phot:
             session.expunge(p)
+    # Same transaction as the point; ON CONFLICT makes retries idempotent.
+    if sync_marker is not None and ids:
+        await session.execute(
+            pg_insert(PhotometrySyncCopy.__table__)
+            .values(photometry_id=ids[0], sync_marker=sync_marker)
+            .on_conflict_do_nothing(index_elements=["photometry_id"])
+        )
     await session.commit()
 
     if refresh:
@@ -1980,8 +1988,12 @@ class PhotometryHandler(BaseHandler):
                 return self.error(e.args[0])
 
             try:
+                body_dict = body.model_dump(exclude_unset=True)
+                # The marshmallow photometry schemas reject unknown fields;
+                # sync_marker is carried through the handler, not down the schema.
+                body_dict.pop("sync_marker", None)
                 df, instrument_cache = await standardize_photometry_data(
-                    body.model_dump(exclude_unset=True), session
+                    body_dict, session
                 )
             except (ValidationError, RuntimeError) as e:
                 return self.error(e.args[0])
@@ -2028,18 +2040,13 @@ class PhotometryHandler(BaseHandler):
                     self.associated_user_object,
                     session,
                     refresh=refresh,
+                    sync_marker=marker,
                 )
             except Exception as e:
                 await session.rollback()
                 if "The following photometry already exists in the database:" in str(e):
                     return self.error(str(e))
                 return self.error(traceback.format_exc())
-
-            if marker is not None and ids:
-                session.add(
-                    PhotometrySyncCopy(photometry_id=ids[0], sync_marker=marker)
-                )
-                await session.commit()
 
             log(
                 f"Request from {username} for object {obj_id} with {len(df.index)} rows complete with upload_id {upload_id}"
@@ -2915,6 +2922,23 @@ class ObjPhotometryHandler(BaseHandler):
             if n == 0:
                 return self.error("Invalid object id.")
 
+            # Skip sync copies: only the owner instance may remove them.
+            copy_ids = (
+                await session.scalars(
+                    sa.select(PhotometrySyncCopy.photometry_id).where(
+                        PhotometrySyncCopy.photometry_id.in_(
+                            [p.id for p in photometry_to_delete]
+                        )
+                    )
+                )
+            ).all()
+            if copy_ids:
+                return self.error(
+                    f"Cannot bulk-delete: {len(copy_ids)} points are sync "
+                    "copies that only their owner instance may remove.",
+                    status=403,
+                )
+
             for phot in photometry_to_delete:
                 await session.delete(phot)
 
@@ -2977,6 +3001,23 @@ class BulkDeletePhotometryHandler(BaseHandler):
             n = len(photometry_to_delete)
             if n == 0:
                 return self.error("Invalid bulk upload id.")
+
+            # Skip sync copies: only the owner instance may remove them.
+            copy_ids = (
+                await session.scalars(
+                    sa.select(PhotometrySyncCopy.photometry_id).where(
+                        PhotometrySyncCopy.photometry_id.in_(
+                            [p.id for p in photometry_to_delete]
+                        )
+                    )
+                )
+            ).all()
+            if copy_ids:
+                return self.error(
+                    f"Cannot bulk-delete: {len(copy_ids)} points in this upload "
+                    "are sync copies that only their owner instance may remove.",
+                    status=403,
+                )
 
             for phot in photometry_to_delete:
                 await session.delete(phot)

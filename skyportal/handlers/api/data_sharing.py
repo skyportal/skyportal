@@ -129,13 +129,27 @@ class BulkDataShareHandler(BaseHandler):
             counts = {}
             for data_type in body.data_types:
                 assoc, col, data_table = DATA_TYPES[data_type]
+                # "add" paths only: a sync copy stays visible solely to the
+                # group it arrived in; never share it to another local group.
+                copy_exclusion = (
+                    "AND NOT EXISTS (SELECT 1 FROM photometry_sync_copies c "
+                    "WHERE c.photometry_id = d.id)"
+                    if data_type == "photometry"
+                    else ""
+                )
+                src_copy_exclusion = (
+                    "AND NOT EXISTS (SELECT 1 FROM photometry_sync_copies c "
+                    f"WHERE c.photometry_id = src.{col})"
+                    if data_type == "photometry"
+                    else ""
+                )
                 if scope_by_objs and body.action == "add":
                     # Share every point/spectrum of the given objects, whatever
                     # group it currently sits in. NOT EXISTS keeps it idempotent.
                     stmt = sa.text(
                         f"INSERT INTO {assoc} (group_id, {col}, created_at, modified) "  # noqa: S608
                         f"SELECT :to, d.id, :now, :now FROM {data_table} d "
-                        f"WHERE d.obj_id = ANY(:obj_ids) AND NOT EXISTS "
+                        f"WHERE d.obj_id = ANY(:obj_ids) {copy_exclusion} AND NOT EXISTS "
                         f"(SELECT 1 FROM {assoc} x WHERE x.{col} = d.id "
                         f"AND x.group_id = :to)"
                     )
@@ -158,7 +172,8 @@ class BulkDataShareHandler(BaseHandler):
                     stmt = sa.text(
                         f"INSERT INTO {assoc} (group_id, {col}, created_at, modified) "  # noqa: S608
                         f"SELECT :to, src.{col}, :now, :now FROM {assoc} src "
-                        f"WHERE src.group_id = :from_ AND NOT EXISTS "
+                        f"WHERE src.group_id = :from_ {src_copy_exclusion} "
+                        f"AND NOT EXISTS "
                         f"(SELECT 1 FROM {assoc} x WHERE x.{col} = src.{col} "
                         f"AND x.group_id = :to)"
                     )

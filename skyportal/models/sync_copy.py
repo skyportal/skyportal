@@ -1,6 +1,7 @@
 __all__ = ["SyncCopyMixin", "parse_sync_marker", "build_sync_marker"]
 
 import sqlalchemy as sa
+from sqlalchemy.ext.declarative import declared_attr
 
 # Marker format:  <sender_url>|<author_username>|<kind>|<local_id>
 #   - sender_url: sender's canonical base URL (normalize_peer_url(get_app_base_url()))
@@ -69,6 +70,20 @@ class SyncCopyMixin:
             "NULL on locally-authored records."
         ),
     )
+
+    @declared_attr
+    def __table_args__(cls):
+        # Partial unique index: only non-NULL markers are indexed, so index
+        # size tracks copy volume, not table size. Must match the alembic
+        # migration or migra sees a diff.
+        return (
+            sa.Index(
+                f"ix_{cls.__tablename__}_sync_marker",
+                "sync_marker",
+                unique=True,
+                postgresql_where=sa.text("sync_marker IS NOT NULL"),
+            ),
+        )
 
     @property
     def is_sync_copy(self) -> bool:
