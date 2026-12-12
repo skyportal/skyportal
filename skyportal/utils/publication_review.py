@@ -294,6 +294,50 @@ def _strip_json_fences(raw: str) -> str:
         return text[start : end + 1]
     return text
 
+_INVALID_JSON_ESCAPE_RE = re.compile(r'(?<!\\)\\(?!["\\/bfnrtu])')
+_MATH_CTRL_REPAIR_RE = re.compile(r"\$[^$\n]{1,220}\$")
+_CTRL_TO_LATEX = (
+    ("\x08eta", r"\beta"),
+    ("\x08ar", r"\bar"),
+    ("\x08ig", r"\big"),
+    ("\x0crac", r"\frac"),
+    ("\x0dathrm", r"\mathrm"),
+    ("\x0dho", r"\rho"),
+    ("\x09heta", r"\theta"),
+    ("\x09au", r"\tau"),
+    ("\x09imes", r"\times"),
+    ("\x09ext", r"\text"),
+)
+
+
+def _repair_math_control_chars(obj: Any) -> Any:
+    r"""Repair LaTeX commands (e.g. \beta, \frac, \mathrm, \theta) mangled by single-escape JSON."""
+    if isinstance(obj, str):
+        def _fix_span(m: re.Match[str]) -> str:
+            span = m.group(0)
+            for bad, good in _CTRL_TO_LATEX:
+                span = span.replace(bad, good)
+            return span
+
+        return _MATH_CTRL_REPAIR_RE.sub(_fix_span, obj)
+    if isinstance(obj, list):
+        return [_repair_math_control_chars(item) for item in obj]
+    if isinstance(obj, dict):
+        return {k: _repair_math_control_chars(v) for k, v in obj.items()}
+    return obj
+
+
+def parse_assistant_json(raw: str) -> Any:
+    """Parse an LLM JSON response, recovering single-escaped LaTeX backslashes."""
+    cleaned = _strip_json_fences(raw)
+    try:
+        parsed = json.loads(cleaned)
+    except json.JSONDecodeError:
+        sanitized = _INVALID_JSON_ESCAPE_RE.sub(r"\\\\", cleaned)
+        parsed = json.loads(sanitized)
+    return _repair_math_control_chars(parsed)
+
+
 
 def _make_finding(
     severity: str,
@@ -1447,7 +1491,7 @@ def review_publication(
 
         if raw_reply:
             try:
-                parsed = json.loads(_strip_json_fences(raw_reply))
+                parsed = parse_assistant_json(raw_reply)
                 if not isinstance(parsed, dict):
                     agentic_error = "Reviewer reply is not a JSON object."
                 else:
@@ -1621,7 +1665,7 @@ def review_and_revise_draft(
             return current, review
 
         try:
-            revised = json.loads(_strip_json_fences(raw_rev))
+            revised = parse_assistant_json(raw_rev)
             if not isinstance(revised, dict):
                 raise ValueError("Revised draft is not a JSON object")
             if isinstance(revised.get("title"), str) and revised["title"].strip():
