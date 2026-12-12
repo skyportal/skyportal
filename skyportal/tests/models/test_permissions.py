@@ -198,7 +198,36 @@ def mcp_api_read_audit(user):
 # Object fixture -> the model class it instantiates, verified at runtime rather
 # than guessed (e.g. ``public_source_object`` is a GroupObj and
 # ``public_candidate_object`` is a Candidate). Drives the coverage ratchet.
+@pytest.fixture
+def site_announcement(super_admin_user):
+    announcement = models.SiteAnnouncement(
+        request_id=uuid.uuid4(),
+        author_id=super_admin_user.id,
+        title="Site maintenance",
+        message="Maintenance is scheduled.",
+    )
+    models.DBSession.add(announcement)
+    models.DBSession.commit()
+    yield announcement
+    models.DBSession.delete(announcement)
+    models.DBSession.commit()
+
+
+@pytest.fixture
+def site_announcement_email(site_announcement):
+    delivery = models.SiteAnnouncementEmail(
+        announcement_id=site_announcement.id, recipient="user@example.invalid"
+    )
+    models.DBSession.add(delivery)
+    models.DBSession.commit()
+    yield delivery
+    models.DBSession.delete(delivery)
+    models.DBSession.commit()
+
+
 FIXTURE_MODEL = {
+    "site_announcement": "SiteAnnouncement",
+    "site_announcement_email": "SiteAnnouncementEmail",
     "broker": "Broker",
     "deployment": "Deployment",
     "instance_manager": "InstanceManager",
@@ -387,6 +416,17 @@ FIXTURE_MODEL = {
 
 # (role_fixture, object_fixture, mode, expected_is_accessible)
 CASES = [
+    ("user", "site_announcement", "create", False),
+    ("user", "site_announcement", "read", True),
+    ("user", "site_announcement", "update", False),
+    ("user", "site_announcement", "delete", False),
+    ("group_admin_user", "site_announcement", "create", False),
+    ("super_admin_user", "site_announcement", "create", True),
+    ("user", "site_announcement_email", "create", False),
+    ("user", "site_announcement_email", "read", False),
+    ("user", "site_announcement_email", "update", False),
+    ("user", "site_announcement_email", "delete", False),
+    ("super_admin_user", "site_announcement_email", "read", True),
     # --- Broker  (broker): read public, create/update/delete sysadmin-only ---
     ("user", "broker", "create", False),
     ("user", "broker", "read", True),
