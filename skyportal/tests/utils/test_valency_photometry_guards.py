@@ -1,18 +1,55 @@
 """Tests for sentinel and low-SNR forced-photometry outlier guards in Valency."""
+
 import pytest
 
 from skyportal.utils.valency import extract_source_facts
 
 
 def test_extract_source_facts_ignores_sentinel_and_low_snr_peak_outliers():
-    source = {"id": "ZTF25testpeak", "ra": 150.0, "dec": 2.0, "redshift": 0.3, "dm": 41.0}
+    source = {
+        "id": "ZTF25testpeak",
+        "ra": 150.0,
+        "dec": 2.0,
+        "redshift": 0.3,
+        "dm": 41.0,
+    }
     phot = [
-        {"mjd": 60500.0, "filter": "ztfr", "mag": 19.50, "magerr": 0.08, "origin": "alert"},
-        {"mjd": 60502.0, "filter": "ztfr", "mag": 19.10, "magerr": 0.06, "origin": "alert"},
+        {
+            "mjd": 60500.0,
+            "filter": "ztfr",
+            "mag": 19.50,
+            "magerr": 0.08,
+            "origin": "alert",
+        },
+        {
+            "mjd": 60502.0,
+            "filter": "ztfr",
+            "mag": 19.10,
+            "magerr": 0.06,
+            "origin": "alert",
+        },
         # Sentinel / low-SNR forced-photometry outliers inside the outburst window
-        {"mjd": 60503.0, "filter": "ztfr", "mag": 16.50, "magerr": 99.0, "origin": "ztffps"},
-        {"mjd": 60504.0, "filter": "ztfr", "mag": 17.20, "magerr": 1.60, "origin": "ztffps"},
-        {"mjd": 60510.0, "filter": "ztfr", "mag": 19.80, "magerr": 0.10, "origin": "alert"},
+        {
+            "mjd": 60503.0,
+            "filter": "ztfr",
+            "mag": 16.50,
+            "magerr": 99.0,
+            "origin": "ztffps",
+        },
+        {
+            "mjd": 60504.0,
+            "filter": "ztfr",
+            "mag": 17.20,
+            "magerr": 1.60,
+            "origin": "ztffps",
+        },
+        {
+            "mjd": 60510.0,
+            "filter": "ztfr",
+            "mag": 19.80,
+            "magerr": 0.10,
+            "origin": "alert",
+        },
     ]
     facts = extract_source_facts(source, photometry=phot)
     r_band = next(b for b in facts["bands"] if b["filter"] == "ztfr")
@@ -44,9 +81,27 @@ def test_extract_source_facts_omits_peak_lum_decline_when_all_points_sentinel():
             "flux_unit": "mJy",
         },
         # Optical points all carry sentinel magerr=99.0
-        {"mjd": 60500.0, "filter": "ztfr", "mag": 16.50, "magerr": 99.0, "origin": "ztffps"},
-        {"mjd": 60502.0, "filter": "ztfr", "mag": 17.10, "magerr": 99.0, "origin": "ztffps"},
-        {"mjd": 60505.0, "filter": "ztfr", "mag": 18.20, "magerr": 99.0, "origin": "ztffps"},
+        {
+            "mjd": 60500.0,
+            "filter": "ztfr",
+            "mag": 16.50,
+            "magerr": 99.0,
+            "origin": "ztffps",
+        },
+        {
+            "mjd": 60502.0,
+            "filter": "ztfr",
+            "mag": 17.10,
+            "magerr": 99.0,
+            "origin": "ztffps",
+        },
+        {
+            "mjd": 60505.0,
+            "filter": "ztfr",
+            "mag": 18.20,
+            "magerr": 99.0,
+            "origin": "ztffps",
+        },
     ]
     facts = extract_source_facts(source, photometry=phot)
     assert facts["bands"] == []
