@@ -29,6 +29,7 @@ from skyportal_py_models.brokers import (
     MAX_ALERT_POSITIONS_RADIUS_ARCSEC,
     MAX_ALERT_SEARCH_RADIUS_ARCSEC,
 )
+from skyportal_py_models.observations import MAX_AIRMASS_SAMPLES
 from tornado.httpclient import AsyncHTTPClient, HTTPRequest
 from tornado.ioloop import IOLoop
 
@@ -2911,6 +2912,110 @@ async def convert_time(handler, args):
         "day_of_week": when.strftime("%A"),
         "utc": when.strftime("%Y-%m-%d %H:%M:%S UTC (%A)"),
     }
+
+
+@tool(
+    "get_executed_observations",
+    "Read imported executed observations, including measured airmass or "
+    "estimated_airmass calculated by SkyPortal from the field center and exposure time. "
+    "Filter by UTC window and instrument name. An empty result means no imported "
+    "rows matched the query. It does not rule out exposures reported by a broker.",
+    {
+        "startDate": _prop("string", "Start of the observation window in ISO UTC."),
+        "endDate": _prop("string", "End of the observation window in ISO UTC."),
+        "instrumentName": _prop("string", "Exact instrument name, such as ZTF."),
+        "pageNumber": _prop("integer", "1-indexed results page.", minimum=1),
+        "numPerPage": _prop(
+            "integer", "Rows per page (default 30).", minimum=1, maximum=50
+        ),
+    },
+    required=("startDate", "endDate"),
+)
+async def get_executed_observations(handler, args):
+    data = await handler.api(
+        "GET",
+        "/api/observation",
+        query={
+            "numPerPage": 30,
+            **args,
+            "observationStatus": "executed",
+            "includeAirmassEstimates": True,
+            "sortBy": "obstime",
+        },
+    )
+    return {
+        "totalMatches": data["totalMatches"],
+        "observations": [
+            {
+                **{
+                    key: row[key]
+                    for key in (
+                        "observation_id",
+                        "instrument_id",
+                        "obstime",
+                        "filt",
+                        "limmag",
+                        "airmass",
+                        "estimated_airmass",
+                    )
+                    if key in row
+                },
+                "field_id": (row.get("field") or {}).get("field_id"),
+            }
+            for row in data["observations"]
+        ],
+    }
+
+
+@tool(
+    "estimate_observation_airmass",
+    "Estimate airmass at a fixed ground-based telescope from ICRS coordinates "
+    "and observation times. Use one sample per exposure (or several positions "
+    "per wide field), taken from executed observations or broker alerts. "
+    "Planned inputs only estimate conditions at the scheduled time. Results "
+    "follow the input order. Airmass is null at or below the horizon. "
+    "Give either the telescope ID or the instrument ID from the observation "
+    "or its plan or allocation.",
+    {
+        "telescope_id": _prop("integer", "Telescope ID.", minimum=1),
+        "instrument_id": _prop("integer", "Instrument ID.", minimum=1),
+        "samples": _prop(
+            "array",
+            "Positions and times at which to estimate airmass.",
+            minItems=1,
+            maxItems=MAX_AIRMASS_SAMPLES,
+            items={
+                "type": "object",
+                "properties": {
+                    "ra": _prop(
+                        "number",
+                        "ICRS right ascension in degrees.",
+                        minimum=0,
+                        maximum=360,
+                    ),
+                    "dec": _prop(
+                        "number",
+                        "ICRS declination in degrees.",
+                        minimum=-90,
+                        maximum=90,
+                    ),
+                    "utc": _prop(
+                        "string", "ISO UTC timestamp, e.g. 2026-01-01T04:00:00Z."
+                    ),
+                    "jd": _prop(
+                        "number", "Julian Date in UTC, e.g. from a broker alert."
+                    ),
+                },
+                "required": ["ra", "dec"],
+                "oneOf": [{"required": ["utc"]}, {"required": ["jd"]}],
+                "additionalProperties": False,
+            },
+        ),
+    },
+    required=("samples",),
+)
+async def estimate_observation_airmass(handler, args):
+    return await handler.api("POST", "/api/observation/airmass", body=args)
 
 
 SORTED_PREVIEW_FIELDS = (
