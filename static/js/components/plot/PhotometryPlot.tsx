@@ -2504,17 +2504,18 @@ const PhotometryPlot = ({
 
       {isSolarSystemTab && <SolarSystemPlot ctrl={solarSystemCtrl} />}
       {!isSolarSystemTab && Object.keys(bandGroups).length > 1 && (
-        <div
-          style={{
+        <Box
+          sx={{
             display: "flex",
             flexWrap: "wrap",
-            gap: "0.4rem",
             alignItems: "center",
-            padding: "0.3rem 0.5rem",
+            gap: 1,
+            px: 2,
+            pt: 1.5,
           }}
         >
-          <Typography variant="caption" style={{ marginRight: 4 }}>
-            Bands:
+          <Typography className={classes.controlLabel} sx={{ mr: 0.5 }}>
+            Bands
           </Typography>
           {Object.entries(bandGroups)
             .sort(
@@ -2531,43 +2532,64 @@ const PhotometryPlot = ({
                 ),
               ];
               return (
-                <Chip
+                <Tooltip
                   key={group}
-                  size="small"
-                  clickable
-                  variant={shown ? "filled" : "outlined"}
-                  color={shown ? "primary" : "default"}
-                  data-testid={`band-group-${group}`}
-                  label={
-                    <span
-                      style={{
-                        display: "inline-flex",
+                  title="Double-click to show only this band"
+                  enterDelay={600}
+                >
+                  <Chip
+                    size="small"
+                    variant="outlined"
+                    clickable
+                    label={
+                      <>
+                        {colors.map((color) => (
+                          <Box
+                            key={color}
+                            component="span"
+                            sx={{
+                              width: 10,
+                              height: 10,
+                              borderRadius: "50%",
+                              bgcolor: color,
+                              opacity: shown ? 1 : 0.3,
+                            }}
+                          />
+                        ))}
+                        <Box component="span" sx={{ ml: 0.25 }}>
+                          {group}
+                        </Box>
+                      </>
+                    }
+                    onClick={(e) => {
+                      if (e.detail === 2) isolateBandGroup(traces);
+                      else if (e.detail < 2) toggleBandGroup(traces);
+                    }}
+                    sx={{
+                      height: 28,
+                      fontWeight: 600,
+                      fontSize: "0.875rem",
+                      bgcolor: shown ? "background.paper" : "transparent",
+                      color: shown ? "text.primary" : "text.disabled",
+                      borderColor: "divider",
+                      borderStyle: shown ? "solid" : "dashed",
+                      boxShadow: shown
+                        ? "0 1px 2px rgba(0, 0, 0, 0.08)"
+                        : "none",
+                      transition: "all 0.15s",
+                      "&:hover": { borderColor: "primary.main" },
+                      "& .MuiChip-label": {
+                        display: "flex",
                         alignItems: "center",
-                        gap: 3,
-                      }}
-                    >
-                      {group}
-                      {colors.map((color) => (
-                        <span
-                          key={color}
-                          style={{
-                            width: 8,
-                            height: 8,
-                            borderRadius: "50%",
-                            backgroundColor: color,
-                          }}
-                        />
-                      ))}
-                    </span>
-                  }
-                  onClick={(e) => {
-                    if (e.detail === 2) isolateBandGroup(traces);
-                    else if (e.detail < 2) toggleBandGroup(traces);
-                  }}
-                />
+                        gap: 0.5,
+                        px: 1.25,
+                      },
+                    }}
+                  />
+                </Tooltip>
               );
             })}
-        </div>
+        </Box>
       )}
 
       <div
