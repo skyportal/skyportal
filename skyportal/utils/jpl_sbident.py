@@ -384,12 +384,13 @@ def check_known_object(detections, obs_time_for, obscode="500", control=None, **
     control_query = pool.submit(identify_at, control) if control is not None else None
     pool.shutdown(wait=False)
 
-    per_epoch, errors = [], []
+    per_epoch, errors, throttled = [], [], False
     for jd, query in queries:
         try:
             found = query.result()
         except JPLSBIdentError as e:
             errors.append(str(e))
+            throttled = throttled or e.throttled
             continue
         per_epoch.append((jd, found))
 
@@ -416,6 +417,7 @@ def check_known_object(detections, obs_time_for, obscode="500", control=None, **
             "matches": [],
             "nearby": nearby,
             "errors": errors,
+            "throttled": throttled,
             "reason": f"JPL could not be queried: {errors[0]}",
         }
 
@@ -437,6 +439,7 @@ def check_known_object(detections, obs_time_for, obscode="500", control=None, **
             "verified": False,
             "matches": [],
             "errors": [str(e)],
+            "throttled": e.throttled,
             "reason": f"the control query failed, so a negative proves nothing: {e}",
         }
 
