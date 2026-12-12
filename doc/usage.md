@@ -89,6 +89,87 @@ status, data = api(
 
 - Classifications can be modified and deleted with the `PUT` and `DELETE` requests, respectively. These requests require the integer classification ID provided by the `GET` request. Both requests are made to the endpoint `'classification/{classification_id}'`.
 
+## Plotting epoch astrometry
+
+A source with a visible epoch astrometry annotation shows an **Epoch Astrometry**
+panel with RA vs Dec, RA vs time, and Dec vs time. Choose a dataset when the
+source has more than one. Each dataset keeps its own coordinate frame and
+reference point.
+
+Upload a JSON document to `POST /api/sources/<source-id>/annotations` with an
+`origin` beginning with `Epoch astrometry/` and explicit `group_ids` for the
+intended audience. For example, this synthetic dataset uses one Gaia-style
+epoch with a calculated across-scan coordinate.
+
+```json
+{
+  "origin": "Epoch astrometry/Synthetic Gaia",
+  "group_ids": [42],
+  "data": {
+    "instrument": "Synthetic Gaia",
+    "coordinate_type": "gaia_scan",
+    "coordinate_unit": "mas",
+    "time_unit": "mjd",
+    "time_scale": "TCB",
+    "ra0": 270.125,
+    "dec0": -30.25,
+    "observations": [
+      {
+        "t": 58421.2,
+        "centroid_pos_al": 1.2,
+        "centroid_pos_error_al": 0.25,
+        "calculated_pos_ac": -0.4,
+        "scan_pos_angle": 45.0
+      }
+    ]
+  }
+}
+```
+
+Supply one row per epoch or CCD measurement. Convert the time to MJD in
+the intended time scale and keep that scale in `time_scale`. For Gaia, `ra0`
+and `dec0` are the dataset's ICRS tangent point in degrees.
+SkyPortal rotates the local-plane positions and their supplied 1σ
+uncertainties using the scan angle, measured east from north. The sky plot
+uses equal scales for both offsets. The time plots show the projected
+uncertainties for the plotted coordinate. When measured `centroid_pos_ac` is
+available, it takes precedence over `calculated_pos_ac`. A supplied
+`centroid_pos_error_ac` for a measured across-scan position contributes to the
+time plot in quadrature. A calculated across-scan coordinate places the marker
+on the plot and contributes no measured uncertainty. Those epochs use open
+markers. A row with neither across-scan coordinate cannot be located on the
+sky plane. See the [Gaia epoch astrometry data model](https://gea.esac.esa.int/archive/documentation/GDR4/Gaia_archive/chap_datamodel/sec_dm_astrometry/ssec_dm_epoch_astrometry.html).
+
+For measured RA and Dec positions, use `coordinate_type` of `offset` or
+`absolute`, with `coordinate_unit` of `mas`, `arcsec`, or `deg`. The
+observation fields are `t`, `ra`, and `dec`, plus optional `ra_error` and
+`dec_error` in the same units. The panel also accepts the MNTLEAF prototype's
+`MNTLEAF_ASTROMETRY_` origins and `decimal year` epochs.
+
+### Overlaying a best-fit model
+
+Add a `model` object to the same astrometry annotation's `data`, with an
+optional `name` and at least two predicted positions at distinct epochs.
+
+```json
+{
+  "model": {
+    "name": "Synthetic fit",
+    "points": [
+      { "t": 58421.2, "ra": 1.1, "dec": 0.5 },
+      { "t": 58451.2, "ra": 1.4, "dec": 0.8 }
+    ]
+  }
+}
+```
+
+Use the dataset's epoch format, time scale and coordinate units. For Gaia,
+`ra` and `dec` are east and north offsets in mas from the same ICRS tangent
+point, already expressed in the sky plane. Supply the fitted trajectory from
+your analysis. SkyPortal connects those samples in epoch order and overlays
+the dashed curve in all three views. **Show best-fit model** controls the
+overlay without changing the measurements or their error bars.
+
 ## Binning photometry in time
 
 On a source's photometry plot, use **Time bin** in the magnitude or flux view
