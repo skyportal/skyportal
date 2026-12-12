@@ -37,6 +37,7 @@ from .curated_references import (
 )
 from .gcn_circulars import compute_localization_offset
 from .photometry import is_forced_photometry
+from .publication_text import normalize_ascii_typography
 from .transient_diagnostics import (
     TDE_COMPARISON_SAMPLE,
     _extinction_a_over_ebv,
@@ -4074,6 +4075,7 @@ def escape_latex(text: str) -> str:
     """Escape plain text for safe inclusion in LaTeX body/tables."""
     if not text:
         return ""
+    text = normalize_ascii_typography(text)
     replacements = {
         "\\": r"\textbackslash{}",
         "&": r"\&",
