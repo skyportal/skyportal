@@ -351,3 +351,80 @@ def test_saved_obj_is_linked_to_its_position_counterparts(
         assert len({s for _, s in links}) == 1
     finally:
         _cleanup([main_id, near_id, far_id, tns_id, lsst_id, other_lsst_id])
+
+
+def _roman_ids():
+    digits = "".join(random.choices(string.digits, k=13))
+    rapid = f"Roman-J{digits[:6]}.{digits[6:8]}+0{digits[8:13]}.0"
+    return (
+        rapid,
+        f"ROMAN-{uuid.uuid4().int % 10**19}",
+        f"ROMAN-{uuid.uuid4().int % 10**19}",
+    )
+
+
+def test_space_based_conflicts_only_pairs_resolved_space_objs():
+    from skyportal.broker_apis._save import space_based_conflicts
+
+    rapid, roman, other_roman = _roman_ids()
+    positions = {
+        rapid: (10.0, 20.0),
+        roman: (10.0, 20.0 + 0.01 / 3600),
+        other_roman: (10.0, 20.0 + 0.82 / 3600),
+        "171303966822367259": (10.0, 20.0 + 0.73 / 3600),
+    }
+    conflicts = space_based_conflicts({rapid, roman}, set(positions), positions)
+    assert sorted((a, b) for a, b, _ in conflicts) == sorted(
+        [(rapid, other_roman), (roman, other_roman)]
+    )
+
+
+def test_super_obj_merge_keeps_resolved_roman_objs_apart(super_admin_user):
+    """A ground-based obj linked to one Roman obj must not pull a neighbouring
+    Roman obj, which Roman resolves, into another's SuperObj."""
+    from skyportal.broker_apis._save import associate_super_obj
+
+    rapid, roman, other_roman = _roman_ids()
+    lsst_id = str(uuid.uuid4().int)[:18]
+    _make_obj(rapid)
+    _make_obj(roman, dec=20.0 + 0.01 / 3600)
+    _make_obj(other_roman, dec=20.0 + 0.82 / 3600)
+    _make_obj(lsst_id, dec=20.0 + 0.73 / 3600)
+
+    async def _associate(obj_id, others):
+        async with baselayer_models.async_plain_session_factory() as session:
+            await associate_super_obj(session, obj_id, others)
+            await session.commit()
+
+    try:
+        asyncio.run(_associate(lsst_id, {other_roman}))
+        asyncio.run(_associate(rapid, {roman, lsst_id}))
+        links = dict(_links([rapid, roman, other_roman, lsst_id]))
+        assert links[rapid] == links[roman]
+        assert links[lsst_id] == links[other_roman] != links[rapid]
+    finally:
+        _cleanup([rapid, roman, other_roman, lsst_id])
+
+
+def test_rapid_roman_obj_links_only_unresolved_counterparts(super_admin_user):
+    from skyportal.broker_apis import boom
+
+    rapid, roman, _ = _roman_ids()
+    lsst_id = str(uuid.uuid4().int)[:18]
+    ztf_id = "ZTF26" + "".join(random.choices(string.ascii_lowercase, k=7))
+    _make_obj(rapid)
+    _make_obj(roman, dec=20.0 + 0.5 / 3600)
+    _make_obj(lsst_id, dec=20.0 + 0.7 / 3600)
+    _make_obj(ztf_id, dec=20.0 - 1.5 / 3600)
+
+    async def _run():
+        async with baselayer_models.async_plain_session_factory() as session:
+            user = await session.get(User, super_admin_user.id)
+            return await boom.link_position_counterparts(rapid, [], session, user)
+
+    try:
+        # The ROMAN obj is resolved at 0.5", and ZTF matches within Roman's 1",
+        # not the 2" of an unknown survey.
+        assert asyncio.run(_run()) == {lsst_id}
+    finally:
+        _cleanup([rapid, roman, lsst_id, ztf_id])
