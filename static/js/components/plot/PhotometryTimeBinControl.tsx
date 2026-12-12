@@ -117,7 +117,10 @@ const PhotometryTimeBinControl = ({
           <MenuItem value="day">day</MenuItem>
         </Select>
       </Box>
-      <Typography variant="caption" color={invalid ? "error" : "text.secondary"}>
+      <Typography
+        variant="caption"
+        color={invalid ? "error" : "text.secondary"}
+      >
         {invalid ? "Enter a non-negative width." : "0 turns binning off."}
       </Typography>
     </Box>
