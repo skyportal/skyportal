@@ -311,6 +311,7 @@ def add_observations(instrument_id, obstable, *, atomic=False):
                             exposure_time=int(row["exposure_time"]),
                             filt=row["filter"],
                             processed_fraction=float(row["processed_fraction"]),
+                            processed_quadrants=row.get("processed_quadrants"),
                             target_name=row["target_name"],
                         )
                     )

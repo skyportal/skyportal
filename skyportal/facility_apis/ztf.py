@@ -1329,7 +1329,7 @@ def fetch_depot_observations(instrument_id, session, depot_url, jd_start, jd_end
         JD of the end time of observations
     """
 
-    dfs, nights = [], []
+    dfs, nights, quadrants = [], [], {}
 
     jds = np.arange(np.floor(jd_start), np.ceil(jd_end))
     for jd in jds:
@@ -1357,12 +1357,16 @@ def fetch_depot_observations(instrument_id, session, depot_url, jd_start, jd_end
                 nights.append(
                     (
                         obstable["exposure_id"].nunique(),
-                        set(obstable.pop("rcid").astype(int)),
+                        set(obstable["rcid"].astype(int)),
                     )
                 )
 
             obs_grouped_by_exp = obstable.groupby("exposure_id")
             for expid, df_group in obs_grouped_by_exp:
+                if "rcid" in df_group:
+                    quadrants[int(expid)] = sorted(
+                        {int(r) for r in df_group.pop("rcid")}
+                    )
                 df_group_median = df_group.median()
                 df_group_median["observation_id"] = int(expid)
                 df_group_median["processed_fraction"] = len(df_group["field_id"]) / 64.0
@@ -1443,7 +1447,7 @@ def fetch_depot_observations(instrument_id, session, depot_url, jd_start, jd_end
                     nights.append(
                         (
                             obstable["expid"].nunique(),
-                            set(obstable.pop("rcid").astype(int)),
+                            set(obstable["rcid"].astype(int)),
                         )
                     )
 
@@ -1464,6 +1468,10 @@ def fetch_depot_observations(instrument_id, session, depot_url, jd_start, jd_end
 
                 obs_grouped_by_exp = obstable.groupby("exposure_id")
                 for expid, df_group in obs_grouped_by_exp:
+                    if "rcid" in df_group:
+                        quadrants[int(expid)] = sorted(
+                            {int(r) for r in df_group.pop("rcid")}
+                        )
                     df_group_median = df_group.median()
                     df_group_median["observation_id"] = int(expid)
                     df_group_median["processed_fraction"] = (
@@ -1485,6 +1493,9 @@ def fetch_depot_observations(instrument_id, session, depot_url, jd_start, jd_end
             inplace=True,
         )
         obstable["target_name"] = None
+        obstable["processed_quadrants"] = [
+            quadrants.get(int(expid)) for expid in obstable["observation_id"]
+        ]
 
         from skyportal.handlers.api.observation import add_observations
 
