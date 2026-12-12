@@ -111,7 +111,25 @@ _ASTRONOTE_URL_RE = re.compile(
 )
 _ASTRONOTE_BIBCODE_RE = re.compile(r"\b((?:19|20)\d{2})TNSAN\.+(\d{1,4})\.{4}1[A-Z]\b")
 _SN_CLASS_TOKENS = frozenset(
-    "sn sne supernova supernovae slsn ia iax ib ibc ibn ic icn ii iib iil iin iip".split()
+    [
+        "sn",
+        "sne",
+        "supernova",
+        "supernovae",
+        "slsn",
+        "ia",
+        "iax",
+        "ib",
+        "ibc",
+        "ibn",
+        "ic",
+        "icn",
+        "ii",
+        "iib",
+        "iil",
+        "iin",
+        "iip",
+    ]
 )
 _TNS_OBJ_MENTION_RE = re.compile(r"\b(?:AT|SN)\s*(20\d{2}[a-z]{2,4})\b", re.IGNORECASE)
 

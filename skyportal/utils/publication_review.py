@@ -33,10 +33,9 @@ from typing import Any
 import arrow
 import requests
 
-from .publication_text import normalize_ascii_typography
-
 from .atels import ATEL_DISALLOWED_HTML_TAGS, ATEL_MAX_CHARS, format_atel
 from .curated_references import format_curated_reference_block
+from .publication_text import normalize_ascii_typography
 
 PUBLICATION_DRAFT_PREFIX = "publication_draft:"
 

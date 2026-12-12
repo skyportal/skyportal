@@ -29,13 +29,13 @@ from urllib.parse import urlencode
 
 import requests
 
-from .publication_text import normalize_ascii_typography
 from .curated_references import (
     format_curated_reference_block,
     merge_literature_references,
     prune_and_renumber_references,
     select_curated_references,
 )
+from .publication_text import normalize_ascii_typography
 
 DEFAULT_GCN_BASE_URL = "https://gcn.nasa.gov"
 DEFAULT_GCN_AUTHORIZE_URL = "https://auth.gcn.nasa.gov/oauth2/authorize"

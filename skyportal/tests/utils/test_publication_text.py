@@ -1,4 +1,5 @@
 """Tests for ASCII typography normalization across Valency, GCN, AstroNote, ATel, and preflight."""
+
 from skyportal.utils.astronotes import format_tns_astronote
 from skyportal.utils.atels import format_atel
 from skyportal.utils.gcn_circulars import format_gcn_circular
@@ -19,7 +20,9 @@ def test_normalize_ascii_typography_cleans_llm_unicode():
 
 def test_formatters_emit_ascii_object_names_and_numbers():
     dirty = "SN\u202f2026ngr reached M = \u221221.45 mag (24\u2011h cadence)."
-    gcn = format_gcn_circular({"title": "SN\u202f2026ngr follow-up", "abstract": dirty}, {})
+    gcn = format_gcn_circular(
+        {"title": "SN\u202f2026ngr follow-up", "abstract": dirty}, {}
+    )
     assert "SN 2026ngr" in gcn["subject"]
     assert "\u202f" not in gcn["body"]
 
