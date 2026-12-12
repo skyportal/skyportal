@@ -74,9 +74,10 @@ async def obscode_for_survey(session, survey):
 class JPLSBIdentError(Exception):
     """The identification could not be completed."""
 
-    def __init__(self, message, transient=False):
+    def __init__(self, message, transient=False, throttled=False):
         super().__init__(message)
         self.transient = transient
+        self.throttled = throttled
 
 
 def _sexagesimal(degrees, is_ra):
@@ -197,6 +198,7 @@ def identify(
         raise JPLSBIdentError(
             f"JPL returned {response.status_code}",
             transient=response.status_code == 429 or response.status_code >= 500,
+            throttled=response.status_code == 429,
         )
     try:
         payload = response.json()
