@@ -84,6 +84,7 @@ import SolarSystemPlot, {
   useSolarSystemPlot,
 } from "./SolarSystemPlot";
 import PhotometryPlotSkeleton from "./PhotometryPlotSkeleton";
+import PhotometryTimeBinControl from "./PhotometryTimeBinControl";
 import { getValidationStatus } from "../photometry/PhotometryValidation";
 import { SsoPoint } from "./ssoTransforms";
 import ScatterPlotIcon from "@mui/icons-material/ScatterPlot";
@@ -92,6 +93,7 @@ import {
   binPhotometryInTime,
   binnedPhotometryMagnitude,
   fluxToMagnitude,
+  formatTimeBin,
   magnitudeToFlux,
 } from "./photometryTimeBins";
 import RemovableChip from "../RemovableChip";
@@ -175,24 +177,6 @@ const FLUX_UNIT_FACTORS: Record<string, number> = {
   mJy: 1e-3,
   Jy: 1e-6,
 };
-
-const TIME_BIN_OPTIONS = [
-  { value: 0, label: "Off" },
-  { value: 1, label: "1 min" },
-  { value: 5, label: "5 min" },
-  { value: 15, label: "15 min" },
-  { value: 60, label: "1 hr" },
-  { value: 360, label: "6 hr" },
-  { value: 1440, label: "1 day" },
-  { value: 4320, label: "3 days" },
-  { value: 10080, label: "7 days" },
-  { value: 43200, label: "30 days" },
-  { value: 129600, label: "90 days" },
-  { value: 525600, label: "365 days" },
-] as const;
-
-const getTimeBin = (index: number) =>
-  TIME_BIN_OPTIONS[index] ?? TIME_BIN_OPTIONS[0];
 
 const CADENCE_SIZE_SCALE: Record<string, number> = {
   "1s": 0.4,
@@ -797,8 +781,7 @@ const PhotometryPlot = ({
   const [displayXAxisInlog, setDisplayXAxisInlog] = useState(false);
   const [displayFluxAxisInLog, setDisplayFluxAxisInLog] = useState(false);
   const [fluxUnit, setFluxUnit] = useState<string>("µJy");
-  const [timeBinIndex, setTimeBinIndex] = useState(0);
-  const timeBin = getTimeBin(timeBinIndex);
+  const [timeBinMinutes, setTimeBinMinutes] = useState(0);
   const [showNonDetections, setShowNonDetections] = useState(true);
   const [showForcedPhotometry, setshowForcedPhotometry] = useState(true);
   // A measurement below this is shown as an upper limit unless asked for.
@@ -1228,7 +1211,7 @@ const PhotometryPlot = ({
           const showSignedFlux = plotType === "flux" && showNegativeFluxValue;
           const plottedPoints = binPhotometryInTime<any>(
             groupedPhotometry[key],
-            timeBin.value,
+            timeBinMinutes,
             // Legend labels can merge distinct instruments or truncate origins.
             (point) =>
               JSON.stringify([
@@ -1316,7 +1299,7 @@ const PhotometryPlot = ({
                 limiting_mag: limitingMag,
                 magerr: magnitude?.uncertainty ?? null,
                 fluxerr: error,
-                text: `MJD: ${mjd.toFixed(6)}<br>${count} measurements in a ${timeBin.label} bin<br>${summary}`,
+                text: `MJD: ${mjd.toFixed(6)}<br>${count} measurements in a ${formatTimeBin(timeBinMinutes)} bin<br>${summary}`,
               };
             },
           );
@@ -1770,7 +1753,7 @@ const PhotometryPlot = ({
       ? photStats_value.mag
       : photStats_value.flux;
     const range = [...axisStats.range];
-    if (timeBin.value && plotType !== "period") {
+    if (timeBinMinutes && plotType !== "period") {
       for (const trace of traces) {
         if (
           !["detections", "upperLimits"].includes(trace.dataType) ||
@@ -1932,8 +1915,8 @@ const PhotometryPlot = ({
           },
           range: radioOnly
             ? [
-                Math.min(0, timeBin.value ? range[0] : axisStats.min),
-                Math.max(axisStats.max * 1.1, timeBin.value ? range[1] : 0),
+                Math.min(0, timeBinMinutes ? range[0] : axisStats.min),
+                Math.max(axisStats.max * 1.1, timeBinMinutes ? range[1] : 0),
               ]
             : range,
           ...BASE_LAYOUT,
@@ -2127,7 +2110,7 @@ const PhotometryPlot = ({
     displayFluxAxisInLog,
     fluxUnit,
     showOnlyValidated,
-    timeBin,
+    timeBinMinutes,
     shownModelFits,
     showLowSignificance,
     showNegativeFlux,
@@ -3079,32 +3062,12 @@ const PhotometryPlot = ({
             }}
           >
             {(tabIndex === 0 || tabIndex === 1) && (
-              <Box
-                className={classes.controlRow}
-                sx={{ flex: "1 1 16rem", maxWidth: "24rem" }}
-              >
-                <Typography className={classes.controlLabel}>
-                  Time bin
-                </Typography>
-                <Slider
-                  size="small"
-                  aria-label="Time bin"
-                  getAriaValueText={(index) => getTimeBin(index).label}
-                  valueLabelFormat={(index) => getTimeBin(index).label}
-                  value={timeBinIndex}
-                  min={0}
-                  max={TIME_BIN_OPTIONS.length - 1}
-                  marks
-                  onChange={(_event, index) => setTimeBinIndex(Number(index))}
-                  sx={{ flex: 1, mx: 1 }}
-                />
-                <Typography
-                  variant="body2"
-                  sx={{ minWidth: "4.5rem", fontWeight: 500 }}
-                >
-                  {timeBin.label}
-                </Typography>
-              </Box>
+              <PhotometryTimeBinControl
+                widthMinutes={timeBinMinutes}
+                onWidthChange={setTimeBinMinutes}
+                rowClassName={classes.controlRow}
+                labelClassName={classes.controlLabel}
+              />
             )}
             <Box className={classes.controlRow}>
               <Typography className={classes.controlLabel}>

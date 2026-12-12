@@ -67,6 +67,19 @@ describe("photometry time bins", () => {
     ).toBeNull();
   });
 
+  it("uses a custom fractional width and leaves unresolvable bins unstacked", () => {
+    const points = [
+      sample(60000 + 0.5 / 1440, 4, 1),
+      sample(60000 + 2 / 1440, 6, 1),
+      sample(60000 + 3 / 1440, 8, 1),
+    ];
+    expect(bin(points, 2.5).map(({ flux, count }) => [flux, count])).toEqual([
+      [5, 2],
+      [8, undefined],
+    ]);
+    expect(bin(points, 1e-320)).toEqual(points);
+  });
+
   it("bins magnitudes in flux before propagating the uncertainty back", () => {
     const zp = 23.9;
     const bright = magnitudeToFlux(zp, 0.1, zp);

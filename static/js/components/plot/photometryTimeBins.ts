@@ -1,6 +1,19 @@
 const MINUTES_PER_DAY = 1440;
 const MAG_ERROR_FACTOR = 2.5 / Math.log(10);
 
+const formatBinNumber = new Intl.NumberFormat(undefined, {
+  maximumSignificantDigits: 6,
+});
+
+export function formatTimeBin(minutes: number) {
+  if (minutes === 0) return "Off";
+  if (minutes >= MINUTES_PER_DAY) {
+    return `${formatBinNumber.format(minutes / MINUTES_PER_DAY)} ${minutes === MINUTES_PER_DAY ? "day" : "days"}`;
+  }
+  if (minutes >= 60) return `${formatBinNumber.format(minutes / 60)} hr`;
+  return `${formatBinNumber.format(minutes)} min`;
+}
+
 type FluxMeasurement = { flux: number; error: number };
 
 export function magnitudeToFlux(
@@ -47,7 +60,7 @@ export function binPhotometryInTime<T extends { mjd: number }>(
     count: number,
   ) => T,
 ): T[] {
-  if (widthMinutes <= 0) return points;
+  if (!Number.isFinite(widthMinutes) || widthMinutes <= 0) return points;
 
   type BinMember = FluxMeasurement & { point: T };
   const bins = new Map<string, [BinMember, ...BinMember[]]>();
@@ -59,6 +72,10 @@ export function binPhotometryInTime<T extends { mjd: number }>(
       continue;
     }
     const index = Math.floor((point.mjd * MINUTES_PER_DAY) / widthMinutes);
+    if (!Number.isSafeInteger(index)) {
+      result.push(point);
+      continue;
+    }
     const key = `${index}/${seriesKey(point)}`;
     const row = { point, flux, error };
     const bin = bins.get(key);
