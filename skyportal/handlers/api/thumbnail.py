@@ -545,8 +545,8 @@ async def recreate_thumbnails_from_broker(obj_id, user_id, session):
                 continue
             survey = (
                 data.get("survey")
-                or (broker.altdata or {}).get("survey")
                 or survey_from_object_id(obj_id)
+                or (broker.altdata or {}).get("survey")
             )
             cutouts = broker.broker_class.get_cutouts(
                 broker, candid, session, survey=survey, permissions=permissions

@@ -24,13 +24,24 @@ const getSliderMax = (value: number, unit: Unit) => {
 const PhotometryTimeBinControl = ({
   widthMinutes,
   onWidthChange,
+  rowClassName,
+  labelClassName,
 }: {
   widthMinutes: number;
   onWidthChange: (minutes: number) => void;
+  rowClassName: string;
+  labelClassName: string;
 }) => {
   const labelId = useId();
-  const [unit, setUnit] = useState<Unit>("min");
-  const [sliderMax, setSliderMax] = useState(units.min.sliderMax);
+  const errorId = `${labelId}-error`;
+  const [unit, setUnit] = useState<Unit>(() => {
+    if (widthMinutes >= units.day.minutes) return "day";
+    if (widthMinutes >= units.hr.minutes) return "hr";
+    return "min";
+  });
+  const [sliderMax, setSliderMax] = useState(() =>
+    getSliderMax(widthMinutes / units[unit].minutes, unit),
+  );
   const [draft, setDraft] = useState<string | null>(null);
   const { minutes, step } = units[unit];
   const width = Number((widthMinutes / minutes).toPrecision(12));
@@ -50,46 +61,50 @@ const PhotometryTimeBinControl = ({
   };
 
   return (
-    <Box sx={{ minWidth: 0, maxWidth: "23rem", pb: 0.75 }}>
-      <Typography id={labelId}>Time bin</Typography>
-      <Box
-        sx={{
-          display: "flex",
-          flexWrap: "wrap",
-          alignItems: "center",
-          gap: 1,
+    <Box
+      className={rowClassName}
+      sx={{
+        flex: "1 1 18rem",
+        maxWidth: "24rem",
+        minWidth: 0,
+        flexWrap: "wrap",
+      }}
+    >
+      <Typography id={labelId} className={labelClassName}>
+        Time bin
+      </Typography>
+      <Slider
+        aria-labelledby={labelId}
+        getAriaValueText={(value) => formatTimeBin(value * minutes)}
+        valueLabelFormat={(value) => formatTimeBin(value * minutes)}
+        valueLabelDisplay="auto"
+        value={width}
+        min={0}
+        max={sliderMax}
+        step={step}
+        onChange={(_event, value) => {
+          setDraft(null);
+          onWidthChange(Number(value) * minutes);
         }}
-      >
-        <Slider
-          aria-labelledby={labelId}
-          getAriaValueText={(value) => formatTimeBin(value * minutes)}
-          valueLabelFormat={(value) => formatTimeBin(value * minutes)}
-          valueLabelDisplay="auto"
-          value={width}
-          min={0}
-          max={sliderMax}
-          step={step}
-          onChange={(_event, value) => {
-            setDraft(null);
-            onWidthChange(Number(value) * minutes);
-          }}
-          size="small"
-          sx={{ flex: "1 1 5rem", mx: 0.5 }}
-        />
+        size="small"
+        sx={{ flex: "1 1 3rem", mx: 0.5 }}
+      />
+      <Box className={rowClassName}>
         <TextField
-          label="Width"
           type="number"
           size="small"
           value={draft ?? width}
           onChange={(event) => setDraft(event.target.value)}
           onBlur={commitDraft}
           error={invalid}
-          sx={{ width: "6rem" }}
+          sx={{ width: "5.5rem", bgcolor: "background.paper" }}
           slotProps={{
             htmlInput: {
               min: 0,
               step: "any",
               "aria-label": "Time bin width",
+              "aria-describedby": invalid ? errorId : undefined,
+              title: "0 turns binning off.",
               onKeyDown: (event: KeyboardEvent<HTMLInputElement>) => {
                 if (event.key === "Enter") {
                   event.preventDefault();
@@ -110,6 +125,7 @@ const PhotometryTimeBinControl = ({
             );
           }}
           size="small"
+          sx={{ bgcolor: "background.paper" }}
           inputProps={{ "aria-label": "Time bin unit" }}
         >
           <MenuItem value="min">min</MenuItem>
@@ -117,12 +133,11 @@ const PhotometryTimeBinControl = ({
           <MenuItem value="day">day</MenuItem>
         </Select>
       </Box>
-      <Typography
-        variant="caption"
-        color={invalid ? "error" : "text.secondary"}
-      >
-        {invalid ? "Enter a non-negative width." : "0 turns binning off."}
-      </Typography>
+      {invalid && (
+        <Typography id={errorId} variant="caption" color="error">
+          Enter a non-negative width.
+        </Typography>
+      )}
     </Box>
   );
 };
