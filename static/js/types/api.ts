@@ -13704,7 +13704,7 @@ export interface paths {
         };
         /**
          * Get all observations
-         * @description Retrieve all observations
+         * @description Retrieve observations. With includeAirmassEstimates enabled, executed rows without measured airmass can include estimated_airmass from the field center, exposure time, and fixed ground site. Airmass sorting uses the stored values.
          */
         get: {
             parameters: {
@@ -13733,6 +13733,8 @@ export interface paths {
                     statsLogging?: boolean;
                     /** @description Boolean indicating whether to include associated GeoJSON. Defaults to false. */
                     includeGeoJSON?: boolean;
+                    /** @description Estimate missing airmass on executed observations from field centers. */
+                    includeAirmassEstimates?: boolean;
                     /** @description Whether to include queued or executed observations. Defaults to executed. */
                     observationStatus?: "executed" | "queued";
                     /** @description Page number for paginated query results. Defaults to 1. */
@@ -13858,6 +13860,57 @@ export interface paths {
                 };
             };
         };
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/observation/airmass": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Estimate geometric airmass at observation times
+         * @description Calculate airmass for supplied pointings without creating or updating observation records. Airmass is null at or below the horizon.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["ObservationAirmassPostBody"];
+                };
+            };
+            responses: {
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Success"] & {
+                            data?: components["schemas"]["ObservationAirmassResponse"];
+                        };
+                    };
+                };
+                /** @description Invalid samples or a telescope without a fixed ground site. */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -31642,6 +31695,8 @@ export interface components {
             processed_fraction: number;
             /** @description Unique object identifier. */
             id?: number;
+            /** @description Geometric estimate for rows without measured airmass. */
+            readonly estimated_airmass?: number;
         };
         SingleExecutedObservation: {
             /** @enum {string} */
@@ -51229,6 +51284,70 @@ export interface components {
             observationData?: {
                 [key: string]: unknown;
             } | null;
+        };
+        /** ObservationAirmassSample */
+        ObservationAirmassSample: {
+            /**
+             * Ra
+             * @description ICRS right ascension in degrees.
+             */
+            ra: number;
+            /**
+             * Dec
+             * @description ICRS declination in degrees.
+             */
+            dec: number;
+            /**
+             * Utc
+             * @description ISO UTC observation timestamp.
+             * @default null
+             */
+            utc: string | null;
+            /**
+             * Jd
+             * @description UTC Julian Date.
+             * @default null
+             */
+            jd: number | null;
+        };
+        /** ObservationAirmassPostBody */
+        ObservationAirmassPostBody: {
+            /**
+             * Telescope Id
+             * @default null
+             */
+            telescope_id: number | null;
+            /**
+             * Instrument Id
+             * @default null
+             */
+            instrument_id: number | null;
+            /** Samples */
+            samples: components["schemas"]["ObservationAirmassSample"][];
+        };
+        /** ObservationAirmassEstimate */
+        ObservationAirmassEstimate: {
+            /** Ra */
+            ra: number;
+            /** Dec */
+            dec: number;
+            /** Utc */
+            utc: string;
+            /** Altitude Deg */
+            altitude_deg: number;
+            /** Airmass */
+            airmass: number | null;
+        };
+        /** ObservationAirmassResponse */
+        ObservationAirmassResponse: {
+            /** Telescope Id */
+            telescope_id: number;
+            /** Telescope */
+            telescope: string;
+            /** Method */
+            method: string;
+            /** Samples */
+            samples: components["schemas"]["ObservationAirmassEstimate"][];
         };
         /**
          * ObservationASCIIFilePostBody

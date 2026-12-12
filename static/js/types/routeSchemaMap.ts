@@ -195,6 +195,7 @@ export const ROUTE_SCHEMA_MAP = {
   "POST /api/mmadetector/time_intervals": { schema: "MMADetectorTimeIntervalPostResponse" as const, list: false },
   "POST /api/objtag": { schema: "ObjTag" as const, list: false },
   "POST /api/objtagoption": { schema: "ObjTagOption" as const, list: false },
+  "POST /api/observation/airmass": { schema: "ObservationAirmassResponse" as const, list: false },
   "POST /api/observation_plan": { schema: "ObservationPlanRequestPostResponse" as const, list: false },
   "POST /api/observation_plan/manual": { schema: "ObservationPlanManualPostResponse" as const, list: false },
   "POST /api/observation_plan/{observation_plan_request_id}/queue": { schema: "ObservationPlanRequest" as const, list: false },

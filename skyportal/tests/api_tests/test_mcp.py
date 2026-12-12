@@ -173,6 +173,7 @@ def test_mcp_tools_list(view_only_token):
         "get_broker_filter",
         "diff_broker_filter_versions",
         "convert_time",
+        "get_executed_observations",
         "estimate_observation_airmass",
         "run_broker_filter",
         "preview_lasair_filter",
@@ -1241,6 +1242,8 @@ def test_posting_a_plan_says_it_returns_only_a_request_id():
 
 # Tools that POST yet save nothing, so they are read-only despite the method.
 READ_ONLY_POSTS = {
+    # estimates airmass for supplied times without recording observations
+    "estimate_observation_airmass",
     # previews a pipeline through /filter/test, which runs it and returns matches
     "run_broker_filter",
     # previews Lasair conditions through the same /filter/test endpoint
