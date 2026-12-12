@@ -40,6 +40,7 @@ def fetch_observations(  # noqa: PLR0913 -- mirrors the endpoint's query paramet
     stats_method: str | None = None,
     stats_logging: bool = False,
     include_geojson: bool = False,
+    include_airmass_estimates: bool = False,
     observation_status: str | None = None,
     page_number: int = 1,
     num_per_page: int = 100,
@@ -78,6 +79,8 @@ def fetch_observations(  # noqa: PLR0913 -- mirrors the endpoint's query paramet
         Log the stats computation time server-side.
     include_geojson : bool, optional
         Include associated GeoJSON contours and field IDs.
+    include_airmass_estimates : bool, optional
+        Include geometric estimates on executed rows missing measured airmass.
     observation_status : str, optional
         ``"executed"`` (server default) or ``"queued"``.
     page_number, num_per_page : int, optional
@@ -110,6 +113,8 @@ def fetch_observations(  # noqa: PLR0913 -- mirrors the endpoint's query paramet
         params["numberObservations"] = number_observations
     if stats_method is not None:
         params["statsMethod"] = stats_method
+    if include_airmass_estimates:
+        params["includeAirmassEstimates"] = True
     if observation_status is not None:
         params["observationStatus"] = observation_status
     if sort_by is not None:

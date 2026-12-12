@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import date, datetime
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from skyportal_py_models.instruments import InstrumentFieldResponse, InstrumentResponse
 
@@ -32,6 +32,10 @@ class ObservationResponse(BaseModel):
     filt: str | None = None
     exposure_time: int | None = None
     airmass: float | None = None
+    estimated_airmass: float | None = Field(
+        default=None,
+        description="Geometric estimate when measured airmass is unavailable.",
+    )
     seeing: float | None = None
     limmag: float | None = None
     target_name: str | None = None
@@ -88,6 +92,55 @@ class ObservationPost(BaseModel):
 
 
 MAX_OBSERVATIONS = 10000
+MAX_AIRMASS_SAMPLES = 50
+
+
+class ObservationAirmassSample(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    ra: float = Field(ge=0, le=360, description="ICRS right ascension in degrees.")
+    dec: float = Field(ge=-90, le=90, description="ICRS declination in degrees.")
+    utc: str | None = Field(default=None, description="ISO UTC observation timestamp.")
+    jd: float | None = Field(
+        default=None, allow_inf_nan=False, description="UTC Julian Date."
+    )
+
+    @model_validator(mode="after")
+    def require_one_timestamp(self):
+        if (self.utc is None) == (self.jd is None):
+            raise ValueError("Give exactly one of utc or jd per sample.")
+        return self
+
+
+class ObservationAirmassPostBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    telescope_id: int | None = Field(default=None, ge=1)
+    instrument_id: int | None = Field(default=None, ge=1)
+    samples: list[ObservationAirmassSample] = Field(
+        min_length=1, max_length=MAX_AIRMASS_SAMPLES
+    )
+
+    @model_validator(mode="after")
+    def require_one_site_identifier(self):
+        if (self.telescope_id is None) == (self.instrument_id is None):
+            raise ValueError("Give exactly one of telescope_id or instrument_id.")
+        return self
+
+
+class ObservationAirmassEstimate(BaseModel):
+    ra: float
+    dec: float
+    utc: str
+    altitude_deg: float
+    airmass: float | None
+
+
+class ObservationAirmassResponse(BaseModel):
+    telescope_id: int
+    telescope: str
+    method: str
+    samples: list[ObservationAirmassEstimate]
 
 
 class ObservationGetQuery(BaseModel):
@@ -156,6 +209,10 @@ class ObservationGetQuery(BaseModel):
         description=(
             "Boolean indicating whether to include associated GeoJSON. Defaults to false."
         ),
+    )
+    includeAirmassEstimates: bool = Field(
+        default=False,
+        description="Estimate missing airmass on executed observations from field centers.",
     )
     observationStatus: Literal["executed", "queued"] = Field(
         default="executed",

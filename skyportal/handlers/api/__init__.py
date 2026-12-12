@@ -214,6 +214,7 @@ from .mpc import ObjMPCHandler
 from .news_feed import NewsFeedHandler
 from .obj import ObjAcknowledgmentHandler, ObjHandler, ObjPositionHandler
 from .observation import (
+    ObservationAirmassHandler,
     ObservationASCIIFileHandler,
     ObservationExternalAPIHandler,
     ObservationHandler,

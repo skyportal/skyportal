@@ -3,6 +3,7 @@ import io
 import json
 import time
 import urllib
+from collections import defaultdict
 from io import StringIO
 from typing import Annotated
 
@@ -20,6 +21,8 @@ from pydantic import Field
 from regions import Regions
 from skyportal_py_models.observations import (
     MAX_OBSERVATIONS,
+    ObservationAirmassPostBody,
+    ObservationAirmassResponse,
     ObservationASCIIFilePostBody,
     ObservationExternalAPIDeleteBody,
     ObservationExternalAPIGetQuery,
@@ -63,6 +66,7 @@ from ...models import (
 )
 from ...models.schema import ObservationExternalAPIHandlerPost
 from ...utils.cache import Cache, cache_folder
+from ...utils.calculations import airmass_from_altitude
 from ...utils.observation_plan import combine_healpix_tuples
 from ...utils.parse import str_to_bool
 from ...utils.simsurvey import (
@@ -267,6 +271,9 @@ def add_observations(instrument_id, obstable, *, atomic=False):
             )
             obstable = obstable.loc[~exists]
 
+        obstable = obstable.assign(
+            airmass=pd.to_numeric(obstable.get("airmass"), errors="coerce")
+        )
         # again, batch the insertions. Split the positional indices (a numpy
         # array) and slice with iloc, rather than np.array_split(obstable, ...):
         # as of pandas 3.0 the latter returns numpy ndarrays (not DataFrames),
@@ -294,6 +301,9 @@ def add_observations(instrument_id, obstable, *, atomic=False):
                             observation_id=int(row["observation_id"]),
                             instrument_field_id=int(id_mapper[row["field_id"]]),
                             obstime=obstime.datetime,
+                            airmass=float(row["airmass"])
+                            if np.isfinite(row["airmass"])
+                            else None,
                             seeing=row.get("seeing", None),
                             limmag=float(row["limmag"])
                             if pd.notna(row.get("limmag"))
@@ -521,6 +531,41 @@ OBSERVATION_SORT_COLUMNS = {
 
 
 @format_doc(MAX_OBSERVATIONS=MAX_OBSERVATIONS)
+def _observation_airmass(observer, ra, dec, times):
+    targets = SkyCoord(ra=ra, dec=dec, unit=u.deg)
+    altitude = observer.altaz(times, targets).alt.degree
+    return altitude, airmass_from_altitude(altitude, below_horizon=np.nan)
+
+
+def _add_observation_airmass_estimates(observations, rows):
+    by_site = defaultdict(list)
+    for observation, row in zip(observations, rows):
+        if observation.airmass is not None and np.isfinite(observation.airmass):
+            continue
+        field = observation.field
+        telescope = observation.instrument.telescope
+        if (
+            field.ra is not None
+            and field.dec is not None
+            and 0 <= field.ra <= 360
+            and -90 <= field.dec <= 90
+            and telescope.observer is not None
+        ):
+            by_site[telescope].append((observation, row))
+
+    for telescope, pairs in by_site.items():
+        records, summaries = zip(*pairs)
+        _, airmass = _observation_airmass(
+            telescope.observer,
+            [record.field.ra for record in records],
+            [record.field.dec for record in records],
+            Time([record.obstime for record in records], scale="utc"),
+        )
+        for row, value in zip(summaries, airmass):
+            if np.isfinite(value):
+                row["estimated_airmass"] = round(float(value), 2)
+
+
 async def get_observations(
     session,
     start_date,
@@ -540,6 +585,7 @@ async def get_observations(
     page_number=1,
     sort_order=None,
     sort_by=None,
+    include_airmass_estimates=False,
 ):
     """Query for list of observations
 
@@ -588,6 +634,8 @@ async def get_observations(
         Number of observations to return per paginated request. Defaults to 100. Can be no larger than {MAX_OBSERVATIONS}.
     page_number: int
         Page number for paginated query results. Defaults to 1.
+    include_airmass_estimates: bool
+        Estimate missing airmass on returned executed observations.
     Returns
     -------
     dict
@@ -843,6 +891,13 @@ async def get_observations(
     else:
         field_load = joinedload(Observation.field)
     obs_query = obs_query.options(field_load)
+    estimate_airmass = include_airmass_estimates and Observation is ExecutedObservation
+    if estimate_airmass:
+        obs_query = obs_query.options(
+            selectinload(ExecutedObservation.instrument).selectinload(
+                Instrument.telescope
+            )
+        )
     observations_result = await session.scalars(obs_query)
     observations = observations_result.unique().all()
 
@@ -853,6 +908,11 @@ async def get_observations(
             "field": o.field.to_dict(),
         }
         observations_list.append(o)
+
+    if estimate_airmass:
+        await IOLoop.current().run_in_executor(
+            None, _add_observation_airmass_estimates, observations, observations_list
+        )
 
     data = {
         "observations": observations_list,
@@ -1026,7 +1086,11 @@ class ObservationHandler(BaseHandler):
         """
         ---
           summary: Get all observations
-          description: Retrieve all observations
+          description: >
+            Retrieve observations. With includeAirmassEstimates enabled,
+            executed rows without measured airmass can include estimated_airmass
+            from the field center, exposure time, and fixed ground site.
+            Airmass sorting uses the stored values.
           tags:
             - observations
           responses:
@@ -1102,6 +1166,7 @@ class ObservationHandler(BaseHandler):
                     page_number=query.pageNumber,
                     sort_by=query.sortBy,
                     sort_order=query.sortOrder,
+                    include_airmass_estimates=query.includeAirmassEstimates,
                 )
             except ValueError as e:
                 return self.error(str(e))
@@ -1150,6 +1215,92 @@ class ObservationHandler(BaseHandler):
             await session.commit()
 
             return self.success()
+
+
+class ObservationAirmassHandler(BaseHandler):
+    @auth_or_token
+    async def post(
+        self, *, body: ObservationAirmassPostBody = None
+    ) -> ObservationAirmassResponse:
+        """
+        ---
+        summary: Estimate geometric airmass at observation times
+        description: >
+          Calculate airmass for supplied pointings without creating or updating
+          observation records. Airmass is null at or below the horizon.
+        tags:
+          - observations
+        responses:
+          200:
+            description: Airmass samples in input order.
+          400:
+            description: Invalid samples or a telescope without a fixed ground site.
+        """
+        body = self.parse_body(ObservationAirmassPostBody)
+        async with self.AsyncSession() as session:
+            if body.instrument_id is not None:
+                instrument = await session.scalar(
+                    Instrument.select(
+                        session.user_or_token,
+                        options=[joinedload(Instrument.telescope)],
+                    ).where(Instrument.id == body.instrument_id)
+                )
+                telescope = instrument.telescope if instrument else None
+            else:
+                telescope = await session.scalar(
+                    Telescope.select(session.user_or_token).where(
+                        Telescope.id == body.telescope_id
+                    )
+                )
+            if telescope is None or telescope.observer is None:
+                return self.error("A telescope with a fixed ground site is required.")
+
+            moments = []
+            for i, sample in enumerate(body.samples, start=1):
+                try:
+                    if sample.utc is not None:
+                        value = sample.utc.replace(" ", "T", 1)
+                        moment = Time(value, format="isot", scale="utc")
+                    else:
+                        moment = Time(sample.jd, format="jd", scale="utc")
+                except ValueError:
+                    return self.error(
+                        f"Sample {i} needs a valid observation timestamp."
+                    )
+                moments.append(moment)
+
+            times = Time(moments)
+            altitudes, airmasses = await IOLoop.current().run_in_executor(
+                None,
+                _observation_airmass,
+                telescope.observer,
+                [sample.ra for sample in body.samples],
+                [sample.dec for sample in body.samples],
+                times,
+            )
+            return self.success(
+                data={
+                    "telescope_id": telescope.id,
+                    "telescope": telescope.name,
+                    "method": "Pickering (2002) geometric estimate",
+                    "samples": [
+                        {
+                            "ra": sample.ra,
+                            "dec": sample.dec,
+                            "utc": time.isot + "Z",
+                            "altitude_deg": round(float(altitude), 2),
+                            "airmass": (
+                                round(float(airmass), 2)
+                                if np.isfinite(airmass)
+                                else None
+                            ),
+                        }
+                        for sample, time, altitude, airmass in zip(
+                            body.samples, times, altitudes, airmasses
+                        )
+                    ],
+                }
+            )
 
 
 class ObservationASCIIFileHandler(BaseHandler):

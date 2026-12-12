@@ -2636,6 +2636,13 @@ def register_components(spec):
         spec.components.schema(arrayOf, schema=success(arrayOf, [schema]))
 
     _rewrite_model_props(spec)
+    spec.components.schemas["ExecutedObservation"]["properties"][
+        "estimated_airmass"
+    ] = {
+        "type": "number",
+        "readOnly": True,
+        "description": "Geometric estimate for rows without measured airmass.",
+    }
 
 
 # Replace schemas by instantiated versions
