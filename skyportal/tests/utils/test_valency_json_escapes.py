@@ -1,4 +1,5 @@
 """Tests for LaTeX-safe LLM JSON parsing in Valency and publication review."""
+
 from skyportal.utils.publication_review import (
     parse_assistant_json as parse_review_json,
 )

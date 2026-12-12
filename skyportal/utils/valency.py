@@ -155,10 +155,10 @@ _VALENCY_ID_RE = re.compile(
     r"(?:https?://hub\.valency\.io/works/|vlnc:)?(W_[2-9a-hjkmnp-z]{8})(?:_v(\d+))?(?:/)?$"
 )
 _UUID_RE = re.compile(
-    r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$", re.I
+    r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$", re.IGNORECASE
 )
 _SUBMISSION_URL_RE = re.compile(
-    r"^https://hub\.valency\.io/submit/continue/([0-9a-f-]{36})/?$", re.I
+    r"^https://hub\.valency\.io/submit/continue/([0-9a-f-]{36})/?$", re.IGNORECASE
 )
 
 SECTION_ORDER = (
@@ -380,7 +380,7 @@ _SED_MAX_WAVE_A = 50000.0
 _XRAY_MAX_WAVE_A = 200.0
 _RADIO_MIN_WAVE_A = 3.0e5
 
-_RADIO_FREQ_RE = re.compile(r"(\d+(?:\.\d+)?)\s*(MHz|GHz)\b", re.I)
+_RADIO_FREQ_RE = re.compile(r"(\d+(?:\.\d+)?)\s*(MHz|GHz)\b", re.IGNORECASE)
 _XRAY_FALLBACK_WAVE_A: dict[str, float] = {
     "swiftxrt": 31.0,
     "nicerxti": 21.0,
@@ -409,7 +409,7 @@ def _ensure_sncosmo_wavelength_cache() -> dict[str, float]:
         _SNCOSMO_CUSTOM_REGISTERED = True
         try:
             # Importing skyportal.enum_types registers SkyPortal's custom sncosmo bandpasses.
-            from .. import enum_types as _enum_types  # noqa: F401
+            from .. import enum_types as _enum_types
         except Exception:
             pass
     if _CACHED_SNCOSMO_WAVELENGTHS is None:
@@ -2298,7 +2298,7 @@ def _extract_grb_prompt_properties(
     aliases = [str(a) for a in (grb_event.get("aliases") or []) if a]
     tags = [str(t) for t in (grb_event.get("tags") or []) if t]
     grb_name = next(
-        (a for a in aliases if re.search(r"grb\s*\d{6}", a, re.I)),
+        (a for a in aliases if re.search(r"grb\s*\d{6}", a, re.IGNORECASE)),
         aliases[0] if aliases else None,
     )
     mission = None
@@ -2885,7 +2885,7 @@ def extract_source_facts(
         if "matches from superfit" in text.lower():
             if len(seen_superfit_specs) >= 2:
                 continue
-            spec_match = re.search(r"specid\s+(\d+)", text, re.I)
+            spec_match = re.search(r"specid\s+(\d+)", text, re.IGNORECASE)
             key = spec_match.group(1) if spec_match else text[:60]
             if key in seen_superfit_specs:
                 continue
@@ -3879,6 +3879,7 @@ def _strip_json_fences(raw: str) -> str:
         return text[start : end + 1]
     return text
 
+
 _INVALID_JSON_ESCAPE_RE = re.compile(r'(?<!\\)\\(?!["\\/bfnrtu])')
 _MATH_CTRL_REPAIR_RE = re.compile(r"\$[^$\n]{1,220}\$")
 _CTRL_TO_LATEX = (
@@ -3898,6 +3899,7 @@ _CTRL_TO_LATEX = (
 def _repair_math_control_chars(obj: Any) -> Any:
     r"""Repair LaTeX commands (e.g. \beta, \frac, \mathrm, \theta) mangled by single-escape JSON."""
     if isinstance(obj, str):
+
         def _fix_span(m: re.Match[str]) -> str:
             span = m.group(0)
             for bad, good in _CTRL_TO_LATEX:
@@ -3921,7 +3923,6 @@ def parse_assistant_json(raw: str) -> Any:
         sanitized = _INVALID_JSON_ESCAPE_RE.sub(r"\\\\", cleaned)
         parsed = json.loads(sanitized)
     return _repair_math_control_chars(parsed)
-
 
 
 def _call_assistant_endpoint(
@@ -6084,7 +6085,7 @@ def build_cli_v1_answers(
         )
     tns_name = (facts.get("tns_name") or "").strip()
     if tns_name:
-        stem = re.sub(r"^(?:AT|SN|FRB)\s*", "", tns_name, flags=re.I).strip()
+        stem = re.sub(r"^(?:AT|SN|FRB)\s*", "", tns_name, flags=re.IGNORECASE).strip()
         if stem and re.match(r"^[0-9]{4}[A-Za-z0-9_-]+$", stem):
             related.append(
                 {

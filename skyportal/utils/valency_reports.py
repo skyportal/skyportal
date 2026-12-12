@@ -23,11 +23,11 @@ from .valency import (
     _finite,
     _normalize_person_author,
     build_cli_v1_answers,
-    parse_assistant_json,
     build_valency_tarball,
     escape_latex,
     format_latex_prose,
     normalize_license,
+    parse_assistant_json,
     render_valency_toml,
     verify_valency_draft,
 )
@@ -570,7 +570,7 @@ def render_sample_grid_png(
     import matplotlib.pyplot as plt
 
     n = len(plottable)
-    ncols = 3 if n >= 3 else n
+    ncols = min(3, n)
     nrows = (n + ncols - 1) // ncols
     fig, axes = plt.subplots(
         nrows, ncols, figsize=(3.6 * ncols, 2.8 * nrows), dpi=190, squeeze=False

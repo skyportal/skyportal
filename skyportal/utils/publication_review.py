@@ -294,6 +294,7 @@ def _strip_json_fences(raw: str) -> str:
         return text[start : end + 1]
     return text
 
+
 _INVALID_JSON_ESCAPE_RE = re.compile(r'(?<!\\)\\(?!["\\/bfnrtu])')
 _MATH_CTRL_REPAIR_RE = re.compile(r"\$[^$\n]{1,220}\$")
 _CTRL_TO_LATEX = (
@@ -313,6 +314,7 @@ _CTRL_TO_LATEX = (
 def _repair_math_control_chars(obj: Any) -> Any:
     r"""Repair LaTeX commands (e.g. \beta, \frac, \mathrm, \theta) mangled by single-escape JSON."""
     if isinstance(obj, str):
+
         def _fix_span(m: re.Match[str]) -> str:
             span = m.group(0)
             for bad, good in _CTRL_TO_LATEX:
@@ -336,7 +338,6 @@ def parse_assistant_json(raw: str) -> Any:
         sanitized = _INVALID_JSON_ESCAPE_RE.sub(r"\\\\", cleaned)
         parsed = json.loads(sanitized)
     return _repair_math_control_chars(parsed)
-
 
 
 def _make_finding(
