@@ -22,6 +22,7 @@ import statistics
 import time
 from urllib.parse import quote, urlencode, urlsplit
 
+import arrow
 import jsonschema
 import requests
 import sqlalchemy as sa
@@ -2919,7 +2920,10 @@ async def convert_time(handler, args):
     "Read imported executed observations, including measured airmass or "
     "estimated_airmass calculated by SkyPortal from the field center and exposure time. "
     "Filter by UTC window and instrument name. An empty result means no imported "
-    "rows matched the query. It does not rule out exposures reported by a broker.",
+    "rows matched the query. It does not rule out exposures reported by a broker. "
+    "Rows arrive some time after the night, so when the window ends after the "
+    "instrument's latest imported row, imported_until gives that row's time and "
+    "anything later has to come from the broker alerts.",
     {
         "startDate": _prop("string", "Start of the observation window in ISO UTC."),
         "endDate": _prop("string", "End of the observation window in ISO UTC."),
@@ -2943,7 +2947,7 @@ async def get_executed_observations(handler, args):
             "sortBy": "obstime",
         },
     )
-    return {
+    result = {
         "totalMatches": data["totalMatches"],
         "observations": [
             {
@@ -2965,6 +2969,35 @@ async def get_executed_observations(handler, args):
             for row in data["observations"]
         ],
     }
+    instrument = args.get("instrumentName")
+    if not instrument:
+        return result
+    since = arrow.get(args["startDate"]).shift(days=-30)
+    latest = await handler.api(
+        "GET",
+        "/api/observation",
+        query={
+            "startDate": since.isoformat(),
+            "endDate": arrow.utcnow().isoformat(),
+            "instrumentName": instrument,
+            "numPerPage": 1,
+            "sortBy": "obstime",
+            "sortOrder": "desc",
+        },
+    )
+    if not latest["observations"]:
+        result["note"] = (
+            f"No {instrument} executed observation has been imported since "
+            f"{since.format('YYYY-MM-DD')}: take the exposures from the broker alerts."
+        )
+    elif arrow.get(latest["observations"][0]["obstime"]) < arrow.get(args["endDate"]):
+        result["imported_until"] = latest["observations"][0]["obstime"]
+        result["note"] = (
+            f"{instrument} executed observations are imported up to "
+            "imported_until; later exposures are not imported yet, so take them "
+            "from the broker alerts."
+        )
+    return result
 
 
 @tool(

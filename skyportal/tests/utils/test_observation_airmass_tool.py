@@ -172,6 +172,34 @@ def test_chat_reads_airmass_from_executed_observations_api():
     assert data["observations"][1]["field_id"] == 8
 
 
+def test_chat_is_told_when_the_window_is_not_imported_yet():
+    args = {
+        "startDate": "2025-05-01T00:00:00",
+        "endDate": "2025-05-02T00:00:00",
+        "instrumentName": "ZTF",
+    }
+    latest = {"obstime": "2025-04-30T10:04:57"}
+    api = AsyncMock(
+        side_effect=[
+            {"totalMatches": 0, "observations": []},
+            {"totalMatches": 1, "observations": [latest]},
+        ]
+    )
+    data = call_tool("get_executed_observations", api, args)["structuredContent"]
+    assert api.await_args_list[1].kwargs["query"]["sortOrder"] == "desc"
+    assert data["imported_until"] == latest["obstime"]
+    assert "not imported yet" in data["note"]
+
+    api = AsyncMock(
+        side_effect=[
+            {"totalMatches": 1, "observations": [latest]},
+            {"totalMatches": 1, "observations": [{"obstime": "2025-05-02T09:00:00"}]},
+        ]
+    )
+    data = call_tool("get_executed_observations", api, args)["structuredContent"]
+    assert "note" not in data
+
+
 def test_chat_falls_back_to_read_only_observations_api_calculation():
     args = {"telescope_id": 9, "samples": [{"ra": 5, "dec": 25, "jd": 2460796.0}]}
     data = {"samples": [{"altitude_deg": 20.0, "airmass": 2.90}]}
