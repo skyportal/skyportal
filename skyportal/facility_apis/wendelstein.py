@@ -130,8 +130,6 @@ def validate_request(request, instrument):
         if not isinstance(sequences, list) or not sequences:
             raise ValueError("At least one sequence is required.")
         tokens["program id"] = payload.get("program_id")
-        for index, sequence in enumerate(sequences, start=1):
-            tokens[f"sequence {index} readout mode"] = sequence.get("readout_mode")
     for name, value in tokens.items():
         if value is not None and not re.fullmatch(SCRIPT_TOKEN, str(value)):
             raise ValueError(
@@ -272,10 +270,7 @@ def generate_script(request, instrument):
             lines += ["", _filter_line(sequence)]
         lines.append(_exposure_line(sequence))
         lines.append("2mh best")
-        lines.append(
-            f"2mo {sequence.get('readout_mode') or 'r4'}"
-            f" {int(sequence.get('exposure_count') or 1)}"
-        )
+        lines.append(f"2mo r4 {int(sequence.get('exposure_count') or 1)}")
 
     return "\n".join(lines) + "\n"
 
@@ -769,13 +764,7 @@ class WENDELSTEINAPI(FollowUpAPI):
             "default": 5,
             "minimum": 1,
         }
-        sequence["properties"]["readout_mode"] = {
-            "type": "string",
-            "title": "Readout mode",
-            "default": "r4",
-            "pattern": f"^{SCRIPT_TOKEN}$",
-        }
-        default_sequence.update(exposure_count=5, readout_mode="r4")
+        default_sequence["exposure_count"] = 5
 
         return {
             "type": "object",
@@ -840,7 +829,6 @@ class WENDELSTEINAPI(FollowUpAPI):
 
     alias_lookup = {
         "dither_size": "Dither size",
-        "readout_mode": "Readout mode",
         "exposure_count": "Exposures",
         "exposure_time": "Exposure time",
         "program_id": "Program id",
