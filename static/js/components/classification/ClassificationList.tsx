@@ -247,7 +247,7 @@ const ClassificationList = ({
   };
 
   const hasML = classifications.some((c: any) => c.ml);
-  const grouped: Record<string, any[]> = { Human: [] };
+  const grouped: Record<string, any[]> = hasML ? { Human: [] } : {};
   sorted_classifications.forEach((c: any) => {
     const key = c.origin || (c.ml ? "ML" : "Human");
     (grouped[key] = grouped[key] || []).push(c);
@@ -256,97 +256,99 @@ const ClassificationList = ({
     a === "Human" ? -1 : b === "Human" ? 1 : a.localeCompare(b),
   );
 
+  const emptyTextSx = {
+    padding: "1rem 0.5rem",
+    textAlign: "center",
+    fontSize: "0.8rem",
+    color: "text.secondary",
+  };
+
   return (
     <Box sx={{ display: "flex", flexDirection: "column", gap: 1 }}>
-      <Box
-        sx={{
-          maxHeight: 420,
-          overflowY: "auto",
-          display: "flex",
-          flexDirection: "column",
-          gap: 1,
-        }}
-      >
-        {groupNames.map((name) => (
-          <Box
-            key={`origin_${name}`}
-            sx={{
-              border: 1,
-              borderColor: (theme) => alpha(theme.palette.primary.main, 0.2),
-              borderRadius: 1.5,
-              overflow: "hidden",
-              flexShrink: 0,
-            }}
-          >
+      {groupNames.length === 0 ? (
+        <Box sx={emptyTextSx}>No classification yet.</Box>
+      ) : (
+        <Box
+          sx={{
+            maxHeight: 420,
+            overflowY: "auto",
+            display: "flex",
+            flexDirection: "column",
+            gap: 1,
+          }}
+        >
+          {groupNames.map((name) => (
             <Box
+              key={`origin_${name}`}
               sx={{
-                display: "flex",
-                alignItems: "center",
-                justifyContent: "space-between",
-                gap: 1,
-                px: 1.5,
-                minHeight: 34,
-                bgcolor: (theme) => alpha(theme.palette.primary.main, 0.08),
+                border: 1,
+                borderColor: (theme) => alpha(theme.palette.primary.main, 0.2),
+                borderRadius: 1.5,
+                overflow: "hidden",
+                flexShrink: 0,
               }}
             >
-              <Typography
-                variant="body2"
-                sx={{
-                  fontWeight: 600,
-                  color:
-                    classifications_classes?.["origin"]?.[name] ||
-                    "text.primary",
-                }}
-              >
-                {name === "Human" ? "Added by users" : name}
-              </Typography>
-              {name === "Human" && hasML && (
-                <FormControlLabel
-                  label="Show ML"
-                  labelPlacement="start"
-                  sx={{
-                    mr: -0.5,
-                    "& .MuiFormControlLabel-label": {
-                      typography: "caption",
-                      color: "text.secondary",
-                    },
-                  }}
-                  control={
-                    <Switch
-                      size="small"
-                      checked={!hideML}
-                      onChange={(event) => setHideML(!event.target.checked)}
-                    />
-                  }
-                />
-              )}
-              {grouped[name]?.some((c: any) => c.ml) && (
-                <Typography variant="caption" sx={{ color: "primary.main" }}>
-                  ML classifier
-                </Typography>
-              )}
-            </Box>
-            {grouped[name]?.length ? (
-              <List dense disablePadding>
-                {grouped[name]?.map((c: any, index: number) =>
-                  renderClassification(c, index),
-                )}
-              </List>
-            ) : (
               <Box
                 sx={{
-                  padding: "1rem 0.5rem",
-                  textAlign: "center",
-                  fontSize: "0.8rem",
-                  color: "text.secondary",
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "space-between",
+                  gap: 1,
+                  px: 1.5,
+                  minHeight: 34,
+                  bgcolor: (theme) => alpha(theme.palette.primary.main, 0.08),
                 }}
               >
-                No classification yet.
+                <Typography
+                  variant="body2"
+                  sx={{
+                    fontWeight: 600,
+                    color:
+                      classifications_classes?.["origin"]?.[name] ||
+                      "text.primary",
+                  }}
+                >
+                  {name === "Human" ? "Added by users" : name}
+                </Typography>
+                {name === "Human" && hasML && (
+                  <FormControlLabel
+                    label="Show ML"
+                    labelPlacement="start"
+                    sx={{
+                      mr: -0.5,
+                      "& .MuiFormControlLabel-label": {
+                        typography: "caption",
+                        color: "text.secondary",
+                      },
+                    }}
+                    control={
+                      <Switch
+                        size="small"
+                        checked={!hideML}
+                        onChange={(event) => setHideML(!event.target.checked)}
+                      />
+                    }
+                  />
+                )}
+                {grouped[name]?.some((c: any) => c.ml) && (
+                  <Typography variant="caption" sx={{ color: "primary.main" }}>
+                    ML classifier
+                  </Typography>
+                )}
               </Box>
-            )}
-          </Box>
-        ))}
-      </Box>
+              {grouped[name]?.length ? (
+                <List dense disablePadding>
+                  {grouped[name]?.map((c: any, index: number) =>
+                    renderClassification(c, index),
+                  )}
+                </List>
+              ) : (
+                <Box sx={emptyTextSx}>No classification yet.</Box>
+              )}
+            </Box>
+          ))}
+        </Box>
+      )}
       <ConfirmDeletionDialog
         deleteFunction={deleteClassification}
         dialogOpen={dialogOpen}
