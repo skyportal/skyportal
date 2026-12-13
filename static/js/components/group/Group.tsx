@@ -151,7 +151,7 @@ const Group = () => {
                   to={`/candidates?groupIDs=${groupID}`}
                   data-testid="scanGroupCandidatesButton"
                 >
-                  Scan candidates
+                  Candidates
                 </Button>
                 <ValencyReportDialog
                   scope="group"
