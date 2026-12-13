@@ -8,6 +8,7 @@ import ListItem from "@mui/material/ListItem";
 import Box from "@mui/material/Box";
 import IconButton from "@mui/material/IconButton";
 import Typography from "@mui/material/Typography";
+import { alpha } from "@mui/material/styles";
 import FormControlLabel from "@mui/material/FormControlLabel";
 import Checkbox from "@mui/material/Checkbox";
 import { showNotification } from "baselayer/components/Notifications";
@@ -146,7 +147,11 @@ const ClassificationList = ({ obj }: ClassificationListProps) => {
         }}
       >
         <Box sx={{ flex: 1, minWidth: 0 }}>
-          <Typography component="span" variant="body2" sx={{ fontWeight: 600 }}>
+          <Typography
+            component="span"
+            variant="body2"
+            sx={{ fontWeight: 600, color: "primary.main" }}
+          >
             {probability < 0.1 ? `${classification}?` : classification}
           </Typography>
           <Tooltip
@@ -200,8 +205,16 @@ const ClassificationList = ({ obj }: ClassificationListProps) => {
         <Typography
           component="span"
           variant="body2"
-          color="text.secondary"
-          sx={{ fontVariantNumeric: "tabular-nums", lineHeight: "30px" }}
+          sx={{
+            mt: "5px",
+            px: 0.75,
+            borderRadius: 1,
+            lineHeight: "20px",
+            fontWeight: 600,
+            fontVariantNumeric: "tabular-nums",
+            color: "primary.dark",
+            bgcolor: (theme) => alpha(theme.palette.primary.main, 0.1),
+          }}
         >
           {formatProbability(probability)}
         </Typography>
@@ -212,6 +225,14 @@ const ClassificationList = ({ obj }: ClassificationListProps) => {
                 size="small"
                 name={`deleteClassificationButton${id}`}
                 onClick={() => openDialog(id)}
+                sx={{
+                  color: "text.secondary",
+                  transition: "color 150ms, background-color 150ms",
+                  "&:hover": {
+                    color: "error.main",
+                    bgcolor: (theme) => alpha(theme.palette.error.main, 0.08),
+                  },
+                }}
               >
                 <DeleteIcon fontSize="small" />
               </IconButton>
@@ -247,7 +268,7 @@ const ClassificationList = ({ obj }: ClassificationListProps) => {
             key={`origin_${name}`}
             sx={{
               border: 1,
-              borderColor: "divider",
+              borderColor: (theme) => alpha(theme.palette.primary.main, 0.2),
               borderRadius: 1.5,
               overflow: "hidden",
               flexShrink: 0,
@@ -261,7 +282,7 @@ const ClassificationList = ({ obj }: ClassificationListProps) => {
                 gap: 1,
                 px: 1.5,
                 py: 0.75,
-                bgcolor: "action.hover",
+                bgcolor: (theme) => alpha(theme.palette.primary.main, 0.08),
               }}
             >
               <Typography
@@ -276,7 +297,7 @@ const ClassificationList = ({ obj }: ClassificationListProps) => {
                 {name === "Human" ? "Added by users" : name}
               </Typography>
               {grouped[name]?.some((c: any) => c.ml) && (
-                <Typography variant="caption" color="text.secondary">
+                <Typography variant="caption" sx={{ color: "primary.main" }}>
                   ML classifier
                 </Typography>
               )}
