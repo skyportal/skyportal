@@ -782,7 +782,7 @@ class WENDELSTEINAPI(FollowUpAPI):
                 "dither_size": {
                     "title": "Dither size",
                     "type": "number",
-                    "default": 275,
+                    "default": 120,
                 },
                 "autofocus": {
                     "title": "Autofocus after the slew",
