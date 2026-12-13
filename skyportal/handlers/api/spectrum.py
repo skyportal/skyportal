@@ -146,6 +146,21 @@ async def find_identical_spectrum(session, spec):
     )
 
 
+async def first_invalid_user_id(session, user_or_token, user_ids):
+    if not user_ids:
+        return None
+    found = set(
+        (
+            await session.scalars(
+                User.select(user_or_token, columns=[User.id]).where(
+                    User.id.in_(user_ids)
+                )
+            )
+        ).all()
+    )
+    return next((user_id for user_id in user_ids if user_id not in found), None)
+
+
 async def post_spectrum(data, user_id, session):
     """Post spectrum to database.
     data: dict
@@ -174,12 +189,11 @@ async def post_spectrum(data, user_id, session):
         raise ValueError(
             "When specifying an external PI, at least one valid user must be provided as a PI point of contact via the 'pi' parameter."
         )
+    invalid_id = await first_invalid_user_id(session, user, pi_ids)
+    if invalid_id is not None:
+        raise ValueError(f"Invalid pi ID: {invalid_id}.")
     for pi_id in pi_ids:
-        pi = await session.scalar(User.select(user).where(User.id == pi_id))
-        if pi is None:
-            raise ValueError(f"Invalid pi ID: {pi_id}.")
-        pi_association = SpectrumPI(external_pi=external_pi, user_id=pi.id)
-        pis.append(pi_association)
+        pis.append(SpectrumPI(external_pi=external_pi, user_id=pi_id))
 
     reducers = []
     external_reducer = data.pop("external_reducer", None)
@@ -188,14 +202,13 @@ async def post_spectrum(data, user_id, session):
         raise ValueError(
             "When specifying an external reducer, at least one valid user must be provided as a reducer point of contact via the 'reduced_by' parameter."
         )
+    invalid_id = await first_invalid_user_id(session, user, reducer_ids)
+    if invalid_id is not None:
+        raise ValueError(f"Invalid reducer ID: {invalid_id}.")
     for reducer_id in reducer_ids:
-        reducer = await session.scalar(User.select(user).where(User.id == reducer_id))
-        if reducer is None:
-            raise ValueError(f"Invalid reducer ID: {reducer_id}.")
-        reducer_association = SpectrumReducer(
-            external_reducer=external_reducer, user_id=reducer.id
+        reducers.append(
+            SpectrumReducer(external_reducer=external_reducer, user_id=reducer_id)
         )
-        reducers.append(reducer_association)
 
     observers = []
     external_observer = data.pop("external_observer", None)
@@ -204,14 +217,13 @@ async def post_spectrum(data, user_id, session):
         raise ValueError(
             "When specifying an external observer, at least one valid user must be provided as an observer point of contact via the 'observed_by' parameter."
         )
+    invalid_id = await first_invalid_user_id(session, user, observer_ids)
+    if invalid_id is not None:
+        raise ValueError(f"Invalid observer ID: {invalid_id}.")
     for observer_id in observer_ids:
-        observer = await session.scalar(User.select(user).where(User.id == observer_id))
-        if observer is None:
-            raise ValueError(f"Invalid observer ID: {observer_id}.")
-        observer_association = SpectrumObserver(
-            external_observer=external_observer, user_id=observer.id
+        observers.append(
+            SpectrumObserver(external_observer=external_observer, user_id=observer_id)
         )
-        observers.append(observer_association)
 
     group_ids = data.pop("group_ids", None)
     groups_result = await session.scalars(
@@ -1179,14 +1191,11 @@ class SpectrumASCIIFileHandler(BaseHandler, ASCIIHandler):
                 return self.error(
                     "When specifying an external PI, at least one valid user must be provided as a PI point of contact via the 'pi' parameter."
                 )
+            invalid_id = await first_invalid_user_id(session, self.current_user, pi_ids)
+            if invalid_id is not None:
+                return self.error(f"Invalid pi ID: {invalid_id}.")
             for pi_id in pi_ids:
-                pi = await session.scalar(
-                    User.select(self.current_user).where(User.id == pi_id)
-                )
-                if pi is None:
-                    return self.error(f"Invalid pi ID: {pi_id}.")
-                pi_association = SpectrumPI(external_pi=external_pi, user_id=pi.id)
-                pis.append(pi_association)
+                pis.append(SpectrumPI(external_pi=external_pi, user_id=pi_id))
 
             reducers = []
             external_reducer = json.pop("external_reducer", None)
@@ -1195,16 +1204,17 @@ class SpectrumASCIIFileHandler(BaseHandler, ASCIIHandler):
                 return self.error(
                     "When specifying an external reducer, at least one valid user must be provided as a reducer point of contact via the 'reduced_by' parameter."
                 )
+            invalid_id = await first_invalid_user_id(
+                session, self.current_user, reducer_ids
+            )
+            if invalid_id is not None:
+                return self.error(f"Invalid reducer ID: {invalid_id}.")
             for reducer_id in reducer_ids:
-                reducer = await session.scalar(
-                    User.select(self.current_user).where(User.id == reducer_id)
+                reducers.append(
+                    SpectrumReducer(
+                        external_reducer=external_reducer, user_id=reducer_id
+                    )
                 )
-                if reducer is None:
-                    return self.error(f"Invalid reducer ID: {reducer_id}.")
-                reducer_association = SpectrumReducer(
-                    external_reducer=external_reducer, user_id=reducer.id
-                )
-                reducers.append(reducer_association)
 
             observers = []
             external_observer = json.pop("external_observer", None)
@@ -1213,16 +1223,17 @@ class SpectrumASCIIFileHandler(BaseHandler, ASCIIHandler):
                 return self.error(
                     "When specifying an external observer, at least one valid user must be provided as an observer point of contact via the 'observed_by' parameter."
                 )
+            invalid_id = await first_invalid_user_id(
+                session, self.current_user, observer_ids
+            )
+            if invalid_id is not None:
+                return self.error(f"Invalid observer ID: {invalid_id}.")
             for observer_id in observer_ids:
-                observer = await session.scalar(
-                    User.select(self.current_user).where(User.id == observer_id)
+                observers.append(
+                    SpectrumObserver(
+                        external_observer=external_observer, user_id=observer_id
+                    )
                 )
-                if observer is None:
-                    return self.error(f"Invalid observer ID: {observer_id}.")
-                observer_association = SpectrumObserver(
-                    external_observer=external_observer, user_id=observer.id
-                )
-                observers.append(observer_association)
 
             followup_request_id = json.pop("followup_request_id", None)
             if followup_request_id is not None:
