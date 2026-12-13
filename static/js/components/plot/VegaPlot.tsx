@@ -12,6 +12,7 @@ const spec = (
   values: any,
   hasStyle: boolean,
   style: any,
+  limitOpacity: number,
 ) => {
   // Baked into the spec as a literal, so it has to be read when the spec is
   // built. Read once at module load it freezes at page-load time, and a night
@@ -222,7 +223,7 @@ const spec = (
           type: "nominal",
         },
         opacity: {
-          condition: { selection: "filterLimitingMags", value: 0.3 },
+          condition: { selection: "filterLimitingMags", value: limitOpacity },
           value: 0,
         },
       },
@@ -313,6 +314,7 @@ const VegaPlot = React.memo((props: VegaPlotProps) => {
           values,
           hasStyle,
           style,
+          theme.palette.mode === "dark" ? 0.5 : 0.3,
         ),
         {
           actions: false,
@@ -363,6 +365,7 @@ const VegaPlot = React.memo((props: VegaPlotProps) => {
     theme.palette.text.primary,
     theme.palette.text.secondary,
     theme.palette.divider,
+    theme.palette.mode,
   ]);
 
   return <div style={style || {}} ref={containerRef} />;

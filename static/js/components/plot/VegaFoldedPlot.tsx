@@ -10,6 +10,7 @@ const spec = (
   titleFontSize: any,
   labelFontSize: any,
   values: any,
+  limitOpacity: number,
 ) => {
   const specJSON: any = {
     $schema: "https://vega.github.io/schema/vega-lite/v6.2.0.json",
@@ -188,7 +189,7 @@ const spec = (
             type: "nominal",
           },
           opacity: {
-            condition: { selection: "filterLimitingMags", value: 0.3 },
+            condition: { selection: "filterLimitingMags", value: limitOpacity },
             value: 0,
           },
         },
@@ -253,6 +254,7 @@ const VegaFoldedPlot = React.memo((props: VegaFoldedPlotProps) => {
           theme.plotFontSizes.titleFontSize,
           theme.plotFontSizes.labelFontSize,
           values,
+          theme.palette.mode === "dark" ? 0.5 : 0.3,
         ),
         {
           actions: false,
@@ -298,6 +300,7 @@ const VegaFoldedPlot = React.memo((props: VegaFoldedPlotProps) => {
     theme.palette.text.primary,
     theme.palette.text.secondary,
     theme.palette.divider,
+    theme.palette.mode,
   ]);
 
   return <div ref={containerRef} />;
