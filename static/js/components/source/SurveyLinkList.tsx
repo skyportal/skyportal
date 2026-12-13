@@ -129,7 +129,7 @@ const SurveyLinkList = ({ ra, dec, id }: SurveyLinkListProps) => {
     <div className={styles.SurveyLinkList}>
       <SurveyLink
         name="ACROSS"
-        url={`https://app.across.sciencecloud.nasa.gov/visibility-calculator?ra=${ra}&dec=${dec}&date_range_begin=${encodeURIComponent(
+        url={`https://science.data.nasa.gov/across/app/visibility-calculator?ra=${ra}&dec=${dec}&date_range_begin=${encodeURIComponent(
           acrossBegin,
         )}&date_range_end=${encodeURIComponent(acrossEnd)}`}
       />
