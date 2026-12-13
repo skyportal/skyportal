@@ -67,7 +67,7 @@ worth listing are those that poll for something you do not use.
 | `gcn_crossmatch`                   | Crossmatches GCN alerts against sources, see [GCN crossmatch](gcn_crossmatch)           | Not started without `gcn_crossmatch.enabled`      |
 | `ep_service`                       | Ingests candidates from the proprietary Einstein Probe feed                             | Not started without `einstein_probe.enabled`      |
 | `scout_service`                    | Consumes the JPL Scout NEO ToO Kafka stream                                             | Not started without `scout.topic`                 |
-| `neofixer_service`                 | Polls NEOFixer target lists and annotates solar system objects                          | Idles without `neofixer.enabled`                  |
+| `neofixer_service`                 | Polls NEOFixer target lists and annotates solar system objects                          | Not started without `neofixer.enabled`            |
 | `paper_corner`                     | Refreshes ADS paper matches for sources ingested from TNS                               | No ADS token configured                           |
 | `tess_sector`                      | Loads TESS sector footprints and annotates coverage                                     | Idles without `tess.enabled`                      |
 | `mast_retrieval`                   | Adds new JWST and HST spectra from MAST to the saved sources they target                | Idles without `mast.enabled`                      |
