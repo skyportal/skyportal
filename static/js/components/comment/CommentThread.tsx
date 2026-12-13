@@ -2,8 +2,7 @@ import { useGetProfileQuery } from "../../ducks/profile";
 import { useEffect, useRef, useState } from "react";
 
 import { alpha, type Theme } from "@mui/material/styles";
-import FormControlLabel from "@mui/material/FormControlLabel";
-import Checkbox from "@mui/material/Checkbox";
+import Chip from "@mui/material/Chip";
 import Box from "@mui/material/Box";
 import Skeleton from "@mui/material/Skeleton";
 
@@ -476,80 +475,46 @@ const CommentThread = ({
           sx={{
             display: "flex",
             justifyContent: "flex-end",
-            gap: "0.75rem",
-            padding: "0 0.75rem",
-            "& .MuiFormControlLabel-root": { margin: 0, gap: "0.25rem" },
-            "& .MuiCheckbox-root": { padding: "0.125rem" },
+            gap: 0.75,
+            padding: "0.25rem 0.75rem",
           }}
         >
           {onMergeLinkedChange && (
-            <FormControlLabel
-              label={
-                <Box
-                  component="span"
-                  sx={{ fontSize: "0.75rem", color: "text.secondary" }}
-                >
-                  Matching sources&apos; comments
-                </Box>
-              }
-              control={
-                <Checkbox
-                  color="primary"
-                  size="small"
-                  onChange={(event) =>
-                    onMergeLinkedChange(event.target.checked)
-                  }
-                  checked={mergeLinked}
-                />
-              }
+            <Chip
+              size="small"
+              variant="outlined"
+              color={mergeLinked ? "primary" : "default"}
+              aria-pressed={mergeLinked}
+              label="Matching sources' comments"
+              onClick={() => onMergeLinkedChange(!mergeLinked)}
+              sx={{
+                fontSize: "0.75rem",
+                ...(mergeLinked && {
+                  bgcolor: (theme: Theme) =>
+                    alpha(theme.palette.primary.main, 0.12),
+                }),
+              }}
             />
           )}
           {botComments > 0 && (
-            <FormControlLabel
+            <Chip
+              size="small"
+              variant="outlined"
+              color={includeBots ? "primary" : "default"}
+              aria-pressed={Boolean(includeBots)}
               label={
-                <Box
-                  component="span"
-                  sx={{
-                    display: "inline-flex",
-                    alignItems: "center",
-                    gap: 0.5,
-                    fontSize: "0.75rem",
-                    color: "text.secondary",
-                  }}
-                >
-                  <span>Include bots</span>
-                  <Box
-                    component="span"
-                    sx={(theme: Theme) => ({
-                      minWidth: 18,
-                      px: 0.5,
-                      borderRadius: 9,
-                      textAlign: "center",
-                      fontSize: "0.7rem",
-                      fontWeight: 600,
-                      lineHeight: "18px",
-                      color: includeBots
-                        ? "primary.contrastText"
-                        : "primary.main",
-                      bgcolor: includeBots
-                        ? "primary.main"
-                        : alpha(theme.palette.primary.main, 0.12),
-                      transition: "background-color 150ms, color 150ms",
-                    })}
-                  >
-                    {botComments}
-                  </Box>
-                </Box>
+                <>
+                  <span>Include bots</span> <strong>{botComments}</strong>
+                </>
               }
-              control={
-                <Checkbox
-                  color="primary"
-                  size="small"
-                  onChange={(event) => setIncludeBots(event.target.checked)}
-                  checked={includeBots || false}
-                  {...({ title: "Include Bots?", type: "checkbox" } as any)}
-                />
-              }
+              onClick={() => setIncludeBots(!includeBots)}
+              sx={{
+                fontSize: "0.75rem",
+                ...(includeBots && {
+                  bgcolor: (theme: Theme) =>
+                    alpha(theme.palette.primary.main, 0.12),
+                }),
+              }}
             />
           )}
         </Box>

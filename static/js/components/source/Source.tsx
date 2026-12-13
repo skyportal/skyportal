@@ -476,31 +476,9 @@ const SourceContent = ({ source }: SourceContentProps) => {
             order: { xs: 7, md: 5, lg: !downLg && !rightPanelVisible ? 5 : 4 },
           }}
         >
-          <Accordion
-            defaultExpanded
-            disableGutters
-            className={classes.flexColumn}
-          >
-            <AccordionSummary
-              expandIcon={<ExpandMoreIcon />}
-              aria-controls="gcnNotes-content"
-              id="gcnNotes-header"
-            >
-              <Typography className={classes.accordionHeading}>
-                GCN Notes
-              </Typography>
-            </AccordionSummary>
-            <AccordionDetails
-              style={{
-                padding: 0,
-                display: "flex",
-                flexDirection: "column",
-                minHeight: downLarge || isRightPanelVisible ? "30vh" : "40vh",
-              }}
-            >
-              <GcnNotesTable gcnNotes={source.gcn_notes} />
-            </AccordionDetails>
-          </Accordion>
+          <Paper className={classes.flexColumn}>
+            <GcnNotesTable title="GCN Notes" gcnNotes={source.gcn_notes} />
+          </Paper>
         </Grid>
       )}
       {!isReadOnly && commentPanel.inline && (

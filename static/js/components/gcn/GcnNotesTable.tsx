@@ -72,9 +72,14 @@ const columns: any[] = [
 interface GcnNotesTableProps {
   gcnNotes: any[];
   canExpand?: boolean;
+  title?: string;
 }
 
-const GcnNotesTable = ({ gcnNotes, canExpand = true }: GcnNotesTableProps) => {
+const GcnNotesTable = ({
+  gcnNotes,
+  canExpand = true,
+  title = "",
+}: GcnNotesTableProps) => {
   const { classes } = useStyles();
 
   const [openGCNNotes, setOpenGCNNotes] = useState(false);
@@ -89,7 +94,7 @@ const GcnNotesTable = ({ gcnNotes, canExpand = true }: GcnNotesTableProps) => {
   });
 
   const CustomToolbar = () => (
-    <DataGridToolbar showQuickFilter={false}>
+    <DataGridToolbar title={title} showQuickFilter={false}>
       {canExpand && (
         <IconButton
           name="expand_annotations"
@@ -103,12 +108,14 @@ const GcnNotesTable = ({ gcnNotes, canExpand = true }: GcnNotesTableProps) => {
 
   return (
     <div className={classes.container}>
-      <Box
-        sx={{ width: "100%", flex: 1, minHeight: canExpand ? "22rem" : "78vh" }}
-      >
+      <Box sx={{ width: "100%", flex: 1, minHeight: canExpand ? 0 : "78vh" }}>
         <StyledDataGrid
           columns={columns}
           rows={tableData}
+          initialState={{
+            pagination: { paginationModel: { pageSize: canExpand ? 5 : 25 } },
+          }}
+          pageSizeOptions={[5, 25, 50, 100]}
           slots={{ toolbar: CustomToolbar }}
           showToolbar
         />
