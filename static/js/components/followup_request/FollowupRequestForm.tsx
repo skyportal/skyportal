@@ -95,6 +95,9 @@ const followupTemplates = {
   FieldTemplate: FollowupFieldTemplate,
 };
 
+// A required choice like a science case must not preselect its first option.
+const defaultFormStateBehavior = { constAsDefaults: "skipOneOf" } as const;
+
 const FIELDS =
   "& form.rjsf > .rjsf-field-object > .MuiFormControl-root > .MuiGrid-container";
 const ITEM_FIELDS =
@@ -434,6 +437,7 @@ const FollowupRequestForm = ({
           uiSchema={uiSchema}
           templates={followupTemplates}
           fields={localeSafeFields}
+          experimental_defaultFormStateBehavior={defaultFormStateBehavior}
           customValidate={validate}
           onSubmit={handleSubmit}
           disabled={isSubmitting}
