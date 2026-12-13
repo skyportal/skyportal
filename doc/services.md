@@ -70,7 +70,7 @@ worth listing are those that poll for something you do not use.
 | `neofixer_service`                 | Polls NEOFixer target lists and annotates solar system objects                          | Not started without `neofixer.enabled`            |
 | `paper_corner`                     | Refreshes ADS paper matches for sources ingested from TNS                               | No ADS token configured                           |
 | `tess_sector`                      | Loads TESS sector footprints and annotates coverage                                     | Not started without `tess.enabled`                |
-| `mast_retrieval`                   | Adds new JWST and HST spectra from MAST to the saved sources they target                | Idles without `mast.enabled`                      |
+| `mast_retrieval`                   | Adds new JWST and HST spectra from MAST to the saved sources they target                | Not started without `mast.enabled`                |
 | `broker_ingest`                    | Runs the ingestion loop of each active broker, see [broker ingestion](broker_ingestion) | Not started without `brokers.ingest_enabled`      |
 | `hermes_skyportal_sync`            | Consumes the Hermes Kafka topic into sources and photometry                             | Not started without `app.hermes.sync.bot_user_id` |
 | `pdl_service`                      | Watches a PDL receiver directory and ingests earthquake QuakeML                         | Not started without `pdl.enabled`                 |
