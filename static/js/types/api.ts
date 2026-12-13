@@ -31693,6 +31693,7 @@ export interface components {
             /** @description Name of target for observation */
             target_name?: string | null;
             processed_fraction: number;
+            processed_quadrants?: number[] | null;
             /** @description Unique object identifier. */
             id?: number;
             /** @description Geometric estimate for rows without measured airmass. */
@@ -31738,6 +31739,7 @@ export interface components {
             /** @description Name of target for observation */
             target_name?: string | null;
             processed_fraction: number;
+            processed_quadrants?: number[] | null;
         };
         SingleExecutedObservationNoID: {
             /** @enum {string} */

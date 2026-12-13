@@ -67,7 +67,7 @@ from ...models import (
 from ...models.schema import ObservationExternalAPIHandlerPost
 from ...utils.cache import Cache, cache_folder
 from ...utils.calculations import airmass_from_altitude
-from ...utils.observation_plan import combine_healpix_tuples
+from ...utils.observation_plan import combine_healpix_tuples, remove_missing_quadrants
 from ...utils.parse import str_to_bool
 from ...utils.simsurvey import (
     get_simsurvey_parameters,
@@ -311,6 +311,7 @@ def add_observations(instrument_id, obstable, *, atomic=False):
                             exposure_time=int(row["exposure_time"]),
                             filt=row["filter"],
                             processed_fraction=float(row["processed_fraction"]),
+                            processed_quadrants=row.get("processed_quadrants"),
                             target_name=row["target_name"],
                         )
                     )
@@ -365,8 +366,9 @@ async def _coverage_stats_python(
         )
 
     t0 = time.time()
-    instrument_field_tuples_result = await session.execute(
+    field_tiles_result = await session.execute(
         sa.select(
+            InstrumentFieldTile.instrument_field_id,
             InstrumentFieldTile.healpix.lower,
             InstrumentFieldTile.healpix.upper,
         )
@@ -378,7 +380,61 @@ async def _coverage_stats_python(
         .order_by(InstrumentFieldTile.healpix.lower)
         .distinct()
     )
-    instrument_field_tuples = instrument_field_tuples_result.all()
+    field_tiles = field_tiles_result.all()
+
+    processed = {}
+    if "processed_quadrants" in obs_subquery.c:
+        quadrants_result = await session.execute(
+            sa.select(
+                obs_subquery.c.instrument_field_id,
+                obs_subquery.c.processed_quadrants,
+            )
+        )
+        for field_id, quadrants in quadrants_result:
+            known = processed.get(field_id, set())
+            processed[field_id] = (
+                None if quadrants is None or known is None else known | set(quadrants)
+            )
+    unprocessed = defaultdict(list)
+    for field_id, quadrants in processed.items():
+        if quadrants is not None and len(quadrants) < 64:
+            unprocessed[tuple(sorted(set(range(64)) - quadrants))].append(field_id)
+    trimmed = {field_id for ids in unprocessed.values() for field_id in ids}
+
+    instrument_field_tuples = [
+        (lower, upper)
+        for field_id, lower, upper in field_tiles
+        if field_id not in trimmed
+    ]
+    if trimmed:
+        from mocpy import MOC
+
+        fields_result = await session.execute(
+            sa.select(
+                InstrumentField.id, InstrumentField.ra, InstrumentField.dec
+            ).where(InstrumentField.id.in_(trimmed))
+        )
+        coords = {field_id: (ra, dec) for field_id, ra, dec in fields_result}
+        ranges = defaultdict(list)
+        for field_id, lower, upper in field_tiles:
+            if field_id in trimmed:
+                ranges[field_id].append((lower, upper))
+        for quadrants, ids in unprocessed.items():
+            ids = [field_id for field_id in ids if field_id in ranges]
+            if not ids:
+                continue
+            mocs = remove_missing_quadrants(
+                [MOC.from_depth29_ranges(10, np.array(ranges[i])) for i in ids],
+                [coords[i][0] for i in ids],
+                [coords[i][1] for i in ids],
+                list(quadrants),
+            )
+            instrument_field_tuples += [
+                (int(lower), int(upper))
+                for moc in mocs
+                for lower, upper in moc.to_depth29_ranges
+            ]
+        instrument_field_tuples.sort()
 
     field_lower_bounds = np.array([f[0] for f in instrument_field_tuples])
     field_upper_bounds = np.array([f[1] for f in instrument_field_tuples])
