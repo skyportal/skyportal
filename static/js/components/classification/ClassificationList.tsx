@@ -1,6 +1,5 @@
 import { useGetProfileQuery } from "../../ducks/profile";
 import { useEffect, useState } from "react";
-import { makeStyles } from "tss-react/mui";
 import DeleteIcon from "@mui/icons-material/Delete";
 import Tooltip from "@mui/material/Tooltip";
 import Chip from "@mui/material/Chip";
@@ -10,6 +9,8 @@ import Box from "@mui/material/Box";
 import IconButton from "@mui/material/IconButton";
 import Typography from "@mui/material/Typography";
 import { alpha } from "@mui/material/styles";
+import FormControlLabel from "@mui/material/FormControlLabel";
+import Switch from "@mui/material/Switch";
 import { showNotification } from "baselayer/components/Notifications";
 
 import dayjs from "dayjs";
@@ -27,35 +28,15 @@ import { useAppDispatch } from "../../types/hooks";
 dayjs.extend(relativeTime);
 dayjs.extend(utc);
 
-const useStyles = makeStyles()((theme) => ({
-  block: {
-    border: `1px solid ${alpha(theme.palette.primary.main, 0.2)}`,
-    borderRadius: Number(theme.shape.borderRadius) * 1.5,
-    overflow: "hidden",
-    flexShrink: 0,
-  },
-  blockHeader: {
-    display: "flex",
-    alignItems: "baseline",
-    justifyContent: "space-between",
-    gap: theme.spacing(1),
-    padding: theme.spacing(0.75, 1.5),
-    backgroundColor: alpha(theme.palette.primary.main, 0.08),
-  },
-}));
-
 interface ClassificationListProps {
   obj: any;
-  hideML?: boolean;
   readOnly?: boolean;
 }
 
 const ClassificationList = ({
   obj,
-  hideML = false,
   readOnly = false,
 }: ClassificationListProps) => {
-  const { classes } = useStyles();
   const dispatch = useAppDispatch();
   const { data: taxonomyList = [] } = useGetTaxonomiesQuery();
   const [deleteClassificationMutation] = useDeleteClassificationMutation();
@@ -72,6 +53,11 @@ const ClassificationList = ({
   )[0];
   // const acls = useGetProfileQuery().data?.acls;
   let { classifications } = obj;
+  const [hideML, setHideML] = useState(false);
+  const hideMLPreference = userProfile?.preferences?.["hideMLClassifications"];
+  useEffect(() => {
+    setHideML(Boolean(hideMLPreference));
+  }, [hideMLPreference]);
   useEffect(() => {
     if (
       currentGroupUser?.admin !== undefined &&
@@ -175,9 +161,11 @@ const ClassificationList = ({
           >
             <Typography
               variant="caption"
-              color="text.secondary"
               component="div"
-              sx={{ "& > span + span::before": { content: '" · "' } }}
+              sx={{
+                color: "text.secondary",
+                "& > span + span::before": { content: '" · "' },
+              }}
             >
               <span>{author_name}</span>
               <span>{dayjs().to(dayjs.utc(`${created_at}Z`))}</span>
@@ -258,7 +246,8 @@ const ClassificationList = ({
     );
   };
 
-  const grouped: Record<string, any[]> = {};
+  const hasML = classifications.some((c: any) => c.ml);
+  const grouped: Record<string, any[]> = { Human: [] };
   sorted_classifications.forEach((c: any) => {
     const key = c.origin || (c.ml ? "ML" : "Human");
     (grouped[key] = grouped[key] || []).push(c);
@@ -269,45 +258,91 @@ const ClassificationList = ({
 
   return (
     <Box sx={{ display: "flex", flexDirection: "column", gap: 1 }}>
-      {groupNames.length > 0 && (
-        <Box
-          sx={{
-            maxHeight: 420,
-            overflowY: "auto",
-            display: "flex",
-            flexDirection: "column",
-            gap: 1,
-          }}
-        >
-          {groupNames.map((name) => (
-            <Box key={`origin_${name}`} className={classes.block}>
-              <Box className={classes.blockHeader}>
-                <Typography
-                  variant="body2"
+      <Box
+        sx={{
+          maxHeight: 420,
+          overflowY: "auto",
+          display: "flex",
+          flexDirection: "column",
+          gap: 1,
+        }}
+      >
+        {groupNames.map((name) => (
+          <Box
+            key={`origin_${name}`}
+            sx={{
+              border: 1,
+              borderColor: (theme) => alpha(theme.palette.primary.main, 0.2),
+              borderRadius: 1.5,
+              overflow: "hidden",
+              flexShrink: 0,
+            }}
+          >
+            <Box
+              sx={{
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "space-between",
+                gap: 1,
+                px: 1.5,
+                minHeight: 34,
+                bgcolor: (theme) => alpha(theme.palette.primary.main, 0.08),
+              }}
+            >
+              <Typography
+                variant="body2"
+                sx={{
+                  fontWeight: 600,
+                  color:
+                    classifications_classes?.["origin"]?.[name] ||
+                    "text.primary",
+                }}
+              >
+                {name === "Human" ? "Added by users" : name}
+              </Typography>
+              {name === "Human" && hasML && (
+                <FormControlLabel
+                  label="Show ML"
+                  labelPlacement="start"
                   sx={{
-                    fontWeight: 600,
-                    color:
-                      classifications_classes?.["origin"]?.[name] ||
-                      "text.primary",
+                    mr: -0.5,
+                    "& .MuiFormControlLabel-label": {
+                      typography: "caption",
+                      color: "text.secondary",
+                    },
                   }}
-                >
-                  {name === "Human" ? "Added by users" : name}
+                  control={
+                    <Switch
+                      size="small"
+                      checked={!hideML}
+                      onChange={(event) => setHideML(!event.target.checked)}
+                    />
+                  }
+                />
+              )}
+              {grouped[name]?.some((c: any) => c.ml) && (
+                <Typography variant="caption" sx={{ color: "primary.main" }}>
+                  ML classifier
                 </Typography>
-                {grouped[name]?.some((c: any) => c.ml) && (
-                  <Typography variant="caption" sx={{ color: "primary.main" }}>
-                    ML classifier
-                  </Typography>
-                )}
-              </Box>
+              )}
+            </Box>
+            {grouped[name]?.length ? (
               <List dense disablePadding>
-                {(grouped[name] ?? []).map((c: any, index: number) =>
+                {grouped[name]?.map((c: any, index: number) =>
                   renderClassification(c, index),
                 )}
               </List>
-            </Box>
-          ))}
-        </Box>
-      )}
+            ) : (
+              <Typography
+                variant="body2"
+                sx={{ px: 1.5, py: 1, color: "text.secondary" }}
+              >
+                No classifications yet
+              </Typography>
+            )}
+          </Box>
+        ))}
+      </Box>
       <ConfirmDeletionDialog
         deleteFunction={deleteClassification}
         dialogOpen={dialogOpen}
@@ -315,15 +350,22 @@ const ClassificationList = ({
         resourceName="classification"
       />
       {!readOnly && (
-        <Box className={classes.block}>
-          <Box className={classes.blockHeader}>
-            <Typography variant="body2" sx={{ fontWeight: 600 }}>
-              Add classification
-            </Typography>
-          </Box>
-          <Box sx={{ px: 1.5, pt: 1.5, pb: 1.25 }}>
-            <ClassificationForm obj_id={obj.id} taxonomyList={taxonomyList} />
-          </Box>
+        <Box
+          sx={{
+            mt: 1,
+            p: 1.5,
+            border: "1px dashed",
+            borderColor: (theme) => alpha(theme.palette.primary.main, 0.45),
+            borderRadius: 1.5,
+          }}
+        >
+          <Typography
+            variant="body2"
+            sx={{ fontWeight: 600, color: "primary.main", mb: 1.5 }}
+          >
+            Add classification
+          </Typography>
+          <ClassificationForm obj_id={obj.id} taxonomyList={taxonomyList} />
         </Box>
       )}
     </Box>

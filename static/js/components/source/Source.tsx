@@ -23,8 +23,6 @@ import AccordionSummary from "@mui/material/AccordionSummary";
 import AccordionDetails from "@mui/material/AccordionDetails";
 import ExpandMoreIcon from "@mui/icons-material/ExpandMore";
 import Typography from "@mui/material/Typography";
-import FormControlLabel from "@mui/material/FormControlLabel";
-import Switch from "@mui/material/Switch";
 
 import CircularProgress from "@mui/material/CircularProgress";
 import Menu from "@mui/material/Menu";
@@ -363,11 +361,6 @@ const SourceContent = ({ source }: SourceContentProps) => {
   );
   const closePhotometryTable = useCallback(() => setShowPhotometry(false), []);
   const [rightPanelVisible, setRightPanelVisible] = useState(true);
-  const [hideMLClassifications, setHideMLClassifications] = useState(false);
-  const hideMLPreference = currentUser?.preferences?.["hideMLClassifications"];
-  useEffect(() => {
-    setHideMLClassifications(Boolean(hideMLPreference));
-  }, [hideMLPreference]);
   const [analysisDialogOpen, setAnalysisDialogOpen] = useState(false);
   const commentPanel = useCommentPanel();
   useCommentTarget(isReadOnly ? null : { type: "source", id: source.id });
@@ -539,43 +532,13 @@ const SourceContent = ({ source }: SourceContentProps) => {
           <AccordionSummary
             expandIcon={<ExpandMoreIcon />}
             aria-controls="classifications-content"
-            sx={{ "& .MuiAccordionSummary-content": { alignItems: "center" } }}
           >
             <Typography className={classes.accordionHeading}>
               Classifications
             </Typography>
-            {source.classifications?.some((c: any) => c.ml) && (
-              <FormControlLabel
-                label="Show ML"
-                labelPlacement="start"
-                onClick={(event) => event.stopPropagation()}
-                onFocus={(event) => event.stopPropagation()}
-                sx={{
-                  ml: "auto",
-                  mr: 1,
-                  "& .MuiFormControlLabel-label": {
-                    fontSize: "0.875rem",
-                    color: "text.secondary",
-                  },
-                }}
-                control={
-                  <Switch
-                    size="small"
-                    checked={!hideMLClassifications}
-                    onChange={(event) =>
-                      setHideMLClassifications(!event.target.checked)
-                    }
-                  />
-                }
-              />
-            )}
           </AccordionSummary>
           <AccordionDetails>
-            <ClassificationList
-              obj={source}
-              hideML={hideMLClassifications}
-              readOnly={isReadOnly}
-            />
+            <ClassificationList obj={source} readOnly={isReadOnly} />
           </AccordionDetails>
         </Accordion>
       </Grid>
