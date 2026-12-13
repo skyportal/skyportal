@@ -350,19 +350,8 @@ const ClassificationList = ({
         resourceName="classification"
       />
       {!readOnly && (
-        <Box
-          sx={{
-            mt: 1,
-            p: 1.5,
-            border: "1px dashed",
-            borderColor: (theme) => alpha(theme.palette.primary.main, 0.45),
-            borderRadius: 1.5,
-          }}
-        >
-          <Typography
-            variant="body2"
-            sx={{ fontWeight: 600, color: "primary.main", mb: 1.5 }}
-          >
+        <Box sx={{ mt: 1, pt: 2, borderTop: 1, borderColor: "divider" }}>
+          <Typography variant="subtitle2" sx={{ mb: 1.5 }}>
             Add classification
           </Typography>
           <ClassificationForm obj_id={obj.id} taxonomyList={taxonomyList} />

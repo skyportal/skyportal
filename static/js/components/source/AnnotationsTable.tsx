@@ -253,27 +253,20 @@ const AnnotationsTable = ({
 
   if (tableData.length === 0 && canExpand) {
     return (
-      <Box sx={{ px: 1, pt: 1.5 }}>
-        {title && (
-          <Typography variant="h6" sx={{ ml: 1 }}>
-            {title}
-          </Typography>
-        )}
-        <Box
-          sx={{
-            mt: 1,
-            py: 1.5,
-            border: 1,
-            borderColor: "divider",
-            borderRadius: 1.5,
-            bgcolor: "action.hover",
-            textAlign: "center",
-          }}
-        >
-          <Typography variant="body2" sx={{ color: "text.secondary" }}>
-            No annotations yet
-          </Typography>
-        </Box>
+      <Box
+        sx={{
+          px: 2,
+          pt: 2,
+          pb: 1,
+          display: "flex",
+          flexDirection: "column",
+          gap: 1.5,
+        }}
+      >
+        {title && <Typography sx={{ fontSize: "1.25rem" }}>{title}</Typography>}
+        <Typography variant="body2" sx={{ color: "text.secondary" }}>
+          No annotations for this source
+        </Typography>
       </Box>
     );
   }
