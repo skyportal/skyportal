@@ -66,7 +66,7 @@ worth listing are those that poll for something you do not use.
 | `gcn_service`                      | Consumes GCN Kafka notices                                                              | Not started without the GCN credentials           |
 | `gcn_crossmatch`                   | Crossmatches GCN alerts against sources, see [GCN crossmatch](gcn_crossmatch)           | Not started without `gcn_crossmatch.enabled`      |
 | `ep_service`                       | Ingests candidates from the proprietary Einstein Probe feed                             | Not started without `einstein_probe.enabled`      |
-| `scout_service`                    | Consumes the JPL Scout NEO ToO Kafka stream                                             | Idles without `scout.*`                           |
+| `scout_service`                    | Consumes the JPL Scout NEO ToO Kafka stream                                             | Not started without `scout.topic`                 |
 | `neofixer_service`                 | Polls NEOFixer target lists and annotates solar system objects                          | Idles without `neofixer.enabled`                  |
 | `paper_corner`                     | Refreshes ADS paper matches for sources ingested from TNS                               | No ADS token configured                           |
 | `tess_sector`                      | Loads TESS sector footprints and annotates coverage                                     | Idles without `tess.enabled`                      |
