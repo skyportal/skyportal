@@ -254,8 +254,13 @@ const CommentThread = ({
     );
   }
 
+  let hiddenBotComments = 0;
   if (!includeBots && !channel) {
-    comments = comments?.filter((comment: any) => comment.bot === false);
+    const humanComments = comments.filter(
+      (comment: any) => comment.bot === false,
+    );
+    hiddenBotComments = comments.length - humanComments.length;
+    comments = humanComments;
   }
 
   comments = [...comments].sort((a: any, b: any) =>
@@ -358,9 +363,36 @@ const CommentThread = ({
               color: "text.secondary",
             }}
           >
-            {channel && !pinned
-              ? "This conversation is only kept once a message is sent."
-              : "No comment yet."}
+            {channel && !pinned ? (
+              "This conversation is only kept once a message is sent."
+            ) : hiddenBotComments > 0 ? (
+              <>
+                {"No comment yet. "}
+                <Box
+                  component="button"
+                  type="button"
+                  onClick={() => setIncludeBots(true)}
+                  sx={{
+                    border: 0,
+                    p: 0,
+                    bgcolor: "transparent",
+                    font: "inherit",
+                    color: "text.primary",
+                    cursor: "pointer",
+                    transition: "color 150ms",
+                    "&:hover": { color: "primary.main" },
+                  }}
+                >
+                  {`Show ${hiddenBotComments} bot comment${
+                    hiddenBotComments > 1 ? "s" : ""
+                  }`}
+                </Box>
+              </>
+            ) : includeBots ? (
+              "No comment yet."
+            ) : (
+              "No comment or bot comment yet."
+            )}
           </Box>
         )}
         {comments?.map(

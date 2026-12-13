@@ -110,7 +110,7 @@ const SourceAnnotationButtons = ({ source }: SourceAnnotationButtonsProps) => {
       sx={(theme) => ({
         ...softButtonsSx(theme),
         display: "grid",
-        gridTemplateColumns: "repeat(auto-fill, minmax(104px, 1fr))",
+        gridTemplateColumns: "repeat(auto-fill, minmax(80px, 1fr))",
         gap: 0.75,
         "& .MuiButton-sizeSmall": {
           width: "100%",
@@ -158,7 +158,7 @@ const SourceAnnotationButtons = ({ source }: SourceAnnotationButtonsProps) => {
           type="submit"
           data-testid={`wiseRequest_${source.id}`}
         >
-          WISE Colors
+          WISE
         </Button>
       )}
       {isSubmittingAnnotationQuasar === source.id ? (
@@ -175,7 +175,7 @@ const SourceAnnotationButtons = ({ source }: SourceAnnotationButtonsProps) => {
           type="submit"
           data-testid={`quasarRequest_${source.id}`}
         >
-          Million Quasar
+          Milliquas
         </Button>
       )}
       {isSubmittingAnnotationGalex === source.id ? (
@@ -209,7 +209,7 @@ const SourceAnnotationButtons = ({ source }: SourceAnnotationButtonsProps) => {
           type="submit"
           data-testid={`photozRequest_${source.id}`}
         >
-          Photoz LS DR10
+          LS DR10
         </Button>
       )}
       {isSubmittingAnnotationPhotozDesi === source.id ? (
