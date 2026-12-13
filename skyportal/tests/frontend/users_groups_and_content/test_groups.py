@@ -253,7 +253,7 @@ def test_edit_group_toggle_auto_accept(
 ):
     page.goto(f"/become_user/{super_admin_user.id}")
     page.goto(f"/group/{public_group.id}?tab=settings")
-    expect(page.locator("//h5[contains(., 'Group:')]").first).to_be_visible()
+    expect(page.get_by_role("heading", name=public_group.name).first).to_be_visible()
     checkbox = page.locator('//*[@data-testid="editAutoAcceptRequestsCheckbox"]').first
     expect(checkbox).to_be_visible()
     checkbox.click()

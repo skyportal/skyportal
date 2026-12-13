@@ -3,6 +3,7 @@ import { Link, useNavigate, useParams } from "react-router-dom";
 import useTabParam from "../../hooks/useTabParam";
 
 import Box from "@mui/material/Box";
+import Chip from "@mui/material/Chip";
 import Typography from "@mui/material/Typography";
 import Tabs from "@mui/material/Tabs";
 import Tab from "@mui/material/Tab";
@@ -128,14 +129,37 @@ const Group = () => {
           flexWrap: "wrap",
         }}
       >
-        <Box>
-          <Typography variant="h5">
-            <b>Group: </b>
-            {group["name"]}
-            {group["nickname"] ? ` (${group["nickname"]})` : ""}
+        <Box sx={{ py: 0.5 }}>
+          <Typography
+            variant="overline"
+            sx={{
+              color: "text.secondary",
+              lineHeight: 1.5,
+              letterSpacing: 1.2,
+            }}
+          >
+            Group
           </Typography>
+          <Box
+            sx={{
+              display: "flex",
+              alignItems: "center",
+              gap: 1,
+              flexWrap: "wrap",
+            }}
+          >
+            <Typography variant="h5" sx={{ fontWeight: 600, lineHeight: 1.2 }}>
+              {group["name"]}
+            </Typography>
+            {group["nickname"] && group["nickname"] !== group["name"] && (
+              <Chip size="small" variant="outlined" label={group["nickname"]} />
+            )}
+          </Box>
           {group["description"] && (
-            <Typography sx={{ padding: 0.5 }} data-testid="description">
+            <Typography
+              sx={{ color: "text.secondary", mt: 0.5, maxWidth: 720 }}
+              data-testid="description"
+            >
               {group["description"]}
             </Typography>
           )}
