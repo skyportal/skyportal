@@ -7,15 +7,15 @@ import React, { useState } from "react";
 
 import Avatar from "@mui/material/Avatar";
 import Box from "@mui/material/Box";
-import Checkbox from "@mui/material/Checkbox";
 import Chip from "@mui/material/Chip";
 import Dialog from "@mui/material/Dialog";
+import DialogActions from "@mui/material/DialogActions";
 import DialogContent from "@mui/material/DialogContent";
 import DialogTitle from "@mui/material/DialogTitle";
-import FormControlLabel from "@mui/material/FormControlLabel";
 import IconButton from "@mui/material/IconButton";
 import Tooltip from "@mui/material/Tooltip";
 import AddIcon from "@mui/icons-material/Add";
+import CloseIcon from "@mui/icons-material/Close";
 import DeleteIcon from "@mui/icons-material/Delete";
 import EditIcon from "@mui/icons-material/Edit";
 import Grid from "@mui/material/Grid";
@@ -36,28 +36,14 @@ import {
 import type { Team } from "../../ducks/teams";
 import SearchableValueSelect from "../SearchableValueSelect";
 
-const useStyles = makeStyles()((theme) => ({
+const useStyles = makeStyles()(() => ({
   container: {
     padding: "1rem",
     margin: "1rem 0",
   },
-  field: {
-    width: "100%",
-    marginBottom: theme.spacing(2),
-  },
-  formControl: {
-    margin: `${theme.spacing(1)} 0`,
-    width: "100%",
-  },
   chips: {
     display: "flex",
     flexWrap: "wrap",
-  },
-  colorRow: {
-    display: "flex",
-    gap: "1rem",
-    alignItems: "center",
-    marginBottom: theme.spacing(2),
   },
   teamCard: {
     padding: "0.75rem 1rem",
@@ -79,42 +65,95 @@ const TEAM_FEATURES = [
   { value: "2mass", label: "2MASS cutout" },
 ];
 
-const emptyForm = {
-  name: "",
-  nickname: "",
-  description: "",
-  primary_color: "#457b9d",
-  secondary_color: "#a8dadc",
-  logo_url: "",
-  background_url: "",
-  features: [] as string[],
-  group_ids: [] as number[],
-};
+const teamForm = (team?: Team) => ({
+  name: team?.name ?? "",
+  nickname: team?.nickname ?? "",
+  description: team?.description ?? "",
+  primary_color: team?.primary_color ?? "#457b9d",
+  secondary_color: team?.secondary_color ?? "#a8dadc",
+  logo_url: team?.logo_url ?? "",
+  background_url: team?.background_url ?? "",
+  features: team?.features ?? [],
+  group_ids: (team?.groups ?? []).map((g) => g.id),
+});
 
-const TeamForm = ({ team, onDone }: { team?: Team; onDone?: () => void }) => {
-  const { classes } = useStyles();
+const SectionLabel = ({ children }: { children: React.ReactNode }) => (
+  <Typography
+    variant="overline"
+    color="text.secondary"
+    sx={{ fontWeight: 600, lineHeight: 1, mt: 1 }}
+  >
+    {children}
+  </Typography>
+);
+
+const ColorField = ({
+  label,
+  name,
+  value,
+  onChange,
+}: {
+  label: string;
+  name: string;
+  value: string;
+  onChange: (event: React.ChangeEvent<HTMLInputElement>) => void;
+}) => (
+  <Box
+    component="label"
+    sx={{
+      position: "relative",
+      display: "flex",
+      alignItems: "center",
+      gap: 1.5,
+      px: 1.5,
+      py: 0.75,
+      flex: 1,
+      border: 1,
+      borderColor: "divider",
+      borderRadius: 1,
+      cursor: "pointer",
+      "&:hover": { borderColor: "text.primary" },
+    }}
+  >
+    <Box
+      sx={{
+        width: 24,
+        height: 24,
+        borderRadius: "50%",
+        bgcolor: value,
+        border: 1,
+        borderColor: "divider",
+      }}
+    />
+    <Box>
+      <Typography variant="body2">{label}</Typography>
+      <Typography variant="caption" color="text.secondary">
+        {value}
+      </Typography>
+    </Box>
+    <input
+      type="color"
+      name={name}
+      value={value}
+      onChange={onChange}
+      style={{ position: "absolute", inset: 0, opacity: 0, cursor: "pointer" }}
+    />
+  </Box>
+);
+
+const TeamDialog = ({
+  team,
+  open,
+  onClose,
+}: {
+  team?: Team;
+  open: boolean;
+  onClose: () => void;
+}) => {
   const { data: groupsData } = useGetGroupsQuery();
   const [addTeam] = useAddTeamMutation();
   const [updateTeam] = useUpdateTeamMutation();
-
-  const accessibleGroups = groupsData?.userAccessible ?? [];
-
-  const [form, setForm] = useState({
-    ...emptyForm,
-    ...(team
-      ? {
-          name: team.name ?? "",
-          nickname: team.nickname ?? "",
-          description: team.description ?? "",
-          primary_color: team.primary_color ?? "#457b9d",
-          secondary_color: team.secondary_color ?? "#a8dadc",
-          logo_url: team.logo_url ?? "",
-          background_url: team.background_url ?? "",
-          features: team.features ?? [],
-          group_ids: (team.groups ?? []).map((g) => g.id),
-        }
-      : {}),
-  });
+  const [form, setForm] = useState(() => teamForm(team));
 
   const handleChange = (event: any) => {
     const { name, value } = event.target;
@@ -139,156 +178,184 @@ const TeamForm = ({ team, onDone }: { team?: Team; onDone?: () => void }) => {
         await updateTeam({ teamID: team.id, form_data: form }).unwrap();
       } else {
         await addTeam(form).unwrap();
-        setForm(emptyForm);
       }
-      onDone?.();
+      onClose();
     } catch {
       // error notification handled by the API layer
     }
   };
 
   return (
-    <form onSubmit={handleSubmit}>
-      <Box>
+    <Dialog
+      open={open}
+      onClose={onClose}
+      maxWidth="sm"
+      fullWidth
+      slotProps={{
+        paper: { component: "form", onSubmit: handleSubmit } as any,
+        transition: { onEnter: () => setForm(teamForm(team)) },
+      }}
+    >
+      <DialogTitle
+        component="div"
+        sx={{ display: "flex", alignItems: "center", gap: 1.5 }}
+      >
+        <Avatar
+          src={form.logo_url || undefined}
+          sx={{ width: 44, height: 44, bgcolor: form.primary_color }}
+        >
+          {(form.name || "?").charAt(0).toUpperCase()}
+        </Avatar>
+        <Box sx={{ flexGrow: 1 }}>
+          <Typography variant="h6">
+            {team ? `Edit ${team.name}` : "New team"}
+          </Typography>
+          {team ? null : (
+            <Typography variant="body2" color="text.secondary">
+              A shared home, feed and look for the groups a collaboration works
+              across. It does not change who can see what.
+            </Typography>
+          )}
+        </Box>
+        <IconButton aria-label="close" onClick={onClose}>
+          <CloseIcon />
+        </IconButton>
+      </DialogTitle>
+      <DialogContent
+        dividers
+        sx={{ display: "flex", flexDirection: "column", gap: 2 }}
+      >
+        <SectionLabel>Identity</SectionLabel>
+        <Box sx={{ display: "flex", gap: 2 }}>
+          <TextField
+            size="small"
+            label="Name"
+            name="name"
+            value={form.name}
+            onChange={handleChange}
+            required
+            fullWidth
+          />
+          <TextField
+            size="small"
+            label="Nickname"
+            name="nickname"
+            value={form.nickname}
+            onChange={handleChange}
+            fullWidth
+          />
+        </Box>
         <TextField
-          label="Team Name"
-          name="name"
-          value={form.name}
-          onChange={handleChange}
-          className={classes.field}
-          required
-        />
-      </Box>
-      <Box>
-        <TextField
-          label="Nickname"
-          name="nickname"
-          value={form.nickname}
-          onChange={handleChange}
-          className={classes.field}
-        />
-      </Box>
-      <Box>
-        <TextField
+          size="small"
           label="Description"
           name="description"
           value={form.description}
           onChange={handleChange}
-          className={classes.field}
+          multiline
+          minRows={2}
+          fullWidth
         />
-      </Box>
-      <div className={classes.colorRow}>
-        <TextField
-          label="Primary color"
-          name="primary_color"
-          type="color"
-          value={form.primary_color}
-          onChange={handleChange}
-          sx={{ width: "8rem" }}
-        />
-        <TextField
-          label="Accent color"
-          name="secondary_color"
-          type="color"
-          value={form.secondary_color}
-          onChange={handleChange}
-          sx={{ width: "8rem" }}
-        />
-      </div>
-      <Box sx={{ display: "flex", alignItems: "center", gap: "1rem" }}>
-        <TextField
-          label="Logo URL"
-          name="logo_url"
-          value={form.logo_url}
-          onChange={handleChange}
-          className={classes.field}
-          placeholder="/static/images/team_logos/ZTF.png"
-        />
-        {form.logo_url ? (
-          <Avatar src={form.logo_url} alt="logo preview" />
-        ) : null}
-        <Button
-          secondary
-          component="label"
-          size="small"
-          sx={{ flexShrink: 0, mb: 2 }}
-        >
-          Upload logo
-          <input
-            type="file"
-            accept="image/*"
-            hidden
-            onChange={handleLogoFile}
+        <SectionLabel>Appearance</SectionLabel>
+        <Box sx={{ display: "flex", gap: 2 }}>
+          <ColorField
+            label="Primary color"
+            name="primary_color"
+            value={form.primary_color}
+            onChange={handleChange}
           />
-        </Button>
-      </Box>
-      <Box>
+          <ColorField
+            label="Accent color"
+            name="secondary_color"
+            value={form.secondary_color}
+            onChange={handleChange}
+          />
+        </Box>
+        <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
+          <TextField
+            size="small"
+            label="Logo URL"
+            name="logo_url"
+            value={form.logo_url}
+            onChange={handleChange}
+            placeholder="/static/images/team_logos/ZTF.png"
+            fullWidth
+          />
+          <Button
+            secondary
+            component="label"
+            size="small"
+            sx={{ flexShrink: 0 }}
+          >
+            Upload
+            <input
+              type="file"
+              accept="image/*"
+              hidden
+              onChange={handleLogoFile}
+            />
+          </Button>
+        </Box>
         <TextField
+          size="small"
           label="Background URL"
           name="background_url"
           value={form.background_url}
           onChange={handleChange}
-          className={classes.field}
+          fullWidth
         />
-      </Box>
-      <Box>
+        <SectionLabel>Groups and views</SectionLabel>
         <SearchableValueSelect
           id="teamGroupsSelect"
           label="Groups"
           multiple
-          options={accessibleGroups}
+          fullWidth
+          options={groupsData?.userAccessible ?? []}
           value={form.group_ids}
           onChange={(ids: number[]) =>
             setForm((prev) => ({ ...prev, group_ids: ids }))
           }
-          className={classes.formControl}
         />
-      </Box>
-      <Box sx={{ display: "flex", alignItems: "center", flexWrap: "wrap" }}>
-        <Typography variant="body2" color="text.secondary" sx={{ mr: 1 }}>
-          Extra views
-        </Typography>
-        {TEAM_FEATURES.map((feature) => (
-          <FormControlLabel
-            key={feature.value}
-            label={<Typography variant="body2">{feature.label}</Typography>}
-            control={
-              <Checkbox
-                size="small"
-                checked={form.features.includes(feature.value)}
-                onChange={(event) =>
+        <Box
+          sx={{
+            display: "flex",
+            alignItems: "center",
+            flexWrap: "wrap",
+            gap: 1,
+          }}
+        >
+          <Typography variant="body2" color="text.secondary" sx={{ mr: 0.5 }}>
+            Extra views
+          </Typography>
+          {TEAM_FEATURES.map((feature) => {
+            const selected = form.features.includes(feature.value);
+            return (
+              <Chip
+                key={feature.value}
+                label={feature.label}
+                color={selected ? "primary" : "default"}
+                variant={selected ? "filled" : "outlined"}
+                onClick={() =>
                   setForm((prev) => ({
                     ...prev,
-                    features: event.target.checked
-                      ? [...prev.features, feature.value]
-                      : prev.features.filter(
-                          (value) => value !== feature.value,
-                        ),
+                    features: selected
+                      ? prev.features.filter((value) => value !== feature.value)
+                      : [...prev.features, feature.value],
                   }))
                 }
               />
-            }
-          />
-        ))}
-      </Box>
-      <Box
-        sx={{
-          display: "flex",
-          justifyContent: "flex-end",
-          gap: "0.5rem",
-          mt: 1,
-        }}
-      >
-        {onDone ? (
-          <Button secondary onClick={onDone}>
-            Cancel
-          </Button>
-        ) : null}
-        <Button primary type="submit">
-          {team ? "Save Changes" : "Create Team"}
+            );
+          })}
+        </Box>
+      </DialogContent>
+      <DialogActions sx={{ px: 3, py: 2 }}>
+        <Button secondary onClick={onClose}>
+          Cancel
         </Button>
-      </Box>
-    </form>
+        <Button primary type="submit">
+          {team ? "Save" : "Create team"}
+        </Button>
+      </DialogActions>
+    </Dialog>
   );
 };
 
@@ -299,17 +366,11 @@ const TeamCard = ({ team, canManage }: { team: Team; canManage: boolean }) => {
 
   return (
     <Paper className={classes.teamCard}>
-      <Dialog
+      <TeamDialog
+        team={team}
         open={editing}
         onClose={() => setEditing(false)}
-        maxWidth="sm"
-        fullWidth
-      >
-        <DialogTitle>Edit team</DialogTitle>
-        <DialogContent sx={{ pt: "0.5rem !important" }}>
-          <TeamForm team={team} onDone={() => setEditing(false)} />
-        </DialogContent>
-      </Dialog>
+      />
       <div className={classes.teamHeader}>
         {team.logo_url ? (
           <Avatar src={team.logo_url} alt={team.name} />
@@ -439,22 +500,7 @@ const Teams = () => {
           </Tooltip>
         ) : null}
       </Box>
-      <Dialog
-        open={creating}
-        onClose={() => setCreating(false)}
-        maxWidth="sm"
-        fullWidth
-      >
-        <DialogTitle>New team</DialogTitle>
-        <DialogContent sx={{ pt: "0.5rem !important" }}>
-          <Typography variant="body2" sx={{ mb: 2 }}>
-            A team groups together the groups a collaboration works across,
-            giving it a shared home, feed, and visual identity. It does not
-            change who can see what.
-          </Typography>
-          <TeamForm onDone={() => setCreating(false)} />
-        </DialogContent>
-      </Dialog>
+      <TeamDialog open={creating} onClose={() => setCreating(false)} />
       <Grid container spacing={2}>
         {shownTeams.map((team) => (
           <Grid key={team.id} size={{ xs: 12, sm: 6, md: 4 }}>

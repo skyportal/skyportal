@@ -40,7 +40,6 @@ import { useTheme } from "@mui/material/styles";
 import Button from "../Button";
 
 const STATUS_OPTIONS = ["Observed", "Not Observed", "Cancelled", "Planned"];
-const LOG_STATUS_OPTIONS = ["Active", "Inactive"];
 const DEFAULT_LOG_STATUS = "Inactive";
 
 const DETAIL_FIELDS = [
@@ -823,7 +822,11 @@ export default function ObservationLogPanel({ sourceId }) {
   };
 
   return (
-    <Accordion defaultExpanded disableGutters>
+    <Accordion
+      defaultExpanded
+      disableGutters
+      sx={{ mt: 1, borderRadius: 1, "&::before": { display: "none" } }}
+    >
       <AccordionSummary
         component="div"
         expandIcon={<ExpandMoreIcon />}
@@ -840,9 +843,17 @@ export default function ObservationLogPanel({ sourceId }) {
             mr: 1,
           }}
         >
-          <Typography variant="h6" sx={{ fontWeight: 400 }}>
-            Observation Log
-          </Typography>
+          <Box sx={{ display: "flex", alignItems: "baseline", gap: 1.5 }}>
+            <Typography variant="h6" sx={{ fontWeight: 400 }}>
+              Observation Log
+            </Typography>
+            <Typography variant="caption" color="text.secondary">
+              {summary.observationCount}{" "}
+              {summary.observationCount === 1 ? "observation" : "observations"}
+              {summary.observationCount > 0 &&
+                ` · ${summary.runCount} ${summary.runCount === 1 ? "run" : "runs"} · ${formatExposure(summary.totalExposure)} · ${summary.firstObserved} to ${summary.lastObserved}`}
+            </Typography>
+          </Box>
           <Box sx={{ display: "flex", gap: 0.5 }}>
             <Tooltip title="Add observation">
               <span>
@@ -900,82 +911,73 @@ export default function ObservationLogPanel({ sourceId }) {
           sx={{
             display: "flex",
             alignItems: "center",
-            justifyContent: "space-between",
             flexWrap: "wrap",
             gap: 1,
             mb: 1,
           }}
         >
-          <Typography variant="body2" color="text.secondary">
-            {summary.observationCount}{" "}
-            {summary.observationCount === 1 ? "observation" : "observations"},{" "}
-            {summary.runCount} {summary.runCount === 1 ? "run" : "runs"},{" "}
-            {formatExposure(summary.totalExposure)}
-            {summary.observationCount > 0 &&
-              `, ${summary.firstObserved} to ${summary.lastObserved}`}
-          </Typography>
-          <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
-            {groups.length > 1 && (
-              <TextField
-                select
-                size="small"
-                label="Group"
-                value={groupId ?? ""}
-                onChange={(event) => loadLog(event.target.value)}
-                sx={{ minWidth: 160 }}
-              >
-                {groups.map((group) => (
-                  <MenuItem value={group.id} key={group.id}>
-                    {group.name}
-                    {group.hasLog ? "" : " (no log)"}
-                  </MenuItem>
-                ))}
-              </TextField>
-            )}
-            {groupId != null && (
-              <Button secondary size="small" href={`/group_sources/${groupId}`}>
-                {groups.length > 1
-                  ? "Group sources"
-                  : `${groups[0]?.name} sources`}
-              </Button>
-            )}
+          {groups.length > 1 && (
             <TextField
               select
               size="small"
-              label="Status"
-              value={logStatus}
-              disabled={!canEdit}
-              onChange={(event) => saveLogStatus(event.target.value)}
-              sx={{ minWidth: 110 }}
+              label="Group"
+              value={groupId ?? ""}
+              onChange={(event) => loadLog(event.target.value)}
+              sx={{ minWidth: 160 }}
             >
-              {LOG_STATUS_OPTIONS.map((option) => (
-                <MenuItem value={option} key={option}>
-                  {option}
+              {groups.map((group) => (
+                <MenuItem value={group.id} key={group.id}>
+                  {group.name}
+                  {group.hasLog ? "" : " (no log)"}
                 </MenuItem>
               ))}
             </TextField>
-            <Button
-              secondary
-              size="small"
-              href={targetDocumentUrl || undefined}
-              target="_blank"
-              rel="noopener noreferrer"
-              disabled={!targetDocumentUrl}
-            >
-              Cookbook
+          )}
+          {groupId != null && (
+            <Button secondary size="small" href={`/group_sources/${groupId}`}>
+              {groups.length > 1
+                ? "Group sources"
+                : `${groups[0]?.name} sources`}
             </Button>
-            <Tooltip title="Set cookbook link">
-              <span>
-                <IconButton
-                  size="small"
-                  disabled={!canEdit}
-                  onClick={() => setTargetDialogOpen(true)}
-                >
-                  <EditIcon fontSize="small" />
-                </IconButton>
-              </span>
-            </Tooltip>
-          </Box>
+          )}
+          <Tooltip
+            title={logStatus === "Active" ? "Mark inactive" : "Mark active"}
+          >
+            <span>
+              <Button
+                primary={logStatus === "Active"}
+                secondary={logStatus !== "Active"}
+                size="small"
+                disabled={!canEdit}
+                onClick={() =>
+                  saveLogStatus(logStatus === "Active" ? "Inactive" : "Active")
+                }
+              >
+                Status: {logStatus}
+              </Button>
+            </span>
+          </Tooltip>
+          <Button
+            secondary
+            size="small"
+            href={targetDocumentUrl || undefined}
+            target="_blank"
+            rel="noopener noreferrer"
+            disabled={!targetDocumentUrl}
+          >
+            Cookbook
+          </Button>
+          <Tooltip title="Set cookbook link">
+            <span>
+              <IconButton
+                size="small"
+                disabled={!canEdit}
+                onClick={() => setTargetDialogOpen(true)}
+              >
+                <EditIcon fontSize="small" />
+              </IconButton>
+            </span>
+          </Tooltip>
         </Box>
         <Box sx={{ overflowX: "auto" }}>
           <Table
