@@ -365,14 +365,26 @@ const TeamCard = ({ team, canManage }: { team: Team; canManage: boolean }) => {
         ))}
       </div>
       {team.features?.length ? (
-        <Typography variant="caption" color="text.secondary">
-          Views:{" "}
+        <Box sx={{ display: "flex", alignItems: "center", flexWrap: "wrap" }}>
+          <Typography
+            variant="caption"
+            color="text.secondary"
+            sx={{ fontWeight: 600, mr: 0.5 }}
+          >
+            Views
+          </Typography>
           {TEAM_FEATURES.filter((feature) =>
             team.features?.includes(feature.value),
-          )
-            .map((feature) => feature.label)
-            .join(", ")}
-        </Typography>
+          ).map((feature) => (
+            <Chip
+              key={feature.value}
+              size="small"
+              variant="outlined"
+              label={feature.label}
+              sx={{ m: 0.25 }}
+            />
+          ))}
+        </Box>
       ) : null}
     </Paper>
   );
