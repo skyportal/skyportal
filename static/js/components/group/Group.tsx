@@ -243,7 +243,7 @@ const Group = () => {
               <Typography variant="subtitle1" sx={{ fontWeight: "bold" }}>
                 Delete group
               </Typography>
-              <Typography variant="body2" color="text.secondary">
+              <Typography variant="body2" color="warning.dark">
                 Deletes the group and its filters.
               </Typography>
             </Box>
