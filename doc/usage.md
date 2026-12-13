@@ -132,6 +132,14 @@ The API supports GET, POST, and PATCH at
 `/api/sources/<id>/observation_log` and PUT and DELETE on individual rows
 at `/api/sources/<id>/observation_log/<row-id>`.
 
+To import a complete log for an existing source, POST an object containing
+`import_snapshot` with the original log and `group_ids` with explicit reader
+groups. Each group must be private, have data discovery and automatic admission
+disabled, and actively save the source. Each observation needs a unique row ID.
+An identical retry returns the existing log. A snapshot that would replace the
+contents or change the readers returns HTTP 409. Check for snapshot support with
+`GET /api/sources/<id>/observation_log?capabilities=true`.
+
 To compare a historical Quality Details export to the current log, set
 `SKYPORTAL_TOKEN` and run
 

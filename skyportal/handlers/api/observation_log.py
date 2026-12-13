@@ -6,6 +6,7 @@ import uuid
 from urllib.parse import urlsplit
 
 from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import selectinload
 
 from baselayer.app.access import auth_or_token, permissions
 
@@ -246,6 +247,8 @@ class SourceObservationLogHandler(BaseHandler):
     async def get(self, obj_id: str, observation_id: str | None = None):
         if observation_id is not None:
             return self.error("Method not allowed for observation rows.", status=405)
+        if self.get_query_argument("capabilities", None) == "true":
+            return self.success(data={"explicit_group_snapshot_import": True})
         async with self.AsyncSession() as session:
             if not await session.scalar(
                 Obj.select(session.user_or_token, columns=[Obj.id]).where(
@@ -268,6 +271,93 @@ class SourceObservationLogHandler(BaseHandler):
             )
             return self.success(data=payload)
 
+    async def _import_snapshot(self, obj_id, body):
+        # An import must never inherit readers from unrelated source saves.
+        data = body["import_snapshot"]
+        group_ids = body.get("group_ids")
+        if (
+            set(body) != {"import_snapshot", "group_ids"}
+            or not isinstance(group_ids, list)
+            or not group_ids
+            or any(type(group_id) is not int for group_id in group_ids)
+            or not isinstance(data, dict)
+            or not isinstance(data.get("observations"), list)
+        ):
+            return self.error(
+                "A log snapshot and explicit group IDs are required.", status=400
+            )
+
+        identifiers = set()
+        for row in data["observations"]:
+            if not isinstance(row, dict):
+                return self.error("Observation payload must be an object.", status=400)
+            row_id = row.get("id")
+            if (
+                not isinstance(row_id, str)
+                or not re.fullmatch(r"[0-9A-Za-z-]+", row_id)
+                or row_id in identifiers
+            ):
+                return self.error(
+                    "Snapshot observation IDs must be unique and valid.", status=400
+                )
+            identifiers.add(row_id)
+        _normalize_log(data)
+
+        async with self.AsyncSession() as session:
+            source = await session.scalar(
+                Obj.select(session.user_or_token)
+                .where(Obj.id == obj_id)
+                .with_for_update(of=Obj)
+            )
+            if source is None:
+                return self.error("Source not found.", status=404)
+            allowed = {
+                group.id: group
+                for group in await self._groups(session, obj_id)
+                if group.private
+                and not group.discoverable_data
+                and not group.auto_accept_requests
+            }
+            if not set(group_ids) <= allowed.keys():
+                return self.error(
+                    "Snapshot groups must be private active source groups.", status=403
+                )
+            annotation = await session.scalar(
+                Annotation.select(session.user_or_token)
+                .where(
+                    Annotation.obj_id == obj_id,
+                    Annotation.origin == OBSERVATION_LOG_ORIGIN,
+                )
+                .options(selectinload(Annotation.groups))
+            )
+            if annotation is not None:
+                if annotation.data != data or {
+                    group.id for group in annotation.groups
+                } != set(group_ids):
+                    return self.error(
+                        "An observation log with different data or readers already exists.",
+                        status=409,
+                    )
+            else:
+                annotation = Annotation(
+                    obj_id=obj_id,
+                    origin=OBSERVATION_LOG_ORIGIN,
+                    author_id=self.associated_user_object.id,
+                    groups=[allowed[group_id] for group_id in sorted(set(group_ids))],
+                    data=data,
+                )
+                session.add(annotation)
+                try:
+                    await session.commit()
+                except IntegrityError:
+                    return self.error("An observation log already exists.", status=409)
+            return self.success(
+                data={
+                    "annotationId": annotation.id,
+                    "group_ids": sorted(set(group_ids)),
+                }
+            )
+
     async def _write(self, obj_id, method, observation_id=None):
         body = {}
         if method != "DELETE":
@@ -275,7 +365,8 @@ class SourceObservationLogHandler(BaseHandler):
                 body = json.loads(self.request.body) if self.request.body else {}
                 if not isinstance(body, dict):
                     raise ValueError("Expected a JSON object.")
-                if method in {"POST", "PUT"}:
+                is_snapshot = method == "POST" and "import_snapshot" in body
+                if method in {"POST", "PUT"} and not is_snapshot:
                     row = _clean_observation(
                         {**body, "id": observation_id} if observation_id else body
                     )
@@ -286,6 +377,14 @@ class SourceObservationLogHandler(BaseHandler):
             except (TypeError, ValueError) as error:
                 return self.error(
                     f"Invalid observation log payload: {error}", status=400
+                )
+
+        if method == "POST" and "import_snapshot" in body:
+            try:
+                return await self._import_snapshot(obj_id, body)
+            except (TypeError, ValueError) as error:
+                return self.error(
+                    f"Invalid observation log snapshot: {error}", status=400
                 )
 
         async with self.AsyncSession() as session:
