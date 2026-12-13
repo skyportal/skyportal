@@ -159,6 +159,10 @@ const SurveyLinkList = ({ ra, dec, id }: SurveyLinkListProps) => {
         url={`https://archive.stsci.edu/cgi-bin/dss_search?v=poss2ukstu_red&r=${ra}&d=${dec}&e=J2000&h=15.0&w=15.0&f=gif&c=none&fov=NONE&v3=`}
       />
       <SurveyLink
+        name="ESO"
+        url={`https://archive.eso.org/wdb/wdb/eso/eso_archive_main/query?ra=${ra_hrs}&dec=${dec_hrs}&deg_or_hour=hours&box=00+10+00&max_rows_returned=500`}
+      />
+      <SurveyLink
         name="Extinction"
         url={`https://ned.ipac.caltech.edu/extinction_calculator?in_csys=Equatorial&in_equinox=J2000.0&obs_epoch=2000.0&ra=${ra_to_hours(
           ra,
@@ -247,10 +251,6 @@ const SurveyLinkList = ({ ra, dec, id }: SurveyLinkListProps) => {
       <SurveyLink
         name="VizieR"
         url={`https://vizier.cds.unistra.fr/viz-bin/VizieR?-source=&-out.add=_r&-out.add=2C_DEJ&-sort=_r&-to=&-out.max=20&-meta.ucd=2&-meta.foot=1&-c=${ra_hrs}+${dec_hrs}&-c.rs=10`}
-      />
-      <SurveyLink
-        name="VLT"
-        url={`http://archive.eso.org/wdb/wdb/eso/eso_archive_main/query?ra=${ra_hrs}&dec=${dec_hrs}&amp;deg_or_hour=hours&box=00+10+00&max_rows_returned=500`}
       />
       <SurveyLink
         name="WISE"
