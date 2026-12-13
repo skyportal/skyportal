@@ -6,8 +6,7 @@ METRIC_ORIGIN = "skyportal-anomaly-review"
 REVIEW_LABELS = frozenset({"interesting", "routine", "skip"})
 
 
-def light_curve_features(points, min_snr):
-    """Summarize one band from at least five distinct detected epochs."""
+def _detections(points, min_snr):
     detections = {}
     for mjd, flux, error in points:
         if not np.isfinite([mjd, flux, error]).all() or flux <= 0 or error <= 0:
@@ -15,11 +14,17 @@ def light_curve_features(points, min_snr):
         snr = flux / error
         if snr >= min_snr and snr > detections.get(mjd, (0, 0))[0]:
             detections[mjd] = (snr, flux)
-    if len(detections) < 5:
+    return detections
+
+
+def _magnitudes(detections, times):
+    return -2.5 * np.log10([detections[mjd][1] for mjd in times])
+
+
+def _summarize(times, mags):
+    if len(set(times)) < 5:
         return None
 
-    times = sorted(detections)
-    mags = -2.5 * np.log10([detections[mjd][1] for mjd in times])
     low, high = np.percentile(mags, [10, 90])
     quarter = max(1, len(mags) // 4)
     return (
@@ -27,6 +32,34 @@ def light_curve_features(points, min_snr):
         np.log1p(times[-1] - times[0]),
         np.median(mags[-quarter:]) - np.median(mags[:quarter]),
     )
+
+
+def light_curve_features(points, min_snr):
+    """Summarize one band from at least five distinct detected epochs."""
+    detections = _detections(points, min_snr)
+    times = sorted(detections)
+    return _summarize(times, _magnitudes(detections, times))
+
+
+def multiband_light_curve_features(points_by_band, min_snr):
+    """Summarize pooled detections from bands with at least two epochs each."""
+    if len(points_by_band) == 1:
+        return light_curve_features(next(iter(points_by_band.values())), min_snr)
+
+    samples = []
+    for band in sorted(points_by_band):
+        detections = _detections(points_by_band[band], min_snr)
+        if len(detections) < 2:
+            continue
+        times = sorted(detections)
+        mags = _magnitudes(detections, times)
+        # Band offsets can otherwise masquerade as variability.
+        samples.extend(zip(times, mags - np.median(mags), strict=True))
+
+    if not samples:
+        return None
+    times, mags = zip(*sorted(samples, key=lambda sample: sample[0]), strict=True)
+    return _summarize(times, mags)
 
 
 def rank_anomalies(features, reviews):

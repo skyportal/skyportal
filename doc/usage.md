@@ -253,10 +253,21 @@ python -m jobs.score_anomaly_review -C config.yaml \
 
 Use a score author who belongs to the group. The job considers up to 500 sources
 saved to that group in the last 30 days and photometry shared directly with the
-group over the same period. Use `--days` and `--limit` to adjust the sample. A
-source needs five distinct detections in the selected instrument and band.
+group over the same period. Use `--days` and `--limit` to adjust the sample.
 The initial ranking uses the light curve's magnitude range, time span and
 change in brightness.
+
+Repeat `--band` to pool detections from the same instrument.
+
+```sh
+python -m jobs.score_anomaly_review -C config.yaml \
+  --group-id 12 --author-id 34 --instrument-id 56 --band ztfg --band ztfr --band ztfi
+```
+
+A source needs detections at five distinct epochs across the selected bands.
+Each band needs detections at two epochs to contribute. The job subtracts
+each band's median magnitude before combining the bands, so differences in
+typical brightness across bands do not inflate variability.
 
 Open the Sources link printed by the job. Reviewers with the **Annotate**
 permission can record one group decision per source in the **Anomaly review**
@@ -267,5 +278,6 @@ reviewed sources from the scored queue. The annotation author can delete a
 decision from the source page if the group needs to review the source again.
 
 For an ongoing queue, schedule the job to run periodically. Scores expire
-after 24 hours unless refreshed. Each group, instrument and band combination
-has its own metric and decisions.
+after 24 hours unless refreshed. Each group, instrument and set of bands
+has its own metric and review decisions. The order of the bands does not
+matter.
