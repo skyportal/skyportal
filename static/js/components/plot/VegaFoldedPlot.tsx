@@ -1,6 +1,7 @@
 import React, { useEffect, useRef } from "react";
 import { isMobileOnly } from "react-device-detect";
 import embedVega from "./vegaEmbed";
+import { vegaThemeConfig } from "../../utils";
 import { useTheme } from "@mui/material/styles";
 
 const spec = (
@@ -255,6 +256,11 @@ const VegaFoldedPlot = React.memo((props: VegaFoldedPlotProps) => {
         ),
         {
           actions: false,
+          config: vegaThemeConfig(
+            theme.palette.text.primary,
+            theme.palette.text.secondary,
+            theme.palette.divider,
+          ),
         },
       );
 
@@ -289,6 +295,9 @@ const VegaFoldedPlot = React.memo((props: VegaFoldedPlotProps) => {
     values,
     theme.plotFontSizes.titleFontSize,
     theme.plotFontSizes.labelFontSize,
+    theme.palette.text.primary,
+    theme.palette.text.secondary,
+    theme.palette.divider,
   ]);
 
   return <div ref={containerRef} />;

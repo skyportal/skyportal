@@ -11,6 +11,7 @@ export {
   plotAxisTheme,
   plotCanvasTheme,
   legibleLineColors,
+  vegaThemeConfig,
 } from "./constants";
 
 export {

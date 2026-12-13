@@ -100,6 +100,18 @@ const legibleLineColors = (lines, dark) =>
       )
     : lines;
 
+const vegaThemeConfig = (textColor, mutedColor, lineColor) => ({
+  axis: {
+    labelColor: mutedColor,
+    titleColor: textColor,
+    domainColor: lineColor,
+    tickColor: lineColor,
+    gridColor: lineColor,
+  },
+  legend: { labelColor: textColor, titleColor: mutedColor },
+  view: { stroke: lineColor },
+});
+
 const LINES = [
   {
     color: "#ff0000",
@@ -280,4 +292,5 @@ export {
   plotAxisTheme,
   plotCanvasTheme,
   legibleLineColors,
+  vegaThemeConfig,
 };
