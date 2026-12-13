@@ -56,7 +56,10 @@ function SummaryCard({ label, value }) {
       <Typography variant="caption" color="text.secondary">
         {label}
       </Typography>
-      <Typography variant="body1" sx={{ fontWeight: 600 }}>
+      <Typography
+        variant="body1"
+        sx={{ fontWeight: 600, overflowWrap: "anywhere" }}
+      >
         {value}
       </Typography>
     </Paper>
@@ -161,7 +164,7 @@ export default function GaiaAstrometryPanel({ sourceId, storedGaiaId }) {
                 {astrometry.candidate_count_within_radius ?? "N/A"} Gaia{" "}
                 {astrometry.candidate_count_within_radius === 1
                   ? "source lies"
-                  : "sources lie"}
+                  : "sources lie"}{" "}
                 within the {formatValue(astrometry.match_radius_arcsec, 1)}
                 -arcsec search radius.
               </Typography>

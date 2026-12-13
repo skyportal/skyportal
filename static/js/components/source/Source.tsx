@@ -1285,7 +1285,7 @@ const SourceContent = ({ source }: SourceContentProps) => {
             !source.is_roid &&
             teamFeatures.includes("gaia_astrometry") && (
               <GaiaAstrometryPanel
-                key={source.id}
+                key={`gaia-${source.id}`}
                 sourceId={source.id}
                 storedGaiaId={storedGaiaId}
               />
@@ -1297,7 +1297,7 @@ const SourceContent = ({ source }: SourceContentProps) => {
                   annotation.origin === OBSERVATION_LOG_ORIGIN,
               )) && (
               <ObservationLogPanel
-                key={source.id}
+                key={`log-${source.id}`}
                 sourceId={source.id}
                 sourceGroups={source.groups ?? []}
               />

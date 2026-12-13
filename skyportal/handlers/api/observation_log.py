@@ -355,6 +355,7 @@ class SourceObservationLogHandler(BaseHandler):
                 await session.commit()
             except IntegrityError:
                 return self.error("Could not save the observation log.", status=409)
+            await session.refresh(annotation)
             payload = _serialize_log(annotation)
             payload["canEdit"] = True
             return self.success(data=payload)

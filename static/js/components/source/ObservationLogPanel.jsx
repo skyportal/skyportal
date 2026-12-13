@@ -808,6 +808,7 @@ export default function ObservationLogPanel({ sourceId, sourceGroups = [] }) {
   return (
     <Accordion defaultExpanded disableGutters>
       <AccordionSummary
+        component="div"
         expandIcon={<ExpandMoreIcon />}
         aria-controls="observation-log-content"
         id="observation-log-header"
