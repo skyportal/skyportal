@@ -472,9 +472,16 @@ def observation_digest(observation: Mapping[str, Any]) -> str:
 class ObservationLogClient:
     """Minimal token-authenticated client for the SkyPortal Observation Log API."""
 
-    def __init__(self, host: str, token: str, timeout: float = 30.0) -> None:
+    def __init__(
+        self,
+        host: str,
+        token: str,
+        timeout: float = 30.0,
+        group_id: int | None = None,
+    ) -> None:
         self.host = host.rstrip("/")
         self.timeout = timeout
+        self.params = None if group_id is None else {"groupID": group_id}
         self.session = requests.Session()
         self.session.headers.update(
             {"Authorization": f"token {token}", "Content-Type": "application/json"}
@@ -486,7 +493,7 @@ class ObservationLogClient:
         url = f"{self.host}/api/{endpoint.lstrip('/')}"
         try:
             response = self.session.request(
-                method, url, json=payload, timeout=self.timeout
+                method, url, json=payload, params=self.params, timeout=self.timeout
             )
         except requests.RequestException as error:
             raise ApiError(f"{method} {url} failed: {error}") from error
@@ -653,6 +660,11 @@ def build_parser() -> argparse.ArgumentParser:
         help="PUT changed rows matched by deterministic ID or natural observation key",
     )
     parser.add_argument("--host", required=True, help="SkyPortal base URL")
+    parser.add_argument(
+        "--group-id",
+        type=int,
+        help="Group whose log to write (default: the first group with a log, else the first group that saves the source)",
+    )
     return parser
 
 
@@ -701,7 +713,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         )
         write_csv_files(grouped, str(output_path))
         host, token = host_and_token(args)
-        client = ObservationLogClient(host, token)
+        client = ObservationLogClient(host, token, group_id=args.group_id)
         counts = upload_grouped(
             client,
             grouped,

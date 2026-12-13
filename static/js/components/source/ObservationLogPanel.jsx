@@ -8,7 +8,6 @@ import DeleteIcon from "@mui/icons-material/Delete";
 import DownloadIcon from "@mui/icons-material/Download";
 import EditIcon from "@mui/icons-material/Edit";
 import ExpandMoreIcon from "@mui/icons-material/ExpandMore";
-import InfoOutlinedIcon from "@mui/icons-material/InfoOutlined";
 import OpenInFullIcon from "@mui/icons-material/OpenInFull";
 import Accordion from "@mui/material/Accordion";
 import AccordionDetails from "@mui/material/AccordionDetails";
@@ -24,6 +23,7 @@ import Divider from "@mui/material/Divider";
 import FormControl from "@mui/material/FormControl";
 import Grid from "@mui/material/Grid";
 import IconButton from "@mui/material/IconButton";
+import Link from "@mui/material/Link";
 import InputLabel from "@mui/material/InputLabel";
 import MenuItem from "@mui/material/MenuItem";
 import Select from "@mui/material/Select";
@@ -694,12 +694,14 @@ ObservationLogFullScreenDialog.propTypes = {
   onExport: PropTypes.func.isRequired,
 };
 
-export default function ObservationLogPanel({ sourceId, sourceGroups = [] }) {
+export default function ObservationLogPanel({ sourceId }) {
   const theme = useTheme();
   const [canEdit, setCanEdit] = useState(false);
   const [observations, setObservations] = useState([]);
   const [targetDocumentUrl, setTargetDocumentUrl] = useState("");
   const [logStatus, setLogStatus] = useState(DEFAULT_LOG_STATUS);
+  const [groupId, setGroupId] = useState(null);
+  const [groups, setGroups] = useState([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
   const [dialogOpen, setDialogOpen] = useState(false);
@@ -709,26 +711,37 @@ export default function ObservationLogPanel({ sourceId, sourceGroups = [] }) {
 
   const endpoint = `/api/sources/${encodeURIComponent(sourceId)}/observation_log`;
 
-  const refresh = useCallback(async () => {
-    setLoading(true);
-    setCanEdit(false);
-    setError(null);
-    try {
-      const data = await requestJSON(endpoint);
-      setCanEdit(data.canEdit === true);
-      setObservations(data.observations || []);
-      setTargetDocumentUrl(data.targetDocumentUrl || "");
-      setLogStatus(data.logStatus || DEFAULT_LOG_STATUS);
-    } catch (requestError) {
-      setError(requestError.message);
-    } finally {
-      setLoading(false);
-    }
-  }, [endpoint]);
+  const groupQuery = groupId == null ? "" : `?groupID=${groupId}`;
+
+  const loadLog = useCallback(
+    async (selectedGroupId) => {
+      setLoading(true);
+      setCanEdit(false);
+      setError(null);
+      try {
+        const data = await requestJSON(
+          selectedGroupId == null
+            ? endpoint
+            : `${endpoint}?groupID=${selectedGroupId}`,
+        );
+        setGroupId(data.groupId ?? null);
+        setGroups(data.groups || []);
+        setCanEdit(data.canEdit === true);
+        setObservations(data.observations || []);
+        setTargetDocumentUrl(data.targetDocumentUrl || "");
+        setLogStatus(data.logStatus || DEFAULT_LOG_STATUS);
+      } catch (requestError) {
+        setError(requestError.message);
+      } finally {
+        setLoading(false);
+      }
+    },
+    [endpoint],
+  );
 
   useEffect(() => {
-    refresh();
-  }, [refresh]);
+    loadLog(null);
+  }, [loadLog]);
 
   const summary = useMemo(
     () => summarizeObservations(observations),
@@ -741,7 +754,9 @@ export default function ObservationLogPanel({ sourceId, sourceGroups = [] }) {
     try {
       const isEditing = Boolean(editingObservation?.id);
       const data = await requestJSON(
-        isEditing ? `${endpoint}/${editingObservation.id}` : endpoint,
+        isEditing
+          ? `${endpoint}/${editingObservation.id}${groupQuery}`
+          : `${endpoint}${groupQuery}`,
         {
           method: isEditing ? "PUT" : "POST",
           body: JSON.stringify(observation),
@@ -763,9 +778,12 @@ export default function ObservationLogPanel({ sourceId, sourceGroups = [] }) {
     }
     setError(null);
     try {
-      const data = await requestJSON(`${endpoint}/${observation.id}`, {
-        method: "DELETE",
-      });
+      const data = await requestJSON(
+        `${endpoint}/${observation.id}${groupQuery}`,
+        {
+          method: "DELETE",
+        },
+      );
       setObservations(data.observations || []);
       setTargetDocumentUrl(data.targetDocumentUrl || "");
       setLogStatus(data.logStatus || DEFAULT_LOG_STATUS);
@@ -777,7 +795,7 @@ export default function ObservationLogPanel({ sourceId, sourceGroups = [] }) {
   const saveTargetDocumentUrl = async (url) => {
     setError(null);
     try {
-      const data = await requestJSON(endpoint, {
+      const data = await requestJSON(`${endpoint}${groupQuery}`, {
         method: "PATCH",
         body: JSON.stringify({ targetDocumentUrl: url }),
       });
@@ -793,7 +811,7 @@ export default function ObservationLogPanel({ sourceId, sourceGroups = [] }) {
   const saveLogStatus = async (nextStatus) => {
     setError(null);
     try {
-      const data = await requestJSON(endpoint, {
+      const data = await requestJSON(`${endpoint}${groupQuery}`, {
         method: "PATCH",
         body: JSON.stringify({ logStatus: nextStatus }),
       });
@@ -823,40 +841,39 @@ export default function ObservationLogPanel({ sourceId, sourceGroups = [] }) {
             mr: 1,
           }}
         >
-          <Box sx={{ display: "flex", alignItems: "center", gap: 0.75 }}>
-            <Typography variant="h6" sx={{ fontWeight: 400 }}>
-              Observation Log
-            </Typography>
-            <Tooltip title="Records what actually happened during observing runs for this source.">
-              <InfoOutlinedIcon color="action" fontSize="small" />
+          <Typography variant="h6" sx={{ fontWeight: 400 }}>
+            Observation Log
+          </Typography>
+          <Box sx={{ display: "flex", gap: 0.5 }}>
+            <Tooltip title="Add observation">
+              <span>
+                <IconButton
+                  size="small"
+                  disabled={!canEdit}
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    setEditingObservation(null);
+                    setDialogOpen(true);
+                  }}
+                >
+                  <AddIcon fontSize="small" />
+                </IconButton>
+              </span>
             </Tooltip>
-          </Box>
-          <Box sx={{ display: "flex", gap: 1 }}>
-            <Button
-              variant="contained"
-              size="small"
-              endIcon={<AddIcon />}
-              disabled={!canEdit}
-              onClick={(event) => {
-                event.stopPropagation();
-                setEditingObservation(null);
-                setDialogOpen(true);
-              }}
-            >
-              Add Observation
-            </Button>
-            <Button
-              variant="outlined"
-              size="small"
-              endIcon={<DownloadIcon />}
-              disabled={observations.length === 0}
-              onClick={(event) => {
-                event.stopPropagation();
-                downloadCSV(sourceId, observations);
-              }}
-            >
-              Export
-            </Button>
+            <Tooltip title="Export CSV">
+              <span>
+                <IconButton
+                  size="small"
+                  disabled={observations.length === 0}
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    downloadCSV(sourceId, observations);
+                  }}
+                >
+                  <DownloadIcon fontSize="small" />
+                </IconButton>
+              </span>
+            </Tooltip>
             <Tooltip title="Open full observation log">
               <span>
                 <IconButton
@@ -882,42 +899,55 @@ export default function ObservationLogPanel({ sourceId, sourceGroups = [] }) {
         )}
         <Box
           sx={{
-            display: "grid",
-            gridTemplateColumns: {
-              xs: "1fr",
-              sm: "repeat(3, minmax(0, 1fr))",
-              lg: "repeat(6, minmax(0, 1fr))",
-            },
-            gap: 1,
-            mb: 1.5,
+            display: "flex",
             alignItems: "center",
+            justifyContent: "space-between",
+            flexWrap: "wrap",
+            gap: 1,
+            mb: 1,
           }}
         >
-          <Typography variant="body2">
-            <b>{summary.observationCount}</b>{" "}
-            {summary.observationCount === 1 ? "observation" : "observations"}{" "}
-            across <b>{summary.runCount}</b>{" "}
-            {summary.runCount === 1 ? "run/instrument" : "runs/instruments"}
+          <Typography variant="body2" color="text.secondary">
+            {summary.observationCount}{" "}
+            {summary.observationCount === 1 ? "observation" : "observations"},{" "}
+            {summary.runCount} {summary.runCount === 1 ? "run" : "runs"},{" "}
+            {formatExposure(summary.totalExposure)}
+            {summary.observationCount > 0 &&
+              `, ${summary.firstObserved} to ${summary.lastObserved}`}
           </Typography>
-          <Typography variant="body2">
-            Total exposure: <b>{formatExposure(summary.totalExposure)}</b>
-          </Typography>
-          <Typography variant="body2">
-            First Observation: <b>{summary.firstObserved}</b>
-          </Typography>
-          <Typography variant="body2">
-            Last Observation: <b>{summary.lastObserved}</b>
-          </Typography>
-          <FormControl size="small" sx={{ minWidth: 130 }}>
-            <InputLabel id="observation-log-target-status-label">
-              Status
-            </InputLabel>
+          <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
+            {groups.length > 1 && (
+              <Select
+                size="small"
+                variant="standard"
+                value={groupId ?? ""}
+                onChange={(event) => loadLog(event.target.value)}
+                renderValue={(value) =>
+                  groups.find((group) => group.id === value)?.name ?? ""
+                }
+              >
+                {groups.map((group) => (
+                  <MenuItem value={group.id} key={group.id}>
+                    {group.name}
+                    {group.hasLog ? "" : " (no log)"}
+                  </MenuItem>
+                ))}
+              </Select>
+            )}
+            {groupId != null && (
+              <Link variant="body2" href={`/group_sources/${groupId}`}>
+                {groups.length > 1
+                  ? "Group sources"
+                  : `${groups[0]?.name} sources`}
+              </Link>
+            )}
             <Select
-              labelId="observation-log-target-status-label"
-              label="Status"
+              size="small"
+              variant="standard"
               value={logStatus}
               disabled={!canEdit}
               onChange={(event) => saveLogStatus(event.target.value)}
+              renderValue={(value) => `Status: ${value}`}
             >
               {LOG_STATUS_OPTIONS.map((option) => (
                 <MenuItem value={option} key={option}>
@@ -925,64 +955,43 @@ export default function ObservationLogPanel({ sourceId, sourceGroups = [] }) {
                 </MenuItem>
               ))}
             </Select>
-          </FormControl>
-          <Box sx={{ display: "flex", alignItems: "center", gap: 0.5 }}>
-            <Tooltip
-              title={
-                targetDocumentUrl
-                  ? "Open target-specific document"
-                  : "No target-specific document set"
-              }
-            >
+            {targetDocumentUrl ? (
+              <Link
+                variant="body2"
+                href={targetDocumentUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                Cookbook
+              </Link>
+            ) : (
+              <Typography variant="body2" color="text.secondary">
+                No cookbook
+              </Typography>
+            )}
+            <Tooltip title="Set cookbook link">
               <span>
-                <Button
-                  variant="outlined"
+                <IconButton
                   size="small"
-                  endIcon={<ArticleIcon />}
-                  href={targetDocumentUrl || undefined}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  disabled={!targetDocumentUrl}
+                  disabled={!canEdit}
+                  onClick={() => setTargetDialogOpen(true)}
                 >
-                  Cookbook
-                </Button>
+                  <EditIcon fontSize="small" />
+                </IconButton>
               </span>
             </Tooltip>
-            <Tooltip title="Set target-specific document">
-              <IconButton
-                size="small"
-                disabled={!canEdit}
-                onClick={() => setTargetDialogOpen(true)}
-              >
-                <EditIcon fontSize="small" />
-              </IconButton>
-            </Tooltip>
           </Box>
-          {sourceGroups.length > 0 && (
-            <Box
-              sx={{
-                gridColumn: "1 / -1",
-                display: "flex",
-                alignItems: "center",
-                flexWrap: "wrap",
-                gap: 0.5,
-              }}
-            >
-              {sourceGroups.map((group) => (
-                <Button
-                  key={group.id}
-                  variant="outlined"
-                  size="small"
-                  href={`/group_sources/${group.id}`}
-                >
-                  {`Sources: ${group.nickname || group.name || `Group ${group.id}`}`}
-                </Button>
-              ))}
-            </Box>
-          )}
         </Box>
         <Box sx={{ overflowX: "auto" }}>
-          <Table size="small" sx={{ minWidth: 760 }}>
+          <Table
+            size="small"
+            sx={{
+              "& th, & td": { px: 1 },
+              "& th, & td:first-of-type, & td:last-of-type": {
+                whiteSpace: "nowrap",
+              },
+            }}
+          >
             <TableHead>
               <TableRow>
                 <TableCell>Date (UT)</TableCell>
@@ -991,8 +1000,8 @@ export default function ObservationLogPanel({ sourceId, sourceGroups = [] }) {
                 <TableCell>Exposure</TableCell>
                 <TableCell>Seeing</TableCell>
                 <TableCell>Status</TableCell>
-                <TableCell>Observing Log / Notes</TableCell>
-                <TableCell align="right">Actions</TableCell>
+                <TableCell>Notes</TableCell>
+                <TableCell />
               </TableRow>
             </TableHead>
             <TableBody>
@@ -1136,11 +1145,4 @@ export default function ObservationLogPanel({ sourceId, sourceGroups = [] }) {
 ObservationLogPanel.propTypes = {
   sourceId: PropTypes.oneOfType([PropTypes.number, PropTypes.string])
     .isRequired,
-  sourceGroups: PropTypes.arrayOf(
-    PropTypes.shape({
-      id: PropTypes.oneOfType([PropTypes.number, PropTypes.string]).isRequired,
-      name: PropTypes.string,
-      nickname: PropTypes.string,
-    }),
-  ),
 };

@@ -210,9 +210,8 @@ class AnnotationHandler(BaseHandler):
         """
         body = self.parse_body(AnnotationPostBody)
         origin = body.origin
-        if (
-            associated_resource_type.lower() == "sources"
-            and origin == OBSERVATION_LOG_ORIGIN
+        if associated_resource_type.lower() == "sources" and origin.startswith(
+            OBSERVATION_LOG_ORIGIN
         ):
             return self.error(
                 "Use the observation log endpoint to create observation logs."
@@ -393,9 +392,9 @@ class AnnotationHandler(BaseHandler):
                     "Could not find any accessible annotations.", status=403
                 )
 
-            if isinstance(a, Annotation) and OBSERVATION_LOG_ORIGIN in (
-                a.origin,
-                body.origin,
+            if isinstance(a, Annotation) and any(
+                (origin or "").startswith(OBSERVATION_LOG_ORIGIN)
+                for origin in (a.origin, body.origin)
             ):
                 return self.error(
                     "Use the observation log endpoint to update observation logs."
@@ -490,7 +489,9 @@ class AnnotationHandler(BaseHandler):
                     f"Annotation resource ID does not match resource ID given in path ({resource_id})"
                 )
 
-            if isinstance(a, Annotation) and a.origin == OBSERVATION_LOG_ORIGIN:
+            if isinstance(a, Annotation) and a.origin.startswith(
+                OBSERVATION_LOG_ORIGIN
+            ):
                 return self.error(
                     "Delete individual observations using the observation log endpoint."
                 )

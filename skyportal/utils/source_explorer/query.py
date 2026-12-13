@@ -87,7 +87,7 @@ async def _merge_annotations(session, user, accessible_source_ids, rows_by_id):
             accessible_annotation_ids, Annotation.id == accessible_annotation_ids.c.id
         )
         .where(
-            Annotation.origin != OBSERVATION_LOG_ORIGIN,
+            ~Annotation.origin.startswith(OBSERVATION_LOG_ORIGIN),
             ~Annotation.origin.startswith("Epoch astrometry/"),
             ~Annotation.origin.startswith("MNTLEAF_ASTROMETRY_"),
             Annotation.obj_id.in_(sa.select(accessible_source_ids.c.obj_id)),

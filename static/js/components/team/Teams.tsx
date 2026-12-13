@@ -8,7 +8,9 @@ import React, { useState } from "react";
 import Avatar from "@mui/material/Avatar";
 import Box from "@mui/material/Box";
 import MuiButton from "@mui/material/Button";
+import Checkbox from "@mui/material/Checkbox";
 import Chip from "@mui/material/Chip";
+import FormControlLabel from "@mui/material/FormControlLabel";
 import IconButton from "@mui/material/IconButton";
 import Tooltip from "@mui/material/Tooltip";
 import DeleteIcon from "@mui/icons-material/Delete";
@@ -235,18 +237,32 @@ const TeamForm = ({ team, onDone }: { team?: Team; onDone?: () => void }) => {
           className={classes.formControl}
         />
       </Box>
-      <Box>
-        <SearchableValueSelect
-          id="teamFeaturesSelect"
-          label="Extra views"
-          multiple
-          options={TEAM_FEATURES}
-          value={form.features}
-          onChange={(features: string[]) =>
-            setForm((prev) => ({ ...prev, features }))
-          }
-          className={classes.formControl}
-        />
+      <Box sx={{ display: "flex", alignItems: "center", flexWrap: "wrap" }}>
+        <Typography variant="body2" color="text.secondary" sx={{ mr: 1 }}>
+          Extra views
+        </Typography>
+        {TEAM_FEATURES.map((feature) => (
+          <FormControlLabel
+            key={feature.value}
+            label={<Typography variant="body2">{feature.label}</Typography>}
+            control={
+              <Checkbox
+                size="small"
+                checked={form.features.includes(feature.value)}
+                onChange={(event) =>
+                  setForm((prev) => ({
+                    ...prev,
+                    features: event.target.checked
+                      ? [...prev.features, feature.value]
+                      : prev.features.filter(
+                          (value) => value !== feature.value,
+                        ),
+                  }))
+                }
+              />
+            }
+          />
+        ))}
       </Box>
       <Box sx={{ display: "flex", gap: "0.5rem", mt: 1 }}>
         <Button primary type="submit">
@@ -306,6 +322,7 @@ const TeamCard = ({ team, canManage }: { team: Team; canManage: boolean }) => {
       </div>
       {team.features?.length ? (
         <Typography variant="caption" color="text.secondary">
+          Views:{" "}
           {TEAM_FEATURES.filter((feature) =>
             team.features?.includes(feature.value),
           )

@@ -505,7 +505,8 @@ const SourceContent = ({ source }: SourceContentProps) => {
           <AnnotationsTable
             title="Auto-annotations"
             annotations={source.annotations?.filter(
-              (annotation: any) => annotation.origin !== OBSERVATION_LOG_ORIGIN,
+              (annotation: any) =>
+                !annotation.origin?.startsWith(OBSERVATION_LOG_ORIGIN),
             )}
             spectrumAnnotations={spectrumAnnotations}
           />
@@ -1277,18 +1278,12 @@ const SourceContent = ({ source }: SourceContentProps) => {
               <SurveyLinkList id={source.id} ra={source.ra} dec={source.dec} />
             </div>
           </Paper>
-          {!isReadOnly &&
-            (teamFeatures.includes("observation_log") ||
-              source.annotations?.some(
-                (annotation: any) =>
-                  annotation.origin === OBSERVATION_LOG_ORIGIN,
-              )) && (
-              <ObservationLogPanel
-                key={`log-${source.id}`}
-                sourceId={source.id}
-                sourceGroups={source.groups ?? []}
-              />
-            )}
+          {!isReadOnly && teamFeatures.includes("observation_log") && (
+            <ObservationLogPanel
+              key={`log-${source.id}`}
+              sourceId={source.id}
+            />
+          )}
           <SourcePapers objID={source.id} />
         </Grid>
         <Grid

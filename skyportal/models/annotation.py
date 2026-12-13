@@ -116,7 +116,7 @@ def _update_observation_log(cls, accessor):
         .subquery()
     )
     return cls.select(accessor).where(
-        cls.origin == OBSERVATION_LOG_ORIGIN,
+        cls.origin.startswith(f"{OBSERVATION_LOG_ORIGIN}/"),
         cls.groups.any(
             sa.exists()
             .where(

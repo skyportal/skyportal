@@ -124,20 +124,25 @@ can choose axes, colors, and error bars. Share either URL to share its settings.
 
 Use **Observation Log** on a saved source to record achieved exposure, seeing,
 status, reduction details, and notes. The compact view and full-screen view
-share the same data, and the full record is available as CSV. Creating a log requires the Annotate permission and an accessible active
-source group. Authors and users who share an active saved group with the
-log can edit it if they have the Annotate permission.
+share the same data, and the full record is available as CSV. The panel shows
+for teams that turn on the Observation log view.
+
+Each group that saves the source keeps its own log. When the source is saved to
+several groups, pick the group above the table. Members of that group with the
+Annotate permission can create and edit its log while the group saves the source.
 
 The API supports GET, POST, and PATCH at
 `/api/sources/<id>/observation_log` and PUT and DELETE on individual rows
-at `/api/sources/<id>/observation_log/<row-id>`.
+at `/api/sources/<id>/observation_log/<row-id>`. Pass `groupID` to choose the
+group. Without it, the API uses the first group that has a log, then the first
+group that saves the source.
 
 To import a complete log for an existing source, POST an object containing
-`import_snapshot` with the original log and `group_ids` with explicit reader
-groups. Each group must be private, have data discovery and automatic admission
+`import_snapshot` with the original log and `group_ids`. Each listed group gets
+its own copy of the log. Each group must be private, have data discovery and automatic admission
 disabled, and actively save the source. Each observation needs a unique row ID.
-An identical retry returns the existing log. A snapshot that would replace the
-contents or change the readers returns HTTP 409. Check for snapshot support with
+An identical retry returns the existing logs. A snapshot that would replace the
+contents of an existing log returns HTTP 409. Check for snapshot support with
 `GET /api/sources/<id>/observation_log?capabilities=true`.
 
 To compare a historical Quality Details export to the current log, set
@@ -149,7 +154,8 @@ uv run python tools/import_observation_log.py OB190017 \
 ```
 
 The importer writes a local review CSV. Remove `--dry-run` to create missing
-rows. Use `--update-existing` to replace rows whose field values differ.
+rows. Use `--update-existing` to replace rows whose field values differ and
+`--group-id` to choose which group's log to write.
 
 ## Plotting epoch astrometry
 

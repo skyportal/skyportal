@@ -298,9 +298,9 @@ def test_observation_log_collaboration_is_scoped_to_the_same_active_group():
         )
         db.exec_driver_sql(
             "INSERT INTO annotations (id, obj_id, author_id, origin) VALUES "
-            "(1, 'A', 2, 'MNTLEAF_OBSERVATION_LOG'), "
-            "(2, 'B', 2, 'MNTLEAF_OBSERVATION_LOG'), "
-            "(3, 'C', 2, 'MNTLEAF_OBSERVATION_LOG'), "
+            "(1, 'A', 2, 'MNTLEAF_OBSERVATION_LOG/10'), "
+            "(2, 'B', 2, 'MNTLEAF_OBSERVATION_LOG/10'), "
+            "(3, 'C', 2, 'MNTLEAF_OBSERVATION_LOG/12'), "
             "(4, 'A', 2, 'SCIENCE'), (5, 'A', 1, 'SCIENCE')"
         )
         db.exec_driver_sql(

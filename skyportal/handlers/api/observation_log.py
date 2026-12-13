@@ -212,9 +212,15 @@ def _normalize_log(data):
     }
 
 
+def _log_origin(group_id):
+    return f"{OBSERVATION_LOG_ORIGIN}/{group_id}"
+
+
 def _serialize_log(annotation):
     payload = _empty_log() if annotation is None else _normalize_log(annotation.data)
-    payload["origin"] = OBSERVATION_LOG_ORIGIN
+    payload["origin"] = (
+        OBSERVATION_LOG_ORIGIN if annotation is None else annotation.origin
+    )
     payload["annotationId"] = annotation.id if annotation is not None else None
     payload["modified"] = (
         annotation.modified.isoformat()
@@ -225,11 +231,11 @@ def _serialize_log(annotation):
 
 
 class SourceObservationLogHandler(BaseHandler):
-    async def _annotation(self, session, obj_id, mode="read"):
+    async def _annotation(self, session, obj_id, group_id, mode="read"):
         return await session.scalar(
             Annotation.select(session.user_or_token, mode=mode).where(
                 Annotation.obj_id == obj_id,
-                Annotation.origin == OBSERVATION_LOG_ORIGIN,
+                Annotation.origin == _log_origin(group_id),
             )
         )
 
@@ -242,6 +248,31 @@ class SourceObservationLogHandler(BaseHandler):
                 Group.select(session.user_or_token).where(Group.id.in_(saved_groups))
             )
         ).all()
+
+    async def _choices(self, session, obj_id):
+        logs = await session.scalars(
+            Annotation.select(session.user_or_token)
+            .where(
+                Annotation.obj_id == obj_id,
+                Annotation.origin.startswith(f"{OBSERVATION_LOG_ORIGIN}/"),
+            )
+            .options(selectinload(Annotation.groups))
+            .order_by(Annotation.id)
+        )
+        choices = {group.id: (group, True) for log in logs for group in log.groups}
+        for group in await self._groups(session, obj_id):
+            choices.setdefault(group.id, (group, False))
+        return list(choices.values())
+
+    def _selected_group(self, choices):
+        requested = self.get_query_argument("groupID", None)
+        if requested is None:
+            return choices[0][0].id if choices else None
+        if not requested.isdigit() or int(requested) not in {
+            group.id for group, _ in choices
+        }:
+            raise ValueError("Choose a group that saves this source.")
+        return int(requested)
 
     @auth_or_token
     async def get(self, obj_id: str, observation_id: str | None = None):
@@ -256,17 +287,35 @@ class SourceObservationLogHandler(BaseHandler):
                 )
             ):
                 return self.error("Source not found.", status=404)
-            annotation = await self._annotation(session, obj_id)
+            choices = await self._choices(session, obj_id)
+            try:
+                group_id = self._selected_group(choices)
+            except ValueError as error:
+                return self.error(str(error), status=403)
+            annotation = (
+                await self._annotation(session, obj_id, group_id)
+                if group_id is not None
+                else None
+            )
             payload = _serialize_log(annotation)
+            payload["groupId"] = group_id
+            payload["groups"] = [
+                {
+                    "id": group.id,
+                    "name": group.nickname or group.name,
+                    "hasLog": has_log,
+                }
+                for group, has_log in choices
+            ]
             can_annotate = {"Annotate", "System admin"}.intersection(
                 self.current_user.permissions
             )
             payload["canEdit"] = bool(
                 can_annotate
+                and group_id is not None
                 and (
-                    await self._annotation(session, obj_id, mode="update")
-                    if annotation is not None
-                    else await self._groups(session, obj_id)
+                    annotation is None
+                    or await self._annotation(session, obj_id, group_id, mode="update")
                 )
             )
             return self.success(data=payload)
@@ -322,38 +371,33 @@ class SourceObservationLogHandler(BaseHandler):
                 return self.error(
                     "Snapshot groups must be private active source groups.", status=403
                 )
-            annotation = await session.scalar(
-                Annotation.select(session.user_or_token)
-                .where(
-                    Annotation.obj_id == obj_id,
-                    Annotation.origin == OBSERVATION_LOG_ORIGIN,
-                )
-                .options(selectinload(Annotation.groups))
-            )
-            if annotation is not None:
-                if annotation.data != data or {
-                    group.id for group in annotation.groups
-                } != set(group_ids):
+            logs = []
+            for group_id in sorted(set(group_ids)):
+                annotation = await self._annotation(session, obj_id, group_id)
+                if annotation is None:
+                    annotation = Annotation(
+                        obj_id=obj_id,
+                        origin=_log_origin(group_id),
+                        author_id=self.associated_user_object.id,
+                        groups=[allowed[group_id]],
+                        data=data,
+                    )
+                    session.add(annotation)
+                elif annotation.data != data:
                     return self.error(
-                        "An observation log with different data or readers already exists.",
+                        "An observation log with different data already exists.",
                         status=409,
                     )
-            else:
-                annotation = Annotation(
-                    obj_id=obj_id,
-                    origin=OBSERVATION_LOG_ORIGIN,
-                    author_id=self.associated_user_object.id,
-                    groups=[allowed[group_id] for group_id in sorted(set(group_ids))],
-                    data=data,
-                )
-                session.add(annotation)
-                try:
-                    await session.commit()
-                except IntegrityError:
-                    return self.error("An observation log already exists.", status=409)
+                logs.append(annotation)
+            try:
+                await session.flush()
+                annotation_ids = [annotation.id for annotation in logs]
+                await session.commit()
+            except IntegrityError:
+                return self.error("An observation log already exists.", status=409)
             return self.success(
                 data={
-                    "annotationId": annotation.id,
+                    "annotationIds": annotation_ids,
                     "group_ids": sorted(set(group_ids)),
                 }
             )
@@ -397,23 +441,27 @@ class SourceObservationLogHandler(BaseHandler):
             if source is None:
                 return self.error("Source not found.", status=404)
 
-            annotation = await self._annotation(session, obj_id)
+            choices = await self._choices(session, obj_id)
+            try:
+                group_id = self._selected_group(choices)
+            except ValueError as error:
+                return self.error(str(error), status=403)
+            if group_id is None:
+                return self.error(
+                    "Save the source to a group before creating a log.", status=403
+                )
+            annotation = await self._annotation(session, obj_id, group_id)
             if annotation is not None:
-                if not await self._annotation(session, obj_id, mode="update"):
+                if not await self._annotation(session, obj_id, group_id, mode="update"):
                     return self.error(
                         "You cannot edit this observation log.", status=403
                     )
             elif method in {"POST", "PATCH"}:
-                groups = await self._groups(session, obj_id)
-                if not groups:
-                    return self.error(
-                        "Save the source to a group before creating a log.", status=403
-                    )
                 annotation = Annotation(
                     obj_id=obj_id,
-                    origin=OBSERVATION_LOG_ORIGIN,
+                    origin=_log_origin(group_id),
                     author_id=self.associated_user_object.id,
-                    groups=groups,
+                    groups=[group for group, _ in choices if group.id == group_id],
                 )
                 session.add(annotation)
             else:
@@ -456,6 +504,7 @@ class SourceObservationLogHandler(BaseHandler):
                 return self.error("Could not save the observation log.", status=409)
             await session.refresh(annotation)
             payload = _serialize_log(annotation)
+            payload["groupId"] = group_id
             payload["canEdit"] = True
             return self.success(data=payload)
 

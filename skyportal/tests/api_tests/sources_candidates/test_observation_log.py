@@ -71,7 +71,7 @@ def test_observation_log_snapshot_uses_explicit_private_groups(
     assert result["data"]["observations"][0]["id"] == "synthetic-observation"
     status, result = api(
         "GET",
-        f"{source}/annotations/{imported['annotationId']}",
+        f"{source}/annotations/{imported['annotationIds'][0]}",
         token=view_only_token_group2,
     )
     assert status == 200, result
@@ -83,4 +83,4 @@ def test_observation_log_snapshot_uses_explicit_private_groups(
     assert result["data"]["observations"] == []
     status, result = api("GET", f"{source}/annotations", token=view_only_token)
     assert status == 200, result
-    assert not any(row["id"] == imported["annotationId"] for row in result["data"])
+    assert not any(row["id"] in imported["annotationIds"] for row in result["data"])
