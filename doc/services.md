@@ -63,7 +63,7 @@ worth listing are those that poll for something you do not use.
 | `tns_retrieval_queue`              | Matches your objects against TNS reports                                                | Idles without `app.tns.*`                         |
 | `sharing_service_submission_queue` | Submits sources to TNS and Hermes for the sharing services                              | No sharing service                                |
 | `jpl_sbident_queue`                | Answers "is this a known minor planet?" through JPL SBIdent                             | Feature unused                                    |
-| `gcn_service`                      | Consumes GCN Kafka notices                                                              | Idles without `gcn.client_id`/`gcn.client_secret` |
+| `gcn_service`                      | Consumes GCN Kafka notices                                                              | Not started without the GCN credentials           |
 | `gcn_crossmatch`                   | Crossmatches GCN alerts against sources, see [GCN crossmatch](gcn_crossmatch)           | Not started without `gcn_crossmatch.enabled`      |
 | `ep_service`                       | Ingests candidates from the proprietary Einstein Probe feed                             | Not started without `einstein_probe.enabled`      |
 | `scout_service`                    | Consumes the JPL Scout NEO ToO Kafka stream                                             | Idles without `scout.*`                           |
