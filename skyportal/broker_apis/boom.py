@@ -1578,8 +1578,6 @@ class BOOMBROKER(BrokerAPI):
                             boom = (f.altdata or {}).get("boom")
                             if boom and boom.get("filter_id") is not None:
                                 boom_map[boom["filter_id"]] = f.id
-                        # Filters marked `altdata['sso']` route their alerts to the
-                        # solar-system ingest instead of the sidereal one.
                         association_filter_ids = {
                             f.id
                             for f in filters
@@ -1588,6 +1586,7 @@ class BOOMBROKER(BrokerAPI):
                         cache["links"] = (
                             boom_map,
                             sso_filter_targets(filters),
+                            {f.id for f in filters if (f.altdata or {}).get("sso")},
                             association_filter_ids,
                         )
                 except Exception as e:
@@ -1674,7 +1673,12 @@ class BOOMBROKER(BrokerAPI):
 
                 survey = _record_survey(record)
                 data = _normalize_boom_alert(record)
-                boom_map, sso_targets, association_filter_ids = await filter_links()
+                (
+                    boom_map,
+                    sso_targets,
+                    strict_sso_ids,
+                    association_filter_ids,
+                ) = await filter_links()
                 # Route to the skyportal Filters mapped to the passing BOOM filters.
                 passed = [
                     boom_map[f["filter_id"]]
@@ -1714,12 +1718,12 @@ class BOOMBROKER(BrokerAPI):
                     if sso_filter_ids
                     else None
                 )
-                # SSO-routed filters never take the sidereal path: a moving object
-                # keyed by sky position yields fixed-position photometry and single-
-                # point sources. Without a designation there is no identity to
-                # ingest, so those alerts are dropped rather than polluting the SSO
-                # group. Non-SSO filters the alert also passed still ingest normally.
-                sidereal_ids = sidereal_filter_ids(filter_ids, sso_filter_ids)
+                sidereal_ids = sidereal_filter_ids(
+                    filter_ids,
+                    sso_filter_ids
+                    if designation
+                    else [fid for fid in sso_filter_ids if fid in strict_sso_ids],
+                )
                 try:
                     async with async_plain_session_factory() as session:
                         user = await session.scalar(sa.select(User).where(User.id == 1))
@@ -1740,7 +1744,7 @@ class BOOMBROKER(BrokerAPI):
                                 ),
                                 cutouts=cutouts,
                             )
-                        elif sidereal_ids:
+                        if sidereal_ids:
                             await save_object_as_candidate(
                                 data,
                                 survey,
