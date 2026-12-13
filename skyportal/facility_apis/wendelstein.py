@@ -57,29 +57,25 @@ CONSTRAINT_DEFAULTS = {
     "transparency": "any",
 }
 
-# The arm each 3KK filter sits in, and the token the control language uses for
-# it. 3KK splits one pointing across three arms that expose at the same time,
-# so a sequence names one filter from each.
+# The arm each 3KK filter sits in, the token the control language uses for it
+# and its default exposure time. 3KK splits one pointing across three arms that
+# expose at the same time, so a sequence names one filter from each.
 THREEKK_FILTERS = {
-    "sdssu": ("blue", "bu"),
-    "sdssg": ("blue", "bg"),
-    "sdssr": ("blue", "br"),
-    "sdssi": ("red", "ri"),
-    "sdssz": ("red", "rz"),
-    "2massj": ("nir", "nJ"),
-    "2massh": ("nir", "nH"),
-    "2massks": ("nir", "nK"),
+    "sdssu": ("blue", "bu", 180),
+    "sdssg": ("blue", "bg", 180),
+    "sdssr": ("blue", "br", 180),
+    "sdssi": ("red", "ri", 180),
+    "sdssz": ("red", "rz", 180),
+    "2massj": ("nir", "nJ", 180),
+    "2massh": ("nir", "nH", 90),
+    "2massks": ("nir", "nK", 60),
 }
 
 # 2mf names its filters blue to NIR; 2mt gives its times in the opposite order.
 ARMS = ("blue", "red", "nir")
 EXPOSURE_ARMS = ("nir", "red", "blue")
 ARM_EXPOSURE_TOKENS = {"nir": "n", "red": "r", "blue": "b"}
-DEFAULT_ARM_EXPOSURES = {
-    "blue": ("sdssg", 150.0),
-    "red": ("sdssi", 150.0),
-    "nir": ("2massks", 60.0),
-}
+DEFAULT_ARM_FILTERS = {"blue": "sdssg", "red": "sdssi", "nir": "2massks"}
 
 SCRIPT_TOKEN = r"[A-Za-z0-9_.:+-]*"
 OBJECT_NAME = r"[A-Za-z0-9_+-]+"
@@ -87,6 +83,7 @@ CONTROL_CHARACTERS = r"[\x00-\x1f\x7f]"
 
 SCRIPT_INSTRUMENTS = {"Wendelstein 3KK"}
 IMAGING_INSTRUMENTS = {"Wendelstein QHY600"}
+SPECTROGRAPH_INSTRUMENTS = {"SEDM-FTW"}
 SUPPORTED_INSTRUMENTS = set(REDMINE_INSTRUMENTS)
 
 
@@ -95,7 +92,7 @@ def filters_for_arm(instrument, arm):
     return [
         f
         for f in (instrument.to_dict().get("filters") or [])
-        if THREEKK_FILTERS.get(f, (None, None))[0] == arm
+        if THREEKK_FILTERS.get(f, (None,))[0] == arm
     ]
 
 
@@ -111,10 +108,13 @@ def validate_request(request, instrument):
     payload = request.payload or {}
     scripted = instrument_name in SCRIPT_INSTRUMENTS
     imaged = instrument_name in IMAGING_INSTRUMENTS
+    spectrograph = instrument_name in SPECTROGRAPH_INSTRUMENTS
     dated = ["start_date", "end_date", "priority"]
     listed = ["sequences", "dither_size"] if scripted else []
     if imaged:
         listed = ["exposures"]
+    if spectrograph:
+        listed = ["exposure_time", "exposure_count"]
     for param in listed + dated:
         if param not in payload:
             raise ValueError(f"Parameter {param} required.")
@@ -124,24 +124,25 @@ def validate_request(request, instrument):
         raise ValueError(
             f"The object name {object_name!r} may only contain letters, digits and _+-"
         )
-    tokens = {}
     if scripted:
         sequences = payload["sequences"]
         if not isinstance(sequences, list) or not sequences:
             raise ValueError("At least one sequence is required.")
-        tokens["program id"] = payload.get("program_id")
-        for index, sequence in enumerate(sequences, start=1):
-            tokens[f"sequence {index} readout mode"] = sequence.get("readout_mode")
-    for name, value in tokens.items():
-        if value is not None and not re.fullmatch(SCRIPT_TOKEN, str(value)):
+        program_id = payload.get("program_id")
+        if program_id is not None and not re.fullmatch(SCRIPT_TOKEN, str(program_id)):
             raise ValueError(
-                f"The {name} {value!r} may only contain letters, digits and _.:+-"
+                f"The program id {program_id!r} may only contain letters, digits"
+                " and _.:+-"
             )
     for param in dated:
         if re.search(CONTROL_CHARACTERS, str(payload[param])):
             raise ValueError(f"Parameter {param} cannot contain control characters.")
     if imaged:
         _validate_exposures(payload["exposures"], instrument)
+    if spectrograph:
+        for key in listed:
+            if not isinstance(payload[key], (int, float)) or payload[key] <= 0:
+                raise ValueError(f"Parameter {key} must be positive.")
     if not scripted:
         return
 
@@ -155,7 +156,7 @@ def validate_request(request, instrument):
                 raise ValueError(
                     f"Sequence {index}: filter {filt} is not on {instrument_name}."
                 )
-            if THREEKK_FILTERS.get(filt, (None, None))[0] != arm:
+            if THREEKK_FILTERS.get(filt, (None,))[0] != arm:
                 raise ValueError(
                     f"Sequence {index}: filter {filt} is not in the {arm} arm."
                 )
@@ -165,10 +166,8 @@ def validate_request(request, instrument):
             if not sequence.get(f"{arm}_filter"):
                 continue
             exposure_time = sequence.get(f"{arm}_exposure_time")
-            if not exposure_time:
-                raise ValueError(
-                    f"Sequence {index}: {arm} filter set without an exposure time."
-                )
+            if exposure_time is None:
+                continue
             if not isinstance(exposure_time, (int, float)) or round(exposure_time) < 1:
                 raise ValueError(
                     f"Sequence {index}: {arm} exposure time must round to at least 1 s."
@@ -201,10 +200,14 @@ def _exposure_line(sequence):
     """The 2mt line for one sequence.
 
     One time for every arm collapses to the bare form the control language
-    accepts; otherwise each arm carries its own token.
+    accepts; otherwise each arm carries its own token. An arm without a time
+    takes its filter's default.
     """
     times = {
-        arm: round(sequence.get(f"{arm}_exposure_time"))
+        arm: round(
+            sequence.get(f"{arm}_exposure_time")
+            or THREEKK_FILTERS[sequence[f"{arm}_filter"]][2]
+        )
         for arm in ARMS
         if sequence.get(f"{arm}_filter")
     }
@@ -272,10 +275,7 @@ def generate_script(request, instrument):
             lines += ["", _filter_line(sequence)]
         lines.append(_exposure_line(sequence))
         lines.append("2mh best")
-        lines.append(
-            f"2mo {sequence.get('readout_mode') or 'r4'}"
-            f" {int(sequence.get('exposure_count') or 1)}"
-        )
+        lines.append(f"2mo r4 {int(sequence.get('exposure_count') or 1)}")
 
     return "\n".join(lines) + "\n"
 
@@ -380,21 +380,32 @@ def _issue_fields(request, script):
     comment = str(payload.get("comment") or "").strip()
     exposures = payload.get("exposures") or []
     lines = []
+    if payload.get("purpose"):
+        lines.append(f"Purpose: {payload['purpose']}")
     if exposures:
         labels = {_filter_label(e["filter"]) for e in exposures}
-        lines += [f"Filters: {''.join(sorted(labels, key='ugriz'.find))}", ""]
+        lines.append(f"Filters: {''.join(sorted(labels, key='ugriz'.find))}")
+        if payload.get("dither_size"):
+            lines.append(f"Dither size: {_number(payload['dither_size'])}")
+    if lines:
+        lines.append("")
     lines += [
         "Notes:",
         f"* Requested through SkyPortal for {payload['start_date']} to"
         f" {payload['end_date']} UT, priority {payload['priority']}",
         *[f"* {line}" for line in comment.splitlines() if line.strip()],
     ]
-    if exposures:
-        lines += ["", "Exposures:"] + [
-            f"* {_filter_label(e['filter'])}: {int(e['exposure_count'])}"
-            f" x {_number(e['exposure_time'])} s"
-            for e in exposures
-        ]
+    exposure_lines = [
+        f"* {_filter_label(e['filter'])}: {int(e['exposure_count'])}"
+        f" x {_number(e['exposure_time'])} s"
+        for e in exposures
+    ]
+    if payload.get("exposure_time"):
+        exposure_lines.append(
+            f"* {int(payload['exposure_count'])} x {_number(payload['exposure_time'])} s"
+        )
+    if exposure_lines:
+        lines += ["", "Exposures:", *exposure_lines]
     lines += [
         "",
         "Links:",
@@ -437,12 +448,12 @@ async def _sync_issue(request, session, script):
     altdata = request.allocation.altdata
     issue_id = _issue_id(request)
     issue = _issue_fields(request, script)
+    issue["project_id"] = request.payload.get("science_case") or altdata.get(
+        "project_id"
+    )
     if issue_id is None:
         method, issue_url = "POST", f"{url}/issues.json"
-        issue.update(
-            project_id=altdata.get("project_id"),
-            tracker_id=altdata.get("tracker_id") or REDMINE_TRACKER_ID,
-        )
+        issue["tracker_id"] = altdata.get("tracker_id") or REDMINE_TRACKER_ID
     else:
         method, issue_url = "PUT", f"{url}/issues/{issue_id}.json"
         issue["notes"] = "Updated in SkyPortal."
@@ -629,13 +640,18 @@ class WENDELSTEINAPI(FollowUpAPI):
 
     @staticmethod
     def custom_json_schema(instrument, user, **kwargs):
-        """The request form, with 3KK sequences or 43cm exposures."""
+        """The request form, with 3KK sequences, SEDM-FTW or 43cm exposures."""
         properties = {
             "object_name": {
                 "title": "Object name",
                 "type": "string",
                 "description": "Defaults to the SkyPortal object id.",
                 "pattern": f"^{OBJECT_NAME}$",
+            },
+            "purpose": {
+                "title": "Purpose",
+                "type": "string",
+                "enum": ["Classification", "Follow-up"],
             },
             "priority": {
                 "type": "number",
@@ -690,7 +706,31 @@ class WENDELSTEINAPI(FollowUpAPI):
         }
         for key, default in CONSTRAINT_DEFAULTS.items():
             properties[key]["default"] = default
-        required = ["priority", "start_date", "end_date", *CONSTRAINT_DEFAULTS]
+        required = [
+            "purpose",
+            "priority",
+            "start_date",
+            "end_date",
+            *CONSTRAINT_DEFAULTS,
+        ]
+        science_cases = (getattr(instrument, "configuration_data", None) or {}).get(
+            "science_cases"
+        )
+        if science_cases:
+            properties = {
+                "science_case": {
+                    "title": "Science case",
+                    "type": "string",
+                    "oneOf": [
+                        {"const": project, "title": title}
+                        for project, title in sorted(
+                            science_cases.items(), key=lambda case: case[1].lower()
+                        )
+                    ],
+                },
+                **properties,
+            }
+            required.append("science_case")
         name = getattr(instrument, "name", None)
         if name in IMAGING_INSTRUMENTS:
             filters = instrument.to_dict().get("filters") or []
@@ -732,9 +772,34 @@ class WENDELSTEINAPI(FollowUpAPI):
                             }
                         ],
                     },
+                    "dither_size": {
+                        "title": "Dither size",
+                        "type": "number",
+                        "exclusiveMinimum": 0,
+                    },
                     **properties,
                 },
                 "required": ["exposures", *required],
+            }
+        if name in SPECTROGRAPH_INSTRUMENTS:
+            return {
+                "type": "object",
+                "properties": {
+                    "exposure_time": {
+                        "type": "number",
+                        "title": "Exposure time [s]",
+                        "default": 900,
+                        "exclusiveMinimum": 0,
+                    },
+                    "exposure_count": {
+                        "type": "integer",
+                        "title": "Exposures",
+                        "default": 1,
+                        "minimum": 1,
+                    },
+                    **properties,
+                },
+                "required": ["exposure_time", "exposure_count", *required],
             }
         if name not in SCRIPT_INSTRUMENTS:
             return {"type": "object", "properties": properties, "required": required}
@@ -754,28 +819,27 @@ class WENDELSTEINAPI(FollowUpAPI):
                 "enum": [None, *options],
             }
             sequence["properties"][f"{arm}_exposure_time"] = {
-                "type": ["number", "null"],
+                "type": "number",
                 "title": f"{arm.capitalize()} exposure time [s]",
                 "exclusiveMinimum": 0,
+                "description": (
+                    "Default 180 s in J, 90 s in H, 60 s in Ks."
+                    if arm == "nir"
+                    else "Default 180 s. Overheads are lowest at a multiple"
+                    " of the NIR time plus about 30 s."
+                ),
             }
-            default_filter, default_exposure_time = DEFAULT_ARM_EXPOSURES[arm]
+            default_filter = DEFAULT_ARM_FILTERS[arm]
             default_sequence[f"{arm}_filter"] = (
                 default_filter if default_filter in options else options[0]
             )
-            default_sequence[f"{arm}_exposure_time"] = default_exposure_time
         sequence["properties"]["exposure_count"] = {
             "type": "number",
             "title": "Exposures",
             "default": 5,
             "minimum": 1,
         }
-        sequence["properties"]["readout_mode"] = {
-            "type": "string",
-            "title": "Readout mode",
-            "default": "r4",
-            "pattern": f"^{SCRIPT_TOKEN}$",
-        }
-        default_sequence.update(exposure_count=5, readout_mode="r4")
+        default_sequence["exposure_count"] = 5
 
         return {
             "type": "object",
@@ -790,7 +854,7 @@ class WENDELSTEINAPI(FollowUpAPI):
                 "dither_size": {
                     "title": "Dither size",
                     "type": "number",
-                    "default": 275,
+                    "default": 120,
                 },
                 "autofocus": {
                     "title": "Autofocus after the slew",
@@ -840,10 +904,10 @@ class WENDELSTEINAPI(FollowUpAPI):
 
     alias_lookup = {
         "dither_size": "Dither size",
-        "readout_mode": "Readout mode",
         "exposure_count": "Exposures",
         "exposure_time": "Exposure time",
         "program_id": "Program id",
+        "science_case": "Science case",
         "maximum_airmass": "Max airmass",
         "maximum_seeing": "Max seeing",
         "minimum_sky": "Min sky",
