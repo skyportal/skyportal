@@ -436,7 +436,7 @@ const SourceContent = ({ source }: SourceContentProps) => {
   const einsteinTime = annotationMetric(["te", "tedays", "einsteintimescale"]);
   const annotatedT0 = annotationMetric(["t0", "t0mjd", "timeofmaximum"]);
   const storedGaiaId = source.alias?.find((alias: string) =>
-    /^Gaia\s+DR3\s+\d+$/i.test(alias.trim()),
+    /^Gaia\s+DR\d\s+\d+$/i.test(alias.trim()),
   );
 
   const spectrumAnnotations: any[] = [];

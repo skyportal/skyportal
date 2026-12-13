@@ -95,7 +95,7 @@ export default function GaiaAstrometryPanel({ sourceId, storedGaiaId }) {
         ? "ready"
         : "empty";
   const errorMessage = "Unable to retrieve Gaia astrometry.";
-  const resolvedGaiaDr3Value = data?.gaia_dr3_id;
+  const gaiaId = data?.gaia_id;
 
   return (
     <Accordion
@@ -109,14 +109,14 @@ export default function GaiaAstrometryPanel({ sourceId, storedGaiaId }) {
         id="gaia-astrometry-header"
       >
         <Typography sx={{ fontSize: "1.25rem", fontWeight: 400 }}>
-          Astrometry
+          Gaia Astrometry
         </Typography>
-        {(resolvedGaiaDr3Value || storedGaiaId) && (
+        {(gaiaId || storedGaiaId) && (
           <Typography
             color="text.secondary"
             sx={{ ml: 2, alignSelf: "center" }}
           >
-            {resolvedGaiaDr3Value || storedGaiaId}
+            {gaiaId || storedGaiaId}
           </Typography>
         )}
       </AccordionSummary>
@@ -136,7 +136,7 @@ export default function GaiaAstrometryPanel({ sourceId, storedGaiaId }) {
 
         {status === "empty" && (
           <Typography variant="body2" color="text.secondary">
-            No Gaia DR3 astrometry is available for this source.
+            No Gaia astrometry is available for this source.
           </Typography>
         )}
 
@@ -150,7 +150,7 @@ export default function GaiaAstrometryPanel({ sourceId, storedGaiaId }) {
           <Grid container spacing={1.5}>
             <Grid size={{ xs: 12 }}>
               <Typography variant="body2" color="text.secondary">
-                Live Gaia DR3 astrometric solution from reference epoch{" "}
+                Gaia astrometric solution at epoch{" "}
                 {formatValue(astrometry.ref_epoch, 1)}.
               </Typography>
             </Grid>
@@ -158,7 +158,7 @@ export default function GaiaAstrometryPanel({ sourceId, storedGaiaId }) {
               <Typography variant="body2" color="text.secondary">
                 Matched {formatValue(astrometry.match_separation_arcsec, 3)}{" "}
                 arcsec from the source coordinates.{" "}
-                {astrometry.candidate_count_within_radius ?? "N/A"} Gaia DR3{" "}
+                {astrometry.candidate_count_within_radius ?? "N/A"} Gaia{" "}
                 {astrometry.candidate_count_within_radius === 1
                   ? "source lies"
                   : "sources lie"}
@@ -167,12 +167,7 @@ export default function GaiaAstrometryPanel({ sourceId, storedGaiaId }) {
               </Typography>
             </Grid>
             <Grid size={{ xs: 12, sm: 6, md: 4, lg: 2 }}>
-              <SummaryCard
-                label="Gaia DR3"
-                value={
-                  resolvedGaiaDr3Value || `Gaia DR3 ${astrometry.source_id}`
-                }
-              />
+              <SummaryCard label="Gaia source" value={gaiaId} />
             </Grid>
             <Grid size={{ xs: 12, sm: 6, md: 4, lg: 2 }}>
               <SummaryCard
@@ -224,13 +219,12 @@ export default function GaiaAstrometryPanel({ sourceId, storedGaiaId }) {
             <Grid size={{ xs: 12 }}>
               <Typography variant="body2">
                 <Link
-                  href={`https://simbad.u-strasbg.fr/simbad/sim-id?Ident=${encodeURIComponent(
-                    resolvedGaiaDr3Value || `Gaia DR3 ${astrometry.source_id}`,
-                  )}`}
+                  href={`https://simbad.u-strasbg.fr/simbad/sim-coo?Coord=${astrometry.ra}%20${astrometry.dec}&Radius=2&Radius.unit=arcsec`}
                   target="_blank"
                   rel="noopener noreferrer"
+                  underline="none"
                 >
-                  Open Gaia DR3 source in SIMBAD
+                  Open in SIMBAD
                 </Link>
               </Typography>
             </Grid>

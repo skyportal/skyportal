@@ -114,7 +114,8 @@ can choose axes, colors, and error bars. Share either URL to share its settings.
 
 ## Looking up Gaia astrometry
 
-Expand **Astrometry** on a source to look up a Gaia DR3 counterpart. The
+Expand **Gaia Astrometry** on a source to look up its counterpart in the
+Gaia catalog set by `cross_match.gaia.catalog` (DR4 by default). The
 panel shows proper motion, parallax, uncertainties, match separation, and
 the number of Gaia candidates within the configured search radius. The API
 is available at `/api/sources/<id>/gaia_astrometry`.

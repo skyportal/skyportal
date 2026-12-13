@@ -30,20 +30,20 @@ def _number(value):
     return float(value) if not np.ma.is_masked(value) and np.isfinite(value) else None
 
 
-def lookup_gaia_dr3(ra, dec, radius_arcsec, limiting_magnitude):
+def lookup_gaia(ra, dec, radius_arcsec, limiting_magnitude):
     radius_deg = radius_arcsec / 3600
     fields = ", ".join(GAIA_FIELDS.values())
     query = f"""
         SELECT DISTANCE(POINT('ICRS', ra, dec), POINT('ICRS', {ra}, {dec})) AS dist,
                source_id, {fields}
-        FROM {{{{main_db}}}}
+        FROM {{main_db}}
         WHERE 1=CONTAINS(POINT('ICRS', ra, dec),
                         CIRCLE('ICRS', {ra}, {dec}, {radius_deg}))
         ORDER BY dist
     """
-    # These endpoints explicitly promise DR3 IDs even when auto-annotation uses DR4.
-    with GaiaQuery(db="gaiadr3.gaia_source") as gaia:
+    with GaiaQuery() as gaia:
         matches = gaia.query(query)
+        release = gaia.db.split(".")[0].removeprefix("gaia").upper()
     if matches is None:
         raise ConnectionError("Gaia TAP is unavailable.")
 
@@ -58,11 +58,11 @@ def lookup_gaia_dr3(ra, dec, radius_arcsec, limiting_magnitude):
             best = row
             break
     if best is None:
-        return {"gaia_dr3_id": None, "astrometry": None}
+        return {"gaia_id": None, "astrometry": None}
 
     source_id = str(int(best["source_id"]))
     return {
-        "gaia_dr3_id": f"Gaia DR3 {source_id}",
+        "gaia_id": f"Gaia {release} {source_id}",
         "match_radius_arcsec": radius_arcsec,
         "method": "radius_search",
         "astrometry": {
@@ -90,7 +90,7 @@ class SourceGaiaAstrometryHandler(BaseHandler):
         async with GAIA_SLOTS:
             try:
                 data = await asyncio.to_thread(
-                    lookup_gaia_dr3,
+                    lookup_gaia,
                     *position,
                     self.cfg["cross_match.gaia.radius"],
                     self.cfg["cross_match.gaia.limmag"],

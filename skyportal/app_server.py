@@ -804,7 +804,7 @@ skyportal_handlers = [
     (r"/api/source_table/columns", SourceExplorerColumnsHandler),
     (r"/api/source_table/refresh", SourceExplorerRefreshHandler),
     (
-        r"/api/sources/([0-9A-Za-z-_\.\+]+)/(?:gaia_dr3_identifier|gaia_astrometry)",
+        r"/api/sources/([0-9A-Za-z-_\.\+]+)/gaia_astrometry",
         SourceGaiaAstrometryHandler,
     ),
     (
