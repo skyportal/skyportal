@@ -27,6 +27,7 @@ import ValencyReportDialog from "../valency/ValencyReportDialog";
 
 import { useGetProfileQuery } from "../../ducks/profile";
 import { useGetGroupQuery } from "../../ducks/group";
+import { useGetGroupAdmissionRequestsQuery } from "../../ducks/groupAdmissionRequests";
 import {
   useDeleteGroupMutation,
   useDeleteGroupUserMutation,
@@ -60,15 +61,21 @@ const Group = () => {
     currentUser != null &&
     (group?.["users"]?.some((u: any) => u.id === currentUser.id && u.admin) ||
       currentUser.permissions?.includes("System admin"));
-  const tabNames = canManage
-    ? [
-        "members",
-        "admissions",
-        "sources",
-        "filters",
-        ...(canSync ? ["sync_links"] : []),
-      ]
-    : ["members", "sources", "filters"];
+  const { data: admissionRequests } = useGetGroupAdmissionRequestsQuery(
+    group?.id as number,
+    { skip: !canManage || !group?.auto_accept_requests },
+  );
+  const showAdmissions =
+    canManage &&
+    (!group?.auto_accept_requests ||
+      admissionRequests?.some((r: any) => r.status === "pending"));
+  const tabNames = [
+    "members",
+    ...(showAdmissions ? ["admissions"] : []),
+    "sources",
+    "filters",
+    ...(canSync ? ["sync_links"] : []),
+  ];
   const [tab, setTab] = useTabParam(tabNames);
   const tabName = tabNames[tab];
 
@@ -197,7 +204,7 @@ const Group = () => {
         onChange={(_event, value) => setTab(value)}
       >
         <Tab label="Members" data-testid="tour-group-members" />
-        {canManage && <Tab label="Admissions" />}
+        {showAdmissions && <Tab label="Admissions" />}
         <Tab label="Sources" />
         <Tab label="Streams and filters" data-testid="tour-group-filters" />
         {canSync && <Tab label="Sync with other groups" />}
