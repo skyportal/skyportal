@@ -333,12 +333,16 @@ const ClassificationList = ({
                 )}
               </List>
             ) : (
-              <Typography
-                variant="body2"
-                sx={{ px: 1.5, py: 1, color: "text.secondary" }}
+              <Box
+                sx={{
+                  padding: "1rem 0.5rem",
+                  textAlign: "center",
+                  fontSize: "0.8rem",
+                  color: "text.secondary",
+                }}
               >
-                No classifications yet
-              </Typography>
+                No classification yet.
+              </Box>
             )}
           </Box>
         ))}

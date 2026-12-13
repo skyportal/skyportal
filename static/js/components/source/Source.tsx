@@ -463,7 +463,7 @@ const SourceContent = ({ source }: SourceContentProps) => {
             spectrumAnnotations={spectrumAnnotations}
           />
           {!isReadOnly && (
-            <div style={{ padding: "0.5rem" }}>
+            <div style={{ padding: "0.25rem 1rem 1rem" }}>
               <SourceAnnotationButtons source={source} />
             </div>
           )}
