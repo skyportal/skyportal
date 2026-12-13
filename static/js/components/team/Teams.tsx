@@ -324,6 +324,33 @@ const TeamCard = ({ team, canManage }: { team: Team; canManage: boolean }) => {
           />
         )}
         <Typography variant="h6">{team.name}</Typography>
+        {canManage ? (
+          <Box sx={{ display: "flex", gap: "0.25rem", ml: "auto" }}>
+            <Tooltip title="Edit team">
+              <IconButton
+                size="small"
+                onClick={() => setEditing(true)}
+                data-testid={`editTeam_${team.id}`}
+              >
+                <EditIcon fontSize="small" />
+              </IconButton>
+            </Tooltip>
+            <Tooltip title="Delete team">
+              <IconButton
+                size="small"
+                color="error"
+                onClick={() => {
+                  if (window.confirm(`Delete team "${team.name}"?`)) {
+                    deleteTeam(team.id);
+                  }
+                }}
+                data-testid={`deleteTeam_${team.id}`}
+              >
+                <DeleteIcon fontSize="small" />
+              </IconButton>
+            </Tooltip>
+          </Box>
+        ) : null}
       </div>
       {team.description ? (
         <Typography variant="body2">{team.description}</Typography>
@@ -346,33 +373,6 @@ const TeamCard = ({ team, canManage }: { team: Team; canManage: boolean }) => {
             .map((feature) => feature.label)
             .join(", ")}
         </Typography>
-      ) : null}
-      {canManage ? (
-        <Box sx={{ display: "flex", gap: "0.25rem", mt: "auto" }}>
-          <Tooltip title="Edit team">
-            <IconButton
-              size="small"
-              onClick={() => setEditing(true)}
-              data-testid={`editTeam_${team.id}`}
-            >
-              <EditIcon fontSize="small" />
-            </IconButton>
-          </Tooltip>
-          <Tooltip title="Delete team">
-            <IconButton
-              size="small"
-              color="error"
-              onClick={() => {
-                if (window.confirm(`Delete team "${team.name}"?`)) {
-                  deleteTeam(team.id);
-                }
-              }}
-              data-testid={`deleteTeam_${team.id}`}
-            >
-              <DeleteIcon fontSize="small" />
-            </IconButton>
-          </Tooltip>
-        </Box>
       ) : null}
     </Paper>
   );
@@ -400,58 +400,56 @@ const Teams = () => {
   );
 
   return (
-    <div>
-      <Paper className={classes.container}>
-        <Box sx={{ display: "flex", alignItems: "center", gap: 1, mb: 2 }}>
-          <Typography variant="h5" sx={{ flexGrow: 1 }}>
-            Teams
+    <div className={classes.container}>
+      <Box sx={{ display: "flex", alignItems: "center", gap: 1, mb: 2 }}>
+        <Typography variant="h4" sx={{ flexGrow: 1, fontWeight: 600 }}>
+          Teams
+        </Typography>
+        <TextField
+          size="small"
+          placeholder="Search teams"
+          value={search}
+          onChange={(event) => setSearch(event.target.value)}
+        />
+        {canManage ? (
+          <Tooltip title="New team">
+            <IconButton
+              onClick={() => setCreating(true)}
+              data-testid="newTeamButton"
+              sx={{
+                bgcolor: "primary.main",
+                color: "primary.contrastText",
+                "&:hover": { bgcolor: "primary.dark" },
+              }}
+            >
+              <AddIcon />
+            </IconButton>
+          </Tooltip>
+        ) : null}
+      </Box>
+      <Dialog
+        open={creating}
+        onClose={() => setCreating(false)}
+        maxWidth="sm"
+        fullWidth
+      >
+        <DialogTitle>New team</DialogTitle>
+        <DialogContent sx={{ pt: "0.5rem !important" }}>
+          <Typography variant="body2" sx={{ mb: 2 }}>
+            A team groups together the groups a collaboration works across,
+            giving it a shared home, feed, and visual identity. It does not
+            change who can see what.
           </Typography>
-          <TextField
-            size="small"
-            placeholder="Search teams"
-            value={search}
-            onChange={(event) => setSearch(event.target.value)}
-          />
-          {canManage ? (
-            <Tooltip title="New team">
-              <IconButton
-                onClick={() => setCreating(true)}
-                data-testid="newTeamButton"
-                sx={{
-                  bgcolor: "primary.main",
-                  color: "primary.contrastText",
-                  "&:hover": { bgcolor: "primary.dark" },
-                }}
-              >
-                <AddIcon />
-              </IconButton>
-            </Tooltip>
-          ) : null}
-        </Box>
-        <Dialog
-          open={creating}
-          onClose={() => setCreating(false)}
-          maxWidth="sm"
-          fullWidth
-        >
-          <DialogTitle>New team</DialogTitle>
-          <DialogContent sx={{ pt: "0.5rem !important" }}>
-            <Typography variant="body2" sx={{ mb: 2 }}>
-              A team groups together the groups a collaboration works across,
-              giving it a shared home, feed, and visual identity. It does not
-              change who can see what.
-            </Typography>
-            <TeamForm onDone={() => setCreating(false)} />
-          </DialogContent>
-        </Dialog>
-        <Grid container spacing={2}>
-          {shownTeams.map((team) => (
-            <Grid key={team.id} size={{ xs: 12, sm: 6, md: 4 }}>
-              <TeamCard team={team} canManage={canManage} />
-            </Grid>
-          ))}
-        </Grid>
-      </Paper>
+          <TeamForm onDone={() => setCreating(false)} />
+        </DialogContent>
+      </Dialog>
+      <Grid container spacing={2}>
+        {shownTeams.map((team) => (
+          <Grid key={team.id} size={{ xs: 12, sm: 6, md: 4 }}>
+            <TeamCard team={team} canManage={canManage} />
+          </Grid>
+        ))}
+      </Grid>
     </div>
   );
 };
