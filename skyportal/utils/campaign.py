@@ -18,7 +18,9 @@ from ..models import (
     ExecutedObservation,
     GcnEvent,
     GcnEventObj,
+    GcnNotice,
     Group,
+    Localization,
     ObservationPlanRequest,
     User,
 )
@@ -28,7 +30,7 @@ from .campaign_rules import (
     CampaignStepInput,
     waiting_step_state,
 )
-from .gw_campaign_trigger import discover_gw_campaigns
+from .gw_campaign_trigger import NOTICE_TYPES, discover_gw_campaigns
 from .naive_datetime import utcnow_naive
 from .target_visibility import observability_inputs, observability_window
 
@@ -470,6 +472,20 @@ def run_campaigns(runner):
                 )
                 if campaign is None:
                     continue
+                campaign.localization_id = (
+                    session.scalar(
+                        sa.select(Localization.id)
+                        .join(GcnNotice, Localization.notice_id == GcnNotice.id)
+                        .where(
+                            Localization.dateobs == campaign.event.dateobs,
+                            Localization.contour.isnot(None),
+                            GcnNotice.notice_type.in_(NOTICE_TYPES),
+                        )
+                        .order_by(GcnNotice.date.desc(), Localization.id.desc())
+                        .limit(1)
+                    )
+                    or campaign.localization_id
+                )
                 action = advance_campaign(session, campaign, utcnow_naive())
                 session.commit()
             if action is not None:
