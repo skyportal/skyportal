@@ -251,6 +251,17 @@ const AnnotationsTable = ({
     });
   }
 
+  if (tableData.length === 0 && canExpand) {
+    return (
+      <Box sx={{ px: 2, pt: 1.5 }}>
+        {title && <Typography variant="h6">{title}</Typography>}
+        <Typography variant="body2" color="text.secondary" sx={{ mt: 0.25 }}>
+          No annotations yet
+        </Typography>
+      </Box>
+    );
+  }
+
   return (
     <div className={classes.container}>
       <Box sx={{ width: "100%", flex: 1, minHeight: canExpand ? 0 : "78vh" }}>
@@ -259,9 +270,9 @@ const AnnotationsTable = ({
           rows={tableData}
           getRowId={(row: any) => row.__rowid}
           initialState={{
-            pagination: { paginationModel: { pageSize: canExpand ? 10 : 25 } },
+            pagination: { paginationModel: { pageSize: canExpand ? 5 : 25 } },
           }}
-          pageSizeOptions={[10, 25, 50, 100]}
+          pageSizeOptions={[5, 25, 50, 100]}
           slots={{ toolbar: CustomToolbar }}
           showToolbar
         />
