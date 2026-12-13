@@ -380,6 +380,7 @@ def test_delete_comment(page, user, public_source):
     comment_div = comment_p.locator("xpath=../..")
     comment_id = comment_div.get_attribute("name").split("commentDivSource")[-1]
     comment_div.hover()
+    page.locator(f'//*[@name="commentActionsButton{comment_id}"]').first.click()
     page.locator(f'//*[@name="deleteCommentButton{comment_id}"]').first.click()
     expect(comment_p).to_be_hidden()
 
@@ -424,6 +425,7 @@ def test_super_user_can_delete_unowned_comment(
     comment_div = comment_p.locator("xpath=../..")
     comment_id = comment_div.get_attribute("name").split("commentDivSource")[-1]
     comment_div.hover()
+    page.locator(f'//*[@name="commentActionsButton{comment_id}"]').first.click()
     page.locator(f'//*[@name="deleteCommentButton{comment_id}"]').first.click()
     expect(comment_p).to_be_hidden()
 

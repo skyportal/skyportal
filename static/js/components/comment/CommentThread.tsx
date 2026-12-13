@@ -383,10 +383,10 @@ const CommentThread = ({
                     bgcolor: "transparent",
                     font: "inherit",
                     fontWeight: 500,
-                    color: "text.primary",
+                    color: "primary.main",
                     cursor: "pointer",
                     transition: "color 150ms",
-                    "&:hover": { color: "primary.main" },
+                    "&:hover": { color: "primary.dark" },
                   }}
                 >
                   {`Show ${hiddenBotComments} bot comment${
