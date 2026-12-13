@@ -58,13 +58,24 @@ def observation_evidence(session, request, observation_ids=None):
             ExecutedObservation.instrument_field_id, ExecutedObservation.filt
         ).in_(planned),
     )
-    if observation_ids is None:
+    if observation_ids is not None:
+        query = query.where(ExecutedObservation.observation_id.in_(observation_ids))
+    else:
         queue = request.payload["queue_name"]
-        query = query.where(
+        named = query.where(
             ExecutedObservation.target_name.in_([queue, f"ToO_{queue}"])
         )
-    else:
-        query = query.where(ExecutedObservation.observation_id.in_(observation_ids))
+        if session.scalar(named.limit(1)) is not None:
+            query = named
+        else:
+            query = query.where(ExecutedObservation.target_name.is_(None))
+            covered = session.execute(
+                query.with_only_columns(
+                    ExecutedObservation.instrument_field_id, ExecutedObservation.filt
+                ).distinct()
+            ).all()
+            if len(covered) < len(planned):
+                return []
     return [
         {
             "observation_id": exposure.observation_id,
