@@ -1744,7 +1744,7 @@ class BOOMBROKER(BrokerAPI):
                                 ),
                                 cutouts=cutouts,
                             )
-                        elif sidereal_ids:
+                        if sidereal_ids:
                             await save_object_as_candidate(
                                 data,
                                 survey,
