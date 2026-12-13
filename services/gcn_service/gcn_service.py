@@ -72,12 +72,6 @@ def get_root_from_payload(payload):
 
 
 def is_configured():
-    if client_id is None or client_id == "":
-        log("No client_id configured to poll gcn events (config: gcn.client_id")
-        return False
-    if client_secret is None or client_secret == "":
-        log("No client_secret configured to poll gcn events (config: gcn.client_secret")
-        return False
     if (
         voevent_notice_types is None
         or voevent_notice_types == ""

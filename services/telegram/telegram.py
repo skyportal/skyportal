@@ -11,7 +11,6 @@ from skyportal.utils.services import check_loaded
 from skyportal.utils.telegram import (
     TelegramError,
     telegram_api,
-    telegram_enabled,
     user_id_from_code,
 )
 
@@ -101,7 +100,4 @@ def service(*args, **kwargs):
 
 
 if __name__ == "__main__":
-    if telegram_enabled():
-        service()
-    else:
-        log("No Telegram bot token configured")
+    service()
