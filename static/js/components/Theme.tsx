@@ -210,6 +210,16 @@ const Theme = ({ disableTransitions = false, children }: ThemeProps) => {
           ".MuiMenuItem-root[data-value='']": {
             color: "grey",
           },
+          ...(dark && {
+            "html body #vg-tooltip-element": {
+              backgroundColor: scheme.paper,
+              border: `1px solid ${scheme.divider}`,
+              color: scheme.text,
+            },
+            "html body #vg-tooltip-element table tr td.key": {
+              color: scheme.textSecondary,
+            },
+          }),
         },
       },
     },
