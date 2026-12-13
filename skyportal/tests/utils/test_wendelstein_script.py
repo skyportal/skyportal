@@ -54,7 +54,6 @@ def _payload(**overrides):
                 "red_exposure_time": 150,
                 "nir_filter": "2massks",
                 "nir_exposure_time": 60,
-                "readout_mode": "r4",
                 "exposure_count": 7,
             }
         ],
@@ -80,7 +79,6 @@ def test_script_reproduces_the_telescope_example():
                 "red_exposure_time": 150,
                 "nir_filter": "2massks",
                 "nir_exposure_time": 60,
-                "readout_mode": "r4",
                 "exposure_count": 7,
             },
             {
@@ -90,7 +88,6 @@ def test_script_reproduces_the_telescope_example():
                 "red_exposure_time": 180,
                 "nir_filter": "2massh",
                 "nir_exposure_time": 75,
-                "readout_mode": "r4",
                 "exposure_count": 5,
             },
             {
@@ -100,7 +97,6 @@ def test_script_reproduces_the_telescope_example():
                 "red_exposure_time": 180,
                 "nir_filter": "2massj",
                 "nir_exposure_time": 180,
-                "readout_mode": "r4",
                 "exposure_count": 5,
             },
         ],

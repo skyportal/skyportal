@@ -124,16 +124,15 @@ def validate_request(request, instrument):
         raise ValueError(
             f"The object name {object_name!r} may only contain letters, digits and _+-"
         )
-    tokens = {}
     if scripted:
         sequences = payload["sequences"]
         if not isinstance(sequences, list) or not sequences:
             raise ValueError("At least one sequence is required.")
-        tokens["program id"] = payload.get("program_id")
-    for name, value in tokens.items():
-        if value is not None and not re.fullmatch(SCRIPT_TOKEN, str(value)):
+        program_id = payload.get("program_id")
+        if program_id is not None and not re.fullmatch(SCRIPT_TOKEN, str(program_id)):
             raise ValueError(
-                f"The {name} {value!r} may only contain letters, digits and _.:+-"
+                f"The program id {program_id!r} may only contain letters, digits"
+                " and _.:+-"
             )
     for param in dated:
         if re.search(CONTROL_CHARACTERS, str(payload[param])):
