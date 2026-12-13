@@ -7,12 +7,15 @@ import React, { useState } from "react";
 
 import Avatar from "@mui/material/Avatar";
 import Box from "@mui/material/Box";
-import MuiButton from "@mui/material/Button";
 import Checkbox from "@mui/material/Checkbox";
 import Chip from "@mui/material/Chip";
+import Dialog from "@mui/material/Dialog";
+import DialogContent from "@mui/material/DialogContent";
+import DialogTitle from "@mui/material/DialogTitle";
 import FormControlLabel from "@mui/material/FormControlLabel";
 import IconButton from "@mui/material/IconButton";
 import Tooltip from "@mui/material/Tooltip";
+import AddIcon from "@mui/icons-material/Add";
 import DeleteIcon from "@mui/icons-material/Delete";
 import EditIcon from "@mui/icons-material/Edit";
 import Grid from "@mui/material/Grid";
@@ -39,13 +42,12 @@ const useStyles = makeStyles()((theme) => ({
     margin: "1rem 0",
   },
   field: {
-    width: "50%",
-    minWidth: "16rem",
+    width: "100%",
     marginBottom: theme.spacing(2),
   },
   formControl: {
     margin: `${theme.spacing(1)} 0`,
-    minWidth: "50%",
+    width: "100%",
   },
   chips: {
     display: "flex",
@@ -205,7 +207,12 @@ const TeamForm = ({ team, onDone }: { team?: Team; onDone?: () => void }) => {
         {form.logo_url ? (
           <Avatar src={form.logo_url} alt="logo preview" />
         ) : null}
-        <MuiButton variant="outlined" component="label" size="small">
+        <Button
+          secondary
+          component="label"
+          size="small"
+          sx={{ flexShrink: 0, mb: 2 }}
+        >
           Upload logo
           <input
             type="file"
@@ -213,7 +220,7 @@ const TeamForm = ({ team, onDone }: { team?: Team; onDone?: () => void }) => {
             hidden
             onChange={handleLogoFile}
           />
-        </MuiButton>
+        </Button>
       </Box>
       <Box>
         <TextField
@@ -264,15 +271,22 @@ const TeamForm = ({ team, onDone }: { team?: Team; onDone?: () => void }) => {
           />
         ))}
       </Box>
-      <Box sx={{ display: "flex", gap: "0.5rem", mt: 1 }}>
-        <Button primary type="submit">
-          {team ? "Save Changes" : "Create Team"}
-        </Button>
-        {team && onDone ? (
+      <Box
+        sx={{
+          display: "flex",
+          justifyContent: "flex-end",
+          gap: "0.5rem",
+          mt: 1,
+        }}
+      >
+        {onDone ? (
           <Button secondary onClick={onDone}>
             Cancel
           </Button>
         ) : null}
+        <Button primary type="submit">
+          {team ? "Save Changes" : "Create Team"}
+        </Button>
       </Box>
     </form>
   );
@@ -283,16 +297,19 @@ const TeamCard = ({ team, canManage }: { team: Team; canManage: boolean }) => {
   const [deleteTeam] = useDeleteTeamMutation();
   const [editing, setEditing] = useState(false);
 
-  if (editing) {
-    return (
-      <Paper className={classes.teamCard}>
-        <TeamForm team={team} onDone={() => setEditing(false)} />
-      </Paper>
-    );
-  }
-
   return (
     <Paper className={classes.teamCard}>
+      <Dialog
+        open={editing}
+        onClose={() => setEditing(false)}
+        maxWidth="sm"
+        fullWidth
+      >
+        <DialogTitle>Edit team</DialogTitle>
+        <DialogContent sx={{ pt: "0.5rem !important" }}>
+          <TeamForm team={team} onDone={() => setEditing(false)} />
+        </DialogContent>
+      </Dialog>
       <div className={classes.teamHeader}>
         {team.logo_url ? (
           <Avatar src={team.logo_url} alt={team.name} />
@@ -369,28 +386,66 @@ const Teams = () => {
   const canManage =
     permissions.includes("Manage teams") ||
     permissions.includes("System admin");
+  const [creating, setCreating] = useState(false);
+  const [search, setSearch] = useState("");
+
+  const query = search.trim().toLowerCase();
+  const shownTeams = (teams ?? []).filter((team) =>
+    [
+      team.name,
+      team.nickname,
+      team.description,
+      ...(team.groups ?? []).map((group) => group.name),
+    ].some((value) => value?.toLowerCase().includes(query)),
+  );
 
   return (
     <div>
-      {canManage ? (
-        <Paper className={classes.container}>
-          <Typography variant="h5" sx={{ mb: 1 }}>
-            Create New Team
-          </Typography>
-          <Typography variant="body2" sx={{ mb: 2 }}>
-            A team groups together the groups a collaboration works across,
-            giving it a shared home, feed, and visual identity. It does not
-            change who can see what.
-          </Typography>
-          <TeamForm />
-        </Paper>
-      ) : null}
       <Paper className={classes.container}>
-        <Typography variant="h5" sx={{ mb: 2 }}>
-          Teams
-        </Typography>
+        <Box sx={{ display: "flex", alignItems: "center", gap: 1, mb: 2 }}>
+          <Typography variant="h5" sx={{ flexGrow: 1 }}>
+            Teams
+          </Typography>
+          <TextField
+            size="small"
+            placeholder="Search teams"
+            value={search}
+            onChange={(event) => setSearch(event.target.value)}
+          />
+          {canManage ? (
+            <Tooltip title="New team">
+              <IconButton
+                onClick={() => setCreating(true)}
+                data-testid="newTeamButton"
+                sx={{
+                  bgcolor: "primary.main",
+                  color: "primary.contrastText",
+                  "&:hover": { bgcolor: "primary.dark" },
+                }}
+              >
+                <AddIcon />
+              </IconButton>
+            </Tooltip>
+          ) : null}
+        </Box>
+        <Dialog
+          open={creating}
+          onClose={() => setCreating(false)}
+          maxWidth="sm"
+          fullWidth
+        >
+          <DialogTitle>New team</DialogTitle>
+          <DialogContent sx={{ pt: "0.5rem !important" }}>
+            <Typography variant="body2" sx={{ mb: 2 }}>
+              A team groups together the groups a collaboration works across,
+              giving it a shared home, feed, and visual identity. It does not
+              change who can see what.
+            </Typography>
+            <TeamForm onDone={() => setCreating(false)} />
+          </DialogContent>
+        </Dialog>
         <Grid container spacing={2}>
-          {(teams ?? []).map((team) => (
+          {shownTeams.map((team) => (
             <Grid key={team.id} size={{ xs: 12, sm: 6, md: 4 }}>
               <TeamCard team={team} canManage={canManage} />
             </Grid>

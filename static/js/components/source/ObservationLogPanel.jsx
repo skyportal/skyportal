@@ -23,7 +23,6 @@ import Divider from "@mui/material/Divider";
 import FormControl from "@mui/material/FormControl";
 import Grid from "@mui/material/Grid";
 import IconButton from "@mui/material/IconButton";
-import Link from "@mui/material/Link";
 import InputLabel from "@mui/material/InputLabel";
 import MenuItem from "@mui/material/MenuItem";
 import Select from "@mui/material/Select";
@@ -917,14 +916,13 @@ export default function ObservationLogPanel({ sourceId }) {
           </Typography>
           <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
             {groups.length > 1 && (
-              <Select
+              <TextField
+                select
                 size="small"
-                variant="standard"
+                label="Group"
                 value={groupId ?? ""}
                 onChange={(event) => loadLog(event.target.value)}
-                renderValue={(value) =>
-                  groups.find((group) => group.id === value)?.name ?? ""
-                }
+                sx={{ minWidth: 160 }}
               >
                 {groups.map((group) => (
                   <MenuItem value={group.id} key={group.id}>
@@ -932,43 +930,40 @@ export default function ObservationLogPanel({ sourceId }) {
                     {group.hasLog ? "" : " (no log)"}
                   </MenuItem>
                 ))}
-              </Select>
+              </TextField>
             )}
             {groupId != null && (
-              <Link variant="body2" href={`/group_sources/${groupId}`}>
+              <Button secondary size="small" href={`/group_sources/${groupId}`}>
                 {groups.length > 1
                   ? "Group sources"
                   : `${groups[0]?.name} sources`}
-              </Link>
+              </Button>
             )}
-            <Select
+            <TextField
+              select
               size="small"
-              variant="standard"
+              label="Status"
               value={logStatus}
               disabled={!canEdit}
               onChange={(event) => saveLogStatus(event.target.value)}
-              renderValue={(value) => `Status: ${value}`}
+              sx={{ minWidth: 110 }}
             >
               {LOG_STATUS_OPTIONS.map((option) => (
                 <MenuItem value={option} key={option}>
                   {option}
                 </MenuItem>
               ))}
-            </Select>
-            {targetDocumentUrl ? (
-              <Link
-                variant="body2"
-                href={targetDocumentUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-              >
-                Cookbook
-              </Link>
-            ) : (
-              <Typography variant="body2" color="text.secondary">
-                No cookbook
-              </Typography>
-            )}
+            </TextField>
+            <Button
+              secondary
+              size="small"
+              href={targetDocumentUrl || undefined}
+              target="_blank"
+              rel="noopener noreferrer"
+              disabled={!targetDocumentUrl}
+            >
+              Cookbook
+            </Button>
             <Tooltip title="Set cookbook link">
               <span>
                 <IconButton
