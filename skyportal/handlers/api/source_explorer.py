@@ -18,10 +18,17 @@ EXPLORER_SLOTS = asyncio.Semaphore(2)
 
 class SourceExplorerHandler(BaseHandler):
     async def _run_explorer(self, kind, options=None):
+        group_ids = [
+            int(group_id)
+            for group_id in self.get_query_argument("groupIDs", "").split(",")
+            if group_id.strip()
+        ]
+        if not group_ids:
+            raise ValueError("groupIDs is required")
         async with EXPLORER_SLOTS:
             async with self.AsyncSession() as session:
                 dataset = await build_source_explorer_dataset(
-                    session, session.user_or_token
+                    session, session.user_or_token, group_ids
                 )
             dataset["cached_at"] = datetime.now(UTC).isoformat()
             if kind in {"columns", "refresh"}:

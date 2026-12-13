@@ -2,6 +2,7 @@ import GaiaAstrometryPanel from "./GaiaAstrometryPanel";
 import ObservationLogPanel from "./ObservationLogPanel";
 import { useGetProfileQuery, useIsReadOnly } from "../../ducks/profile";
 import { useGetGroupsQuery } from "../../ducks/groups";
+import { useActiveTeam } from "../../ducks/teams";
 import { useGetTaxonomiesQuery } from "../../ducks/taxonomies";
 import { useGetObservingRunsQuery } from "../../ducks/observingRuns";
 import React, {
@@ -301,6 +302,8 @@ interface SourceContentProps {
   source: any;
 }
 
+const OBSERVATION_LOG_ORIGIN = "MNTLEAF_OBSERVATION_LOG";
+
 const MICROLENSING_ORIGINS = [
   "BAGLE",
   "OGLE",
@@ -333,6 +336,7 @@ const SourceContent = ({ source }: SourceContentProps) => {
 
   const { data: currentUser } = useGetProfileQuery();
   const isReadOnly = useIsReadOnly();
+  const teamFeatures = useActiveTeam().activeTeam?.features ?? [];
   const groups = ((useGetGroupsQuery().data?.all ?? null) || []).filter(
     (g: any) => !g.single_user_group,
   );
@@ -505,8 +509,7 @@ const SourceContent = ({ source }: SourceContentProps) => {
           <AnnotationsTable
             title="Auto-annotations"
             annotations={source.annotations?.filter(
-              (annotation: any) =>
-                annotation.origin !== "MNTLEAF_OBSERVATION_LOG",
+              (annotation: any) => annotation.origin !== OBSERVATION_LOG_ORIGIN,
             )}
             spectrumAnnotations={spectrumAnnotations}
           />
@@ -1247,7 +1250,7 @@ const SourceContent = ({ source }: SourceContentProps) => {
               ra={source.ra}
               dec={source.dec}
               thumbnails={source.thumbnails}
-              show2Mass={!source.is_roid}
+              show2Mass={!source.is_roid && teamFeatures.includes("2mass")}
               objID={source.id}
               size="100%"
               minSize={rightPanelVisible || downLg ? "6rem" : "10rem"}
@@ -1278,20 +1281,27 @@ const SourceContent = ({ source }: SourceContentProps) => {
               <SurveyLinkList id={source.id} ra={source.ra} dec={source.dec} />
             </div>
           </Paper>
-          {!isReadOnly && !source.is_roid && (
-            <GaiaAstrometryPanel
-              key={source.id}
-              sourceId={source.id}
-              storedGaiaId={storedGaiaId}
-            />
-          )}
-          {!isReadOnly && (
-            <ObservationLogPanel
-              key={source.id}
-              sourceId={source.id}
-              sourceGroups={source.groups ?? []}
-            />
-          )}
+          {!isReadOnly &&
+            !source.is_roid &&
+            teamFeatures.includes("gaia_astrometry") && (
+              <GaiaAstrometryPanel
+                key={source.id}
+                sourceId={source.id}
+                storedGaiaId={storedGaiaId}
+              />
+            )}
+          {!isReadOnly &&
+            (teamFeatures.includes("observation_log") ||
+              source.annotations?.some(
+                (annotation: any) =>
+                  annotation.origin === OBSERVATION_LOG_ORIGIN,
+              )) && (
+              <ObservationLogPanel
+                key={source.id}
+                sourceId={source.id}
+                sourceGroups={source.groups ?? []}
+              />
+            )}
           <SourcePapers objID={source.id} />
         </Grid>
         <Grid

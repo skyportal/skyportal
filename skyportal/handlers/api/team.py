@@ -28,6 +28,7 @@ EDITABLE_FIELDS = [
     "secondary_color",
     "logo_url",
     "background_url",
+    "features",
 ]
 
 IMAGE_FIELDS = {"logo_url": "logo", "background_url": "background"}
@@ -199,6 +200,7 @@ class TeamHandler(BaseHandler):
                 secondary_color=body.secondary_color or None,
                 logo_url=body.logo_url or None,
                 background_url=body.background_url or None,
+                features=body.features or [],
                 groups=groups,
             )
             session.add(team)
@@ -239,6 +241,8 @@ class TeamHandler(BaseHandler):
                     value = getattr(body, field)
                     if field == "name" and (value is None or not value.strip()):
                         return self.error("`name` cannot be empty")
+                    if field == "features":
+                        value = value or []
                     if field in IMAGE_FIELDS and (value or "").startswith(
                         f"/api/teams/{team_id}/"
                     ):

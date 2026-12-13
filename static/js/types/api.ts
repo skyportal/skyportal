@@ -45386,6 +45386,8 @@ export interface components {
             logo_url?: string | null;
             /** @description URL of a background image for this team. */
             background_url?: string | null;
+            /** @description Optional views shown while this team is active. */
+            features?: string[];
             /** @description Unique object identifier. */
             id?: number;
         };
@@ -45417,6 +45419,8 @@ export interface components {
             logo_url?: string | null;
             /** @description URL of a background image for this team. */
             background_url?: string | null;
+            /** @description Optional views shown while this team is active. */
+            features?: string[];
         };
         SingleTeamNoID: {
             /** @enum {string} */
@@ -56972,6 +56976,12 @@ export interface components {
              */
             background_url: string | null;
             /**
+             * Features
+             * @description Optional views shown while the team is active.
+             * @default null
+             */
+            features: ("annotation_explorer" | "observation_log" | "gaia_astrometry" | "2mass")[] | null;
+            /**
              * Group Ids
              * @description IDs of the groups making up the team. The current user must be an admin of each group added to the team.
              */
@@ -57035,6 +57045,12 @@ export interface components {
              * @default null
              */
             background_url: string | null;
+            /**
+             * Features
+             * @description Optional views shown while the team is active.
+             * @default null
+             */
+            features: ("annotation_explorer" | "observation_log" | "gaia_astrometry" | "2mass")[] | null;
             /**
              * Group Ids
              * @description When provided, replaces the team's groups; the user must be an admin of each group added or removed.

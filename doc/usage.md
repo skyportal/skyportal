@@ -104,10 +104,18 @@ status, data = api(
 
 - Classifications can be modified and deleted with the `PUT` and `DELETE` requests, respectively. These requests require the integer classification ID provided by the `GET` request. Both requests are made to the endpoint `'classification/{classification_id}'`.
 
+## Team views
+
+A team can turn on extra views for its members under **Extra views** on the
+Teams page: the annotation explorer, the observation log, the Gaia astrometry
+panel, and the 2MASS cutout. They show up while that team is active. A source
+that already has an observation log always shows it.
+
 ## Exploring source annotations
 
-Open **Sources → Annotation columns** to filter saved sources by their fields
-and group-visible annotations. Choose which columns to display, save column
+With the annotation explorer turned on for the active team, open
+**Sources → Annotation columns** to filter the sources saved to the team's
+groups by their fields and group-visible annotations. Choose which columns to display, save column
 presets, or export the matching rows as CSV. **Plot filtered sources** opens
 the same filter set under **Source Statistics → Annotation plots**, where you
 can choose axes, colors, and error bars. Share either URL to share its settings.

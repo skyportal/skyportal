@@ -69,6 +69,13 @@ const useStyles = makeStyles()((theme) => ({
   },
 }));
 
+const TEAM_FEATURES = [
+  { value: "annotation_explorer", label: "Annotation explorer" },
+  { value: "observation_log", label: "Observation log" },
+  { value: "gaia_astrometry", label: "Gaia astrometry" },
+  { value: "2mass", label: "2MASS cutout" },
+];
+
 const emptyForm = {
   name: "",
   nickname: "",
@@ -77,6 +84,7 @@ const emptyForm = {
   secondary_color: "#a8dadc",
   logo_url: "",
   background_url: "",
+  features: [] as string[],
   group_ids: [] as number[],
 };
 
@@ -99,6 +107,7 @@ const TeamForm = ({ team, onDone }: { team?: Team; onDone?: () => void }) => {
           secondary_color: team.secondary_color ?? "#a8dadc",
           logo_url: team.logo_url ?? "",
           background_url: team.background_url ?? "",
+          features: team.features ?? [],
           group_ids: (team.groups ?? []).map((g) => g.id),
         }
       : {}),
@@ -227,6 +236,19 @@ const TeamForm = ({ team, onDone }: { team?: Team; onDone?: () => void }) => {
           className={classes.formControl}
         />
       </Box>
+      <Box>
+        <SearchableValueSelect
+          id="teamFeaturesSelect"
+          label="Extra views"
+          multiple
+          options={TEAM_FEATURES}
+          value={form.features}
+          onChange={(features: string[]) =>
+            setForm((prev) => ({ ...prev, features }))
+          }
+          className={classes.formControl}
+        />
+      </Box>
       <Box sx={{ display: "flex", gap: "0.5rem", mt: 1 }}>
         <Button primary type="submit">
           {team ? "Save Changes" : "Create Team"}
@@ -283,6 +305,15 @@ const TeamCard = ({ team, canManage }: { team: Team; canManage: boolean }) => {
           <Chip key={g.id} size="small" label={g.name} sx={{ m: 0.25 }} />
         ))}
       </div>
+      {team.features?.length ? (
+        <Typography variant="caption" color="text.secondary">
+          {TEAM_FEATURES.filter((feature) =>
+            team.features?.includes(feature.value),
+          )
+            .map((feature) => feature.label)
+            .join(", ")}
+        </Typography>
+      ) : null}
       {canManage ? (
         <Box sx={{ display: "flex", gap: "0.25rem", mt: "auto" }}>
           <Tooltip title="Edit team">

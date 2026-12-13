@@ -16,14 +16,7 @@ from .common import (
 )
 
 
-async def _build_source_rows(session, user):
-    accessible_source_ids = (
-        Source.select(user, columns=[Source.obj_id])
-        .where(Source.active.is_(True))
-        .distinct()
-        .subquery()
-    )
-
+async def _build_source_rows(session, accessible_source_ids):
     source_stmt = (
         sa.select(
             Obj.id.label("obj_id"),
@@ -78,7 +71,7 @@ async def _build_source_rows(session, user):
     return source_rows
 
 
-async def _merge_annotations(session, user, rows_by_id):
+async def _merge_annotations(session, user, accessible_source_ids, rows_by_id):
     accessible_annotation_ids = Annotation.select(
         user, columns=[Annotation.id]
     ).subquery()
@@ -93,7 +86,10 @@ async def _merge_annotations(session, user, rows_by_id):
         .join(
             accessible_annotation_ids, Annotation.id == accessible_annotation_ids.c.id
         )
-        .where(Annotation.origin != OBSERVATION_LOG_ORIGIN)
+        .where(
+            Annotation.origin != OBSERVATION_LOG_ORIGIN,
+            Annotation.obj_id.in_(sa.select(accessible_source_ids.c.obj_id)),
+        )
         .order_by(
             Annotation.obj_id.asc(), Annotation.created_at.asc(), Annotation.id.asc()
         )
@@ -169,10 +165,18 @@ def _apply_default_microlensing_columns(rows, annotation_columns):
     return derived_columns
 
 
-async def build_source_explorer_dataset(session, user):
-    rows = await _build_source_rows(session, user)
+async def build_source_explorer_dataset(session, user, group_ids):
+    accessible_source_ids = (
+        Source.select(user, columns=[Source.obj_id])
+        .where(Source.active.is_(True), Source.group_id.in_(group_ids))
+        .distinct()
+        .subquery()
+    )
+    rows = await _build_source_rows(session, accessible_source_ids)
     rows_by_id = {row["obj_id"]: row for row in rows}
-    annotation_columns = await _merge_annotations(session, user, rows_by_id)
+    annotation_columns = await _merge_annotations(
+        session, user, accessible_source_ids, rows_by_id
+    )
     default_microlensing_columns = _apply_default_microlensing_columns(
         rows, annotation_columns
     )

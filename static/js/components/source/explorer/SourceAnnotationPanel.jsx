@@ -33,8 +33,9 @@ import Typography from "@mui/material/Typography";
 import SourceExplorerTable from "./SourceExplorerTable";
 import Button from "../../Button";
 import { sourceAnnotationLocation } from "./sourceAnnotationLocation";
+import { useActiveTeam } from "../../../ducks/teams";
 
-const PRESETS_STORAGE_KEY = "mntleaf.sourceExplorer.presets";
+const PRESETS_STORAGE_KEY = "sourceExplorer.presets";
 const BUILTIN_PRESET_NAME = "Long tE Events (Recent)";
 const BLANK_OPTION = "__blank__";
 const SourceExplorerPlot = React.lazy(() => import("./SourceExplorerPlot"));
@@ -144,6 +145,9 @@ function ensureColumnsSelected(currentColumns, columnsToAdd) {
 export default function SourceAnnotationPanel({ mode = "table" }) {
   const isPlot = mode === "plot";
   const dispatch = useDispatch();
+  const groupIDs = (useActiveTeam().activeTeam?.groups ?? [])
+    .map((group) => group.id)
+    .join(",");
   const location = useLocation();
   const [, setSearchParams] = useSearchParams();
   const [initialSearch] = useState(location.search);
@@ -272,15 +276,20 @@ export default function SourceAnnotationPanel({ mode = "table" }) {
     return () => window.clearTimeout(timeout);
   }, [normalizedFiltersKey]);
 
-  const fetchMetadata = useCallback(async (refresh = false) => {
-    const endpoint = refresh
-      ? "/api/source_table/refresh"
-      : "/api/source_table/columns";
-    const method = refresh ? "POST" : "GET";
-    const data = await requestJSON(endpoint, { method });
-    setMetadata(data);
-    return data;
-  }, []);
+  const fetchMetadata = useCallback(
+    async (refresh = false) => {
+      const endpoint = refresh
+        ? "/api/source_table/refresh"
+        : "/api/source_table/columns";
+      const method = refresh ? "POST" : "GET";
+      const data = await requestJSON(`${endpoint}?groupIDs=${groupIDs}`, {
+        method,
+      });
+      setMetadata(data);
+      return data;
+    },
+    [groupIDs],
+  );
 
   const fetchTable = useCallback(
     async (nextState = {}) => {
@@ -298,6 +307,7 @@ export default function SourceAnnotationPanel({ mode = "table" }) {
           sortBy: state.sortBy || "",
           sortOrder: state.sortOrder,
           filters: JSON.stringify(debouncedFilters),
+          groupIDs,
         });
         const data = await requestJSON(`/api/source_table?${query.toString()}`);
         if (requestId !== tableRequestRef.current) return;
@@ -314,7 +324,7 @@ export default function SourceAnnotationPanel({ mode = "table" }) {
         if (requestId === tableRequestRef.current) setLoadingTable(false);
       }
     },
-    [dispatch, debouncedFilters],
+    [dispatch, debouncedFilters, groupIDs],
   );
 
   const fetchPlot = useCallback(
@@ -345,6 +355,7 @@ export default function SourceAnnotationPanel({ mode = "table" }) {
           includeAll: "true",
           sampleSize: "10000",
           filters: JSON.stringify(plotFilters),
+          groupIDs,
         });
         const data = await requestJSON(`/api/source_table?${query.toString()}`);
         if (requestId === plotRequestRef.current) setPlotState(data);
@@ -356,7 +367,7 @@ export default function SourceAnnotationPanel({ mode = "table" }) {
         if (requestId === plotRequestRef.current) setLoadingPlot(false);
       }
     },
-    [dispatch],
+    [dispatch, groupIDs],
   );
 
   useEffect(() => {
@@ -578,6 +589,7 @@ export default function SourceAnnotationPanel({ mode = "table" }) {
       sortOrder: tableState.sortOrder,
       filters: JSON.stringify(normalizedFilters),
       format: "csv",
+      groupIDs,
     });
     window.open(`/api/source_table?${query.toString()}`, "_blank");
   };

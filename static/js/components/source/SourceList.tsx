@@ -7,6 +7,7 @@ import Tab from "@mui/material/Tab";
 import Tabs from "@mui/material/Tabs";
 import Spinner from "../Spinner";
 import { useIsAnonymous } from "../../ducks/profile";
+import { useActiveTeam } from "../../ducks/teams";
 
 import { showNotification } from "baselayer/components/Notifications";
 import SourceTable from "./SourceTable";
@@ -174,13 +175,14 @@ const SourceAnnotationPanel = lazy(
 
 const SourceList = () => {
   const isAnonymous = useIsAnonymous();
+  const teamFeatures = useActiveTeam().activeTeam?.features ?? [];
   const [searchParams, setSearchParams] = useSearchParams();
-  const annotations =
-    !isAnonymous && searchParams.get("view") === "annotations";
+  const explorer = !isAnonymous && teamFeatures.includes("annotation_explorer");
+  const annotations = explorer && searchParams.get("view") === "annotations";
 
   return (
     <>
-      {!isAnonymous && (
+      {explorer && (
         <Tabs
           aria-label="Sources views"
           value={annotations ? "annotations" : "sources"}

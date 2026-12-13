@@ -3,8 +3,13 @@
 from __future__ import annotations
 
 from datetime import datetime
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
+
+TeamFeature = Literal[
+    "annotation_explorer", "observation_log", "gaia_astrometry", "2mass"
+]
 
 
 class TeamGroupResponse(BaseModel):
@@ -46,6 +51,7 @@ class TeamResponse(BaseModel):
     secondary_color: str | None = None
     logo_url: str | None = None
     background_url: str | None = None
+    features: list[TeamFeature] = Field(default_factory=list)
     groups: list[TeamGroupResponse] = Field(default_factory=list)
     num_members: int | None = None
     users: list[TeamMemberResponse] | None = None
@@ -71,6 +77,7 @@ class TeamPost(BaseModel):
     secondary_color: str | None = None
     logo_url: str | None = None
     background_url: str | None = None
+    features: list[TeamFeature] | None = None
     group_ids: list[int] | None = None
 
 
@@ -86,6 +93,7 @@ class TeamPut(BaseModel):
     secondary_color: str | None = None
     logo_url: str | None = None
     background_url: str | None = None
+    features: list[TeamFeature] | None = None
     group_ids: list[int] | None = None
 
 
@@ -102,6 +110,9 @@ class TeamPostBody(BaseModel):
     logo_url: str | None = Field(default=None, description="Logo URL or data URI.")
     background_url: str | None = Field(
         default=None, description="Background image URL or data URI."
+    )
+    features: list[TeamFeature] | None = Field(
+        default=None, description="Optional views shown while the team is active."
     )
     group_ids: list[int] = Field(
         default_factory=list,
@@ -130,6 +141,9 @@ class TeamPutBody(BaseModel):
     background_url: str | None = Field(
         default=None, description="Background image URL or data URI."
     )
+    features: list[TeamFeature] | None = Field(
+        default=None, description="Optional views shown while the team is active."
+    )
     group_ids: list[int] | None = Field(
         default=None,
         description="When provided, replaces the team's groups; the user must "
@@ -144,6 +158,7 @@ class TeamPutResponse(BaseModel):
 
 
 __all__ = [
+    "TeamFeature",
     "TeamGroupResponse",
     "TeamMemberResponse",
     "TeamPost",
