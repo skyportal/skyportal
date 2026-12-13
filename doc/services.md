@@ -28,9 +28,10 @@ services:
 A name matching no service is ignored silently, so check the spelling below when
 a service you meant to disable keeps starting.
 
-Most services already sleep when the feature they serve is unconfigured, so
-disabling them saves a process and its database connections, not CPU. The ones
-worth listing are those that poll for something you do not use.
+A service that depends on a config setting is not started until that setting is
+on, so there is no need to disable it. For the others, disabling saves a process
+and its database connections, not CPU. The ones worth listing are those that
+poll for something you do not use.
 
 ## baselayer services
 
@@ -52,7 +53,7 @@ worth listing are those that poll for something you do not use.
 | Service                            | Role                                                                                    | Disable                                           |
 | ---------------------------------- | --------------------------------------------------------------------------------------- | ------------------------------------------------- |
 | `health_monitor`                   | Polls each app process and restarts the ones that stop answering                        | Supervising the processes yourself                |
-| `pgbouncer`                        | Bundled connection pooler                                                               | Already inert without `database.pooler.enabled`   |
+| `pgbouncer`                        | Bundled connection pooler                                                               | Not started without `database.pooler.enabled`     |
 | `notification_queue`               | Delivers user notifications (email, SMS, Slack, push)                                   | Never, notifications stop being delivered         |
 | `facility_queue`                   | Submits and polls follow-up requests to observing facilities                            | No follow-up                                      |
 | `followup_status_refresh`          | Refreshes the status of pending LCO and SOAR follow-up requests every hour              | No LCO or SOAR allocation                         |
