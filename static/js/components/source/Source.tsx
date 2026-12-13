@@ -697,17 +697,23 @@ const SourceContent = ({ source }: SourceContentProps) => {
               </div>
               {!downLg && (
                 <div className={classes.container}>
-                  <IconButton
-                    onClick={() => setRightPanelVisible(!rightPanelVisible)}
-                    size="small"
-                    className={classes.panelButton}
+                  <Tooltip
+                    title={
+                      rightPanelVisible ? "Hide side panel" : "Show side panel"
+                    }
                   >
-                    {rightPanelVisible ? (
-                      <KeyboardArrowRightIcon />
-                    ) : (
-                      <KeyboardArrowLeftIcon />
-                    )}
-                  </IconButton>
+                    <IconButton
+                      onClick={() => setRightPanelVisible(!rightPanelVisible)}
+                      size="small"
+                      className={classes.panelButton}
+                    >
+                      {rightPanelVisible ? (
+                        <KeyboardArrowRightIcon />
+                      ) : (
+                        <KeyboardArrowLeftIcon />
+                      )}
+                    </IconButton>
+                  </Tooltip>
                 </div>
               )}
             </div>
