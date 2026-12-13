@@ -3,12 +3,13 @@ import { Link, useNavigate, useParams } from "react-router-dom";
 import useTabParam from "../../hooks/useTabParam";
 
 import Box from "@mui/material/Box";
+import Chip from "@mui/material/Chip";
 import Typography from "@mui/material/Typography";
 import Tabs from "@mui/material/Tabs";
 import Tab from "@mui/material/Tab";
+import Paper from "@mui/material/Paper";
 import IconButton from "@mui/material/IconButton";
 import Tooltip from "@mui/material/Tooltip";
-import DeleteIcon from "@mui/icons-material/Delete";
 import LogoutIcon from "@mui/icons-material/Logout";
 
 import Button from "../Button";
@@ -27,6 +28,7 @@ import ValencyReportDialog from "../valency/ValencyReportDialog";
 
 import { useGetProfileQuery } from "../../ducks/profile";
 import { useGetGroupQuery } from "../../ducks/group";
+import { useGetGroupAdmissionRequestsQuery } from "../../ducks/groupAdmissionRequests";
 import {
   useDeleteGroupMutation,
   useDeleteGroupUserMutation,
@@ -60,15 +62,22 @@ const Group = () => {
     currentUser != null &&
     (group?.["users"]?.some((u: any) => u.id === currentUser.id && u.admin) ||
       currentUser.permissions?.includes("System admin"));
-  const tabNames = canManage
-    ? [
-        "members",
-        "admissions",
-        "sources",
-        "filters",
-        ...(canSync ? ["sync_links"] : []),
-      ]
-    : ["members", "sources", "filters"];
+  const { data: admissionRequests } = useGetGroupAdmissionRequestsQuery(
+    group?.id as number,
+    { skip: !canManage || !group?.auto_accept_requests },
+  );
+  const showAdmissions =
+    canManage &&
+    (!group?.auto_accept_requests ||
+      admissionRequests?.some((r: any) => r.status === "pending"));
+  const tabNames = [
+    "members",
+    ...(showAdmissions ? ["admissions"] : []),
+    "sources",
+    "filters",
+    ...(canSync ? ["sync_links"] : []),
+    ...(canManage ? ["settings"] : []),
+  ];
   const [tab, setTab] = useTabParam(tabNames);
   const tabName = tabNames[tab];
 
@@ -120,14 +129,37 @@ const Group = () => {
           flexWrap: "wrap",
         }}
       >
-        <Box>
-          <Typography variant="h5">
-            <b>Group: </b>
-            {group["name"]}
-            {group["nickname"] ? ` (${group["nickname"]})` : ""}
+        <Box sx={{ py: 0.5 }}>
+          <Typography
+            variant="overline"
+            sx={{
+              color: "text.secondary",
+              lineHeight: 1.5,
+              letterSpacing: 1.2,
+            }}
+          >
+            Group
           </Typography>
+          <Box
+            sx={{
+              display: "flex",
+              alignItems: "center",
+              gap: 1,
+              flexWrap: "wrap",
+            }}
+          >
+            <Typography variant="h5" sx={{ fontWeight: 600, lineHeight: 1.2 }}>
+              {group["name"]}
+            </Typography>
+            {group["nickname"] && group["nickname"] !== group["name"] && (
+              <Chip size="small" variant="outlined" label={group["nickname"]} />
+            )}
+          </Box>
           {group["description"] && (
-            <Typography sx={{ padding: 0.5 }} data-testid="description">
+            <Typography
+              sx={{ color: "text.secondary", mt: 0.5, maxWidth: 720 }}
+              data-testid="description"
+            >
               {group["description"]}
             </Typography>
           )}
@@ -143,7 +175,7 @@ const Group = () => {
                   to={`/candidates?groupIDs=${groupID}`}
                   data-testid="scanGroupCandidatesButton"
                 >
-                  Scan candidates
+                  Candidates
                 </Button>
                 <ValencyReportDialog
                   scope="group"
@@ -151,12 +183,7 @@ const Group = () => {
                 />
               </>
             )}
-            {canManage && (
-              <>
-                <GroupAddMembers groupID={groupID} />
-                <GroupSettingsForm group={group} />
-              </>
-            )}
+            {canManage && <GroupAddMembers groupID={groupID} />}
             {canLeave && (
               <Tooltip
                 title={
@@ -177,17 +204,6 @@ const Group = () => {
                 </span>
               </Tooltip>
             )}
-            {canManage && (
-              <Tooltip title="Delete group">
-                <IconButton
-                  color="error"
-                  onClick={() => setConfirmDeleteOpen(true)}
-                  data-testid="deleteGroupButton"
-                >
-                  <DeleteIcon />
-                </IconButton>
-              </Tooltip>
-            )}
           </Box>
         )}
       </Box>
@@ -197,10 +213,11 @@ const Group = () => {
         onChange={(_event, value) => setTab(value)}
       >
         <Tab label="Members" data-testid="tour-group-members" />
-        {canManage && <Tab label="Admissions" />}
+        {showAdmissions && <Tab label="Admissions" />}
         <Tab label="Sources" />
         <Tab label="Streams and filters" data-testid="tour-group-filters" />
         {canSync && <Tab label="Sync with other groups" />}
+        {canManage && <Tab label="Settings" />}
       </Tabs>
       {tabName === "members" && (
         <GroupUsers group={group} currentUser={currentUser} isAdmin={isAdmin} />
@@ -224,6 +241,47 @@ const Group = () => {
       {tabName === "sync_links" && canSync && (
         <GroupSyncLinks groupID={groupID} />
       )}
+      {tabName === "settings" && (
+        <Box
+          sx={{
+            p: 2,
+            maxWidth: 640,
+            display: "flex",
+            flexDirection: "column",
+            gap: 3,
+          }}
+        >
+          <GroupSettingsForm key={groupID} group={group} />
+          <Paper
+            variant="outlined"
+            sx={{
+              p: 2,
+              borderColor: "error.main",
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "space-between",
+              gap: 2,
+            }}
+          >
+            <Box>
+              <Typography variant="subtitle1" sx={{ fontWeight: "bold" }}>
+                Delete group
+              </Typography>
+              <Typography variant="body2" sx={{ color: "warning.dark" }}>
+                Deletes the group and its filters.
+              </Typography>
+            </Box>
+            <Button
+              variant="outlined"
+              color="error"
+              onClick={() => setConfirmDeleteOpen(true)}
+              data-testid="deleteGroupButton"
+            >
+              Delete
+            </Button>
+          </Paper>
+        </Box>
+      )}
       <ConfirmDeletionDialog
         deleteFunction={handleDeleteGroup}
         dialogOpen={confirmDeleteOpen}
@@ -234,8 +292,7 @@ const Group = () => {
             Are you sure you want to delete this Group?
             <Typography
               variant="caption"
-              color="warning.dark"
-              sx={{ display: "block" }}
+              sx={{ display: "block", color: "warning.dark" }}
             >
               (This will delete the group and all of its filters. All source
               data will be transferred to the Sitewide group.)

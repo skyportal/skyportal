@@ -14,7 +14,8 @@ measured on ZTF:
   photometry measures a position the asteroid has left. Only the triggering
   detection is real, so only it is ingested.
 
-Opt in by setting ``altdata['sso']`` on a Filter; its passing alerts route here
+Opt in with the Moving objects toggle of a Filter, or ``altdata['sso']`` to also
+drop alerts without a designation; its passing alerts route here
 and are saved to that Filter's group. The filter must actually *pass* the
 alerts: brokers publish only filter-passing alerts, and transient filters are
 built to reject asteroids, so without one this sees nothing.
@@ -241,7 +242,7 @@ def sso_filter_targets(filters):
     return {
         f.id: (f.group_id if f.autosave else None)
         for f in filters
-        if (f.altdata or {}).get("sso")
+        if (f.altdata or {}).get("sso") or (f.altdata or {}).get("movingObjects")
     }
 
 
@@ -260,10 +261,10 @@ def sidereal_filter_ids(filter_ids, sso_filter_ids):
     """Filters that keep the normal sidereal path: everything the alert passed
     except the SSO-routed ones.
 
-    An SSO filter must never fall through to the sidereal path — a moving object
-    keyed by sky position yields fixed-position photometry and single-point
-    sources — so it is excluded here regardless of whether a designation was
-    found.
+    A filter marked `sso` must never fall through to the sidereal path (a moving
+    object keyed by sky position yields fixed-position photometry and single-point
+    sources), so it is excluded here regardless of whether a designation was
+    found. A Moving objects filter only leaves it for alerts with a designation.
     """
     sso = set(sso_filter_ids or ())
     return [fid for fid in filter_ids or [] if fid not in sso]

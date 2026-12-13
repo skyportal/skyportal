@@ -53,6 +53,9 @@ from skyportal.handlers.api import (
     BulkDeleteCandidatesHandler,
     BulkDeletePhotometryHandler,
     BulkSpectraHandler,
+    CampaignDecisionHandler,
+    CampaignHandler,
+    CampaignPlanHandler,
     CandidateFilterHandler,
     CandidateHandler,
     CatalogQueryHandler,
@@ -189,6 +192,7 @@ from skyportal.handlers.api import (
     ObjTagHandler,
     ObjTagOptionHandler,
     ObjTNSHandler,
+    ObservationAirmassHandler,
     ObservationASCIIFileHandler,
     ObservationExternalAPIHandler,
     ObservationHandler,
@@ -346,6 +350,7 @@ from skyportal.handlers.api.internal import (
     TelegramLinkHandler,
     TokenHandler,
 )
+from skyportal.handlers.api.site_announcement import SiteAnnouncementHandler
 from skyportal.handlers.mcp import MCPHandler
 from skyportal.handlers.public import (
     ApplyPageHandler,
@@ -550,6 +555,9 @@ skyportal_handlers = [
     (r"/api/earthquake(/.*)?", EarthquakeHandler),
     (r"/api/gcn_event(/.*)/alias", GcnEventAliasesHandler),
     (r"/api/gcn_event(/[^/]+)/associations(?:/([0-9]+))?", GcnEventAssociationsHandler),
+    (r"/api/campaign_plans/([0-9]+)", CampaignPlanHandler),
+    (r"/api/campaigns/event/([0-9]+)", CampaignHandler),
+    (r"/api/campaigns/([0-9]+)/decision", CampaignDecisionHandler),
     (r"/api/gcn_association_rules(/[0-9]+)?", GcnAssociationRuleHandler),
     (r"/api/gcn_event(/.*)/triggered(/.*)?", GcnEventTriggerHandler),
     (r"/api/gcn_event(/.*)/gracedb", GcnGraceDBHandler),
@@ -631,6 +639,7 @@ skyportal_handlers = [
     (r"/api/invitations(/.*)?", InvitationHandler),
     (r"/api/newsfeed", NewsFeedHandler),
     (r"/api/observation(/[0-9]+)?", ObservationHandler),
+    (r"/api/observation/airmass", ObservationAirmassHandler),
     (r"/api/observation/ascii(/[0-9]+)?", ObservationASCIIFileHandler),
     (r"/api/observation/simsurvey(/[0-9]+)?", ObservationSimSurveyHandler),
     (r"/api/observation/simsurvey(/[0-9]+)/plot", ObservationSimSurveyPlotHandler),
@@ -826,6 +835,7 @@ skyportal_handlers = [
     (r"/api/db_stats/history", StatsHistoryHandler),
     (r"/api/sysinfo", SysInfoHandler),
     (r"/api/deployments", DeploymentHandler),
+    (r"/api/site_announcements", SiteAnnouncementHandler),
     (r"/api/instance_managers(/[0-9]+)?", InstanceManagerHandler),
     (r"/api/feedback(/[0-9]+)?", FeedbackHandler),
     (r"/api/feedback/([0-9]+)/replies", FeedbackReplyHandler),

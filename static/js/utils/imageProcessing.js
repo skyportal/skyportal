@@ -68,6 +68,77 @@ function bytesToFloats(data) {
   return floats;
 }
 
+function headerHasCard(header, keyBytes) {
+  for (let i = 0; i + FITS_CARD_LEN <= header.length; i += FITS_CARD_LEN) {
+    if (isEqualArray(header.subarray(i, i + keyBytes.length), keyBytes)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function readCardNumber(header, key) {
+  const keyBytes = new TextEncoder().encode(`${key.padEnd(8)}=`);
+  for (let i = 0; i + FITS_CARD_LEN <= header.length; i += FITS_CARD_LEN) {
+    if (isEqualArray(header.subarray(i, i + keyBytes.length), keyBytes)) {
+      const card = new TextDecoder().decode(
+        header.subarray(i + keyBytes.length, i + FITS_CARD_LEN),
+      );
+      // FITS allows a D exponent for doubles, which parseFloat stops at
+      const value = parseFloat(card.split("/")[0].replace(/d/i, "E"));
+      return Number.isFinite(value) ? value : null;
+    }
+  }
+  return null;
+}
+
+function readCDMatrix(header) {
+  const cd = ["CD1_1", "CD1_2", "CD2_1", "CD2_2"].map((k) =>
+    readCardNumber(header, k),
+  );
+  if (cd.some((v) => v === null)) return null;
+  return cd[0] * cd[3] - cd[1] * cd[2] !== 0 ? cd : null;
+}
+
+// Resample a square image (rows in FITS order, y up) through its CD matrix so
+// North is up, East left and pixels square on the sky, cropped to the largest
+// centred square with data at any roll. Matches north_up on the server.
+export function orientNorthUp(data, size, cd) {
+  const [a, b, c, d] = cd;
+  const det = a * d - b * c;
+  const scale = Math.sqrt(Math.abs(det));
+  // inverse CD, scaled so one output pixel is one `scale` step on the sky
+  const [m00, m01, m10, m11] = [d, -b, -c, a].map((v) => (v / det) * scale);
+  const side = Math.floor(size / Math.SQRT2);
+  const center = (size - 1) / 2;
+  const offset = (side - 1) / 2;
+  const out = new Float32Array(side * side);
+  for (let v = 0; v < side; v++) {
+    for (let u = 0; u < side; u++) {
+      // output +u is West, +v is North
+      const west = u - offset;
+      const north = v - offset;
+      const x = center - m00 * west + m01 * north;
+      const y = center - m10 * west + m11 * north;
+      const x0 = Math.floor(x);
+      const y0 = Math.floor(y);
+      if (x0 < 0 || y0 < 0 || x0 + 1 >= size || y0 + 1 >= size) {
+        out[v * side + u] = NaN;
+        continue;
+      }
+      const dx = x - x0;
+      const dy = y - y0;
+      const at = (i, j) => data[j * size + i];
+      out[v * side + u] =
+        (1 - dx) * (1 - dy) * at(x0, y0) +
+        dx * (1 - dy) * at(x0 + 1, y0) +
+        (1 - dx) * dy * at(x0, y0 + 1) +
+        dx * dy * at(x0 + 1, y0 + 1);
+    }
+  }
+  return { data: out, size: side };
+}
+
 function fitsHeaderLength(bytes) {
   for (let i = 0; i + FITS_CARD_LEN <= bytes.length; i += FITS_CARD_LEN) {
     if (
@@ -79,7 +150,7 @@ function fitsHeaderLength(bytes) {
   return FITS_BLOCK_LEN;
 }
 
-function bytes2imgdata(bytes) {
+export function bytes2imgdata(bytes) {
   let decompressedCutout;
   try {
     const compressedCutoutArray =
@@ -91,7 +162,16 @@ function bytes2imgdata(bytes) {
       bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
   }
 
-  const headerLen = fitsHeaderLength(decompressedCutout);
+  // Roman leaves the primary HDU empty (no NAXIS1, no data) and puts the
+  // image in an extension, so skip any header without one.
+  let headerLen = fitsHeaderLength(decompressedCutout);
+  while (
+    headerLen < decompressedCutout.length &&
+    !headerHasCard(decompressedCutout.subarray(0, headerLen), NAXIS1_BYTES)
+  ) {
+    decompressedCutout = decompressedCutout.subarray(headerLen);
+    headerLen = fitsHeaderLength(decompressedCutout);
+  }
   const subset = decompressedCutout.slice(0, headerLen);
 
   let naxis1_key_start = 0;
@@ -229,7 +309,13 @@ function bytes2imgdata(bytes) {
     data = new_image_data;
   }
 
-  return { data, naxis1: NAXIS_STANDARD, naxis2: NAXIS_STANDARD, rotpa };
+  return {
+    data,
+    naxis1: NAXIS_STANDARD,
+    naxis2: NAXIS_STANDARD,
+    rotpa,
+    cd: readCDMatrix(subset),
+  };
 }
 
 function cleanupImage(image) {
@@ -350,6 +436,7 @@ export function bytes2image(
   let naxis1;
   let naxis2;
   let rotpa;
+  let cd;
   let data;
 
   if (typeof bytes === "string") {
@@ -364,6 +451,7 @@ export function bytes2image(
     naxis1 = result.naxis1;
     naxis2 = result.naxis2;
     rotpa = result.rotpa;
+    cd = result.cd;
   } else {
     if (!bytes) return null;
     let buf;
@@ -379,6 +467,16 @@ export function bytes2image(
     naxis1 = result.naxis1;
     naxis2 = result.naxis2;
     rotpa = result.rotpa;
+    cd = result.cd;
+  }
+
+  const northUp = survey.toLowerCase() === "roman" && rotated && cd;
+  if (northUp) {
+    // Fill masked pixels first, or the interpolation spreads them.
+    data = cleanupImage(data);
+    const oriented = orientNorthUp(data, Math.max(naxis1, naxis2), cd);
+    data = Array.from(oriented.data);
+    naxis1 = naxis2 = oriented.size;
   }
 
   const NAXIS_STANDARD = Math.max(naxis1, naxis2);
@@ -526,10 +624,10 @@ export function bytes2image(
     naxis2 = newHeight;
   }
 
-  // also reverse north and south to have north up, if survey is lsst
+  // rows are in FITS order (y up), so flip them to draw North at the top
   const finalWidth = rotpa !== null ? naxis1 : NAXIS_STANDARD;
   const finalHeight = rotpa !== null ? naxis2 : NAXIS_STANDARD;
-  if (survey.toLowerCase() === "lsst") {
+  if (survey.toLowerCase() === "lsst" || northUp) {
     const finalImage = new Array(finalWidth * finalHeight);
     for (let y = 0; y < finalHeight; y++) {
       for (let x = 0; x < finalWidth; x++) {

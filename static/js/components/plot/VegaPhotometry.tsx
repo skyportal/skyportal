@@ -5,6 +5,7 @@ import Switch from "@mui/material/Switch";
 
 import { useGetSourcePhotometryMinimalQuery } from "../../ducks/photometry_minimal";
 import { useGetConfigQuery } from "../../ducks/config";
+import { useGetEnumTypesQuery } from "../../ducks/enum_types";
 import { asDetectionOrLimit } from "../../utils/photometrySignificance";
 import { findAnnotationPeriod } from "./annotationPeriod";
 
@@ -107,6 +108,7 @@ const VegaPhotometry = (props: VegaPhotometryProps) => {
   const { data: photometry, isLoading } =
     useGetSourcePhotometryMinimalQuery(sourceId);
   const { data: config } = useGetConfigQuery() as { data: any };
+  const { data: enumTypes } = useGetEnumTypesQuery();
   const [filters, setFilters] = useState<string[] | null>(null);
   const [wavelengths, setWavelengths] = useState<string[] | null>(null);
   const [period, setPeriod] = useState<number | null>(null);
@@ -159,11 +161,14 @@ const VegaPhotometry = (props: VegaPhotometryProps) => {
   ]);
 
   useEffect(() => {
-    const p = findAnnotationPeriod(annotations);
+    const p = findAnnotationPeriod(
+      annotations,
+      enumTypes?.["ALLOWED_BANDPASSES"],
+    );
     if (folded && p !== undefined && p !== null) {
       setPeriod(p);
     }
-  }, [annotations, folded]);
+  }, [annotations, folded, enumTypes]);
 
   useEffect(() => {
     if (photometry == null) {

@@ -1,5 +1,6 @@
 import json
 import math
+import re
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 
@@ -12,7 +13,11 @@ from baselayer.log import make_log
 
 from ..utils.cache import Cache, cache_folder, dict_to_bytes
 from ..utils.moving_object_track import activity, fwhm_ratio, sky_rate_arcsec_per_hour
-from ..utils.survey import survey_from_object_id
+from ..utils.survey import (
+    SPACE_BASED_ID_PATTERNS,
+    match_radius_arcsec,
+    survey_from_object_id,
+)
 from .interface import BrokerAPI, normalize_module_streams
 
 log = make_log("broker/boom")
@@ -773,6 +778,13 @@ def counterpart_radius_arcsec(survey, other):
     return max(scale(survey), scale(other))
 
 
+def _match_scale_survey(obj_id, survey):
+    # RAPID's Roman-J names have no survey of their own but match at Roman's scale.
+    if survey is None and any(re.match(p, obj_id) for p in SPACE_BASED_ID_PATTERNS):
+        return "ROMAN"
+    return survey
+
+
 async def link_position_counterparts(obj_id, brokers, session, user):
     """Link ``obj_id`` to the nearest obj of each other survey that BOOM would
     match it to: one already in the database, or one ``brokers`` detected, which
@@ -797,7 +809,11 @@ async def link_position_counterparts(obj_id, brokers, session, user):
         if survey == obj_survey or other_ra is None or other_dec is None:
             return
         separation = great_circle_distance(ra, dec, other_ra, other_dec) * 3600
-        if separation > counterpart_radius_arcsec(obj_survey, survey):
+        radius = counterpart_radius_arcsec(
+            _match_scale_survey(obj_id, obj_survey),
+            _match_scale_survey(other_id, survey),
+        )
+        if separation > match_radius_arcsec(obj_id, other_id, radius):
             return
         if survey not in nearest or separation < nearest[survey][0]:
             nearest[survey] = (separation, other_id, broker)
@@ -825,7 +841,9 @@ async def link_position_counterparts(obj_id, brokers, session, user):
                     survey=survey,
                     ra=ra,
                     dec=dec,
-                    radius=counterpart_radius_arcsec(obj_survey, survey),
+                    radius=counterpart_radius_arcsec(
+                        _match_scale_survey(obj_id, obj_survey), survey
+                    ),
                     permissions=None,
                 )
             except Exception as e:
@@ -1560,8 +1578,6 @@ class BOOMBROKER(BrokerAPI):
                             boom = (f.altdata or {}).get("boom")
                             if boom and boom.get("filter_id") is not None:
                                 boom_map[boom["filter_id"]] = f.id
-                        # Filters marked `altdata['sso']` route their alerts to the
-                        # solar-system ingest instead of the sidereal one.
                         association_filter_ids = {
                             f.id
                             for f in filters
@@ -1570,6 +1586,7 @@ class BOOMBROKER(BrokerAPI):
                         cache["links"] = (
                             boom_map,
                             sso_filter_targets(filters),
+                            {f.id for f in filters if (f.altdata or {}).get("sso")},
                             association_filter_ids,
                         )
                 except Exception as e:
@@ -1656,7 +1673,12 @@ class BOOMBROKER(BrokerAPI):
 
                 survey = _record_survey(record)
                 data = _normalize_boom_alert(record)
-                boom_map, sso_targets, association_filter_ids = await filter_links()
+                (
+                    boom_map,
+                    sso_targets,
+                    strict_sso_ids,
+                    association_filter_ids,
+                ) = await filter_links()
                 # Route to the skyportal Filters mapped to the passing BOOM filters.
                 passed = [
                     boom_map[f["filter_id"]]
@@ -1696,12 +1718,12 @@ class BOOMBROKER(BrokerAPI):
                     if sso_filter_ids
                     else None
                 )
-                # SSO-routed filters never take the sidereal path: a moving object
-                # keyed by sky position yields fixed-position photometry and single-
-                # point sources. Without a designation there is no identity to
-                # ingest, so those alerts are dropped rather than polluting the SSO
-                # group. Non-SSO filters the alert also passed still ingest normally.
-                sidereal_ids = sidereal_filter_ids(filter_ids, sso_filter_ids)
+                sidereal_ids = sidereal_filter_ids(
+                    filter_ids,
+                    sso_filter_ids
+                    if designation
+                    else [fid for fid in sso_filter_ids if fid in strict_sso_ids],
+                )
                 try:
                     async with async_plain_session_factory() as session:
                         user = await session.scalar(sa.select(User).where(User.id == 1))
@@ -1722,7 +1744,7 @@ class BOOMBROKER(BrokerAPI):
                                 ),
                                 cutouts=cutouts,
                             )
-                        elif sidereal_ids:
+                        if sidereal_ids:
                             await save_object_as_candidate(
                                 data,
                                 survey,

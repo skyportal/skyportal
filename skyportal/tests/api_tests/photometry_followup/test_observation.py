@@ -28,6 +28,9 @@ def test_observation(super_admin_token, gcn_GW190425):
         "instrumentName": instrument_name,
         "observationData": pd.read_csv(datafile).to_dict(orient="list"),
     }
+    data["observationData"]["airmass"] = [1.15] * len(
+        data["observationData"]["observation_id"]
+    )
 
     status, data = api("POST", "observation", data=data, token=super_admin_token)
 
@@ -56,7 +59,9 @@ def test_observation(super_admin_token, gcn_GW190425):
     assert len(data["observations"]) == 10
     assert np.isclose(data["probability"], 2.582514047833091e-05)
     assert any(
-        d["obstime"] == "2019-04-25T08:18:18.002909" and d["observation_id"] == 84434604
+        d["obstime"] == "2019-04-25T08:18:18.002909"
+        and d["observation_id"] == 84434604
+        and d["airmass"] == 1.15
         for d in data["observations"]
     )
 

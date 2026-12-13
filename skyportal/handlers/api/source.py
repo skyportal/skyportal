@@ -127,7 +127,11 @@ from ...utils.scout_ephemeris import (
 )
 from ...utils.scout_ingest import ANNOTATION_ORIGIN as SCOUT_ANNOTATION_ORIGIN
 from ...utils.sizeof import SIZE_WARNING_THRESHOLD, sizeof
-from ...utils.survey import instrument_name, survey_from_object_id
+from ...utils.survey import (
+    instrument_name,
+    match_radius_arcsec,
+    survey_from_object_id,
+)
 from ...utils.thumbnail import latest_thumbnails
 from ..base import BaseHandler
 from .broker import get_gaia_broker
@@ -152,6 +156,7 @@ ObjId = Annotated[
 
 MAX_SOURCES_PER_PAGE = 500
 MAX_NUM_DAYS_USING_LOCALIZATION = 31 * 12 * 10  # 10 years
+DUPLICATE_RADIUS_ARCSEC = 4.0
 _, cfg = load_env()
 PHOT_DETECTION_THRESHOLD = cfg["misc.photometry_detection_threshold_nsigma"]
 log = make_log("api/source")
@@ -481,7 +486,7 @@ async def get_source(
             return list({galaxy.name for galaxy in galaxies}) if galaxies else None
 
     async def _duplicates():
-        # nearby objects (within 4 arcsecs)
+        # nearby objects (within DUPLICATE_RADIUS_ARCSEC, less for space-based pairs)
         # Coincidence with a moving object is a transit, not a duplicate: it is
         # only ever at these coordinates at this epoch.
         if s.is_roid:
@@ -489,7 +494,7 @@ async def get_source(
         async with AsyncVerifiedSession(user) as dsession:
             duplicate_objs = (
                 Obj.select(user)
-                .where(Obj.within(point, 4 / 3600))
+                .where(Obj.within(point, DUPLICATE_RADIUS_ARCSEC / 3600))
                 .where(Obj.id != s.id)
                 # ... and a moving object passing through is not a duplicate of
                 # whatever it passed. `isnot(True)` also covers pre-existing nulls.
@@ -517,7 +522,15 @@ async def get_source(
                 dup["separation"] = (
                     great_circle_distance(s.ra, s.dec, dup["ra"], dup["dec"]) * 3600
                 )  # arcsec
-            return sorted(duplicates, key=lambda x: x["separation"])
+            return sorted(
+                (
+                    dup
+                    for dup in duplicates
+                    if dup["separation"]
+                    <= match_radius_arcsec(s.id, dup["obj_id"], DUPLICATE_RADIUS_ARCSEC)
+                ),
+                key=lambda x: x["separation"],
+            )
 
     (
         source_info["followup_requests"],

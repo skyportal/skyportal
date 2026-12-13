@@ -22,6 +22,8 @@ import RemoveIcon from "@mui/icons-material/Remove";
 import Chip from "@mui/material/Chip";
 import AddIcon from "@mui/icons-material/Add";
 import Switch from "@mui/material/Switch";
+import FormControlLabel from "@mui/material/FormControlLabel";
+import InputBase from "@mui/material/InputBase";
 import Tabs from "@mui/material/Tabs";
 import Tab from "@mui/material/Tab";
 import Checkbox from "@mui/material/Checkbox";
@@ -58,6 +60,7 @@ import {
   rgba,
 } from "../../utils";
 import { useGetConfigQuery } from "../../ducks/config";
+import { useGetEnumTypesQuery } from "../../ducks/enum_types";
 import { useGetAnalysesQuery } from "../../ducks/source";
 import AnalysisForm from "../analysis/AnalysisForm";
 import { findAnnotationPeriod } from "./annotationPeriod";
@@ -81,10 +84,18 @@ import SolarSystemPlot, {
   useSolarSystemPlot,
 } from "./SolarSystemPlot";
 import PhotometryPlotSkeleton from "./PhotometryPlotSkeleton";
+import PhotometryTimeBinControl from "./PhotometryTimeBinControl";
 import { getValidationStatus } from "../photometry/PhotometryValidation";
 import { SsoPoint } from "./ssoTransforms";
 import ScatterPlotIcon from "@mui/icons-material/ScatterPlot";
 import CornerPlot from "./CornerPlot";
+import {
+  binPhotometryInTime,
+  binnedPhotometryMagnitude,
+  fluxToMagnitude,
+  formatTimeBin,
+  magnitudeToFlux,
+} from "./photometryTimeBins";
 import RemovableChip from "../RemovableChip";
 import SearchableSelectWidget from "../SearchableSelectWidget";
 
@@ -188,22 +199,6 @@ const greyedFirst = (traces: any[]) =>
   );
 
 const useStyles = makeStyles()((theme) => ({
-  gridContainer: {
-    display: "grid",
-    gridAutoFlow: "row",
-    gridTemplateColumns: "repeat(3, 1fr)",
-    rowGap: 0,
-    columnGap: "2rem",
-    width: "100%",
-    padding: "0.5rem 1rem 0 1rem",
-    [theme.breakpoints.down("md")]: {
-      gridTemplateColumns: "repeat(2, 1fr)",
-      columnGap: "1rem",
-    },
-    [theme.breakpoints.down("sm")]: {
-      gridTemplateColumns: "1fr",
-    },
-  },
   gridItem: {
     display: "flex",
     flexDirection: "column" as const,
@@ -213,64 +208,16 @@ const useStyles = makeStyles()((theme) => ({
     width: "100%",
     minWidth: 0,
   },
-  gridItemWide: {
-    gridColumn: "span 2",
-    [theme.breakpoints.down("sm")]: {
-      gridColumn: "1 / -1",
-    },
-  },
-  sliderContainer: {
+  controlRow: {
     display: "flex",
-    flexDirection: "row" as const,
-    justifyContent: "flex-start",
     alignItems: "center",
-    gap: "1rem",
-    width: "100%",
-    paddingLeft: "0.5rem",
-    "& > .MuiTextField-root": {
-      width: "7rem",
-      marginTop: 0,
-      marginBottom: 0,
-    },
+    gap: theme.spacing(1),
   },
-  periodContainer: {
-    display: "flex",
-    flexDirection: "row" as const,
-    justifyContent: "flex-start",
-    alignItems: "center",
-    gap: "1rem",
-    width: "100%",
-    paddingLeft: "0.5rem",
-    "& > .MuiTextField-root": {
-      width: "7rem",
-      marginTop: 0,
-      marginBottom: 0,
-    },
-    [theme.breakpoints.down("md")]: {
-      gridTemplateColumns: "1fr 1fr 1fr",
-      display: "grid",
-      "& > .MuiSlider-root": {
-        gridColumn: "span 2",
-      },
-      "& > .MuiIconButton-root": {
-        gridColumn: "span 3",
-      },
-      paddingBottom: "0.5rem",
-    },
-  },
-  switchContainer: {
-    minHeight: "2rem",
-    display: "flex",
-    flexDirection: "row" as const,
-    justifyContent: "flex-start",
-    alignItems: "center",
-    gap: "0.5rem",
-  },
-  doubleSwitch: {
-    display: "flex",
-    flexDirection: "row" as const,
-    alignItems: "center",
-    gap: "0.5rem",
+  controlLabel: {
+    fontSize: "0.875rem",
+    fontWeight: 500,
+    color: theme.palette.text.secondary,
+    whiteSpace: "nowrap",
   },
 }));
 
@@ -426,6 +373,7 @@ const PhotometryPlot = ({
   const { data: profile } = useGetProfileQuery();
   const isReadOnly = useIsReadOnly();
   const { data: config } = useGetConfigQuery() as { data: any };
+  const { data: enumTypes } = useGetEnumTypesQuery();
   const dispatch = useAppDispatch();
   const [runFitOpen, setRunFitOpen] = useState(false);
 
@@ -797,11 +745,43 @@ const PhotometryPlot = ({
 
   const [layoutReset, setLayoutReset] = useState(false);
 
+  // Kept stable: Plotly rebuilds the whole plot (losing e.g. the legend's
+  // scroll position) whenever the config changes between renders.
+  const plotConfig = useMemo(
+    () => ({
+      // scrollZoom: true, // this is not working properly, creating issues when we are around the default zooming level. TOFIX
+      responsive: true,
+      displaylogo: false,
+      showAxisDragHandles: false,
+      // the native autoScale2d and resetScale2d buttons are not working
+      // as they are not resetting to the specified ranges
+      // so, we remove them and add our own
+      modeBarButtonsToRemove: [
+        "autoScale2d",
+        "resetScale2d",
+        "select2d",
+        "lasso2d",
+      ],
+      modeBarButtonsToAdd: [
+        {
+          name: "Reset",
+          icon: Plotly.Icons.home,
+          click: () => {
+            userZoomed.current = false;
+            setLayoutReset(true);
+          },
+        },
+      ],
+    }),
+    [],
+  );
+
   const [t0Max, setT0Max] = useState(mjdnow());
   const [displayXAxisSinceT0, setDisplayXAxisSinceT0] = useState(false);
   const [displayXAxisInlog, setDisplayXAxisInlog] = useState(false);
   const [displayFluxAxisInLog, setDisplayFluxAxisInLog] = useState(false);
   const [fluxUnit, setFluxUnit] = useState<string>("µJy");
+  const [timeBinMinutes, setTimeBinMinutes] = useState(0);
   const [showNonDetections, setShowNonDetections] = useState(true);
   const [showForcedPhotometry, setshowForcedPhotometry] = useState(true);
   // A measurement below this is shown as an upper limit unless asked for.
@@ -868,9 +848,13 @@ const PhotometryPlot = ({
         newPoint.sec_since_t0 = newPoint.mjd - t0!;
       }
       if (newPoint.mag !== null) {
-        newPoint.flux = 10 ** (-0.4 * (newPoint.mag - PHOT_ZP));
-        newPoint.fluxerr =
-          (newPoint.magerr / (2.5 / Math.log(10))) * newPoint.flux;
+        const measurement = magnitudeToFlux(
+          newPoint.mag,
+          newPoint.magerr,
+          PHOT_ZP,
+        );
+        newPoint.flux = measurement.flux;
+        newPoint.fluxerr = measurement.error;
         newPoint.snr = newPoint.flux / newPoint.fluxerr;
         if (newPoint.snr < 0) {
           newPoint.snr = null;
@@ -983,13 +967,16 @@ const PhotometryPlot = ({
         <br>Limiting Mag: ${
           newPoint.limiting_mag ? newPoint.limiting_mag.toFixed(3) : "NaN"
         }
-        <br>${fluxLabel}: ${fluxToShow ? fluxToShow.toFixed(3) : "NaN"}
+        <br>${fluxLabel}: ${Number.isFinite(fluxToShow) ? fluxToShow.toFixed(3) : "NaN"}
       `;
       if (
         newPoint.mag ||
         (showNegativeFluxValue && newPoint.measuredFlux != null)
       ) {
         newPoint.text += `<br>Fluxerr: ${newPoint.fluxerr.toFixed(3) || "NaN"}`;
+      }
+      if (newPoint.obj_id && newPoint.obj_id !== obj_id) {
+        newPoint.text += `<br>Object: ${newPoint.obj_id}`;
       }
       newPoint.text += `
         <br>Filter: ${newPoint.filter}
@@ -1092,17 +1079,12 @@ const PhotometryPlot = ({
     return [newPhotometryData, stats];
   };
 
-  const groupPhotometry = (photometryData: any[], usingDuplicates = false) => {
+  const groupPhotometry = (photometryData: any[]) => {
     // before grouping, we compute the max and min for mag, flux, and days or sec since T0
     // we will use these values to set the range of the plot
-
     const groupedPhotometry = photometryData.reduce((acc: any, point: any) => {
       const instrumentLabel = getPhotometryInstrumentLabel(point);
       let key = `${instrumentLabel}/${point.filter}`;
-      // if we are using duplicates, put the obj_id at the beginning of the key
-      if (usingDuplicates) {
-        key = `${point.obj_id}/${key}`;
-      }
       if (
         point?.origin !== "None" &&
         point.origin !== "" &&
@@ -1110,12 +1092,16 @@ const PhotometryPlot = ({
         point.origin !== undefined
       ) {
         // the origin is less relevant, so we crop it to not have more than 23 characters + 3 x ...
-        const remaining = (usingDuplicates ? 33 : 23) - key.length;
+        const remaining = 23 - key.length;
         if (remaining < point.origin.length) {
           key += `/${point.origin.substring(0, Math.max(remaining - 3, 3))}...`;
         } else {
           key += `/${point.origin}`;
         }
+      }
+      // other objects' traces are listed under their id in the legend
+      if (point.obj_id !== obj_id) {
+        key = `${point.obj_id}/${key}`;
       }
       if (!acc[key]) {
         acc[key] = [];
@@ -1166,12 +1152,29 @@ const PhotometryPlot = ({
     const existingTracesVisibilities: any = {};
     if (existingPlotData && existingPlotData?.length > 0) {
       existingPlotData.forEach((trace: any) => {
-        existingTracesVisibilities[trace.legendgroup] = trace.visible;
+        existingTracesVisibilities[trace.traceKey] = trace.visible;
       });
     }
+    // one legend group per object; other objects get their id as a header
+    const legendEntry = (key: string) => {
+      const objId = groupedPhotometry[key][0].obj_id;
+      const isOther = objId !== obj_id;
+      return {
+        name: isOther ? key.slice(objId.length + 1) : key,
+        legendgroup: objId,
+        // Plotly has no header offset, so indent with non-breaking spaces
+        ...(isOther && {
+          legendgrouptitle: { text: `\u00a0\u00a0${objId}` },
+        }),
+      };
+    };
+    // the page's own source first, then each other object
+    const byObject = (a: string, b: string) =>
+      Number(groupedPhotometry[a][0].obj_id !== obj_id) -
+        Number(groupedPhotometry[b][0].obj_id !== obj_id) || a.localeCompare(b);
     if (plotType === "mag" || plotType === "flux") {
       const newPlotData = Object.keys(groupedPhotometry)
-        .sort()
+        .sort(byObject)
         .map((key) => {
           // Showing negative flux, anything with a measured flux is a
           // measurement with an uncertainty; only a point with no flux at all is
@@ -1181,11 +1184,6 @@ const PhotometryPlot = ({
             plotType === "flux" && showNegativeFluxValue
               ? point.measuredFlux !== null && point.measuredFlux !== undefined
               : point.mag !== null;
-          const detections = groupedPhotometry[key].filter(isMeasurement);
-          const upperLimits = groupedPhotometry[key].filter(
-            (point: any) => !isMeasurement(point),
-          );
-
           const cadence = groupedPhotometry[key][0].origin;
           const greyed = isGreyed(cadence);
           // TEMPORARY: until we have a mapper for each sncosmo filter, we force the color to be black
@@ -1210,9 +1208,108 @@ const PhotometryPlot = ({
             isRadioFilter(groupedPhotometry[key][0].filter);
           const onRadioPanel = radio && photometryStats.hasOptical;
           const inMag = plotType === "mag" && !radio;
+          const showSignedFlux = plotType === "flux" && showNegativeFluxValue;
+          const plottedPoints = binPhotometryInTime<any>(
+            groupedPhotometry[key],
+            timeBinMinutes,
+            // Legend labels can merge distinct instruments or truncate origins.
+            (point) =>
+              JSON.stringify([
+                point.obj_id,
+                point.instrument_id ?? getPhotometryInstrumentLabel(point),
+                point.filter,
+                point.origin,
+                point.magsys,
+                point.altdata?.rfid,
+              ]),
+            (point) => {
+              const unitScale = inMag ? 1 : (FLUX_UNIT_FACTORS[fluxUnit] ?? 1);
+              const forced = ["fp", "alert_fp"].includes(point.origin);
+              if (
+                forced &&
+                Number.isFinite(point.measuredFlux) &&
+                point.measuredFluxerr > 0
+              ) {
+                const extinctionScale = showExtinctionCorrectionValue
+                  ? 10 ** (0.4 * (point.extinction ?? 0))
+                  : 1;
+                return {
+                  flux: point.measuredFlux * extinctionScale * unitScale,
+                  error: point.measuredFluxerr * extinctionScale * unitScale,
+                };
+              }
+              if (!isMeasurement(point)) return { flux: NaN, error: NaN };
+              if (inMag) {
+                return magnitudeToFlux(
+                  point.magDisplay ?? point.mag,
+                  point.magerr,
+                  PHOT_ZP,
+                );
+              }
+              if (showExtinctionCorrectionValue && point.flux_corr != null) {
+                // The API returns corrected flux on the stored AB scale.
+                const zpScale =
+                  10 ** (-0.4 * ((point.zp ?? PHOT_ZP) - PHOT_ZP));
+                const extinctionScale = 10 ** (0.4 * point.extinction);
+                return {
+                  flux: point.fluxDisplay,
+                  error:
+                    (point.measuredFluxerr / zpScale) *
+                    extinctionScale *
+                    unitScale,
+                };
+              }
+              return {
+                flux: point.fluxDisplay ?? point.flux,
+                error: point.fluxerr,
+              };
+            },
+            (point, mjd, flux, error, count) => {
+              const magnitude = binnedPhotometryMagnitude(
+                flux,
+                error,
+                PHOT_ZP,
+                showLowSignificance ? 0 : LOW_SIGNIFICANCE_SNR,
+              );
+              const isLimit = !showSignedFlux && !magnitude;
+              const limitFlux = 5 * error;
+              const limitingMag = fluxToMagnitude(
+                limitFlux,
+                error,
+                PHOT_ZP,
+              ).value;
+              const label = inMag ? "Magnitude" : `Flux (${fluxUnit})`;
+              const value = inMag ? magnitude?.value : flux;
+              const uncertainty = inMag ? magnitude?.uncertainty : error;
+              const limit = inMag ? limitingMag : limitFlux;
+              const summary = isLimit
+                ? `5σ upper limit (${label}): ${limit.toPrecision(5)}`
+                : `${label}: ${value?.toPrecision(5)} ± ${uncertainty?.toPrecision(3)}`;
+              return {
+                ...point,
+                id: null,
+                altdata: null,
+                mjd,
+                sec_since_t0:
+                  t0 && displayXAxisInlog ? daysToSec(mjd - t0) : undefined,
+                measuredFlux: flux,
+                mag: magnitude?.value ?? null,
+                magDisplay: magnitude?.value ?? null,
+                fluxDisplay: isLimit ? limitFlux : flux,
+                limiting_mag: limitingMag,
+                magerr: magnitude?.uncertainty ?? null,
+                fluxerr: error,
+                text: `MJD: ${mjd.toFixed(6)}<br>${count} measurements in a ${formatTimeBin(timeBinMinutes)} bin<br>${summary}`,
+              };
+            },
+          );
+          const detections = plottedPoints.filter(isMeasurement);
+          const upperLimits = plottedPoints.filter(
+            (point) => !isMeasurement(point),
+          );
 
           const detectionisFP =
-            detections?.length > 0 &&
+            detections.length > 0 &&
             ["fp", "alert_fp"].includes(detections[0].origin);
 
           const upperLimitisFP =
@@ -1235,8 +1332,8 @@ const PhotometryPlot = ({
             text: upperLimits.map((point: any) => point.text),
             mode: "markers",
             type: "scatter",
-            name: `${key} (UL)`,
-            legendgroup: `${key}upperLimits`,
+            ...legendEntry(key),
+            traceKey: `${key}upperLimits`,
             marker: {
               line: {
                 width: 1,
@@ -1296,8 +1393,8 @@ const PhotometryPlot = ({
             text: detections.map((point: any) => point.text),
             mode: "markers",
             type: "scatter",
-            name: key,
-            legendgroup: `${key}detections`,
+            ...legendEntry(key),
+            traceKey: `${key}detections`,
             marker: {
               line: {
                 // A pinned epoch is ringed, so a strip of cutouts can be read
@@ -1400,7 +1497,7 @@ const PhotometryPlot = ({
             !photometryStats?.hasOptical ||
             !isRadioFilter(groupedPhotometry[key][0].filter),
         )
-        .sort()
+        .sort(byObject)
         .map((key) => {
           // using the period state variable, calculate the phase of each point
           // and then plot the phase vs mag
@@ -1503,8 +1600,8 @@ const PhotometryPlot = ({
             text: detectionsText,
             mode: "markers",
             type: "scatter",
-            name: key,
-            legendgroup: `${key}detections`,
+            ...legendEntry(key),
+            traceKey: `${key}detections`,
             marker: {
               line: {
                 width: 1,
@@ -1536,8 +1633,8 @@ const PhotometryPlot = ({
             text: upperLimitsText,
             mode: "markers",
             type: "scatter",
-            name: `${key} (UL)`,
-            legendgroup: `${key}upperLimits`,
+            ...legendEntry(key),
+            traceKey: `${key}upperLimits`,
             marker: {
               line: {
                 width: 1,
@@ -1644,11 +1741,39 @@ const PhotometryPlot = ({
     photStatsArg: any,
     dm_value: any,
     showExtinctionCorrectionValue: any,
+    traces: any[],
   ): any => {
     const photStats_value =
       plotType === "mag" ? withModelFitRanges(photStatsArg) : photStatsArg;
     const radioOnly = photStats_value.hasRadio && !photStats_value.hasOptical;
     const newLayouts: any = {};
+    const magnitudeAxis =
+      plotType === "period" || (plotType === "mag" && !radioOnly);
+    const axisStats = magnitudeAxis
+      ? photStats_value.mag
+      : photStats_value.flux;
+    const range = [...axisStats.range];
+    if (timeBinMinutes && plotType !== "period") {
+      for (const trace of traces) {
+        if (
+          !["detections", "upperLimits"].includes(trace.dataType) ||
+          trace.yaxis === "y3" ||
+          trace.visible === false
+        )
+          continue;
+        trace.y.forEach((value: number, index: number) => {
+          if (!Number.isFinite(value)) return;
+          const error = trace.error_y?.array[index] ?? 0;
+          if (magnitudeAxis) {
+            range[0] = Math.max(range[0], value + error + 0.1);
+            range[1] = Math.min(range[1], value - error - 0.1);
+          } else {
+            range[0] = Math.min(range[0], value - error);
+            range[1] = Math.max(range[1], value + error);
+          }
+        });
+      }
+    }
     if (plotType === "mag" || plotType === "flux") {
       if (t0 && displayXAxisInlog) {
         newLayouts.xaxis = {
@@ -1727,7 +1852,7 @@ const PhotometryPlot = ({
       };
     }
 
-    if (plotType === "period" || (plotType === "mag" && !radioOnly)) {
+    if (magnitudeAxis) {
       const magLabel = showExtinctionCorrectionValue
         ? magsys.toUpperCase().concat(" Mag (Extinction-Corrected)")
         : magsys.toUpperCase().concat(" Mag");
@@ -1735,7 +1860,7 @@ const PhotometryPlot = ({
         title: {
           text: magLabel,
         },
-        range: [...photStats_value.mag.range],
+        range,
         zeroline: false,
         ...BASE_LAYOUT,
         ...axisTheme,
@@ -1745,10 +1870,7 @@ const PhotometryPlot = ({
           title: {
             text: "m - DM",
           },
-          range: [
-            photStats_value.mag.range[0] - dm_value,
-            photStats_value.mag.range[1] - dm_value,
-          ],
+          range: [range[0] - dm_value, range[1] - dm_value],
           overlaying: "y",
           side: "right",
           showgrid: false,
@@ -1772,7 +1894,7 @@ const PhotometryPlot = ({
               : "Flux"
           } (${fluxUnit})`;
       if (displayFluxAxisInLog) {
-        const [fluxMin, fluxMax] = photStats_value.flux.range;
+        const [fluxMin, fluxMax] = range;
         // A log axis can't show non-positive flux, so clamp the lower bound.
         const lo = fluxMin > 0 ? fluxMin : fluxMax / 1e4;
         newLayouts.yaxis = {
@@ -1793,10 +1915,10 @@ const PhotometryPlot = ({
           },
           range: radioOnly
             ? [
-                Math.min(0, photStats_value.flux.min),
-                photStats_value.flux.max * 1.1,
+                Math.min(0, timeBinMinutes ? range[0] : axisStats.min),
+                Math.max(axisStats.max * 1.1, timeBinMinutes ? range[1] : 0),
               ]
-            : [...photStats_value.flux.range],
+            : range,
           ...BASE_LAYOUT,
           ...axisTheme,
         };
@@ -1902,10 +2024,7 @@ const PhotometryPlot = ({
         showLowSignificance,
         showNegativeFlux,
       );
-      const groupedPhotometry = groupPhotometry(
-        newPhotometry,
-        selectedDuplicates?.length > 0,
-      );
+      const groupedPhotometry = groupPhotometry(newPhotometry);
       setPhotStats(newPhotStats);
       setData(groupedPhotometry);
 
@@ -1970,6 +2089,7 @@ const PhotometryPlot = ({
         newPhotStats,
         dm,
         showExtinctionCorrection,
+        traces,
       );
       setLayouts((current: any) =>
         userZoomed.current
@@ -1990,6 +2110,7 @@ const PhotometryPlot = ({
     displayFluxAxisInLog,
     fluxUnit,
     showOnlyValidated,
+    timeBinMinutes,
     shownModelFits,
     showLowSignificance,
     showNegativeFlux,
@@ -2054,6 +2175,7 @@ const PhotometryPlot = ({
         photStats,
         dm,
         showExtinctionCorrection,
+        traces,
       );
       setLayouts(newLayouts);
     }
@@ -2066,6 +2188,7 @@ const PhotometryPlot = ({
         photStats,
         dm,
         showExtinctionCorrection,
+        plotData || [],
       );
       setLayouts(newLayouts);
       setLayoutRevision((revision) => revision + 1);
@@ -2106,12 +2229,15 @@ const PhotometryPlot = ({
 
   useEffect(() => {
     if (initialized && annotations !== null) {
-      const annotationPeriod = findAnnotationPeriod(annotations);
+      const annotationPeriod = findAnnotationPeriod(
+        annotations,
+        enumTypes?.["ALLOWED_BANDPASSES"],
+      );
       if (annotationPeriod !== null) {
         setPeriod(annotationPeriod);
       }
     }
-  }, [initialized && annotations]);
+  }, [initialized && annotations, enumTypes]);
 
   useEffect(() => {
     if (plotData) {
@@ -2361,17 +2487,18 @@ const PhotometryPlot = ({
 
       {isSolarSystemTab && <SolarSystemPlot ctrl={solarSystemCtrl} />}
       {!isSolarSystemTab && Object.keys(bandGroups).length > 1 && (
-        <div
-          style={{
+        <Box
+          sx={{
             display: "flex",
             flexWrap: "wrap",
-            gap: "0.4rem",
             alignItems: "center",
-            padding: "0.3rem 0.5rem",
+            gap: 1,
+            px: 2,
+            pt: 1.5,
           }}
         >
-          <Typography variant="caption" style={{ marginRight: 4 }}>
-            Bands:
+          <Typography className={classes.controlLabel} sx={{ mr: 0.5 }}>
+            Bands
           </Typography>
           {Object.entries(bandGroups)
             .sort(
@@ -2388,43 +2515,64 @@ const PhotometryPlot = ({
                 ),
               ];
               return (
-                <Chip
+                <Tooltip
                   key={group}
-                  size="small"
-                  clickable
-                  variant={shown ? "filled" : "outlined"}
-                  color={shown ? "primary" : "default"}
-                  data-testid={`band-group-${group}`}
-                  label={
-                    <span
-                      style={{
-                        display: "inline-flex",
+                  title="Double-click to show only this band"
+                  enterDelay={600}
+                >
+                  <Chip
+                    size="small"
+                    variant="outlined"
+                    clickable
+                    label={
+                      <>
+                        {colors.map((color) => (
+                          <Box
+                            key={color}
+                            component="span"
+                            sx={{
+                              width: 10,
+                              height: 10,
+                              borderRadius: "50%",
+                              bgcolor: color,
+                              opacity: shown ? 1 : 0.3,
+                            }}
+                          />
+                        ))}
+                        <Box component="span" sx={{ ml: 0.25 }}>
+                          {group}
+                        </Box>
+                      </>
+                    }
+                    onClick={(e) => {
+                      if (e.detail === 2) isolateBandGroup(traces);
+                      else if (e.detail < 2) toggleBandGroup(traces);
+                    }}
+                    sx={{
+                      height: 28,
+                      fontWeight: 600,
+                      fontSize: "0.875rem",
+                      bgcolor: shown ? "background.paper" : "transparent",
+                      color: shown ? "text.primary" : "text.disabled",
+                      borderColor: "divider",
+                      borderStyle: shown ? "solid" : "dashed",
+                      boxShadow: shown
+                        ? "0 1px 2px rgba(0, 0, 0, 0.08)"
+                        : "none",
+                      transition: "all 0.15s",
+                      "&:hover": { borderColor: "primary.main" },
+                      "& .MuiChip-label": {
+                        display: "flex",
                         alignItems: "center",
-                        gap: 3,
-                      }}
-                    >
-                      {group}
-                      {colors.map((color) => (
-                        <span
-                          key={color}
-                          style={{
-                            width: 8,
-                            height: 8,
-                            borderRadius: "50%",
-                            backgroundColor: color,
-                          }}
-                        />
-                      ))}
-                    </span>
-                  }
-                  onClick={(e) => {
-                    if (e.detail === 2) isolateBandGroup(traces);
-                    else if (e.detail < 2) toggleBandGroup(traces);
-                  }}
-                />
+                        gap: 0.5,
+                        px: 1.25,
+                      },
+                    }}
+                  />
+                </Tooltip>
               );
             })}
-        </div>
+        </Box>
       )}
 
       <div
@@ -2451,7 +2599,8 @@ const PhotometryPlot = ({
               y: mode === "desktop" ? 1 : plotData?.length > 10 ? -0.4 : -0.3,
               x: mode === "desktop" ? (dm ? 1.15 : 1) : 0,
               font: { size: 14 },
-              tracegroupgap: 0,
+              groupclick: "toggleitem",
+              tracegroupgap: 8,
             },
             showlegend: true,
             autosize: true,
@@ -2479,31 +2628,7 @@ const PhotometryPlot = ({
               },
             })),
           }}
-          config={{
-            // scrollZoom: true, // this is not working properly, creating issues when we are around the default zooming level. TOFIX
-            responsive: true,
-            displaylogo: false,
-            showAxisDragHandles: false,
-            // the native autoScale2d and resetScale2d buttons are not working
-            // as they are not resetting to the specified ranges
-            // so, we remove them and add our own
-            modeBarButtonsToRemove: [
-              "autoScale2d",
-              "resetScale2d",
-              "select2d",
-              "lasso2d",
-            ],
-            modeBarButtonsToAdd: [
-              {
-                name: "Reset",
-                icon: Plotly.Icons.home,
-                click: () => {
-                  userZoomed.current = false;
-                  setLayoutReset(true);
-                },
-              },
-            ],
-          }}
+          config={plotConfig}
           useResizeHandler
           onRelayout={(event: any) => {
             const keys = Object.keys(event || {});
@@ -2772,263 +2897,202 @@ const PhotometryPlot = ({
           )}
         </DialogContent>
       </Dialog>
-      <div className={classes.gridContainer}>
-        {isSolarSystemTab && (
+      {isSolarSystemTab && (
+        <Box
+          sx={{
+            display: "grid",
+            gridTemplateColumns: {
+              xs: "1fr",
+              sm: "repeat(2, 1fr)",
+              md: "repeat(3, 1fr)",
+            },
+            columnGap: { xs: "1rem", md: "2rem" },
+            width: "100%",
+            padding: "0.5rem 1rem 0 1rem",
+          }}
+        >
           <SolarSystemControls
             ctrl={solarSystemCtrl}
             gridItemClass={classes.gridItem}
           />
-        )}
-        {/* The rest drive the mag/flux/period plots only. */}
-        <div style={{ display: isSolarSystemTab ? "none" : "contents" }}>
-          <div className={classes.gridItem} style={{ columnGap: 0 }}>
-            <div
-              style={{ display: "flex", gap: "0.25rem", alignItems: "center" }}
-            >
-              <Typography id="photometry-show-hide" noWrap>
-                Non-Detections
-              </Typography>
-              <Tooltip
-                title={
-                  showExtinctionCorrection
-                    ? "Non-detections are hidden when extinction correction is enabled"
-                    : ""
-                }
-              >
-                <div className={classes.switchContainer}>
-                  <Switch
-                    checked={showNonDetections && !showExtinctionCorrection}
-                    onChange={() => setShowNonDetections(!showNonDetections)}
-                    disabled={showExtinctionCorrection}
-                    slotProps={{ input: { "aria-label": "controlled" } }}
-                    size="small"
-                  />
-                </div>
-              </Tooltip>
-            </div>
-            <div
-              style={{ display: "flex", gap: "0.25rem", alignItems: "center" }}
-            >
-              <Typography id="photometry-show-hide" noWrap>
-                Forced Photometry
-              </Typography>
-              <div className={classes.switchContainer}>
-                <Switch
-                  checked={showForcedPhotometry}
-                  onChange={() =>
-                    setshowForcedPhotometry(!showForcedPhotometry)
-                  }
-                  slotProps={{ input: { "aria-label": "controlled" } }}
-                  size="small"
-                />
-              </div>
-            </div>
-            <div
-              style={{ display: "flex", gap: "0.25rem", alignItems: "center" }}
-            >
-              <Typography id="photometry-show-hide" noWrap>
-                {`Show <${LOW_SIGNIFICANCE_SNR}\u03c3 points`}
-              </Typography>
-              <Tooltip
-                title={`Measurements below ${LOW_SIGNIFICANCE_SNR}\u03c3 are drawn at their limiting magnitude. Turn this on to plot the measured value instead.`}
-              >
-                <div className={classes.switchContainer}>
-                  <Switch
-                    checked={showLowSignificance}
-                    onChange={() =>
-                      setShowLowSignificance(!showLowSignificance)
-                    }
-                    slotProps={{ input: { "aria-label": "controlled" } }}
-                    size="small"
-                  />
-                </div>
-              </Tooltip>
-            </div>
-            {tabToPlotType(tabIndex) === "flux" && (
-              <Box
-                sx={{ display: "flex", gap: "0.25rem", alignItems: "center" }}
-              >
-                <Typography id="photometry-negative-flux" noWrap>
-                  Show negative flux
-                </Typography>
-                <Tooltip title="Plots the measured flux with its uncertainty, so a source fainter than the reference keeps its negative value instead of becoming an upper limit. A log flux axis cannot show it.">
-                  <div className={classes.switchContainer}>
-                    <Switch
-                      checked={showNegativeFlux}
-                      onChange={() => setShowNegativeFlux(!showNegativeFlux)}
-                      slotProps={{ input: { "aria-label": "controlled" } }}
-                      size="small"
-                    />
-                  </div>
-                </Tooltip>
-              </Box>
-            )}
-          </div>
-          <div className={classes.gridItem}>
-            {t0 && (
-              <div
-                style={{
-                  display: "flex",
-                  gap: "0.25rem",
-                  alignItems: "center",
+        </Box>
+      )}
+      {!isSolarSystemTab && (
+        <Box
+          sx={{
+            display: "flex",
+            flexDirection: "column",
+            gap: 1.5,
+            mx: 2,
+            mt: 1,
+            px: 2,
+            py: 1.5,
+            borderRadius: 2,
+            bgcolor: "action.hover",
+            "& .MuiFormControlLabel-root": { ml: -0.5, mr: 0 },
+            "& .MuiFormControlLabel-label": { fontSize: "0.875rem" },
+            "& .MuiOutlinedInput-root": { fontSize: "0.875rem" },
+            "& .MuiOutlinedInput-input": { py: 0.75 },
+          }}
+        >
+          {tabIndex === 2 && (
+            <Box className={classes.controlRow} sx={{ flexWrap: "wrap" }}>
+              <Typography className={classes.controlLabel}>Period</Typography>
+              <Slider
+                size="small"
+                aria-label="Period"
+                value={period}
+                onChange={(_e, newValue) => setPeriod(newValue)}
+                valueLabelDisplay="auto"
+                step={0.1}
+                min={0.1}
+                max={365}
+                sx={{ flex: "1 1 12rem", mx: 1 }}
+              />
+              <TextField
+                value={period}
+                onChange={(e) => setPeriod(e.target.value)}
+                type="number"
+                size="small"
+                slotProps={{
+                  htmlInput: {
+                    step: 0.1,
+                    min: 0.1,
+                    max: 365,
+                    "aria-label": "Period",
+                  },
                 }}
+                sx={{ width: "7rem", bgcolor: "background.paper" }}
+              />
+              <Select
+                value={periodUnit}
+                onChange={(e) => setPeriodUnit(e.target.value)}
+                size="small"
+                sx={{ bgcolor: "background.paper" }}
               >
-                <Typography id="T0-start-range" noWrap>
-                  X axis since T0
-                </Typography>
-                <Tooltip title={t0 >= t0Max ? "T0 is out of range" : ""}>
-                  <div className={classes.switchContainer}>
-                    <Switch
-                      disabled={t0 >= t0Max}
-                      checked={displayXAxisSinceT0}
-                      onChange={() => {
-                        setDisplayXAxisInlog(!displayXAxisSinceT0);
-                        setDisplayXAxisSinceT0(!displayXAxisSinceT0);
-                      }}
-                      slotProps={{ input: { "aria-label": "controlled" } }}
-                      size="small"
-                    />
-                  </div>
-                </Tooltip>
-              </div>
-            )}
-            {t0 && displayXAxisSinceT0 && (
-              <div
-                style={{
-                  display: "flex",
-                  gap: "0.25rem",
-                  alignItems: "center",
-                }}
+                <MenuItem value="minutes">minutes</MenuItem>
+                <MenuItem value="hours">hours</MenuItem>
+                <MenuItem value="days">days</MenuItem>
+              </Select>
+              <Button
+                size="small"
+                variant="outlined"
+                onClick={() => setPeriod(period * 2)}
               >
-                <Typography id="T0-start-range" noWrap>
-                  T - T0 in log
-                </Typography>
-                <div className={classes.switchContainer}>
-                  <Switch
-                    checked={displayXAxisInlog}
-                    onChange={() => setDisplayXAxisInlog(!displayXAxisInlog)}
-                    slotProps={{ input: { "aria-label": "controlled" } }}
-                    size="small"
-                  />
-                </div>
-              </div>
-            )}
-            {(tabToPlotType(tabIndex) === "flux" ||
-              (tabToPlotType(tabIndex) === "mag" && photStats?.hasRadio)) && (
-              <div
-                style={{
-                  display: "flex",
-                  gap: "0.25rem",
-                  alignItems: "center",
-                }}
+                ×2
+              </Button>
+              <Button
+                size="small"
+                variant="outlined"
+                onClick={() => setPeriod(period / 2)}
               >
-                <Typography noWrap>Flux in log</Typography>
-                <div className={classes.switchContainer}>
-                  <Switch
-                    checked={displayFluxAxisInLog}
-                    onChange={() =>
-                      setDisplayFluxAxisInLog(!displayFluxAxisInLog)
-                    }
-                    slotProps={{ input: { "aria-label": "controlled" } }}
-                    size="small"
-                  />
-                </div>
-              </div>
-            )}
-            {(tabToPlotType(tabIndex) === "flux" ||
-              (tabToPlotType(tabIndex) === "mag" && photStats?.hasRadio)) && (
-              <div
-                style={{
-                  display: "flex",
-                  gap: "0.25rem",
-                  alignItems: "center",
-                }}
-              >
-                <Typography noWrap>Flux unit</Typography>
-                <Select
-                  value={fluxUnit}
-                  onChange={(e) => setFluxUnit(e.target.value)}
-                  size="small"
-                  data-testid="fluxUnitSelect"
-                >
-                  {Object.keys(FLUX_UNIT_FACTORS).map((unit) => (
-                    <MenuItem key={unit} value={unit}>
-                      {unit}
-                    </MenuItem>
-                  ))}
-                </Select>
-              </div>
-            )}
-            {cadences.length > 1 && (
-              <div
-                style={{
-                  display: "flex",
-                  gap: "0.25rem",
-                  alignItems: "center",
-                }}
-              >
-                <Typography noWrap>Cadence</Typography>
-                <Select
-                  value={selectedCadence}
-                  onChange={(e) => setSelectedCadence(e.target.value)}
-                  size="small"
-                >
-                  <MenuItem value="all">All</MenuItem>
-                  {cadences.map((cadence) => (
-                    <MenuItem key={cadence} value={cadence}>
-                      {cadence}
-                    </MenuItem>
-                  ))}
-                </Select>
-              </div>
-            )}
-            {config?.usePhotometryValidation && (
-              <div
-                style={{ display: "flex", gap: "0.5rem", alignItems: "center" }}
-              >
-                <Typography id="photometry-validation-filter" noWrap>
-                  Validated Only
-                </Typography>
-                <Tooltip title="Show only photometry points that have been validated">
-                  <div className={classes.switchContainer}>
-                    <Switch
-                      checked={showOnlyValidated}
-                      onChange={() => setShowOnlyValidated(!showOnlyValidated)}
-                      slotProps={{ input: { "aria-label": "controlled" } }}
-                      size="small"
-                    />
-                  </div>
-                </Tooltip>
-              </div>
-            )}
-          </div>
-          <div
-            className={classes.gridItem}
-            style={{
-              alignItems: "end",
-            }}
-          >
-            <div
-              style={{
-                alignItems: "center",
+                ÷2
+              </Button>
+              <PeriodAnnotationDialog
+                obj_id={obj_id}
+                period={period}
+                periodUnit={periodUnit}
+              />
+            </Box>
+          )}
+          {tabIndex === 2 && (
+            <Box
+              sx={{
                 display: "flex",
-                flexDirection: "column",
-                justifyContent: "center",
+                flexWrap: "wrap",
+                alignItems: "center",
+                columnGap: 4,
+                rowGap: 1.5,
               }}
             >
-              <Typography id="input-slider" noWrap>
-                Marker Size
+              <Box
+                className={classes.controlRow}
+                sx={{ flex: "1 1 16rem", maxWidth: "28rem" }}
+              >
+                <Typography className={classes.controlLabel}>
+                  Smoothing
+                </Typography>
+                <Slider
+                  size="small"
+                  aria-label="Smoothing"
+                  value={smoothing}
+                  onChange={(_e, newValue) => setSmoothing(newValue)}
+                  valueLabelDisplay="auto"
+                  step={1}
+                  min={0}
+                  max={100}
+                  sx={{ flex: 1, mx: 1 }}
+                />
+                <TextField
+                  value={smoothing}
+                  onChange={(e) => setSmoothing(e.target.value)}
+                  type="number"
+                  size="small"
+                  slotProps={{
+                    htmlInput: {
+                      step: 1,
+                      min: 0,
+                      max: 100,
+                      "aria-label": "Smoothing",
+                    },
+                  }}
+                  sx={{ width: "5.5rem", bgcolor: "background.paper" }}
+                />
+              </Box>
+              <Box className={classes.controlRow}>
+                <Typography className={classes.controlLabel}>Phases</Typography>
+                <Typography variant="body2">1</Typography>
+                <Switch
+                  size="small"
+                  checked={phase === 2}
+                  onChange={() => setPhase(phase === 2 ? 1 : 2)}
+                  slotProps={{ input: { "aria-label": "Two phases" } }}
+                />
+                <Typography variant="body2">2</Typography>
+              </Box>
+            </Box>
+          )}
+          <Box
+            sx={{
+              display: "flex",
+              flexWrap: "wrap",
+              alignItems: "center",
+              columnGap: 4,
+              rowGap: 1.5,
+            }}
+          >
+            {(tabIndex === 0 || tabIndex === 1) && (
+              <PhotometryTimeBinControl
+                widthMinutes={timeBinMinutes}
+                onWidthChange={setTimeBinMinutes}
+                rowClassName={classes.controlRow}
+                labelClassName={classes.controlLabel}
+              />
+            )}
+            <Box className={classes.controlRow}>
+              <Typography className={classes.controlLabel}>
+                Marker size
               </Typography>
-              <div style={{ display: "flex", gap: "0.2rem" }}>
+              <Box
+                sx={{
+                  display: "flex",
+                  alignItems: "center",
+                  border: 1,
+                  borderColor: "divider",
+                  borderRadius: 1,
+                  bgcolor: "background.paper",
+                }}
+              >
                 <IconButton
+                  size="small"
+                  aria-label="Smaller markers"
                   onClick={() =>
                     setMarkerSize(markerSize - 1 < 1 ? 1 : markerSize - 1)
                   }
-                  style={{ padding: 0 }}
                 >
-                  <RemoveIcon />
+                  <RemoveIcon fontSize="small" />
                 </IconButton>
-                <TextField
+                <InputBase
                   value={markerSize}
                   onChange={(e) => {
                     const newValue = parseInt(e.target.value, 10);
@@ -3038,213 +3102,275 @@ const PhotometryPlot = ({
                       setMarkerSize(e.target.value);
                     }
                   }}
-                  margin="dense"
-                  type="text"
-                  size="small"
-                  slotProps={{
-                    htmlInput: {
-                      style: { textAlign: "center", padding: "4.5px" },
-                    },
+                  sx={{
+                    width: "2rem",
+                    fontSize: "0.875rem",
+                    "& input": { textAlign: "center", p: 0 },
                   }}
-                  style={{ width: "3rem", margin: 0 }}
                 />
                 <IconButton
+                  size="small"
+                  aria-label="Larger markers"
                   onClick={() =>
                     setMarkerSize(markerSize + 1 > 20 ? 20 : markerSize + 1)
                   }
-                  style={{ padding: 0 }}
                 >
-                  <AddIcon />
+                  <AddIcon fontSize="small" />
                 </IconButton>
-              </div>
-            </div>
-          </div>
-          {duplicateOptions?.length > 0 && (
-            <div
-              className={classes.gridItem}
-              style={{ gridColumn: "1 / -1", marginTop: "0.5rem" }}
-            >
-              <Typography id="input-slider">Possible Duplicates</Typography>
-              <div className={classes.switchContainer}>
+              </Box>
+            </Box>
+            {(tabToPlotType(tabIndex) === "flux" ||
+              (tabToPlotType(tabIndex) === "mag" && photStats?.hasRadio)) && (
+              <Box className={classes.controlRow}>
+                <Typography className={classes.controlLabel}>
+                  Flux unit
+                </Typography>
                 <Select
-                  value={selectedDuplicates as any}
-                  onChange={(e: any) => {
-                    if (e.target.value.includes("Select all")) {
-                      if (
-                        e.target.value?.length !==
-                        duplicateOptions.length + 1
-                      ) {
-                        setSelectedDuplicates(
-                          duplicateOptions.map((d) => d.obj_id),
-                        );
-                      } else {
-                        setSelectedDuplicates([]);
-                      }
-                    } else {
-                      setSelectedDuplicates(e.target.value);
-                    }
-                  }}
-                  style={{ minWidth: "100%" }}
+                  value={fluxUnit}
+                  onChange={(e) => setFluxUnit(e.target.value)}
                   size="small"
-                  multiple
-                  renderValue={(selected: any) => {
-                    // show chips for each
-                    const duplicatesValue = duplicateOptions.filter((d) =>
-                      selected.includes(d.obj_id),
-                    );
-                    return (
-                      <div className={(classes as any).chips}>
-                        {duplicatesValue.map((d) => (
-                          <RemovableChip
-                            key={d.obj_id}
-                            label={`${d.obj_id} (${d.separation.toFixed(2)}")`}
-                            className={(classes as any).chip}
-                            onDelete={() =>
-                              setSelectedDuplicates(
-                                selected.filter((id: any) => id !== d.obj_id),
-                              )
-                            }
-                          />
-                        ))}
-                      </div>
-                    );
-                  }}
+                  sx={{ bgcolor: "background.paper" }}
                 >
-                  {/* if there is more than one menu item, show a "select all" menuitem which on click selects all the sources */}
-                  {duplicateOptions.length > 1 && (
-                    <MenuItem value="Select all" key="Select all">
-                      <Checkbox
-                        size="small"
-                        checked={
-                          selectedDuplicates.length === duplicateOptions.length
-                        }
-                      />
-                      Select all
-                    </MenuItem>
-                  )}
-                  {duplicateOptions.map((d) => (
-                    <MenuItem key={d.obj_id} value={d.obj_id}>
-                      <Checkbox
-                        checked={selectedDuplicates.includes(d.obj_id)}
-                        size="small"
-                      />
-                      {d.obj_id} ({d.separation.toFixed(2)} arcsec)
+                  {Object.keys(FLUX_UNIT_FACTORS).map((unit) => (
+                    <MenuItem key={unit} value={unit}>
+                      {unit}
                     </MenuItem>
                   ))}
                 </Select>
-              </div>
-            </div>
-          )}
-          {tabIndex === 2 && (
-            <div className={classes.gridItem} style={{ gridColumn: "1 / -1" }}>
-              <Typography id="input-slider">Period</Typography>
-              <div className={classes.periodContainer}>
-                <Slider
-                  value={period}
-                  onChange={(_e, newValue) => setPeriod(newValue)}
-                  aria-labelledby="input-slider"
-                  valueLabelDisplay="auto"
-                  step={0.1}
-                  min={0.1}
-                  max={365}
-                  style={{ minWidth: "14rem", width: "100%" }}
-                />
-                <TextField
-                  value={period}
-                  onChange={(e) => setPeriod(e.target.value)}
-                  margin="dense"
-                  type="number"
-                  slotProps={{
-                    htmlInput: {
-                      step: 0.1,
-                      min: 0.1,
-                      max: 365,
-                      "aria-labelledby": "input-slider",
-                    },
-                  }}
-                  style={{ minWidth: "8rem", width: "100%" }}
-                  size="small"
-                />
+              </Box>
+            )}
+            {cadences.length > 1 && (
+              <Box className={classes.controlRow}>
+                <Typography className={classes.controlLabel}>
+                  Cadence
+                </Typography>
                 <Select
-                  value={periodUnit}
-                  onChange={(e) => setPeriodUnit(e.target.value)}
-                  style={{ width: "8rem" }}
+                  value={selectedCadence}
+                  onChange={(e) => setSelectedCadence(e.target.value)}
                   size="small"
+                  sx={{ bgcolor: "background.paper" }}
                 >
-                  <MenuItem value="minutes">minutes</MenuItem>
-                  <MenuItem value="hours">hours</MenuItem>
-                  <MenuItem value="days">days</MenuItem>
+                  <MenuItem value="all">All</MenuItem>
+                  {cadences.map((cadence) => (
+                    <MenuItem key={cadence} value={cadence}>
+                      {cadence}
+                    </MenuItem>
+                  ))}
                 </Select>
-                <Button
-                  onClick={() => setPeriod(period * 2)}
-                  variant="contained"
-                  color="primary"
-                >
-                  x2
-                </Button>
-                <Button
-                  onClick={() => setPeriod(period / 2)}
-                  variant="contained"
-                  color="primary"
-                >
-                  /2
-                </Button>
-                <PeriodAnnotationDialog
-                  obj_id={obj_id}
-                  period={period}
-                  periodUnit={periodUnit}
-                />
-              </div>
-            </div>
-          )}
-          {tabIndex === 2 && (
-            <div className={`${classes.gridItem} ${classes.gridItemWide}`}>
-              <Typography id="input-slider">Smoothing</Typography>
-              <div className={classes.sliderContainer}>
-                <Slider
-                  value={smoothing}
-                  onChange={(_e, newValue) => setSmoothing(newValue)}
-                  aria-labelledby="input-slider"
-                  valueLabelDisplay="auto"
-                  step={1}
-                  min={0}
-                  max={100}
-                />
-                <TextField
-                  value={smoothing}
-                  onChange={(e) => setSmoothing(e.target.value)}
-                  margin="dense"
-                  type="number"
-                  slotProps={{
-                    htmlInput: {
-                      step: 1,
-                      min: 0,
-                      max: 100,
-                      type: "number",
-                      "aria-labelledby": "input-slider",
-                    },
-                  }}
-                  size="small"
-                />
-              </div>
-            </div>
-          )}
-          {tabIndex === 2 && (
-            <div className={classes.gridItem} style={{ gridColumn: "span 1" }}>
-              <Typography id="input-slider">Phase</Typography>
-              <div className={classes.doubleSwitch}>
-                <Typography>1</Typography>
+              </Box>
+            )}
+          </Box>
+          <Box
+            sx={{
+              display: "flex",
+              flexWrap: "wrap",
+              alignItems: "center",
+              columnGap: 3,
+              rowGap: 0.5,
+            }}
+          >
+            <Tooltip
+              title={
+                showExtinctionCorrection
+                  ? "Non-detections are hidden when extinction correction is enabled"
+                  : ""
+              }
+            >
+              <FormControlLabel
+                control={
+                  <Switch
+                    size="small"
+                    checked={showNonDetections && !showExtinctionCorrection}
+                    onChange={() => setShowNonDetections(!showNonDetections)}
+                    disabled={showExtinctionCorrection}
+                  />
+                }
+                label="Non-detections"
+              />
+            </Tooltip>
+            <FormControlLabel
+              control={
                 <Switch
-                  checked={phase === 2}
-                  onChange={() => setPhase(phase === 2 ? 1 : 2)}
-                  slotProps={{ input: { "aria-label": "controlled" } }}
+                  size="small"
+                  checked={showForcedPhotometry}
+                  onChange={() =>
+                    setshowForcedPhotometry(!showForcedPhotometry)
+                  }
                 />
-                <Typography>2</Typography>
-              </div>
-            </div>
+              }
+              label="Forced photometry"
+            />
+            <Tooltip
+              title={`Measurements below ${LOW_SIGNIFICANCE_SNR}σ are drawn at their limiting magnitude. Turn this on to plot the measured value instead.`}
+            >
+              <FormControlLabel
+                control={
+                  <Switch
+                    size="small"
+                    checked={showLowSignificance}
+                    onChange={() =>
+                      setShowLowSignificance(!showLowSignificance)
+                    }
+                  />
+                }
+                label={`Points <${LOW_SIGNIFICANCE_SNR}σ`}
+              />
+            </Tooltip>
+            {tabToPlotType(tabIndex) === "flux" && (
+              <Tooltip title="Plots the measured flux with its uncertainty, so a source fainter than the reference keeps its negative value instead of becoming an upper limit. A log flux axis cannot show it.">
+                <FormControlLabel
+                  control={
+                    <Switch
+                      size="small"
+                      checked={showNegativeFlux}
+                      onChange={() => setShowNegativeFlux(!showNegativeFlux)}
+                    />
+                  }
+                  label="Negative flux"
+                />
+              </Tooltip>
+            )}
+            {(tabToPlotType(tabIndex) === "flux" ||
+              (tabToPlotType(tabIndex) === "mag" && photStats?.hasRadio)) && (
+              <FormControlLabel
+                control={
+                  <Switch
+                    size="small"
+                    checked={displayFluxAxisInLog}
+                    onChange={() =>
+                      setDisplayFluxAxisInLog(!displayFluxAxisInLog)
+                    }
+                  />
+                }
+                label="Log flux"
+              />
+            )}
+            {t0 && (
+              <Tooltip title={t0 >= t0Max ? "T0 is out of range" : ""}>
+                <FormControlLabel
+                  control={
+                    <Switch
+                      size="small"
+                      disabled={t0 >= t0Max}
+                      checked={displayXAxisSinceT0}
+                      onChange={() => {
+                        setDisplayXAxisInlog(!displayXAxisSinceT0);
+                        setDisplayXAxisSinceT0(!displayXAxisSinceT0);
+                      }}
+                    />
+                  }
+                  label="Time since T0"
+                />
+              </Tooltip>
+            )}
+            {t0 && displayXAxisSinceT0 && (
+              <FormControlLabel
+                control={
+                  <Switch
+                    size="small"
+                    checked={displayXAxisInlog}
+                    onChange={() => setDisplayXAxisInlog(!displayXAxisInlog)}
+                  />
+                }
+                label="Log time"
+              />
+            )}
+            {config?.usePhotometryValidation && (
+              <Tooltip title="Show only photometry points that have been validated">
+                <FormControlLabel
+                  control={
+                    <Switch
+                      size="small"
+                      checked={showOnlyValidated}
+                      onChange={() => setShowOnlyValidated(!showOnlyValidated)}
+                    />
+                  }
+                  label="Validated only"
+                />
+              </Tooltip>
+            )}
+          </Box>
+          {duplicateOptions?.length > 0 && (
+            <Box className={classes.controlRow}>
+              <Typography className={classes.controlLabel}>
+                Possible duplicates
+              </Typography>
+              <Select
+                value={selectedDuplicates as any}
+                onChange={(e: any) => {
+                  if (e.target.value.includes("Select all")) {
+                    if (
+                      e.target.value?.length !==
+                      duplicateOptions.length + 1
+                    ) {
+                      setSelectedDuplicates(
+                        duplicateOptions.map((d) => d.obj_id),
+                      );
+                    } else {
+                      setSelectedDuplicates([]);
+                    }
+                  } else {
+                    setSelectedDuplicates(e.target.value);
+                  }
+                }}
+                size="small"
+                multiple
+                displayEmpty
+                sx={{ flex: 1, maxWidth: "40rem", bgcolor: "background.paper" }}
+                renderValue={(selected: any) => {
+                  const duplicatesValue = duplicateOptions.filter((d) =>
+                    selected.includes(d.obj_id),
+                  );
+                  if (duplicatesValue.length === 0) {
+                    return (
+                      <Typography variant="body2" color="text.secondary">
+                        None
+                      </Typography>
+                    );
+                  }
+                  return (
+                    <Box sx={{ display: "flex", flexWrap: "wrap", gap: 0.5 }}>
+                      {duplicatesValue.map((d) => (
+                        <RemovableChip
+                          key={d.obj_id}
+                          label={`${d.obj_id} (${d.separation.toFixed(2)}")`}
+                          size="small"
+                          onDelete={() =>
+                            setSelectedDuplicates(
+                              selected.filter((id: any) => id !== d.obj_id),
+                            )
+                          }
+                        />
+                      ))}
+                    </Box>
+                  );
+                }}
+              >
+                {duplicateOptions.length > 1 && (
+                  <MenuItem value="Select all" key="Select all">
+                    <Checkbox
+                      size="small"
+                      checked={
+                        selectedDuplicates.length === duplicateOptions.length
+                      }
+                    />
+                    Select all
+                  </MenuItem>
+                )}
+                {duplicateOptions.map((d) => (
+                  <MenuItem key={d.obj_id} value={d.obj_id}>
+                    <Checkbox
+                      checked={selectedDuplicates.includes(d.obj_id)}
+                      size="small"
+                    />
+                    {d.obj_id} ({d.separation.toFixed(2)} arcsec)
+                  </MenuItem>
+                ))}
+              </Select>
+            </Box>
           )}
-        </div>
-      </div>
+        </Box>
+      )}
     </div>
   );
 };

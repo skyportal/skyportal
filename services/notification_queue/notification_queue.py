@@ -81,6 +81,7 @@ from skyportal.utils.notifications import (
     wants_in_app,
 )
 from skyportal.utils.parse import mentioned_usernames
+from skyportal.utils.site_announcements import run_announcement_email_worker
 from skyportal.utils.telegram import telegram_api, telegram_enabled
 
 env, cfg = load_env()
@@ -1927,6 +1928,7 @@ if __name__ == "__main__":
         t2 = Thread(target=api, args=(queue,))
         t.start()
         t2.start()
+        Thread(target=run_announcement_email_worker, args=(cfg,), daemon=True).start()
 
         while True:
             log(f"Current notification queue length: {len(queue)}")

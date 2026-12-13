@@ -82,7 +82,10 @@ const RESET_BUTTON_SX = {
 const withSavedPositions = (saved: any) =>
   Object.fromEntries(
     Object.entries(defaultLayouts).map(([breakpoint, items]: [string, any]) => {
-      const savedItems: any[] = saved?.[breakpoint] ?? [];
+      // Saved layouts can still hold widgets that were since removed.
+      const savedItems: any[] = (saved?.[breakpoint] ?? []).filter((s: any) =>
+        items.some((item: any) => item.i === s.i),
+      );
       if (savedItems.length === 0) return [breakpoint, items];
       // New widgets go below the saved layout: at their default spot they shove it around.
       let nextX = 0;

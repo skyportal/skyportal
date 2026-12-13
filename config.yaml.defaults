@@ -405,6 +405,8 @@ app:
     - path: "/about"
       component: About
       anonymous_ok: true
+    - path: "/announcements"
+      component: announcements/SiteAnnouncements
     - path: "/deployments"
       component: deployment/Deployments
     - path: "/feedback"
@@ -680,6 +682,10 @@ app:
           enabled_if: [canDecideUserApplications, canManageInvitations] # /api/config flags, any of them
           url: /user_applications
 
+        - name: Announcements
+          icon: Campaign
+          url: /announcements
+
         - name: Deployments
           icon: RocketLaunch
           url: /deployments
@@ -881,18 +887,6 @@ app:
         sm: [0, 8, 3, 3]
         xs: [0, 12, 4, 3]
 
-    NeedsAttention:
-      # Open obligations rather than events: objects you have scheduled that
-      # another group has scheduled too.
-      resizeable: true
-      minW: 2
-      layouts:
-        xlg: [0, 6, 10, 3]
-        lg: [0, 6, 7, 3]
-        md: [0, 9, 5, 3]
-        sm: [3, 11, 3, 3]
-        xs: [0, 21, 4, 3]
-
     TopSources:
       resizeable: true
       minW: 2
@@ -933,15 +927,6 @@ app:
         md: [0, 15, 5, 3]
         sm: [0, 19, 6, 3]
         xs: [0, 29, 4, 3]
-    TopicFeed:
-      resizeable: true
-      minW: 2
-      layouts:
-        xlg: [0, 9, 8, 3]
-        lg: [0, 9, 6, 3]
-        md: [0, 12, 5, 3]
-        sm: [0, 16, 6, 3]
-        xs: [0, 26, 4, 3]
 
     # Use linkToGroupSources: true in props to link to the group sources page instead.
     GroupList:
@@ -1209,7 +1194,7 @@ across:
   # NASA ACROSS joint-visibility integration. Uses the public, unauthenticated
   # ACROSS API to compute per-instrument visibility for a source; joint windows
   # are intersected locally. See https://across.sciencecloud.nasa.gov
-  api_url: https://api.across.sciencecloud.nasa.gov/v1
+  api_url: https://science.data.nasa.gov/across/api/v1
   # hi_res=true routinely exceeds the ACROSS gateway timeout; keep it off.
   hi_res: False
   request_timeout: 20.0

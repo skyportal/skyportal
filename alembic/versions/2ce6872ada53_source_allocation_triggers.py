@@ -1,7 +1,7 @@
 """Record trigger decisions on sources.
 
 Revision ID: 2ce6872ada53
-Revises: b4e2c0a71f5d
+Revises: e7a12c89f035
 """
 
 import sqlalchemy as sa
@@ -9,7 +9,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision = "2ce6872ada53"
-down_revision = "b4e2c0a71f5d"
+down_revision = "e7a12c89f035"
 branch_labels = None
 depends_on = None
 

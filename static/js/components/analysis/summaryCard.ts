@@ -803,27 +803,242 @@ export const meterPosition = (
   return Math.min(1, Math.max(0, p));
 };
 
-type Ancestors = Record<string, string[]>;
+export type Ancestors = Record<string, string[]>;
 
-// "SN_Ia", "SN-Ia" and "Ia" name one class.
-const key = (name: string) => {
-  const plain = name.trim().toLowerCase().replace(/[_-]/g, " ");
-  return plain === "sn" ? "supernova" : plain.replace(/^sn\s+/, "");
+export interface TaxonomyLookup {
+  ancestors: Ancestors;
+  aliases: Record<string, string>;
+  exactAliases: Record<string, string>;
+}
+
+const SN_TYPE =
+  /^(?:i(?:a(?:x)?|b(?:\/c|c|n)?|c(?:bl|n)?|d(?:n)?|e(?:n)?|i(?:b(?:p)?|n|p|l|pec|norm|slsn|flash)?)?)(?:\s|$)/;
+
+const cleanName = (name: string) =>
+  name.trim().replace(/[_-]+/g, " ").replace(/\s+/g, " ");
+
+// Strip leading supernova and "Type" prefixes while keeping the original case
+// of the class token when needed for case-sensitive alias disambiguation.
+const stripPrefix = (name: string) => {
+  let stripped = cleanName(name);
+  let low = stripped.toLowerCase();
+  if (
+    low === "sn" ||
+    low === "sne" ||
+    low === "supernova" ||
+    low === "supernovae"
+  ) {
+    return "supernova";
+  }
+  const leading = /^(?:supernovae?|sne?)\s+/.exec(low);
+  if (leading) {
+    stripped = stripped.slice(leading[0].length);
+    low = stripped.toLowerCase();
+  }
+  // "SNIa", "SNII", "SNIIn", "SNIb/c", "SNIcBL" without a space after "SN".
+  if (low.startsWith("sn") && SN_TYPE.test(low.slice(2))) {
+    stripped = stripped.slice(2);
+    low = stripped.toLowerCase();
+  }
+  // "Type II", "Type I", "Type Ia", "Type IIP", but not "Type II Cepheid".
+  if (
+    low.startsWith("type ") &&
+    !/\bceph/.test(low) &&
+    SN_TYPE.test(low.slice(5))
+  ) {
+    stripped = stripped.slice(5);
+  }
+  return stripped;
+};
+
+// "Type II", "SN-II", "SNII" and "II" name one class; "SN" and "Supernova" name one class.
+const key = (name: string) => stripPrefix(name).toLowerCase();
+
+const followAlias = (start: string, aliases: Record<string, string>) => {
+  let cur = start;
+  const visited = new Set<string>();
+  while (aliases[cur] && !visited.has(cur)) {
+    visited.add(cur);
+    cur = aliases[cur]!;
+  }
+  return cur;
+};
+
+// {ancestors, aliases} over every taxonomy: primary class names, their `other names`
+// synonyms, and composite groupings (such as `Ib/c` above sibling `Ib`/`Ic` and
+// `SLSN` above `*-SLSN` classes when no `SLSN` node exists).
+export const taxonomyLookup = (
+  taxonomies: any[] | undefined,
+): TaxonomyLookup => {
+  const rawAncestors: Record<string, string[]> = {};
+  const aliasTargets: Record<string, Set<string>> = {};
+  const exactTargets: Record<string, Set<string>> = {};
+  const composites: [string, string[]][] = [];
+
+  const collectPrimary = (node: any, out: Set<string>) => {
+    if (!isObject(node) || typeof node.class !== "string") return;
+    out.add(key(node.class));
+    if (Array.isArray(node.subclasses)) {
+      node.subclasses.forEach((sub: any) => collectPrimary(sub, out));
+    }
+  };
+
+  (taxonomies ?? []).forEach((taxonomy) => {
+    const root = taxonomy?.hierarchy;
+    const ownPrimary = new Set<string>();
+    collectPrimary(root, ownPrimary);
+
+    const walk = (node: any, above: string[]) => {
+      if (!isObject(node) || typeof node.class !== "string") return;
+      const name = key(node.class);
+      rawAncestors[name] = [
+        ...new Set([...(rawAncestors[name] ?? []), ...above]),
+      ];
+      const others = node["other names"];
+      if (Array.isArray(others)) {
+        others.forEach((other: unknown) => {
+          if (typeof other !== "string" || !other.trim()) return;
+          const aliasKey = key(other);
+          // An `other name` must not shadow a primary class in the same taxonomy
+          // (e.g. "SN II" on II-norm must not shadow the parent class "Type II").
+          if (!aliasKey || aliasKey === name || ownPrimary.has(aliasKey)) {
+            return;
+          }
+          if (!aliasTargets[aliasKey]) aliasTargets[aliasKey] = new Set();
+          aliasTargets[aliasKey]!.add(name);
+          const exact = stripPrefix(other);
+          if (!exactTargets[exact]) exactTargets[exact] = new Set();
+          exactTargets[exact]!.add(name);
+        });
+      }
+      const subs = Array.isArray(node.subclasses) ? node.subclasses : [];
+      const siblingKeys = new Set<string>(
+        subs
+          .filter((sub: any) => isObject(sub) && typeof sub.class === "string")
+          .map((sub: any) => key(sub.class)),
+      );
+      siblingKeys.forEach((sib) => {
+        const match = /^([a-z]+)([a-z])\/([a-z])$/.exec(sib);
+        if (!match) return;
+        const left = `${match[1]}${match[2]}`;
+        const right = `${match[1]}${match[3]}`;
+        if (siblingKeys.has(left) && siblingKeys.has(right)) {
+          composites.push([sib, [left, right]]);
+        }
+      });
+      subs.forEach((sub: any) => walk(sub, [...above, name]));
+    };
+
+    walk(root, []);
+  });
+
+  const aliases: Record<string, string> = {};
+  Object.entries(aliasTargets).forEach(([aliasKey, targets]) => {
+    if (targets.size === 1) {
+      aliases[aliasKey] = [...targets][0]!;
+    }
+  });
+
+  // Resolve multi-target aliases when targets collapse to one canonical class
+  // (e.g. "SLSN Type I" -> {"Ic-SLSN", "SLSN I"} -> "Ic-SLSN") or share one coarsest node.
+  Object.entries(aliasTargets).forEach(([aliasKey, targets]) => {
+    if (aliases[aliasKey]) return;
+    const mapped = [
+      ...new Set([...targets].map((t) => followAlias(t, aliases))),
+    ];
+    if (mapped.length === 1) {
+      aliases[aliasKey] = mapped[0]!;
+      return;
+    }
+    const roots = mapped.filter((cand) =>
+      mapped.every(
+        (other) =>
+          other === cand ||
+          (rawAncestors[other] ?? []).some(
+            (parent) => followAlias(parent, aliases) === cand,
+          ),
+      ),
+    );
+    if (roots.length === 1) {
+      aliases[aliasKey] = roots[0]!;
+    }
+  });
+
+  // Case-sensitive fallback for collisions caused by case folding ("II-P" vs "II-p").
+  const exactAliases: Record<string, string> = {};
+  Object.entries(exactTargets).forEach(([exact, targets]) => {
+    if (aliases[exact.toLowerCase()]) return;
+    const mapped = [
+      ...new Set([...targets].map((t) => followAlias(t, aliases))),
+    ];
+    if (mapped.length === 1) {
+      exactAliases[exact] = mapped[0]!;
+    }
+  });
+
+  const ancestors: Ancestors = {};
+  Object.entries(rawAncestors).forEach(([nodeName, above]) => {
+    const canonical = followAlias(nodeName, aliases);
+    const merged = new Set(ancestors[canonical] ?? []);
+    above.forEach((parent) => {
+      const canonicalParent = followAlias(parent, aliases);
+      if (canonicalParent !== canonical) merged.add(canonicalParent);
+    });
+    ancestors[canonical] = [...merged];
+  });
+
+  composites.forEach(([parent, children]) => {
+    const canonicalParent = followAlias(parent, aliases);
+    const childSet = new Set(children.map((c) => followAlias(c, aliases)));
+    Object.entries(ancestors).forEach(([nodeName, above]) => {
+      if (nodeName.endsWith(" slsn") || nodeName === canonicalParent) return;
+      if (childSet.has(nodeName) || above.some((a) => childSet.has(a))) {
+        if (!above.includes(canonicalParent)) {
+          ancestors[nodeName] = [...above, canonicalParent];
+        }
+      }
+    });
+  });
+
+  const slsnNodes = Object.keys(ancestors).filter((n) => n.endsWith(" slsn"));
+  if (!ancestors["slsn"] && slsnNodes.length > 0) {
+    const shared = (ancestors[slsnNodes[0]!] ?? []).filter((a) =>
+      slsnNodes.every((n) => (ancestors[n] ?? []).includes(a)),
+    );
+    ancestors["slsn"] = shared;
+    slsnNodes.forEach((n) => {
+      const above = ancestors[n] ?? [];
+      if (!above.includes("slsn")) ancestors[n] = [...above, "slsn"];
+    });
+  }
+
+  return { ancestors, aliases, exactAliases };
 };
 
 // {class: its ancestors} over every taxonomy, so "Ia" and "Supernova" can be read as compatible.
-export const taxonomyAncestors = (taxonomies: any[] | undefined): Ancestors => {
-  const out: Ancestors = {};
-  const walk = (node: any, above: string[]) => {
-    if (!isObject(node) || typeof node.class !== "string") return;
-    const name = key(node.class);
-    out[name] = [...new Set([...(out[name] ?? []), ...above])];
-    (Array.isArray(node.subclasses) ? node.subclasses : []).forEach((s: any) =>
-      walk(s, [...above, name]),
-    );
-  };
-  (taxonomies ?? []).forEach((t) => walk(t?.hierarchy, []));
-  return out;
+export const taxonomyAncestors = (taxonomies: any[] | undefined): Ancestors =>
+  taxonomyLookup(taxonomies).ancestors;
+
+const isTaxonomyLookup = (
+  value: Ancestors | TaxonomyLookup,
+): value is TaxonomyLookup =>
+  isObject(value) && isObject(value.ancestors) && isObject(value.aliases);
+
+const canonicalKey = (name: string, lookup: TaxonomyLookup): string => {
+  const { ancestors, aliases, exactAliases } = lookup;
+  const k = key(name);
+  if (aliases[k]) return followAlias(k, aliases);
+  if (ancestors[k]) return k;
+  const exact = stripPrefix(name);
+  if (exactAliases[exact]) return exactAliases[exact]!;
+  // Strip trailing "-like" / " like" only when the full name is not itself a taxonomy node
+  // (e.g. "Ia-02cx like" -> "ia 02cx", while keeping "Nova-like").
+  if (k.endsWith(" like")) {
+    const trimmed = k.slice(0, -5).trim();
+    if (aliases[trimmed]) return followAlias(trimmed, aliases);
+    if (ancestors[trimmed]) return trimmed;
+  }
+  return k;
 };
 
 export type Agreement = "agree" | "consistent" | "disagree";
@@ -847,8 +1062,12 @@ export interface ModelComparison {
 // when they are equal or one is an ancestor of the other on a taxonomy. Null below two services.
 export const compareModels = (
   cards: AnalysisCard[],
-  ancestors: Ancestors = {},
+  taxonomy: Ancestors | TaxonomyLookup = {},
 ): ModelComparison | null => {
+  const lookup: TaxonomyLookup = isTaxonomyLookup(taxonomy)
+    ? taxonomy
+    : { ancestors: taxonomy, aliases: {}, exactAliases: {} };
+  const { ancestors } = lookup;
   const calls: ModelCall[] = cards.flatMap(({ analysis, card }) => {
     const p = card.prediction;
     if (!p) return [];
@@ -869,9 +1088,10 @@ export const compareModels = (
     (ancestors[a] ?? []).includes(b) ||
     (ancestors[b] ?? []).includes(a);
   const named = calls.filter((c) => c.name !== null);
+  const resolved = named.map((c) => canonicalKey(c.name!, lookup));
   // A service stands out when its class is incompatible with most of the others.
-  const clashes = named.map(
-    (c) => named.filter((o) => !fits(key(c.name!), key(o.name!))).length,
+  const clashes = resolved.map(
+    (a) => resolved.filter((b) => !fits(a, b)).length,
   );
   named.forEach((c, i) => {
     c.compatible = clashes[i]! <= (named.length - 1) / 2;
@@ -880,8 +1100,7 @@ export const compareModels = (
   let agreement: Agreement | null = null;
   if (named.length >= 2) {
     if (clashes.some((n) => n > 0)) agreement = "disagree";
-    else if (new Set(named.map((c) => key(c.name!))).size === 1)
-      agreement = "agree";
+    else if (new Set(resolved).size === 1) agreement = "agree";
     else agreement = "consistent";
   }
   return { agreement, calls };

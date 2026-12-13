@@ -107,6 +107,7 @@ import Button from "../Button";
 
 import ObjectTags from "../ObjectTags";
 import { useFetchSourceSpectraQuery } from "../../ducks/spectra";
+import useAssociatedSpectra from "./useAssociatedSpectra";
 import {
   useGetSourceQuery,
   useGetAssociatedGcnsQuery,
@@ -132,11 +133,13 @@ import {
   useGetBrokersQuery,
 } from "../../ducks/brokers";
 import SourceHost from "./SourceHost";
+import { astrometryFromAnnotations } from "./epochAstrometry";
 import FieldLabel from "./FieldLabel";
 import { SourceCatalogMatches } from "../spatial_catalog/CatalogSearch";
 import softButtonsSx from "../softButtons";
 
 const VegaHR = React.lazy(() => import("../plot/VegaHR"));
+const EpochAstrometryPanel = React.lazy(() => import("./EpochAstrometryPanel"));
 
 const CentroidPlot = React.lazy(
   () => import(/* webpackChunkName: "CentroidPlot" */ "../plot/CentroidPlot"),
@@ -306,7 +309,21 @@ const SourceContent = ({ source }: SourceContentProps) => {
   const groups = ((useGetGroupsQuery().data?.all ?? null) || []).filter(
     (g: any) => !g.single_user_group,
   );
-  const { data: spectra } = useFetchSourceSpectraQuery({ id: source.id });
+  const {
+    currentData: spectra,
+    isFetching: fetchingSpectra,
+    isError: failedSpectra,
+  } = useFetchSourceSpectraQuery({ id: source.id });
+  const associatedSpectra = useAssociatedSpectra(
+    source.id,
+    source.associated_objs,
+  );
+  const plottedSpectra = useMemo(
+    () => [...(spectra ?? []), ...associatedSpectra.spectra],
+    [spectra, associatedSpectra.spectra],
+  );
+  const waitingForSpectra =
+    (fetchingSpectra && spectra === undefined) || associatedSpectra.isLoading;
   // Spectra exist that the viewer cannot open: "no spectrum exists" would be
   // the wrong thing to say, and there is something to ask for.
   const { data: dataAvailability } = useGetDataAvailabilityQuery(source.id, {
@@ -342,6 +359,10 @@ const SourceContent = ({ source }: SourceContentProps) => {
   const [showStarList, setShowStarList] = useState(false);
   const [showPhotometry, setShowPhotometry] = useState(false);
   const [followupExpanded, setFollowupExpanded] = useState(true);
+  const epochAstrometry = useMemo(
+    () => astrometryFromAnnotations(source.id, source.annotations ?? []),
+    [source.id, source.annotations],
+  );
   const closePhotometryTable = useCallback(() => setShowPhotometry(false), []);
   const [rightPanelVisible, setRightPanelVisible] = useState(true);
   const [analysisDialogOpen, setAnalysisDialogOpen] = useState(false);
@@ -1367,6 +1388,13 @@ const SourceContent = ({ source }: SourceContentProps) => {
             }
           />
         </Grid>
+        {epochAstrometry.length > 0 && (
+          <Grid size={12} sx={{ order: { xs: 4, md: 6 } }}>
+            <Suspense fallback={<CircularProgress size={24} />}>
+              <EpochAstrometryPanel key={source.id} series={epochAstrometry} />
+            </Suspense>
+          </Grid>
+        )}
         <Grid
           size={12}
           sx={{
@@ -1390,19 +1418,19 @@ const SourceContent = ({ source }: SourceContentProps) => {
             <AccordionDetails className={classes.accordionPlot}>
               <Grid container id="spectroscopy-container">
                 <div className={classes.plotContainer}>
-                  {!source.spectrum_exists &&
-                    (!spectra || spectra?.length === 0) &&
+                  {plottedSpectra.length === 0 && waitingForSpectra && (
+                    <CircularProgress color="secondary" />
+                  )}
+                  {plottedSpectra.length === 0 &&
+                    !waitingForSpectra &&
                     unsharedSpectraCount === 0 && (
                       <div style={{ marginLeft: "1rem" }}>
-                        {" "}
-                        No spectrum exists{" "}
+                        {failedSpectra || associatedSpectra.isError
+                          ? "Could not load spectra"
+                          : "No spectrum exists"}
                       </div>
                     )}
-                  {source.spectrum_exists &&
-                    (!spectra || spectra?.length === 0) && (
-                      <CircularProgress color="secondary" />
-                    )}
-                  {source?.spectrum_exists && (spectra?.length ?? 0) > 0 && (
+                  {plottedSpectra.length > 0 && (
                     <Suspense
                       fallback={
                         <div>
@@ -1411,7 +1439,8 @@ const SourceContent = ({ source }: SourceContentProps) => {
                       }
                     >
                       <SpectraPlot
-                        spectra={spectra ?? []}
+                        spectra={plottedSpectra}
+                        sourceId={source.id}
                         redshift={source.redshift || 0}
                         plotStyle={{
                           height: rightPanelVisible ? "55vh" : "70vh",

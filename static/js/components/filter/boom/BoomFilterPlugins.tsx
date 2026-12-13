@@ -595,13 +595,13 @@ const BoomFilterPlugins = () => {
             </Box>
           )}
           <Divider />
-          <Section title="Scanning page">
+          <Section title="Solar system">
             <ToggleWithHelp
               label="Moving objects"
               help={
                 altdata.sso
                   ? "Always on for solar system filters"
-                  : "Open the scanning page on Moving objects for this filter"
+                  : "Saves known asteroids under their designation and opens the scanning page on them"
               }
               checked={!!altdata.sso || !!altdata.movingObjects}
               disabled={noVersion || !!altdata.sso}
