@@ -97,13 +97,24 @@ const followupTemplates = {
 
 const FIELDS =
   "& form.rjsf > .rjsf-field-object > .MuiFormControl-root > .MuiGrid-container";
+const ITEM_FIELDS =
+  "& .rjsf-field-array .rjsf-field-object > .MuiFormControl-root > .MuiGrid-container";
 const formGridSx = {
   [FIELDS]: {
     display: "grid",
     gridTemplateColumns: "repeat(auto-fill, minmax(16rem, 1fr))",
     columnGap: 2,
   },
-  [`${FIELDS} > .MuiGrid-root`]: { width: "auto", maxWidth: "none" },
+  [ITEM_FIELDS]: {
+    display: "grid",
+    gridTemplateColumns: "repeat(auto-fill, minmax(14rem, 1fr))",
+    columnGap: 2,
+    marginTop: 0,
+  },
+  [`${FIELDS} > .MuiGrid-root, ${ITEM_FIELDS} > .MuiGrid-root`]: {
+    width: "auto",
+    maxWidth: "none",
+  },
   [`${FIELDS} > .MuiGrid-root:has(.rjsf-field-array, textarea)`]: {
     gridColumn: "1 / -1",
   },
