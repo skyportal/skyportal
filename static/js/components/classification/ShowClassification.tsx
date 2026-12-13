@@ -144,7 +144,7 @@ export const ClassificationCard = ({
   </Box>
 );
 
-const formatProbability = (probability: any) =>
+export const formatProbability = (probability: any) =>
   typeof probability === "number" ? `${Math.round(probability * 100)}%` : "–";
 
 interface ClassificationRowProps {

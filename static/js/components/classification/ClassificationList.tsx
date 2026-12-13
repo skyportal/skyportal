@@ -1,11 +1,10 @@
 import { useGetProfileQuery } from "../../ducks/profile";
-import React, { useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import DeleteIcon from "@mui/icons-material/Delete";
 import Tooltip from "@mui/material/Tooltip";
 import Chip from "@mui/material/Chip";
 import List from "@mui/material/List";
 import ListItem from "@mui/material/ListItem";
-import ListSubheader from "@mui/material/ListSubheader";
 import Box from "@mui/material/Box";
 import IconButton from "@mui/material/IconButton";
 import Typography from "@mui/material/Typography";
@@ -17,6 +16,7 @@ import dayjs from "dayjs";
 import relativeTime from "dayjs/plugin/relativeTime";
 import utc from "dayjs/plugin/utc";
 import ConfirmDeletionDialog from "../ConfirmDeletionDialog";
+import { formatProbability } from "./ShowClassification";
 
 import { useDeleteClassificationMutation } from "../../ducks/source";
 import { useGetTaxonomiesQuery } from "../../ducks/taxonomies";
@@ -109,21 +109,20 @@ const ClassificationList = ({ obj }: ClassificationListProps) => {
     );
   }
 
-  const defaultColor = (isML: any) => (isML ? "#3063ab" : "text.primary");
-
-  const renderClassification = ({
-    id,
-    author_name,
-    created_at,
-    classification,
-    probability,
-    origin,
-    ml,
-    taxonomy_id,
-    groups,
-    obj_id,
-    edits,
-  }: any) => {
+  const renderClassification = (
+    {
+      id,
+      author_name,
+      created_at,
+      classification,
+      probability,
+      taxonomy_id,
+      groups,
+      obj_id,
+      edits,
+    }: any,
+    index: number,
+  ) => {
     const fromLinkedObj = obj_id && obj.id && obj_id !== obj.id;
     const taxname =
       taxonomyList.find((t: any) => t.id === taxonomy_id)?.name ??
@@ -137,32 +136,19 @@ const ClassificationList = ({ obj }: ClassificationListProps) => {
       <ListItem
         key={`classification_${id}`}
         disableGutters
-        sx={{ alignItems: "flex-start", gap: 1, py: 0.75, px: 1 }}
+        sx={{
+          alignItems: "flex-start",
+          gap: 1,
+          px: 1.5,
+          py: 0.75,
+          borderTop: index > 0 ? 1 : 0,
+          borderColor: "divider",
+        }}
       >
         <Box sx={{ flex: 1, minWidth: 0 }}>
-          <Box
-            sx={{
-              display: "flex",
-              alignItems: "baseline",
-              flexWrap: "wrap",
-              columnGap: 1,
-            }}
-          >
-            <Typography
-              component="span"
-              sx={{
-                fontWeight: 600,
-                color:
-                  classifications_classes?.["origin"]?.[origin] ||
-                  defaultColor(ml),
-              }}
-            >
-              {probability < 0.1 ? `${classification}?` : classification}
-            </Typography>
-            <Typography component="span" variant="body2" color="text.secondary">
-              {`P=${probability}`}
-            </Typography>
-          </Box>
+          <Typography component="span" variant="body2" sx={{ fontWeight: 600 }}>
+            {probability < 0.1 ? `${classification}?` : classification}
+          </Typography>
           <Tooltip
             title={`Groups: ${groups?.map((group: any) => group.name)?.join(", ")}`}
             placement="bottom-start"
@@ -211,17 +197,27 @@ const ClassificationList = ({ obj }: ClassificationListProps) => {
             />
           )}
         </Box>
-        {permission && (
-          <Tooltip title="Delete">
-            <IconButton
-              size="small"
-              name={`deleteClassificationButton${id}`}
-              onClick={() => openDialog(id)}
-            >
-              <DeleteIcon fontSize="small" />
-            </IconButton>
-          </Tooltip>
-        )}
+        <Typography
+          component="span"
+          variant="body2"
+          color="text.secondary"
+          sx={{ fontVariantNumeric: "tabular-nums", lineHeight: "30px" }}
+        >
+          {formatProbability(probability)}
+        </Typography>
+        <Box sx={{ width: 30, flexShrink: 0 }}>
+          {permission && (
+            <Tooltip title="Delete">
+              <IconButton
+                size="small"
+                name={`deleteClassificationButton${id}`}
+                onClick={() => openDialog(id)}
+              >
+                <DeleteIcon fontSize="small" />
+              </IconButton>
+            </Tooltip>
+          )}
+        </Box>
       </ListItem>
     );
   };
@@ -237,41 +233,62 @@ const ClassificationList = ({ obj }: ClassificationListProps) => {
 
   return (
     <Box sx={{ display: classifications.length > 0 ? "block" : "none" }}>
-      <List dense disablePadding sx={{ maxHeight: 360, overflowY: "auto" }}>
+      <Box
+        sx={{
+          maxHeight: 420,
+          overflowY: "auto",
+          display: "flex",
+          flexDirection: "column",
+          gap: 1,
+        }}
+      >
         {groupNames.map((name) => (
-          <React.Fragment key={`origin_${name}`}>
-            <ListSubheader
-              disableSticky
-              disableGutters
+          <Box
+            key={`origin_${name}`}
+            sx={{
+              border: 1,
+              borderColor: "divider",
+              borderRadius: 1.5,
+              overflow: "hidden",
+              flexShrink: 0,
+            }}
+          >
+            <Box
               sx={{
-                px: 1,
-                pt: 1,
-                lineHeight: 1.6,
-                bgcolor: "transparent",
-                fontWeight: 600,
-                color:
-                  classifications_classes?.["origin"]?.[name] ||
-                  defaultColor(name !== "Human"),
-                borderBottom: 1,
-                borderColor: "divider",
+                display: "flex",
+                alignItems: "baseline",
+                justifyContent: "space-between",
+                gap: 1,
+                px: 1.5,
+                py: 0.75,
+                bgcolor: "action.hover",
               }}
             >
-              {name}
-              {name !== "Human" && grouped[name]?.some((c: any) => c.ml) && (
-                <Typography
-                  component="span"
-                  variant="caption"
-                  color="text.secondary"
-                  sx={{ ml: 1 }}
-                >
-                  ML
+              <Typography
+                variant="body2"
+                sx={{
+                  fontWeight: 600,
+                  color:
+                    classifications_classes?.["origin"]?.[name] ||
+                    "text.primary",
+                }}
+              >
+                {name === "Human" ? "Added by users" : name}
+              </Typography>
+              {grouped[name]?.some((c: any) => c.ml) && (
+                <Typography variant="caption" color="text.secondary">
+                  ML classifier
                 </Typography>
               )}
-            </ListSubheader>
-            {(grouped[name] ?? []).map((c: any) => renderClassification(c))}
-          </React.Fragment>
+            </Box>
+            <List dense disablePadding>
+              {(grouped[name] ?? []).map((c: any, index: number) =>
+                renderClassification(c, index),
+              )}
+            </List>
+          </Box>
         ))}
-      </List>
+      </Box>
       <ConfirmDeletionDialog
         deleteFunction={deleteClassification}
         dialogOpen={dialogOpen}

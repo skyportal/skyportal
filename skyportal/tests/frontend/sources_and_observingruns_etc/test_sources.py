@@ -246,7 +246,7 @@ def test_classifications(page, user, taxonomy_token, public_group, public_source
     del_button_xpath = "//button[starts-with(@name, 'deleteClassificationButton')]"
     classifications_div.locator(del_button_xpath).first.click()
     page.locator("//*[text()='Confirm']").first.click()
-    expect(page.locator("//span[text()='P=1']").first).to_be_hidden()
+    expect(classifications_div.locator("//span[text()='100%']").first).to_be_hidden()
     expect(page.locator(f"//span[text()='{tax_name}']").first).to_be_hidden()
     expect(
         page.locator(
@@ -269,7 +269,7 @@ def test_classifications(page, user, taxonomy_token, public_group, public_source
     expect(page.locator("//*[text()='Classification saved']").first).to_be_visible()
 
     expect(page.locator("//span[text()='Mult-mode?']").first).to_be_visible()
-    expect(page.locator("//span[text()='P=0.02']").first).to_be_visible()
+    expect(classifications_div.locator("//span[text()='2%']").first).to_be_visible()
 
 
 @pytest.mark.flaky(reruns=2)
