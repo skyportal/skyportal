@@ -5,15 +5,11 @@ import Box from "@mui/material/Box";
 import IconButton from "@mui/material/IconButton";
 import OpenInFullIcon from "@mui/icons-material/OpenInFull";
 import CloseIcon from "@mui/icons-material/Close";
-import CheckIcon from "@mui/icons-material/Check";
-import ClearIcon from "@mui/icons-material/Clear";
-import PriorityHigh from "@mui/icons-material/PriorityHigh";
-import QuestionMarkIcon from "@mui/icons-material/QuestionMark";
+import Chip from "@mui/material/Chip";
 import Dialog from "@mui/material/Dialog";
 import DialogTitle from "@mui/material/DialogTitle";
 import DialogContent from "@mui/material/DialogContent";
 import Typography from "@mui/material/Typography";
-import Tooltip from "@mui/material/Tooltip";
 
 import dayjs from "dayjs";
 import utc from "dayjs/plugin/utc";
@@ -39,28 +35,23 @@ const useStyles = makeStyles()(() => ({
 }));
 
 const renderStatus = (params: any) => {
-  const { status } = params.row;
-  let icon = <PriorityHigh color="primary" />;
-  if (status === "highlighted") {
-    icon = <CheckIcon color="success" />;
-  } else if (status === "rejected") {
-    icon = <ClearIcon color="secondary" />;
-  } else if (status === "ambiguous") {
-    icon = <QuestionMarkIcon color="primary" />;
-  }
+  const status = params.row.status || "not vetted";
   return (
-    <div
-      style={{
-        display: "flex",
-        flexDirection: "row",
-        alignItems: "center",
-        justifyContent: "center",
-      }}
-    >
-      <Tooltip title={status || "not vetted"} placement="right">
-        {icon}
-      </Tooltip>
-    </div>
+    <Chip
+      size="small"
+      variant="outlined"
+      label={status}
+      color={
+        (
+          {
+            highlighted: "success",
+            rejected: "error",
+            ambiguous: "primary",
+            pending: "warning",
+          } as Record<string, any>
+        )[status] ?? "default"
+      }
+    />
   );
 };
 
@@ -69,8 +60,9 @@ const columns: any[] = [
   {
     field: "status",
     headerName: "Status",
-    width: 100,
+    width: 120,
     sortable: false,
+    display: "flex",
     renderCell: renderStatus,
   },
   { field: "explanation", headerName: "Explanation", flex: 1, minWidth: 160 },

@@ -1,7 +1,7 @@
 import { useGetProfileQuery } from "../../ducks/profile";
 import { useEffect, useRef, useState } from "react";
 
-import type { Theme } from "@mui/material/styles";
+import { alpha, type Theme } from "@mui/material/styles";
 import FormControlLabel from "@mui/material/FormControlLabel";
 import Checkbox from "@mui/material/Checkbox";
 import Box from "@mui/material/Box";
@@ -254,13 +254,12 @@ const CommentThread = ({
     );
   }
 
-  let hiddenBotComments = 0;
-  if (!includeBots && !channel) {
-    const humanComments = comments.filter(
-      (comment: any) => comment.bot === false,
-    );
-    hiddenBotComments = comments.length - humanComments.length;
-    comments = humanComments;
+  const botComments = channel
+    ? 0
+    : comments.filter((comment: any) => comment.bot !== false).length;
+  const hiddenBotComments = includeBots ? 0 : botComments;
+  if (hiddenBotComments > 0) {
+    comments = comments.filter((comment: any) => comment.bot === false);
   }
 
   comments = [...comments].sort((a: any, b: any) =>
@@ -363,20 +362,28 @@ const CommentThread = ({
               color: "text.secondary",
             }}
           >
-            {channel && !pinned ? (
-              "This conversation is only kept once a message is sent."
-            ) : hiddenBotComments > 0 ? (
+            {channel && !pinned && (
+              <>This conversation is only kept once a message is sent.</>
+            )}
+            {(!channel || pinned) && hiddenBotComments === 0 && (
+              <>No comment yet.</>
+            )}
+            {(!channel || pinned) && hiddenBotComments > 0 && (
               <>
-                {"No comment yet. "}
+                No human comment yet.
                 <Box
                   component="button"
                   type="button"
                   onClick={() => setIncludeBots(true)}
                   sx={{
+                    display: "block",
+                    mx: "auto",
+                    mt: 0.5,
                     border: 0,
                     p: 0,
                     bgcolor: "transparent",
                     font: "inherit",
+                    fontWeight: 500,
                     color: "text.primary",
                     cursor: "pointer",
                     transition: "color 150ms",
@@ -388,10 +395,6 @@ const CommentThread = ({
                   }`}
                 </Box>
               </>
-            ) : includeBots ? (
-              "No comment yet."
-            ) : (
-              "No comment or bot comment yet."
             )}
           </Box>
         )}
@@ -468,7 +471,7 @@ const CommentThread = ({
             ),
         )}
       </Box>
-      {!channel && !compact && (
+      {!channel && !compact && (onMergeLinkedChange || botComments > 0) && (
         <Box
           sx={{
             display: "flex",
@@ -501,25 +504,54 @@ const CommentThread = ({
               }
             />
           )}
-          <FormControlLabel
-            label={
-              <Box
-                component="span"
-                sx={{ fontSize: "0.75rem", color: "text.secondary" }}
-              >
-                Include bots
-              </Box>
-            }
-            control={
-              <Checkbox
-                color="primary"
-                size="small"
-                onChange={(event) => setIncludeBots(event.target.checked)}
-                checked={includeBots || false}
-                {...({ title: "Include Bots?", type: "checkbox" } as any)}
-              />
-            }
-          />
+          {botComments > 0 && (
+            <FormControlLabel
+              label={
+                <Box
+                  component="span"
+                  sx={{
+                    display: "inline-flex",
+                    alignItems: "center",
+                    gap: 0.5,
+                    fontSize: "0.75rem",
+                    color: "text.secondary",
+                  }}
+                >
+                  <span>Include bots</span>
+                  <Box
+                    component="span"
+                    sx={(theme: Theme) => ({
+                      minWidth: 18,
+                      px: 0.5,
+                      borderRadius: 9,
+                      textAlign: "center",
+                      fontSize: "0.7rem",
+                      fontWeight: 600,
+                      lineHeight: "18px",
+                      color: includeBots
+                        ? "primary.contrastText"
+                        : "primary.main",
+                      bgcolor: includeBots
+                        ? "primary.main"
+                        : alpha(theme.palette.primary.main, 0.12),
+                      transition: "background-color 150ms, color 150ms",
+                    })}
+                  >
+                    {botComments}
+                  </Box>
+                </Box>
+              }
+              control={
+                <Checkbox
+                  color="primary"
+                  size="small"
+                  onChange={(event) => setIncludeBots(event.target.checked)}
+                  checked={includeBots || false}
+                  {...({ title: "Include Bots?", type: "checkbox" } as any)}
+                />
+              }
+            />
+          )}
         </Box>
       )}
       {permissions?.includes("Comment") &&
