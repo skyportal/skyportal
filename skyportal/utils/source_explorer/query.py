@@ -88,6 +88,8 @@ async def _merge_annotations(session, user, accessible_source_ids, rows_by_id):
         )
         .where(
             Annotation.origin != OBSERVATION_LOG_ORIGIN,
+            ~Annotation.origin.startswith("Epoch astrometry/"),
+            ~Annotation.origin.startswith("MNTLEAF_ASTROMETRY_"),
             Annotation.obj_id.in_(sa.select(accessible_source_ids.c.obj_id)),
         )
         .order_by(
@@ -193,12 +195,7 @@ async def build_source_explorer_dataset(session, user, group_ids):
     column_metadata, numeric_columns = infer_column_metadata(rows, columns)
 
     default_table_columns = list(DEFAULT_TABLE_COLUMNS)
-    default_annotation_columns = [
-        column
-        for column in annotation_columns
-        if not column.startswith("DORMANT_BH_CAT")
-    ]
-    for column in default_annotation_columns[:4]:
+    for column in (default_microlensing_columns or annotation_columns)[:4]:
         if column not in default_table_columns:
             default_table_columns.append(column)
 

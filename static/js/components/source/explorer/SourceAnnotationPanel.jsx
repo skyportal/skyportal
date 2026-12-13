@@ -36,7 +36,6 @@ import { sourceAnnotationLocation } from "./sourceAnnotationLocation";
 import { useActiveTeam } from "../../../ducks/teams";
 
 const PRESETS_STORAGE_KEY = "sourceExplorer.presets";
-const BUILTIN_PRESET_NAME = "Long tE Events (Recent)";
 const BLANK_OPTION = "__blank__";
 const SourceExplorerPlot = React.lazy(() => import("./SourceExplorerPlot"));
 const DEFAULT_PLOT = { x: "l", y: "b" };
@@ -109,29 +108,6 @@ function filtersFromQuery(searchParams) {
   }
 }
 
-function mjdNow() {
-  return Date.now() / 86400000 + 40587;
-}
-
-function getRecentLongTeFilters() {
-  return [
-    {
-      ...createFilter(),
-      column: "default.tE",
-      op: ">",
-      value: "100",
-      value2: "",
-    },
-    {
-      ...createFilter(),
-      column: "default.t0",
-      op: ">=",
-      value: String(mjdNow() - 365.25 * 3),
-      value2: "",
-    },
-  ];
-}
-
 function getAvailableColumns(columns, preferredColumns) {
   return preferredColumns.filter((column) => columns.includes(column));
 }
@@ -184,7 +160,6 @@ export default function SourceAnnotationPanel({ mode = "table" }) {
   const [presetName, setPresetName] = useState("");
   const [presetInput, setPresetInput] = useState("");
   const [presets, setPresets] = useState(loadPresets);
-  const [builtinPresetName, setBuiltinPresetName] = useState("");
   const [tableState, setTableState] = useState(initialTableState);
   const [plotState, setPlotState] = useState({ columns: [], data: [] });
   const [loadingMetadata, setLoadingMetadata] = useState(true);
@@ -293,6 +268,7 @@ export default function SourceAnnotationPanel({ mode = "table" }) {
 
   const fetchTable = useCallback(
     async (nextState = {}) => {
+      if (debouncedFilters === null) return;
       const requestId = ++tableRequestRef.current;
       setLoadingTable(true);
       try {
@@ -575,7 +551,6 @@ export default function SourceAnnotationPanel({ mode = "table" }) {
     setYErrorColumn(null);
     setLogX(false);
     setLogY(false);
-    setBuiltinPresetName("");
     setPlotAxisState({ xRange: null, yRange: null });
     setAppliedPlotConfig(nextPlotConfig);
     setAppliedPlotFilters(normalizedFilters);
@@ -629,18 +604,6 @@ export default function SourceAnnotationPanel({ mode = "table" }) {
     dispatch(showNotification("Preset deleted"));
   };
 
-  const handleApplyBuiltinPreset = (name) => {
-    setBuiltinPresetName(name || "");
-    if (!name) {
-      return;
-    }
-    if (name === BUILTIN_PRESET_NAME) {
-      const presetFilters = getRecentLongTeFilters();
-      setFilters(presetFilters);
-      if (isPlot) setAppliedPlotFilters(presetFilters);
-    }
-  };
-
   const handleRefreshPlot = () => {
     const nextPlotConfig = {
       xColumn,
@@ -687,7 +650,7 @@ export default function SourceAnnotationPanel({ mode = "table" }) {
                   {isPlot ? "Open filtered sources" : "Plot filtered sources"}
                 </Link>
               </Box>
-              <Stack direction="row" spacing={1} flexWrap="wrap">
+              <Stack direction="row" spacing={1} sx={{ flexWrap: "wrap" }}>
                 {!isPlot && (
                   <Button
                     secondary
@@ -836,7 +799,11 @@ export default function SourceAnnotationPanel({ mode = "table" }) {
                     />
                   </Grid>
                   <Grid size={12}>
-                    <Stack direction="row" spacing={2} flexWrap="wrap">
+                    <Stack
+                      direction="row"
+                      spacing={2}
+                      sx={{ flexWrap: "wrap" }}
+                    >
                       <FormControlLabel
                         control={
                           <Checkbox
@@ -859,31 +826,13 @@ export default function SourceAnnotationPanel({ mode = "table" }) {
                   </Grid>
                 </>
               )}
-              <Grid size={12}>
-                <Stack
-                  direction="row"
-                  spacing={1.5}
-                  alignItems="center"
-                  flexWrap="wrap"
-                >
-                  {numericColumns.includes("default.tE") &&
-                    numericColumns.includes("default.t0") && (
-                      <TextField
-                        select
-                        label="Filter preset"
-                        value={builtinPresetName}
-                        onChange={(event) =>
-                          handleApplyBuiltinPreset(event.target.value)
-                        }
-                        sx={{ minWidth: 260 }}
-                      >
-                        <MenuItem value="">None</MenuItem>
-                        <MenuItem value={BUILTIN_PRESET_NAME}>
-                          {BUILTIN_PRESET_NAME}
-                        </MenuItem>
-                      </TextField>
-                    )}
-                  {isPlot && (
+              {isPlot && (
+                <Grid size={12}>
+                  <Stack
+                    direction="row"
+                    spacing={1.5}
+                    sx={{ alignItems: "center", flexWrap: "wrap" }}
+                  >
                     <>
                       <Tooltip title="Refresh Plot applies the current axis, color, error-bar, log-scale, and filter settings to the scatter plot without changing the paginated table behavior.">
                         <Button
@@ -900,15 +849,15 @@ export default function SourceAnnotationPanel({ mode = "table" }) {
                         </IconButton>
                       </Tooltip>
                     </>
-                  )}
-                </Stack>
-              </Grid>
+                  </Stack>
+                </Grid>
+              )}
               {!isPlot && (
                 <Grid size={12}>
                   <Typography variant="h6" gutterBottom>
                     Column Presets
                   </Typography>
-                  <Grid container spacing={2} alignItems="center">
+                  <Grid container spacing={2} sx={{ alignItems: "center" }}>
                     <Grid size={{ xs: 12, md: 3 }}>
                       <TextField
                         fullWidth
@@ -940,7 +889,7 @@ export default function SourceAnnotationPanel({ mode = "table" }) {
                         direction="row"
                         spacing={1}
                         useFlexGap
-                        flexWrap="wrap"
+                        sx={{ flexWrap: "wrap" }}
                       >
                         <Button
                           secondary
@@ -974,7 +923,7 @@ export default function SourceAnnotationPanel({ mode = "table" }) {
                       <Grid
                         container
                         spacing={1}
-                        alignItems="center"
+                        sx={{ alignItems: "center" }}
                         key={filterItem.id}
                       >
                         <Grid size={{ xs: 12, md: 4 }}>
@@ -1123,8 +1072,7 @@ export default function SourceAnnotationPanel({ mode = "table" }) {
                     <Stack
                       direction="row"
                       spacing={1}
-                      alignItems="center"
-                      sx={{ mb: 1 }}
+                      sx={{ mb: 1, alignItems: "center" }}
                     >
                       <Typography variant="body2" color="text.secondary">
                         Table
@@ -1187,8 +1135,7 @@ export default function SourceAnnotationPanel({ mode = "table" }) {
                   <Stack
                     direction="row"
                     spacing={1}
-                    alignItems="center"
-                    sx={{ mb: 1 }}
+                    sx={{ mb: 1, alignItems: "center" }}
                   >
                     <Typography variant="body2" color="text.secondary">
                       Scatter plot

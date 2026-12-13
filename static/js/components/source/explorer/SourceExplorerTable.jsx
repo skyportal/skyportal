@@ -98,8 +98,7 @@ export default function SourceExplorerTable({
       <Stack
         direction="row"
         spacing={1}
-        alignItems="center"
-        justifyContent="flex-end"
+        sx={{ alignItems: "center", justifyContent: "flex-end" }}
       >
         <TextField
           label="Go to page"
