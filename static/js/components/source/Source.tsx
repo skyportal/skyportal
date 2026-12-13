@@ -1,4 +1,3 @@
-import GaiaAstrometryPanel from "./GaiaAstrometryPanel";
 import ObservationLogPanel from "./ObservationLogPanel";
 import { useGetProfileQuery, useIsReadOnly } from "../../ducks/profile";
 import { useGetGroupsQuery } from "../../ducks/groups";
@@ -439,9 +438,6 @@ const SourceContent = ({ source }: SourceContentProps) => {
       .find((value: number | null) => value !== null) ?? null;
   const einsteinTime = annotationMetric(["te", "tedays", "einsteintimescale"]);
   const annotatedT0 = annotationMetric(["t0", "t0mjd", "timeofmaximum"]);
-  const storedGaiaId = source.alias?.find((alias: string) =>
-    /^Gaia\s+DR\d\s+\d+$/i.test(alias.trim()),
-  );
 
   const spectrumAnnotations: any[] = [];
   if (spectra) {
@@ -1281,15 +1277,6 @@ const SourceContent = ({ source }: SourceContentProps) => {
               <SurveyLinkList id={source.id} ra={source.ra} dec={source.dec} />
             </div>
           </Paper>
-          {!isReadOnly &&
-            !source.is_roid &&
-            teamFeatures.includes("gaia_astrometry") && (
-              <GaiaAstrometryPanel
-                key={`gaia-${source.id}`}
-                sourceId={source.id}
-                storedGaiaId={storedGaiaId}
-              />
-            )}
           {!isReadOnly &&
             (teamFeatures.includes("observation_log") ||
               source.annotations?.some(

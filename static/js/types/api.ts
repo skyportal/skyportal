@@ -56980,7 +56980,7 @@ export interface components {
              * @description Optional views shown while the team is active.
              * @default null
              */
-            features: ("annotation_explorer" | "observation_log" | "gaia_astrometry" | "2mass")[] | null;
+            features: ("annotation_explorer" | "observation_log" | "2mass")[] | null;
             /**
              * Group Ids
              * @description IDs of the groups making up the team. The current user must be an admin of each group added to the team.
@@ -57050,7 +57050,7 @@ export interface components {
              * @description Optional views shown while the team is active.
              * @default null
              */
-            features: ("annotation_explorer" | "observation_log" | "gaia_astrometry" | "2mass")[] | null;
+            features: ("annotation_explorer" | "observation_log" | "2mass")[] | null;
             /**
              * Group Ids
              * @description When provided, replaces the team's groups; the user must be an admin of each group added or removed.

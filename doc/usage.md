@@ -107,9 +107,9 @@ status, data = api(
 ## Team views
 
 A team can turn on extra views for its members under **Extra views** on the
-Teams page: the annotation explorer, the observation log, the Gaia astrometry
-panel, and the 2MASS cutout. They show up while that team is active. A source
-that already has an observation log always shows it.
+Teams page. The annotation explorer, observation log, and 2MASS cutout
+are available while that team is active. Sources with an existing observation
+log show it whenever the viewer has access.
 
 ## Exploring source annotations
 
@@ -119,14 +119,6 @@ groups by their fields and group-visible annotations. Choose which columns to di
 presets, or export the matching rows as CSV. **Plot filtered sources** opens
 the same filter set under **Source Statistics → Annotation plots**, where you
 can choose axes, colors, and error bars. Share either URL to share its settings.
-
-## Looking up Gaia astrometry
-
-Expand **Gaia Astrometry** on a source to look up its counterpart in the
-Gaia catalog set by `cross_match.gaia.catalog` (DR4 by default). The
-panel shows proper motion, parallax, uncertainties, match separation, and
-the number of Gaia candidates within the configured search radius. The API
-is available at `/api/sources/<id>/gaia_astrometry`.
 
 ## Observation logs
 

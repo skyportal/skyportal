@@ -356,7 +356,6 @@ from skyportal.handlers.api.source_explorer import (
     SourceExplorerRefreshHandler,
     SourceExplorerTableHandler,
 )
-from skyportal.handlers.api.source_gaia import SourceGaiaAstrometryHandler
 from skyportal.handlers.mcp import MCPHandler
 from skyportal.handlers.public import (
     ApplyPageHandler,
@@ -803,10 +802,6 @@ skyportal_handlers = [
     (r"/api/source_table", SourceExplorerTableHandler),
     (r"/api/source_table/columns", SourceExplorerColumnsHandler),
     (r"/api/source_table/refresh", SourceExplorerRefreshHandler),
-    (
-        r"/api/sources/([0-9A-Za-z-_\.\+]+)/gaia_astrometry",
-        SourceGaiaAstrometryHandler,
-    ),
     (
         r"/api/sources/([0-9A-Za-z-_\.\+]+)/observation_log",
         SourceObservationLogHandler,

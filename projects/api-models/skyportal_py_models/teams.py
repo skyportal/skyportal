@@ -7,9 +7,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-TeamFeature = Literal[
-    "annotation_explorer", "observation_log", "gaia_astrometry", "2mass"
-]
+TeamFeature = Literal["annotation_explorer", "observation_log", "2mass"]
 
 
 class TeamGroupResponse(BaseModel):

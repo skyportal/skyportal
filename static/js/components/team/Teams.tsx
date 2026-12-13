@@ -72,7 +72,6 @@ const useStyles = makeStyles()((theme) => ({
 const TEAM_FEATURES = [
   { value: "annotation_explorer", label: "Annotation explorer" },
   { value: "observation_log", label: "Observation log" },
-  { value: "gaia_astrometry", label: "Gaia astrometry" },
   { value: "2mass", label: "2MASS cutout" },
 ];
 
