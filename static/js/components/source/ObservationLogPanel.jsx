@@ -961,6 +961,7 @@ export default function ObservationLogPanel({ sourceId, sourceGroups = [] }) {
           {sourceGroups.length > 0 && (
             <Box
               sx={{
+                gridColumn: "1 / -1",
                 display: "flex",
                 alignItems: "center",
                 flexWrap: "wrap",
