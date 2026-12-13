@@ -13846,7 +13846,7 @@ export interface paths {
         };
         /**
          * Get all observations
-         * @description Retrieve all observations
+         * @description Retrieve observations. With includeAirmassEstimates enabled, executed rows without measured airmass can include estimated_airmass from the field center, exposure time, and fixed ground site. Airmass sorting uses the stored values.
          */
         get: {
             parameters: {
@@ -13875,6 +13875,8 @@ export interface paths {
                     statsLogging?: boolean;
                     /** @description Boolean indicating whether to include associated GeoJSON. Defaults to false. */
                     includeGeoJSON?: boolean;
+                    /** @description Estimate missing airmass on executed observations from field centers. */
+                    includeAirmassEstimates?: boolean;
                     /** @description Whether to include queued or executed observations. Defaults to executed. */
                     observationStatus?: "executed" | "queued";
                     /** @description Page number for paginated query results. Defaults to 1. */
@@ -14000,6 +14002,57 @@ export interface paths {
                 };
             };
         };
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/observation/airmass": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Estimate geometric airmass at observation times
+         * @description Calculate airmass for supplied pointings without creating or updating observation records. Airmass is null at or below the horizon.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["ObservationAirmassPostBody"];
+                };
+            };
+            responses: {
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Success"] & {
+                            data?: components["schemas"]["ObservationAirmassResponse"];
+                        };
+                    };
+                };
+                /** @description Invalid samples or a telescope without a fixed ground site. */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -18870,7 +18923,7 @@ export interface paths {
         };
         /**
          * Objects you have scheduled that another group has too
-         * @description For every object with a follow-up request you can read, report whether a group you are not in has one as well: which instrument and which group, so the two can be reconciled before the night rather than after it. Nothing about either request's payload is returned. Answers the question a shared instance cannot otherwise answer -- is someone else about to spend their time on this?
+         * @description For every object with a follow-up request you can read, report whether a group you are not in has one as well: which instrument and which group, so the two can be reconciled before the night rather than after it, plus the ids of your requests it overlaps. Nothing about either request's payload is returned. Answers the question a shared instance cannot otherwise answer -- is someone else about to spend their time on this?
          */
         get: {
             parameters: {
@@ -31954,8 +32007,11 @@ export interface components {
             /** @description Name of target for observation */
             target_name?: string | null;
             processed_fraction: number;
+            processed_quadrants?: number[] | null;
             /** @description Unique object identifier. */
             id?: number;
+            /** @description Geometric estimate for rows without measured airmass. */
+            readonly estimated_airmass?: number;
         };
         SingleExecutedObservation: {
             /** @enum {string} */
@@ -31997,6 +32053,7 @@ export interface components {
             /** @description Name of target for observation */
             target_name?: string | null;
             processed_fraction: number;
+            processed_quadrants?: number[] | null;
         };
         SingleExecutedObservationNoID: {
             /** @enum {string} */
@@ -40930,6 +40987,8 @@ export interface components {
             fluxerr: number | number[];
             /** @description Magnitude zeropoint, given by `zp` in the equation `m = -2.5 log10(flux) + zp`. `m` is the magnitude of the object in the magnitude system `magsys`. Can be given as a scalar or a 1D list. Null values not allowed. */
             zp: number | number[];
+            /** @description Optional limiting magnitude reported by the survey in the magnitude system `magsys`. Can be a scalar or a 1D list. */
+            limiting_mag?: number | number[];
             /** @description Flux of the reference image in counts. Can be given as a scalar or a 1D list. If a scalar, will be broadcast to all values given as lists. Null values allowed if no reference is given. */
             ref_flux?: number | number[];
             /** @description Gaussian error on the reference flux in counts. Can be given as a scalar or a 1D list. If a scalar, will be broadcast to all values given as lists. Null values allowed. */
@@ -43548,6 +43607,94 @@ export interface components {
             status: "success";
             message?: string;
             data?: components["schemas"]["ShiftUserNoID"][];
+        };
+        SiteAnnouncement: {
+            /** Format: uuid */
+            request_id: string;
+            author_id?: number | null;
+            title: string;
+            message: string;
+            /** @description Unique object identifier. */
+            id?: number;
+        };
+        SingleSiteAnnouncement: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["SiteAnnouncement"];
+        };
+        ArrayOfSiteAnnouncements: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["SiteAnnouncement"][];
+        };
+        SiteAnnouncementEmail: {
+            announcement_id: number;
+            recipient: string;
+            attempts?: number;
+            /** Format: date-time */
+            next_attempt_at?: string;
+            /** Format: date-time */
+            sent_at?: string | null;
+            /** Format: date-time */
+            failed_at?: string | null;
+            /** @description Unique object identifier. */
+            id?: number;
+        };
+        SingleSiteAnnouncementEmail: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["SiteAnnouncementEmail"];
+        };
+        ArrayOfSiteAnnouncementEmails: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["SiteAnnouncementEmail"][];
+        };
+        SiteAnnouncementEmailNoID: {
+            announcement_id: number;
+            recipient: string;
+            attempts?: number;
+            /** Format: date-time */
+            next_attempt_at?: string;
+            /** Format: date-time */
+            sent_at?: string | null;
+            /** Format: date-time */
+            failed_at?: string | null;
+        };
+        SingleSiteAnnouncementEmailNoID: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["SiteAnnouncementEmailNoID"];
+        };
+        ArrayOfSiteAnnouncementEmailNoIDs: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["SiteAnnouncementEmailNoID"][];
+        };
+        SiteAnnouncementNoID: {
+            /** Format: uuid */
+            request_id: string;
+            author_id?: number | null;
+            title: string;
+            message: string;
+        };
+        SingleSiteAnnouncementNoID: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["SiteAnnouncementNoID"];
+        };
+        ArrayOfSiteAnnouncementNoIDs: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["SiteAnnouncementNoID"][];
         };
         SourceInterest: {
             /** @description The Obj the record relates to. */
@@ -51653,6 +51800,70 @@ export interface components {
             observationData?: {
                 [key: string]: unknown;
             } | null;
+        };
+        /** ObservationAirmassSample */
+        ObservationAirmassSample: {
+            /**
+             * Ra
+             * @description ICRS right ascension in degrees.
+             */
+            ra: number;
+            /**
+             * Dec
+             * @description ICRS declination in degrees.
+             */
+            dec: number;
+            /**
+             * Utc
+             * @description ISO UTC observation timestamp.
+             * @default null
+             */
+            utc: string | null;
+            /**
+             * Jd
+             * @description UTC Julian Date.
+             * @default null
+             */
+            jd: number | null;
+        };
+        /** ObservationAirmassPostBody */
+        ObservationAirmassPostBody: {
+            /**
+             * Telescope Id
+             * @default null
+             */
+            telescope_id: number | null;
+            /**
+             * Instrument Id
+             * @default null
+             */
+            instrument_id: number | null;
+            /** Samples */
+            samples: components["schemas"]["ObservationAirmassSample"][];
+        };
+        /** ObservationAirmassEstimate */
+        ObservationAirmassEstimate: {
+            /** Ra */
+            ra: number;
+            /** Dec */
+            dec: number;
+            /** Utc */
+            utc: string;
+            /** Altitude Deg */
+            altitude_deg: number;
+            /** Airmass */
+            airmass: number | null;
+        };
+        /** ObservationAirmassResponse */
+        ObservationAirmassResponse: {
+            /** Telescope Id */
+            telescope_id: number;
+            /** Telescope */
+            telescope: string;
+            /** Method */
+            method: string;
+            /** Samples */
+            samples: components["schemas"]["ObservationAirmassEstimate"][];
         };
         /**
          * ObservationASCIIFilePostBody

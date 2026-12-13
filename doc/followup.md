@@ -35,6 +35,12 @@ The vast majority of follow-up instruments will require some form of authenticat
 - WINTER: The authentication takes the form `{"username": "username", "password": "password", "program_name": "program_name", "program_api_key": "program_api_key"}`. The credentials are provided by the WINTER team.
 - ZTF Triggering: An API token for an admin user for [Kowalski](https://github.com/dmitryduev/kowalski) can be passed as `{"access_token": "your_token"}`.
 - ZTF Forced Photometry: A user account must be made with the ZTF forced photometry service (see https://zwicky.tf/vgt). The authentication then takes the form `{"ipac_http_user": "http_user", "ipac_http_password": "http_password", "ipac_email": "email", "ipac_userpass": "password"}` where http_user and http_password are provided in the documentation and ipac_email and ipac_userpass are provided for the specific account. Note that IPAC's forced photometry database is updated once per hour, on the hour, and requests will only be available after this update.
+  SkyPortal saves the signed difference flux and its one-sigma uncertainty
+  for usable measurements from new requests. These values are available in
+  the photometry download and can be combined with **Time bin** on the source
+  plot. For old records that contain only a limiting magnitude, retrieve the
+  original forced-photometry output or submit a new request to recover the
+  measured fluxes.
 
 In addition to sending requests to their respective API, the `SEDM`, `Swift`, `WINTER`, and `SPRING` APIs all take an optional `notification_type` field. This field can be set to `slack` to send a notification to a slack channel, or `email` to send one via email. If using `slack`, the user must provide `slack_workspace`, `slack_channel`, and `slack_token` fields, that are the 3 components of a slack webhook URL. If using `email`, the user must provide an `email` field (which can be a single email, or a comma separated list of emails). Both slack and email also allow for `include_comments` to be set to `True` to indicate that comment text should also be shared in the message. These additional fields can simply be added to the `altdata` dictionary along with the API-specific authentication information.
 

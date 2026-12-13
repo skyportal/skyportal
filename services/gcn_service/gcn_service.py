@@ -189,6 +189,9 @@ def poll_events(*args, **kwargs):
                 if any(topic in notice_type for notice_type in voevent_notice_types):
                     alert_type = "voevent"
                     root = get_root_from_payload(payload)
+                    if root.attrib.get("role") == "test":
+                        log(f"Rejecting gcn_event from {topic}: test alert")
+                        continue
                     tags = get_tags(root, notice_type)
                     # if the notice_type is svom.voevent.grm but there is no ra/dec/error radius
                     # or if the error radius is negative, we reject the event

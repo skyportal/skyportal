@@ -59,6 +59,12 @@ class ExecutedObservation(Base):
         sa.Float, nullable=False, comment="fraction of image processed successfully"
     )
 
+    processed_quadrants = sa.Column(
+        sa.ARRAY(sa.Integer),
+        nullable=True,
+        comment="ZTF readout quadrants (rcid 0-63) processed successfully",
+    )
+
 
 class QueuedObservation(Base):
     """Observation queue information, including the field ID, exposure time, and

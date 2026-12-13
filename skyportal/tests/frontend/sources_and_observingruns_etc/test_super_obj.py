@@ -148,7 +148,61 @@ def test_super_obj_photometry_on_source_page(
         page.goto(f"/become_user/{user.id}")
         page.goto(f"/source/{public_source.id}")
         expect(
-            page.locator("#photometry-plot .legendtext", has_text=f"{obj2}/").first
+            page.locator("#photometry-plot .legendtext", has_text=obj2).first
         ).to_be_visible()
+    finally:
+        teardown()
+
+
+def test_super_obj_spectroscopy_on_source_page(
+    page, user, super_admin_token, public_group, public_group2, public_source, lris
+):
+    shared_id, restricted_id = (
+        f"{uuid.uuid4().hex[:10]}_{label}" for label in ("shared", "restricted")
+    )
+    for obj_id, group in (
+        (shared_id, public_group),
+        (restricted_id, public_group2),
+    ):
+        status, data = api(
+            "POST",
+            "sources",
+            data={
+                "id": obj_id,
+                "ra": 234.22,
+                "dec": -22.33,
+                "group_ids": [public_group.id],
+            },
+            token=super_admin_token,
+        )
+        assert status == 200, data
+        status, data = api(
+            "POST",
+            "spectrum",
+            data={
+                "obj_id": obj_id,
+                "observed_at": "2025-01-01T00:00:00",
+                "instrument_id": lris.id,
+                "wavelengths": [4000, 4100, 4200],
+                "fluxes": [1.0, 2.0, 1.0],
+                "group_ids": [group.id],
+            },
+            token=super_admin_token,
+        )
+        assert status == 200, data
+
+    _, teardown = _link_super_obj([public_source.id, shared_id, restricted_id])
+    try:
+        page.goto(f"/become_user/{user.id}")
+        with page.expect_response(
+            lambda response: response.url.endswith(
+                f"/api/sources/{restricted_id}/spectra"
+            )
+        ) as restricted_request:
+            page.goto(f"/source/{public_source.id}")
+        assert restricted_request.value.json()["data"]["spectra"] == []
+        legend = page.locator("#spectroscopy-plot .legendtext")
+        expect(legend.filter(has_text=shared_id)).to_be_visible()
+        expect(legend.filter(has_text=restricted_id)).to_have_count(0)
     finally:
         teardown()

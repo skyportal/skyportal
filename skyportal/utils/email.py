@@ -87,7 +87,7 @@ def as_text(fragment):
     return re.sub(r"\n{3,}", "\n\n", "\n".join(lines)).strip()
 
 
-def send_email(recipients, subject, body, footer=None):
+def send_email(recipients, subject, body, footer=None, *, timeout=None):
     service = cfg.get("email_service")
     if service not in ("sendgrid", "smtp"):
         raise Exception("Invalid email service; update config.yaml")
@@ -105,7 +105,10 @@ def send_email(recipients, subject, body, footer=None):
     text = as_text(f"{body}<p>--<br>{footer}</p>")
 
     if service == "sendgrid":
-        SendGridAPIClient(cfg["twilio.sendgrid_api_key"]).send(
+        client = SendGridAPIClient(cfg["twilio.sendgrid_api_key"])
+        if timeout is not None:
+            client.client.timeout = timeout
+        client.send(
             Mail(
                 from_email=(cfg["twilio.from_email"], cfg["app.title"]),
                 to_emails=list(recipients),
@@ -119,7 +122,8 @@ def send_email(recipients, subject, body, footer=None):
 
     address = cfg["smtp.from_email"]
     refused = {}
-    with smtplib.SMTP(cfg["smtp.host"], cfg["smtp.port"]) as server:
+    options = {} if timeout is None else {"timeout": timeout}
+    with smtplib.SMTP(cfg["smtp.host"], cfg["smtp.port"], **options) as server:
         if cfg["smtp.password"]:
             server.starttls()
             server.login(cfg.get("smtp.username") or address, cfg["smtp.password"])

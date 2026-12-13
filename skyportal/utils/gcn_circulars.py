@@ -35,6 +35,7 @@ from .curated_references import (
     prune_and_renumber_references,
     select_curated_references,
 )
+from .publication_text import normalize_ascii_typography
 
 DEFAULT_GCN_BASE_URL = "https://gcn.nasa.gov"
 DEFAULT_GCN_AUTHORIZE_URL = "https://auth.gcn.nasa.gov/oauth2/authorize"
@@ -349,6 +350,8 @@ def format_gcn_circular(
             circulars=first_g.get("circulars"),
         )
 
+    subject = normalize_ascii_typography(subject)
+    body = normalize_ascii_typography(body)
     return {
         "subject": subject,
         "body": body,

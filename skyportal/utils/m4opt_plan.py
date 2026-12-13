@@ -194,6 +194,7 @@ def run_m4opt(
     galactic_latitude=None,
     maximum_airmass=None,
     allowed_field_ids=None,
+    missing_quadrants=None,
     workdir=None,
 ):
     """Run `m4opt schedule` and return the schedule table it wrote.
@@ -208,6 +209,7 @@ def run_m4opt(
         for key, value in {
             "maximum_airmass": maximum_airmass,
             "allowed_field_ids": allowed_field_ids,
+            "missing_quadrants": missing_quadrants or None,
         }.items()
         if value is not None
     }
@@ -460,6 +462,7 @@ def generate_m4opt_plan(session, plans, requests):
     import sqlalchemy as sa
 
     from ..models import InstrumentField, PlannedObservation
+    from .observation_plan import get_missing_quadrants
 
     ids = ",".join(str(plan.id) for plan in plans)
     try:
@@ -504,6 +507,7 @@ def generate_m4opt_plan(session, plans, requests):
                     "dateobs": request.gcnevent.dateobs,
                     "localization": localization,
                     "fields": fields,
+                    "missing_quadrants": get_missing_quadrants(instrument),
                     "overhead": (instrument.configuration_data or {}).get(
                         "overhead_per_exposure", 0.0
                     ),
@@ -518,9 +522,10 @@ def generate_m4opt_plan(session, plans, requests):
                 for band in (payload.get("filters") or "").split(",")
                 if band.strip()
             ]
+            ztf_settings = supports_ztf_settings(job["mission"])
             allowed_field_ids = (
                 eligible_ztf_field_ids(job["fields"], payload, bandpasses)
-                if supports_ztf_settings(job["mission"])
+                if ztf_settings
                 else None
             )
             job["table"] = run_m4opt(
@@ -539,6 +544,7 @@ def generate_m4opt_plan(session, plans, requests):
                 else None,
                 maximum_airmass=payload.get("maximum_airmass"),
                 allowed_field_ids=allowed_field_ids,
+                missing_quadrants=job["missing_quadrants"] if ztf_settings else None,
             )
 
         for job in jobs:
