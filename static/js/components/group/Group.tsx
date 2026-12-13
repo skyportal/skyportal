@@ -243,7 +243,7 @@ const Group = () => {
               <Typography variant="subtitle1" sx={{ fontWeight: "bold" }}>
                 Delete group
               </Typography>
-              <Typography variant="body2" color="warning.dark">
+              <Typography variant="body2" sx={{ color: "warning.dark" }}>
                 Deletes the group and its filters.
               </Typography>
             </Box>
@@ -268,8 +268,7 @@ const Group = () => {
             Are you sure you want to delete this Group?
             <Typography
               variant="caption"
-              color="warning.dark"
-              sx={{ display: "block" }}
+              sx={{ display: "block", color: "warning.dark" }}
             >
               (This will delete the group and all of its filters. All source
               data will be transferred to the Sitewide group.)
