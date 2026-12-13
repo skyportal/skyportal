@@ -2,16 +2,12 @@ import { useState } from "react";
 
 import Box from "@mui/material/Box";
 import Checkbox from "@mui/material/Checkbox";
-import Dialog from "@mui/material/Dialog";
-import DialogActions from "@mui/material/DialogActions";
-import DialogContent from "@mui/material/DialogContent";
-import DialogTitle from "@mui/material/DialogTitle";
 import FormControlLabel from "@mui/material/FormControlLabel";
-import IconButton from "@mui/material/IconButton";
+import Paper from "@mui/material/Paper";
 import TextField from "@mui/material/TextField";
-import Tooltip from "@mui/material/Tooltip";
-import EditIcon from "@mui/icons-material/Edit";
 
+import { showNotification } from "baselayer/components/Notifications";
+import { useAppDispatch } from "../../types/hooks";
 import { useUpdateGroupMutation } from "../../ducks/groups";
 import Button from "../Button";
 
@@ -49,14 +45,10 @@ const CHECKBOXES = [
 ] as const;
 
 const GroupSettingsForm = ({ group }: { group: any }) => {
-  const [updateGroup] = useUpdateGroupMutation();
-  const [open, setOpen] = useState(false);
+  const dispatch = useAppDispatch();
+  const [updateGroup, { isLoading }] = useUpdateGroupMutation();
   const [form, setForm] = useState(() => initialForm(group));
-
-  const openDialog = () => {
-    setForm(initialForm(group));
-    setOpen(true);
-  };
+  const changed = JSON.stringify(form) !== JSON.stringify(initialForm(group));
 
   const handleSubmit = async () => {
     const { error } = await updateGroup({
@@ -68,59 +60,50 @@ const GroupSettingsForm = ({ group }: { group: any }) => {
         description: form.description || null,
       },
     });
-    if (!error) setOpen(false);
+    if (!error) dispatch(showNotification("Group updated"));
   };
 
   return (
-    <>
-      <Tooltip title="Edit group">
-        <IconButton onClick={openDialog} data-testid="editGroupButton">
-          <EditIcon />
-        </IconButton>
-      </Tooltip>
-      <Dialog fullWidth open={open} onClose={() => setOpen(false)}>
-        <DialogTitle>Edit Group</DialogTitle>
-        <DialogContent dividers>
-          <Box sx={{ display: "flex", flexDirection: "column", gap: 2, mt: 1 }}>
-            {TEXT_FIELDS.map(({ field, label }) => (
-              <TextField
-                key={field}
-                label={label}
-                value={form[field]}
-                onChange={(e) => setForm({ ...form, [field]: e.target.value })}
-              />
-            ))}
-            {CHECKBOXES.map(({ field, label, testId }) => (
-              <FormControlLabel
-                key={field}
-                control={
-                  <Checkbox
-                    checked={form[field]}
-                    onChange={(e) =>
-                      setForm({ ...form, [field]: e.target.checked })
-                    }
-                    data-testid={testId}
-                  />
+    <Paper
+      variant="outlined"
+      sx={{ p: 2, display: "flex", flexDirection: "column", gap: 2 }}
+    >
+      {TEXT_FIELDS.map(({ field, label }) => (
+        <TextField
+          key={field}
+          label={label}
+          value={form[field]}
+          onChange={(e) => setForm({ ...form, [field]: e.target.value })}
+        />
+      ))}
+      <Box sx={{ display: "flex", flexDirection: "column" }}>
+        {CHECKBOXES.map(({ field, label, testId }) => (
+          <FormControlLabel
+            key={field}
+            control={
+              <Checkbox
+                checked={form[field]}
+                onChange={(e) =>
+                  setForm({ ...form, [field]: e.target.checked })
                 }
-                label={label}
+                data-testid={testId}
               />
-            ))}
-          </Box>
-        </DialogContent>
-        <DialogActions>
-          <Button secondary onClick={() => setOpen(false)}>
-            Cancel
-          </Button>
-          <Button
-            primary
-            onClick={handleSubmit}
-            data-testid="submitEditGroupButton"
-          >
-            Save
-          </Button>
-        </DialogActions>
-      </Dialog>
-    </>
+            }
+            label={label}
+          />
+        ))}
+      </Box>
+      <Box sx={{ display: "flex", justifyContent: "flex-end" }}>
+        <Button
+          primary
+          onClick={handleSubmit}
+          disabled={!changed || isLoading}
+          data-testid="submitEditGroupButton"
+        >
+          Save
+        </Button>
+      </Box>
+    </Paper>
   );
 };
 

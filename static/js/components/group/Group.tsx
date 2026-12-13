@@ -6,9 +6,9 @@ import Box from "@mui/material/Box";
 import Typography from "@mui/material/Typography";
 import Tabs from "@mui/material/Tabs";
 import Tab from "@mui/material/Tab";
+import Paper from "@mui/material/Paper";
 import IconButton from "@mui/material/IconButton";
 import Tooltip from "@mui/material/Tooltip";
-import DeleteIcon from "@mui/icons-material/Delete";
 import LogoutIcon from "@mui/icons-material/Logout";
 
 import Button from "../Button";
@@ -75,6 +75,7 @@ const Group = () => {
     "sources",
     "filters",
     ...(canSync ? ["sync_links"] : []),
+    ...(canManage ? ["settings"] : []),
   ];
   const [tab, setTab] = useTabParam(tabNames);
   const tabName = tabNames[tab];
@@ -158,12 +159,7 @@ const Group = () => {
                 />
               </>
             )}
-            {canManage && (
-              <>
-                <GroupAddMembers groupID={groupID} />
-                <GroupSettingsForm group={group} />
-              </>
-            )}
+            {canManage && <GroupAddMembers groupID={groupID} />}
             {canLeave && (
               <Tooltip
                 title={
@@ -184,17 +180,6 @@ const Group = () => {
                 </span>
               </Tooltip>
             )}
-            {canManage && (
-              <Tooltip title="Delete group">
-                <IconButton
-                  color="error"
-                  onClick={() => setConfirmDeleteOpen(true)}
-                  data-testid="deleteGroupButton"
-                >
-                  <DeleteIcon />
-                </IconButton>
-              </Tooltip>
-            )}
           </Box>
         )}
       </Box>
@@ -208,6 +193,7 @@ const Group = () => {
         <Tab label="Sources" />
         <Tab label="Streams and filters" data-testid="tour-group-filters" />
         {canSync && <Tab label="Sync with other groups" />}
+        {canManage && <Tab label="Settings" />}
       </Tabs>
       {tabName === "members" && (
         <GroupUsers group={group} currentUser={currentUser} isAdmin={isAdmin} />
@@ -230,6 +216,47 @@ const Group = () => {
       )}
       {tabName === "sync_links" && canSync && (
         <GroupSyncLinks groupID={groupID} />
+      )}
+      {tabName === "settings" && (
+        <Box
+          sx={{
+            p: 2,
+            maxWidth: 640,
+            display: "flex",
+            flexDirection: "column",
+            gap: 3,
+          }}
+        >
+          <GroupSettingsForm key={groupID} group={group} />
+          <Paper
+            variant="outlined"
+            sx={{
+              p: 2,
+              borderColor: "error.main",
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "space-between",
+              gap: 2,
+            }}
+          >
+            <Box>
+              <Typography variant="subtitle1" sx={{ fontWeight: "bold" }}>
+                Delete group
+              </Typography>
+              <Typography variant="body2" color="text.secondary">
+                Deletes the group and its filters.
+              </Typography>
+            </Box>
+            <Button
+              variant="outlined"
+              color="error"
+              onClick={() => setConfirmDeleteOpen(true)}
+              data-testid="deleteGroupButton"
+            >
+              Delete
+            </Button>
+          </Paper>
+        </Box>
       )}
       <ConfirmDeletionDialog
         deleteFunction={handleDeleteGroup}
