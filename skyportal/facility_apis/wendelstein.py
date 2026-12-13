@@ -383,7 +383,10 @@ def _issue_fields(request, script):
     lines = []
     if exposures:
         labels = {_filter_label(e["filter"]) for e in exposures}
-        lines += [f"Filters: {''.join(sorted(labels, key='ugriz'.find))}", ""]
+        lines.append(f"Filters: {''.join(sorted(labels, key='ugriz'.find))}")
+        if payload.get("dither_size"):
+            lines.append(f"Dither size: {_number(payload['dither_size'])}")
+        lines.append("")
     lines += [
         "Notes:",
         f"* Requested through SkyPortal for {payload['start_date']} to"
@@ -737,6 +740,11 @@ class WENDELSTEINAPI(FollowUpAPI):
                                 "exposure_count": 10,
                             }
                         ],
+                    },
+                    "dither_size": {
+                        "title": "Dither size",
+                        "type": "number",
+                        "exclusiveMinimum": 0,
                     },
                     **properties,
                 },
