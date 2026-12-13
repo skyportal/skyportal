@@ -155,10 +155,6 @@ const SurveyLinkList = ({ ra, dec, id }: SurveyLinkListProps) => {
         url={`https://www.cadc-ccda.hia-iha.nrc-cnrc.gc.ca/en/search/?Observation.collection=CFHT&Plane.position.bounds@Shape1Resolver.value=ALL&Plane.position.bounds=${ra}%20${dec}#resultTableTab`}
       />
       <SurveyLink
-        name="DECam"
-        url={`http://legacysurvey.org/viewer?ra=${ra}&dec=${dec}&zoom=14`}
-      />
-      <SurveyLink
         name="DSS2"
         url={`https://archive.stsci.edu/cgi-bin/dss_search?v=poss2ukstu_red&r=${ra}&d=${dec}&e=J2000&h=15.0&w=15.0&f=gif&c=none&fov=NONE&v3=`}
       />
@@ -191,6 +187,10 @@ const SurveyLinkList = ({ ra, dec, id }: SurveyLinkListProps) => {
         url={`https://heasarc.gsfc.nasa.gov/cgi-bin/vo/datascope/jds.pl?position=${encodeURIComponent(
           ra_to_hours(ra, " "),
         )}%2C${encodeURIComponent(dec_to_dms(dec, " "))}&size=0.25`}
+      />
+      <SurveyLink
+        name="Legacy Survey"
+        url={`https://www.legacysurvey.org/viewer?ra=${ra}&dec=${dec}&layer=ls-dr10&zoom=16&mark=${ra},${dec}`}
       />
       {isDetected && (
         <SurveyLinkForm
