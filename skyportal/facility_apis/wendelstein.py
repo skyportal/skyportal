@@ -449,12 +449,12 @@ async def _sync_issue(request, session, script):
     altdata = request.allocation.altdata
     issue_id = _issue_id(request)
     issue = _issue_fields(request, script)
+    issue["project_id"] = request.payload.get("science_case") or altdata.get(
+        "project_id"
+    )
     if issue_id is None:
         method, issue_url = "POST", f"{url}/issues.json"
-        issue.update(
-            project_id=altdata.get("project_id"),
-            tracker_id=altdata.get("tracker_id") or REDMINE_TRACKER_ID,
-        )
+        issue["tracker_id"] = altdata.get("tracker_id") or REDMINE_TRACKER_ID
     else:
         method, issue_url = "PUT", f"{url}/issues/{issue_id}.json"
         issue["notes"] = "Updated in SkyPortal."
@@ -714,6 +714,24 @@ class WENDELSTEINAPI(FollowUpAPI):
             "end_date",
             *CONSTRAINT_DEFAULTS,
         ]
+        science_cases = (getattr(instrument, "configuration_data", None) or {}).get(
+            "science_cases"
+        )
+        if science_cases:
+            properties = {
+                "science_case": {
+                    "title": "Science case",
+                    "type": "string",
+                    "oneOf": [
+                        {"const": project, "title": title}
+                        for project, title in sorted(
+                            science_cases.items(), key=lambda case: case[1].lower()
+                        )
+                    ],
+                },
+                **properties,
+            }
+            required.append("science_case")
         name = getattr(instrument, "name", None)
         if name in IMAGING_INSTRUMENTS:
             filters = instrument.to_dict().get("filters") or []
@@ -890,6 +908,7 @@ class WENDELSTEINAPI(FollowUpAPI):
         "exposure_count": "Exposures",
         "exposure_time": "Exposure time",
         "program_id": "Program id",
+        "science_case": "Science case",
         "maximum_airmass": "Max airmass",
         "maximum_seeing": "Max seeing",
         "minimum_sky": "Min sky",
