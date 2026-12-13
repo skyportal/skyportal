@@ -83,6 +83,7 @@ CONTROL_CHARACTERS = r"[\x00-\x1f\x7f]"
 
 SCRIPT_INSTRUMENTS = {"Wendelstein 3KK"}
 IMAGING_INSTRUMENTS = {"Wendelstein QHY600"}
+SPECTROGRAPH_INSTRUMENTS = {"SEDM-FTW"}
 SUPPORTED_INSTRUMENTS = set(REDMINE_INSTRUMENTS)
 
 
@@ -107,10 +108,13 @@ def validate_request(request, instrument):
     payload = request.payload or {}
     scripted = instrument_name in SCRIPT_INSTRUMENTS
     imaged = instrument_name in IMAGING_INSTRUMENTS
+    spectrograph = instrument_name in SPECTROGRAPH_INSTRUMENTS
     dated = ["start_date", "end_date", "priority"]
     listed = ["sequences", "dither_size"] if scripted else []
     if imaged:
         listed = ["exposures"]
+    if spectrograph:
+        listed = ["exposure_time", "exposure_count"]
     for param in listed + dated:
         if param not in payload:
             raise ValueError(f"Parameter {param} required.")
@@ -136,6 +140,10 @@ def validate_request(request, instrument):
             raise ValueError(f"Parameter {param} cannot contain control characters.")
     if imaged:
         _validate_exposures(payload["exposures"], instrument)
+    if spectrograph:
+        for key in listed:
+            if not isinstance(payload[key], (int, float)) or payload[key] <= 0:
+                raise ValueError(f"Parameter {key} must be positive.")
     if not scripted:
         return
 
@@ -382,12 +390,17 @@ def _issue_fields(request, script):
         f" {payload['end_date']} UT, priority {payload['priority']}",
         *[f"* {line}" for line in comment.splitlines() if line.strip()],
     ]
-    if exposures:
-        lines += ["", "Exposures:"] + [
-            f"* {_filter_label(e['filter'])}: {int(e['exposure_count'])}"
-            f" x {_number(e['exposure_time'])} s"
-            for e in exposures
-        ]
+    exposure_lines = [
+        f"* {_filter_label(e['filter'])}: {int(e['exposure_count'])}"
+        f" x {_number(e['exposure_time'])} s"
+        for e in exposures
+    ]
+    if payload.get("exposure_time"):
+        exposure_lines.append(
+            f"* {int(payload['exposure_count'])} x {_number(payload['exposure_time'])} s"
+        )
+    if exposure_lines:
+        lines += ["", "Exposures:", *exposure_lines]
     lines += [
         "",
         "Links:",
@@ -622,7 +635,7 @@ class WENDELSTEINAPI(FollowUpAPI):
 
     @staticmethod
     def custom_json_schema(instrument, user, **kwargs):
-        """The request form, with 3KK sequences or 43cm exposures."""
+        """The request form, with 3KK sequences, SEDM-FTW or 43cm exposures."""
         properties = {
             "object_name": {
                 "title": "Object name",
@@ -728,6 +741,26 @@ class WENDELSTEINAPI(FollowUpAPI):
                     **properties,
                 },
                 "required": ["exposures", *required],
+            }
+        if name in SPECTROGRAPH_INSTRUMENTS:
+            return {
+                "type": "object",
+                "properties": {
+                    "exposure_time": {
+                        "type": "number",
+                        "title": "Exposure time [s]",
+                        "default": 900,
+                        "exclusiveMinimum": 0,
+                    },
+                    "exposure_count": {
+                        "type": "integer",
+                        "title": "Exposures",
+                        "default": 1,
+                        "minimum": 1,
+                    },
+                    **properties,
+                },
+                "required": ["exposure_time", "exposure_count", *required],
             }
         if name not in SCRIPT_INSTRUMENTS:
             return {"type": "object", "properties": properties, "required": required}
