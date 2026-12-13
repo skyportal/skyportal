@@ -8274,6 +8274,148 @@ export interface paths {
         };
         trace?: never;
     };
+    "/api/campaign_plans/{group_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List versions of a group's coordinated observing plan */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    group_id: number;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Plan versions, most recent first */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        put?: never;
+        /**
+         * Publish a new version of a group's coordinated observing plan
+         * @description <b>Permission(s) required:</b> <em>Manage observation plans (or System admin)</em><br><br>
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    group_id: number;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["CampaignPlanInput"];
+                };
+            };
+            responses: {
+                /** @description Saved plan version */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/campaigns/event/{event_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List coordinated campaigns for an event */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    event_id: number;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Visible campaigns and their facility steps */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/campaigns/{campaign_id}/decision": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Approve or stop a coordinated campaign, or confirm a facility execution
+         * @description <b>Permission(s) required:</b> <em>Manage observation plans (or System admin)</em><br><br>
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    campaign_id: number;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["CampaignDecision"];
+                };
+            };
+            responses: {
+                /** @description Campaign decision recorded */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/gcn_association_rules/{rule_id}": {
         parameters: {
             query?: never;
@@ -13704,7 +13846,7 @@ export interface paths {
         };
         /**
          * Get all observations
-         * @description Retrieve all observations
+         * @description Retrieve observations. With includeAirmassEstimates enabled, executed rows without measured airmass can include estimated_airmass from the field center, exposure time, and fixed ground site. Airmass sorting uses the stored values.
          */
         get: {
             parameters: {
@@ -13733,6 +13875,8 @@ export interface paths {
                     statsLogging?: boolean;
                     /** @description Boolean indicating whether to include associated GeoJSON. Defaults to false. */
                     includeGeoJSON?: boolean;
+                    /** @description Estimate missing airmass on executed observations from field centers. */
+                    includeAirmassEstimates?: boolean;
                     /** @description Whether to include queued or executed observations. Defaults to executed. */
                     observationStatus?: "executed" | "queued";
                     /** @description Page number for paginated query results. Defaults to 1. */
@@ -13858,6 +14002,57 @@ export interface paths {
                 };
             };
         };
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/observation/airmass": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Estimate geometric airmass at observation times
+         * @description Calculate airmass for supplied pointings without creating or updating observation records. Airmass is null at or below the horizon.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["ObservationAirmassPostBody"];
+                };
+            };
+            responses: {
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Success"] & {
+                            data?: components["schemas"]["ObservationAirmassResponse"];
+                        };
+                    };
+                };
+                /** @description Invalid samples or a telescope without a fixed ground site. */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -18728,7 +18923,7 @@ export interface paths {
         };
         /**
          * Objects you have scheduled that another group has too
-         * @description For every object with a follow-up request you can read, report whether a group you are not in has one as well: which instrument and which group, so the two can be reconciled before the night rather than after it. Nothing about either request's payload is returned. Answers the question a shared instance cannot otherwise answer -- is someone else about to spend their time on this?
+         * @description For every object with a follow-up request you can read, report whether a group you are not in has one as well: which instrument and which group, so the two can be reconciled before the night rather than after it, plus the ids of your requests it overlaps. Nothing about either request's payload is returned. Answers the question a shared instance cannot otherwise answer -- is someone else about to spend their time on this?
          */
         get: {
             parameters: {
@@ -29410,6 +29605,178 @@ export interface components {
             message?: string;
             data?: components["schemas"]["BrokerNoID"][];
         };
+        Campaign: {
+            readonly plan?: components["schemas"]["CampaignPlan"];
+            readonly group?: components["schemas"]["Group"];
+            readonly event?: components["schemas"]["GcnEvent"];
+            readonly steps?: components["schemas"]["CampaignStep"][];
+            plan_id: number;
+            group_id: number;
+            event_id: number;
+            localization_id?: number | null;
+            trigger_type: string;
+            activation: {
+                [key: string]: unknown;
+            };
+            state?: string;
+            approved_by_id?: number | null;
+            /** Format: date-time */
+            approved_at?: string | null;
+            stopped_by_id?: number | null;
+            /** Format: date-time */
+            stopped_at?: string | null;
+            stop_reason?: string | null;
+            /** @description Unique object identifier. */
+            id?: number;
+        };
+        SingleCampaign: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["Campaign"];
+        };
+        ArrayOfCampaigns: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["Campaign"][];
+        };
+        CampaignNoID: {
+            readonly plan?: components["schemas"]["CampaignPlan"];
+            readonly group?: components["schemas"]["Group"];
+            readonly event?: components["schemas"]["GcnEvent"];
+            readonly steps?: components["schemas"]["CampaignStep"][];
+            plan_id: number;
+            group_id: number;
+            event_id: number;
+            localization_id?: number | null;
+            trigger_type: string;
+            activation: {
+                [key: string]: unknown;
+            };
+            state?: string;
+            approved_by_id?: number | null;
+            /** Format: date-time */
+            approved_at?: string | null;
+            stopped_by_id?: number | null;
+            /** Format: date-time */
+            stopped_at?: string | null;
+            stop_reason?: string | null;
+        };
+        SingleCampaignNoID: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["CampaignNoID"];
+        };
+        ArrayOfCampaignNoIDs: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["CampaignNoID"][];
+        };
+        CampaignPlan: {
+            readonly group?: components["schemas"]["Group"];
+            group_id: number;
+            trigger_type: string;
+            version: number;
+            enabled: boolean;
+            definition: {
+                [key: string]: unknown;
+            };
+            /** @description Unique object identifier. */
+            id?: number;
+        };
+        SingleCampaignPlan: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["CampaignPlan"];
+        };
+        ArrayOfCampaignPlans: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["CampaignPlan"][];
+        };
+        CampaignPlanNoID: {
+            readonly group?: components["schemas"]["Group"];
+            group_id: number;
+            trigger_type: string;
+            version: number;
+            enabled: boolean;
+            definition: {
+                [key: string]: unknown;
+            };
+        };
+        SingleCampaignPlanNoID: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["CampaignPlanNoID"];
+        };
+        ArrayOfCampaignPlanNoIDs: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["CampaignPlanNoID"][];
+        };
+        CampaignStep: {
+            readonly campaign?: components["schemas"]["Campaign"];
+            readonly request?: components["schemas"]["ObservationPlanRequest"];
+            campaign_id: number;
+            key: string;
+            state?: string;
+            message?: string | null;
+            request_id?: number | null;
+            evidence?: {
+                [key: string]: unknown;
+            } | null;
+            context?: {
+                [key: string]: unknown;
+            } | null;
+            /** @description Unique object identifier. */
+            id?: number;
+        };
+        SingleCampaignStep: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["CampaignStep"];
+        };
+        ArrayOfCampaignSteps: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["CampaignStep"][];
+        };
+        CampaignStepNoID: {
+            readonly campaign?: components["schemas"]["Campaign"];
+            readonly request?: components["schemas"]["ObservationPlanRequest"];
+            campaign_id: number;
+            key: string;
+            state?: string;
+            message?: string | null;
+            request_id?: number | null;
+            evidence?: {
+                [key: string]: unknown;
+            } | null;
+            context?: {
+                [key: string]: unknown;
+            } | null;
+        };
+        SingleCampaignStepNoID: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["CampaignStepNoID"];
+        };
+        ArrayOfCampaignStepNoIDs: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["CampaignStepNoID"][];
+        };
         Candidate: {
             /** @description The Obj that passed a filter */
             readonly obj?: components["schemas"]["Obj"];
@@ -31640,8 +32007,11 @@ export interface components {
             /** @description Name of target for observation */
             target_name?: string | null;
             processed_fraction: number;
+            processed_quadrants?: number[] | null;
             /** @description Unique object identifier. */
             id?: number;
+            /** @description Geometric estimate for rows without measured airmass. */
+            readonly estimated_airmass?: number;
         };
         SingleExecutedObservation: {
             /** @enum {string} */
@@ -31683,6 +32053,7 @@ export interface components {
             /** @description Name of target for observation */
             target_name?: string | null;
             processed_fraction: number;
+            processed_quadrants?: number[] | null;
         };
         SingleExecutedObservationNoID: {
             /** @enum {string} */
@@ -40616,6 +40987,8 @@ export interface components {
             fluxerr: number | number[];
             /** @description Magnitude zeropoint, given by `zp` in the equation `m = -2.5 log10(flux) + zp`. `m` is the magnitude of the object in the magnitude system `magsys`. Can be given as a scalar or a 1D list. Null values not allowed. */
             zp: number | number[];
+            /** @description Optional limiting magnitude reported by the survey in the magnitude system `magsys`. Can be a scalar or a 1D list. */
+            limiting_mag?: number | number[];
             /** @description Flux of the reference image in counts. Can be given as a scalar or a 1D list. If a scalar, will be broadcast to all values given as lists. Null values allowed if no reference is given. */
             ref_flux?: number | number[];
             /** @description Gaussian error on the reference flux in counts. Can be given as a scalar or a 1D list. If a scalar, will be broadcast to all values given as lists. Null values allowed. */
@@ -43234,6 +43607,94 @@ export interface components {
             status: "success";
             message?: string;
             data?: components["schemas"]["ShiftUserNoID"][];
+        };
+        SiteAnnouncement: {
+            /** Format: uuid */
+            request_id: string;
+            author_id?: number | null;
+            title: string;
+            message: string;
+            /** @description Unique object identifier. */
+            id?: number;
+        };
+        SingleSiteAnnouncement: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["SiteAnnouncement"];
+        };
+        ArrayOfSiteAnnouncements: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["SiteAnnouncement"][];
+        };
+        SiteAnnouncementEmail: {
+            announcement_id: number;
+            recipient: string;
+            attempts?: number;
+            /** Format: date-time */
+            next_attempt_at?: string;
+            /** Format: date-time */
+            sent_at?: string | null;
+            /** Format: date-time */
+            failed_at?: string | null;
+            /** @description Unique object identifier. */
+            id?: number;
+        };
+        SingleSiteAnnouncementEmail: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["SiteAnnouncementEmail"];
+        };
+        ArrayOfSiteAnnouncementEmails: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["SiteAnnouncementEmail"][];
+        };
+        SiteAnnouncementEmailNoID: {
+            announcement_id: number;
+            recipient: string;
+            attempts?: number;
+            /** Format: date-time */
+            next_attempt_at?: string;
+            /** Format: date-time */
+            sent_at?: string | null;
+            /** Format: date-time */
+            failed_at?: string | null;
+        };
+        SingleSiteAnnouncementEmailNoID: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["SiteAnnouncementEmailNoID"];
+        };
+        ArrayOfSiteAnnouncementEmailNoIDs: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["SiteAnnouncementEmailNoID"][];
+        };
+        SiteAnnouncementNoID: {
+            /** Format: uuid */
+            request_id: string;
+            author_id?: number | null;
+            title: string;
+            message: string;
+        };
+        SingleSiteAnnouncementNoID: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["SiteAnnouncementNoID"];
+        };
+        ArrayOfSiteAnnouncementNoIDs: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["SiteAnnouncementNoID"][];
         };
         SourceInterest: {
             /** @description The Obj the record relates to. */
@@ -49345,6 +49806,118 @@ export interface components {
              */
             explanation: string | null;
         };
+        /** CampaignStepInput */
+        CampaignStepInput: {
+            /** Key */
+            key: string;
+            /** Phase */
+            phase: string;
+            /** Allocation Id */
+            allocation_id: number;
+            /** Start Minute */
+            start_minute: number;
+            /** End Minute */
+            end_minute: number;
+            /** Payload */
+            payload: {
+                [key: string]: unknown;
+            };
+            /**
+             * Auto Send
+             * @default false
+             */
+            auto_send: boolean;
+            /**
+             * Counterpart
+             * @default null
+             * @enum {string|null}
+             */
+            counterpart: "candidate" | "confirmed" | null;
+            /**
+             * Check Observability
+             * @default false
+             */
+            check_observability: boolean;
+            /**
+             * Start After
+             * @default null
+             */
+            start_after: string | null;
+            /**
+             * Cancel If Observed
+             * @default null
+             */
+            cancel_if_observed: string | null;
+            /**
+             * Fallback For
+             * @default null
+             */
+            fallback_for: string | null;
+        };
+        /** GwTriggerCriteria */
+        GwTriggerCriteria: {
+            /**
+             * Max Area Deg2
+             * @default 300
+             */
+            max_area_deg2: number;
+            /**
+             * Max Distance Mpc
+             * @default 300
+             */
+            max_distance_mpc: number | null;
+            /**
+             * Min Has Ns
+             * @default 0.5
+             */
+            min_has_ns: number;
+            /**
+             * Require Grb
+             * @default false
+             */
+            require_grb: boolean;
+            /**
+             * Require Broker Match
+             * @default false
+             */
+            require_broker_match: boolean;
+        };
+        /** CampaignPlanInput */
+        CampaignPlanInput: {
+            /** Group Id */
+            group_id: number;
+            /**
+             * Enabled
+             * @default true
+             */
+            enabled: boolean;
+            /**
+             * Trigger Type
+             * @default gw
+             * @constant
+             */
+            trigger_type: "gw";
+            criteria?: components["schemas"]["GwTriggerCriteria"];
+            /** Broker Filter Ids */
+            broker_filter_ids?: number[];
+            /** Steps */
+            steps?: components["schemas"]["CampaignStepInput"][];
+        };
+        /** CampaignDecision */
+        CampaignDecision: {
+            /**
+             * Action
+             * @enum {string}
+             */
+            action: "approve" | "stop" | "confirm_execution";
+            /**
+             * Step
+             * @default null
+             */
+            step: string | null;
+            /** Observation Ids */
+            observation_ids?: number[];
+        };
         /**
          * GcnAssociationRuleBody
          * @description One group's cut for a pair of messengers.
@@ -51227,6 +51800,70 @@ export interface components {
             observationData?: {
                 [key: string]: unknown;
             } | null;
+        };
+        /** ObservationAirmassSample */
+        ObservationAirmassSample: {
+            /**
+             * Ra
+             * @description ICRS right ascension in degrees.
+             */
+            ra: number;
+            /**
+             * Dec
+             * @description ICRS declination in degrees.
+             */
+            dec: number;
+            /**
+             * Utc
+             * @description ISO UTC observation timestamp.
+             * @default null
+             */
+            utc: string | null;
+            /**
+             * Jd
+             * @description UTC Julian Date.
+             * @default null
+             */
+            jd: number | null;
+        };
+        /** ObservationAirmassPostBody */
+        ObservationAirmassPostBody: {
+            /**
+             * Telescope Id
+             * @default null
+             */
+            telescope_id: number | null;
+            /**
+             * Instrument Id
+             * @default null
+             */
+            instrument_id: number | null;
+            /** Samples */
+            samples: components["schemas"]["ObservationAirmassSample"][];
+        };
+        /** ObservationAirmassEstimate */
+        ObservationAirmassEstimate: {
+            /** Ra */
+            ra: number;
+            /** Dec */
+            dec: number;
+            /** Utc */
+            utc: string;
+            /** Altitude Deg */
+            altitude_deg: number;
+            /** Airmass */
+            airmass: number | null;
+        };
+        /** ObservationAirmassResponse */
+        ObservationAirmassResponse: {
+            /** Telescope Id */
+            telescope_id: number;
+            /** Telescope */
+            telescope: string;
+            /** Method */
+            method: string;
+            /** Samples */
+            samples: components["schemas"]["ObservationAirmassEstimate"][];
         };
         /**
          * ObservationASCIIFilePostBody

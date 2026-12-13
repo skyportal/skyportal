@@ -13,6 +13,7 @@ import sqlalchemy as sa
 
 from ..models import Classification, Comment, Group, Obj, Photometry
 from .calculations import great_circle_distance
+from .survey import match_radius_arcsec
 
 COLOCATED_RADIUS_ARCSEC = 5.0
 
@@ -57,7 +58,8 @@ def colocated_records(
     as_of_dt: datetime | None = None,
     limit: int = 5,
 ) -> list[dict[str, Any]]:
-    """Objects other than obj_id within COLOCATED_RADIUS_ARCSEC, with what each holds.
+    """Objects other than obj_id within COLOCATED_RADIUS_ARCSEC (less for two
+    space-based records), with what each holds.
 
     Unlike a source's `duplicates`, this includes objects no group of the reader
     has saved. Moving objects are left out: they only pass through.
@@ -71,19 +73,24 @@ def colocated_records(
     )
     if as_of_dt is not None:
         stmt = stmt.where(Obj.created_at <= as_of_dt)
-    out = []
-    for obj in session.scalars(stmt.limit(limit)).unique().all():
-        out.append(
-            {
-                "obj_id": obj.id,
-                "separation_arcsec": great_circle_distance(ra, dec, obj.ra, obj.dec)
-                * 3600,
-                "tns_name": getattr(obj, "tns_name", None),
-                "redshift": getattr(obj, "redshift", None),
-                **record_counts(obj.id, group_ids, session, as_of_dt=as_of_dt),
-            }
-        )
-    return sorted(out, key=lambda r: r["separation_arcsec"])
+    # Filter and sort before the limit, so resolved neighbours never crowd out
+    # the nearest records.
+    nearby = []
+    for obj in session.scalars(stmt).unique().all():
+        separation = great_circle_distance(ra, dec, obj.ra, obj.dec) * 3600
+        if separation <= match_radius_arcsec(obj_id, obj.id, COLOCATED_RADIUS_ARCSEC):
+            nearby.append((separation, obj))
+    nearby.sort(key=lambda pair: pair[0])
+    return [
+        {
+            "obj_id": obj.id,
+            "separation_arcsec": separation,
+            "tns_name": getattr(obj, "tns_name", None),
+            "redshift": getattr(obj, "redshift", None),
+            **record_counts(obj.id, group_ids, session, as_of_dt=as_of_dt),
+        }
+        for separation, obj in nearby[:limit]
+    ]
 
 
 def is_richer(record: dict[str, Any], base: dict[str, Any]) -> bool:

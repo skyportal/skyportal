@@ -359,7 +359,7 @@ const SkymapControls = ({
           ? {}
           : {
               display: "grid",
-              gridTemplateColumns: "repeat(auto-fit, minmax(8rem, 1fr))",
+              gridTemplateColumns: "repeat(auto-fit, minmax(9.5rem, 1fr))",
               alignItems: "center",
             }
       }

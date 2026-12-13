@@ -505,6 +505,14 @@ class PhotFluxFlexible(_Schema, PhotBaseFlexible):
         required=True,
     )
 
+    limiting_mag = fields.Raw(
+        metadata={
+            "description": "Optional limiting magnitude reported by the survey "
+            "in the magnitude system `magsys`. Can be a scalar or a 1D list."
+        },
+        required=False,
+    )
+
     ref_flux = fields.Raw(
         metadata={
             "description": (
@@ -2628,6 +2636,13 @@ def register_components(spec):
         spec.components.schema(arrayOf, schema=success(arrayOf, [schema]))
 
     _rewrite_model_props(spec)
+    spec.components.schemas["ExecutedObservation"]["properties"][
+        "estimated_airmass"
+    ] = {
+        "type": "number",
+        "readOnly": True,
+        "description": "Geometric estimate for rows without measured airmass.",
+    }
 
 
 # Replace schemas by instantiated versions

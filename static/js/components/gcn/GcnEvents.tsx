@@ -252,7 +252,17 @@ const GcnEvents = () => {
         <ExpandableCell
           items={(row.localizations ?? []).map((loc: any) => (
             <Box key={loc.id} sx={stackedItemSx}>
-              <p>{loc.localization_name}</p>
+              <Box
+                component="p"
+                title={loc.localization_name}
+                sx={{
+                  overflow: "hidden",
+                  textOverflow: "ellipsis",
+                  whiteSpace: "nowrap",
+                }}
+              >
+                {loc.localization_name}
+              </Box>
             </Box>
           ))}
         />

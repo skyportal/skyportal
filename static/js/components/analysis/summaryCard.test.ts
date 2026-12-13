@@ -10,6 +10,7 @@ import {
   parseSummaryCard,
   runHistory,
   taxonomyAncestors,
+  taxonomyLookup,
 } from "./summaryCard";
 
 const card = (label: string | null, classification?: string) => ({
@@ -575,5 +576,179 @@ describe("compareModels", () => {
     expect(compare(card("Ia"), card("Ia"), card(null))?.agreement).toBe(
       "agree",
     );
+  });
+
+  it("matches Type/SN prefixes and taxonomy other names without shadowing", () => {
+    const lookup = taxonomyLookup([
+      {
+        hierarchy: {
+          class: "Time-domain Source",
+          subclasses: [
+            {
+              class: "Tidal Disruption Event",
+              "other names": ["TDE"],
+            },
+            {
+              class: "Supernova",
+              "other names": ["SN", "SNe"],
+              subclasses: [
+                {
+                  class: "Type I",
+                  "other names": ["SN Type I"],
+                  subclasses: [
+                    {
+                      class: "Ia",
+                      "other names": ["SN Ia", "SNIa", "Ia-p"],
+                      subclasses: [
+                        { class: "Ia-norm" },
+                        { class: "Ia-pec", "other names": ["Ia-p"] },
+                        { class: "Ia-02cx", "other names": ["Iax"] },
+                        {
+                          class: "Ia-03fg",
+                          "other names": ["super Chandra", "Ia-SC"],
+                        },
+                      ],
+                    },
+                    { class: "Ib", "other names": ["SN Ib", "SNIb"] },
+                    {
+                      class: "Ic",
+                      "other names": ["SN Ic", "SNIc"],
+                      subclasses: [
+                        {
+                          class: "Ic-SLSN",
+                          "other names": ["SLSN-I", "SLSN I", "SLSN Type I"],
+                        },
+                      ],
+                    },
+                    {
+                      class: "Ib/c",
+                      "other names": ["SN Ib/c", "SNIb/c", "Ibc"],
+                    },
+                  ],
+                },
+                {
+                  class: "Type II",
+                  "other names": ["SN Type II"],
+                  subclasses: [
+                    {
+                      class: "II-norm",
+                      "other names": ["SN II", "SNII", "SN II-norm"],
+                      subclasses: [
+                        {
+                          class: "IIP",
+                          "other names": ["SN II-P", "SNIIP"],
+                        },
+                      ],
+                    },
+                    { class: "IIn", "other names": ["SN IIn"] },
+                    { class: "IIb", "other names": ["SN IIb", "SN II-b"] },
+                    {
+                      class: "II-pec",
+                      "other names": ["SN II-p", "II-p", "SNIIp"],
+                    },
+                    {
+                      class: "II-SLSN",
+                      "other names": ["SLSN-II", "SLSN II"],
+                    },
+                  ],
+                },
+              ],
+            },
+            {
+              class: "Novae",
+              subclasses: [{ class: "Nova-like" }],
+            },
+            {
+              class: "Population II Cepheid",
+              "other names": ["Type II Cepheid"],
+            },
+          ],
+        },
+      },
+      {
+        // Older taxonomy version where "SLSN I" was the primary class name.
+        hierarchy: {
+          class: "Supernova",
+          subclasses: [
+            {
+              class: "Type I",
+              subclasses: [{ class: "SLSN I", "other names": ["SLSN Type I"] }],
+            },
+          ],
+        },
+      },
+    ]);
+    const check = (...items: unknown[]) =>
+      compareModels(
+        latestSummaryCards(items.map((c, i) => row(i, "m".repeat(i + 1), c))),
+        lookup,
+      );
+
+    // Spelling variants of Type II and Ia
+    expect(check(card("Type II", "Type II"), card("SN-II"))?.agreement).toBe(
+      "agree",
+    );
+    expect(
+      check(card("Type II", "Type II"), card("SN-II"), card("II"))?.agreement,
+    ).toBe("agree");
+    expect(check(card("SNII"), card("SN Type II"))?.agreement).toBe("agree");
+    expect(check(card("SNIa"), card("Type Ia"))?.agreement).toBe("agree");
+
+    // "SN II" on II-norm must not shadow parent Type II, so IIb / IIn stay consistent
+    expect(check(card("SN-II"), card("IIb"))?.agreement).toBe("consistent");
+    expect(check(card("II"), card("IIn"))?.agreement).toBe("consistent");
+    expect(check(card("Type II"), card("II-norm"))?.agreement).toBe(
+      "consistent",
+    );
+    const split = check(card("IIb"), card("SN-II"), card("Ia"));
+    expect(split?.agreement).toBe("disagree");
+    expect(split?.calls.map((x) => x.compatible)).toEqual([true, true, false]);
+
+    // Taxonomy `other names` (including cross-taxonomy SLSN-I -> Ic-SLSN)
+    expect(check(card("TDE"), card("Tidal Disruption Event"))?.agreement).toBe(
+      "agree",
+    );
+    expect(check(card("SLSN-I"), card("Ic-SLSN"))?.agreement).toBe("agree");
+    expect(check(card("SLSN Type I"), card("Ic-SLSN"))?.agreement).toBe(
+      "agree",
+    );
+    expect(check(card("super_chandra"), card("Ia"))?.agreement).toBe(
+      "consistent",
+    );
+    expect(check(card("Ibc"), card("SN-Ib/c"))?.agreement).toBe("agree");
+
+    // "-like" fallback without collapsing real taxonomy nodes like "Nova-like"
+    expect(check(card("Ia-02cx like"), card("Ia"))?.agreement).toBe(
+      "consistent",
+    );
+    expect(check(card("Nova-like"), card("Novae"))?.agreement).toBe(
+      "consistent",
+    );
+    expect(check(card("Nova-like"), card("Nova"))?.agreement).toBe("disagree");
+
+    // Case-sensitive disambiguation for II-P (Plateau) vs II-p (peculiar)
+    expect(check(card("II-P"), card("IIP"))?.agreement).toBe("agree");
+    expect(check(card("II-p"), card("II-pec"))?.agreement).toBe("agree");
+    expect(check(card("II-P"), card("II-pec"))?.agreement).toBe("disagree");
+
+    // Non-supernova "Type II" classes must not collide with Type II supernovae
+    expect(check(card("Type II Cepheid"), card("Type II"))?.agreement).toBe(
+      "disagree",
+    );
+
+    // Composite Ib/c above sibling Ib and Ic (without swallowing Ic-SLSN)
+    expect(check(card("Ib/c"), card("Ib"))?.agreement).toBe("consistent");
+    expect(check(card("Ib/c"), card("Ic"))?.agreement).toBe("consistent");
+    expect(check(card("Ib"), card("Ic"))?.agreement).toBe("disagree");
+    expect(check(card("Ib/c"), card("Ic-SLSN"))?.agreement).toBe("disagree");
+
+    // Inferred SLSN parent above *-SLSN classes
+    expect(check(card("SLSN"), card("Ic-SLSN"))?.agreement).toBe("consistent");
+    expect(check(card("SLSN"), card("II-SLSN"))?.agreement).toBe("consistent");
+    expect(check(card("SLSN"), card("Supernova"))?.agreement).toBe(
+      "consistent",
+    );
+    expect(check(card("Ic-SLSN"), card("II-SLSN"))?.agreement).toBe("disagree");
+    expect(check(card("SLSN"), card("Ia"))?.agreement).toBe("disagree");
   });
 });
