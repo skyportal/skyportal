@@ -814,9 +814,9 @@ class WENDELSTEINAPI(FollowUpAPI):
             if not options:
                 continue
             sequence["properties"][f"{arm}_filter"] = {
-                "type": ["string", "null"],
+                "type": "string",
                 "title": f"{arm.capitalize()} filter",
-                "enum": [None, *options],
+                "enum": options,
             }
             sequence["properties"][f"{arm}_exposure_time"] = {
                 "type": "number",
@@ -900,7 +900,12 @@ class WENDELSTEINAPI(FollowUpAPI):
         },
     }
 
-    ui_json_schema = {"comment": {"ui:widget": "textarea"}}
+    ui_json_schema = {
+        "comment": {"ui:widget": "textarea"},
+        "sequences": {
+            "items": {f"{arm}_filter": {"ui:placeholder": "None"} for arm in ARMS}
+        },
+    }
 
     alias_lookup = {
         "dither_size": "Dither size",
