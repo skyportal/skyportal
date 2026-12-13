@@ -381,11 +381,14 @@ def _issue_fields(request, script):
     comment = str(payload.get("comment") or "").strip()
     exposures = payload.get("exposures") or []
     lines = []
+    if payload.get("purpose"):
+        lines.append(f"Purpose: {payload['purpose']}")
     if exposures:
         labels = {_filter_label(e["filter"]) for e in exposures}
         lines.append(f"Filters: {''.join(sorted(labels, key='ugriz'.find))}")
         if payload.get("dither_size"):
             lines.append(f"Dither size: {_number(payload['dither_size'])}")
+    if lines:
         lines.append("")
     lines += [
         "Notes:",
@@ -646,6 +649,11 @@ class WENDELSTEINAPI(FollowUpAPI):
                 "description": "Defaults to the SkyPortal object id.",
                 "pattern": f"^{OBJECT_NAME}$",
             },
+            "purpose": {
+                "title": "Purpose",
+                "type": "string",
+                "enum": ["Classification", "Follow-up"],
+            },
             "priority": {
                 "type": "number",
                 "default": 1.0,
@@ -699,7 +707,13 @@ class WENDELSTEINAPI(FollowUpAPI):
         }
         for key, default in CONSTRAINT_DEFAULTS.items():
             properties[key]["default"] = default
-        required = ["priority", "start_date", "end_date", *CONSTRAINT_DEFAULTS]
+        required = [
+            "purpose",
+            "priority",
+            "start_date",
+            "end_date",
+            *CONSTRAINT_DEFAULTS,
+        ]
         name = getattr(instrument, "name", None)
         if name in IMAGING_INSTRUMENTS:
             filters = instrument.to_dict().get("filters") or []
