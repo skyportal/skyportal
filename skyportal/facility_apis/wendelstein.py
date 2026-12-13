@@ -57,29 +57,25 @@ CONSTRAINT_DEFAULTS = {
     "transparency": "any",
 }
 
-# The arm each 3KK filter sits in, and the token the control language uses for
-# it. 3KK splits one pointing across three arms that expose at the same time,
-# so a sequence names one filter from each.
+# The arm each 3KK filter sits in, the token the control language uses for it
+# and its default exposure time. 3KK splits one pointing across three arms that
+# expose at the same time, so a sequence names one filter from each.
 THREEKK_FILTERS = {
-    "sdssu": ("blue", "bu"),
-    "sdssg": ("blue", "bg"),
-    "sdssr": ("blue", "br"),
-    "sdssi": ("red", "ri"),
-    "sdssz": ("red", "rz"),
-    "2massj": ("nir", "nJ"),
-    "2massh": ("nir", "nH"),
-    "2massks": ("nir", "nK"),
+    "sdssu": ("blue", "bu", 180),
+    "sdssg": ("blue", "bg", 180),
+    "sdssr": ("blue", "br", 180),
+    "sdssi": ("red", "ri", 180),
+    "sdssz": ("red", "rz", 180),
+    "2massj": ("nir", "nJ", 180),
+    "2massh": ("nir", "nH", 90),
+    "2massks": ("nir", "nK", 60),
 }
 
 # 2mf names its filters blue to NIR; 2mt gives its times in the opposite order.
 ARMS = ("blue", "red", "nir")
 EXPOSURE_ARMS = ("nir", "red", "blue")
 ARM_EXPOSURE_TOKENS = {"nir": "n", "red": "r", "blue": "b"}
-DEFAULT_ARM_EXPOSURES = {
-    "blue": ("sdssg", 150.0),
-    "red": ("sdssi", 150.0),
-    "nir": ("2massks", 60.0),
-}
+DEFAULT_ARM_FILTERS = {"blue": "sdssg", "red": "sdssi", "nir": "2massks"}
 
 SCRIPT_TOKEN = r"[A-Za-z0-9_.:+-]*"
 OBJECT_NAME = r"[A-Za-z0-9_+-]+"
@@ -95,7 +91,7 @@ def filters_for_arm(instrument, arm):
     return [
         f
         for f in (instrument.to_dict().get("filters") or [])
-        if THREEKK_FILTERS.get(f, (None, None))[0] == arm
+        if THREEKK_FILTERS.get(f, (None,))[0] == arm
     ]
 
 
@@ -153,7 +149,7 @@ def validate_request(request, instrument):
                 raise ValueError(
                     f"Sequence {index}: filter {filt} is not on {instrument_name}."
                 )
-            if THREEKK_FILTERS.get(filt, (None, None))[0] != arm:
+            if THREEKK_FILTERS.get(filt, (None,))[0] != arm:
                 raise ValueError(
                     f"Sequence {index}: filter {filt} is not in the {arm} arm."
                 )
@@ -163,10 +159,8 @@ def validate_request(request, instrument):
             if not sequence.get(f"{arm}_filter"):
                 continue
             exposure_time = sequence.get(f"{arm}_exposure_time")
-            if not exposure_time:
-                raise ValueError(
-                    f"Sequence {index}: {arm} filter set without an exposure time."
-                )
+            if exposure_time is None:
+                continue
             if not isinstance(exposure_time, (int, float)) or round(exposure_time) < 1:
                 raise ValueError(
                     f"Sequence {index}: {arm} exposure time must round to at least 1 s."
@@ -199,10 +193,14 @@ def _exposure_line(sequence):
     """The 2mt line for one sequence.
 
     One time for every arm collapses to the bare form the control language
-    accepts; otherwise each arm carries its own token.
+    accepts; otherwise each arm carries its own token. An arm without a time
+    takes its filter's default.
     """
     times = {
-        arm: round(sequence.get(f"{arm}_exposure_time"))
+        arm: round(
+            sequence.get(f"{arm}_exposure_time")
+            or THREEKK_FILTERS[sequence[f"{arm}_filter"]][2]
+        )
         for arm in ARMS
         if sequence.get(f"{arm}_filter")
     }
@@ -749,15 +747,20 @@ class WENDELSTEINAPI(FollowUpAPI):
                 "enum": [None, *options],
             }
             sequence["properties"][f"{arm}_exposure_time"] = {
-                "type": ["number", "null"],
+                "type": "number",
                 "title": f"{arm.capitalize()} exposure time [s]",
                 "exclusiveMinimum": 0,
+                "description": (
+                    "Default 180 s in J, 90 s in H, 60 s in Ks."
+                    if arm == "nir"
+                    else "Default 180 s. Overheads are lowest at a multiple"
+                    " of the NIR time plus about 30 s."
+                ),
             }
-            default_filter, default_exposure_time = DEFAULT_ARM_EXPOSURES[arm]
+            default_filter = DEFAULT_ARM_FILTERS[arm]
             default_sequence[f"{arm}_filter"] = (
                 default_filter if default_filter in options else options[0]
             )
-            default_sequence[f"{arm}_exposure_time"] = default_exposure_time
         sequence["properties"]["exposure_count"] = {
             "type": "number",
             "title": "Exposures",

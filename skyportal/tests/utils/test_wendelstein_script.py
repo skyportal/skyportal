@@ -221,11 +221,14 @@ def test_a_filter_the_instrument_lacks_is_refused():
         )
 
 
-def test_a_filter_without_an_exposure_time_is_refused():
-    with pytest.raises(ValueError, match="without an exposure time"):
-        validate_request(
-            _request(_payload(sequences=[{"blue_filter": "sdssu"}])), _instrument()
-        )
+def test_a_filter_without_an_exposure_time_takes_its_default():
+    script = generate_script(
+        _request(
+            _payload(sequences=[{"blue_filter": "sdssu", "nir_filter": "2massh"}])
+        ),
+        _instrument(),
+    )
+    assert "2mt n90 b180" in _commands(script)
 
 
 def test_a_sequence_with_no_filter_is_refused():
