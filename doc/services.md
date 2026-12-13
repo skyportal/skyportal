@@ -72,7 +72,7 @@ worth listing are those that poll for something you do not use.
 | `tess_sector`                      | Loads TESS sector footprints and annotates coverage                                     | Idles without `tess.enabled`                      |
 | `mast_retrieval`                   | Adds new JWST and HST spectra from MAST to the saved sources they target                | Idles without `mast.enabled`                      |
 | `broker_ingest`                    | Runs the ingestion loop of each active broker, see [broker ingestion](broker_ingestion) | Idles without `brokers.ingest_enabled`            |
-| `hermes_skyportal_sync`            | Consumes the Hermes Kafka topic into sources and photometry                             | Idles without `app.hermes.sync.*`                 |
+| `hermes_skyportal_sync`            | Consumes the Hermes Kafka topic into sources and photometry                             | Not started without `app.hermes.sync.bot_user_id` |
 | `pdl_service`                      | Watches a PDL receiver directory and ingests earthquake QuakeML                         | Not started without `pdl.enabled`                 |
 | `slack`                            | Proxies Slack notifications so the token stays server-side                              | No Slack integration                              |
 | `assistant`                        | Answers posted assistant messages through the MCP endpoint                              | No `app.assistant` configured                     |
