@@ -73,7 +73,7 @@ worth listing are those that poll for something you do not use.
 | `mast_retrieval`                   | Adds new JWST and HST spectra from MAST to the saved sources they target                | Idles without `mast.enabled`                      |
 | `broker_ingest`                    | Runs the ingestion loop of each active broker, see [broker ingestion](broker_ingestion) | Idles without `brokers.ingest_enabled`            |
 | `hermes_skyportal_sync`            | Consumes the Hermes Kafka topic into sources and photometry                             | Idles without `app.hermes.sync.*`                 |
-| `pdl_service`                      | Watches a PDL receiver directory and ingests earthquake QuakeML                         | No PDL client feeding it                          |
+| `pdl_service`                      | Watches a PDL receiver directory and ingests earthquake QuakeML                         | Not started without `pdl.enabled`                 |
 | `slack`                            | Proxies Slack notifications so the token stays server-side                              | No Slack integration                              |
 | `assistant`                        | Answers posted assistant messages through the MCP endpoint                              | No `app.assistant` configured                     |
 | `openai_analysis_service`          | [Analysis](analysis) backend: LLM summaries and embeddings                              | No `AnalysisService` record points at it          |
