@@ -51,7 +51,8 @@ def is_placeholder(public_url):
 def latest_thumbnails(thumbnails):
     latest = {}
     for t in thumbnails:
-        key = (t.survey, t.type) if t.type in ("new", "ref", "sub") else (None, t.type)
+        survey = t.survey if t.type in ("new", "ref", "sub", "cutout") else None
+        key = (survey, t.type, t.label)
         if key not in latest or t.created_at > latest[key].created_at:
             latest[key] = t
     return list(latest.values())
