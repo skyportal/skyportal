@@ -24,7 +24,11 @@ NEW_INDEX = "thumbnails_obj_id_type_survey_label_key"
 
 
 def upgrade():
-    op.add_column("thumbnails", sa.Column("label", sa.String(), nullable=True))
+    op.add_column(
+        "thumbnails",
+        sa.Column("label", sa.String(), nullable=True),
+        if_not_exists=True,
+    )
 
     conn = op.get_bind()
     with op.get_context().autocommit_block():
