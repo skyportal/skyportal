@@ -47,17 +47,18 @@ def process_thumbnails(thumbnails, ra, dec):
     has_ls = any("ls" in thumbnail["type"] for thumbnail in thumbnails)
     thumbnails = sorted(
         [thumb for thumb in thumbnails if not (thumb["type"] == "dr8" and has_ls)],
-        key=lambda x: THUMBNAIL_TYPES.index(x["type"]),
+        key=lambda x: (THUMBNAIL_TYPES.index(x["type"]), x.get("id", 0)),
     )
 
     for index, thumbnail in enumerate(thumbnails):
         alt, link = get_thumbnail_alt_link(thumbnail["type"], ra, dec)
+        label = thumbnail.get("label")
         thumbnails[index] = {
             "type": thumbnail["type"],
             "public_url": thumbnail["public_url"],
-            "alt": alt,
+            "alt": label or alt,
             "link": link,
-            "header": get_thumbnail_header(thumbnail["type"]),
+            "header": label or get_thumbnail_header(thumbnail["type"]),
         }
     return thumbnails
 

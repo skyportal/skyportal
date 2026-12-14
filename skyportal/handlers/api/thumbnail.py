@@ -30,6 +30,7 @@ from ..base import BaseHandler
 log = make_log("api/thumbnail")
 
 SURVEY_RE = re.compile(r"[A-Z0-9][A-Z0-9_-]{0,31}")
+LABEL_MAX_LENGTH = 64
 
 
 async def post_thumbnail(data, user_id, session):
@@ -60,7 +61,17 @@ async def post_thumbnail(data, user_id, session):
     # survey lands in the file path below, so it must not contain separators.
     if survey is not None and not SURVEY_RE.fullmatch(survey):
         raise ValueError(f"Invalid survey: {data['survey']}")
-    filename = f"{obj_id}_{ttype}{f'_{survey}' if survey else ''}.png"
+    label = (data.get("label") or "").strip() or None
+    if label is not None and len(label) > LABEL_MAX_LENGTH:
+        raise ValueError(f"Label is longer than {LABEL_MAX_LENGTH} characters")
+    if ttype == "cutout" and label is None:
+        raise ValueError("A cutout thumbnail needs a label")
+
+    suffix = f"_{survey}" if survey else ""
+    if label is not None:
+        # Labels are free text, so only a digest of one reaches the file name.
+        suffix += f"_{hashlib.sha256(label.encode('utf-8')).hexdigest()[:12]}"
+    filename = f"{obj_id}_{ttype}{suffix}.png"
     file_uri = os.path.abspath(basedir / f"static/thumbnails/{subfolders}/{filename}")
     public_url = f"/static/thumbnails/{subfolders}/{filename}"
     os.makedirs(os.path.dirname(file_uri), exist_ok=True)
@@ -99,6 +110,7 @@ async def post_thumbnail(data, user_id, session):
                         legacy.obj_id == obj_id,
                         legacy.type == ttype,
                         legacy.survey.is_(None),
+                        legacy.label.is_not_distinct_from(label),
                     )
                     .order_by(legacy.id)
                     .limit(1)
@@ -108,6 +120,7 @@ async def post_thumbnail(data, user_id, session):
                         sibling.obj_id == obj_id,
                         sibling.type == ttype,
                         sibling.survey == survey,
+                        sibling.label.is_not_distinct_from(label),
                     )
                     .exists(),
                 )
@@ -121,13 +134,19 @@ async def post_thumbnail(data, user_id, session):
                     obj_id=obj_id,
                     type=ttype,
                     survey=survey,
+                    label=label,
                     file_uri=file_uri,
                     public_url=public_url,
                     is_grayscale=is_grayscale,
                     observed_at=observed_at,
                 )
                 .on_conflict_do_update(
-                    index_elements=["obj_id", "type", "survey"],
+                    index_elements=[
+                        Thumbnail.obj_id,
+                        Thumbnail.type,
+                        Thumbnail.survey,
+                        sa.func.coalesce(Thumbnail.label, sa.literal_column("''")),
+                    ],
                     # ON CONFLICT ignores the column's onupdate, hence modified here.
                     set_={
                         "file_uri": file_uri,
@@ -146,10 +165,11 @@ async def post_thumbnail(data, user_id, session):
                     Thumbnail.obj_id == obj_id,
                     Thumbnail.type == ttype,
                     Thumbnail.survey.is_(None),
+                    Thumbnail.label.is_not_distinct_from(label),
                 )
             )
             if t is None:
-                t = Thumbnail(obj_id=obj_id, type=ttype)
+                t = Thumbnail(obj_id=obj_id, type=ttype, label=label)
                 session.add(t)
             t.file_uri = file_uri
             t.public_url = public_url
@@ -174,7 +194,12 @@ class ThumbnailHandler(BaseHandler):
         """
         ---
         summary: Upload thumbnails
-        description: Upload thumbnails
+        description: |
+          Upload a PNG thumbnail of an object. An object keeps one thumbnail per
+          (ttype, survey, label): posting the same combination again replaces
+          the image. Use ttype 'cutout' with a label (e.g. 'Roman F213') for
+          images from instruments that are not alert surveys; an object can
+          carry any number of them, and each tile is titled with its label.
         tags:
           - thumbnails
         """
