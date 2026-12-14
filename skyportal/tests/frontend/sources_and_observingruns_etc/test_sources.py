@@ -230,17 +230,17 @@ def test_classifications(page, user, taxonomy_token, public_group, public_source
     classifications_div = page.locator(
         '//div[@data-testid="source-classifications"]'
     ).first
-    classifications_div.locator('//div[@id="root_taxonomy"]').first.click()
+    classifications_div.get_by_test_id("addClassificationButton").click()
+    dialog = page.get_by_role("dialog")
+    dialog.locator('//div[@id="root_taxonomy"]').first.click()
     page.locator(f'//li[contains(., "{tax_name} ({tax_version})")]').first.click()
-    page.keyboard.press("Escape")
 
-    classifications_div.locator('//*[@id="classification"]').first.click()
-    classifications_div.locator('//*[@id="classification"]').first.fill("Symmetrical")
+    dialog.locator('//*[@id="classification"]').first.click()
+    dialog.locator('//*[@id="classification"]').first.fill("Symmetrical")
     page.locator('//div[contains(@id, "Symmetrical")]').first.click()
-    page.keyboard.press("Escape")
 
-    classifications_div.locator('//*[@id="probability"]').first.fill("1")
-    classifications_div.locator("//*[text()='Submit']").first.click()
+    dialog.locator('//*[@id="probability"]').first.fill("1")
+    dialog.locator("//*[text()='Submit']").first.click()
     expect(page.locator("//*[text()='Classification saved']").first).to_be_visible()
 
     del_button_xpath = "//button[starts-with(@name, 'deleteClassificationButton')]"
@@ -255,17 +255,17 @@ def test_classifications(page, user, taxonomy_token, public_group, public_source
     ).to_be_hidden()
 
     # ensure low probability classifications have a question mark on the label
-    classifications_div.locator('//div[@id="root_taxonomy"]').first.click()
+    classifications_div.get_by_test_id("addClassificationButton").click()
+    dialog = page.get_by_role("dialog")
+    dialog.locator('//div[@id="root_taxonomy"]').first.click()
     page.locator(f'//li[contains(., "{tax_name} ({tax_version})")]').first.click()
-    page.keyboard.press("Escape")
 
-    classifications_div.locator('//*[@id="classification"]').first.click()
-    classifications_div.locator('//*[@id="classification"]').first.fill("Mult-mode")
+    dialog.locator('//*[@id="classification"]').first.click()
+    dialog.locator('//*[@id="classification"]').first.fill("Mult-mode")
     page.locator('//div[contains(@id, "Mult-mode")]').first.click()
-    page.keyboard.press("Escape")
 
-    classifications_div.locator('//*[@id="probability"]').first.fill("0.02")
-    classifications_div.locator("//*[text()='Submit']").first.click()
+    dialog.locator('//*[@id="probability"]').first.fill("0.02")
+    dialog.locator("//*[text()='Submit']").first.click()
     expect(page.locator("//*[text()='Classification saved']").first).to_be_visible()
 
     expect(page.locator("//span[text()='Mult-mode?']").first).to_be_visible()

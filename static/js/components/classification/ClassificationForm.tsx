@@ -167,11 +167,13 @@ const CustomClassificationWidget = ({
 interface ClassificationFormProps {
   obj_id: string;
   taxonomyList: any[];
+  onSuccess?: () => void;
 }
 
 const ClassificationForm = ({
   obj_id,
   taxonomyList,
+  onSuccess,
 }: ClassificationFormProps) => {
   const dispatch = useAppDispatch();
   const [addClassification] = useAddClassificationMutation();
@@ -199,6 +201,7 @@ const ClassificationForm = ({
     try {
       await addClassification(data).unwrap();
       dispatch(showNotification("Classification saved"));
+      onSuccess?.();
     } catch {
       // error notification handled by the baseQuery
     }

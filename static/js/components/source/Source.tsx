@@ -47,6 +47,7 @@ import withRouter from "../withRouter";
 
 import CopyPhotometryDialog from "./CopyPhotometryDialog";
 import ClassificationList from "../classification/ClassificationList";
+import ClassificationForm from "../classification/ClassificationForm";
 import ShowClassification from "../classification/ShowClassification";
 import ShowSummaries, { latestSummary } from "../summary/ShowSummaries";
 import SurveyLinkList from "./SurveyLinkList";
@@ -362,6 +363,7 @@ const SourceContent = ({ source }: SourceContentProps) => {
   const closePhotometryTable = useCallback(() => setShowPhotometry(false), []);
   const [rightPanelVisible, setRightPanelVisible] = useState(true);
   const [analysisDialogOpen, setAnalysisDialogOpen] = useState(false);
+  const [addClassificationOpen, setAddClassificationOpen] = useState(false);
   const commentPanel = useCommentPanel();
   useCommentTarget(isReadOnly ? null : { type: "source", id: source.id });
   const [magsys, setMagsys] = useState("ab");
@@ -514,11 +516,47 @@ const SourceContent = ({ source }: SourceContentProps) => {
             <Typography className={classes.accordionHeading}>
               Classifications
             </Typography>
+            {!isReadOnly && (
+              <Button
+                size="small"
+                variant="outlined"
+                data-testid="addClassificationButton"
+                onClick={(e: any) => {
+                  e.stopPropagation();
+                  setAddClassificationOpen(true);
+                }}
+                sx={{
+                  ml: "auto",
+                  mr: 1,
+                  height: "1.5rem",
+                  fontSize: "0.75rem",
+                }}
+              >
+                Add
+              </Button>
+            )}
           </AccordionSummary>
           <AccordionDetails>
-            <ClassificationList obj={source} readOnly={isReadOnly} />
+            <ClassificationList obj={source} />
           </AccordionDetails>
         </Accordion>
+        <Dialog
+          open={addClassificationOpen}
+          onClose={() => setAddClassificationOpen(false)}
+          maxWidth="sm"
+          fullWidth
+        >
+          <DialogTitle>Add classification</DialogTitle>
+          <DialogContent>
+            <div style={{ paddingTop: 8 }}>
+              <ClassificationForm
+                obj_id={source.id}
+                taxonomyList={taxonomyList}
+                onSuccess={() => setAddClassificationOpen(false)}
+              />
+            </div>
+          </DialogContent>
+        </Dialog>
       </Grid>
       <Grid
         size={{ xs: 12, lg: 6 }}

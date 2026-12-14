@@ -17,7 +17,6 @@ import dayjs from "dayjs";
 import relativeTime from "dayjs/plugin/relativeTime";
 import utc from "dayjs/plugin/utc";
 import ConfirmDeletionDialog from "../ConfirmDeletionDialog";
-import ClassificationForm from "./ClassificationForm";
 import { formatProbability } from "./ShowClassification";
 
 import { useDeleteClassificationMutation } from "../../ducks/source";
@@ -30,13 +29,9 @@ dayjs.extend(utc);
 
 interface ClassificationListProps {
   obj: any;
-  readOnly?: boolean;
 }
 
-const ClassificationList = ({
-  obj,
-  readOnly = false,
-}: ClassificationListProps) => {
+const ClassificationList = ({ obj }: ClassificationListProps) => {
   const dispatch = useAppDispatch();
   const { data: taxonomyList = [] } = useGetTaxonomiesQuery();
   const [deleteClassificationMutation] = useDeleteClassificationMutation();
@@ -357,20 +352,6 @@ const ClassificationList = ({
         closeDialog={closeDialog}
         resourceName="classification"
       />
-      {!readOnly && (
-        <Box
-          sx={
-            groupNames.length
-              ? { mt: 1, pt: 2, borderTop: 1, borderColor: "divider" }
-              : {}
-          }
-        >
-          <Typography variant="subtitle2" sx={{ mb: 1.5 }}>
-            Add classification
-          </Typography>
-          <ClassificationForm obj_id={obj.id} taxonomyList={taxonomyList} />
-        </Box>
-      )}
     </Box>
   );
 };
