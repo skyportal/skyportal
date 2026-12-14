@@ -2941,7 +2941,7 @@ const PhotometryPlot = ({
               <Slider
                 size="small"
                 aria-label="Period"
-                value={period}
+                value={Number(period)}
                 onChange={(_e, newValue) => setPeriod(newValue)}
                 valueLabelDisplay="auto"
                 step={0.1}
@@ -3015,7 +3015,7 @@ const PhotometryPlot = ({
                 <Slider
                   size="small"
                   aria-label="Smoothing"
-                  value={smoothing}
+                  value={Number(smoothing)}
                   onChange={(_e, newValue) => setSmoothing(newValue)}
                   valueLabelDisplay="auto"
                   step={1}
