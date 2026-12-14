@@ -93,6 +93,7 @@ dependencies = [
     "shapely==2.1.2",
     "simplejson==4.3.0",
     "openai==3.19.2",
+    "anthropic==2.17.0",
     "pydantic==2.14.1",
     "psutil==7.2.2",
     # Optional observability stack (opt-in via config `observability.enabled`)

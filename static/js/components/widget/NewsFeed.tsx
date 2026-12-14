@@ -37,6 +37,7 @@ const defaultPrefs = {
     spectra: true,
     includeCommentsFromBots: false,
     includeAutomaticSaves: false,
+    includeAutomaticUploads: false,
   },
 };
 

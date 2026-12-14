@@ -70,7 +70,7 @@ def test_assignment_posts_to_observing_run(
     page.goto(f"/run/{red_transients_run.id}")
     expect(page.locator(f'//*[text()="{public_source.id}"]').first).to_be_visible()
     for group in [s.group for s in public_source.sources]:
-        locator = page.locator(f'//span[text()="{group.name[:15]}"]').first
+        locator = page.locator(f'//span[text()="{group.name}"]').first
         if group.single_user_group:
             expect(locator).to_be_hidden()
         else:

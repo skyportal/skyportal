@@ -223,6 +223,13 @@ const SidebarAndHeader = () => {
     }
   }, [isSmall, dispatch]);
 
+  const { pathname } = useLocation();
+  useEffect(() => {
+    if (isSmall) {
+      dispatch(Actions.setSidebar(false));
+    }
+  }, [pathname, isSmall, dispatch]);
+
   const drawerType = isSmall ? "temporary" : "permanent";
 
   const hydrateIfDashboardClicked = (url: string) => {

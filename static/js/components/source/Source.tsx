@@ -1,5 +1,7 @@
+import ObservationLogPanel from "./ObservationLogPanel";
 import { useGetProfileQuery, useIsReadOnly } from "../../ducks/profile";
 import { useGetGroupsQuery } from "../../ducks/groups";
+import { useActiveTeam } from "../../ducks/teams";
 import { useGetTaxonomiesQuery } from "../../ducks/taxonomies";
 import { useGetObservingRunsQuery } from "../../ducks/observingRuns";
 import React, {
@@ -16,7 +18,6 @@ import Box from "@mui/material/Box";
 import { alpha } from "@mui/material/styles";
 import { deepPurple, teal } from "@mui/material/colors";
 import SendOutlinedIcon from "@mui/icons-material/SendOutlined";
-import Chip from "@mui/material/Chip";
 import Grid from "@mui/material/Grid";
 import Tooltip from "@mui/material/Tooltip";
 import Accordion from "@mui/material/Accordion";
@@ -61,7 +62,6 @@ import AssignmentList from "../observing_run/AssignmentList";
 import { awaitingItems } from "../classification_queue/AwaitingWarning";
 import SourceNotification from "./SourceNotification";
 import DisplayPhotStats from "./DisplayPhotStats";
-import DisplayTNSInfo from "./DisplayTNSInfo";
 import EditSourceGroups from "./EditSourceGroups";
 import SavedGroupChips from "../group/SavedGroupChips";
 import SimilarSources from "./SimilarSources";
@@ -69,11 +69,11 @@ import SimilarObjects from "./SimilarObjects";
 import SourceAcknowledgment from "./SourceAcknowledgment";
 import SourceAlias from "./SourceAlias";
 import SourceOrigin from "./SourceOrigin";
+import SourceMPCAssociation from "./SourceMPCAssociation";
+import SourceTNSAssociation from "./SourceTNSAssociation";
 import UpdateSourceGCNCrossmatch from "./UpdateSourceGCNCrossmatch";
-import UpdateSourceMPC from "./UpdateSourceMPC";
 import UpdateSourceSummary from "./UpdateSourceSummary";
 import UpdateSourceT0 from "./UpdateSourceT0";
-import UpdateSourceTNS from "./UpdateSourceTNS";
 import WithholdFromTNS from "./WithholdFromTNS";
 import AssociatedObjs, { LinkedObjChip } from "./AssociatedObjs";
 import StartBotSummary from "../StartBotSummary";
@@ -107,11 +107,13 @@ import Button from "../Button";
 
 import ObjectTags from "../ObjectTags";
 import { useFetchSourceSpectraQuery } from "../../ducks/spectra";
+import useAssociatedSpectra from "./useAssociatedSpectra";
 import {
   useGetSourceQuery,
   useGetAssociatedGcnsQuery,
   useGetSourcePositionQuery,
   useAddSourceViewMutation,
+  useConfirmSourceDuplicateMutation,
 } from "../../ducks/source";
 
 import PhotometryPlot from "../plot/PhotometryPlot";
@@ -131,11 +133,13 @@ import {
   useGetBrokersQuery,
 } from "../../ducks/brokers";
 import SourceHost from "./SourceHost";
+import { astrometryFromAnnotations } from "./epochAstrometry";
 import FieldLabel from "./FieldLabel";
 import { SourceCatalogMatches } from "../spatial_catalog/CatalogSearch";
 import softButtonsSx from "../softButtons";
 
 const VegaHR = React.lazy(() => import("../plot/VegaHR"));
+const EpochAstrometryPanel = React.lazy(() => import("./EpochAstrometryPanel"));
 
 const CentroidPlot = React.lazy(
   () => import(/* webpackChunkName: "CentroidPlot" */ "../plot/CentroidPlot"),
@@ -297,15 +301,59 @@ interface SourceContentProps {
   source: any;
 }
 
+const OBSERVATION_LOG_ORIGIN = "MNTLEAF_OBSERVATION_LOG";
+
+const MICROLENSING_ORIGINS = [
+  "BAGLE",
+  "OGLE",
+  "MOA",
+  "KMTNET",
+  "PRIME",
+  "PUZLE",
+];
+
+function microlensingMetric(value: unknown, keys: string[]): number | null {
+  if (!value || typeof value !== "object") return null;
+  for (const [key, field] of Object.entries(value)) {
+    if (keys.includes(key.toLowerCase().replace(/[^a-z0-9]/g, ""))) {
+      const numeric =
+        typeof field === "number"
+          ? field
+          : typeof field === "string" && field.trim()
+            ? Number(field)
+            : NaN;
+      if (Number.isFinite(numeric) && numeric > 0) return numeric;
+    }
+    const nested = microlensingMetric(field, keys);
+    if (nested != null) return nested;
+  }
+  return null;
+}
+
 const SourceContent = ({ source }: SourceContentProps) => {
   const { classes } = useSourceStyles() as { classes: any };
 
   const { data: currentUser } = useGetProfileQuery();
   const isReadOnly = useIsReadOnly();
+  const teamFeatures = useActiveTeam().activeTeam?.features ?? [];
   const groups = ((useGetGroupsQuery().data?.all ?? null) || []).filter(
     (g: any) => !g.single_user_group,
   );
-  const { data: spectra } = useFetchSourceSpectraQuery({ id: source.id });
+  const {
+    currentData: spectra,
+    isFetching: fetchingSpectra,
+    isError: failedSpectra,
+  } = useFetchSourceSpectraQuery({ id: source.id });
+  const associatedSpectra = useAssociatedSpectra(
+    source.id,
+    source.associated_objs,
+  );
+  const plottedSpectra = useMemo(
+    () => [...(spectra ?? []), ...associatedSpectra.spectra],
+    [spectra, associatedSpectra.spectra],
+  );
+  const waitingForSpectra =
+    (fetchingSpectra && spectra === undefined) || associatedSpectra.isLoading;
   // Spectra exist that the viewer cannot open: "no spectrum exists" would be
   // the wrong thing to say, and there is something to ask for.
   const { data: dataAvailability } = useGetDataAvailabilityQuery(source.id, {
@@ -330,6 +378,7 @@ const SourceContent = ({ source }: SourceContentProps) => {
 
   const [copyPhotometryDuplicate, setCopyPhotometryDuplicate] =
     useState<any>(null);
+  const [confirmSourceDuplicate] = useConfirmSourceDuplicateMutation();
   const [sendToDialogOpen, setSendToDialogOpen] = useState(false);
 
   // Needed for buttons that open popover menus, indicates where the popover should be anchored
@@ -339,6 +388,10 @@ const SourceContent = ({ source }: SourceContentProps) => {
 
   const [showStarList, setShowStarList] = useState(false);
   const [showPhotometry, setShowPhotometry] = useState(false);
+  const epochAstrometry = useMemo(
+    () => astrometryFromAnnotations(source.id, source.annotations ?? []),
+    [source.id, source.annotations],
+  );
   const closePhotometryTable = useCallback(() => setShowPhotometry(false), []);
   const [rightPanelVisible, setRightPanelVisible] = useState(true);
   const [analysisDialogOpen, setAnalysisDialogOpen] = useState(false);
@@ -373,6 +426,18 @@ const SourceContent = ({ source }: SourceContentProps) => {
   );
 
   const awaiting = awaitingItems(source, instrumentList, instrumentFormParams);
+
+  const microlensingAnnotations = MICROLENSING_ORIGINS.flatMap((origin) =>
+    (source.annotations ?? []).filter(
+      (annotation: any) => annotation.origin?.toUpperCase() === origin,
+    ),
+  );
+  const annotationMetric = (keys: string[]) =>
+    microlensingAnnotations
+      .map((annotation: any) => microlensingMetric(annotation.data, keys))
+      .find((value: number | null) => value !== null) ?? null;
+  const einsteinTime = annotationMetric(["te", "tedays", "einsteintimescale"]);
+  const annotatedT0 = annotationMetric(["t0", "t0mjd", "timeofmaximum"]);
 
   const spectrumAnnotations: any[] = [];
   if (spectra) {
@@ -439,7 +504,10 @@ const SourceContent = ({ source }: SourceContentProps) => {
         <Paper id="annotations-content" className={classes.flexColumn}>
           <AnnotationsTable
             title="Auto-annotations"
-            annotations={source.annotations}
+            annotations={source.annotations?.filter(
+              (annotation: any) =>
+                !annotation.origin?.startsWith(OBSERVATION_LOG_ORIGIN),
+            )}
             spectrumAnnotations={spectrumAnnotations}
           />
           {!isReadOnly && (
@@ -739,9 +807,19 @@ const SourceContent = ({ source }: SourceContentProps) => {
                 )}
                 <div>
                   <FieldLabel>T0</FieldLabel>
-                  <UpdateSourceT0 source={source} readOnly={isReadOnly} />
+                  <UpdateSourceT0
+                    source={source}
+                    annotatedT0={annotatedT0}
+                    readOnly={isReadOnly}
+                  />
                 </div>
               </div>
+              {einsteinTime != null && (
+                <div>
+                  <FieldLabel>Einstein timescale</FieldLabel>
+                  {Number(einsteinTime.toFixed(3))} days
+                </div>
+              )}
               <div>
                 <FieldLabel>Aliases</FieldLabel>
                 <SourceAlias source={source} readOnly={isReadOnly} />
@@ -757,40 +835,22 @@ const SourceContent = ({ source }: SourceContentProps) => {
             >
               <Box className={classes.rowInfo} data-testid="tour-source-tns">
                 <FieldLabel>TNS</FieldLabel>
-                {source.tns_name && (
-                  <Chip
-                    size="small"
-                    label={source.tns_name}
-                    component="a"
-                    href={`https://www.wis-tns.org/object/${
-                      source.tns_name.trim().includes(" ")
-                        ? source.tns_name.split(" ")[1]
-                        : source.tns_name
-                    }`}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    clickable
-                  />
-                )}
-                {source.tns_info && (
-                  <DisplayTNSInfo
-                    tns_info={source.tns_info}
-                    display_header={false}
-                  />
-                )}
-                {!source.tns_name && !isReadOnly && (
-                  <UpdateSourceTNS
-                    sourceId={source.id}
-                    tnsRequest={source.tns_request}
-                  />
-                )}
+                <SourceTNSAssociation
+                  sourceId={source.id}
+                  name={source.tns_name}
+                  info={source.tns_info}
+                  tnsRequest={source.tns_request}
+                  readOnly={isReadOnly}
+                />
               </Box>
               <Box className={classes.rowInfo} sx={{ position: "relative" }}>
                 <FieldLabel>MPC</FieldLabel>
-                {source.mpc_name && (
-                  <Chip size="small" label={source.mpc_name} />
-                )}
-                {!isReadOnly && <UpdateSourceMPC source={source} button />}
+                <SourceMPCAssociation
+                  sourceId={source.id}
+                  name={source.mpc_name}
+                  firstDetected={source.first_detected}
+                  readOnly={isReadOnly}
+                />
               </Box>
               <Box className={classes.rowInfo} sx={{ position: "relative" }}>
                 <Tooltip title="Events this object was matched to by the GCN crossmatch or by hand">
@@ -831,16 +891,35 @@ const SourceContent = ({ source }: SourceContentProps) => {
                     testId="duplicate-obj"
                     action={
                       !isReadOnly && (
-                        <Button
-                          size="small"
-                          variant="outlined"
-                          color="inherit"
-                          name={`copySourceButton${duplicate.obj_id}`}
-                          onClick={() => setCopyPhotometryDuplicate(duplicate)}
-                          sx={{ textTransform: "none", py: 0 }}
-                        >
-                          Copy photometry here
-                        </Button>
+                        <>
+                          <Button
+                            size="small"
+                            variant="outlined"
+                            color="inherit"
+                            name={`confirmDuplicateButton${duplicate.obj_id}`}
+                            onClick={() =>
+                              confirmSourceDuplicate({
+                                id: source.id,
+                                duplicateId: duplicate.obj_id,
+                              })
+                            }
+                            sx={{ textTransform: "none", py: 0 }}
+                          >
+                            Confirm same object
+                          </Button>
+                          <Button
+                            size="small"
+                            variant="outlined"
+                            color="inherit"
+                            name={`copySourceButton${duplicate.obj_id}`}
+                            onClick={() =>
+                              setCopyPhotometryDuplicate(duplicate)
+                            }
+                            sx={{ textTransform: "none", py: 0 }}
+                          >
+                            Copy photometry here
+                          </Button>
+                        </>
                       )
                     }
                   />
@@ -1168,6 +1247,7 @@ const SourceContent = ({ source }: SourceContentProps) => {
               ra={source.ra}
               dec={source.dec}
               thumbnails={source.thumbnails}
+              show2Mass={!source.is_roid && teamFeatures.includes("2mass")}
               objID={source.id}
               size="100%"
               minSize={rightPanelVisible || downLg ? "6rem" : "10rem"}
@@ -1198,6 +1278,12 @@ const SourceContent = ({ source }: SourceContentProps) => {
               <SurveyLinkList id={source.id} ra={source.ra} dec={source.dec} />
             </div>
           </Paper>
+          {!isReadOnly && teamFeatures.includes("observation_log") && (
+            <ObservationLogPanel
+              key={`log-${source.id}`}
+              sourceId={source.id}
+            />
+          )}
           <SourcePapers objID={source.id} />
         </Grid>
         <Grid
@@ -1344,6 +1430,13 @@ const SourceContent = ({ source }: SourceContentProps) => {
             </AccordionDetails>
           </Accordion>
         </Grid>
+        {epochAstrometry.length > 0 && (
+          <Grid size={12} sx={{ order: { xs: 4, md: 6 } }}>
+            <Suspense fallback={<CircularProgress size={24} />}>
+              <EpochAstrometryPanel key={source.id} series={epochAstrometry} />
+            </Suspense>
+          </Grid>
+        )}
         <Grid
           size={12}
           sx={{
@@ -1367,19 +1460,19 @@ const SourceContent = ({ source }: SourceContentProps) => {
             <AccordionDetails className={classes.accordionPlot}>
               <Grid container id="spectroscopy-container">
                 <div className={classes.plotContainer}>
-                  {!source.spectrum_exists &&
-                    (!spectra || spectra?.length === 0) &&
+                  {plottedSpectra.length === 0 && waitingForSpectra && (
+                    <CircularProgress color="secondary" />
+                  )}
+                  {plottedSpectra.length === 0 &&
+                    !waitingForSpectra &&
                     unsharedSpectraCount === 0 && (
                       <div style={{ marginLeft: "1rem" }}>
-                        {" "}
-                        No spectrum exists{" "}
+                        {failedSpectra || associatedSpectra.isError
+                          ? "Could not load spectra"
+                          : "No spectrum exists"}
                       </div>
                     )}
-                  {source.spectrum_exists &&
-                    (!spectra || spectra?.length === 0) && (
-                      <CircularProgress color="secondary" />
-                    )}
-                  {source?.spectrum_exists && (spectra?.length ?? 0) > 0 && (
+                  {plottedSpectra.length > 0 && (
                     <Suspense
                       fallback={
                         <div>
@@ -1388,7 +1481,8 @@ const SourceContent = ({ source }: SourceContentProps) => {
                       }
                     >
                       <SpectraPlot
-                        spectra={spectra ?? []}
+                        spectra={plottedSpectra}
+                        sourceId={source.id}
                         redshift={source.redshift || 0}
                         plotStyle={{
                           height: rightPanelVisible ? "55vh" : "70vh",
@@ -1564,37 +1658,50 @@ const SourceContent = ({ source }: SourceContentProps) => {
             order: 16,
           }}
         >
-          <Paper className={classes.flexColumn} sx={{ p: 2, gap: 1.5 }}>
-            <Typography
+          <Accordion
+            defaultExpanded
+            disableGutters
+            className={classes.flexColumn}
+          >
+            <AccordionSummary
+              expandIcon={<ExpandMoreIcon />}
+              aria-controls="analysis-content"
               id="analysis-header"
-              className={classes.accordionHeading}
             >
-              External Analysis
-            </Typography>
-            <AnalysisSummaryCards obj_id={source.id} />
-            <AnalysisList
-              obj_id={source.id}
-              onAdd={isReadOnly ? undefined : () => setAnalysisDialogOpen(true)}
-            />
-            {!isReadOnly && (
-              <Dialog
-                open={analysisDialogOpen}
-                onClose={() => setAnalysisDialogOpen(false)}
-                maxWidth="md"
-                fullWidth
-              >
-                <DialogTitle>New analysis</DialogTitle>
-                <DialogContent>
-                  <div style={{ paddingTop: 8 }}>
-                    <AnalysisForm
-                      obj_id={source.id}
-                      onStarted={() => setAnalysisDialogOpen(false)}
-                    />
-                  </div>
-                </DialogContent>
-              </Dialog>
-            )}
-          </Paper>
+              <Typography className={classes.accordionHeading}>
+                External Analysis
+              </Typography>
+            </AccordionSummary>
+            <AccordionDetails
+              sx={{ display: "flex", flexDirection: "column", gap: 1.5 }}
+            >
+              <AnalysisSummaryCards obj_id={source.id} />
+              <AnalysisList
+                obj_id={source.id}
+                onAdd={
+                  isReadOnly ? undefined : () => setAnalysisDialogOpen(true)
+                }
+              />
+            </AccordionDetails>
+          </Accordion>
+          {!isReadOnly && (
+            <Dialog
+              open={analysisDialogOpen}
+              onClose={() => setAnalysisDialogOpen(false)}
+              maxWidth="md"
+              fullWidth
+            >
+              <DialogTitle>New analysis</DialogTitle>
+              <DialogContent>
+                <div style={{ paddingTop: 8 }}>
+                  <AnalysisForm
+                    obj_id={source.id}
+                    onStarted={() => setAnalysisDialogOpen(false)}
+                  />
+                </div>
+              </DialogContent>
+            </Dialog>
+          )}
         </Grid>
         {downLg || !rightPanelVisible
           ? rightPanelContent(downLg, rightPanelVisible)

@@ -34,6 +34,7 @@ import SidebarAndHeader from "./SidebarAndHeader";
 import ErrorBoundary from "../ErrorBoundary";
 import PageTourProvider from "../PageTourProvider";
 import FeatureAnnouncementProvider from "../FeatureAnnouncementProvider";
+import SiteAnnouncementBanner from "../announcements/SiteAnnouncementBanner";
 import TermsOfServiceDialog from "../TermsOfServiceDialog";
 import { CommentPanelProvider } from "../../contexts/CommentPanelContext";
 
@@ -57,6 +58,9 @@ const useStyles = makeStyles()((theme) => ({
       textDecoration: "none",
       color: "gray",
       fontWeight: "bold",
+    },
+    [theme.breakpoints.down("sm")]: {
+      "&::after": { content: '""', display: "block", height: "7rem" },
     },
   },
 }));
@@ -132,6 +136,7 @@ const MainContentInternal = ({ root }: MainContentInternalProps) => {
           style={{"{{marginLeft, padding: location.pathname === '/' ? 0 : '0.625rem'}}"}}
         >
           <Notifications />
+          {!isAnonymous && <SiteAnnouncementBanner />}
           <ErrorBoundary key={location.pathname}>
             <Routes>
               {%- for route in app.routes %}

@@ -528,6 +528,16 @@ def get_recent_TNS(api_key, headers, public_timestamp, get_data=True):
     return sources
 
 
+def tns_error_message(status_code):
+    if status_code in (401, 403):
+        return "TNS refused the API key of this instance"
+    if status_code == 429:
+        return "TNS is limiting requests, try again in a few minutes"
+    if status_code >= 500:
+        return "TNS is down"
+    return f"TNS answered with error {status_code}"
+
+
 def tns_designation(tns_name):
     """The year-and-letters part of a TNS name, without its AT or SN prefix."""
     return str(tns_name or "").strip().split(" ")[-1].strip().lower()
@@ -630,18 +640,12 @@ def get_IAUname(
 
     r = _tns_request(api_key, headers, req_data, retry_delay=10)
 
-    if r is None or r.status_code == 429:
-        raise ValueError("Request failed, request rate exceeded.")
-
-    if r.status_code == 401:
-        raise ValueError("Request failed, invalid TNS API key.")
+    if r is None:
+        raise ValueError(tns_error_message(429))
 
     if r.status_code != 200:
-        try:
-            content = r.json()
-        except Exception:
-            content = r.text
-        raise ValueError(f"Request failed, {str(content)}.")
+        log(f"TNS search failed with status {r.status_code}: {r.text}")
+        raise ValueError(tns_error_message(r.status_code))
 
     try:
         reply = r.json().get("data", {})

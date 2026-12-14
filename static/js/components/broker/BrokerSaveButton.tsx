@@ -1,19 +1,17 @@
 import { useState } from "react";
 
 import Button from "@mui/material/Button";
-import Checkbox from "@mui/material/Checkbox";
 import Dialog from "@mui/material/Dialog";
 import DialogActions from "@mui/material/DialogActions";
 import DialogContent from "@mui/material/DialogContent";
 import DialogTitle from "@mui/material/DialogTitle";
-import FormControlLabel from "@mui/material/FormControlLabel";
-import FormGroup from "@mui/material/FormGroup";
 
 import { showNotification } from "baselayer/components/Notifications";
 
 import { useAppDispatch } from "../../types/hooks";
 import { useGetGroupsQuery } from "../../ducks/groups";
 import { useSaveBrokerObjectAsSourceMutation } from "../../ducks/brokers";
+import GroupCheckboxList from "../group/GroupCheckboxList";
 
 interface BrokerSaveButtonProps {
   brokerId: number;
@@ -27,13 +25,6 @@ const BrokerSaveButton = ({ brokerId, objectId }: BrokerSaveButtonProps) => {
 
   const [open, setOpen] = useState(false);
   const [selected, setSelected] = useState<number[]>([]);
-
-  const accessible = (groups as any)?.userAccessible ?? [];
-
-  const toggle = (id: number) =>
-    setSelected((s) =>
-      s.includes(id) ? s.filter((x) => x !== id) : [...s, id],
-    );
 
   const onSave = async () => {
     const res: any = await saveObject({
@@ -58,20 +49,11 @@ const BrokerSaveButton = ({ brokerId, objectId }: BrokerSaveButtonProps) => {
       <Dialog open={open} onClose={() => setOpen(false)}>
         <DialogTitle>{`Save ${objectId} to groups`}</DialogTitle>
         <DialogContent>
-          <FormGroup>
-            {accessible.map((g: any) => (
-              <FormControlLabel
-                key={g.id}
-                control={
-                  <Checkbox
-                    checked={selected.includes(g.id)}
-                    onChange={() => toggle(g.id)}
-                  />
-                }
-                label={g.name}
-              />
-            ))}
-          </FormGroup>
+          <GroupCheckboxList
+            groups={groups?.userAccessible ?? []}
+            selected={selected}
+            onChange={setSelected}
+          />
         </DialogContent>
         <DialogActions>
           <Button onClick={() => setOpen(false)}>Cancel</Button>

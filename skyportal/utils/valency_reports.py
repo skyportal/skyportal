@@ -22,12 +22,12 @@ from .valency import (
     _filter_style,
     _finite,
     _normalize_person_author,
-    _strip_json_fences,
     build_cli_v1_answers,
     build_valency_tarball,
     escape_latex,
     format_latex_prose,
     normalize_license,
+    parse_assistant_json,
     render_valency_toml,
     verify_valency_draft,
 )
@@ -146,7 +146,7 @@ def _run_assistant_json(
             raw = _call_assistant_endpoint(
                 ep, messages, thinking=thinking, timeout=timeout
             )
-            parsed = json.loads(_strip_json_fences(raw))
+            parsed = parse_assistant_json(raw)
             if isinstance(parsed, dict):
                 return parsed, str(ep.get("model") or "SkyPortal Assistant")
             raise RuntimeError("Assistant response was not a JSON object")
@@ -570,7 +570,7 @@ def render_sample_grid_png(
     import matplotlib.pyplot as plt
 
     n = len(plottable)
-    ncols = 3 if n >= 3 else n
+    ncols = min(3, n)
     nrows = (n + ncols - 1) // ncols
     fig, axes = plt.subplots(
         nrows, ncols, figsize=(3.6 * ncols, 2.8 * nrows), dpi=190, squeeze=False

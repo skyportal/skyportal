@@ -11,6 +11,7 @@ from skyportal.utils.mpc_submission import (
     NotSubmittable,
     obs_time,
     psv_submission,
+    trk_sub,
 )
 
 SUBMITTED = """BOOM01|CCD|I41|2026-09-10T08:47:57.998Z|8.980389|+48.596773|Gaia3|19.71|r
@@ -122,3 +123,26 @@ def test_a_detection_without_a_position_is_refused():
 
 def test_the_timestamp_keeps_milliseconds():
     assert obs_time(2461293.8666435) == "2026-09-10T08:47:57.998Z"
+
+
+@pytest.mark.parametrize(
+    "track_id, expected",
+    [
+        ("BT000000", "ZTF2000"),
+        ("BT000062", "ZTF2010"),
+        ("BTz99999", "ZTFS0tz"),
+        ("BT~00000", "ZTFS0u0"),
+        ("BT~0Xz60", "ZTF10000"),
+    ],
+)
+def test_a_ztf_track_is_filed_from_ztf2000(track_id, expected):
+    assert trk_sub(track_id, "ZTF") == expected
+
+
+def test_another_survey_keeps_the_track_id():
+    assert trk_sub("BT000123", "DECAM") == "BT000123"
+
+
+def test_a_track_id_boom_did_not_mint_is_refused():
+    with pytest.raises(NotSubmittable, match="not a BOOM track id"):
+        trk_sub("BOOM01", "ZTF")

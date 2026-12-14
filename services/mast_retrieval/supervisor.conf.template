@@ -1,0 +1,7 @@
+{% if mast.enabled %}
+[program:mast_retrieval]
+command=/usr/bin/env python services/mast_retrieval/mast_retrieval.py %(ENV_FLAGS)s
+environment=PYTHONPATH=".",PYTHONUNBUFFERED="1"
+stdout_logfile=log/mast_retrieval.log
+redirect_stderr=true
+{% endif %}

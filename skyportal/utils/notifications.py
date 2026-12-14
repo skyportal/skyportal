@@ -633,7 +633,11 @@ async def followup_request_notification_content(target, session):
 
     # we want to loop over the payload, to build a dict like:
     # key: value as a string
-    payload = {key: str(value) for key, value in payload.items()}
+    payload = {
+        key: str(value)
+        for key, value in payload.items()
+        if not str(value).startswith("data:")
+    }
 
     # check if its a new request, or a request that has been updated
     # we don't have an easy way to check this since these entries are edited right after they are submitted to the database

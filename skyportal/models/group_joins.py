@@ -68,6 +68,7 @@ from .filter import Filter
 from .galaxy import GalaxyCatalog
 from .gcn import GcnEvent
 from .group import Group, accessible_by_group_admins, accessible_by_group_members
+from .group_sync_link import GroupSyncLink
 from .invitation import Invitation
 from .mmadetector import MMADetectorSpectrum, MMADetectorTimeInterval
 from .observing_run import ObservingRun
@@ -360,6 +361,19 @@ GroupStream.create = (
                         sa.or_(
                             StreamUser.stream_id.isnot(None),
                             User.id.in_(system_admin_user_ids()),
+                            # Sync bots on non-filters links don't get streams
+                            # by design (see GroupSyncLink.data_types); they
+                            # must not block stream additions to the group.
+                            User.id.in_(
+                                sa.select(GroupSyncLink.bot_user_id).where(
+                                    GroupSyncLink.group_id == cls.group_id,
+                                    GroupSyncLink.direction == "incoming",
+                                    GroupSyncLink.state.in_(
+                                        ("pending_incoming", "active")
+                                    ),
+                                    GroupSyncLink.bot_user_id.is_not(None),
+                                )
+                            ),
                         )
                     ),
                     sa.func.bool_and(User.id.is_(None)),

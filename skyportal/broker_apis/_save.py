@@ -780,13 +780,31 @@ async def save_object_photometry(
     )
 
 
+def space_based_conflicts(obj_ids, other_ids, positions):
+    """Pairs across ``obj_ids`` and ``other_ids`` that are both space-based and too
+    far apart to be one source; ``positions`` maps obj id to (ra, dec)."""
+    from ..utils.calculations import great_circle_distance
+    from ..utils.survey import match_radius_arcsec
+
+    conflicts = []
+    for a in obj_ids:
+        for b in other_ids:
+            if a == b or a not in positions or b not in positions:
+                continue
+            separation = great_circle_distance(*positions[a], *positions[b]) * 3600
+            if separation > match_radius_arcsec(a, b, float("inf")):
+                conflicts.append((a, b, separation))
+    return conflicts
+
+
 async def associate_super_obj(session, obj_id, associated_obj_ids):
     """Group ``obj_id`` and ``associated_obj_ids`` under one SuperObj (the
     cross-survey "same physical object" link), creating it on first association
-    and otherwise merging the ones they already belong to into the oldest."""
+    and otherwise merging the ones they already belong to into the oldest. An obj
+    or SuperObj that would join two space-based objs Roman resolves is skipped."""
     import sqlalchemy as sa
 
-    from ..models import ObjToSuperObj, SuperObj
+    from ..models import Obj, ObjToSuperObj, SuperObj
 
     associated_obj_ids = {m for m in associated_obj_ids if m and m != obj_id}
     if not associated_obj_ids:
@@ -807,12 +825,6 @@ async def associate_super_obj(session, obj_id, associated_obj_ids):
             .order_by(ObjToSuperObj.super_obj_id)
         )
     ).all()
-    if not super_obj_ids:
-        super_obj = SuperObj()
-        session.add(super_obj)
-        await session.flush()  # assign super_obj.id before linking
-        super_obj_ids = [super_obj.id]
-    super_obj_id, *merged_ids = super_obj_ids
     members = (
         await session.execute(
             sa.select(ObjToSuperObj.obj_id, ObjToSuperObj.super_obj_id).where(
@@ -820,8 +832,47 @@ async def associate_super_obj(session, obj_id, associated_obj_ids):
             )
         )
     ).all()
-    linked = {m for m, s in members if s == super_obj_id}
+    by_super_obj = {s: set() for s in super_obj_ids}
+    for m, s in members:
+        by_super_obj[s].add(m)
+    # obj_id's own SuperObjs are kept; every other SuperObj or loose obj is a unit
+    # that joins whole or not at all.
+    kept_ids = [s for s in super_obj_ids if obj_id in by_super_obj[s]]
+    kept = {obj_id}.union(*(by_super_obj[s] for s in kept_ids))
+    in_super_obj = set().union(*by_super_obj.values())
+    units = [(s, by_super_obj[s]) for s in super_obj_ids if s not in kept_ids]
+    units += [(None, {m}) for m in sorted(associated_obj_ids - in_super_obj)]
+    positions = {
+        i: (ra, dec)
+        for i, ra, dec in await session.execute(
+            sa.select(Obj.id, Obj.ra, Obj.dec).where(
+                Obj.id.in_(kept.union(*(u for _, u in units)))
+            )
+        )
+    }
+    for super_id, unit in units:
+        conflicts = space_based_conflicts(kept, unit, positions)
+        if conflicts:
+            a, b, separation = conflicts[0]
+            log(
+                f"not linking {sorted(unit)} with {obj_id}: {a} and {b} are "
+                f'{separation:.2f}" apart'
+            )
+            continue
+        kept |= unit
+        if super_id is not None:
+            kept_ids.append(super_id)
+    if kept == {obj_id}:
+        return
+    kept_ids.sort()
+    if not kept_ids:
+        super_obj = SuperObj()
+        session.add(super_obj)
+        await session.flush()  # assign super_obj.id before linking
+        kept_ids = [super_obj.id]
+        by_super_obj[super_obj.id] = set()
+    super_obj_id, *merged_ids = kept_ids
     if merged_ids:
         await session.execute(sa.delete(SuperObj).where(SuperObj.id.in_(merged_ids)))
-    for member_id in (obj_ids | {m for m, _ in members}) - linked:
+    for member_id in kept - by_super_obj[super_obj_id]:
         session.add(ObjToSuperObj(obj_id=member_id, super_obj_id=super_obj_id))

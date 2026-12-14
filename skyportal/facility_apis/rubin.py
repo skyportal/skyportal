@@ -5,6 +5,7 @@ import numpy as np
 import pandas as pd
 import requests
 from astropy.time import Time
+from astropy.units import day, s
 from tornado.ioloop import IOLoop
 
 from baselayer.app.env import load_env
@@ -51,13 +52,11 @@ LSST_NOMINAL_M5 = {
 # pgbouncer's idle_transaction_timeout; ingest in small chunks (fresh session
 # each) so every field-creation transaction stays well under that bound.
 _INGEST_CHUNK = 100
+_OBSLOCTAP_ROW_LIMIT = 1000
 
 
 def _visit_id(t_min, ra, dec, band):
-    """Stable 56-bit id for a visit. ObsLocTAP has no unique per-visit key
-    (obs_id repeats the survey name) and a scheduler batch can share one t_min
-    across many pointings, so we key on (time, position, filter). Identical
-    records collapse to one id (de-dup); distinct visits stay distinct."""
+    """Coordinate-based ID for legacy visits and records without an exposure ID."""
     key = f"{float(t_min):.8f}_{float(ra):.6f}_{float(dec):.6f}_{band}".encode()
     return int.from_bytes(hashlib.blake2b(key, digest_size=7).digest(), "big")
 
@@ -119,7 +118,63 @@ def fetch_obsloctap_schedule(endpoint, start_mjd, end_mjd):
     return records
 
 
-def _visits_to_dataframe(records, statuses):
+def fetch_obsloctap_performed(endpoint, start_mjd, end_mjd):
+    # /schedule's start and time window filters t_planning. time=0 lets us
+    # query t_min directly, including exposures registered without a plan.
+    url = f"{endpoint.rstrip('/')}/schedule"
+
+    excluded_ids = set()
+
+    def fetch(start, end):
+        predicate = (
+            f"execution_status = 'Performed' AND t_min >= {start} AND t_min < {end}"
+        )
+        for obs_id in sorted(excluded_ids):
+            predicate += f" AND obs_id != '{obs_id}'"
+        response = requests.get(
+            url, params={"time": 0, "predicate": predicate}, timeout=60
+        )
+        response.raise_for_status()
+        records = response.json()
+        if not isinstance(records, list):
+            raise ValueError("Expected a list of performed visits from Rubin ObsLocTAP")
+        if len(records) < _OBSLOCTAP_ROW_LIMIT:
+            return records
+
+        # A single mislabelled exposure can fill a page at the same timestamp.
+        # Exclude it only after finding conflicting pointings for that ID.
+        pointings = {}
+        ambiguous = set()
+        for record in records:
+            obs_id = str(record.get("obs_id"))
+            if not obs_id.isascii() or not obs_id.isdecimal():
+                continue
+            pointing = (record["t_min"], record["s_ra"], record["s_dec"])
+            previous = pointings.setdefault(obs_id, pointing)
+            if previous != pointing:
+                ambiguous.add(obs_id)
+        if ambiguous - excluded_ids:
+            excluded_ids.update(ambiguous)
+            return fetch(start, end)
+
+        midpoint = (start + end) / 2
+        if not start < midpoint < end:
+            raise ValueError(
+                f"Rubin ObsLocTAP saturated the row limit near MJD {start}"
+            )
+        return fetch(start, midpoint) + fetch(midpoint, end)
+
+    records = []
+    for start in np.arange(start_mjd, end_mjd, 1):
+        records.extend(fetch(float(start), min(float(start) + 1, end_mjd)))
+    if excluded_ids:
+        log(
+            f"Skipped {len(excluded_ids)} ambiguous Rubin exposure IDs in saturated pages"
+        )
+    return [r for r in records if str(r.get("obs_id")) not in excluded_ids]
+
+
+def _visits_to_dataframe(records, statuses, *, performed=False):
     """Filter ObsLocTAP records by execution status and normalize the columns
     both ingestion helpers share (position, time, band, exposure)."""
     rows = []
@@ -130,25 +185,31 @@ def _visits_to_dataframe(records, statuses):
         if t_min is None:
             continue
         band = _band_from_em(rec.get("em_min"), rec.get("em_max"))
+        exposure_time = rec.get("t_exptime")
+        if performed and rec.get("t_planning") == 0 and rec.get("t_max") is not None:
+            # Direct ConsDB exposures report the interval in days.
+            exposure_time = ((float(rec["t_max"]) - float(t_min)) * day).to_value(s)
         rows.append(
             {
                 "RA": rec.get("s_ra"),
                 "Dec": rec.get("s_dec"),
                 "t_min": float(t_min),
                 "t_max": rec.get("t_max"),
-                "exposure_time": rec.get("t_exptime"),
+                "exposure_time": exposure_time,
                 "filter": band,
                 "target_name": rec.get("target_name") or None,
             }
         )
+        if performed:
+            rows[-1]["obs_id"] = rec.get("obs_id")
     return pd.DataFrame(rows)
 
 
 def fetch_rubin_executed(instrument_id, endpoint, start_mjd, end_mjd):
     """Fetch executed (Performed) Rubin visits and commit them as
     ExecutedObservations."""
-    records = fetch_obsloctap_schedule(endpoint, start_mjd, end_mjd)
-    df = _visits_to_dataframe(records, statuses={"Performed"})
+    records = fetch_obsloctap_performed(endpoint, start_mjd, end_mjd)
+    df = _visits_to_dataframe(records, statuses={"Performed"}, performed=True)
     if df.empty:
         log(
             f"No performed Rubin observations for instrument {instrument_id} "
@@ -156,13 +217,37 @@ def fetch_rubin_executed(instrument_id, endpoint, start_mjd, end_mjd):
         )
         return
 
-    df["observation_id"] = df.apply(
+    df = df.loc[(df["t_min"] >= start_mjd) & (df["t_min"] < end_mjd)].copy()
+    if df.empty:
+        return
+
+    df["legacy_observation_id"] = df.apply(
         lambda r: _visit_id(r["t_min"], r["RA"], r["Dec"], r["filter"]), axis=1
     )
+    # Rubin can mark several different pointings with the same exposure ID.
+    # Import only those exposure IDs for which the feed agrees on a pointing.
+    reported_ids = df["obs_id"].astype("string")
+    numeric_ids = reported_ids.str.fullmatch(r"[0-9]{13}", na=False)
+    pointings_per_exposure = (
+        df.loc[numeric_ids].groupby("obs_id")["legacy_observation_id"].nunique()
+    )
+    ambiguous_ids = pointings_per_exposure[pointings_per_exposure > 1].index
+    if len(ambiguous_ids):
+        log(
+            f"Skipping {len(ambiguous_ids)} ambiguous Rubin exposure IDs for instrument {instrument_id}"
+        )
+
+    df["observation_id"] = df["legacy_observation_id"]
+    df.loc[numeric_ids, "observation_id"] = reported_ids[numeric_ids].astype("int64")
+    df = df.loc[~df["obs_id"].isin(ambiguous_ids)].drop_duplicates(
+        subset="observation_id"
+    )
+    if df.empty:
+        return
     df["obstime"] = Time(df["t_min"].to_numpy(), format="mjd").jd
     df["limmag"] = df["filter"].map(LSST_NOMINAL_M5).fillna(0.0)
     df["processed_fraction"] = 1.0
-    df = df.drop(columns=["t_min", "t_max"])
+    df = df.drop(columns=["t_min", "t_max", "obs_id"])
 
     from baselayer.app.models import DBSession
     from skyportal.handlers.api.observation import add_observations
@@ -176,9 +261,12 @@ def fetch_rubin_executed(instrument_id, endpoint, start_mjd, end_mjd):
     for start in range(0, len(df), _INGEST_CHUNK):
         chunk = df.iloc[start : start + _INGEST_CHUNK].reset_index(drop=True)
         try:
-            add_observations(instrument_id, chunk)
+            add_observations(instrument_id, chunk, atomic=True)
         finally:
             DBSession.remove()
+    log(
+        f"Processed {len(df)} distinct performed Rubin visits for instrument {instrument_id}"
+    )
 
 
 def fetch_rubin_queued(instrument_id, endpoint, start_date, end_date):
@@ -254,7 +342,16 @@ class RUBINMMAAPI(MMAAPI):
             start_mjd,
             end_mjd,
         )
-        IOLoop.current().run_in_executor(None, fetch_obs)
+        loop = IOLoop.current()
+
+        async def ingest():
+            try:
+                await loop.run_in_executor(None, fetch_obs)
+            except Exception as exc:
+                log(f"Rubin ingestion failed for MJD {start_mjd} to {end_mjd}: {exc}")
+                raise
+
+        loop.spawn_callback(ingest)
 
     @staticmethod
     async def queued(allocation, start_date=None, end_date=None, queues_only=False):

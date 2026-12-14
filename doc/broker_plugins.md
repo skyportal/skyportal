@@ -85,10 +85,9 @@ brokers:
   ingest_enabled: true
 ```
 
-With it disabled the service idles (it does not exit), so nothing is ever polled.
-Confirm it via `make monitor` (the `broker_ingest` entry should be `RUNNING`) and
-`log/broker_ingest.log`, which prints either `broker ingestion disabled ...` or
-`starting ingestion for broker <id> (<name>)`.
+With it disabled the service is not started, so nothing is ever polled. When it
+runs, `make monitor` lists the `broker_ingest` processes as `RUNNING` and
+`log/broker_ingest_00.log` prints `starting ingestion for broker <id> (<name>)`.
 
 `brokers.ingest_enabled` is a **config value**, not in the database, not in a
 broker's `altdata`, and not exposed via the API. A broker's `run_ingestion: true`
@@ -153,7 +152,7 @@ ingestion is consuming.
 
 - `GET/POST/PATCH/DELETE /api/brokers[/{id}]`, manage `Broker` records.
 - `GET /api/brokers/{id}/alerts`, query alerts by `objectId`, `candid`, or
-  `ra`/`dec`/`radius`. Records come back as the provider returns them, and
+  `ra`/`dec`/`radius` (at most 1 degree). Records come back as the provider returns them, and
   `jd_start`/`jd_end` apply only where the provider supports them.
 - `POST /api/brokers/{id}/alerts`, cone-search alerts around up to 100 named
   `positions` (`{name, ra, dec}`) with one `radius` of at most 60 arcsec, in a

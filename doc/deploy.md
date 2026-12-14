@@ -30,8 +30,8 @@ SKYPORTAL_UID=<uid> SKYPORTAL_GID=<gid> DOCKER_IMAGENAME=<imagename> make docker
 
 ## Starting containers
 
-Next, we deploy two containers: `web` (the SkyPortal application, which image you just built) and
-`db` (the PostgreSQL server, from the official Docker image).
+Next, we deploy three containers: `db` (the PostgreSQL server, from the official Docker image),
+`db-init` (which prepares the database, then exits) and `web` (the SkyPortal application, which image you just built).
 The database is stored and persisted in a local docker volume called `skyportal_dbdata` (see `docker volume ls`), which location is specified in the `docker-compose.yaml` file, as well as the database name, user, and password, other volume mounts, and the port mapping.
 
 To start the containers, run:
@@ -40,19 +40,9 @@ To start the containers, run:
 docker-compose up -d
 ```
 
-The application will not be accessible until the database has been initialized, which is explained in the next section.
-
 ## Initializing the database
 
-Note that by default, the SkyPortal image will run the application in production (`make run_production`, see the `CMD` directive at the end of the Dockerfile).
-
-The key behavior to note when running production mode is that the application will not create any database tables automatically (to avoid messing with production data). This means that the very first time you spin up SkyPortal using containers, the `skyportal_dbdata` volume will only have an empty database. While the `skyportal-web-1` container will start, the web application will not be accessible without an initialized database. This can easily be done manually, and the easiest way to do this is to run:
-
-To initialize an empty database, run:
-
-```
-docker exec skyportal-web-1 bash -c 'source .venv/bin/activate && FLAGS="--config=config.yaml" make db_create_tables'
-```
+`db-init` runs before `web` each time the containers start. On a new database, it creates the tables and stamps them at the latest migration. On an existing one, it applies the migrations a newer image brings, after stamping a database that was never stamped at the revision its schema matches (see [database migrations](migrations)).
 
 To load an example database, run:
 

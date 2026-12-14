@@ -30,12 +30,14 @@ const LABELS: Record<string, string> = {
   categories: "Show",
   includeCommentsFromBots: "Comments from bots",
   includeAutomaticSaves: "Automatic saves",
+  includeAutomaticUploads: "Automatic uploads",
 };
 
 const TOOLTIPS: Record<string, string> = {
   includeCommentsFromBots:
     "Bot comments are those posted programmatically using API tokens",
   includeAutomaticSaves: "Sources saved by TNS, filter auto-save or bots",
+  includeAutomaticUploads: "Spectra and photometry uploaded by TNS or bots",
 };
 
 const labelFor = (key: string) =>

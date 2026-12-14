@@ -1,0 +1,8 @@
+{% if paper_corner.ads_token or paper_corner.valency_token %}
+[program:paper_corner]
+command=/usr/bin/env python services/paper_corner/paper_corner.py %(ENV_FLAGS)s
+environment=PYTHONPATH=".",PYTHONUNBUFFERED="1"
+stdout_logfile=log/paper_corner.log
+redirect_stderr=true
+startsecs=0
+{% endif %}

@@ -22,9 +22,15 @@ import statistics
 import time
 from urllib.parse import quote, urlencode, urlsplit
 
+import arrow
 import jsonschema
+import requests
 import sqlalchemy as sa
-from skyportal_py_models.brokers import MAX_ALERT_POSITIONS_RADIUS_ARCSEC
+from skyportal_py_models.brokers import (
+    MAX_ALERT_POSITIONS_RADIUS_ARCSEC,
+    MAX_ALERT_SEARCH_RADIUS_ARCSEC,
+)
+from skyportal_py_models.observations import MAX_AIRMASS_SAMPLES
 from tornado.httpclient import AsyncHTTPClient, HTTPRequest
 from tornado.ioloop import IOLoop
 
@@ -37,11 +43,12 @@ from ..enum_types import WEBHOOK_STATUS_TYPES
 from ..models.assistant import MCPAPIReadAudit
 from ..models.photometry import PHOT_DETECTION_THRESHOLD
 from ..openapi import public_reference, search_reference
-from ..utils import sso
+from ..utils import source_code, sso
 from ..utils.app import app_worker_urls, get_app_base_url
 from ..utils.broker_alerts import summarize_alerts
 from ..utils.gcn_circulars import compute_localization_offset
 from ..utils.paper_corner import valency_search_enabled
+from ..utils.photometry import is_forced_photometry
 from ..utils.publication_review import filter_records_as_of, parse_as_of_cutoff
 from .base import BaseHandler
 
@@ -132,16 +139,19 @@ says which fields those are.
 mover, whose objectId changes almost every detection, they are somebody else's \
 history.
 
-Drafting and reviewing publication reports (GCN Circulars, TNS AstroNotes, Valency notes):
+Drafting and reviewing publication reports (GCN Circulars, TNS AstroNotes, Astronomer's Telegrams, Valency notes):
 
 - Before drafting or revising a GCN Circular, inspect other teams' reports with \
-get_gcn_circulars and get_gcn_event_extractions so you cite prior GCN numbers and \
-do not miss candidates, classifications, or vetting already reported.
-- Before concluding a source lacks redshift, classifications, or comments, inspect \
-source.duplicates and tns_info.internal_names (duplicates only lists sources saved \
-to your groups; a sparse TNS-ID record like 2025afws may have a co-located \
-survey sibling like ZTF25acgbeof carrying spectroscopic redshift, classifications, \
-and human GCN comments).
+get_gcn_circulars (pass the event's dateobs) and get_gcn_event_extractions so you \
+cite prior GCN numbers and do not miss candidates, classifications, or vetting \
+already reported. Read any circular cited by number with get_gcn_circular.
+- Before concluding a source lacks redshift, classifications, or comments, read \
+the records named in get_sources' colocated_note: a sparse TNS-ID record like \
+2025afws may have a co-located survey sibling like ZTF25acgbeof carrying \
+spectroscopic redshift, classifications, and human GCN comments.
+- Call a photometry point an alert detection only when its forced is false.
+- A draft you write yourself goes through check_publication_draft, once per \
+source, before you show it; it saves nothing.
 - Never infer a GRB letter suffix (A/B/C) from trigger ordering when aliases, \
 prior circulars, and comments do not confirm the designation; use the verified \
 trigger UTC or alias, or mark the name [confirm].
@@ -163,6 +173,12 @@ Galactic latitude, note AB mag / Milky Way extinction convention, quote \
 pre-detection upper limits for fast-rise claims, qualify photo-z peak absolute \
 magnitudes conditionally, and include a foreground dwarf nova / CV caveat when a \
 spectrum is featureless without a spectroscopic redshift.
+- Astronomer's Telegrams (review_channel='atel') must stay strictly under 4000 \
+HTML characters, use descriptive non-ALL-CAPS titles, omit author lists from the \
+body, avoid Markdown headings and forbidden HTML tags (APPLET/FRAME/HR/IMG/META), \
+report dates in fractional-day UT, and use ATel auto-link syntax (ATel #NNNNN, \
+GCN #NNNNN, ATYYYYxxx); posting stays human-triggered via \
+https://www.astronomerstelegram.org/?printform.
 - Always iterate with action='review' (with run_agentic_review=true when polishing) \
 until blocker/major findings are resolved; external publishing stays human-triggered."""
 
@@ -522,7 +538,8 @@ async def get_forced_photometry_request(handler, args):
         ),
         "classifications": _prop(
             "array",
-            'Classifications to filter on, e.g. ["Sitewide Taxonomy: Ia"]. '
+            "Classifications to filter on, each written 'taxonomy name: class', "
+            'e.g. ["Sitewide Taxonomy: Ia"]; a bare class is refused. '
             "When none match, existing_classifications lists the labels of the "
             "user's taxonomies that share a word with them.",
             items={"type": "string"},
@@ -572,6 +589,8 @@ async def get_sources(handler, args):
         data["groups_note"] = (
             "None of the user's groups saved it; other groups may have."
         )
+    if obj_id and isinstance(data, dict):
+        await _attach_colocated_records(handler, obj_id, data)
     if (
         not obj_id
         and args.get("classifications")
@@ -582,6 +601,45 @@ async def get_sources(handler, args):
             handler, args["classifications"]
         )
     return data
+
+
+async def _attach_colocated_records(handler, obj_id, source):
+    """Put the other records of the same transient on a looked-up source, and
+    say which hold what this one lacks."""
+    try:
+        found = await handler.api(
+            "GET", f"/api/sources/{quote(obj_id, safe='+')}/colocated_records"
+        )
+    except APIError:
+        return
+    records = (found or {}).get("records") or []
+    if not records:
+        return
+    source["colocated_records"] = records
+    richer = [r for r in records if r.get("is_richer")]
+    if richer:
+        source["colocated_note"] = " ".join(
+            f'{r["obj_id"]}, {r["separation_arcsec"]:.1f}" away, is very likely '
+            f"the same transient and holds {_holdings(r)}."
+            for r in richer
+        ) + (
+            " Read it with get_sources before writing that this source lacks "
+            "a redshift, classifications or comments."
+        )
+
+
+def _holdings(record):
+    held = []
+    if record.get("redshift") is not None:
+        held.append(f"redshift {record['redshift']}")
+    for key, noun in (
+        ("n_classifications", "classification"),
+        ("n_comments", "comment"),
+        ("n_photometry", "detection"),
+    ):
+        if record.get(key):
+            held.append(f"{record[key]} {noun}{'s' if record[key] != 1 else ''}")
+    return ", ".join(held) or "more data"
 
 
 def _words(label):
@@ -636,7 +694,10 @@ async def post_source(handler, args):
 @tool(
     "get_photometry",
     "Retrieve the photometry of a source. A long light curve is cut to fit the "
-    "answer, so narrow it with start_mjd, end_mjd and columns.",
+    "answer, so narrow it with start_mjd, end_mjd and columns. Each point's "
+    "forced is true for forced photometry and false otherwise: only a point "
+    "with forced false is an alert detection, and a forced-photometry "
+    "detection can sit beside an alert non-detection at the same epoch.",
     {
         "obj_id": _prop("string", "Source ID."),
         "format": _prop(
@@ -709,7 +770,11 @@ async def get_photometry(handler, args):
             after_dt=created_after_dt,
             allow_missing_timestamp=False,
         )
+    for p in points or []:
+        if isinstance(p, dict):
+            p["forced"] = is_forced_photometry(p.get("origin"))
     if columns:
+        columns = [*columns, *(["forced"] if "forced" not in columns else [])]
         return {
             "columns": columns,
             "rows": [[p.get(c) for c in columns] for p in points],
@@ -1407,17 +1472,38 @@ async def get_localization_offsets(handler, args):
     "The newest GCN Circulars, the numbered reports published through NASA's "
     "GCN, newest first: each one's number, subject, link and the GCN event it "
     "reports on. Use this, not get_gcn_events, when asked about circulars. "
-    "Only circulars about an event in SkyPortal are recorded. For the values "
+    "Give dateobs for the circulars about one event; without it the list is "
+    "the newest across all events, so an older event's circulars are not in "
+    "it. Only circulars about an event in SkyPortal are recorded; this lists "
+    "their subjects, and get_gcn_circular reads one's text. For the values "
     "parsed out of one circular, call get_gcn_event_extractions with its "
     "event's dateobs and circularId.",
     {
         "numPerPage": _prop(
             "integer", "How many circulars (default 10).", minimum=1, maximum=100
-        )
+        ),
+        "dateobs": _prop(
+            "string", "Only circulars about this event, e.g. 2025-12-05T23:39:47."
+        ),
     },
 )
 async def get_gcn_circulars(handler, args):
     return await handler.api("GET", "/api/gcn_event/circulars", query=args)
+
+
+@tool(
+    "get_gcn_circular",
+    "Read one GCN Circular stored in SkyPortal by its number: subject, the "
+    "event it reports on, submitter, publication date and full text. Use it "
+    "for any circular a comment, record or other circular cites by number. "
+    "Circulars are stored as they arrive, for events in SkyPortal; one that "
+    "is not stored cannot be read here, so quote it only from its subject "
+    "and mark its contents [confirm].",
+    {"circular_id": _prop("integer", "The circular's number, e.g. 43020.")},
+    required=("circular_id",),
+)
+async def get_gcn_circular(handler, args):
+    return await handler.api("GET", f"/api/gcn_circulars/{int(args['circular_id'])}")
 
 
 @tool(
@@ -1480,12 +1566,14 @@ def _compact_publication_response(data: dict) -> dict:
         "verification": data.get("verification"),
         "gcn_circular": data.get("gcn_circular"),
         "tns_astronote": data.get("tns_astronote"),
+        "atel": data.get("atel"),
         "circular_archetype": facts.get("circular_archetype"),
         "prior_gcn_circulars": (
             facts.get("prior_circulars") or facts.get("prior_gcn_circulars") or []
         )[:12],
         "circular_extractions": (facts.get("circular_extractions") or [])[:10],
         "prior_astronotes": (facts.get("prior_astronotes") or [])[:8],
+        "prior_atels": (facts.get("prior_atels") or [])[:8],
         "duplicate_records": (facts.get("duplicate_records") or [])[:5],
         "localization_offsets": (facts.get("localization_offsets") or [])[:6],
         "as_of": facts.get("as_of"),
@@ -1495,16 +1583,17 @@ def _compact_publication_response(data: dict) -> dict:
 
 @tool(
     "get_publication_reports",
-    "List recent Valency, TNS AstroNote, and GCN Circular drafts and published "
-    "reports along with their referee review verdicts, findings, and editable draft text.",
+    "List recent Valency, TNS AstroNote, GCN Circular, and Astronomer's Telegram "
+    "(ATel) drafts and published reports along with their referee review verdicts, "
+    "findings, and editable draft text.",
     {
         "days": _prop(
             "integer", "How many days back (default 30).", minimum=1, maximum=365
         ),
         "channel": _prop(
             "string",
-            "Filter by channel: valency, astronote, or gcn_circular.",
-            enum=["valency", "astronote", "gcn_circular"],
+            "Filter by channel: valency, astronote, gcn_circular, or atel.",
+            enum=["valency", "astronote", "gcn_circular", "atel"],
         ),
     },
 )
@@ -1546,6 +1635,47 @@ async def get_curated_references(handler, args):
 
 
 @tool(
+    "check_publication_draft",
+    "Check a draft GCN Circular or TNS AstroNote against one source's records "
+    "before showing it. Saves nothing. Reports redshifts and GRB names the "
+    "records do not support, a source called within an error circle it lies "
+    "outside, a co-located record holding data this one lacks, and a first "
+    "detection from forced photometry called an alert, each with its "
+    "severity; facts_text lists what the records do support. For a draft "
+    "about several sources, call once per source with the sentences and "
+    "table rows about that source.",
+    {
+        "obj_id": _prop("string", "The source the text is about."),
+        "title": _prop("string", "The draft's title or subject line."),
+        "text": _prop("string", "The draft's text about this source."),
+        "channel": _prop(
+            "string",
+            "What the draft is for (default gcn_circular).",
+            enum=["gcn_circular", "astronote"],
+        ),
+        "dateobs": _prop(
+            "string",
+            "The GCN event the draft reports on, so its aliases, circulars and "
+            "error circles count.",
+        ),
+        "as_of": _prop(
+            "string",
+            "ISO 8601 UTC cutoff for a historical replay: only records ingested "
+            "by then count.",
+        ),
+    },
+    required=("obj_id", "title", "text"),
+)
+async def check_publication_draft(handler, args):
+    obj_id = args.pop("obj_id")
+    return await handler.api(
+        "POST",
+        f"/api/sources/{quote(obj_id, safe='+')}/publication_report/check",
+        body=args,
+    )
+
+
+@tool(
     "draft_or_review_gcn_circular",
     "Generate, edit, or run pre-publication referee review on a GCN Circular draft "
     "for a GCN event (LVK O4 GW or IceCube neutrino). Pulls executed observations, "
@@ -1559,6 +1689,27 @@ async def get_curated_references(handler, args):
             "string",
             "'draft' to generate from facts, or 'review' to referee/revise draft_override.",
             enum=["draft", "review"],
+        ),
+        "review_channel": _prop(
+            "string",
+            "Target channel: gcn_circular (default), atel, or valency.",
+            enum=["gcn_circular", "atel", "valency"],
+        ),
+        "atel_wavebands": _prop(
+            "array",
+            "Optional ATel waveband checkboxes override when review_channel='atel'.",
+            items={"type": "string"},
+        ),
+        "atel_subjects": _prop(
+            "array",
+            "Optional ATel Object/Subject checkboxes override when review_channel='atel'.",
+            items={"type": "string"},
+        ),
+        "atel_link_url": _prop(
+            "string", "Optional Link URL highlighted at the bottom of an ATel."
+        ),
+        "atel_link_title": _prop(
+            "string", "Optional Link Title describing atel_link_url."
         ),
         "circular_archetype": _prop(
             "string",
@@ -1637,9 +1788,9 @@ async def draft_or_review_gcn_circular(handler, args):
 @tool(
     "draft_or_review_source_report",
     "Generate, edit, or run pre-publication referee review on a single-source "
-    "Valency note, TNS AstroNote, or GCN Circular draft. Persists the draft and "
-    "review verdict to /sharing_services/publication_reports and returns the "
-    "referee findings and pre-filled GCN Web Form URL. Never publishes externally.",
+    "Valency note, TNS AstroNote, GCN Circular, or Astronomer's Telegram (ATel) "
+    "draft. Persists the draft and review verdict to /sharing_services/publication_reports "
+    "and returns referee findings plus copy-ready ATel/AstroNote/GCN payloads. Never publishes externally.",
     {
         "obj_id": _prop("string", "Source ID."),
         "action": _prop(
@@ -1649,8 +1800,8 @@ async def draft_or_review_gcn_circular(handler, args):
         ),
         "review_channel": _prop(
             "string",
-            "Target channel: valency, astronote, or gcn_circular (default valency).",
-            enum=["valency", "astronote", "gcn_circular"],
+            "Target channel: valency, astronote, gcn_circular, or atel (default valency).",
+            enum=["valency", "astronote", "gcn_circular", "atel"],
         ),
         "author_notes": _prop("string", "Guidance or focus points for drafting."),
         "astronote_archetype": _prop(
@@ -1665,6 +1816,22 @@ async def draft_or_review_gcn_circular(handler, args):
         "fetch_live_tns_astronotes": _prop(
             "boolean",
             "Fetch public TNS AstroNotes linked on wis-tns.org for this object's IAU name (default false).",
+        ),
+        "atel_wavebands": _prop(
+            "array",
+            "Optional ATel waveband checkboxes override when review_channel='atel'.",
+            items={"type": "string"},
+        ),
+        "atel_subjects": _prop(
+            "array",
+            "Optional ATel Object/Subject checkboxes override when review_channel='atel'.",
+            items={"type": "string"},
+        ),
+        "atel_link_url": _prop(
+            "string", "Optional Link URL highlighted at the bottom of an ATel."
+        ),
+        "atel_link_title": _prop(
+            "string", "Optional Link Title describing atel_link_url."
         ),
         "include_curated_references": _prop(
             "boolean", "Attach curated method & class citations (default true)."
@@ -2156,7 +2323,10 @@ async def list_brokers(handler, args):
         "candid": _prop("string", "Candid of a single alert to fetch."),
         "ra": _prop("number", "RA of a positional search, in degrees."),
         "dec": _prop("number", "Declination of a positional search, in degrees."),
-        "radius": _prop("number", "Radius of a positional search."),
+        "radius": _prop(
+            "number",
+            f"Radius of a positional search, at most {MAX_ALERT_SEARCH_RADIUS_ARCSEC:g} arcsec.",
+        ),
         "radius_units": _prop(
             "string", "Units of radius: deg, arcmin or arcsec (default arcsec)."
         ),
@@ -2443,9 +2613,9 @@ async def attach_filter_to_broker(handler, args):
 
 @tool(
     "get_broker_filter",
-    "Retrieve a broker filter: its versions (fid, changelog, pipeline), which "
-    "one is active, and its auto-save settings. Omit filter_id to list the "
-    "broker's filters.",
+    "Retrieve a broker filter: its versions (fid, changelog), the pipeline of "
+    "the active one, and its auto-save settings. Compare an older version with "
+    "diff_broker_filter_versions. Omit filter_id to list the broker's filters.",
     {
         "broker_id": _prop("integer", "Broker ID."),
         "filter_id": _prop("integer", "Filter ID. Omit to list every filter."),
@@ -2460,9 +2630,34 @@ async def get_broker_filter(handler, args):
         path += f"/{filter_id}"
     record = await handler.api("GET", path, query=args)
     if filter_id is not None and isinstance(record, dict):
-        # Ingestion reads the autosave column; altdata.autoSave is never read.
-        if isinstance(record.get("altdata"), dict):
-            record["altdata"].pop("autoSave", None)
+        # Every pipeline at once outgrows the result budget, which then drops them all.
+        active = record.get("active_fid")
+        fids = []
+        for version in record.get("fv") or []:
+            if isinstance(version, dict):
+                fids.append(version.get("fid"))
+                if version.get("fid") != active:
+                    version.pop("pipeline", None)
+        record["filters"] = [
+            version
+            for version in record.get("filters") or []
+            if isinstance(version, dict) and version.get("fid") == active
+        ]
+        altdata = record.get("altdata")
+        if isinstance(altdata, dict):
+            # Ingestion reads the autosave column; altdata.autoSave is never read.
+            altdata.pop("autoSave", None)
+            altdata.pop("filters", None)
+            boom = altdata.get("boom")
+            if (
+                isinstance(boom, dict)
+                and isinstance(boom.get("versions"), dict)
+                and active in fids
+            ):
+                kept = set(fids[fids.index(active) :])
+                boom["versions"] = {
+                    fid: note for fid, note in boom["versions"].items() if fid in kept
+                }
         broker = await handler.api("GET", f"/api/brokers/{broker_id}")
         record["broker"] = {
             "name": broker.get("name"),
@@ -2550,7 +2745,10 @@ def _expr_comparisons(node, found=None):
                             if isinstance(o, str) and o.startswith("$")
                         ]
                         # Two fields of the same alert is what $expr is for.
-                        if len(fields) == 1:
+                        if (
+                            len(fields) == 1
+                            and sum(bool(_field_paths(o)) for o in operands) == 1
+                        ):
                             found.append((fields[0], op, operands))
             _expr_comparisons(value, found)
     elif isinstance(node, list):
@@ -2566,17 +2764,104 @@ def _as_query_operator(field, op, operands):
     return json.dumps({field: {op: value}})
 
 
+_ARITHMETIC = ("$subtract", "$add", "$multiply", "$divide", "$abs", "$mod")
+_ELEMENT_OPERATORS = ("$filter", "$map", "$reduce")
+# Which operand a comparison lets through when it is null.
+_NULL_PASSES_AT = {"$lt": 0, "$lte": 0, "$gt": 1, "$gte": 1}
+_REQUIRING = ("$exists", "$gt", "$gte", "$lt", "$lte", "$eq", "$in")
+
+
+def _field_paths(node):
+    if isinstance(node, str):
+        return [node[1:]] if node.startswith("$") and not node.startswith("$$") else []
+    if isinstance(node, dict):
+        node = list(node.values())
+    if isinstance(node, list):
+        return [path for item in node for path in _field_paths(item)]
+    return []
+
+
+def _expr_operand_pairs(node, in_expr=False):
+    """Every comparison inside an `$expr`, as (op, operands)."""
+    if isinstance(node, dict):
+        for key, value in node.items():
+            if in_expr and key in _COMPARISONS and isinstance(value, list):
+                if len(value) == 2:
+                    yield key, value
+            elif key not in _ELEMENT_OPERATORS:
+                yield from _expr_operand_pairs(value, in_expr or key == "$expr")
+    elif isinstance(node, list):
+        for item in node:
+            yield from _expr_operand_pairs(item, in_expr)
+
+
+def _unguarded_arithmetic(pipeline):
+    """Arithmetic on fields compared inside `$expr` so that a missing field passes.
+
+    Arithmetic on a missing field is null, and null sorts below every number:
+    `{"$lte": [{"$subtract": ["$candidate.jd", "$first_jd"]}, 6]}` keeps every
+    alert that has no first_jd. It is safe once one of its fields is required by
+    a query operator or by a comparison that a null fails.
+    """
+    required = set()
+
+    def require(node):
+        if isinstance(node, dict):
+            for key, value in node.items():
+                if (
+                    not key.startswith("$")
+                    and isinstance(value, dict)
+                    and any(
+                        op in value and value[op] is not None and value[op] is not False
+                        for op in _REQUIRING
+                    )
+                ):
+                    required.add(key)
+                require(value)
+        elif isinstance(node, list):
+            for item in node:
+                require(item)
+
+    require(pipeline)
+    pairs = list(_expr_operand_pairs(pipeline))
+    for op, operands in pairs:
+        required.update(_field_paths(operands[1 - _NULL_PASSES_AT[op]]))
+
+    found = []
+    for op, operands in pairs:
+        side = operands[_NULL_PASSES_AT[op]]
+        if (
+            isinstance(side, dict)
+            and any(key in _ARITHMETIC for key in side)
+            and "$ifNull" not in json.dumps(side)
+        ):
+            fields = _field_paths(side)
+            if fields and not required.intersection(fields):
+                found.append((fields, op, operands))
+    return found
+
+
 def _reject_expr_comparisons(pipeline):
     offenders = _expr_comparisons(pipeline)
-    if not offenders:
-        return
-    rewrites = ", ".join(_as_query_operator(*o) for o in offenders[:3])
-    raise ToolError(
-        "This pipeline compares a field inside $expr, which matches every alert "
-        "where the field is missing rather than skipping it, so the cut keeps "
-        "what it was written to exclude. Write it as a query operator instead: "
-        f"{rewrites}. Reserve $expr for comparing two fields of the same alert."
-    )
+    if offenders:
+        rewrites = ", ".join(_as_query_operator(*o) for o in offenders[:3])
+        raise ToolError(
+            "This pipeline compares a field inside $expr, which matches every alert "
+            "where the field is missing rather than skipping it, so the cut keeps "
+            "what it was written to exclude. Write it as a query operator instead: "
+            f"{rewrites}. Reserve $expr for comparing two fields of the same alert."
+        )
+    unguarded = _unguarded_arithmetic(pipeline)
+    if unguarded:
+        fields, op, _ = unguarded[0]
+        raise ToolError(
+            f"This pipeline compares arithmetic on {', '.join(fields)} with {op} "
+            "inside $expr. Where one of those fields is missing the arithmetic is "
+            f"null, which passes {op}, so the cut keeps what it was written to "
+            "exclude. Require the field that can be missing with a query operator "
+            f'in the same $match, e.g. {{"{fields[-1]}": {{"$exists": true}}}}, or '
+            "wrap it in $ifNull."
+        )
 
 
 def _iso_for_jd(jd):
@@ -2630,6 +2915,142 @@ async def convert_time(handler, args):
     }
 
 
+@tool(
+    "get_executed_observations",
+    "Read imported executed observations, including measured airmass or "
+    "estimated_airmass calculated by SkyPortal from the field center and exposure time. "
+    "Filter by UTC window and instrument name. An empty result means no imported "
+    "rows matched the query. It does not rule out exposures reported by a broker. "
+    "Rows arrive some time after the night, so when the window ends after the "
+    "instrument's latest imported row, imported_until gives that row's time and "
+    "anything later has to come from the broker alerts.",
+    {
+        "startDate": _prop("string", "Start of the observation window in ISO UTC."),
+        "endDate": _prop("string", "End of the observation window in ISO UTC."),
+        "instrumentName": _prop("string", "Exact instrument name, such as ZTF."),
+        "pageNumber": _prop("integer", "1-indexed results page.", minimum=1),
+        "numPerPage": _prop(
+            "integer", "Rows per page (default 30).", minimum=1, maximum=50
+        ),
+    },
+    required=("startDate", "endDate"),
+)
+async def get_executed_observations(handler, args):
+    data = await handler.api(
+        "GET",
+        "/api/observation",
+        query={
+            "numPerPage": 30,
+            **args,
+            "observationStatus": "executed",
+            "includeAirmassEstimates": True,
+            "sortBy": "obstime",
+        },
+    )
+    result = {
+        "totalMatches": data["totalMatches"],
+        "observations": [
+            {
+                **{
+                    key: row[key]
+                    for key in (
+                        "observation_id",
+                        "instrument_id",
+                        "obstime",
+                        "filt",
+                        "limmag",
+                        "airmass",
+                        "estimated_airmass",
+                    )
+                    if key in row
+                },
+                "field_id": (row.get("field") or {}).get("field_id"),
+            }
+            for row in data["observations"]
+        ],
+    }
+    instrument = args.get("instrumentName")
+    if not instrument:
+        return result
+    since = arrow.get(args["startDate"]).shift(days=-30)
+    latest = await handler.api(
+        "GET",
+        "/api/observation",
+        query={
+            "startDate": since.isoformat(),
+            "endDate": arrow.utcnow().isoformat(),
+            "instrumentName": instrument,
+            "numPerPage": 1,
+            "sortBy": "obstime",
+            "sortOrder": "desc",
+        },
+    )
+    if not latest["observations"]:
+        result["note"] = (
+            f"No {instrument} executed observation has been imported since "
+            f"{since.format('YYYY-MM-DD')}: take the exposures from the broker alerts."
+        )
+    elif arrow.get(latest["observations"][0]["obstime"]) < arrow.get(args["endDate"]):
+        result["imported_until"] = latest["observations"][0]["obstime"]
+        result["note"] = (
+            f"{instrument} executed observations are imported up to "
+            "imported_until; later exposures are not imported yet, so take them "
+            "from the broker alerts."
+        )
+    return result
+
+
+@tool(
+    "estimate_observation_airmass",
+    "Estimate airmass at a fixed ground-based telescope from ICRS coordinates "
+    "and observation times. Use one sample per exposure (or several positions "
+    "per wide field), taken from executed observations or broker alerts. "
+    "Planned inputs only estimate conditions at the scheduled time. Results "
+    "follow the input order. Airmass is null at or below the horizon. "
+    "Give either the telescope ID or the instrument ID from the observation "
+    "or its plan or allocation.",
+    {
+        "telescope_id": _prop("integer", "Telescope ID.", minimum=1),
+        "instrument_id": _prop("integer", "Instrument ID.", minimum=1),
+        "samples": _prop(
+            "array",
+            "Positions and times at which to estimate airmass.",
+            minItems=1,
+            maxItems=MAX_AIRMASS_SAMPLES,
+            items={
+                "type": "object",
+                "properties": {
+                    "ra": _prop(
+                        "number",
+                        "ICRS right ascension in degrees.",
+                        minimum=0,
+                        maximum=360,
+                    ),
+                    "dec": _prop(
+                        "number",
+                        "ICRS declination in degrees.",
+                        minimum=-90,
+                        maximum=90,
+                    ),
+                    "utc": _prop(
+                        "string", "ISO UTC timestamp, e.g. 2026-01-01T04:00:00Z."
+                    ),
+                    "jd": _prop(
+                        "number", "Julian Date in UTC, e.g. from a broker alert."
+                    ),
+                },
+                "required": ["ra", "dec"],
+                "oneOf": [{"required": ["utc"]}, {"required": ["jd"]}],
+                "additionalProperties": False,
+            },
+        ),
+    },
+    required=("samples",),
+)
+async def estimate_observation_airmass(handler, args):
+    return await handler.api("POST", "/api/observation/airmass", body=args)
+
+
 SORTED_PREVIEW_FIELDS = (
     "objectId",
     "candid",
@@ -2681,7 +3102,9 @@ MAX_PROBED_NIGHTS = 31
         "broker_id": _prop("integer", "Broker ID."),
         "pipeline": _prop(
             "array",
-            "The aggregation pipeline to run, as a list of stages.",
+            "The aggregation pipeline to run, as a list of stages with at least "
+            "one $match. It runs on each alert alone: $group, $unwind and "
+            "$lookup are rejected.",
             items={"type": "object"},
         ),
         "sort_by": _prop(
@@ -2712,7 +3135,7 @@ MAX_PROBED_NIGHTS = 31
             items={"type": "string"},
             maxItems=100,
         ),
-        "limit": _prop("integer", "Maximum alerts to return."),
+        "limit": _prop("integer", "Maximum alerts to return (default 50)."),
         "propose": _prop(
             "boolean",
             "Set on the preview of the pipeline you recommend: the app offers "
@@ -2738,6 +3161,7 @@ async def run_broker_filter(handler, args):
     args.pop("propose", None)
     _reject_expr_comparisons(args.get("pipeline"))
     if args.get("sort_by"):
+        args.setdefault("limit", 50)
         args["pipeline"] = _with_sorted_preview_fields(
             args.get("pipeline"), args["sort_by"]
         )
@@ -2757,6 +3181,16 @@ async def run_broker_filter(handler, args):
     result = await handler.api(
         "POST", f"/api/brokers/{broker_id}/filter/test", body=args
     )
+    if (
+        args.get("sort_by")
+        and isinstance(result, dict)
+        and len(result.get("results") or []) >= args["limit"]
+    ):
+        result["results_cut_at_limit"] = (
+            f"Only the first {args['limit']} by {args['sort_by']}: more alerts "
+            "may pass. Count them without sort_by, and do not take these as "
+            "every value a field takes in the window."
+        )
     start_jd, end_jd = args.get("start_jd"), args.get("end_jd")
     if (
         not isinstance(result, dict)
@@ -2979,6 +3413,10 @@ async def validate_broker_filter_version(handler, args):
         "filter_id": _prop("integer", "Filter ID."),
         "active_fid": _prop("string", "Version (fid) to activate."),
         "active": _prop("boolean", "Whether the filter itself is active."),
+        "autosave": _prop(
+            "boolean",
+            "Whether the alerts that pass are saved as sources to the filter's group.",
+        ),
     },
     required=("broker_id", "filter_id", "active_fid"),
     passthrough="PATCH /api/brokers/{broker_id}/filters/{filter_id}",
@@ -2988,6 +3426,8 @@ async def activate_broker_filter_version(handler, args):
     broker_id = args.pop("broker_id")
     filter_id = args.pop("filter_id")
     args.setdefault("active", True)
+    if "autosave" in args:
+        args["autoSave"] = args.pop("autosave")
     return await handler.api(
         "PATCH", f"/api/brokers/{broker_id}/filters/{filter_id}", body=args
     )
@@ -3218,6 +3658,79 @@ async def get_citing_papers(handler, args):
 async def search_skyportal_openapi(handler, args):
     document = await asyncio.to_thread(public_reference)
     return search_reference(document, args["query"], int(args.get("limit", 5)))
+
+
+_CODE_REPO = _prop(
+    "string",
+    "skyportal for the code this instance runs, boom for the latest BOOM release.",
+    enum=["skyportal", "boom"],
+)
+
+
+@tool(
+    "search_code",
+    "Search the source code of SkyPortal or BOOM, line by line, to find how "
+    "something works: what a page or the filter builder shows, how a value is "
+    "computed, what a field or a config key means. Returns matching lines with "
+    "their file and line number; read around them with read_code.",
+    {
+        "repo": _CODE_REPO,
+        "pattern": _prop(
+            "string",
+            "Regular expression or plain text, matched case-insensitively.",
+            minLength=2,
+            maxLength=200,
+        ),
+        "path": _prop(
+            "string",
+            "Only search under this file or directory, e.g. static/js/components "
+            "or src/alert.",
+        ),
+        "limit": _prop("integer", "Maximum matching lines.", minimum=1, maximum=100),
+    },
+    required=("repo", "pattern"),
+)
+async def search_code(handler, args):
+    try:
+        return await asyncio.to_thread(
+            source_code.search_code,
+            args["repo"],
+            args["pattern"],
+            args.get("path"),
+            int(args.get("limit", 30)),
+        )
+    except requests.RequestException as exc:
+        raise ToolError(f"Could not fetch the BOOM code: {exc}") from exc
+
+
+@tool(
+    "read_code",
+    "Read a file of SkyPortal or BOOM source code, with line numbers, or list "
+    "a directory. Use the paths search_code returns; an empty path lists the "
+    "top of the repository.",
+    {
+        "repo": _CODE_REPO,
+        "path": _prop("string", "File or directory path from the repository root."),
+        "start_line": _prop("integer", "First line to read.", minimum=1),
+        "line_count": _prop(
+            "integer", "Number of lines to read.", minimum=1, maximum=400
+        ),
+    },
+    required=("repo", "path"),
+)
+async def read_code(handler, args):
+    try:
+        return await asyncio.to_thread(
+            source_code.read_code,
+            args["repo"],
+            args["path"],
+            int(args.get("start_line", 1)),
+            int(args.get("line_count", 200)),
+        )
+    except FileNotFoundError as exc:
+        raise ToolError(f"{exc}; find paths with search_code.") from exc
+    except requests.RequestException as exc:
+        raise ToolError(f"Could not fetch the BOOM code: {exc}") from exc
 
 
 def _api_read_by_id(route, id_parameter, fields):

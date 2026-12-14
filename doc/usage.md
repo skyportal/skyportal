@@ -12,6 +12,21 @@ Access to resources in Skyportal is controlled in two ways:
 **Roles** are collections of _ACLs_, and are a convenient way of giving
 users the same subset of permissions.
 
+## Site announcements
+
+Open **Other → Announcements** to read recent site notices. The newest notice
+also appears in a dismissible banner for signed-in users.
+
+Users with **System admin** permission can enter a title and message, choose
+**Review announcement**, and confirm **Publish and email**. The message is
+posted in the app and queued for delivery to active, non-bot accounts with a
+valid contact email address. SkyPortal sends to each address individually.
+Site announcement emails are independent of personal notification preferences.
+
+Configure SMTP or SendGrid and run the notification queue service to deliver
+emails. The Announcements page shows pending, sent, and failed counts to
+system admins. Failed attempts are retried twice.
+
 ## Adding roles to users
 
 - User permissions can be managed on the `/users/` page (click through from profile)
@@ -89,6 +104,159 @@ status, data = api(
 
 - Classifications can be modified and deleted with the `PUT` and `DELETE` requests, respectively. These requests require the integer classification ID provided by the `GET` request. Both requests are made to the endpoint `'classification/{classification_id}'`.
 
+## Team views
+
+A team can turn on extra views for its members under **Extra views** on the
+Teams page. The annotation explorer, observation log, and 2MASS cutout
+are available while that team is active. Sources with an existing observation
+log show it whenever the viewer has access.
+
+## Exploring source annotations
+
+With the annotation explorer turned on for the active team, open
+**Sources → Annotation columns** to filter the sources saved to the team's
+groups by their fields and group-visible annotations. Choose which columns to display, save column
+presets, or export the matching rows as CSV. **Plot filtered sources** opens
+the same filter set under **Source Statistics → Annotation plots**, where you
+can choose axes, colors, and error bars. Share either URL to share its settings.
+
+## Observation logs
+
+Use **Observation Log** on a saved source to record achieved exposure, seeing,
+status, reduction details, and notes. The compact view and full-screen view
+share the same data, and the full record is available as CSV. The panel shows
+for teams that turn on the Observation log view.
+
+Each group that saves the source keeps its own log. When the source is saved to
+several groups, pick the group above the table. Members of that group with the
+Annotate permission can create and edit its log while the group saves the source.
+
+The API supports GET, POST, and PATCH at
+`/api/sources/<id>/observation_log` and PUT and DELETE on individual rows
+at `/api/sources/<id>/observation_log/<row-id>`. Pass `groupID` to choose the
+group. Without it, the API uses the first group that has a log, then the first
+group that saves the source.
+
+To import a complete log for an existing source, POST an object containing
+`import_snapshot` with the original log and `group_ids`. Each listed group gets
+its own copy of the log. Each group must be private, have data discovery and automatic admission
+disabled, and actively save the source. Each observation needs a unique row ID.
+An identical retry returns the existing logs. A snapshot that would replace the
+contents of an existing log returns HTTP 409. Check for snapshot support with
+`GET /api/sources/<id>/observation_log?capabilities=true`.
+
+To compare a historical Quality Details export to the current log, set
+`SKYPORTAL_TOKEN` and run
+
+```bash
+uv run python tools/import_observation_log.py OB190017 \
+  --host https://skyportal.example.org --input "Quality Details.csv" --dry-run
+```
+
+The importer writes a local review CSV. Remove `--dry-run` to create missing
+rows. Use `--update-existing` to replace rows whose field values differ and
+`--group-id` to choose which group's log to write.
+
+## Plotting epoch astrometry
+
+A source with a visible epoch astrometry annotation shows an **Epoch Astrometry**
+panel with RA vs Dec, RA vs time, and Dec vs time. Choose a dataset when the
+source has more than one. Each dataset keeps its own coordinate frame and
+reference point.
+
+Upload a JSON document to `POST /api/sources/<source-id>/annotations` with an
+`origin` beginning with `Epoch astrometry/` and explicit `group_ids` for the
+intended audience. For example, this synthetic dataset uses one Gaia-style
+epoch with a calculated across-scan coordinate.
+
+```json
+{
+  "origin": "Epoch astrometry/Synthetic Gaia",
+  "group_ids": [42],
+  "data": {
+    "instrument": "Synthetic Gaia",
+    "coordinate_type": "gaia_scan",
+    "coordinate_unit": "mas",
+    "time_unit": "mjd",
+    "time_scale": "TCB",
+    "ra0": 270.125,
+    "dec0": -30.25,
+    "observations": [
+      {
+        "t": 58421.2,
+        "centroid_pos_al": 1.2,
+        "centroid_pos_error_al": 0.25,
+        "calculated_pos_ac": -0.4,
+        "scan_pos_angle": 45.0
+      }
+    ]
+  }
+}
+```
+
+Supply one row per epoch or CCD measurement. Convert the time to MJD in
+the intended time scale and keep that scale in `time_scale`. For Gaia, `ra0`
+and `dec0` are the dataset's ICRS tangent point in degrees.
+SkyPortal rotates the local-plane positions and their supplied 1σ
+uncertainties using the scan angle, measured east from north. The sky plot
+uses equal scales for both offsets. The time plots show the projected
+uncertainties for the plotted coordinate. When measured `centroid_pos_ac` is
+available, it takes precedence over `calculated_pos_ac`. A supplied
+`centroid_pos_error_ac` for a measured across-scan position contributes to the
+time plot in quadrature. A calculated across-scan coordinate places the marker
+on the plot and contributes no measured uncertainty. Those epochs use open
+markers. A row with neither across-scan coordinate cannot be located on the
+sky plane. See the [Gaia epoch astrometry data model](https://gea.esac.esa.int/archive/documentation/GDR4/Gaia_archive/chap_datamodel/sec_dm_astrometry/ssec_dm_epoch_astrometry.html).
+
+For measured RA and Dec positions, use `coordinate_type` of `offset` or
+`absolute`, with `coordinate_unit` of `mas`, `arcsec`, or `deg`. The
+observation fields are `t`, `ra`, and `dec`, plus optional `ra_error` and
+`dec_error` in the same units. The panel also accepts the MNTLEAF prototype's
+`MNTLEAF_ASTROMETRY_` origins and `decimal year` epochs.
+
+### Overlaying a best-fit model
+
+Add a `model` object to the same astrometry annotation's `data`, with an
+optional `name` and at least two predicted positions at distinct epochs.
+
+```json
+{
+  "model": {
+    "name": "Synthetic fit",
+    "points": [
+      { "t": 58421.2, "ra": 1.1, "dec": 0.5 },
+      { "t": 58451.2, "ra": 1.4, "dec": 0.8 }
+    ]
+  }
+}
+```
+
+Use the dataset's epoch format, time scale and coordinate units. For Gaia,
+`ra` and `dec` are east and north offsets in mas from the same ICRS tangent
+point, already expressed in the sky plane. Supply the fitted trajectory from
+your analysis. SkyPortal connects those samples in epoch order and overlays
+the dashed curve in all three views. **Show best-fit model** controls the
+overlay without changing the measurements or their error bars.
+
+## Binning photometry in time
+
+On a source's photometry plot, use **Time bin** in the magnitude or flux view
+to combine measurements over a fixed duration. Each source, instrument,
+filter, and origin is binned separately. The plot uses an inverse-variance
+weighted mean in flux and shows the propagated one-sigma uncertainty.
+Hover over a combined point to see how many measurements contributed.
+
+When binning is on, forced photometry contributes every signed flux measurement
+with a valid uncertainty, including measurements below 3σ. ZTF points with
+different reference images are stacked separately when the reference IDs are
+available. The plot applies the detection threshold to the combined flux and
+shows a 5σ upper limit for a bin below the threshold. Upper-limit-only records
+stay at their original times.
+
+In the flux view, **Show negative flux** displays signed flux values, including
+the values of bins below the detection threshold. Choose **Off** to return to
+individual measurements. Binning changes only the plot.
+
 ## Important Makefile targets
 
 Run `make` to get a list of Makefile targets. Here are some commonly
@@ -125,3 +293,32 @@ Monitoring:
 To set up `pre-commit` for automatically reformatting Python and JavaScript changes, make sure you have installed the dev dependencies (`uv sync --inexact --group dev`, see [Developer notes](dev)) and then run `uv run pre-commit install`.
 
 `pre-commit` is run each time a new change is committed. If an error can be fixed automatically (such as a spacing issue), the tool does that automatically, and you can re-attempt the commit. Otherwise, you may have to make the change manually.
+
+## Reviewing source anomalies
+
+A deployment operator can publish an anomaly queue for a group using stored photometry.
+Run this from the repository root with the SkyPortal environment and database config.
+
+```sh
+python -m jobs.score_anomaly_review -C config.yaml \
+  --group-id 12 --author-id 34 --instrument-id 56 --band ztfr
+```
+
+Use a score author who belongs to the group. The job considers up to 500 sources
+saved to that group in the last 30 days and photometry shared directly with the
+group over the same period. Use `--days` and `--limit` to adjust the sample. A
+source needs five distinct detections in the selected instrument and band.
+The initial ranking uses the light curve's magnitude range, time span and
+change in brightness.
+
+Open the Sources link printed by the job. Reviewers with the **Annotate**
+permission can record one group decision per source in the **Anomaly review**
+column. **Interesting** raises the priority of nearby examples in feature space,
+**Routine** lowers it, and **Skip** removes the source from the queue without
+providing a training label. The next run updates the ranking and removes
+reviewed sources from the scored queue. The annotation author can delete a
+decision from the source page if the group needs to review the source again.
+
+For an ongoing queue, schedule the job to run periodically. Scores expire
+after 24 hours unless refreshed. Each group, instrument and band combination
+has its own metric and decisions.

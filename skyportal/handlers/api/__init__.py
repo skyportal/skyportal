@@ -52,6 +52,11 @@ from .broker import (
     PhotometryAlertHandler,
 )
 from .broker_apis import BrokerAPIsHandler
+from .campaign import (
+    CampaignDecisionHandler,
+    CampaignHandler,
+    CampaignPlanHandler,
+)
 from .candidate.candidate import BulkDeleteCandidatesHandler, CandidateHandler
 from .candidate.candidate_filter import CandidateFilterHandler
 from .candidate.scan_report import ScanReportHandler
@@ -74,6 +79,7 @@ from .classification import (
     ObjClassificationQueryHandler,
 )
 from .classification_queue import ClassificationQueueHandler
+from .colocated_records import SourceColocatedRecordsHandler
 from .color_mag import ObjColorMagHandler
 from .comment import CommentAttachmentHandler, CommentChannelHandler, CommentHandler
 from .comment_attachment import CommentAttachmentUpdateHandler
@@ -122,6 +128,7 @@ from .galaxy import (
 )
 from .gcn import (
     DefaultGcnTagHandler,
+    GcnCircularHandler,
     GcnEventAliasesHandler,
     GcnEventAssociationsHandler,
     GcnEventCatalogQueryHandler,
@@ -169,6 +176,17 @@ from .group import (
     ObjGroupsHandler,
 )
 from .group_admission_request import GroupAdmissionRequestHandler
+from .group_sync_link import (
+    GroupSyncLinkAcceptHandler,
+    GroupSyncLinkHandler,
+    GroupSyncLinkRejectHandler,
+    SyncLinkAcceptedHandler,
+    SyncLinkProposeHandler,
+    SyncLinkRejectedHandler,
+    SyncLinkRemovedHandler,
+    SyncPeerGroupsHandler,
+    SyncPeerHandshakeHandler,
+)
 from .group_valency import GroupValencyAnalysisHandler
 from .healpix import HealpixUpdateHandler
 from .instrument import InstrumentFieldHandler, InstrumentHandler
@@ -201,6 +219,7 @@ from .mpc import ObjMPCHandler
 from .news_feed import NewsFeedHandler
 from .obj import ObjAcknowledgmentHandler, ObjHandler, ObjPositionHandler
 from .observation import (
+    ObservationAirmassHandler,
     ObservationASCIIFileHandler,
     ObservationExternalAPIHandler,
     ObservationHandler,
@@ -228,6 +247,7 @@ from .observation_plan import (
     ObservationPlanWorldmapPlotHandler,
 )
 from .observingrun import ObservingRunBulkEditHandler, ObservingRunHandler
+from .peer_instance import PeerInstanceGroupsHandler, PeerInstanceHandler
 from .phot_stat import (
     PhotStatAggregateHandler,
     PhotStatHandler,
@@ -296,7 +316,10 @@ from .source_groups import SourceGroupsHandler
 from .source_interest import SourceInterestHandler, SourceInterestListHandler
 from .source_labels import SourceLabelsHandler
 from .source_position_search import SourcePositionSearchHandler
-from .source_publication_report import SourcePublicationReportHandler
+from .source_publication_report import (
+    SourcePublicationCheckHandler,
+    SourcePublicationReportHandler,
+)
 from .spatial_catalog import (
     SpatialCatalogASCIIFileHandler,
     SpatialCatalogContainmentHandler,
@@ -322,7 +345,7 @@ from .survey_efficiency import (
 from .sysinfo import SysInfoHandler
 from .tag import ObjTagHandler, ObjTagOptionHandler
 from .taxonomy import TaxonomyHandler
-from .team import TeamHandler
+from .team import TeamHandler, TeamImageHandler
 from .telescope import TelescopeHandler
 from .terms_of_service import TermsOfServiceHandler
 from .thumbnail import ThumbnailHandler, ThumbnailPathHandler

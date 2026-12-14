@@ -531,7 +531,7 @@ def query_broker_alerts(broker, session, accessor, user_id, params):
 
 class BrokerAlertsHandler(BaseHandler):
     @auth_or_token
-    def get(self, broker_id: int, *, query: BrokerAlertsGetQuery = None):
+    async def get(self, broker_id: int, *, query: BrokerAlertsGetQuery = None):
         """
         ---
         summary: Query broker alerts
@@ -566,13 +566,14 @@ class BrokerAlertsHandler(BaseHandler):
                     f"Broker {broker.name} does not support 'query_alerts'."
                 )
 
+            accessor = self.current_user
+            user_id = self.associated_user_object.id
             try:
-                data = query_broker_alerts(
-                    broker,
-                    session,
-                    self.current_user,
-                    self.associated_user_object.id,
-                    params,
+                data = await IOLoop.current().run_in_executor(
+                    None,
+                    lambda: query_broker_alerts(
+                        broker, session, accessor, user_id, params
+                    ),
                 )
             except NotImplementedError:
                 return self.error(

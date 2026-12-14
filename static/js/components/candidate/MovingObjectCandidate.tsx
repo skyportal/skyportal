@@ -1,4 +1,5 @@
 import Box from "@mui/material/Box";
+import Checkbox from "@mui/material/Checkbox";
 import MuiLink from "@mui/material/Link";
 import Paper from "@mui/material/Paper";
 import Typography from "@mui/material/Typography";
@@ -45,6 +46,8 @@ interface MovingObjectCandidateProps {
   filterGroups: Group[];
   index: number;
   totalMatches: number;
+  selected?: boolean;
+  onToggleSelected?: (() => void) | undefined;
 }
 
 const MovingObjectCandidate = ({
@@ -53,6 +56,8 @@ const MovingObjectCandidate = ({
   filterGroups,
   index,
   totalMatches,
+  selected = false,
+  onToggleSelected,
 }: MovingObjectCandidateProps) => {
   const isReadOnly = useIsReadOnly();
   const { data: groups } = useGetGroupsQuery();
@@ -110,6 +115,14 @@ const MovingObjectCandidate = ({
             gap: 1,
           }}
         >
+          {onToggleSelected && (
+            <Checkbox
+              size="small"
+              checked={selected}
+              onChange={onToggleSelected}
+              sx={{ p: 0.25 }}
+            />
+          )}
           <MuiLink
             href={`/source/${candidate.id}`}
             target="_blank"

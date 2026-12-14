@@ -3,6 +3,7 @@ import { describe, it, expect } from "bun:test";
 import {
   buildModelSpectrumTraces,
   describeFit,
+  fluxAxisTitle,
   formatObservedAt,
   ModelSpectrumFit,
   spectrumKey,
@@ -207,5 +208,44 @@ describe("spectrumKey", () => {
   it("is undefined without an observation time", () => {
     expect(spectrumKey("SEDM", null)).toBeUndefined();
     expect(describeFit({ id: 1 }).sourceKey).toBeUndefined();
+  });
+});
+
+describe("buildModelSpectrumTraces raw flux", () => {
+  it("scales the normalized model back to the given flux", () => {
+    const [t] = buildModelSpectrumTraces([fit()], colorOf, () => 10);
+    // normalized [0.5, 1, 1.5, null] times 10
+    expect(t.y).toEqual([5, 10, 15, null]);
+  });
+
+  it("passes the fit to the scale callback", () => {
+    const seen: any[] = [];
+    buildModelSpectrumTraces([fit()], colorOf, (f) => {
+      seen.push(f.id);
+      return 1;
+    });
+    expect(seen).toEqual([7]);
+  });
+});
+
+describe("fluxAxisTitle", () => {
+  const spectra = (...units: (string | undefined)[]) =>
+    units.map((u) => ({ units: u }));
+
+  it("is plain Flux when normalized", () => {
+    expect(fluxAxisTitle(spectra("Jy", "Jy"), false)).toBe("Flux");
+  });
+
+  it("names the shared units of raw spectra", () => {
+    expect(fluxAxisTitle(spectra("Jy", "Jy"), true)).toBe("Flux (Jy)");
+    expect(fluxAxisTitle(spectra("erg/s/cm/cm/AA"), true)).toBe(
+      "Flux (erg/s/cm/cm/AA)",
+    );
+  });
+
+  it("falls back to Flux for mixed or missing units", () => {
+    expect(fluxAxisTitle(spectra("Jy", "AB"), true)).toBe("Flux");
+    expect(fluxAxisTitle(spectra(undefined), true)).toBe("Flux");
+    expect(fluxAxisTitle([], true)).toBe("Flux");
   });
 });

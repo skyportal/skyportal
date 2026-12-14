@@ -57,6 +57,7 @@ const filterApi = skyportalApi.injectEndpoints({
 
 export const {
   useGetFiltersQuery,
+  useLazyGetFiltersQuery,
   useGetFilterQuery,
   useAddGroupFilterMutation,
   useDeleteGroupFilterMutation,

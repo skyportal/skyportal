@@ -60,11 +60,12 @@ def test_add_bad_classification(
 def test_add_and_retrieve_classification_group_id(
     taxonomy_token, classification_token, public_source, public_group
 ):
+    taxonomy_name = "test taxonomy" + str(uuid.uuid4())
     status, data = api(
         "POST",
         "taxonomy",
         data={
-            "name": "test taxonomy" + str(uuid.uuid4()),
+            "name": taxonomy_name,
             "hierarchy": taxonomy,
             "group_ids": [public_group.id],
             "provenance": f"tdtax_{__version__}",
@@ -100,6 +101,7 @@ def test_add_and_retrieve_classification_group_id(
     assert data["data"]["classification"] == "Algol"
     assert data["data"]["probability"] == 1.0
     assert data["data"]["origin"] == "SCoPe"
+    assert data["data"]["taxonomy_name"] == taxonomy_name
 
     params = {"numPerPage": 100}
 
@@ -330,11 +332,12 @@ def test_delete_classification(
 def test_obj_classifications(
     taxonomy_token, classification_token, public_source, public_group
 ):
+    taxonomy_name = "test taxonomy" + str(uuid.uuid4())
     status, data = api(
         "POST",
         "taxonomy",
         data={
-            "name": "test taxonomy" + str(uuid.uuid4()),
+            "name": taxonomy_name,
             "hierarchy": taxonomy,
             "group_ids": [public_group.id],
             "provenance": f"tdtax_{__version__}",
@@ -367,6 +370,7 @@ def test_obj_classifications(
     assert data["data"][0]["classification"] == "Algol"
     assert data["data"][0]["origin"] == "SCoPe"
     assert data["data"][0]["id"] == classification_id
+    assert data["data"][0]["taxonomy_name"] == taxonomy_name
     assert len(data["data"]) == 1
 
     status, data = api("GET", "classification/sources", token=classification_token)

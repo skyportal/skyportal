@@ -5,6 +5,7 @@ instance:
 - ``valency`` (Valency Hub research notes, GCN event reports, group digests)
 - ``astronote`` (TNS AstroNote drafts)
 - ``gcn_circular`` (GCN Circular drafts)
+- ``atel`` (Astronomer's Telegram drafts)
 - ``tns_report`` (TNS AT discovery reports)
 - ``tns_classification`` (TNS spectroscopic classification reports)
 
@@ -32,7 +33,9 @@ from typing import Any
 import arrow
 import requests
 
+from .atels import ATEL_DISALLOWED_HTML_TAGS, ATEL_MAX_CHARS, format_atel
 from .curated_references import format_curated_reference_block
+from .publication_text import normalize_ascii_typography
 
 PUBLICATION_DRAFT_PREFIX = "publication_draft:"
 
@@ -40,6 +43,7 @@ VALID_CHANNELS = (
     "valency",
     "astronote",
     "gcn_circular",
+    "atel",
     "tns_report",
     "tns_classification",
 )
@@ -65,6 +69,10 @@ _AUTHOR_YEAR_RE = re.compile(
     r"\(([A-Z][A-Za-z\-]+(?:\s+(?:et\s+al\.|&\s+[A-Z][A-Za-z\-]+))?,?\s*(?:19|20)\d{2}[a-z]?)\)"
 )
 _GRB_DESIGNATION_RE = re.compile(r"\bGRB\s*(\d{6}[A-Z])\b")
+# "first alert detection", "first alert-level detection", "first ZTF alert"
+_FIRST_ALERT_DETECTION_RE = re.compile(
+    r"\bfirst\s+(?:[\w-]+\s+){0,2}alert\b", re.IGNORECASE
+)
 _WITHIN_ERROR_REGION_RE = re.compile(
     r"\b(?:lies?|located|falls?|is|are|found|identified|detected|positioned|sits?)\s+"
     r"(?:well\s+)?(?:within|inside)\s+(?:the\s+)?(?:[A-Za-z0-9\-/\"'.%]+\s+){0,5}"
@@ -96,6 +104,14 @@ _COMPARISON_PREFIX_RE = re.compile(
 )
 _PROVISIONAL_SUFFIX_RE = re.compile(
     r"^\s*(?:\[|\()?\s*(?:confirm|tbd|unconfirmed|provisional|tentative)",
+    re.IGNORECASE,
+)
+_ATEL_FORBIDDEN_TAG_RE = re.compile(
+    r"</?(" + "|".join(ATEL_DISALLOWED_HTML_TAGS) + r")\b[^>]*>",
+    re.IGNORECASE,
+)
+_ATEL_UNLINKED_REF_RE = re.compile(
+    r"\b(ATel|GCN|IAUC|CBET)\s+(?!#)(\d{3,6})\b",
     re.IGNORECASE,
 )
 
@@ -280,6 +296,51 @@ def _strip_json_fences(raw: str) -> str:
     return text
 
 
+_INVALID_JSON_ESCAPE_RE = re.compile(r'(?<!\\)\\(?!["\\/bfnrtu])')
+_MATH_CTRL_REPAIR_RE = re.compile(r"\$[^$\n]{1,220}\$")
+_CTRL_TO_LATEX = (
+    ("\x08eta", r"\beta"),
+    ("\x08ar", r"\bar"),
+    ("\x08ig", r"\big"),
+    ("\x0crac", r"\frac"),
+    ("\x0dathrm", r"\mathrm"),
+    ("\x0dho", r"\rho"),
+    ("\x09heta", r"\theta"),
+    ("\x09au", r"\tau"),
+    ("\x09imes", r"\times"),
+    ("\x09ext", r"\text"),
+)
+
+
+def _repair_math_control_chars(obj: Any) -> Any:
+    r"""Repair LaTeX commands (e.g. \beta, \frac, \mathrm, \theta) mangled by single-escape JSON."""
+    if isinstance(obj, str):
+
+        def _fix_span(m: re.Match[str]) -> str:
+            span = m.group(0)
+            for bad, good in _CTRL_TO_LATEX:
+                span = span.replace(bad, good)
+            return span
+
+        return _MATH_CTRL_REPAIR_RE.sub(_fix_span, obj)
+    if isinstance(obj, list):
+        return [_repair_math_control_chars(item) for item in obj]
+    if isinstance(obj, dict):
+        return {k: _repair_math_control_chars(v) for k, v in obj.items()}
+    return obj
+
+
+def parse_assistant_json(raw: str) -> Any:
+    """Parse an LLM JSON response, recovering single-escaped LaTeX backslashes."""
+    cleaned = _strip_json_fences(raw)
+    try:
+        parsed = json.loads(cleaned)
+    except json.JSONDecodeError:
+        sanitized = _INVALID_JSON_ESCAPE_RE.sub(r"\\\\", cleaned)
+        parsed = json.loads(sanitized)
+    return _repair_math_control_chars(parsed)
+
+
 def _make_finding(
     severity: str,
     category: str,
@@ -311,7 +372,7 @@ def _collect_draft_text(payload: dict[str, Any]) -> str:
         for val in payload["sections"].values():
             if isinstance(val, str) and val.strip():
                 parts.append(val.strip())
-    return "\n\n".join(parts)
+    return normalize_ascii_typography("\n\n".join(parts))
 
 
 def _has_affirmative_within_error_claim(text: str) -> bool:
@@ -404,7 +465,7 @@ def run_deterministic_preflight(
     findings: list[dict[str, Any]] = []
     facts = facts or {}
 
-    if channel in ("valency", "astronote", "gcn_circular"):
+    if channel in ("valency", "astronote", "gcn_circular", "atel"):
         full_text = _collect_draft_text(payload)
         title = str(payload.get("title") or payload.get("subject") or "").strip()
         if not title:
@@ -704,6 +765,27 @@ def run_deterministic_preflight(
                     )
                 )
 
+        # A forced-photometry first detection must not be called an alert detection
+        first_det = facts.get("first_detection") or {}
+        if (
+            full_text
+            and isinstance(first_det, dict)
+            and first_det.get("forced")
+            and _FIRST_ALERT_DETECTION_RE.search(full_text)
+        ):
+            findings.append(
+                _make_finding(
+                    "major",
+                    "data_integrity",
+                    "First detection called an alert detection",
+                    f"The first detection ({first_det.get('filter')} = "
+                    f"{first_det.get('mag')} at {first_det.get('utc')}) is forced "
+                    "photometry, not an alert.",
+                    "Call it a forced-photometry detection, or quote the first "
+                    "alert detection instead.",
+                )
+            )
+
         # Ungrounded GRB designation (forbid inferring GRB YYMMDDR suffixes not in verified facts)
         if full_text and facts:
             grounded_grbs = _collect_grounded_grb_names(facts)
@@ -947,6 +1029,107 @@ def run_deterministic_preflight(
                         "Paper-style Markdown headings in TNS AstroNote",
                         "TNS AstroNotes use clean prose paragraphs rather than full-paper Markdown section headers.",
                         "Remove Markdown section headings (## Introduction / ## Discussion) for TNS submission.",
+                    )
+                )
+        elif channel == "atel":
+            # 1. Hard 4000-character body limit enforced by astronomerstelegram.org
+            raw_html = (
+                str(payload.get("body_html"))
+                if isinstance(payload.get("body_html"), str)
+                and payload["body_html"].strip()
+                else format_atel(payload, facts)["body_html"]
+            )
+            if len(raw_html) >= ATEL_MAX_CHARS:
+                findings.append(
+                    _make_finding(
+                        "blocker",
+                        "policy",
+                        f"ATel body exceeds {ATEL_MAX_CHARS}-character limit ({len(raw_html)} chars)",
+                        f"The Astronomer's Telegram requires HTML text strictly under {ATEL_MAX_CHARS} characters.",
+                        "Trim prose or move extended tables/plots to an external Optional Link URL.",
+                    )
+                )
+            # 2. Disallowed HTML tags per ATel policy (APPLET, FRAME, HR, IMG, META, etc.)
+            check_html_src = f"{full_text}\n{payload.get('body_html') or ''}"
+            bad_tags = sorted(
+                {
+                    m.group(1).upper()
+                    for m in _ATEL_FORBIDDEN_TAG_RE.finditer(check_html_src)
+                }
+            )
+            if bad_tags:
+                findings.append(
+                    _make_finding(
+                        "blocker",
+                        "policy",
+                        f"Disallowed HTML tag(s) for ATel: {', '.join(bad_tags)}",
+                        f"ATel prohibits {', '.join(bad_tags)} tags in submitted HTML.",
+                        'Remove forbidden HTML tags; use <a href="..."> links or Optional Link URL for figures.',
+                    )
+                )
+            # 3. Title style rules: no ALL CAPS, no bare object name only
+            alpha_chars = [ch for ch in title if ch.isalpha()]
+            if len(alpha_chars) >= 8 and all(ch.isupper() for ch in alpha_chars):
+                findings.append(
+                    _make_finding(
+                        "major",
+                        "policy",
+                        "ALL-CAPS ATel title",
+                        "ATel editorial style explicitly discourages ALL CAPITALS titles.",
+                        "Convert the title to standard title or sentence case.",
+                    )
+                )
+            obj_id = str(facts.get("obj_id") or "").strip()
+            tns_name = str(facts.get("tns_name") or "").strip()
+            if title and (
+                len(title.split()) < 2
+                or title.lower() in {obj_id.lower(), tns_name.lower()}
+            ):
+                findings.append(
+                    _make_finding(
+                        "major",
+                        "policy",
+                        "Non-descriptive ATel title",
+                        f"Title '{title}' only gives the source name without describing the observation.",
+                        "Write a descriptive title summarizing the instrument, observation, or classification.",
+                    )
+                )
+            # 4. Paper-style Markdown headers break ATel HTML formatting
+            if re.search(r"^\s*#{1,6}\s+\S+", full_text, re.MULTILINE):
+                findings.append(
+                    _make_finding(
+                        "major",
+                        "policy",
+                        "Markdown headings in ATel draft",
+                        "ATel expects HTML paragraphs (<p>...</p>), not Markdown # headings.",
+                        "Remove Markdown headings and organize the telegram into concise HTML paragraphs.",
+                    )
+                )
+            # 5. ATel auto-link syntax requires '#' immediately before circular/telegram numbers
+            unlinked_refs = [
+                f"{m.group(1)} {m.group(2)}"
+                for m in _ATEL_UNLINKED_REF_RE.finditer(full_text)
+            ]
+            if unlinked_refs:
+                shown = ", ".join(dict.fromkeys(unlinked_refs))
+                findings.append(
+                    _make_finding(
+                        "minor",
+                        "citation",
+                        f"Missing '#' for ATel auto-linking: {shown}",
+                        "ATel only auto-links telegrams/circulars when preceded by '#' (e.g. ATel #17123, GCN #43020).",
+                        "Insert '#' before each ATel/GCN/IAUC/CBET number (handled automatically in formatted HTML).",
+                    )
+                )
+            # 6. Typeface override tag (<font>) discouraged by ATel style guide
+            if re.search(r"<font\b", check_html_src, re.IGNORECASE):
+                findings.append(
+                    _make_finding(
+                        "minor",
+                        "policy",
+                        "HTML <font> tag overrides ATel typeface",
+                        "ATel policy asks authors not to override webpage typefaces.",
+                        "Remove <font> tags and rely on standard ATel HTML formatting.",
                     )
                 )
 
@@ -1310,7 +1493,7 @@ def review_publication(
 
         if raw_reply:
             try:
-                parsed = json.loads(_strip_json_fences(raw_reply))
+                parsed = parse_assistant_json(raw_reply)
                 if not isinstance(parsed, dict):
                     agentic_error = "Reviewer reply is not a JSON object."
                 else:
@@ -1369,7 +1552,7 @@ def review_publication(
         },
         "findings": findings,
         "auto_fixable": auto_fixable
-        and channel in ("valency", "astronote", "gcn_circular"),
+        and channel in ("valency", "astronote", "gcn_circular", "atel"),
         "revision_instructions": revision_instructions,
         "reviewed_at": datetime.now(UTC).isoformat(),
     }
@@ -1420,7 +1603,7 @@ def review_and_revise_draft(
             attempt < max_revisions
             and review["verdict"] in ("revise", "block")
             and (review["auto_fixable"] or review["verdict"] == "revise")
-            and channel in ("valency", "astronote", "gcn_circular")
+            and channel in ("valency", "astronote", "gcn_circular", "atel")
         )
         if not should_revise:
             review["revisions_applied"] = revisions_applied
@@ -1484,7 +1667,7 @@ def review_and_revise_draft(
             return current, review
 
         try:
-            revised = json.loads(_strip_json_fences(raw_rev))
+            revised = parse_assistant_json(raw_rev)
             if not isinstance(revised, dict):
                 raise ValueError("Revised draft is not a JSON object")
             if isinstance(revised.get("title"), str) and revised["title"].strip():

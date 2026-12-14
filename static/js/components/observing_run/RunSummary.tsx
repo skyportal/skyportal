@@ -292,7 +292,7 @@ const RunSummary = ({ route }: RunSummaryProps) => {
     },
     {
       field: "target_name",
-      headerName: "Target Name",
+      headerName: "Target",
       flex: 1,
       minWidth: 140,
       valueGetter: (_value: any, row: any) => row.obj?.id,
@@ -410,7 +410,8 @@ const RunSummary = ({ route }: RunSummaryProps) => {
     },
     {
       field: "rise_time_utc",
-      headerName: "Rises at (>30deg alt, UT)",
+      headerName: "Rises (UT)",
+      description: "Time the target rises above 30° altitude",
       flex: 1,
       minWidth: 150,
       type: "dateTime",
@@ -423,7 +424,8 @@ const RunSummary = ({ route }: RunSummaryProps) => {
     },
     {
       field: "set_time_utc",
-      headerName: "Sets at (<30deg alt, UT)",
+      headerName: "Sets (UT)",
+      description: "Time the target sets below 30° altitude",
       flex: 1,
       minWidth: 150,
       type: "dateTime",
@@ -443,7 +445,7 @@ const RunSummary = ({ route }: RunSummaryProps) => {
       renderCell: ({ row }: any) => (
         <Box sx={{ display: "flex", flexWrap: "wrap", gap: 0.5 }}>
           {row.accessible_group_names?.map((name: string) => (
-            <Chip label={name.substring(0, 15)} size="small" key={name} />
+            <Chip label={name} title={name} size="small" key={name} />
           ))}
         </Box>
       ),
@@ -545,6 +547,15 @@ const RunSummary = ({ route }: RunSummaryProps) => {
         autoHeight
         rows={displayRows}
         columns={columns}
+        initialState={{
+          columns: {
+            columnVisibilityModel: {
+              purpose: false,
+              created_at: false,
+              redshift: false,
+            },
+          },
+        }}
         getRowHeight={() => "auto"}
         columnBufferPx={3000}
         slots={{ toolbar: DataGridToolbar }}

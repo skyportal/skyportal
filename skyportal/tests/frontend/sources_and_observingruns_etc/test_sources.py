@@ -84,6 +84,40 @@ def test_public_source_page(page, user, public_source, public_group):
     expect(page.locator(f'//span[text()="{public_group.name}"]').first).to_be_visible()
 
 
+def test_clear_tns_name(page, user, view_only_user, public_source, super_admin_token):
+    source_api = f"sources/{public_source.id}"
+    status, _ = api(
+        "PATCH",
+        source_api,
+        token=super_admin_token,
+        data={"tns_name": "SN 2002kj", "tns_info": {"objname": "2002kj"}},
+    )
+    assert status == 200
+
+    tns_chip = page.get_by_test_id("tnsNameChip")
+
+    page.goto(f"/become_user/{view_only_user.id}")
+    page.goto(f"/source/{public_source.id}")
+    tns_chip.click()
+    expect(page.get_by_test_id("tnsLink")).to_have_attribute(
+        "href", "https://www.wis-tns.org/object/2002kj"
+    )
+    expect(page.get_by_test_id("clearTNSNameButton")).to_have_count(0)
+
+    page.goto(f"/become_user/{user.id}")
+    page.goto(f"/source/{public_source.id}")
+    tns_chip.click()
+    page.get_by_test_id("editTNSNameButton").click()
+    page.get_by_test_id("clearTNSNameButton").click()
+    page.get_by_test_id("updateTNSNameSubmitButton").click()
+    expect(tns_chip).to_have_text("None")
+
+    status, response = api("GET", source_api, token=super_admin_token)
+    assert status == 200
+    assert response["data"]["tns_name"] is None
+    assert response["data"]["tns_info"] is None
+
+
 @pytest.mark.flaky(reruns=2)
 def test_comment_username_autosuggestion(page, user, public_source):
     page.goto(f"/become_user/{user.id}")

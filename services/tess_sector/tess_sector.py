@@ -31,7 +31,6 @@ init_db(**cfg["database"])
 
 tess_cfg = cfg.get("tess", {})
 
-enabled = tess_cfg.get("enabled", False)
 instrument_name = tess_cfg.get("instrument_name", INSTRUMENT_NAME)
 interval = tess_cfg.get("interval_seconds", 3600)
 batch_size = tess_cfg.get("batch_size", 500)
@@ -43,9 +42,6 @@ bot_user_id = tess_cfg.get("bot_user_id")
 
 
 def is_configured():
-    if not enabled:
-        log("TESS sector service disabled (set tess.enabled: true to enable)")
-        return False
     missing = [
         name
         for name, value in {
@@ -148,7 +144,3 @@ if __name__ == "__main__":
             service()
     except Exception as e:
         log(f"Error starting TESS sector service: {e}")
-
-    # Idle rather than exit so supervisor doesn't restart-loop.
-    while True:
-        time.sleep(3600)

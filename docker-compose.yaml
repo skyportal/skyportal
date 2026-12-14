@@ -15,16 +15,13 @@ services:
       db-init:
         condition: service_completed_successfully
 
-  # run_production does not create tables, so initialize the schema before the
-  # app starts. create_all() is checkfirst=True, so this is a safe no-op against
-  # an already-populated database.
   db-init:
     build: .
     command:
       [
         "bash",
         "-c",
-        "source .venv/bin/activate && PYTHONPATH=. python skyportal/initial_setup.py --config=config.yaml",
+        "source .venv/bin/activate && PYTHONPATH=. python tools/docker_db_init.py --config=config.yaml",
       ]
     depends_on:
       db:

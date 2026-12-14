@@ -21,7 +21,6 @@ init_db(**cfg["database"])
 
 neofixer_cfg = cfg.get("neofixer", {})
 
-enabled = neofixer_cfg.get("enabled", False)
 endpoint = neofixer_cfg.get("endpoint")
 site = neofixer_cfg.get("site")
 interval = neofixer_cfg.get("interval_seconds", 3600)
@@ -31,9 +30,6 @@ bot_user_id = neofixer_cfg.get("bot_user_id")
 
 
 def is_configured():
-    if not enabled:
-        log("NEOFixer ingestion disabled (set neofixer.enabled: true to enable)")
-        return False
     required = {
         "neofixer.endpoint": endpoint,
         "neofixer.site": site,
@@ -82,7 +78,3 @@ if __name__ == "__main__":
             service()
     except Exception as e:
         log(f"Error starting NEOFixer service: {e}")
-
-    # Idle rather than exit so supervisor doesn't restart-loop.
-    while True:
-        time.sleep(3600)

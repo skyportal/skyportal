@@ -2,10 +2,13 @@
 
 import json
 import re
+import threading
 import time
 import uuid
 from datetime import datetime
 
+import anthropic
+import httpx2
 import requests
 import sqlalchemy as sa
 import tornado.escape
@@ -41,12 +44,15 @@ from skyportal.utils.app import app_worker_urls
 from skyportal.utils.assistant import (
     FILTER_WRITE_TOOLS,
     SERVICE_TOKEN_PREFIX,
+    anthropic_reply,
+    anthropic_request,
     assistant_endpoint_order,
     assistant_fallbacks,
     build_messages,
     chat_payload,
     condense,
     decode_json_arguments,
+    is_anthropic,
     lift_active_pipeline,
     merge_deltas,
     offered_tools,
@@ -102,6 +108,8 @@ SWITCH_ERRORS = (
     requests.exceptions.Timeout,
     requests.exceptions.ConnectionError,
     requests.exceptions.ChunkedEncodingError,
+    anthropic.APIConnectionError,
+    httpx2.TransportError,
 )
 _skipped_until = [0.0] * len(ENDPOINTS)
 
@@ -205,11 +213,8 @@ class SelectedModelUnavailable(RuntimeError):
     pass
 
 
-def stream_round(endpoint, messages, tools, budget):
+def stream_round(endpoint, messages, tools, budget, answer_only=False):
     """One streamed round from one endpoint, given up on as soon as it falls silent."""
-    headers = {"Content-Type": "application/json"}
-    if endpoint.get("api_key"):
-        headers["Authorization"] = f"Bearer {endpoint['api_key']}"
     model = endpoint.get("model") or ""
     if messages and messages[0].get("role") == "system":
         messages = [
@@ -219,10 +224,15 @@ def stream_round(endpoint, messages, tools, budget):
             },
             *messages[1:],
         ]
+    if is_anthropic(endpoint):
+        return anthropic_round(endpoint, model, messages, tools, budget, answer_only)
+    headers = {"Content-Type": "application/json"}
+    if endpoint.get("api_key"):
+        headers["Authorization"] = f"Bearer {endpoint['api_key']}"
     payload = chat_payload(
         model,
-        messages,
-        tools,
+        [{k: v for k, v in m.items() if k != "blocks"} for m in messages],
+        [] if answer_only else tools,
         THINKING,
         endpoint.get("temperature", 0),
     )
@@ -269,18 +279,58 @@ def stream_round(endpoint, messages, tools, budget):
     return {**merge_deltas(deltas), "model": model}
 
 
+def anthropic_round(endpoint, model, messages, tools, budget, answer_only):
+    deadline = time.monotonic() + budget
+    request = anthropic_request(model, messages, tools, answer_only)
+    with anthropic.Anthropic(
+        api_key=endpoint.get("api_key"),
+        timeout=min(STALL_TIMEOUT, budget),
+        max_retries=0,
+    ) as client:
+        try:
+            with client.messages.stream(**request) as stream:
+                for _ in stream:
+                    if time.monotonic() > deadline:
+                        raise RoundOutOfTime(f"no full answer within {budget:.0f}s")
+                reply = stream.get_final_message()
+        except anthropic.APIStatusError as exc:
+            log(
+                f"model refused the request: {exc.status_code} {exc.message[:600]} "
+                f"(messages={len(messages)}, tools={len(tools)})"
+            )
+            raise
+    if model in PRICES:
+        usage = reply.usage
+        record_usage(
+            model,
+            {
+                "prompt_tokens": usage.input_tokens,
+                "completion_tokens": usage.output_tokens,
+                "cache_read_tokens": usage.cache_read_input_tokens,
+                "cache_write_tokens": usage.cache_creation_input_tokens,
+            },
+        )
+    return {**anthropic_reply(reply), "model": model}
+
+
 def record_usage(model, usage):
     price = PRICES[model]
     prompt = usage.get("prompt_tokens") or 0
     completion = usage.get("completion_tokens") or 0
+    read = usage.get("cache_read_tokens") or 0
+    written = usage.get("cache_write_tokens") or 0
+    input_price = price.get("input", 0)
     with DBSession() as session:
         session.add(
             AssistantUsage(
                 model=model,
-                prompt_tokens=prompt,
+                prompt_tokens=prompt + read + written,
                 completion_tokens=completion,
                 cost=(
-                    prompt * price.get("input", 0) + completion * price.get("output", 0)
+                    prompt * input_price
+                    + read * price.get("cache_read", input_price * 0.1)
+                    + written * price.get("cache_write", input_price * 1.25)
+                    + completion * price.get("output", 0)
                 )
                 / 1e6,
             )
@@ -288,7 +338,7 @@ def record_usage(model, usage):
         session.commit()
 
 
-def chat(messages, tools, timeout=None, *, preferred_model=None):
+def chat(messages, tools, timeout=None, *, preferred_model=None, answer_only=False):
     """One chat-completions round, moved to the next endpoint if one fails."""
     deadline = time.monotonic() + (timeout or TIMEOUT)
 
@@ -300,13 +350,22 @@ def chat(messages, tools, timeout=None, *, preferred_model=None):
         if (left := remaining(deadline, floor=1.0)) is None:
             break
         try:
-            return stream_round(endpoint, messages, tools, left)
+            return stream_round(endpoint, messages, tools, left, answer_only)
         except requests.exceptions.HTTPError as exc:
             status = exc.response.status_code
             if (
                 status < 500
                 and status != 429
                 and "credit balance" not in exc.response.text
+            ):
+                raise
+            last = exc
+        except anthropic.APIStatusError as exc:
+            # An error in the middle of a stream comes on its 200 response.
+            if (
+                200 < exc.status_code < 500
+                and exc.status_code != 429
+                and "credit balance" not in exc.message
             ):
                 raise
             last = exc
@@ -392,10 +451,8 @@ def answer(
             calls_made += 1
             arguments, ok = {}, True
             try:
-                arguments = decode_json_arguments(
-                    json.loads(call["function"]["arguments"] or "{}"),
-                    parameters.get(name),
-                )
+                arguments = json.loads(call["function"]["arguments"] or "{}")
+                arguments = decode_json_arguments(arguments, parameters.get(name))
                 result = call_tool(
                     token, name, arguments, offered, context_id, min(120, left)
                 )
@@ -411,7 +468,7 @@ def answer(
                     "content": condense(
                         lift_active_pipeline(result),
                         RESULT_BUDGET,
-                        keep=("active_pipeline",),
+                        keep=("active_pipeline", "colocated_note", "colocated_records"),
                     ),
                 }
             )
@@ -427,7 +484,13 @@ def answer(
     # No tools on the last word, or the model asks for another instead of
     # answering and the reply comes back empty.
     try:
-        last = chat(messages, [], timeout=left, preferred_model=preferred_model)
+        last = chat(
+            messages,
+            tools,
+            timeout=left,
+            preferred_model=preferred_model,
+            answer_only=True,
+        )
     except SWITCH_ERRORS:
         if not trace:
             raise
@@ -681,10 +744,10 @@ def already_answered(session, message):
 
 
 def conversation_of(session, user_id, channel, up_to_id=None):
-    """The conversation as it stood when `up_to_id` was asked.
+    """The conversation up to `up_to_id`, which comes last.
 
-    Anything written afterwards, including an earlier failure's apology, is not
-    context for this answer.
+    The answers already written to earlier questions are part of it, even those
+    written after `up_to_id` was asked; questions asked after it are not.
     """
     query = sa.select(AssistantMessage).where(
         AssistantMessage.user_id == user_id,
@@ -692,11 +755,13 @@ def conversation_of(session, user_id, channel, up_to_id=None):
         if channel
         else AssistantMessage.channel.is_(None),
     )
+    order = [AssistantMessage.created_at]
     if up_to_id is not None:
-        query = query.where(AssistantMessage.id <= up_to_id)
-    messages = (
-        session.scalars(query.order_by(AssistantMessage.created_at)).unique().all()
-    )
+        query = query.where(
+            sa.or_(AssistantMessage.id <= up_to_id, AssistantMessage.system.is_(True))
+        )
+        order.insert(0, AssistantMessage.id == up_to_id)
+    messages = session.scalars(query.order_by(*order)).unique().all()
     return [
         {
             "text": message.text,
@@ -844,7 +909,26 @@ def permitted_task_query(session, query_id, bot_id, context_type, context_id):
     return query if session.scalar(target.limit(1)) is not None else None
 
 
+CHANNEL_LOCKS = {}
+
+
 def respond(message_id):
+    """Answer a message once the earlier ones of its chat have their answers."""
+    with DBSession() as session:
+        asked = session.execute(
+            sa.select(
+                AssistantMessage.user_id,
+                AssistantMessage.channel,
+                AssistantMessage.run_status,
+            ).where(AssistantMessage.id == message_id)
+        ).first()
+    if asked is None or asked.run_status is not None:
+        return answer_message(message_id)
+    with CHANNEL_LOCKS.setdefault((asked.user_id, asked.channel), threading.Lock()):
+        answer_message(message_id)
+
+
+def answer_message(message_id):
     session_context_id.set(uuid.uuid4().hex)
     try:
         with DBSession() as session:
@@ -860,7 +944,7 @@ def respond(message_id):
             notify = message.notify
             preferred_model = message.model
             task = message.run_status is not None
-            if already_answered(session, message):
+            if task and already_answered(session, message):
                 log(f"message {message_id} already has an answer; not answering twice")
                 return
             conversation = conversation_of(

@@ -1,11 +1,12 @@
 """The clauses the analysis_rerun sweep selects default analyses with."""
 
+import uuid
 from datetime import datetime
 
 import sqlalchemy as sa
 from sqlalchemy.dialects import postgresql as psql
 
-from skyportal.models import DBSession, DefaultAnalysis
+from skyportal.models import DBSession, DefaultAnalysis, ObjAnalysis
 from skyportal.models.analysis import (
     _default_analysis_gated,
     _default_analysis_rerun_blocked,
@@ -55,3 +56,34 @@ def test_an_insufficient_run_blocks_until_a_new_detection(public_obj_analysis):
     public_obj_analysis.created_at = datetime(2000, 1, 1)
     DBSession().commit()
     assert not _rerun_blocked(public_obj_analysis)
+
+
+def test_two_identical_insufficient_runs_block_a_rerun(public_obj_analysis):
+    public_obj_analysis.status = "completed"
+    public_obj_analysis.status_message = "2 detections [insufficient_data]"
+    public_obj_analysis.created_at = datetime(2000, 1, 2)
+    earlier = ObjAnalysis(
+        obj_id=public_obj_analysis.obj_id,
+        author_id=public_obj_analysis.author_id,
+        analysis_service_id=public_obj_analysis.analysis_service_id,
+        _unique_id=str(uuid.uuid4()),
+        show_parameters=False,
+        show_plots=False,
+        show_corner=False,
+        handled_by_url=public_obj_analysis.handled_by_url,
+        status="completed",
+        status_message=public_obj_analysis.status_message,
+        token=str(uuid.uuid4()),
+        created_at=datetime(2000, 1, 1),
+    )
+    DBSession().add(earlier)
+    DBSession().commit()
+    try:
+        assert _rerun_blocked(public_obj_analysis)
+
+        earlier.status_message = "1 detections [insufficient_data]"
+        DBSession().commit()
+        assert not _rerun_blocked(public_obj_analysis)
+    finally:
+        DBSession().delete(earlier)
+        DBSession().commit()

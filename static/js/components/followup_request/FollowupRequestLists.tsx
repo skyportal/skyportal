@@ -26,6 +26,11 @@ import {
 
 const isObject = (value: any) => value !== null && typeof value === "object";
 
+const dataUrlName = (value: any) =>
+  typeof value === "string" && value.startsWith("data:")
+    ? decodeURIComponent(value.match(/;name=([^;]*);/)?.[1] ?? "file")
+    : null;
+
 const DISPLAYED_COLUMNS = [
   "requester",
   "allocation",
@@ -212,8 +217,17 @@ const FollowupRequestLists = ({
           ? value.join(",")
           : value;
       },
-      renderCell: ({ value }: any) =>
-        isObject(value) ? <JsonCell data={value} /> : String(value ?? ""),
+      renderCell: ({ value }: any) => {
+        if (isObject(value)) return <JsonCell data={value} />;
+        const fileName = dataUrlName(value);
+        return fileName ? (
+          <a href={value} download={fileName}>
+            {fileName}
+          </a>
+        ) : (
+          String(value ?? "")
+        );
+      },
     });
     if (!DISPLAYED_COLUMNS.includes(headerName.toLowerCase())) {
       defaultVisibility[field] = false;

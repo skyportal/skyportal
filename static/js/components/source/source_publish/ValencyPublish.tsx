@@ -132,9 +132,10 @@ const ValencyPublish = ({
   const [result, setResult] = useState<ValencyDraftResponse | null>(null);
   const [editedDraft, setEditedDraft] = useState<ValencyDraft | null>(null);
   const [keywordsText, setKeywordsText] = useState("");
-  const [previewKind, setPreviewKind] = useState<"none" | "tex" | "toml">(
-    "none",
-  );
+  const [previewKind, setPreviewKind] = useState<
+    "none" | "tex" | "toml" | "atel"
+  >("none");
+  const [atelRef, setAtelRef] = useState("");
 
   // Direct Valency Hub CLI v1 submission state
   const [hubToken, setHubToken] = useState("");
@@ -175,6 +176,7 @@ const ValencyPublish = ({
       | "export"
       | "dry_run"
       | "publish"
+      | "record_atel"
       | "resolve_integrity",
     includeEditedDraft: boolean,
     options: { runAgenticReview?: boolean; autoRevise?: boolean } = {},
@@ -450,6 +452,25 @@ const ValencyPublish = ({
     }
   };
 
+  const handleRecordAtel = async () => {
+    if (!atelRef.trim()) return;
+    setFeedback(null);
+    try {
+      const payload = buildBasePayload("record_atel", Boolean(editedDraft));
+      payload.atel_ref = atelRef.trim();
+      const res = await runValencyAnalysis({ sourceId, payload }).unwrap();
+      setResult(res);
+      setAtelRef("");
+      setFeedback(
+        res.recorded_atel?.url
+          ? `Recorded ${res.recorded_atel.atel_label}: ${res.recorded_atel.url}`
+          : "Recorded Astronomer's Telegram.",
+      );
+    } catch {
+      // notification handled centrally
+    }
+  };
+
   const copyText = (label: string, text: string) => {
     navigator.clipboard.writeText(text);
     setFeedback(`Copied ${label} to clipboard.`);
@@ -472,7 +493,7 @@ const ValencyPublish = ({
   return (
     <div>
       <Button secondary size="small" onClick={() => setOpen(true)}>
-        <Tooltip title="Draft, review, and publish a TNS AstroNote, GCN Circular, or Valency Hub note">
+        <Tooltip title="Draft, review, and publish a TNS AstroNote, Astronomer's Telegram (ATel), GCN Circular, or Valency Hub note">
           <span>Draft Report</span>
         </Tooltip>
       </Button>
@@ -510,12 +531,14 @@ const ValencyPublish = ({
                 By default, SkyPortal scopes inputs strictly to public data in{" "}
                 <strong>{publicGroupName}</strong> (matching TNS/GCN reporting),
                 computes verified diagnostics, and drafts a publication-ready{" "}
-                <strong>TNS AstroNote</strong>, <strong>GCN Circular</strong>,
-                or <strong>Valency Hub</strong> note.
+                <strong>TNS AstroNote</strong>,{" "}
+                <strong>Astronomer&apos;s Telegram (ATel)</strong>,{" "}
+                <strong>GCN Circular</strong>, or <strong>Valency Hub</strong>{" "}
+                note.
               </Typography>
 
               <Stack direction={{ xs: "column", sm: "row" }} spacing={2}>
-                <FormControl size="small" sx={{ minWidth: 175 }}>
+                <FormControl size="small" sx={{ minWidth: 205 }}>
                   <InputLabel id="pub-channel-label">Target Channel</InputLabel>
                   <Select
                     labelId="pub-channel-label"
@@ -528,6 +551,9 @@ const ValencyPublish = ({
                     }
                   >
                     <MenuItem value="astronote">TNS AstroNote</MenuItem>
+                    <MenuItem value="atel">
+                      Astronomer&apos;s Telegram (ATel)
+                    </MenuItem>
                     <MenuItem value="gcn_circular">GCN Circular</MenuItem>
                     <MenuItem value="valency">Valency Hub Note</MenuItem>
                   </Select>
@@ -934,6 +960,8 @@ const ValencyPublish = ({
                         <CircularProgress size={18} color="inherit" />
                       ) : reviewChannel === "astronote" ? (
                         "Generate TNS AstroNote Draft"
+                      ) : reviewChannel === "atel" ? (
+                        "Generate ATel Draft"
                       ) : reviewChannel === "gcn_circular" ? (
                         "Generate GCN Circular Draft"
                       ) : (
@@ -1147,7 +1175,12 @@ const ValencyPublish = ({
               </Alert>
 
               <Box>
-                <Stack direction="row" spacing={1}>
+                <Stack
+                  direction="row"
+                  spacing={1}
+                  useFlexGap
+                  sx={{ flexWrap: "wrap" }}
+                >
                   <Button
                     secondary
                     size="small"
@@ -1171,6 +1204,44 @@ const ValencyPublish = ({
                   >
                     Open in GCN Web Form
                   </Button>
+                  {result.atel && (
+                    <>
+                      <Button
+                        secondary
+                        size="small"
+                        onClick={() =>
+                          setPreviewKind((k) =>
+                            k === "atel" ? "none" : "atel",
+                          )
+                        }
+                      >
+                        {previewKind === "atel"
+                          ? "Hide ATel HTML"
+                          : `Preview ATel (${result.atel.char_count}/${result.atel.max_chars})`}
+                      </Button>
+                      <Button
+                        secondary
+                        size="small"
+                        endIcon={<ContentCopyIcon />}
+                        onClick={() =>
+                          copyText("ATel HTML", result.atel!.copy_text)
+                        }
+                      >
+                        Copy ATel
+                      </Button>
+                      <Button
+                        secondary
+                        size="small"
+                        component="a"
+                        href={result.atel.webform_url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        endIcon={<OpenInNewIcon />}
+                      >
+                        Open ATel Post Form
+                      </Button>
+                    </>
+                  )}
                   <Button
                     secondary
                     size="small"
@@ -1196,7 +1267,11 @@ const ValencyPublish = ({
                       fontSize: "0.75rem",
                     }}
                   >
-                    {previewKind === "tex" ? result.latex : result.valency_toml}
+                    {previewKind === "tex"
+                      ? result.latex
+                      : previewKind === "atel"
+                        ? result.atel?.copy_text
+                        : result.valency_toml}
                   </Box>
                 )}
               </Box>
@@ -1450,6 +1525,67 @@ const ValencyPublish = ({
                   Valency Hub link below.
                 </Alert>
               )}
+
+              <Divider />
+
+              <Typography variant="subtitle2">
+                Post &amp; Record Astronomer&apos;s Telegram (ATel) on{" "}
+                {sourceId}
+              </Typography>
+              <Typography variant="caption" color="text.secondary">
+                Copy the formatted HTML telegram, submit with your ATel
+                credential at{" "}
+                <Link
+                  href="https://www.astronomerstelegram.org/?printform"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >
+                  astronomerstelegram.org/?printform
+                </Link>
+                , then record the assigned ATel number below.
+              </Typography>
+              <Stack direction={{ xs: "column", sm: "row" }} spacing={1}>
+                {result?.atel && (
+                  <Button
+                    secondary
+                    size="small"
+                    endIcon={<ContentCopyIcon />}
+                    onClick={() =>
+                      copyText("ATel HTML", result.atel!.copy_text)
+                    }
+                  >
+                    Copy ATel ({result.atel.char_count}/{result.atel.max_chars})
+                  </Button>
+                )}
+                <Button
+                  secondary
+                  size="small"
+                  component="a"
+                  href="https://www.astronomerstelegram.org/?printform"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  endIcon={<OpenInNewIcon />}
+                >
+                  Open ATel Form
+                </Button>
+                <TextField
+                  size="small"
+                  fullWidth
+                  label="Published ATel Number or URL"
+                  placeholder="e.g. 17123 or https://www.astronomerstelegram.org/?read=17123"
+                  value={atelRef}
+                  onChange={(e) => setAtelRef(e.target.value)}
+                />
+                <Button
+                  secondary
+                  disabled={
+                    !manageSourcesAccess || !atelRef.trim() || isRunning
+                  }
+                  onClick={handleRecordAtel}
+                >
+                  Record ATel
+                </Button>
+              </Stack>
 
               <Divider />
 

@@ -71,6 +71,7 @@
     form.addEventListener("submit", async (event) => {
       event.preventDefault();
       submit.disabled = true;
+      submit.textContent = "Submitting...";
       const body = Object.fromEntries(
         Array.from(new FormData(form).entries()).map(([k, v]) => [
           k,
@@ -97,6 +98,7 @@
         result.textContent = payload.message || "Something went wrong.";
         result.className = "applyResult error";
         submit.disabled = false;
+        submit.textContent = "Submit application";
       }
     });
   })();

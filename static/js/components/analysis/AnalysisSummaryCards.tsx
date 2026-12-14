@@ -7,7 +7,7 @@ import {
   latestSummaryCards,
   meterHistory,
   runHistory,
-  taxonomyAncestors,
+  taxonomyLookup,
 } from "./summaryCard";
 
 // Summary cards of a source: one per analysis service that returned a `summary_card`,
@@ -24,10 +24,7 @@ const AnalysisSummaryCards = ({ obj_id }: { obj_id: string }) => {
   );
   const cards = latestSummaryCards(runs);
   if (!cards.length) return null;
-  const comparison = compareModels(
-    cards,
-    taxonomyAncestors(taxonomies as any[]),
-  );
+  const comparison = compareModels(cards, taxonomyLookup(taxonomies as any[]));
   const resourceUrl = `/source/${obj_id}`;
 
   return (

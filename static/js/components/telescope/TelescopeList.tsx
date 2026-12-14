@@ -16,7 +16,7 @@ import InputAdornment from "@mui/material/InputAdornment";
 import SearchIcon from "@mui/icons-material/Search";
 import DeleteIcon from "@mui/icons-material/Delete";
 import useMediaQuery from "@mui/material/useMediaQuery";
-import { useTheme } from "@mui/material/styles";
+import { alpha, useTheme } from "@mui/material/styles";
 import { ToggleButton, ToggleButtonGroup } from "@mui/material";
 
 import { showNotification } from "baselayer/components/Notifications";
@@ -71,6 +71,9 @@ const useStyles = makeStyles()((theme) => ({
   },
   canObserveFixed: {
     backgroundColor: "#0c1445",
+    ...(theme.palette.mode === "dark" && {
+      boxShadow: `0 0 0 1px ${theme.palette.text.secondary}`,
+    }),
   },
   cannotObserveFixed: {
     backgroundColor: "#f9d71c",
@@ -95,7 +98,7 @@ const useStyles = makeStyles()((theme) => ({
   },
   date: {
     fontSize: "1rem",
-    color: "#666",
+    color: theme.palette.text.secondary,
     display: "flex",
     flexDirection: "column",
   },
@@ -203,7 +206,7 @@ const TelescopeList = () => {
               sx={{
                 borderRadius: "999px",
                 px: 0,
-                backgroundColor: "rgba(240,242,245,0.7)",
+                backgroundColor: alpha(theme.palette.background.paper, 0.7),
               }}
             >
               <ToggleButtonGroup

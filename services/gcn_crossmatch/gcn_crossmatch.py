@@ -23,13 +23,6 @@ log = make_log("gcn_crossmatch")
 config = cfg.get("gcn_crossmatch", {}) or {}
 
 
-def is_configured():
-    if not config.get("enabled", False):
-        log("GCN crossmatch is disabled, skipping")
-        return False
-    return True
-
-
 @check_loaded(logger=log)
 def service(*args, **kwargs):
     interval = float(config.get("poll_interval", 300))
@@ -48,7 +41,6 @@ def service(*args, **kwargs):
 
 if __name__ == "__main__":
     try:
-        if is_configured():
-            service()
+        service()
     except Exception as e:
         log(f"Error: {e}")

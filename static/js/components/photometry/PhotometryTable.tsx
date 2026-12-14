@@ -37,6 +37,11 @@ const DEFAULT_HIDDEN_COLUMNS = [
   "dec_unc",
   "created_at",
   "flux_corr",
+  "zp",
+  "ref_flux",
+  "ref_fluxerr",
+  "tot_flux",
+  "tot_fluxerr",
 ];
 
 const EXTINCTION_COLUMNS = ["extinction", "mag_corr", "flux_corr"];
@@ -46,6 +51,8 @@ const COLUMN_ORDER = [
   "mjd",
   "mag",
   "magerr",
+  "flux",
+  "fluxerr",
   "limiting_mag",
   "filter",
   "instrument_name",
@@ -174,6 +181,7 @@ const PhotometryTable = ({
       id: obj_id,
       params: {
         includeSuperObjsPhotometry: true,
+        format: "both",
         ...(showExtinction && { includeExtinction: true }),
         ...(magsys && { magsys }),
       },

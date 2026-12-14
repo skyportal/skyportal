@@ -2958,7 +2958,7 @@ export interface paths {
                     ra?: number | null;
                     /** @description Declination in degrees. */
                     dec?: number | null;
-                    /** @description Search radius. */
+                    /** @description Search radius, at most 3600 arcsec. */
                     radius?: number | null;
                     /** @description Units of `radius`. Defaults to arcsec. */
                     radius_units?: "deg" | "arcmin" | "arcsec" | null;
@@ -7734,7 +7734,8 @@ export interface paths {
          * Check a track against the known small bodies
          * @description Start a JPL check of whether a track is an already-known small body
          *     and return at once, since JPL takes minutes to answer. The verdict is
-         *     pushed to the requester's browser as skyportal/TRACK_KNOWN_OBJECT.
+         *     pushed to the requester's browser as skyportal/TRACK_KNOWN_OBJECT,
+         *     and kept for the track lookup when the check ran.
          */
         post: {
             parameters: {
@@ -7790,6 +7791,7 @@ export interface paths {
          *
          *     Detections the requester's streams do not cover are omitted and
          *     counted, so a partially visible track cannot pass for a short one.
+         *     The last JPL verdict on these same detections comes as known_object.
          */
         get: {
             parameters: {
@@ -8272,6 +8274,148 @@ export interface paths {
                 };
             };
         };
+        trace?: never;
+    };
+    "/api/campaign_plans/{group_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List versions of a group's coordinated observing plan */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    group_id: number;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Plan versions, most recent first */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        put?: never;
+        /**
+         * Publish a new version of a group's coordinated observing plan
+         * @description <b>Permission(s) required:</b> <em>Manage observation plans (or System admin)</em><br><br>
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    group_id: number;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["CampaignPlanInput"];
+                };
+            };
+            responses: {
+                /** @description Saved plan version */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/campaigns/event/{event_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List coordinated campaigns for an event */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    event_id: number;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Visible campaigns and their facility steps */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/campaigns/{campaign_id}/decision": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Approve or stop a coordinated campaign, or confirm a facility execution
+         * @description <b>Permission(s) required:</b> <em>Manage observation plans (or System admin)</em><br><br>
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    campaign_id: number;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["CampaignDecision"];
+                };
+            };
+            responses: {
+                /** @description Campaign decision recorded */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/api/gcn_association_rules/{rule_id}": {
@@ -9291,14 +9435,18 @@ export interface paths {
         /**
          * Get the newest GCN circulars
          * @description The newest GCN circulars recorded on events the requester can read,
-         *     highest circular number first. A circular is recorded only once it
-         *     has been matched to an event in the database.
+         *     or on one event given its dateobs, highest circular number first. A
+         *     circular is recorded only once it has been matched to an event in
+         *     the database. This lists subjects; read a circular's text with
+         *     /api/gcn_circulars/{circular_id}.
          */
         get: {
             parameters: {
                 query?: {
                     /** @description How many circulars, newest first. */
                     numPerPage?: number;
+                    /** @description Only circulars recorded on this event. */
+                    dateobs?: string | null;
                 };
                 header?: never;
                 path?: never;
@@ -9594,6 +9742,56 @@ export interface paths {
                 };
             };
         };
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/gcn_circulars/{circular_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read one GCN circular
+         * @description The full text of a circular stored in SkyPortal, with the event it
+         *     reports on. Circulars are stored as they are ingested, about events
+         *     already in the database.
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    circular_id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Success"];
+                    };
+                };
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -11654,6 +11852,213 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/groups/{group_id}/sync_links/{link_id}/accept": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Accept an incoming sync link proposal
+         * @description Group admins only. Creates the sync bot, issues its token and ships it back to the sender over the peer channel.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    group_id: number;
+                    link_id: number;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Success"];
+                    };
+                };
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/groups/{group_id}/sync_links/{link_id}/reject": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Reject an incoming sync link proposal */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    group_id: number;
+                    link_id: number;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Success"];
+                    };
+                };
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/groups/{group_id}/sync_links/{link_id})?": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List a group's sync links, or fetch one by id */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    group_id: number;
+                    link_id: number;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Success"];
+                    };
+                };
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        /**
+         * Propose an outgoing sync link to a peer group
+         * @description Group admins only. Calls the peer's /api/sync_links/propose endpoint and stores the returned remote id.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    group_id: number;
+                    link_id: number;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Success"];
+                    };
+                };
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        /**
+         * Remove a sync link
+         * @description Deletes the sender's token and expires the receiver-side bot, then best-effort notifies the peer so both sides end up removed.
+         */
+        delete: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    group_id: number;
+                    link_id: number;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Success"];
+                    };
+                };
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/groups/{group_id}": {
         parameters: {
             query?: never;
@@ -13443,7 +13848,7 @@ export interface paths {
         };
         /**
          * Get all observations
-         * @description Retrieve all observations
+         * @description Retrieve observations. With includeAirmassEstimates enabled, executed rows without measured airmass can include estimated_airmass from the field center, exposure time, and fixed ground site. Airmass sorting uses the stored values.
          */
         get: {
             parameters: {
@@ -13472,6 +13877,8 @@ export interface paths {
                     statsLogging?: boolean;
                     /** @description Boolean indicating whether to include associated GeoJSON. Defaults to false. */
                     includeGeoJSON?: boolean;
+                    /** @description Estimate missing airmass on executed observations from field centers. */
+                    includeAirmassEstimates?: boolean;
                     /** @description Whether to include queued or executed observations. Defaults to executed. */
                     observationStatus?: "executed" | "queued";
                     /** @description Page number for paginated query results. Defaults to 1. */
@@ -13597,6 +14004,57 @@ export interface paths {
                 };
             };
         };
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/observation/airmass": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Estimate geometric airmass at observation times
+         * @description Calculate airmass for supplied pointings without creating or updating observation records. Airmass is null at or below the horizon.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["ObservationAirmassPostBody"];
+                };
+            };
+            responses: {
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Success"] & {
+                            data?: components["schemas"]["ObservationAirmassResponse"];
+                        };
+                    };
+                };
+                /** @description Invalid samples or a telescope without a fixed ground site. */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -17110,6 +17568,464 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/peer_instances/{peer_id}/groups": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List a peer's groups
+         * @description Group admins only. Proxies the peer's /api/groups with the stored super-admin token; returns non-single-user groups for the link picker.
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    peer_id: number;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Success"];
+                    };
+                };
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/peer_instances/{peer_id})?": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List plugged peer instances, or fetch one by id
+         * @description Any authenticated user can read. The stored super-admin token is never returned.
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    peer_id: number;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Success"];
+                    };
+                };
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        /**
+         * Plug a new peer instance
+         * @description <b>Permission(s) required:</b> <em>System admin (or System admin)</em><br><br>Smoke-tests the peer with a System-admin-gated call before storing the credential.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    peer_id: number;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Success"];
+                    };
+                };
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        /**
+         * Remove a plugged peer instance
+         * @description <b>Permission(s) required:</b> <em>System admin (or System admin)</em><br><br>Refuses removal while any sync link still references it.
+         */
+        delete: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    peer_id: number;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Success"];
+                    };
+                };
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        options?: never;
+        head?: never;
+        /**
+         * Update a plugged peer instance
+         * @description <b>Permission(s) required:</b> <em>System admin (or System admin)</em><br><br>Re-runs the plug-time smoke test if URL or token changes.
+         */
+        patch: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    peer_id: number;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Success"];
+                    };
+                };
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        trace?: never;
+    };
+    "/api/sync_links/handshake": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Peer-only reachability + canonical URL probe
+         * @description <b>Permission(s) required:</b> <em>Sync peers (or System admin)</em><br><br>Returns this instance's canonical base URL. Used by a peer to smoke-test its stored credential at plug time and to discover the URL to match proposals against.
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Success"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sync_links/groups": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Peer-only list of this instance's groups
+         * @description <b>Permission(s) required:</b> <em>Sync peers (or System admin)</em><br><br>Returns non-single-user groups ({id, name}) for the peer's link picker. Replaces the former /api/groups call.
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Success"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sync_links/propose": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Receive a sync link proposal from a peer
+         * @description <b>Permission(s) required:</b> <em>Sync peers (or System admin)</em><br><br>Peer-triggered endpoint. Stores an incoming row and notifies every admin of the target group.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Success"];
+                    };
+                };
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sync_links/{link_id}/accepted": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Receive an acceptance notification from a peer
+         * @description <b>Permission(s) required:</b> <em>Sync peers (or System admin)</em><br><br>
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    link_id: number;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Success"];
+                    };
+                };
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sync_links/{link_id}/rejected": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Receive a rejection notification from a peer
+         * @description <b>Permission(s) required:</b> <em>Sync peers (or System admin)</em><br><br>
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    link_id: number;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Success"];
+                    };
+                };
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sync_links/{link_id}/removed": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Receive a removal notification from a peer
+         * @description <b>Permission(s) required:</b> <em>Sync peers (or System admin)</em><br><br>
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    link_id: number;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Success"];
+                    };
+                };
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/sources/{target_id}/copy_photometry": {
         parameters: {
             query?: never;
@@ -18009,7 +18925,7 @@ export interface paths {
         };
         /**
          * Objects you have scheduled that another group has too
-         * @description For every object with a follow-up request you can read, report whether a group you are not in has one as well: which instrument and which group, so the two can be reconciled before the night rather than after it. Nothing about either request's payload is returned. Answers the question a shared instance cannot otherwise answer -- is someone else about to spend their time on this?
+         * @description For every object with a follow-up request you can read, report whether a group you are not in has one as well: which instrument and which group, so the two can be reconciled before the night rather than after it, plus the ids of your requests it overlaps. Nothing about either request's payload is returned. Answers the question a shared instance cannot otherwise answer -- is someone else about to spend their time on this?
          */
         get: {
             parameters: {
@@ -18745,7 +19661,7 @@ export interface paths {
         put?: never;
         /**
          * Crossmatch an object with MPC
-         * @description Retrieve an object's status from Minor Planet Center
+         * @description Search the Minor Planet Center for a known object at this position. With mpc_name, check that designation on the MPC instead and link the object to it at once: a designation the MPC does not know is refused, and when the MPC cannot be reached it is saved unchecked with a warning.
          */
         post: {
             parameters: {
@@ -18795,13 +19711,15 @@ export interface paths {
         };
         /**
          * Get TNS info for an object
-         * @description Queue a search of TNS around an object. The search runs in the background and its status is returned with the source.
+         * @description Queue a search of TNS around an object. With tns_name, check that name on TNS instead and link the object to it at once: a name TNS does not know is refused, and when TNS cannot be reached the name is saved unchecked with a warning.
          */
         get: {
             parameters: {
                 query?: {
                     /** @description Search radius, in arcsec, around the object. Defaults to 2.0. */
                     radius?: number;
+                    /** @description TNS name to link the object to, such as SN 2024ykl. It is checked on TNS and saved at once, unchecked when TNS cannot be reached. */
+                    tns_name?: string | null;
                 };
                 header?: never;
                 path: {
@@ -24555,6 +25473,55 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/teams/{team_id}/{image}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get a team image
+         * @description Serve a logo or background image uploaded to a team
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    team_id: number;
+                    image: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "image/*": string;
+                    };
+                };
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/telescope/{telescope_id}": {
         parameters: {
             query?: never;
@@ -25312,12 +26279,12 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Retrieve status of generated, reviewed, and published Valency/AstroNote/GCN reports */
+        /** Retrieve status of generated, reviewed, and published Valency/AstroNote/GCN/ATel reports */
         get: {
             parameters: {
                 query?: {
                     days?: number;
-                    channel?: "valency" | "astronote" | "gcn_circular";
+                    channel?: "valency" | "astronote" | "gcn_circular" | "atel";
                 };
                 header?: never;
                 path?: never;
@@ -27187,6 +28154,119 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/sources/{obj_id}/publication_report/check": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Check a draft circular or AstroNote against a source's records
+         * @description Runs the deterministic pre-publication checks on a draft without
+         *     saving it or calling a model: redshifts and GRB names the records do
+         *     not support, "within" claims for a source outside an error circle, a
+         *     co-located record holding data this one lacks, and a first detection
+         *     from forced photometry called an alert. Uses every record the caller
+         *     can read.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    obj_id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Success"];
+                    };
+                };
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sources/{obj_id}/colocated_records": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get the other records of a source's transient
+         * @description Objects within 5 arcseconds of the source, saved or not, with how
+         *     many classifications, detections and comments the caller can see on
+         *     each. is_richer marks one holding a redshift, classifications or
+         *     comments this source lacks, or a much longer light curve. A TNS-named
+         *     record and the survey's own record of a transient are often separate.
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    obj_id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Success"];
+                    };
+                };
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/public/sources/{source_id}/{version_hash}///": {
         parameters: {
             query?: never;
@@ -28527,6 +29607,178 @@ export interface components {
             message?: string;
             data?: components["schemas"]["BrokerNoID"][];
         };
+        Campaign: {
+            readonly plan?: components["schemas"]["CampaignPlan"];
+            readonly group?: components["schemas"]["Group"];
+            readonly event?: components["schemas"]["GcnEvent"];
+            readonly steps?: components["schemas"]["CampaignStep"][];
+            plan_id: number;
+            group_id: number;
+            event_id: number;
+            localization_id?: number | null;
+            trigger_type: string;
+            activation: {
+                [key: string]: unknown;
+            };
+            state?: string;
+            approved_by_id?: number | null;
+            /** Format: date-time */
+            approved_at?: string | null;
+            stopped_by_id?: number | null;
+            /** Format: date-time */
+            stopped_at?: string | null;
+            stop_reason?: string | null;
+            /** @description Unique object identifier. */
+            id?: number;
+        };
+        SingleCampaign: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["Campaign"];
+        };
+        ArrayOfCampaigns: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["Campaign"][];
+        };
+        CampaignNoID: {
+            readonly plan?: components["schemas"]["CampaignPlan"];
+            readonly group?: components["schemas"]["Group"];
+            readonly event?: components["schemas"]["GcnEvent"];
+            readonly steps?: components["schemas"]["CampaignStep"][];
+            plan_id: number;
+            group_id: number;
+            event_id: number;
+            localization_id?: number | null;
+            trigger_type: string;
+            activation: {
+                [key: string]: unknown;
+            };
+            state?: string;
+            approved_by_id?: number | null;
+            /** Format: date-time */
+            approved_at?: string | null;
+            stopped_by_id?: number | null;
+            /** Format: date-time */
+            stopped_at?: string | null;
+            stop_reason?: string | null;
+        };
+        SingleCampaignNoID: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["CampaignNoID"];
+        };
+        ArrayOfCampaignNoIDs: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["CampaignNoID"][];
+        };
+        CampaignPlan: {
+            readonly group?: components["schemas"]["Group"];
+            group_id: number;
+            trigger_type: string;
+            version: number;
+            enabled: boolean;
+            definition: {
+                [key: string]: unknown;
+            };
+            /** @description Unique object identifier. */
+            id?: number;
+        };
+        SingleCampaignPlan: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["CampaignPlan"];
+        };
+        ArrayOfCampaignPlans: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["CampaignPlan"][];
+        };
+        CampaignPlanNoID: {
+            readonly group?: components["schemas"]["Group"];
+            group_id: number;
+            trigger_type: string;
+            version: number;
+            enabled: boolean;
+            definition: {
+                [key: string]: unknown;
+            };
+        };
+        SingleCampaignPlanNoID: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["CampaignPlanNoID"];
+        };
+        ArrayOfCampaignPlanNoIDs: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["CampaignPlanNoID"][];
+        };
+        CampaignStep: {
+            readonly campaign?: components["schemas"]["Campaign"];
+            readonly request?: components["schemas"]["ObservationPlanRequest"];
+            campaign_id: number;
+            key: string;
+            state?: string;
+            message?: string | null;
+            request_id?: number | null;
+            evidence?: {
+                [key: string]: unknown;
+            } | null;
+            context?: {
+                [key: string]: unknown;
+            } | null;
+            /** @description Unique object identifier. */
+            id?: number;
+        };
+        SingleCampaignStep: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["CampaignStep"];
+        };
+        ArrayOfCampaignSteps: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["CampaignStep"][];
+        };
+        CampaignStepNoID: {
+            readonly campaign?: components["schemas"]["Campaign"];
+            readonly request?: components["schemas"]["ObservationPlanRequest"];
+            campaign_id: number;
+            key: string;
+            state?: string;
+            message?: string | null;
+            request_id?: number | null;
+            evidence?: {
+                [key: string]: unknown;
+            } | null;
+            context?: {
+                [key: string]: unknown;
+            } | null;
+        };
+        SingleCampaignStepNoID: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["CampaignStepNoID"];
+        };
+        ArrayOfCampaignStepNoIDs: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["CampaignStepNoID"][];
+        };
         Candidate: {
             /** @description The Obj that passed a filter */
             readonly obj?: components["schemas"]["Obj"];
@@ -28926,6 +30178,7 @@ export interface components {
         Classification: {
             /** @description Taxonomy in which this Classification was made. */
             readonly taxonomy?: components["schemas"]["Taxonomy"];
+            readonly taxonomy_name?: string;
             /** @description The User that made this classification. */
             readonly author?: components["schemas"]["User"];
             /** @description The Classification's Obj. */
@@ -29025,6 +30278,7 @@ export interface components {
         ClassificationNoID: {
             /** @description Taxonomy in which this Classification was made. */
             readonly taxonomy?: components["schemas"]["Taxonomy"];
+            readonly taxonomy_name?: string;
             /** @description The User that made this classification. */
             readonly author?: components["schemas"]["User"];
             /** @description The Classification's Obj. */
@@ -30755,8 +32009,11 @@ export interface components {
             /** @description Name of target for observation */
             target_name?: string | null;
             processed_fraction: number;
+            processed_quadrants?: number[] | null;
             /** @description Unique object identifier. */
             id?: number;
+            /** @description Geometric estimate for rows without measured airmass. */
+            readonly estimated_airmass?: number;
         };
         SingleExecutedObservation: {
             /** @enum {string} */
@@ -30798,6 +32055,7 @@ export interface components {
             /** @description Name of target for observation */
             target_name?: string | null;
             processed_fraction: number;
+            processed_quadrants?: number[] | null;
         };
         SingleExecutedObservationNoID: {
             /** @enum {string} */
@@ -31672,6 +32930,78 @@ export interface components {
             message?: string;
             data?: components["schemas"]["GcnAssociationRuleNoID"][];
         };
+        GcnCircular: {
+            /** @description The GcnEvent this circular reports on. */
+            readonly gcnevent?: components["schemas"]["GcnEvent"];
+            /** Format: date-time */
+            dateobs: string;
+            /** @description The circular's number in GCN Circulars. */
+            circular_id: number;
+            /** @description The designation GCN assigned the circular's event, e.g. 'GRB 251205A'. */
+            event_id?: string | null;
+            /** @description The circular's subject. */
+            subject: string;
+            /** @description The circular's text. */
+            body: string;
+            /** @description Who submitted it. */
+            submitter?: string | null;
+            /**
+             * Format: date-time
+             * @description When GCN published the circular, as opposed to when this row was written.
+             */
+            published_at?: string | null;
+            /** @description The body's format, e.g. 'text/markdown'. */
+            format?: string | null;
+            /** @description Unique object identifier. */
+            id?: number;
+        };
+        SingleGcnCircular: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["GcnCircular"];
+        };
+        ArrayOfGcnCirculars: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["GcnCircular"][];
+        };
+        GcnCircularNoID: {
+            /** @description The GcnEvent this circular reports on. */
+            readonly gcnevent?: components["schemas"]["GcnEvent"];
+            /** Format: date-time */
+            dateobs: string;
+            /** @description The circular's number in GCN Circulars. */
+            circular_id: number;
+            /** @description The designation GCN assigned the circular's event, e.g. 'GRB 251205A'. */
+            event_id?: string | null;
+            /** @description The circular's subject. */
+            subject: string;
+            /** @description The circular's text. */
+            body: string;
+            /** @description Who submitted it. */
+            submitter?: string | null;
+            /**
+             * Format: date-time
+             * @description When GCN published the circular, as opposed to when this row was written.
+             */
+            published_at?: string | null;
+            /** @description The body's format, e.g. 'text/markdown'. */
+            format?: string | null;
+        };
+        SingleGcnCircularNoID: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["GcnCircularNoID"];
+        };
+        ArrayOfGcnCircularNoIDs: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["GcnCircularNoID"][];
+        };
         GcnEvent: {
             readonly groups?: components["schemas"]["Group"][];
             /** @description The user that saved this GcnEvent */
@@ -31679,6 +33009,7 @@ export interface components {
             readonly gcn_notices?: components["schemas"]["GcnNotice"][];
             readonly properties?: components["schemas"]["GcnProperty"][];
             readonly extractions?: components["schemas"]["GcnEventExtraction"][];
+            readonly circular_texts?: components["schemas"]["GcnCircular"][];
             readonly reports?: components["schemas"]["GcnReport"][];
             readonly summaries?: components["schemas"]["GcnSummary"][];
             readonly _tags?: components["schemas"]["GcnTag"][];
@@ -32173,6 +33504,7 @@ export interface components {
             readonly gcn_notices?: components["schemas"]["GcnNotice"][];
             readonly properties?: components["schemas"]["GcnProperty"][];
             readonly extractions?: components["schemas"]["GcnEventExtraction"][];
+            readonly circular_texts?: components["schemas"]["GcnCircular"][];
             readonly reports?: components["schemas"]["GcnReport"][];
             readonly summaries?: components["schemas"]["GcnSummary"][];
             readonly _tags?: components["schemas"]["GcnTag"][];
@@ -34336,6 +35668,92 @@ export interface components {
             status: "success";
             message?: string;
             data?: components["schemas"]["GroupSurveyEfficiencyForObservationsNoID"][];
+        };
+        GroupSyncLink: {
+            /** @description The local group this link belongs to. */
+            readonly group?: components["schemas"]["Group"];
+            readonly peer_instance?: components["schemas"]["PeerInstance"];
+            readonly bot_user?: components["schemas"]["User"];
+            /** @description The local group this link belongs to. */
+            group_id: number;
+            /** @description The plugged peer this link talks to. */
+            peer_instance_id: number;
+            /** @description 'outgoing' on the sender side, 'incoming' on the partner side. */
+            direction: string;
+            /** @description Link lifecycle: pending_outgoing | pending_incoming | active | rejected | removed. */
+            state: string;
+            /** @description Which record types this link carries. */
+            data_types: string[];
+            /** @description What the sender said when proposing the link. */
+            message?: string | null;
+            /** @description The paired group's local ID on the peer instance (no FK, cross-DB). */
+            partner_group_id: number;
+            /** @description Cached display name of the paired group; populated at link setup. */
+            partner_group_name?: string | null;
+            /** @description The paired GroupSyncLink row's ID on the peer, once known. */
+            remote_link_id?: number | null;
+            /** @description Bot token on the partner, used by the sync service to write there. */
+            _bot_token?: string | null;
+            /** @description The sync bot account created on this instance for the sender to write under. */
+            bot_user_id?: number | null;
+            /** @description Why the link was rejected, if any. */
+            rejection_reason?: string | null;
+            /** @description Unique object identifier. */
+            id?: number;
+        };
+        SingleGroupSyncLink: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["GroupSyncLink"];
+        };
+        ArrayOfGroupSyncLinks: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["GroupSyncLink"][];
+        };
+        GroupSyncLinkNoID: {
+            /** @description The local group this link belongs to. */
+            readonly group?: components["schemas"]["Group"];
+            readonly peer_instance?: components["schemas"]["PeerInstance"];
+            readonly bot_user?: components["schemas"]["User"];
+            /** @description The local group this link belongs to. */
+            group_id: number;
+            /** @description The plugged peer this link talks to. */
+            peer_instance_id: number;
+            /** @description 'outgoing' on the sender side, 'incoming' on the partner side. */
+            direction: string;
+            /** @description Link lifecycle: pending_outgoing | pending_incoming | active | rejected | removed. */
+            state: string;
+            /** @description Which record types this link carries. */
+            data_types: string[];
+            /** @description What the sender said when proposing the link. */
+            message?: string | null;
+            /** @description The paired group's local ID on the peer instance (no FK, cross-DB). */
+            partner_group_id: number;
+            /** @description Cached display name of the paired group; populated at link setup. */
+            partner_group_name?: string | null;
+            /** @description The paired GroupSyncLink row's ID on the peer, once known. */
+            remote_link_id?: number | null;
+            /** @description Bot token on the partner, used by the sync service to write there. */
+            _bot_token?: string | null;
+            /** @description The sync bot account created on this instance for the sender to write under. */
+            bot_user_id?: number | null;
+            /** @description Why the link was rejected, if any. */
+            rejection_reason?: string | null;
+        };
+        SingleGroupSyncLinkNoID: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["GroupSyncLinkNoID"];
+        };
+        ArrayOfGroupSyncLinkNoIDs: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["GroupSyncLinkNoID"][];
         };
         GroupTaxonomy: {
             readonly group?: components["schemas"]["Group"];
@@ -39486,6 +40904,48 @@ export interface components {
             message?: string;
             data?: components["schemas"]["PartialNoID"][];
         };
+        PeerInstance: {
+            /** @description Free-form label for the peer, shown in the interface. Peers are identified by `url`, not by this name, and it is not checked against copy-marker prefixes. */
+            name: string;
+            /** @description Canonical base URL of the peer SkyPortal (as reported by its own ``get_app_base_url`` at plug time). Used to identify a peer when it calls back, so it must be unique. */
+            url: string;
+            /** @description Token issued on the peer with the 'Sync peers' ACL (stored encrypted). */
+            _peer_token: string;
+            /** @description Unique object identifier. */
+            id?: number;
+        };
+        SinglePeerInstance: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["PeerInstance"];
+        };
+        ArrayOfPeerInstances: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["PeerInstance"][];
+        };
+        PeerInstanceNoID: {
+            /** @description Free-form label for the peer, shown in the interface. Peers are identified by `url`, not by this name, and it is not checked against copy-marker prefixes. */
+            name: string;
+            /** @description Canonical base URL of the peer SkyPortal (as reported by its own ``get_app_base_url`` at plug time). Used to identify a peer when it calls back, so it must be unique. */
+            url: string;
+            /** @description Token issued on the peer with the 'Sync peers' ACL (stored encrypted). */
+            _peer_token: string;
+        };
+        SinglePeerInstanceNoID: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["PeerInstanceNoID"];
+        };
+        ArrayOfPeerInstanceNoIDs: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["PeerInstanceNoID"][];
+        };
         PhotFluxFlexible: {
             /** @description MJD of the observation(s). Can be a given as a scalar or a 1D list. If a scalar, will be broadcast to all values given as lists. Null values not allowed. */
             mjd: number | number[];
@@ -39529,6 +40989,8 @@ export interface components {
             fluxerr: number | number[];
             /** @description Magnitude zeropoint, given by `zp` in the equation `m = -2.5 log10(flux) + zp`. `m` is the magnitude of the object in the magnitude system `magsys`. Can be given as a scalar or a 1D list. Null values not allowed. */
             zp: number | number[];
+            /** @description Optional limiting magnitude reported by the survey in the magnitude system `magsys`. Can be a scalar or a 1D list. */
+            limiting_mag?: number | number[];
             /** @description Flux of the reference image in counts. Can be given as a scalar or a 1D list. If a scalar, will be broadcast to all values given as lists. Null values allowed if no reference is given. */
             ref_flux?: number | number[];
             /** @description Gaussian error on the reference flux in counts. Can be given as a scalar or a 1D list. If a scalar, will be broadcast to all values given as lists. Null values allowed. */
@@ -42148,6 +43610,94 @@ export interface components {
             message?: string;
             data?: components["schemas"]["ShiftUserNoID"][];
         };
+        SiteAnnouncement: {
+            /** Format: uuid */
+            request_id: string;
+            author_id?: number | null;
+            title: string;
+            message: string;
+            /** @description Unique object identifier. */
+            id?: number;
+        };
+        SingleSiteAnnouncement: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["SiteAnnouncement"];
+        };
+        ArrayOfSiteAnnouncements: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["SiteAnnouncement"][];
+        };
+        SiteAnnouncementEmail: {
+            announcement_id: number;
+            recipient: string;
+            attempts?: number;
+            /** Format: date-time */
+            next_attempt_at?: string;
+            /** Format: date-time */
+            sent_at?: string | null;
+            /** Format: date-time */
+            failed_at?: string | null;
+            /** @description Unique object identifier. */
+            id?: number;
+        };
+        SingleSiteAnnouncementEmail: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["SiteAnnouncementEmail"];
+        };
+        ArrayOfSiteAnnouncementEmails: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["SiteAnnouncementEmail"][];
+        };
+        SiteAnnouncementEmailNoID: {
+            announcement_id: number;
+            recipient: string;
+            attempts?: number;
+            /** Format: date-time */
+            next_attempt_at?: string;
+            /** Format: date-time */
+            sent_at?: string | null;
+            /** Format: date-time */
+            failed_at?: string | null;
+        };
+        SingleSiteAnnouncementEmailNoID: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["SiteAnnouncementEmailNoID"];
+        };
+        ArrayOfSiteAnnouncementEmailNoIDs: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["SiteAnnouncementEmailNoID"][];
+        };
+        SiteAnnouncementNoID: {
+            /** Format: uuid */
+            request_id: string;
+            author_id?: number | null;
+            title: string;
+            message: string;
+        };
+        SingleSiteAnnouncementNoID: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["SiteAnnouncementNoID"];
+        };
+        ArrayOfSiteAnnouncementNoIDs: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["SiteAnnouncementNoID"][];
+        };
         SourceInterest: {
             /** @description The Obj the record relates to. */
             readonly obj?: components["schemas"]["Obj"];
@@ -43838,6 +45388,8 @@ export interface components {
             logo_url?: string | null;
             /** @description URL of a background image for this team. */
             background_url?: string | null;
+            /** @description Optional views shown while this team is active. */
+            features?: string[];
             /** @description Unique object identifier. */
             id?: number;
         };
@@ -43869,6 +45421,8 @@ export interface components {
             logo_url?: string | null;
             /** @description URL of a background image for this team. */
             background_url?: string | null;
+            /** @description Optional views shown while this team is active. */
+            features?: string[];
         };
         SingleTeamNoID: {
             /** @enum {string} */
@@ -44325,6 +45879,56 @@ export interface components {
             status: "success";
             message?: string;
             data?: components["schemas"]["TopicSubscriptionNoID"][];
+        };
+        TrackKnownObjectCheck: {
+            broker_id: number;
+            survey: string;
+            track_id: string;
+            /** @description Detections the verdict was computed from. */
+            candids: {
+                [key: string]: unknown;
+            };
+            verdict: {
+                [key: string]: unknown;
+            };
+            /** @description Unique object identifier. */
+            id?: number;
+        };
+        SingleTrackKnownObjectCheck: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["TrackKnownObjectCheck"];
+        };
+        ArrayOfTrackKnownObjectChecks: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["TrackKnownObjectCheck"][];
+        };
+        TrackKnownObjectCheckNoID: {
+            broker_id: number;
+            survey: string;
+            track_id: string;
+            /** @description Detections the verdict was computed from. */
+            candids: {
+                [key: string]: unknown;
+            };
+            verdict: {
+                [key: string]: unknown;
+            };
+        };
+        SingleTrackKnownObjectCheckNoID: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["TrackKnownObjectCheckNoID"];
+        };
+        ArrayOfTrackKnownObjectCheckNoIDs: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["TrackKnownObjectCheckNoID"][];
         };
         User: {
             readonly roles?: components["schemas"]["Role"][];
@@ -48258,6 +49862,118 @@ export interface components {
              */
             explanation: string | null;
         };
+        /** CampaignStepInput */
+        CampaignStepInput: {
+            /** Key */
+            key: string;
+            /** Phase */
+            phase: string;
+            /** Allocation Id */
+            allocation_id: number;
+            /** Start Minute */
+            start_minute: number;
+            /** End Minute */
+            end_minute: number;
+            /** Payload */
+            payload: {
+                [key: string]: unknown;
+            };
+            /**
+             * Auto Send
+             * @default false
+             */
+            auto_send: boolean;
+            /**
+             * Counterpart
+             * @default null
+             * @enum {string|null}
+             */
+            counterpart: "candidate" | "confirmed" | null;
+            /**
+             * Check Observability
+             * @default false
+             */
+            check_observability: boolean;
+            /**
+             * Start After
+             * @default null
+             */
+            start_after: string | null;
+            /**
+             * Cancel If Observed
+             * @default null
+             */
+            cancel_if_observed: string | null;
+            /**
+             * Fallback For
+             * @default null
+             */
+            fallback_for: string | null;
+        };
+        /** GwTriggerCriteria */
+        GwTriggerCriteria: {
+            /**
+             * Max Area Deg2
+             * @default 300
+             */
+            max_area_deg2: number;
+            /**
+             * Max Distance Mpc
+             * @default 300
+             */
+            max_distance_mpc: number | null;
+            /**
+             * Min Has Ns
+             * @default 0.5
+             */
+            min_has_ns: number;
+            /**
+             * Require Grb
+             * @default false
+             */
+            require_grb: boolean;
+            /**
+             * Require Broker Match
+             * @default false
+             */
+            require_broker_match: boolean;
+        };
+        /** CampaignPlanInput */
+        CampaignPlanInput: {
+            /** Group Id */
+            group_id: number;
+            /**
+             * Enabled
+             * @default true
+             */
+            enabled: boolean;
+            /**
+             * Trigger Type
+             * @default gw
+             * @constant
+             */
+            trigger_type: "gw";
+            criteria?: components["schemas"]["GwTriggerCriteria"];
+            /** Broker Filter Ids */
+            broker_filter_ids?: number[];
+            /** Steps */
+            steps?: components["schemas"]["CampaignStepInput"][];
+        };
+        /** CampaignDecision */
+        CampaignDecision: {
+            /**
+             * Action
+             * @enum {string}
+             */
+            action: "approve" | "stop" | "confirm_execution";
+            /**
+             * Step
+             * @default null
+             */
+            step: string | null;
+            /** Observation Ids */
+            observation_ids?: number[];
+        };
         /**
          * GcnAssociationRuleBody
          * @description One group's cut for a pair of messengers.
@@ -50140,6 +51856,70 @@ export interface components {
             observationData?: {
                 [key: string]: unknown;
             } | null;
+        };
+        /** ObservationAirmassSample */
+        ObservationAirmassSample: {
+            /**
+             * Ra
+             * @description ICRS right ascension in degrees.
+             */
+            ra: number;
+            /**
+             * Dec
+             * @description ICRS declination in degrees.
+             */
+            dec: number;
+            /**
+             * Utc
+             * @description ISO UTC observation timestamp.
+             * @default null
+             */
+            utc: string | null;
+            /**
+             * Jd
+             * @description UTC Julian Date.
+             * @default null
+             */
+            jd: number | null;
+        };
+        /** ObservationAirmassPostBody */
+        ObservationAirmassPostBody: {
+            /**
+             * Telescope Id
+             * @default null
+             */
+            telescope_id: number | null;
+            /**
+             * Instrument Id
+             * @default null
+             */
+            instrument_id: number | null;
+            /** Samples */
+            samples: components["schemas"]["ObservationAirmassSample"][];
+        };
+        /** ObservationAirmassEstimate */
+        ObservationAirmassEstimate: {
+            /** Ra */
+            ra: number;
+            /** Dec */
+            dec: number;
+            /** Utc */
+            utc: string;
+            /** Altitude Deg */
+            altitude_deg: number;
+            /** Airmass */
+            airmass: number | null;
+        };
+        /** ObservationAirmassResponse */
+        ObservationAirmassResponse: {
+            /** Telescope Id */
+            telescope_id: number;
+            /** Telescope */
+            telescope: string;
+            /** Method */
+            method: string;
+            /** Samples */
+            samples: components["schemas"]["ObservationAirmassEstimate"][];
         };
         /**
          * ObservationASCIIFilePostBody
@@ -52721,6 +54501,12 @@ export interface components {
              * @default 1
              */
             search_radius: number;
+            /**
+             * Mpc Name
+             * @description MPC designation to link the object to, such as 2010 RR154, instead of searching. It is checked on the MPC and saved at once, unchecked when the MPC cannot be reached.
+             * @default null
+             */
+            mpc_name: string | null;
         };
         /**
          * ALMAQueryBody
@@ -55242,6 +57028,12 @@ export interface components {
              */
             background_url: string | null;
             /**
+             * Features
+             * @description Optional views shown while the team is active.
+             * @default null
+             */
+            features: ("annotation_explorer" | "observation_log" | "2mass")[] | null;
+            /**
              * Group Ids
              * @description IDs of the groups making up the team. The current user must be an admin of each group added to the team.
              */
@@ -55305,6 +57097,12 @@ export interface components {
              * @default null
              */
             background_url: string | null;
+            /**
+             * Features
+             * @description Optional views shown while the team is active.
+             * @default null
+             */
+            features: ("annotation_explorer" | "observation_log" | "2mass")[] | null;
             /**
              * Group Ids
              * @description When provided, replaces the team's groups; the user must be an admin of each group added or removed.

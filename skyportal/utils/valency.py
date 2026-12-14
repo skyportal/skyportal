@@ -27,6 +27,7 @@ from baselayer.log import make_log
 
 from .assistant import chat_payload
 from .astronotes import extract_tns_astronote_context
+from .atels import extract_atel_context
 from .cosmology import establish_cosmology
 from .curated_references import (
     format_curated_reference_block,
@@ -35,6 +36,8 @@ from .curated_references import (
     select_curated_references,
 )
 from .gcn_circulars import compute_localization_offset
+from .photometry import is_forced_photometry
+from .publication_text import normalize_ascii_typography
 from .transient_diagnostics import (
     TDE_COMPARISON_SAMPLE,
     _extinction_a_over_ebv,
@@ -153,10 +156,10 @@ _VALENCY_ID_RE = re.compile(
     r"(?:https?://hub\.valency\.io/works/|vlnc:)?(W_[2-9a-hjkmnp-z]{8})(?:_v(\d+))?(?:/)?$"
 )
 _UUID_RE = re.compile(
-    r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$", re.I
+    r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$", re.IGNORECASE
 )
 _SUBMISSION_URL_RE = re.compile(
-    r"^https://hub\.valency\.io/submit/continue/([0-9a-f-]{36})/?$", re.I
+    r"^https://hub\.valency\.io/submit/continue/([0-9a-f-]{36})/?$", re.IGNORECASE
 )
 
 SECTION_ORDER = (
@@ -378,7 +381,7 @@ _SED_MAX_WAVE_A = 50000.0
 _XRAY_MAX_WAVE_A = 200.0
 _RADIO_MIN_WAVE_A = 3.0e5
 
-_RADIO_FREQ_RE = re.compile(r"(\d+(?:\.\d+)?)\s*(MHz|GHz)\b", re.I)
+_RADIO_FREQ_RE = re.compile(r"(\d+(?:\.\d+)?)\s*(MHz|GHz)\b", re.IGNORECASE)
 _XRAY_FALLBACK_WAVE_A: dict[str, float] = {
     "swiftxrt": 31.0,
     "nicerxti": 21.0,
@@ -407,7 +410,7 @@ def _ensure_sncosmo_wavelength_cache() -> dict[str, float]:
         _SNCOSMO_CUSTOM_REGISTERED = True
         try:
             # Importing skyportal.enum_types registers SkyPortal's custom sncosmo bandpasses.
-            from .. import enum_types as _enum_types  # noqa: F401
+            from .. import enum_types as _enum_types
         except Exception:
             pass
     if _CACHED_SNCOSMO_WAVELENGTHS is None:
@@ -1287,6 +1290,30 @@ def _detect_jet_break(
     return out
 
 
+def _reliable_photometry_points(
+    pts: list[dict[str, Any]],
+    *,
+    primary_max_magerr: float = 0.5,
+    fallback_max_magerr: float = 2.0,
+) -> list[dict[str, Any]]:
+    """Filter out sentinel (e.g. magerr=99) and very low-SNR points with graceful fallback."""
+    strict = [
+        p
+        for p in pts
+        if (merr := _finite(p.get("magerr"))) is None
+        or (0.0 <= merr < primary_max_magerr)
+    ]
+    if strict:
+        return strict
+    relaxed = [
+        p
+        for p in pts
+        if (merr := _finite(p.get("magerr"))) is None
+        or (0.0 <= merr < fallback_max_magerr)
+    ]
+    return relaxed
+
+
 def _compute_lightcurve_diagnostics(
     detections: list[dict[str, Any]],
     by_filter: dict[str, list[dict[str, Any]]],
@@ -1342,7 +1369,9 @@ def _compute_lightcurve_diagnostics(
     # Post-peak decline rates (mag/day) and power-law decay indices alpha.
     rates = []
     for filt, pts in sorted(by_filter.items()):
-        good = [p for p in pts if (_finite(p.get("magerr")) or 0.0) < 5.0]
+        good = _reliable_photometry_points(
+            pts, primary_max_magerr=0.5, fallback_max_magerr=2.0
+        )
         if len(good) < 3:
             continue
         peak_idx = min(range(len(good)), key=lambda i: float(good[i]["mag"]))
@@ -2296,7 +2325,7 @@ def _extract_grb_prompt_properties(
     aliases = [str(a) for a in (grb_event.get("aliases") or []) if a]
     tags = [str(t) for t in (grb_event.get("tags") or []) if t]
     grb_name = next(
-        (a for a in aliases if re.search(r"grb\s*\d{6}", a, re.I)),
+        (a for a in aliases if re.search(r"grb\s*\d{6}", a, re.IGNORECASE)),
         aliases[0] if aliases else None,
     )
     mission = None
@@ -2428,6 +2457,14 @@ def _extract_grb_prompt_properties(
     }
 
 
+def _forced_label(point: dict[str, Any]) -> str:
+    return (
+        " (forced photometry, not an alert)"
+        if is_forced_photometry(point.get("origin"))
+        else ""
+    )
+
+
 def extract_source_facts(
     source: dict[str, Any],
     *,
@@ -2501,8 +2538,13 @@ def extract_source_facts(
     brightest_overall: dict[str, Any] | None = None
     for filt in sorted(by_filter):
         pts = by_filter[filt]
-        brightest = min(pts, key=lambda p: float(p["mag"]))
-        latest = pts[-1]
+        reliable_pts = _reliable_photometry_points(
+            pts, primary_max_magerr=0.5, fallback_max_magerr=2.0
+        )
+        if not reliable_pts:
+            continue
+        brightest = min(reliable_pts, key=lambda p: float(p["mag"]))
+        latest = reliable_pts[-1]
         entry = {
             "filter": filt,
             "n_detections": len(pts),
@@ -2824,6 +2866,11 @@ def extract_source_facts(
     )
     prior_astronotes = tns_astronote_ctx["prior_astronotes"]
     tns_remarks = tns_astronote_ctx["tns_remarks"]
+    prior_atels = extract_atel_context(
+        source,
+        comments=agent_comments,
+        annotations=annotations,
+    )
 
     summary_text = (source.get("summary") or "").strip() if include_summary else ""
 
@@ -2870,7 +2917,7 @@ def extract_source_facts(
         if "matches from superfit" in text.lower():
             if len(seen_superfit_specs) >= 2:
                 continue
-            spec_match = re.search(r"specid\s+(\d+)", text, re.I)
+            spec_match = re.search(r"specid\s+(\d+)", text, re.IGNORECASE)
             key = spec_match.group(1) if spec_match else text[:60]
             if key in seen_superfit_specs:
                 continue
@@ -2946,11 +2993,13 @@ def extract_source_facts(
         )
         lines.append(
             f"First detection: MJD {float(first_det['mjd']):.4f} ({_mjd_to_iso(first_det['mjd'])}), "
-            f"{first_det.get('filter')} = {float(first_det['mag']):.2f} AB mag."
+            f"{first_det.get('filter')} = {float(first_det['mag']):.2f} AB mag"
+            f"{_forced_label(first_det)}."
         )
         lines.append(
             f"Latest detection: MJD {float(last_det['mjd']):.4f} ({_mjd_to_iso(last_det['mjd'])}), "
-            f"{last_det.get('filter')} = {float(last_det['mag']):.2f} AB mag."
+            f"{last_det.get('filter')} = {float(last_det['mag']):.2f} AB mag"
+            f"{_forced_label(last_det)}."
         )
         if last_nondet_before_first is not None:
             dt_days = float(first_det["mjd"]) - float(last_nondet_before_first["mjd"])
@@ -3301,6 +3350,10 @@ def extract_source_facts(
         for an in prior_astronotes[:8]:
             t_bit = f" — {an['title']}" if an.get("title") else ""
             lines.append(f"  - AstroNote {an['astronote_id']}{t_bit} ({an['url']})")
+    if prior_atels:
+        lines.append(f"Prior Astronomer's Telegrams ({len(prior_atels)}):")
+        for at in prior_atels[:8]:
+            lines.append(f"  - {at['atel_label']} ({at['url']})")
     if tns_remarks:
         lines.append("TNS Remarks: " + " | ".join(tns_remarks[:3]))
 
@@ -3548,6 +3601,7 @@ def extract_source_facts(
                 "utc": _mjd_to_iso(first_det["mjd"]),
                 "filter": first_det.get("filter"),
                 "mag": round(float(first_det["mag"]), 3),
+                "forced": is_forced_photometry(first_det.get("origin")),
             }
             if first_det
             else None
@@ -3558,6 +3612,7 @@ def extract_source_facts(
                 "utc": _mjd_to_iso(last_det["mjd"]),
                 "filter": last_det.get("filter"),
                 "mag": round(float(last_det["mag"]), 3),
+                "forced": is_forced_photometry(last_det.get("origin")),
             }
             if last_det
             else None
@@ -3583,6 +3638,7 @@ def extract_source_facts(
         "as_of": as_of,
         "prior_gcn_circulars": prior_gcn_circulars,
         "prior_astronotes": prior_astronotes,
+        "prior_atels": prior_atels,
         "tns_remarks": tns_remarks,
         "analyses": analysis_summaries,
         "agent_comments": agent_comment_summaries,
@@ -3856,6 +3912,51 @@ def _strip_json_fences(raw: str) -> str:
     return text
 
 
+_INVALID_JSON_ESCAPE_RE = re.compile(r'(?<!\\)\\(?!["\\/bfnrtu])')
+_MATH_CTRL_REPAIR_RE = re.compile(r"\$[^$\n]{1,220}\$")
+_CTRL_TO_LATEX = (
+    ("\x08eta", r"\beta"),
+    ("\x08ar", r"\bar"),
+    ("\x08ig", r"\big"),
+    ("\x0crac", r"\frac"),
+    ("\x0dathrm", r"\mathrm"),
+    ("\x0dho", r"\rho"),
+    ("\x09heta", r"\theta"),
+    ("\x09au", r"\tau"),
+    ("\x09imes", r"\times"),
+    ("\x09ext", r"\text"),
+)
+
+
+def _repair_math_control_chars(obj: Any) -> Any:
+    r"""Repair LaTeX commands (e.g. \beta, \frac, \mathrm, \theta) mangled by single-escape JSON."""
+    if isinstance(obj, str):
+
+        def _fix_span(m: re.Match[str]) -> str:
+            span = m.group(0)
+            for bad, good in _CTRL_TO_LATEX:
+                span = span.replace(bad, good)
+            return span
+
+        return _MATH_CTRL_REPAIR_RE.sub(_fix_span, obj)
+    if isinstance(obj, list):
+        return [_repair_math_control_chars(item) for item in obj]
+    if isinstance(obj, dict):
+        return {k: _repair_math_control_chars(v) for k, v in obj.items()}
+    return obj
+
+
+def parse_assistant_json(raw: str) -> Any:
+    """Parse an LLM JSON response, recovering single-escaped LaTeX backslashes."""
+    cleaned = _strip_json_fences(raw)
+    try:
+        parsed = json.loads(cleaned)
+    except json.JSONDecodeError:
+        sanitized = _INVALID_JSON_ESCAPE_RE.sub(r"\\\\", cleaned)
+        parsed = json.loads(sanitized)
+    return _repair_math_control_chars(parsed)
+
+
 def _call_assistant_endpoint(
     endpoint: dict[str, Any],
     messages: list[dict[str, str]],
@@ -3973,7 +4074,7 @@ def draft_valency_analysis(
     if raw_content is None:
         raise RuntimeError(f"Assistant drafting failed: {last_exc}")
 
-    parsed = json.loads(_strip_json_fences(raw_content))
+    parsed = parse_assistant_json(raw_content)
     if not isinstance(parsed, dict):
         raise RuntimeError("Assistant response was not a JSON object")
 
@@ -4050,6 +4151,7 @@ def escape_latex(text: str) -> str:
     """Escape plain text for safe inclusion in LaTeX body/tables."""
     if not text:
         return ""
+    text = normalize_ascii_typography(text)
     replacements = {
         "\\": r"\textbackslash{}",
         "&": r"\&",
@@ -6016,7 +6118,7 @@ def build_cli_v1_answers(
         )
     tns_name = (facts.get("tns_name") or "").strip()
     if tns_name:
-        stem = re.sub(r"^(?:AT|SN|FRB)\s*", "", tns_name, flags=re.I).strip()
+        stem = re.sub(r"^(?:AT|SN|FRB)\s*", "", tns_name, flags=re.IGNORECASE).strip()
         if stem and re.match(r"^[0-9]{4}[A-Za-z0-9_-]+$", stem):
             related.append(
                 {

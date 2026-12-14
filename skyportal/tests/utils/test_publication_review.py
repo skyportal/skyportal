@@ -1186,3 +1186,206 @@ def test_historical_replay_as_of_cutoff_filters_late_ingested_fp():
     )
     assert len(windowed) == 1
     assert windowed[0]["mag"] == pytest.approx(19.8867)
+
+
+def test_parse_atel_ref_and_context_extraction():
+    """Normalize ATel references/URLs/bibcodes and extract prior ATels into source facts."""
+    from skyportal.utils.atels import (
+        ATEL_BASE_URL,
+        extract_atel_context,
+        parse_atel_ref,
+    )
+    from skyportal.utils.valency import extract_source_facts
+
+    for sample in (
+        "17123",
+        "#17123",
+        "ATel #17123",
+        "ATel 17123",
+        "2025ATel17123....1C",
+        "https://www.astronomerstelegram.org/?read=17123",
+    ):
+        parsed = parse_atel_ref(sample)
+        assert parsed == {
+            "atel_id": 17123,
+            "atel_label": "ATel #17123",
+            "url": f"{ATEL_BASE_URL}/?read=17123",
+        }
+
+    with pytest.raises(ValueError):
+        parse_atel_ref("not-an-atel")
+
+    prior = extract_atel_context(
+        {"summary": "Follow-up of ATel #17001"},
+        comments=[
+            {
+                "origin": "human",
+                "text": "See https://www.astronomerstelegram.org/?read=17042 and ATel 17001",
+            }
+        ],
+    )
+    assert [a["atel_id"] for a in prior] == [17001, 17042]
+
+    facts = extract_source_facts(
+        {"id": "ZTF25acgbeof", "summary": "Reported in ATel #17001"},
+        agent_comments=[{"origin": "human", "text": "Confirmed in ATel #17042"}],
+        include_curated_references=False,
+    )
+    assert [a["atel_id"] for a in facts["prior_atels"]] == [17001, 17042]
+    assert "ATel #17001" in facts["facts_text"]
+
+
+def test_atel_template_formatting_and_preflight_rules():
+    """ATel formatter enforces HTML/auto-link rules and referee catches ATel policy violations."""
+    from skyportal.utils.atels import (
+        ATEL_MAX_CHARS,
+        ATEL_POST_URL,
+        build_atel_template_draft,
+        format_atel,
+    )
+
+    facts = {
+        "obj_id": "ZTF25acgbeof",
+        "tns_name": "AT 2025afws",
+        "ra": 200.272177,
+        "dec": 29.9288024,
+        "redshift": 1.1,
+        "instruments": ["ZTF"],
+        "bands": [{"filter": "ztfr", "peak_mag": 19.1, "n_detections": 4}],
+        "first_detection": {
+            "mjd": 61015.35,
+            "utc": "2025-12-06T08:24:00Z",
+            "filter": "ztfr",
+            "mag": 19.1,
+        },
+        "last_nondetection": {
+            "mjd": 61014.35,
+            "filter": "ztfr",
+            "limiting_mag": 20.6,
+        },
+        "classifications": [{"classification": "GRB Afterglow"}],
+        "multiwavelength": {"has_xray": True, "has_radio": False},
+        "gcn_events": [{"dateobs": "2025-12-05T23:39:47", "tags": ["SWIFT", "GRB"]}],
+        "prior_gcn_circulars": [{"circular_id": 43020, "subject": "GRB 251205A"}],
+        "prior_atels": [{"atel_id": 17001, "atel_label": "ATel #17001"}],
+        "public_page_url": "https://fritz.science/public/sources/ZTF25acgbeof/version/abc",
+        "literature": [],
+    }
+
+    draft = build_atel_template_draft(facts)
+    formatted = format_atel(
+        draft,
+        facts,
+        authors=[
+            {
+                "name": "M. Coughlin",
+                "affiliation": "UMN",
+                "email": "cough052@umn.edu",
+            }
+        ],
+    )
+    assert formatted["webform_url"] == ATEL_POST_URL
+    assert formatted["within_char_limit"] is True
+    assert formatted["char_count"] < ATEL_MAX_CHARS
+    assert formatted["authors"] == "M. Coughlin (UMN)"
+    assert formatted["email"] == "cough052@umn.edu"
+    assert "Optical" in formatted["wavebands"]
+    assert "X-ray" in formatted["wavebands"]
+    assert "Gamma Ray" in formatted["wavebands"]
+    assert "Gamma-Ray Burst" in formatted["subjects"]
+    assert "Transient" in formatted["subjects"]
+    assert "<p>" in formatted["body_html"]
+    assert "ATel #17001" in formatted["body_html"]
+    assert "GCN #43020" in formatted["body_html"]
+    assert "2025 Dec 6.35 UT" in formatted["body_html"]
+    assert formatted["optional_link_url"] == facts["public_page_url"]
+
+    # Well-formed ATel template draft passes deterministic pre-flight with 0 blockers/majors
+    ok_findings = run_deterministic_preflight("atel", draft, facts)
+    assert not any(f["severity"] in ("blocker", "major") for f in ok_findings)
+
+    # GCN event ATel template also works cleanly
+    gcn_facts = {
+        "scope": "gcn_event",
+        "dateobs": "2025-12-05T23:39:47",
+        "event_label": "GRB 251205A",
+        "tags": ["SWIFT", "GRB"],
+        "candidates": [
+            {
+                "obj_id": "ZTF25acgbeof",
+                "tns_name": "AT 2025afws",
+                "status": "confirmed",
+                "ra": 200.272177,
+                "dec": 29.9288024,
+                "peak_mag": 19.1,
+                "peak_filter": "ztfr",
+            }
+        ],
+        "prior_circulars": [{"circular_id": 43020, "subject": "GRB 251205A"}],
+        "literature": [],
+    }
+    gcn_atel = build_atel_template_draft(gcn_facts)
+    assert not any(
+        f["severity"] in ("blocker", "major")
+        for f in run_deterministic_preflight("atel", gcn_atel, gcn_facts)
+    )
+
+    # Referee catches ATel policy violations: >4000 chars, forbidden tags, ALL CAPS, Markdown, missing '#'
+    bad_atel = {
+        "title": "OPTICAL COUNTERPART DISCOVERY",
+        "abstract": "## Observations\nSee ATel 17001 and GCN 43020 <img src='x.png'><font size='3'>text</font> "
+        + ("a " * 2100),
+        "sections": {"discovery_and_observations": "Details."},
+    }
+    bad_findings = run_deterministic_preflight("atel", bad_atel, facts)
+    claims = [f["claim"] for f in bad_findings]
+    assert any("4000-character limit" in c for c in claims)
+    assert any("Disallowed HTML tag" in c and "IMG" in c for c in claims)
+    assert any("ALL-CAPS" in c for c in claims)
+    assert any("Markdown headings" in c for c in claims)
+    assert any("Missing '#' for ATel auto-linking" in c for c in claims)
+    assert any("<font>" in c for c in claims)
+
+    # Bare object name title flagged as major
+    bare_title = {
+        "title": "ZTF25acgbeof",
+        "abstract": "Observed ZTF25acgbeof at r = 19.1 mag (AB).",
+    }
+    bare_findings = run_deterministic_preflight("atel", bare_title, facts)
+    assert any(
+        f["severity"] == "major" and "Non-descriptive ATel title" in f["claim"]
+        for f in bare_findings
+    )
+
+
+def test_forced_first_detection_called_an_alert_is_flagged():
+    from skyportal.utils.valency import extract_source_facts
+
+    photometry = [
+        {"mjd": 61352.3578, "filter": "ztfr", "mag": 19.906, "origin": "fp"},
+        {"mjd": 61353.30, "filter": "ztfg", "mag": 19.5, "origin": None},
+    ]
+    facts = extract_source_facts(
+        {"id": "ZTF26achnxhr", "ra": 10.0, "dec": 20.0},
+        photometry=photometry,
+        include_curated_references=False,
+    )
+    assert facts["first_detection"]["forced"] is True
+    assert facts["last_detection"]["forced"] is False
+    assert "(forced photometry, not an alert)" in facts["facts_text"]
+
+    wrong = {
+        "title": "GRB 261111A: ZTF candidates",
+        "abstract": "Its first alert-level detection was r = 19.91 on Nov 8.",
+    }
+    findings = run_deterministic_preflight("gcn_circular", wrong, facts)
+    assert any(
+        f["claim"] == "First detection called an alert detection" for f in findings
+    )
+
+    right = {
+        "title": "GRB 261111A: ZTF candidates",
+        "abstract": "Forced photometry first detects it at r = 19.91 on Nov 8.",
+    }
+    findings = run_deterministic_preflight("gcn_circular", right, facts)
+    assert not any("alert detection" in f["claim"] for f in findings)

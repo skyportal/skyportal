@@ -33,6 +33,10 @@ FEED_WINDOWS_DAYS = (30, 365, None)
 # The account TNS retrieval and broker auto-saves run as.
 SYSTEM_USER_ID = 1
 
+AUTOMATIC_USER_IDS = sa.select(User.id).where(
+    or_(User.id == SYSTEM_USER_ID, User.is_bot.is_(True))
+)
+
 
 class NewsFeedHandler(BaseHandler):
     @auth_or_token
@@ -135,19 +139,15 @@ class NewsFeedHandler(BaseHandler):
                 window_days,
                 include_bot_comments,
                 include_ml_classifications,
-                include_automatic_saves,
+                include_automatic,
             ):
                 stmt = model.select(self.associated_user_object).options(
                     *loader_options.get(model, [])
                 )
-                if model == Source and not include_automatic_saves:
-                    stmt = stmt.where(
-                        Source.saved_by_id.not_in(
-                            sa.select(User.id).where(
-                                or_(User.id == SYSTEM_USER_ID, User.is_bot.is_(True))
-                            )
-                        )
-                    )
+                if model == Source and not include_automatic:
+                    stmt = stmt.where(Source.saved_by_id.not_in(AUTOMATIC_USER_IDS))
+                elif model == Spectrum and not include_automatic:
+                    stmt = stmt.where(Spectrum.owner_id.not_in(AUTOMATIC_USER_IDS))
                 elif model == Photometry:
                     stmt = stmt.where(
                         or_(
@@ -155,6 +155,10 @@ class NewsFeedHandler(BaseHandler):
                             Photometry.assignment_id.isnot(None),
                         )
                     )
+                    if not include_automatic:
+                        stmt = stmt.where(
+                            Photometry.owner_id.not_in(AUTOMATIC_USER_IDS)
+                        )
                 elif model == Comment:
                     stmt = stmt.where(Comment.channel.is_(None))
                     if not include_bot_comments:
@@ -220,7 +224,7 @@ class NewsFeedHandler(BaseHandler):
                 model,
                 include_bot_comments=False,
                 include_ml_classifications=False,
-                include_automatic_saves=False,
+                include_automatic=False,
             ):
                 newest = []
                 windows = list(FEED_WINDOWS_DAYS)
@@ -231,7 +235,7 @@ class NewsFeedHandler(BaseHandler):
                         window_days,
                         include_bot_comments,
                         include_ml_classifications,
-                        include_automatic_saves,
+                        include_automatic,
                     )
                     fetch_result = await session.scalars(stmt)
                     newest = fetch_result.unique().all()
@@ -286,7 +290,7 @@ class NewsFeedHandler(BaseHandler):
                     .get("includeAutomaticSaves", False)
                 )
                 sources = await fetch_newest(
-                    Source, include_automatic_saves=include_automatic_saves
+                    Source, include_automatic=include_automatic_saves
                 )
                 for s in sources:
                     saver = s.saved_by
@@ -354,12 +358,19 @@ class NewsFeedHandler(BaseHandler):
                         for c in classifications
                     ]
                 )
+            include_automatic_uploads = (
+                preferences.get("newsFeed", {})
+                .get("categories", {})
+                .get("includeAutomaticUploads", False)
+            )
             if (
                 preferences.get("newsFeed", {})
                 .get("categories", {})
                 .get("spectra", True)
             ):
-                spectra = await fetch_newest(Spectrum)
+                spectra = await fetch_newest(
+                    Spectrum, include_automatic=include_automatic_uploads
+                )
                 # Add latest spectra
                 news_feed_items.extend(
                     [
@@ -383,7 +394,9 @@ class NewsFeedHandler(BaseHandler):
                 .get("categories", {})
                 .get("photometry", True)
             ):
-                photometry = await fetch_newest(Photometry)
+                photometry = await fetch_newest(
+                    Photometry, include_automatic=include_automatic_uploads
+                )
                 # Add latest follow-up photometry
                 news_feed_items.extend(
                     [

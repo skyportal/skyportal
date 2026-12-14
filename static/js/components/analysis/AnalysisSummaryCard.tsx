@@ -5,6 +5,7 @@ import Button from "@mui/material/Button";
 import Card from "@mui/material/Card";
 import CardContent from "@mui/material/CardContent";
 import Chip from "@mui/material/Chip";
+import Collapse from "@mui/material/Collapse";
 import Link from "@mui/material/Link";
 import Tooltip from "@mui/material/Tooltip";
 import Typography from "@mui/material/Typography";
@@ -15,6 +16,7 @@ import utc from "dayjs/plugin/utc";
 import relativeTime from "dayjs/plugin/relativeTime";
 
 import ScoreTiles from "../broker/boom/ScoreTiles";
+import CollapseToggle from "./CollapseToggle";
 import SummaryCurves from "./SummaryCurves";
 import { meterPosition, REPORT_BLOCKS } from "./summaryCard";
 import type { CardBlock, Level, SummaryCard } from "./summaryCard";
@@ -23,7 +25,9 @@ dayjs.extend(relativeTime);
 dayjs.extend(utc);
 
 const useStyles = makeStyles()((theme) => ({
+  top: { display: "flex", alignItems: "flex-start", gap: theme.spacing(1) },
   header: {
+    flex: 1,
     display: "flex",
     flexWrap: "wrap",
     alignItems: "center",
@@ -34,7 +38,10 @@ const useStyles = makeStyles()((theme) => ({
   title: {
     fontWeight: 700,
     fontSize: "1.1rem",
-    color: theme.palette.primary.dark,
+    color:
+      theme.palette.mode === "dark"
+        ? theme.palette.primary.light
+        : theme.palette.primary.dark,
   },
   alert: { marginLeft: "auto", fontWeight: 700, fontSize: "0.875rem" },
   block: { marginTop: theme.spacing(1) },
@@ -342,6 +349,7 @@ const AnalysisSummaryCard = ({
 }: AnalysisSummaryCardProps) => {
   const { classes, theme } = useStyles();
   const [open, setOpen] = useState(defaultOpen);
+  const [expanded, setExpanded] = useState(true);
   const p = card.prediction;
   const hasReport = card.blocks.some((b) => REPORT_BLOCKS.includes(b.type));
   const blocks = card.blocks.filter(
@@ -486,86 +494,96 @@ const AnalysisSummaryCard = ({
       data-testid={`summary-card-${analysis.id}`}
     >
       <CardContent>
-        <div className={classes.header}>
-          <Typography className={classes.title}>{card.title}</Typography>
-          {p?.label && (
-            <Chip
-              label={`${p.label.replace(/_/g, " ")}${
-                typeof p.probability === "number"
-                  ? ` ${(100 * p.probability).toFixed(0)}%`
-                  : ""
-              }`}
-              color="primary"
-              size="small"
-            />
+        <div className={classes.top}>
+          <div className={classes.header}>
+            <Typography className={classes.title}>{card.title}</Typography>
+            {p?.label && (
+              <Chip
+                label={`${p.label.replace(/_/g, " ")}${
+                  typeof p.probability === "number"
+                    ? ` ${(100 * p.probability).toFixed(0)}%`
+                    : ""
+                }`}
+                color="primary"
+                size="small"
+              />
+            )}
+            {p && !p.label && (
+              <Chip label="No class" size="small" variant="outlined" />
+            )}
+            <Typography variant="body2" color="text.secondary">
+              {[
+                card.subtitle,
+                analysis.created_at && dayjs.utc(analysis.created_at).fromNow(),
+              ]
+                .filter(Boolean)
+                .join(" · ")}
+            </Typography>
+            {detailsUrl && (
+              <Link component={RouterLink} to={detailsUrl} variant="body2">
+                Details
+              </Link>
+            )}
+            {card.alert && (
+              <Typography
+                className={classes.alert}
+                color={
+                  card.alert.color ??
+                  (card.alert.level === "default"
+                    ? "text.primary"
+                    : `${palette(card.alert.level)}.main`)
+                }
+              >
+                {card.alert.text}
+              </Typography>
+            )}
+          </div>
+          <CollapseToggle
+            open={expanded}
+            onToggle={() => setExpanded(!expanded)}
+            label={card.title}
+            testId={`summary-card-toggle-${analysis.id}`}
+          />
+        </div>
+        <Collapse in={expanded}>
+          {p?.set && p.set.length > 0 && (
+            <div className={`${classes.block} ${classes.line}`}>
+              <b>
+                {typeof p.coverage === "number"
+                  ? `${Math.round(100 * p.coverage)}% prediction set`
+                  : "Prediction set"}
+              </b>
+              :{" "}
+              {p.set.map((c) => (
+                <Chip
+                  key={`set_${c}`}
+                  label={c.replace(/_/g, " ")}
+                  size="small"
+                  variant="outlined"
+                  className={classes.chip}
+                />
+              ))}
+            </div>
           )}
-          {p && !p.label && (
-            <Chip label="No class" size="small" variant="outlined" />
-          )}
-          <Typography variant="body2" color="text.secondary">
-            {[
-              card.subtitle,
-              analysis.created_at && dayjs.utc(analysis.created_at).fromNow(),
-            ]
-              .filter(Boolean)
-              .join(" · ")}
-          </Typography>
-          {detailsUrl && (
-            <Link component={RouterLink} to={detailsUrl} variant="body2">
-              Details
-            </Link>
-          )}
-          {card.alert && (
-            <Typography
-              className={classes.alert}
-              color={
-                card.alert.color ??
-                (card.alert.level === "default"
-                  ? "text.primary"
-                  : `${palette(card.alert.level)}.main`)
-              }
-            >
-              {card.alert.text}
+          {p?.note && (
+            <Typography className={classes.line} color="text.secondary">
+              {p.note}
             </Typography>
           )}
-        </div>
-        {p?.set && p.set.length > 0 && (
-          <div className={`${classes.block} ${classes.line}`}>
-            <b>
-              {typeof p.coverage === "number"
-                ? `${Math.round(100 * p.coverage)}% prediction set`
-                : "Prediction set"}
-            </b>
-            :{" "}
-            {p.set.map((c) => (
-              <Chip
-                key={`set_${c}`}
-                label={c.replace(/_/g, " ")}
-                size="small"
-                variant="outlined"
-                className={classes.chip}
-              />
-            ))}
-          </div>
-        )}
-        {p?.note && (
-          <Typography className={classes.line} color="text.secondary">
-            {p.note}
-          </Typography>
-        )}
-        {main.length > 0 ? (
-          <div className={classes.report}>
-            {column(main)}
-            {column(side)}
-          </div>
-        ) : (
-          column(side)
-        )}
-        {hasReport && (
-          <Button size="small" onClick={() => setOpen(!open)}>
-            {open ? "Hide report" : "Show report"}
-          </Button>
-        )}
+          {main.length > 0 ? (
+            <div className={classes.report}>
+              {column(main)}
+              {column(side)}
+            </div>
+          ) : (
+            column(side)
+          )}
+          {hasReport && (
+            <Button size="small" onClick={() => setOpen(!open)}>
+              {open ? "Hide report" : "Show report"}
+            </Button>
+          )}
+        </Collapse>
       </CardContent>
     </Card>
   );

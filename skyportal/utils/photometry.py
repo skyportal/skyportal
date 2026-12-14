@@ -2,6 +2,16 @@ import numpy as np
 
 from skyportal.models.photometry import PHOT_ZP
 
+# Origins written by forced-photometry services and by alert packets' fp_hists.
+FORCED_PHOTOMETRY_ORIGINS = frozenset(
+    {"fp", "alert_fp", "forced phot", "forced photometry", "forcedphot"}
+)
+
+
+def is_forced_photometry(origin):
+    """Whether a photometry point's origin marks it as forced photometry."""
+    return str(origin or "").strip().lower() in FORCED_PHOTOMETRY_ORIGINS
+
 
 def mag2flux(mags):
     """Convert AB magnitudes to fluxes in micro Janskies.

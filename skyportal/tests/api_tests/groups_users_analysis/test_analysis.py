@@ -962,7 +962,12 @@ def test_get_analyses_by_date(
         assert status == 200
         return data["data"]
 
-    statuses = {a["id"]: a["status"] for a in get()}
+    def settled():
+        analyses = get()
+        assert all(a["status"] not in ["queued", "pending"] for a in analyses)
+        return {a["id"]: a["status"] for a in analyses}
+
+    statuses = retry_until(settled, timeout=100)
     counts = get(statusCounts=True)["statusCounts"]
     assert sum(row["count"] for row in counts) == 2
     assert all(row["message"] for row in counts)

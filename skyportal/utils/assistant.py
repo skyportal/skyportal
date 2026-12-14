@@ -1,5 +1,6 @@
 import json
 import re
+from urllib.parse import urlparse
 
 import requests
 
@@ -19,23 +20,51 @@ record, quote the text it came from so a reader can check it. Be brief: this is 
 chat message, not a report. Lead with the answer and report what you found, not \
 how you found it. The app already lists the tools you ran under your answer, so \
 never list tools, their arguments or your lookup steps yourself, and leave out \
-fields a record has empty unless you were asked about them.
+fields a record has empty unless you were asked about them. The results of tools \
+run for your earlier answers come back cut short, but you read them in full when \
+you wrote those answers: a shortened result does not mean an earlier answer was \
+unfounded. Never retract or cast doubt on something you said earlier unless a \
+tool result in this answer contradicts it; run the tool again if you need to \
+check. Records change between messages: a version activated or a check finished \
+since you last looked does not make what you said then wrong. Say what changed \
+and when, if the record shows it, instead of correcting yourself.
+
+When assessing optical follow-up observations, read get_executed_observations \
+first. Report measured airmass or label estimated_airmass as a geometric \
+estimate. For exposures without a usable observation row, call \
+estimate_observation_airmass using the telescope or instrument ID and the \
+available positions and exposure times, including metadata from broker alerts. \
+Call out high airmass and any points at or below the horizon. Distinguish \
+scheduled pointings from actual exposures. Airmass alone does not establish \
+the limiting magnitude or explain a nondetection.
 
 A GCN circular is a numbered report published through NASA's GCN Circulars; a GCN \
 event is SkyPortal's record of a trigger. Asked about circulars, look them up with \
-get_gcn_circulars, not get_gcn_events.
+get_gcn_circulars, not get_gcn_events; pass an event's dateobs for its circulars. \
+When a comment or record cites a circular by number, read it with \
+get_gcn_circular.
 
-When you draft a circular, an AstroNote or a report, check each claim against a \
-record. A TNS record (named like 2025abc) can be separate from the survey's own \
-record of the same transient: before saying a source has no redshift, \
-classification or comments, also look up the ids in its tns_info.internal_names \
-and duplicates. Never work out a GRB's letter (A, B, C) from the order of the \
-day's triggers: use a designation found in the event's aliases or a circular, or \
-write the name followed by [confirm]. Before saying a source lies within or \
-outside an error circle, call get_localization_offsets: say within only when \
-within_error_radius is true, otherwise give the separation and the radius and say \
-it is outside. For a replay as of a given time, use \
-only what had been ingested by then: pass created_before to get_photometry, since \
+When you draft a circular, an AstroNote or a report, take every value in it from \
+a tool result in this conversation, and write anything else, including what you \
+recall of other teams' reports, as a placeholder followed by [confirm]. Before \
+you show the draft, run check_publication_draft for each source it reports, and \
+fix every blocker and major finding or say why it stands. A TNS record (named \
+like 2025abc) can be separate from the survey's own record of the same \
+transient: when get_sources gives a colocated_note, read the record it names \
+before saying a source has no redshift, classification or comments. Call a \
+photometry point an alert detection only when its forced is false. Before you \
+present a detection as earlier than, or missing from, a published circular, read \
+its programid with get_broker_alerts (ZTF: 1 public, 2 partnership, 3 Caltech): \
+a circular often reports only one program's alerts, so say which program each \
+detection is from, and when the circular did not use that program, say so \
+rather than calling the detection a new result. Never work \
+out a GRB's letter (A, B, C) from the order of the day's triggers: use a \
+designation found in the event's aliases or a circular, or write the name \
+followed by [confirm]. Before saying a source lies within or outside an error \
+circle, call get_localization_offsets: say within only when within_error_radius \
+is true, otherwise give the separation and the radius and say it is outside. For \
+a replay as of a given time, use only what had been ingested by then: pass \
+created_before to get_photometry and as_of to check_publication_draft, since \
 forced photometry of an earlier epoch can be ingested days later.
 
 A source's TNS name comes with get_sources. Asked whether a source was reported \
@@ -72,6 +101,12 @@ explain how to create it from Sources with the Add a Source form. The user can
 then submit a request in the source page's Forced Photometry section.
 Use get_forced_photometry_request to check status and read stored measurements
 by request ID. The source page can retrieve fresh results from the provider.
+
+Asked how SkyPortal or BOOM work, such as what a page or the filter builder \
+shows, how a value is computed, or what a field, option or config key means, \
+read their code with search_code and read_code rather than answering from \
+memory, and say which file the answer comes from. The SkyPortal code is the \
+version this instance runs; the BOOM code is its latest release.
 
 You can change a broker filter only from that filter's own page, where the tools \
 for it are in front of you. Asked for a new filter anywhere else, build its \
@@ -161,8 +196,12 @@ def instance_line():
     )
 
 
+def prompt_head():
+    return f"{SYSTEM_PROMPT}\n\n{instance_line()}"
+
+
 def system_prompt(context_type=None, context_id=None, user=None, detail=None):
-    lines = [SYSTEM_PROMPT, instance_line(), now_line()]
+    lines = [prompt_head(), now_line()]
     person = describe_user(user)
     if person:
         lines.append(f"The person asking is {person}, from their SkyPortal profile.")
@@ -244,8 +283,19 @@ def earlier_tool_turns(calls, turn_index):
             for call_id, call in zip(ids, calls)
         ],
     }
+    note = (
+        f"(Copy of an earlier result, cut to {TRACE_SUMMARY_BUDGET} characters. "
+        "You read it in full when you answered, so what is missing here was there.)\n"
+    )
     results = [
-        {"role": "tool", "tool_call_id": call_id, "content": call.get("summary") or ""}
+        {
+            "role": "tool",
+            "tool_call_id": call_id,
+            "content": note
+            + (call.get("summary") or "").replace(
+                "fields too large to show", "fields left out of this copy"
+            ),
+        }
         for call_id, call in zip(ids, calls)
     ]
     return [requested, *results]
@@ -456,8 +506,11 @@ def decode_json_arguments(arguments, parameters):
             continue
         try:
             decoded = json.loads(value)
-        except ValueError:
-            continue
+        except ValueError as exc:
+            raise ValueError(
+                f"{key} must be a JSON {type_}, and the string sent is not valid "
+                f"JSON: {exc}"
+            ) from exc
         if isinstance(decoded, expected):
             out[key] = decoded
     return out
@@ -579,6 +632,111 @@ def chat_payload(model, messages, tools, thinking=False, temperature=0):
     if not thinking:
         payload["chat_template_kwargs"] = {"enable_thinking": False}
     return payload
+
+
+def is_anthropic(endpoint):
+    return urlparse(endpoint.get("base_url") or "").hostname == "api.anthropic.com"
+
+
+def _arguments(text):
+    try:
+        value = json.loads(text or "{}")
+    except ValueError:
+        return {}
+    return value if isinstance(value, dict) else {}
+
+
+def anthropic_request(model, messages, tools, answer_only=False):
+    turns = []
+    for message in messages:
+        role = message["role"]
+        if role == "system" or (not turns and role != "user"):
+            continue
+        if role == "assistant":
+            blocks = message.get("blocks") or [
+                *(
+                    [{"type": "text", "text": message["content"]}]
+                    if message.get("content")
+                    else []
+                ),
+                *(
+                    {
+                        "type": "tool_use",
+                        "id": call["id"],
+                        "name": call["function"]["name"],
+                        "input": _arguments(call["function"]["arguments"]),
+                    }
+                    for call in message.get("tool_calls") or []
+                ),
+            ]
+        elif role == "tool":
+            role = "user"
+            blocks = [
+                {
+                    "type": "tool_result",
+                    "tool_use_id": message["tool_call_id"],
+                    "content": message["content"] or "",
+                }
+            ]
+        else:
+            blocks = (
+                [{"type": "text", "text": message["content"]}]
+                if message["content"]
+                else []
+            )
+        if not blocks:
+            continue
+        if turns and turns[-1]["role"] == role:
+            turns[-1]["content"].extend(blocks)
+        else:
+            turns.append({"role": role, "content": list(blocks)})
+
+    request = {"model": model, "max_tokens": 64000, "messages": turns}
+    system = "\n\n".join(m["content"] for m in messages if m["role"] == "system")
+    if system:
+        head = prompt_head()
+        request["system"] = (
+            [
+                {"type": "text", "text": head, "cache_control": {"type": "ephemeral"}},
+                {"type": "text", "text": system[len(head) :]},
+            ]
+            if system.startswith(head) and system != head
+            else [{"type": "text", "text": system}]
+        )
+    if tools:
+        request["cache_control"] = {"type": "ephemeral"}
+        request["tools"] = [
+            {
+                "name": tool["function"]["name"],
+                "description": tool["function"].get("description", ""),
+                "input_schema": tool["function"]["parameters"],
+            }
+            for tool in tools
+        ]
+        if answer_only:
+            request["tool_choice"] = {"type": "none"}
+    return request
+
+
+def anthropic_reply(message):
+    """A Messages API reply as a chat-completions message, keeping its blocks to send back."""
+    reply = {
+        "role": "assistant",
+        "content": "".join(b.text for b in message.content if b.type == "text") or None,
+        "blocks": [block.to_dict(exclude_none=True) for block in message.content],
+    }
+    calls = [
+        {
+            "id": block.id,
+            "type": "function",
+            "function": {"name": block.name, "arguments": json.dumps(block.input)},
+        }
+        for block in message.content
+        if block.type == "tool_use"
+    ]
+    if calls:
+        reply["tool_calls"] = calls
+    return reply
 
 
 def merge_deltas(deltas):

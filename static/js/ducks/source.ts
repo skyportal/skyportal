@@ -594,6 +594,17 @@ export const sourceApi = skyportalApi.injectEndpoints({
       }),
       invalidatesTags: (_result, _error, { id }) => sourceTag(id),
     }),
+    confirmSourceDuplicate: build.mutation<
+      RouteData<"POST /api/super_objs">,
+      { id: number | string; duplicateId: string }
+    >({
+      query: ({ id, duplicateId }) => ({
+        url: "api/super_objs",
+        method: "POST",
+        body: { obj_ids: [id, duplicateId] },
+      }),
+      invalidatesTags: (_result, _error, { id }) => sourceTag(id),
+    }),
     fetchGaia: build.mutation<
       RouteData<"POST /api/sources/{obj_id}/annotations/gaia">,
       number | string
@@ -851,6 +862,7 @@ export const {
   useShareDataMutation,
   useUploadPhotometryMutation,
   useCopySourcePhotometryMutation,
+  useConfirmSourceDuplicateMutation,
   useFetchAlmaMutation,
   useFetchGaiaMutation,
   useFetchWiseMutation,

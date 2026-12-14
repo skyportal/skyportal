@@ -23,12 +23,12 @@ import KnownObjectChip, { sbdbUrl } from "./KnownObjectChip";
 import TrackMPCSubmit from "./TrackMPCSubmit";
 import TrackVettingPanel from "./TrackVettingPanel";
 
-const MPC_SURVEYS = ["ZTF", "DECAM"];
+export const MPC_SURVEYS = ["ZTF", "DECAM"];
 
 interface TrackCandidateSummaryProps {
   trackId: string;
   brokerId: number;
-  objId: string;
+  objId?: string;
   survey?: string | undefined;
   showId?: boolean;
 }
@@ -58,7 +58,8 @@ const TrackCandidateSummary = ({
   const [vettingOpen, setVettingOpen] = useState(false);
   const [vetting, setVetting] = useState<TrackMeasurement | null>(null);
   const [measurementFailed, setMeasurementFailed] = useState(false);
-  const { data: known } = useGetTrackKnownObjectQuery(trackId);
+  const { data: liveKnown } = useGetTrackKnownObjectQuery(trackId);
+  const known = liveKnown ?? track?.known_object;
   const [checkKnown] = useCheckTrackKnownObjectMutation();
   const [checking, setChecking] = useState(false);
   const [excluded, setExcluded] = useState<string[]>([]);
@@ -172,7 +173,7 @@ const TrackCandidateSummary = ({
       {track.neo_score != null && (
         <Chip
           size="small"
-          color={track.neo_score >= 65 ? "info" : "default"}
+          color={track.neo_score >= 65 ? "primary" : "default"}
           label={`digest2 ${Math.round(track.neo_score)}`}
         />
       )}
@@ -200,7 +201,7 @@ const TrackCandidateSummary = ({
       {track.activity?.possible_comet && (
         <Chip
           size="small"
-          color="info"
+          color="warning"
           label="possible comet"
           title={`FWHM ${track.activity.fwhm_ratio.toFixed(2)}x the PSF, classtar ${track.activity.classtar?.toFixed(2) ?? "?"}`}
         />
@@ -269,7 +270,7 @@ const TrackCandidateSummary = ({
             </Box>
           )}
         </DialogContent>
-        {vetting && MPC_SURVEYS.includes(survey) && (
+        {vetting && objId && MPC_SURVEYS.includes(survey) && (
           <DialogActions>
             <TrackMPCSubmit
               trackId={track.id}

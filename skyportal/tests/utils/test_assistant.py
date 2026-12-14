@@ -283,9 +283,23 @@ def test_an_earlier_answers_tools_are_replayed_as_tool_calls():
     assert call["function"]["name"] == "get_groups"
     assert json.loads(call["function"]["arguments"]) == {"name": "GRANDMA"}
     assert result["tool_call_id"] == call["id"]
-    assert result["content"] == GROUPS_CALL["summary"]
+    assert result["content"].endswith(GROUPS_CALL["summary"])
+    assert "read it in full" in result["content"]
     assert answer["content"] == "You are in GRANDMA."
     assert not any("Tools run" in (m["content"] or "") for m in messages[1:])
+
+
+def test_a_replayed_result_does_not_read_as_too_large_to_read():
+    call = {
+        **GROUPS_CALL,
+        "summary": '{"id": 1241, "_dropped": "fields too large to show: fv, altdata"}',
+    }
+    messages = build_messages(
+        [_message("q"), _answered("a", [call]), _message("q2")], 40
+    )
+    content = messages[3]["content"]
+    assert "too large" not in content
+    assert "fields left out of this copy: fv, altdata" in content
 
 
 def test_replayed_tool_call_ids_suit_every_chat_template():

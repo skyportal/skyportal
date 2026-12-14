@@ -11,6 +11,7 @@ from .assignment import *
 from .assistant import *
 from .broker import *
 from .broker_credential import *
+from .campaign import *
 from .candidate import *
 from .classification import *
 from .comment import *
@@ -30,6 +31,7 @@ from .gcn_event_association import *
 from .gcn_event_obj import *
 from .group import *
 from .group_joins import *
+from .group_sync_link import *
 from .instrument import *
 from .invitation import *
 from .listing import *
@@ -40,6 +42,7 @@ from .observation import *
 from .observation_plan import *
 from .observing_run import *
 from .paper_corner import *
+from .peer_instance import *
 from .phot_stat import *
 from .photometric_series import *
 from .photometry import *
@@ -55,6 +58,7 @@ from .scan_report.scan_report_item import *
 from .schema import setup_schema
 from .sharing_service import *
 from .shift import *
+from .site_announcement import *
 from .source import *
 from .source_interest import *
 from .source_label import *
@@ -74,6 +78,7 @@ from .terms_of_service import *
 from .thumbnail import *
 from .tns_retrieval_request import *
 from .topic import *
+from .track_known_object_check import *
 from .user_application import *
 from .user_notification import *
 from .user_token import *

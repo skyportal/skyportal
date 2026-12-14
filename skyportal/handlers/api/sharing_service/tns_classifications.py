@@ -319,6 +319,7 @@ class TNSClassificationsHandler(BaseHandler):
                         .order_by(
                             (Spectrum.type == "source").desc(),
                             Spectrum.observed_at.desc(),
+                            Spectrum.created_at.desc(),
                         )
                     )
                 )

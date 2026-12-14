@@ -62,6 +62,7 @@ from skyportal.models import (
     Galaxy,
     GalaxyCatalog,
     GcnAssociationRule,
+    GcnCircular,
     GcnEvent,
     GcnEventAnalysis,
     GcnEventAssociation,
@@ -229,7 +230,11 @@ if (
     .scalar()
 ):
     DBSession.add(
-        User(username="testuser-cesium-ml-org", oauth_uid="testuser@cesium-ml.org")
+        User(
+            username="testuser-cesium-ml-org",
+            oauth_uid="testuser@cesium-ml.org",
+            preferences={"welcomeDone": True},
+        )
     )
     DBSession.commit()
 
@@ -4085,6 +4090,43 @@ def public_gcn_event_extraction(public_group, user):
     yield extraction
     for model, ident, col in (
         (GcnEventExtraction, extraction_id, GcnEventExtraction.id),
+        (GcnEvent, dateobs, GcnEvent.dateobs),
+    ):
+        row = (
+            DBSession().execute(sa.select(model).filter(col == ident)).scalars().first()
+        )
+        if row is not None:
+            DBSession().delete(row)
+            DBSession().commit()
+
+
+@pytest.fixture()
+def public_gcn_circular(public_group, user):
+    dateobs = utcnow_naive().replace(microsecond=0) + timedelta(
+        seconds=int(uuid.uuid4().int % 1000000)
+    )
+    gcnevent = GcnEvent(
+        dateobs=dateobs,
+        sent_by_id=user.id,
+        groups=user.groups,
+    )
+    DBSession.add(gcnevent)
+    DBSession.commit()
+
+    # circular_id is unique across the table, so each instance needs its own.
+    circular = GcnCircular(
+        dateobs=dateobs,
+        circular_id=int(uuid.uuid4().int % 1_000_000_000),
+        event_id="GRB 260604C",
+        subject="GRB 260604C: test circular",
+        body="Test body.",
+    )
+    DBSession.add(circular)
+    DBSession.commit()
+    circular_id = circular.id
+    yield circular
+    for model, ident, col in (
+        (GcnCircular, circular_id, GcnCircular.id),
         (GcnEvent, dateobs, GcnEvent.dateobs),
     ):
         row = (

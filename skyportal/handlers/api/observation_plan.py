@@ -88,9 +88,12 @@ from skyportal.utils.observation_plan import (
 
 from ...models import (
     Allocation,
+    Campaign,
+    CampaignStep,
     DefaultObservationPlanRequest,
     EventObservationPlan,
     GcnEvent,
+    GcnEventObj,
     GcnNotice,
     GcnTrigger,
     Group,
@@ -209,7 +212,7 @@ op_options = [
 
 
 async def send_observation_plan(
-    plan_id, session, auto_send=False, default_obsplan_id=None
+    plan_id, session, auto_send=False, default_obsplan_id=None, campaign_dispatch=False
 ):
     """Send observation plan to queue
 
@@ -220,6 +223,41 @@ async def send_observation_plan(
     session : sqlalchemy.Session
         Database session for this transaction
     """
+    campaign_info = (
+        await session.execute(
+            sa.select(Campaign, CampaignStep)
+            .join(CampaignStep, CampaignStep.campaign_id == Campaign.id)
+            .where(CampaignStep.request_id == int(plan_id))
+            .options(
+                selectinload(Campaign.event).selectinload(GcnEvent._tags),
+                selectinload(Campaign.plan),
+            )
+            .with_for_update(of=Campaign)
+        )
+    ).one_or_none()
+    if campaign_info is not None:
+        campaign, step = campaign_info
+        settings = next(
+            item
+            for item in campaign.plan.definition["steps"]
+            if item["key"] == step.key
+        )
+        deadline = campaign.event.dateobs + timedelta(minutes=settings["end_minute"])
+        expected_state = "sending" if campaign_dispatch else "planned"
+        if (
+            campaign.state != "active"
+            or campaign.stopped_at
+            or campaign.event.retracted
+            or utcnow_naive() >= deadline
+            or step.state != expected_state
+            or campaign_dispatch != settings["auto_send"]
+        ):
+            raise ValueError(
+                "Campaign does not permit submitting this observation plan"
+            )
+    elif campaign_dispatch:
+        raise ValueError("Campaign step is no longer linked to this observation plan")
+
     observation_plan_request = await session.scalar(
         sa.select(ObservationPlanRequest)
         .options(
@@ -239,6 +277,28 @@ async def send_observation_plan(
 
     if observation_plan_request is None:
         raise ValueError(f"Cannot find observation plan with ID {plan_id}")
+
+    if campaign_info is not None:
+        context = step.context or {}
+        if "counterpart" in context:
+            match = await session.get(
+                GcnEventObj, context["counterpart"]["association_id"]
+            )
+            eligible = (
+                {"confirmed"}
+                if settings.get("counterpart") == "confirmed"
+                else {"confirmed", "pending"}
+            )
+            if match is None or match.status not in eligible:
+                raise ValueError(
+                    "Counterpart association no longer meets the campaign rule"
+                )
+        if (
+            settings.get("check_observability") or settings.get("across_visibility")
+        ) and arrow.get(
+            observation_plan_request.payload["end_date"]
+        ).naive <= utcnow_naive():
+            raise ValueError("The observing window has ended")
 
     if observation_plan_request.status != "complete":
         raise ValueError(
@@ -714,25 +774,8 @@ def normalize_plan_dates(payload):
             payload[key] = Time(value.strip(), format="isot", scale="utc").iso
 
 
-def post_observation_plan(
-    plan, user_id, session, default_plan=False, asynchronous=True
-):
-    """Post ObservationPlan to database.
-
-    Parameters
-    ----------
-    plan : dict
-        Observation plan dictionary
-    user_id : int
-        SkyPortal ID of User posting the GcnEvent
-    session : sqlalchemy.Session
-        Database session for this transaction
-    default_plan : bool
-        Observation plan is created automatically. Defaults to False.
-    asynchronous : bool
-        Create asynchronous request. Defaults to True.
-    """
-
+def build_observation_plan(plan, user_id, session, default_plan=False):
+    """Validate and assemble a request in the caller's transaction."""
     user = session.get(User, user_id)
 
     try:
@@ -796,6 +839,15 @@ def post_observation_plan(
     )
     observation_plan_request = ObservationPlanRequest.__schema__().load(data)
     observation_plan_request.target_groups = target_groups
+    return observation_plan_request
+
+
+def post_observation_plan(
+    plan, user_id, session, default_plan=False, asynchronous=True
+):
+    observation_plan_request = build_observation_plan(
+        plan, user_id, session, default_plan=default_plan
+    )
     session.add(observation_plan_request)
     session.commit()
 

@@ -722,9 +722,20 @@ def _default_analysis_under_limit():
     )
 
 
-def _default_analysis_rerun_blocked(analysis_service_id, obj_id):
+def _detection_since_analysis():
     from .photometry import Photometry
 
+    return sa.exists().where(
+        Photometry.obj_id == ObjAnalysis.obj_id,
+        Photometry.created_at > ObjAnalysis.created_at,
+        Photometry.snr > cfg["misc.photometry_detection_threshold_nsigma"],
+        func.coalesce(Photometry.origin, "").not_in(
+            ["fp", "forced phot", "forced photometry", "forcedphot", "alert_fp"]
+        ),
+    )
+
+
+def _default_analysis_rerun_blocked(analysis_service_id, obj_id):
     def attempt(column, n):
         return (
             sa.select(column)
@@ -738,17 +749,17 @@ def _default_analysis_rerun_blocked(analysis_service_id, obj_id):
             .scalar_subquery()
         )
 
+    def finished(n):
+        status = attempt(ObjAnalysis.status, n)
+        return or_(
+            status.is_not_distinct_from("failure"),
+            status.is_not_distinct_from("completed"),
+        )
+
     insufficient = func.coalesce(ObjAnalysis.status_message, "").ilike(
         "%insufficient_data%"
     )
-    detection_since = sa.exists().where(
-        Photometry.obj_id == ObjAnalysis.obj_id,
-        Photometry.created_at > ObjAnalysis.created_at,
-        Photometry.snr > cfg["misc.photometry_detection_threshold_nsigma"],
-        func.coalesce(Photometry.origin, "").not_in(
-            ["fp", "forced phot", "forced photometry", "forcedphot", "alert_fp"]
-        ),
-    )
+    detection_since = _detection_since_analysis()
     return or_(
         sa.exists().where(
             ObjAnalysis.obj_id == obj_id,
@@ -764,8 +775,8 @@ def _default_analysis_rerun_blocked(analysis_service_id, obj_id):
         ),
         attempt(ObjAnalysis.status, 0).is_not_distinct_from("timed_out"),
         sa.and_(
-            attempt(ObjAnalysis.status, 0).is_not_distinct_from("failure"),
-            attempt(ObjAnalysis.status, 1).is_not_distinct_from("failure"),
+            finished(0),
+            finished(1),
             attempt(ObjAnalysis.status_message, 0).is_not_distinct_from(
                 attempt(ObjAnalysis.status_message, 1)
             ),
@@ -872,6 +883,38 @@ def _run_default_analysis(
                 db_session, default_analysis, obj_id
             ) or _missing_redshift(db_session, default_analysis, obj_id):
                 return
+
+            if spectrum_id is None:
+                same_runs = db_session.scalars(
+                    sa.select(ObjAnalysis).where(
+                        ObjAnalysis.obj_id == obj_id,
+                        ObjAnalysis.analysis_service_id
+                        == default_analysis.analysis_service_id,
+                        ObjAnalysis.author_id == author_id,
+                        or_(
+                            ObjAnalysis.status.in_(["queued", "pending"]),
+                            sa.and_(
+                                ObjAnalysis.status == "completed",
+                                ~_detection_since_analysis(),
+                            ),
+                        ),
+                    )
+                ).all()
+                for analysis in same_runs:
+                    if (
+                        analysis.analysis_parameters
+                        != default_analysis.default_analysis_parameters
+                    ):
+                        continue
+                    for group in default_analysis.groups:
+                        if group not in analysis.groups:
+                            analysis.groups.append(group)
+                    db_session.commit()
+                    log(
+                        f"Default analysis {default_analysis.analysis_service.name}: "
+                        f"shared analysis {analysis.id} on {obj_id} instead of running it again"
+                    )
+                    return
 
             now = utcnow_naive().strftime("%Y-%m-%dT%H:%M:%S.%f")
             stats = default_analysis.stats or {}

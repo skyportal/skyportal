@@ -1,8 +1,13 @@
+import asyncio
+import datetime
+import types
+
 import pytest
 
 from skyportal.utils.notifications import (
     SOURCE_RADIUS_THRESHOLD,
     followup_request_email_notification,
+    followup_request_notification_content,
     followup_request_slack_notification,
     gcn_email_notification,
     gcn_slack_notification,
@@ -269,3 +274,29 @@ def test_followup_request_email():
     subject, html = followup_request_email_notification(data)
     assert "Updated Follow-up Request: ZTF24abcdefg" in subject
     assert "<h3>Updated Follow-up Request:" in html
+
+
+def test_followup_request_content_leaves_out_uploaded_files():
+    ns = types.SimpleNamespace
+    created = datetime.datetime(2024, 1, 1)
+    target = ns(
+        id=1,
+        payload={"priority": 1, "finding_chart": "data:image/png;base64,aGk="},
+        allocation=ns(
+            altdata={},
+            pi="Alice",
+            group=ns(name="GROWTH"),
+            instrument=ns(name="RSS", telescope=ns(nickname="SALT")),
+        ),
+        requester=ns(username="alice", first_name="", last_name="", affiliations=[]),
+        obj=ns(id="ZTF24abcdefg", ra=20.94, dec=-12.582, thumbnails=[]),
+        created_at=created,
+        modified=created,
+    )
+
+    class Session:
+        async def scalar(self, stmt):
+            return target
+
+    content = asyncio.run(followup_request_notification_content(target, Session()))
+    assert content["request"]["payload"] == {"priority": "1"}
