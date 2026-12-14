@@ -262,7 +262,9 @@ MAX_RATE_DIFFERENCE_ARCSEC_PER_HOUR = 3.0
 # has nothing to say.
 CLOSE_ENOUGH_ARCSEC = 10.0
 # The MPC uncertainty up to which an orbit cannot be that far off, as in BOOM.
+# MPC leaves U at 0 on some single-opposition orbits it never rated.
 MAX_WELL_KNOWN_U = 2
+MIN_WELL_KNOWN_OPPOSITIONS = 2
 MIN_DRIFT_BASELINE_DAYS = 0.5
 
 
@@ -366,13 +368,12 @@ def identify_across_arc(matches_by_epoch, detections):
     return sorted(verdicts, key=lambda v: v["nearest_arcsec"])
 
 
-def mpc_uncertainty(name):
-    """MPC's U for a JPL name such as "(2020 BD67)" or "1010 Marlene (A923 VH)"."""
+def mpc_orbit_fit(name):
+    """MPC's orbit fit for a JPL name, "(2020 BD67)" or "1010 Marlene (A923 VH)"."""
     desig = name.split()[0] if name[0].isdigit() else name.strip("()")
     response = requests.get(MPC_ORBIT_URL, json={"desig": desig}, timeout=60)
     response.raise_for_status()
-    orbits = response.json()[0]["mpc_orb"]
-    return orbits[0]["orbit_fit_statistics"]["U_param"] if orbits else None
+    return response.json()[0]["mpc_orb"][0]["orbit_fit_statistics"]
 
 
 def check_known_object(detections, obs_time_for, obscode="500", control=None, **kwargs):
@@ -418,15 +419,19 @@ def check_known_object(detections, obs_time_for, obscode="500", control=None, **
         if not c["identified"] or c["nearest_arcsec"] <= CLOSE_ENOUGH_ARCSEC:
             continue
         try:
-            u = mpc_uncertainty(c["name"])
+            fit = mpc_orbit_fit(c["name"])
+            well_known = (
+                fit["U_param"] <= MAX_WELL_KNOWN_U
+                and fit["nopp"] >= MIN_WELL_KNOWN_OPPOSITIONS
+            )
         except Exception as e:
-            log(f"No MPC orbit quality for {c['name']}: {e}")
+            log(f"No MPC orbit fit for {c['name']}: {e}")
             continue
-        if u is not None and u <= MAX_WELL_KNOWN_U:
+        if well_known:
             c["identified"] = False
             c["reason"] = (
-                f"its orbit (U={u}) is known too well to be "
-                f"{c['nearest_arcsec']:.0f} arcsec off"
+                f"its orbit (U={fit['U_param']:g}, {fit['nopp']} oppositions) is "
+                f"known too well to be {c['nearest_arcsec']:.0f} arcsec off"
             )
     identified = [c for c in candidates if c["identified"]]
     nearby = [c for c in candidates if not c["identified"]]
