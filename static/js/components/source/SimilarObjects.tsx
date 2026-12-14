@@ -13,6 +13,7 @@ import IconButton from "@mui/material/IconButton";
 import ExpandMoreIcon from "@mui/icons-material/ExpandMore";
 
 import VegaPhotometry from "../plot/VegaPhotometry";
+import EmptyText from "../EmptyText";
 import {
   useGetSimilarSourcesQuery,
   type SimilarSource,
@@ -45,7 +46,7 @@ const SimilarObjects = ({ objId }: { objId: string }) => {
   const [openIds, setOpenIds] = useState<string[]>([]);
 
   if (isLoading) return <CircularProgress color="secondary" size={24} />;
-  if (error) return <Typography variant="body2">Search failed</Typography>;
+  if (error) return <EmptyText section>Search failed.</EmptyText>;
   if (!data?.neighbors?.length) {
     const messages: Record<string, string> = {
       survey: `Not searched: similarity search covers ${(data?.surveys ?? []).join(", ")} objects only.`,
@@ -53,9 +54,7 @@ const SimilarObjects = ({ objId }: { objId: string }) => {
     };
     const message = messages[data?.no_neighbors_reason ?? ""];
     return (
-      <Typography variant="body2" color="text.secondary">
-        {message ?? "No similar objects found."}
-      </Typography>
+      <EmptyText section>{message ?? "No similar objects found."}</EmptyText>
     );
   }
 

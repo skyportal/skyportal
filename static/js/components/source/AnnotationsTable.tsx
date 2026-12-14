@@ -17,6 +17,7 @@ import utc from "dayjs/plugin/utc";
 import relativeTime from "dayjs/plugin/relativeTime";
 
 import StyledDataGrid, { DataGridToolbar } from "../StyledDataGrid";
+import EmptyText from "../EmptyText";
 import { flattenAnnotationData } from "../candidate/annotationValue";
 import { getAnnotationValueString } from "../candidate/ScanningPageCandidateAnnotations";
 
@@ -251,6 +252,15 @@ const AnnotationsTable = ({
     });
   }
 
+  if (tableData.length === 0 && canExpand) {
+    return (
+      <Box sx={{ px: 2, pt: 2 }}>
+        {title && <Typography sx={{ fontSize: "1.25rem" }}>{title}</Typography>}
+        <EmptyText sx={{ py: 3 }}>No annotation yet.</EmptyText>
+      </Box>
+    );
+  }
+
   return (
     <div className={classes.container}>
       <Box sx={{ width: "100%", flex: 1, minHeight: canExpand ? 0 : "78vh" }}>
@@ -259,9 +269,9 @@ const AnnotationsTable = ({
           rows={tableData}
           getRowId={(row: any) => row.__rowid}
           initialState={{
-            pagination: { paginationModel: { pageSize: canExpand ? 10 : 25 } },
+            pagination: { paginationModel: { pageSize: canExpand ? 5 : 25 } },
           }}
-          pageSizeOptions={[10, 25, 50, 100]}
+          pageSizeOptions={[5, 25, 50, 100]}
           slots={{ toolbar: CustomToolbar }}
           showToolbar
         />

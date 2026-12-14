@@ -312,17 +312,16 @@ const Periodogram = () => {
 
   function plotphased(times: any, mags: any, p: any, title: any) {
     // Create graph with native array as data source
-    const pp = [
-      ...times.map((x: any) => x % p),
-      ...times.map((x: any) => (x % p) + p),
-    ];
+    const phases = times.map((x: any) => (x % p) / p);
+    const pp = [...phases, ...phases.map((x: number) => x + 1)];
     const filteredy = mags?.filter((n: any) => n);
     new Dygraph(phaseplotRef.current, transpose([pp, [...mags, ...mags]]), {
       drawPoints: true,
       strokeWidth: 0,
-      labels: ["phase", "mag"],
+      labels: ["Phase", "mag"],
+      xlabel: "Phase",
       valueRange: [Math.max(...filteredy) + 0.1, Math.min(...filteredy) - 0.1],
-      dateWindow: [0, 2 * p],
+      dateWindow: [0, 2],
       title,
       legend: "never",
     });
@@ -430,7 +429,7 @@ const Periodogram = () => {
       );
       const times = data.map((x: any) => x.mjd);
       const mag = data.map((x: any) => x.mag);
-      const title = `P=${bestp * (periodmultiplier.toFixed(8) as any)} d (${
+      const title = `P=${(bestp * periodmultiplier).toFixed(6)} d (${
         params.instrument
       }: ${params.filter})`;
       if (times.length > 0) {

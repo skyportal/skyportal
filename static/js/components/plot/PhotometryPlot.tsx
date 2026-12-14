@@ -41,6 +41,7 @@ import { shallowEqual } from "react-redux";
 import { showNotification } from "baselayer/components/Notifications";
 import { useAppSelector, useAppDispatch } from "../../types/hooks";
 import Button from "../Button";
+import softButtonsSx from "../softButtons";
 
 import { useGetGroupsQuery } from "../../ducks/groups";
 import { useAddAnnotationMutation } from "../../ducks/source";
@@ -2741,14 +2742,15 @@ const PhotometryPlot = ({
       />
       {(effectiveModelFits.length > 0 || !isReadOnly) && (
         <Box
-          sx={{
+          sx={(theme) => ({
+            ...softButtonsSx(theme),
             display: "flex",
             flexWrap: "wrap",
             gap: "0.4rem",
             alignItems: "center",
             py: "0.3rem",
             px: 2,
-          }}
+          })}
         >
           {effectiveModelFits.length > 0 && (
             <Typography variant="caption" style={{ marginRight: 4 }}>
@@ -2833,8 +2835,8 @@ const PhotometryPlot = ({
           })}
           {!isReadOnly && (
             <Button
+              secondary
               size="small"
-              variant="outlined"
               onClick={() => setRunFitOpen(true)}
               data-testid="photometry-run-fit"
             >
@@ -2942,7 +2944,7 @@ const PhotometryPlot = ({
               <Slider
                 size="small"
                 aria-label="Period"
-                value={period}
+                value={Number(period)}
                 onChange={(_e, newValue) => setPeriod(newValue)}
                 valueLabelDisplay="auto"
                 step={0.1}
@@ -3016,7 +3018,7 @@ const PhotometryPlot = ({
                 <Slider
                   size="small"
                   aria-label="Smoothing"
-                  value={smoothing}
+                  value={Number(smoothing)}
                   onChange={(_e, newValue) => setSmoothing(newValue)}
                   valueLabelDisplay="auto"
                   step={1}

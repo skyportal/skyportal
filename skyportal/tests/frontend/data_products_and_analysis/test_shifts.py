@@ -97,6 +97,7 @@ def test_shift(
 
     # delete the comment from the shift
     page.locator('//*[@id="comment"]').first.click()
+    page.locator('//*[contains(@name, "commentActionsButton")]').first.click()
     page.locator('//*[contains(@name, "deleteCommentButton")]').first.click()
 
     expect(page.locator('//*[contains(text(), "This is a comment")]')).to_have_count(0)

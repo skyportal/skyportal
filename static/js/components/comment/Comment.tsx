@@ -9,8 +9,9 @@ import IconButton from "@mui/material/IconButton";
 import Link from "@mui/material/Link";
 import Tooltip from "@mui/material/Tooltip";
 import Typography from "@mui/material/Typography";
-import CloseIcon from "@mui/icons-material/Close";
-import EditIcon from "@mui/icons-material/Edit";
+import Menu from "@mui/material/Menu";
+import MenuItem from "@mui/material/MenuItem";
+import MoreHorizIcon from "@mui/icons-material/MoreHoriz";
 import GroupIcon from "@mui/icons-material/Group";
 
 import dayjs from "dayjs";
@@ -47,11 +48,6 @@ import { rehypeEmoji } from "./rehypeEmoji";
 
 dayjs.extend(relativeTime);
 dayjs.extend(utc);
-
-const actionButtonSx = {
-  padding: "0.2rem",
-  color: "text.secondary",
-};
 
 const LINK_REGEX = /(\[[^\]]*\]\([^)]*\)|<[^\s>]+>|(?:https?:\/\/|www\.)\S+)/g;
 const MENTION_REGEX = /(?<!\w)([@#])([\w-@]+)/g;
@@ -120,6 +116,7 @@ const Comment = ({
   versionSwitch = null,
 }: CommentProps) => {
   const [editing, setEditing] = useState(false);
+  const [menuAnchor, setMenuAnchor] = useState<HTMLElement | null>(null);
   const { data: streams } = useGetStreamsQuery(undefined, {
     skip: !stream_ids?.length && !hidden_stream_ids?.length,
   });
@@ -352,32 +349,47 @@ const Comment = ({
           {versionSwitch}
           <Box
             sx={{
-              display: "flex",
-              gap: "0.125rem",
               marginLeft: "auto",
-              visibility: showActions ? "visible" : "hidden",
+              visibility: showActions || menuAnchor ? "visible" : "hidden",
             }}
           >
-            <Tooltip title="Edit">
-              <IconButton
-                size="small"
-                name={`editCommentButton${id}`}
-                onClick={() => setEditing(true)}
-                sx={actionButtonSx}
+            <IconButton
+              size="small"
+              aria-label="Comment actions"
+              name={`commentActionsButton${id}`}
+              onClick={(event) => setMenuAnchor(event.currentTarget)}
+              sx={{ padding: "0.2rem", color: "text.secondary" }}
+            >
+              <MoreHorizIcon fontSize="inherit" />
+            </IconButton>
+            <Menu
+              anchorEl={menuAnchor}
+              open={Boolean(menuAnchor)}
+              onClose={() => setMenuAnchor(null)}
+              anchorOrigin={{ vertical: "bottom", horizontal: "right" }}
+              transformOrigin={{ vertical: "top", horizontal: "right" }}
+            >
+              <MenuItem
+                dense
+                onClick={() => {
+                  setMenuAnchor(null);
+                  setEditing(true);
+                }}
               >
-                <EditIcon fontSize="inherit" />
-              </IconButton>
-            </Tooltip>
-            <Tooltip title="Delete">
-              <IconButton
-                size="small"
-                name={`deleteCommentButton${id}`}
-                onClick={deleteComment}
-                sx={{ ...actionButtonSx, "&:hover": { color: "error.main" } }}
+                Edit
+              </MenuItem>
+              <MenuItem
+                dense
+                {...({ name: `deleteCommentButton${id}` } as any)}
+                onClick={() => {
+                  setMenuAnchor(null);
+                  deleteComment();
+                }}
+                sx={{ color: "error.main" }}
               >
-                <CloseIcon fontSize="inherit" />
-              </IconButton>
-            </Tooltip>
+                Delete
+              </MenuItem>
+            </Menu>
           </Box>
         </Box>
         {editing ? (
