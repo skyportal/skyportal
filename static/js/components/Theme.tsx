@@ -94,15 +94,18 @@ const Theme = ({ disableTransitions = false, children }: ThemeProps) => {
   const primaryColor = activeTeam?.primary_color || "#457b9d";
   const secondaryColor = activeTeam?.secondary_color || "#b1dae9";
 
-  const greyTheme = createTheme({
+  const baseTheme = createTheme({
     palette: {
-      grey: {
-        main: grey[300],
-        dark: grey[400],
-      },
+      mode: theme || "light",
+      grey: dark
+        ? {
+            main: lighten(scheme.paper, 0.08),
+            dark: lighten(scheme.paper, 0.16),
+          }
+        : { main: grey[300], dark: grey[400] },
     },
   } as any);
-  const materialTheme = createTheme(greyTheme, {
+  const materialTheme = createTheme(baseTheme, {
     palette: {
       mode: theme || "light",
       primary: {
@@ -163,8 +166,8 @@ const Theme = ({ disableTransitions = false, children }: ThemeProps) => {
           {
             props: { variant: "contained", color: "grey" },
             style: {
-              color: greyTheme.palette.getContrastText(
-                greyTheme.palette.grey[300],
+              color: baseTheme.palette.getContrastText(
+                (baseTheme.palette.grey as any).main,
               ),
             },
           },
