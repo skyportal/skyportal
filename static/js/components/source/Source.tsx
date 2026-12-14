@@ -48,6 +48,7 @@ import withRouter from "../withRouter";
 import CopyPhotometryDialog from "./CopyPhotometryDialog";
 import ClassificationList from "../classification/ClassificationList";
 import ClassificationForm from "../classification/ClassificationForm";
+import EmptyText from "../EmptyText";
 import ShowClassification from "../classification/ShowClassification";
 import ShowSummaries, { latestSummary } from "../summary/ShowSummaries";
 import SurveyLinkList from "./SurveyLinkList";
@@ -184,6 +185,11 @@ export const useSourceStyles = makeStyles()((theme) => ({
   accordionHeading: {
     fontSize: "1.25rem",
     fontWeight: theme.typography.fontWeightRegular,
+  },
+  tableSection: {
+    "& .MuiDataGrid-root .MuiTypography-h6": {
+      fontWeight: theme.typography.fontWeightRegular,
+    },
   },
   accordionPlot: {
     padding: 0,
@@ -458,7 +464,10 @@ const SourceContent = ({ source }: SourceContentProps) => {
           order: { xs: 6, md: 4, lg: 3 },
         }}
       >
-        <Paper id="annotations-content" className={classes.flexColumn}>
+        <Paper
+          id="annotations-content"
+          className={`${classes.flexColumn} ${classes.tableSection}`}
+        >
           <AnnotationsTable
             title="Auto-annotations"
             annotations={source.annotations}
@@ -478,7 +487,7 @@ const SourceContent = ({ source }: SourceContentProps) => {
             order: { xs: 7, md: 5, lg: !downLg && !rightPanelVisible ? 5 : 4 },
           }}
         >
-          <Paper className={classes.flexColumn}>
+          <Paper className={`${classes.flexColumn} ${classes.tableSection}`}>
             <GcnNotesTable title="GCN Notes" gcnNotes={source.gcn_notes} />
           </Paper>
         </Grid>
@@ -627,14 +636,21 @@ const SourceContent = ({ source }: SourceContentProps) => {
           order: { xs: 9, lg: 13 },
         }}
       >
-        <Paper className={classes.flexColumn} sx={{ p: 2, gap: 1.5 }}>
-          <Typography
+        <Accordion
+          defaultExpanded
+          disableGutters
+          className={classes.flexColumn}
+        >
+          <AccordionSummary
+            expandIcon={<ExpandMoreIcon />}
+            aria-controls="hr-diagram-content"
             id="hr-diagram-header"
-            className={classes.accordionHeading}
           >
-            HR Diagram
-          </Typography>
-          <div data-testid={`hr_diagram_${source.id}`}>
+            <Typography className={classes.accordionHeading}>
+              HR Diagram
+            </Typography>
+          </AccordionSummary>
+          <AccordionDetails data-testid={`hr_diagram_${source.id}`}>
             {source.color_magnitude?.length ? (
               <Suspense fallback={<CircularProgress color="secondary" />}>
                 <VegaHR
@@ -644,12 +660,10 @@ const SourceContent = ({ source }: SourceContentProps) => {
                 />
               </Suspense>
             ) : (
-              <Typography variant="body2" sx={{ color: "text.secondary" }}>
-                No color magnitude for this source
-              </Typography>
+              <EmptyText>No color-magnitude data yet.</EmptyText>
             )}
-          </div>
-        </Paper>
+          </AccordionDetails>
+        </Accordion>
       </Grid>
       <Grid
         size={{ xs: 12, lg: 6 }}
@@ -657,18 +671,29 @@ const SourceContent = ({ source }: SourceContentProps) => {
           order: 15,
         }}
       >
-        <Paper className={classes.flexColumn} sx={{ p: 2, gap: 1.5 }}>
-          <Typography
+        <Accordion
+          defaultExpanded
+          disableGutters
+          className={classes.flexColumn}
+        >
+          <AccordionSummary
+            expandIcon={<ExpandMoreIcon />}
+            aria-controls="notifications-content"
             id="notifications-header"
-            className={classes.accordionHeading}
           >
-            Source Notification
-          </Typography>
-          {!isReadOnly && <SourceNotification sourceId={source.id} />}
-          {!isReadOnly && (
-            <Reminders resourceId={source.id} resourceType="source" />
-          )}
-        </Paper>
+            <Typography className={classes.accordionHeading}>
+              Source Notification
+            </Typography>
+          </AccordionSummary>
+          <AccordionDetails
+            sx={{ display: "flex", flexDirection: "column", gap: 1.5 }}
+          >
+            {!isReadOnly && <SourceNotification sourceId={source.id} />}
+            {!isReadOnly && (
+              <Reminders resourceId={source.id} resourceType="source" />
+            )}
+          </AccordionDetails>
+        </Accordion>
       </Grid>
     </>
   );
@@ -1223,15 +1248,12 @@ const SourceContent = ({ source }: SourceContentProps) => {
         >
           <Paper>
             <Typography
-              variant="h6"
-              style={{
-                padding: "0.5rem 0 0 0.5rem",
-                fontWeight: "normal",
-              }}
+              className={classes.accordionHeading}
+              sx={{ px: 2, pt: 1.5 }}
             >
               Surveys
             </Typography>
-            <div style={{ padding: "0.5rem", paddingTop: 0 }}>
+            <div style={{ padding: "0.5rem 1rem 1rem" }}>
               <SurveyLinkList id={source.id} ra={source.ra} dec={source.dec} />
             </div>
           </Paper>
@@ -1321,10 +1343,7 @@ const SourceContent = ({ source }: SourceContentProps) => {
               <Grid container id="photometry-container">
                 <div className={classes.plotContainer}>
                   {!source.photometry_exists && (
-                    <div style={{ marginLeft: "1rem" }}>
-                      {" "}
-                      No photometry exists{" "}
-                    </div>
+                    <EmptyText>No photometry yet.</EmptyText>
                   )}
                   {source.photometry_exists && (
                     <PhotometryPlot
@@ -1346,7 +1365,7 @@ const SourceContent = ({ source }: SourceContentProps) => {
                     />
                   )}
                 </div>
-                <div className={classes.buttonContainer}>
+                <Box className={classes.buttonContainer} sx={softButtonsSx}>
                   <Button
                     secondary
                     onClick={() => {
@@ -1376,7 +1395,7 @@ const SourceContent = ({ source }: SourceContentProps) => {
                       <Button secondary>Periodogram Analysis</Button>
                     </Link>
                   )}
-                </div>
+                </Box>
               </Grid>
             </AccordionDetails>
           </Accordion>
@@ -1417,11 +1436,11 @@ const SourceContent = ({ source }: SourceContentProps) => {
                   {plottedSpectra.length === 0 &&
                     !waitingForSpectra &&
                     unsharedSpectraCount === 0 && (
-                      <div style={{ marginLeft: "1rem" }}>
+                      <EmptyText>
                         {failedSpectra || associatedSpectra.isError
-                          ? "Could not load spectra"
-                          : "No spectrum exists"}
-                      </div>
+                          ? "Could not load spectra."
+                          : "No spectrum yet."}
+                      </EmptyText>
                     )}
                   {plottedSpectra.length > 0 && (
                     <Suspense
@@ -1444,7 +1463,7 @@ const SourceContent = ({ source }: SourceContentProps) => {
                   )}
                   {!isReadOnly && <UnsharedSpectra sourceID={source.id} />}
                 </div>
-                <div className={classes.buttonContainer}>
+                <Box className={classes.buttonContainer} sx={softButtonsSx}>
                   {!isReadOnly && (
                     <Link to={`/share_data/${source.id}`} role="link">
                       <Button secondary>Share data</Button>
@@ -1455,7 +1474,7 @@ const SourceContent = ({ source }: SourceContentProps) => {
                       <Button secondary>Upload spectroscopy</Button>
                     </Link>
                   )}
-                </div>
+                </Box>
               </Grid>
             </AccordionDetails>
           </Accordion>

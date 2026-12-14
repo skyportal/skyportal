@@ -34,6 +34,7 @@ import {
   useAddCommentOnEarthquakeMutation,
 } from "../../ducks/earthquake";
 import SegmentedControl from "../SegmentedControl";
+import EmptyText from "../EmptyText";
 
 import CommentForm from "./CommentForm";
 import Comment from "./Comment";
@@ -353,14 +354,7 @@ const CommentThread = ({
             </Box>
           ))}
         {!loading && comments.length === 0 && (
-          <Box
-            sx={{
-              padding: "1.5rem 0.5rem",
-              textAlign: "center",
-              fontSize: "0.8rem",
-              color: "text.secondary",
-            }}
-          >
+          <EmptyText sx={{ py: 3 }}>
             {channel && !pinned && (
               <>This conversation is only kept once a message is sent.</>
             )}
@@ -395,7 +389,7 @@ const CommentThread = ({
                 </Box>
               </>
             )}
-          </Box>
+          </EmptyText>
         )}
         {comments?.map(
           ({

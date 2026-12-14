@@ -17,6 +17,7 @@ import dayjs from "dayjs";
 import relativeTime from "dayjs/plugin/relativeTime";
 import utc from "dayjs/plugin/utc";
 import ConfirmDeletionDialog from "../ConfirmDeletionDialog";
+import EmptyText from "../EmptyText";
 import { formatProbability } from "./ShowClassification";
 
 import { useDeleteClassificationMutation } from "../../ducks/source";
@@ -251,19 +252,10 @@ const ClassificationList = ({ obj }: ClassificationListProps) => {
     a === "Human" ? -1 : b === "Human" ? 1 : a.localeCompare(b),
   );
 
-  const emptyTextSx = {
-    padding: "1rem 0.5rem",
-    textAlign: "center",
-    fontSize: "0.8rem",
-    color: "text.secondary",
-  };
-
   return (
     <Box sx={{ display: "flex", flexDirection: "column", gap: 1 }}>
       {groupNames.length === 0 ? (
-        <Box sx={{ ...emptyTextSx, padding: "0 0.5rem" }}>
-          No classification yet.
-        </Box>
+        <EmptyText>No classification yet.</EmptyText>
       ) : (
         <Box
           sx={{
@@ -340,7 +332,7 @@ const ClassificationList = ({ obj }: ClassificationListProps) => {
                   )}
                 </List>
               ) : (
-                <Box sx={emptyTextSx}>No classification yet.</Box>
+                <EmptyText sx={{ py: 2 }}>No classification yet.</EmptyText>
               )}
             </Box>
           ))}

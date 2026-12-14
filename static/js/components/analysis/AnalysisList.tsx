@@ -35,6 +35,7 @@ import ConfirmDeletionDialog from "../ConfirmDeletionDialog";
 import StyledDataGrid, { DataGridToolbar } from "../StyledDataGrid";
 import AnalysisCornerPlot from "./AnalysisCornerPlot";
 import CollapseToggle from "./CollapseToggle";
+import EmptyText from "../EmptyText";
 
 dayjs.extend(relativeTime);
 dayjs.extend(utc);
@@ -121,11 +122,7 @@ const AnalysisList = ({
 
   if (isLoading) return <CircularProgress size={24} />;
   if (analysesList.length === 0 && !onAdd) {
-    return (
-      <Typography variant="body2" sx={{ color: "text.secondary" }}>
-        No analyses yet
-      </Typography>
-    );
+    return <EmptyText>No analysis yet.</EmptyText>;
   }
 
   const apiUrl = (analysis: any) =>
@@ -347,17 +344,26 @@ const AnalysisList = ({
         getRowHeight={() => "auto"}
         rows={analysesList}
         columns={columns}
-        slots={{ toolbar: AnalysisToolbar }}
+        slots={{
+          toolbar: AnalysisToolbar,
+          noRowsOverlay: () => (
+            <EmptyText sx={{ py: 1.5 }}>No analysis yet.</EmptyText>
+          ),
+        }}
         slotProps={{
           toolbar: { onAdd, open, onToggle: () => setOpen(!open) },
         }}
         showToolbar
-        localeText={{ noRowsLabel: "No analyses yet" }}
         initialState={{ pagination: { paginationModel: { pageSize: 5 } } }}
         pageSizeOptions={[5, 10, 25]}
         hideFooter={analysesList.length <= 5}
+        {...(analysesList.length === 0 && { columnHeaderHeight: 0 })}
         sx={{
           "& .MuiDataGrid-cell": { display: "flex", alignItems: "center" },
+          ...(analysesList.length === 0 && {
+            "--DataGrid-overlayHeight": "3rem",
+            "& .MuiDataGrid-columnHeaders": { display: "none" },
+          }),
           // Collapsed, the grid keeps only its toolbar.
           ...(!open && {
             "& .MuiDataGrid-main, & .MuiDataGrid-footerContainer": {

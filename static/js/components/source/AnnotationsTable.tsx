@@ -17,6 +17,7 @@ import utc from "dayjs/plugin/utc";
 import relativeTime from "dayjs/plugin/relativeTime";
 
 import StyledDataGrid, { DataGridToolbar } from "../StyledDataGrid";
+import EmptyText from "../EmptyText";
 import { flattenAnnotationData } from "../candidate/annotationValue";
 import { getAnnotationValueString } from "../candidate/ScanningPageCandidateAnnotations";
 
@@ -255,16 +256,7 @@ const AnnotationsTable = ({
     return (
       <Box sx={{ px: 2, pt: 2 }}>
         {title && <Typography sx={{ fontSize: "1.25rem" }}>{title}</Typography>}
-        <Box
-          sx={{
-            padding: "1.5rem 0.5rem",
-            textAlign: "center",
-            fontSize: "0.8rem",
-            color: "text.secondary",
-          }}
-        >
-          No annotation yet.
-        </Box>
+        <EmptyText sx={{ py: 3 }}>No annotation yet.</EmptyText>
       </Box>
     );
   }
