@@ -622,7 +622,9 @@ async def _ingest_object(
     # single-user group, so a scanner opens a new candidate to an empty plot --
     # invisible for objects ZTF has seen before, whose points come from
     # elsewhere too.
-    photometry_group_ids = set(saved_group_ids) | set(share_group_ids or [])
+    photometry_group_ids = (
+        set(saved_group_ids) | set(group_ids or []) | set(share_group_ids or [])
+    )
     if filter_ids:
         photometry_group_ids.update(
             (

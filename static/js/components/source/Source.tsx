@@ -112,6 +112,7 @@ import Button from "../Button";
 
 import ObjectTags from "../ObjectTags";
 import { useFetchSourceSpectraQuery } from "../../ducks/spectra";
+import { useFetchSourcePhotometryQuery } from "../../ducks/photometry";
 import useAssociatedSpectra from "./useAssociatedSpectra";
 import {
   useGetSourceQuery,
@@ -390,6 +391,9 @@ const SourceContent = ({ source }: SourceContentProps) => {
   );
   const waitingForSpectra =
     (fetchingSpectra && spectra === undefined) || associatedSpectra.isLoading;
+  const { data: photometry } = useFetchSourcePhotometryQuery({ id: source.id });
+  // photometry_exists counts stored points only, not those the broker serves.
+  const hasPhotometry = source.photometry_exists || Boolean(photometry?.length);
   // Spectra exist that the viewer cannot open: "no spectrum exists" would be
   // the wrong thing to say, and there is something to ask for.
   const { data: dataAvailability } = useGetDataAvailabilityQuery(source.id, {
@@ -1466,10 +1470,8 @@ const SourceContent = ({ source }: SourceContentProps) => {
             <AccordionDetails className={classes.accordionPlot}>
               <Grid container id="photometry-container">
                 <div className={classes.plotContainer}>
-                  {!source.photometry_exists && (
-                    <EmptyText>No photometry yet.</EmptyText>
-                  )}
-                  {source.photometry_exists && (
+                  {!hasPhotometry && <EmptyText>No photometry yet.</EmptyText>}
+                  {hasPhotometry && (
                     <PhotometryPlot
                       obj_id={source.id}
                       dm={source.dm}
@@ -1496,7 +1498,7 @@ const SourceContent = ({ source }: SourceContentProps) => {
                       setShowPhotometry(true);
                     }}
                     data-testid="show-photometry-table-button"
-                    disabled={source?.photometry_exists === false}
+                    disabled={!hasPhotometry}
                   >
                     Photometry Table
                   </Button>
@@ -1514,7 +1516,7 @@ const SourceContent = ({ source }: SourceContentProps) => {
                       </Button>
                     </Link>
                   )}
-                  {source?.photometry_exists && (
+                  {hasPhotometry && (
                     <Link to={`/source/${source.id}/periodogram`} role="link">
                       <Button secondary>Periodogram Analysis</Button>
                     </Link>
