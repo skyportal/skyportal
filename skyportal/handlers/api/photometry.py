@@ -2157,7 +2157,22 @@ class PhotometryHandler(BaseHandler):
                 # single-row INSERT per duplicate).
                 new_group_photometry = []
                 new_stream_photometry = []
+                # Exclude sync copies from group/stream adds and overwrites.
+                dup_copy_ids = set(
+                    (
+                        await session.scalars(
+                            sa.select(PhotometrySyncCopy.photometry_id).where(
+                                PhotometrySyncCopy.photometry_id.in_(
+                                    [d.id for _, d in duplicated_photometry]
+                                )
+                            )
+                        )
+                    ).all()
+                )
                 for df_index, duplicate in duplicated_photometry:
+                    if duplicate.id in dup_copy_ids:
+                        id_map[df_index] = duplicate.id
+                        continue
                     id_map[df_index] = duplicate.id
                     duplicate_group_ids = {g.id for g in duplicate.groups}
                     duplicate_stream_ids = {s.id for s in duplicate.streams}

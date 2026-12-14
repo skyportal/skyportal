@@ -1,5 +1,6 @@
 import uuid
 
+import pytest
 import sqlalchemy as sa
 
 from skyportal import models
@@ -21,10 +22,15 @@ from skyportal.tests.api_tests.groups_users_analysis.test_sync_links import (
 _SENTINEL_PEER_URL = "http://test-peer.invalid"
 
 
-def _propose_and_accept(*args, **kwargs):
-    outgoing_id, incoming_id, bot_id = _orig_propose_and_accept(*args, **kwargs)
+def _propose_and_accept(token, peer_id, *args, **kwargs):
+    outgoing_id, incoming_id, bot_id = _orig_propose_and_accept(
+        token, peer_id, *args, **kwargs
+    )
+    # Scope the rewrite to this test's peer (PeerInstance.url is unique).
     models.DBSession().execute(
-        sa.update(models.PeerInstance).values(url=_SENTINEL_PEER_URL)
+        sa.update(models.PeerInstance)
+        .where(models.PeerInstance.id == peer_id)
+        .values(url=_SENTINEL_PEER_URL)
     )
     models.DBSession().commit()
     return outgoing_id, incoming_id, bot_id
@@ -951,8 +957,8 @@ def test_edit_spectrum_comment_regression(
 
 
 def test_refuse_own_marker_unit():
-    """Integration tests fake out the peer URL to work around loopback;
-    this unit test covers refuse_own_marker against the real own URL."""
+    """Covers refuse_own_marker against the real own URL (integration tests
+    fake out the peer URL to work around loopback)."""
     from skyportal.utils.sync_marker import (
         SyncMarkerRefused,
         _this_instance_url,
@@ -960,14 +966,9 @@ def test_refuse_own_marker_unit():
     )
 
     own = _this_instance_url()
-    marker = f"{own}|alice|comment|7"
-    try:
-        refuse_own_marker(marker)
-    except SyncMarkerRefused:
-        pass
-    else:
-        raise AssertionError("own-URL marker must be refused")
-
+    with pytest.raises(SyncMarkerRefused):
+        refuse_own_marker(f"{own}|alice|comment|7")
+    # A different URL passes.
     refuse_own_marker(f"{_SENTINEL_PEER_URL}|alice|comment|7")
 
 
