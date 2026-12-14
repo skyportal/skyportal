@@ -48,6 +48,24 @@ _We plan on adding this notification functionality to all follow-up instruments 
 
 When creating an allocation from the web interface, upon selecting an instrument the relevant `altdata` fields will be displayed in the form. When editing an existing allocation, these `altdata` fields will also be displayed, along with a new field `replace_altdata`. This checkbox field allows the user to choose whether to replace all altdata fields or update only the specified ones.
 
+## Recording a source trigger
+
+Use **Triggered** at the top of a source page to record a decision against a
+SkyPortal observing allocation. For Chandra, use a triggered allocation
+associated with the proposal and its ACIS or HRC instrument. A facility API
+is optional. A submitted, queued, running, or completed observing request for
+this source marks its allocation **Triggered** automatically. Use the request
+link in the panel to open **Follow-up**. A draft, failed submission, or
+forced-photometry request does not mark an allocation as triggered.
+
+To record a decision without a qualifying request in SkyPortal, select the
+instrument and mark the allocation **Triggered**, **Skipped**, or **Not set**.
+A qualifying request takes precedence while it is in one of the statuses above.
+Submit external requests through the facility's normal process.
+
+You need **Manage allocations** and access to the source and allocation to
+change the decision.
+
 ## Coordinated observing campaigns
 
 A group admin with **Manage observation plans** can publish an observing campaign plan using `POST /api/campaign_plans/{group_id}`. Use a group that holds the participating facility allocations. Each publication creates a version. Versions are scoped to a group and trigger type. The latest version applies to new events when enabled. A version with `enabled: false` pauses new matches and existing campaigns retain their original versions.

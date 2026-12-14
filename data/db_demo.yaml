@@ -1729,6 +1729,15 @@ sources:
     group_ids:
       - =public_group_id
       - =program_A
+  - id: SN2023ixf
+    ra: 210.9106833
+    dec: 54.3116718
+    redshift: 0.000804
+    t0: 60082.833
+    alias: ["SN 2023ixf", "ZTF23aaklqou"]
+    group_ids:
+      - =public_group_id
+      - =program_A
   - id: AT2017gfo
     ra: 197.450375
     dec: -23.381500
@@ -1824,6 +1833,143 @@ sources/ZTF21aaqjmps/comments:
 sources/ZTF18aabcvnq/comments:
   - text: "Gosh, stars are cool"
   - text: "You're a star! <3"
+
+# Nayana et al. (2025), ApJ 985, 51, Table 1.
+# MJD is the paper's first-light MJD plus the published epoch. Convert the
+# published log10 flux and its two bounds to linear flux and error sizes.
+sources/SN2023ixf/annotations:
+  - origin: "X-ray photometry/Nayana 2025 Table 1 - NuSTAR + Swift XRT"
+    group_ids:
+      - =public_group_id
+    data:
+      version: 1
+      instrument: "NuSTAR + Swift XRT"
+      quantity: unabsorbed_energy_flux
+      reference: https://doi.org/10.3847/1538-4357/adc2fb
+      epochs:
+        - {
+            mjd: 60087.233,
+            energy_min: 0.3,
+            energy_max: 10,
+            value: 1.4791084e-12,
+            error_minus: 2.4883962e-13,
+            error_plus: 1.4270171e-13,
+          }
+        - {
+            mjd: 60087.233,
+            energy_min: 0.3,
+            energy_max: 30,
+            value: 3.3884416e-12,
+            error_minus: 2.2616390e-13,
+            error_plus: 3.2691073e-13,
+          }
+        - {
+            mjd: 60104.233,
+            energy_min: 0.3,
+            energy_max: 10,
+            value: 8.3176377e-13,
+            error_minus: 3.7435536e-14,
+            error_plus: 3.9199819e-14,
+          }
+        - {
+            mjd: 60104.233,
+            energy_min: 0.3,
+            energy_max: 30,
+            value: 1.6982437e-12,
+            error_minus: 7.6433555e-14,
+            error_plus: 8.0035758e-14,
+          }
+  - origin: "X-ray photometry/Nayana 2025 Table 1 - NuSTAR + Swift XRT + Chandra ACIS"
+    group_ids:
+      - =public_group_id
+    data:
+      version: 1
+      instrument: "NuSTAR + Swift XRT + Chandra ACIS"
+      quantity: unabsorbed_energy_flux
+      reference: https://doi.org/10.3847/1538-4357/adc2fb
+      epochs:
+        - {
+            mjd: 60094.333,
+            energy_min: 0.3,
+            energy_max: 10,
+            value: 1.6982437e-12,
+            error_minus: 7.6433555e-14,
+            error_plus: 3.9557176e-14,
+          }
+        - {
+            mjd: 60094.333,
+            energy_min: 0.3,
+            energy_max: 30,
+            value: 3.8018940e-12,
+            error_minus: 8.6541672e-14,
+            error_plus: 1.7917774e-13,
+          }
+  - origin: "X-ray photometry/Nayana 2025 Table 1 - NuSTAR + XMM-Newton"
+    group_ids:
+      - =public_group_id
+    data:
+      version: 1
+      instrument: "NuSTAR + XMM-Newton"
+      quantity: unabsorbed_energy_flux
+      reference: https://doi.org/10.3847/1538-4357/adc2fb
+      epochs:
+        - {
+            mjd: 60113.333,
+            energy_min: 0.3,
+            energy_max: 10,
+            value: 5.8884366e-13,
+            error_minus: 3.9302781e-14,
+            error_plus: 1.3715931e-14,
+          }
+        - {
+            mjd: 60113.333,
+            energy_min: 0.3,
+            energy_max: 30,
+            value: 1.1748976e-12,
+            error_minus: 5.2879101e-14,
+            error_plus: 8.4027857e-14,
+          }
+        - {
+            mjd: 60141.233,
+            energy_min: 0.3,
+            energy_max: 10,
+            value: 3.0199517e-13,
+            error_minus: 3.8968373e-14,
+            error_plus: 1.4232594e-14,
+          }
+        - {
+            mjd: 60141.233,
+            energy_min: 0.3,
+            energy_max: 30,
+            value: 5.6234133e-13,
+            error_minus: 3.7533865e-14,
+            error_plus: 6.8616019e-14,
+          }
+  - origin: "X-ray photometry/Nayana 2025 Table 1 - Chandra ACIS"
+    group_ids:
+      - =public_group_id
+    data:
+      version: 1
+      instrument: "Chandra ACIS"
+      quantity: unabsorbed_energy_flux
+      reference: https://doi.org/10.3847/1538-4357/adc2fb
+      epochs:
+        - {
+            mjd: 60168.533,
+            energy_min: 0.3,
+            energy_max: 10,
+            value: 2.6302680e-13,
+            error_minus: 1.1838156e-14,
+            error_plus: 3.8968373e-14,
+          }
+        - {
+            mjd: 60168.533,
+            energy_min: 0.3,
+            energy_max: 30,
+            value: 2.8183829e-13,
+            error_minus: 4.4700923e-14,
+            error_plus: 5.2356747e-14,
+          }
 
 sources/ZTF21aaqjmps/annotations:
   - origin: "Program A"
