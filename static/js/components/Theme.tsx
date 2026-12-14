@@ -3,6 +3,7 @@ import { useActiveTeam } from "../ducks/teams";
 import React from "react";
 
 import {
+  alpha,
   createTheme,
   lighten,
   StyledEngineProvider,
@@ -221,6 +222,24 @@ const Theme = ({ disableTransitions = false, children }: ThemeProps) => {
             },
             "html body #vg-tooltip-element table tr td.key": {
               color: scheme.textSecondary,
+            },
+            "html body .rbc-calendar": {
+              "& .rbc-toolbar button": {
+                color: scheme.text,
+                borderColor: scheme.divider,
+              },
+              "& .rbc-toolbar button:hover, & .rbc-toolbar button:focus, & .rbc-toolbar button:active, & .rbc-toolbar button.rbc-active":
+                {
+                  color: scheme.text,
+                  backgroundColor: lighten(scheme.paper, 0.08),
+                  borderColor: scheme.divider,
+                  boxShadow: "none",
+                },
+              "& .rbc-month-view, & .rbc-month-row + .rbc-month-row, & .rbc-day-bg + .rbc-day-bg, & .rbc-header, & .rbc-header + .rbc-header, & .rbc-time-view, & .rbc-time-header > .rbc-row:first-child, & .rbc-time-header-content, & .rbc-time-header.rbc-overflowing, & .rbc-allday-cell + .rbc-allday-cell, & .rbc-time-content, & .rbc-time-content > * + * > *, & .rbc-timeslot-group, & .rbc-day-slot .rbc-time-slot, & .rbc-agenda-view table.rbc-agenda-table, & .rbc-agenda-view table.rbc-agenda-table *":
+                { borderColor: scheme.divider },
+              "& .rbc-today": { backgroundColor: alpha(primaryColor, 0.15) },
+              "& .rbc-off-range-bg": { background: scheme.default },
+              "& .rbc-off-range": { color: scheme.textSecondary },
             },
           }),
         },
