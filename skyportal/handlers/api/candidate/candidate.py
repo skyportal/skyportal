@@ -881,12 +881,15 @@ class CandidateHandler(BaseHandler):
         async with self.AsyncSession() as session:
             # first, we get the list of group IDs and filter IDs
             # that the user has access to
-            group_ids, filter_ids = await accessible_group_and_filter_ids(
-                session,
-                session.user_or_token,
-                group_ids,
-                filter_ids,
-            )
+            try:
+                group_ids, filter_ids = await accessible_group_and_filter_ids(
+                    session,
+                    session.user_or_token,
+                    group_ids,
+                    filter_ids,
+                )
+            except ValueError as e:
+                return self.error(str(e))
 
             # since we verified filter and group IDs already, we can safely
             # query the candidates table without applying data access rules

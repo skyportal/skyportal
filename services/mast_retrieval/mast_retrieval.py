@@ -31,7 +31,6 @@ init_db(**cfg["database"])
 
 mast_cfg = cfg.get("mast", {})
 
-enabled = mast_cfg.get("enabled", False)
 interval = mast_cfg.get("interval_seconds", 3600)
 look_back_days = mast_cfg.get("look_back_days", 7)
 radius_arcsec = mast_cfg.get("radius_arcsec", 2.0)
@@ -47,9 +46,6 @@ bot_user_id = mast_cfg.get("bot_user_id")
 
 
 def is_configured():
-    if not enabled:
-        log("MAST retrieval disabled (set mast.enabled: true to enable)")
-        return False
     missing = [
         name
         for name, value in {
@@ -222,6 +218,3 @@ if __name__ == "__main__":
             service()
     except Exception as e:
         log(f"Error starting MAST retrieval service: {e}")
-
-    while True:
-        time.sleep(3600)

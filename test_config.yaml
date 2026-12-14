@@ -87,10 +87,6 @@ services:
     # thumbnails; tests create thumbnails directly, so it only adds external
     # network load. The queue test calls fetch_obj() directly.
     - thumbnail_queue
-    # No tests exercise these; skip them to free CPU/RAM on the CI runner.
-    - gcn_service
-    - pdl_service
-    - hermes_skyportal_sync
 test_server:
   port: 64502
   smtp_port: 64503

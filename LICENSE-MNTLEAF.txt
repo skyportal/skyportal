@@ -1,3 +1,5 @@
+Portions adapted from MovingUniverseLab/MNTLEAF and MovingUniverseLab/mntleaf_utils.
+
 MIT License
 
 Copyright (c) 2024 MovingUniverseLab

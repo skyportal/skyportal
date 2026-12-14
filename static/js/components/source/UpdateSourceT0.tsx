@@ -12,9 +12,14 @@ import EditDialog, { emptyChipSx } from "./EditDialog";
 interface UpdateSourceT0Props {
   source: Source;
   readOnly?: boolean;
+  annotatedT0?: number | null;
 }
 
-const UpdateSourceT0 = ({ source, readOnly = false }: UpdateSourceT0Props) => {
+const UpdateSourceT0 = ({
+  source,
+  readOnly = false,
+  annotatedT0,
+}: UpdateSourceT0Props) => {
   const dispatch = useAppDispatch();
   const [updateSource] = useUpdateSourceMutation();
   const [open, setOpen] = useState(false);
@@ -22,6 +27,7 @@ const UpdateSourceT0 = ({ source, readOnly = false }: UpdateSourceT0Props) => {
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   const hasT0 = source.t0 != null;
+  const displayedT0 = source.t0 ?? annotatedT0;
   const firstDetectedMjd = source.photstats?.[0]?.first_detected_mjd ?? null;
   const invalid = !t0.trim() || isNaN(Number(t0));
 
@@ -44,12 +50,21 @@ const UpdateSourceT0 = ({ source, readOnly = false }: UpdateSourceT0Props) => {
         data-testid="t0Chip"
         variant={hasT0 ? "filled" : "outlined"}
         sx={hasT0 ? undefined : emptyChipSx}
-        label={hasT0 ? String(Number(Number(source.t0).toFixed(5))) : "None"}
+        label={
+          displayedT0 == null
+            ? "None"
+            : String(Number(Number(displayedT0).toFixed(5)))
+        }
+        title={
+          !hasT0 && annotatedT0 != null
+            ? "T0 from a microlensing annotation"
+            : undefined
+        }
         onClick={
           readOnly
             ? undefined
             : () => {
-                setT0(hasT0 ? String(source.t0) : "");
+                setT0(displayedT0 == null ? "" : String(displayedT0));
                 setOpen(true);
               }
         }

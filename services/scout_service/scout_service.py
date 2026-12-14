@@ -40,7 +40,6 @@ from_start = scout_cfg.get("from_start", False)
 
 def is_configured():
     required = {
-        "scout.topic": topic,
         "scout.kafka_server": kafka_server,
         "scout.bot_user_id": bot_user_id,
         "scout.group_ids": group_ids,
@@ -138,7 +137,3 @@ if __name__ == "__main__":
             poll_events()
         except Exception as e:
             log(f"Error polling scout events: {e}")
-
-    # Idle rather than exit so supervisor doesn't restart-loop.
-    while True:
-        time.sleep(3600)

@@ -220,9 +220,6 @@ async def ingest_candidates(candidates, group_names, radius_multiplier, max_even
 
 
 def is_configured():
-    if not ep_cfg.get("enabled", False):
-        log("Einstein Probe ingestion is disabled, skipping")
-        return False
     if not ep_cfg.get("email") or not ep_cfg.get("password"):
         log("einstein_probe.email/password not configured, skipping")
         return False

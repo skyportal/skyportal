@@ -1,5 +1,7 @@
+import ObservationLogPanel from "./ObservationLogPanel";
 import { useGetProfileQuery, useIsReadOnly } from "../../ducks/profile";
 import { useGetGroupsQuery } from "../../ducks/groups";
+import { useActiveTeam } from "../../ducks/teams";
 import { useGetTaxonomiesQuery } from "../../ducks/taxonomies";
 import { useGetObservingRunsQuery } from "../../ducks/observingRuns";
 import React, {
@@ -301,11 +303,41 @@ interface SourceContentProps {
   source: any;
 }
 
+const OBSERVATION_LOG_ORIGIN = "MNTLEAF_OBSERVATION_LOG";
+
+const MICROLENSING_ORIGINS = [
+  "BAGLE",
+  "OGLE",
+  "MOA",
+  "KMTNET",
+  "PRIME",
+  "PUZLE",
+];
+
+function microlensingMetric(value: unknown, keys: string[]): number | null {
+  if (!value || typeof value !== "object") return null;
+  for (const [key, field] of Object.entries(value)) {
+    if (keys.includes(key.toLowerCase().replace(/[^a-z0-9]/g, ""))) {
+      const numeric =
+        typeof field === "number"
+          ? field
+          : typeof field === "string" && field.trim()
+            ? Number(field)
+            : NaN;
+      if (Number.isFinite(numeric) && numeric > 0) return numeric;
+    }
+    const nested = microlensingMetric(field, keys);
+    if (nested != null) return nested;
+  }
+  return null;
+}
+
 const SourceContent = ({ source }: SourceContentProps) => {
   const { classes } = useSourceStyles() as { classes: any };
 
   const { data: currentUser } = useGetProfileQuery();
   const isReadOnly = useIsReadOnly();
+  const teamFeatures = useActiveTeam().activeTeam?.features ?? [];
   const groups = ((useGetGroupsQuery().data?.all ?? null) || []).filter(
     (g: any) => !g.single_user_group,
   );
@@ -398,6 +430,18 @@ const SourceContent = ({ source }: SourceContentProps) => {
 
   const awaiting = awaitingItems(source, instrumentList, instrumentFormParams);
 
+  const microlensingAnnotations = MICROLENSING_ORIGINS.flatMap((origin) =>
+    (source.annotations ?? []).filter(
+      (annotation: any) => annotation.origin?.toUpperCase() === origin,
+    ),
+  );
+  const annotationMetric = (keys: string[]) =>
+    microlensingAnnotations
+      .map((annotation: any) => microlensingMetric(annotation.data, keys))
+      .find((value: number | null) => value !== null) ?? null;
+  const einsteinTime = annotationMetric(["te", "tedays", "einsteintimescale"]);
+  const annotatedT0 = annotationMetric(["t0", "t0mjd", "timeofmaximum"]);
+
   const spectrumAnnotations: any[] = [];
   if (spectra) {
     spectra.forEach((spec: any) => {
@@ -463,7 +507,10 @@ const SourceContent = ({ source }: SourceContentProps) => {
         <Paper id="annotations-content" className={classes.flexColumn}>
           <AnnotationsTable
             title="Auto-annotations"
-            annotations={source.annotations}
+            annotations={source.annotations?.filter(
+              (annotation: any) =>
+                !annotation.origin?.startsWith(OBSERVATION_LOG_ORIGIN),
+            )}
             spectrumAnnotations={spectrumAnnotations}
           />
           {!isReadOnly && (
@@ -773,9 +820,19 @@ const SourceContent = ({ source }: SourceContentProps) => {
                 )}
                 <div>
                   <FieldLabel>T0</FieldLabel>
-                  <UpdateSourceT0 source={source} readOnly={isReadOnly} />
+                  <UpdateSourceT0
+                    source={source}
+                    annotatedT0={annotatedT0}
+                    readOnly={isReadOnly}
+                  />
                 </div>
               </div>
+              {einsteinTime != null && (
+                <div>
+                  <FieldLabel>Einstein timescale</FieldLabel>
+                  {Number(einsteinTime.toFixed(3))} days
+                </div>
+              )}
               <div>
                 <FieldLabel>Aliases</FieldLabel>
                 <SourceAlias source={source} readOnly={isReadOnly} />
@@ -1203,6 +1260,7 @@ const SourceContent = ({ source }: SourceContentProps) => {
               ra={source.ra}
               dec={source.dec}
               thumbnails={source.thumbnails}
+              show2Mass={!source.is_roid && teamFeatures.includes("2mass")}
               objID={source.id}
               size="100%"
               minSize={rightPanelVisible || downLg ? "6rem" : "10rem"}
@@ -1233,6 +1291,12 @@ const SourceContent = ({ source }: SourceContentProps) => {
               <SurveyLinkList id={source.id} ra={source.ra} dec={source.dec} />
             </div>
           </Paper>
+          {!isReadOnly && teamFeatures.includes("observation_log") && (
+            <ObservationLogPanel
+              key={`log-${source.id}`}
+              sourceId={source.id}
+            />
+          )}
           <SourcePapers objID={source.id} />
         </Grid>
         <Grid

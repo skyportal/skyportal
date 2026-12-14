@@ -277,12 +277,29 @@ def site_announcement_email(site_announcement):
     models.DBSession.commit()
 
 
+@pytest.fixture
+def track_known_object_check(broker):
+    check = models.TrackKnownObjectCheck(
+        broker_id=broker.id,
+        survey="ZTF",
+        track_id=uuid.uuid4().hex,
+        candids=["1"],
+        verdict={"known": False},
+    )
+    models.DBSession.add(check)
+    models.DBSession.commit()
+    yield check
+    models.DBSession.delete(check)
+    models.DBSession.commit()
+
+
 FIXTURE_MODEL = {
     "public_campaign_plan": "CampaignPlan",
     "public_campaign": "Campaign",
     "public_campaign_step": "CampaignStep",
     "site_announcement": "SiteAnnouncement",
     "site_announcement_email": "SiteAnnouncementEmail",
+    "track_known_object_check": "TrackKnownObjectCheck",
     "broker": "Broker",
     "deployment": "Deployment",
     "instance_manager": "InstanceManager",
@@ -483,6 +500,11 @@ CASES = [
     ("user", "site_announcement_email", "update", False),
     ("user", "site_announcement_email", "delete", False),
     ("super_admin_user", "site_announcement_email", "read", True),
+    ("user", "track_known_object_check", "create", False),
+    ("user", "track_known_object_check", "read", False),
+    ("user", "track_known_object_check", "update", False),
+    ("user", "track_known_object_check", "delete", False),
+    ("super_admin_user", "track_known_object_check", "read", True),
     # --- Broker  (broker): read public, create/update/delete sysadmin-only ---
     ("user", "broker", "create", False),
     ("user", "broker", "read", True),

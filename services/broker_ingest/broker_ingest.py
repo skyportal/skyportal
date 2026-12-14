@@ -209,12 +209,4 @@ def service(*args, **kwargs):
 
 
 if __name__ == "__main__":
-    if not cfg.get("brokers.ingest_enabled", False):
-        log("broker ingestion disabled (set brokers.ingest_enabled: true to enable)")
-        # Idle instead of exiting so supervisor doesn't restart-loop.
-        import time
-
-        while True:
-            time.sleep(3600)
-    else:
-        service()
+    service()
