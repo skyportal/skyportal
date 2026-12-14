@@ -314,7 +314,13 @@ def identify_across_arc(matches_by_epoch, detections):
                 for h in rates
             )
 
-        if len(hits) < n_epochs:
+        if len(hits) < n_epochs and nearest <= CLOSE_ENOUGH_ARCSEC:
+            identified = True
+            reason = (
+                f"within {nearest:.0f} arcsec at only {len(hits)} of {n_epochs} "
+                "epochs, so part of the track is this object"
+            )
+        elif len(hits) < n_epochs:
             identified = False
             reason = (
                 f"seen at {nearest:.0f} arcsec at only {len(hits)} of {n_epochs} "
