@@ -3854,6 +3854,7 @@ KNOWN_UNCOVERED = frozenset(
         "ObjToSuperObj",
         "Partial",
         "PeerInstance",
+        "PhotometrySyncCopy",
         "PlannedObservation",
         "QueuedObservation",
         "Role",
