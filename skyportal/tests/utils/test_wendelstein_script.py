@@ -255,9 +255,9 @@ def test_another_instrument_at_the_telescope_is_refused_for_now():
 def test_the_form_offers_each_arm_the_filters_it_has():
     schema = WENDELSTEINAPI.custom_json_schema(_instrument(), None)
     sequence = schema["properties"]["sequences"]["items"]["properties"]
-    assert sequence["blue_filter"]["enum"] == [None, "sdssg", "sdssr", "sdssu"]
-    assert sequence["red_filter"]["enum"] == [None, "sdssi", "sdssz"]
-    assert sequence["nir_filter"]["enum"] == [None, "2massh", "2massj", "2massks"]
+    assert sequence["blue_filter"]["enum"] == ["sdssg", "sdssr", "sdssu"]
+    assert sequence["red_filter"]["enum"] == ["sdssi", "sdssz"]
+    assert sequence["nir_filter"]["enum"] == ["2massh", "2massj", "2massks"]
 
 
 def test_the_form_drops_an_arm_the_instrument_does_not_have():

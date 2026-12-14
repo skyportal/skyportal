@@ -76,6 +76,7 @@ ARMS = ("blue", "red", "nir")
 EXPOSURE_ARMS = ("nir", "red", "blue")
 ARM_EXPOSURE_TOKENS = {"nir": "n", "red": "r", "blue": "b"}
 DEFAULT_ARM_FILTERS = {"blue": "sdssg", "red": "sdssi", "nir": "2massks"}
+ARM_TITLES = {"blue": "Blue", "red": "Red", "nir": "NIR"}
 
 SCRIPT_TOKEN = r"[A-Za-z0-9_.:+-]*"
 OBJECT_NAME = r"[A-Za-z0-9_+-]+"
@@ -809,18 +810,22 @@ class WENDELSTEINAPI(FollowUpAPI):
             "properties": {},
         }
         default_sequence = {}
-        for arm in ARMS:
-            options = filters_for_arm(instrument, arm)
-            if not options:
-                continue
+        arms = {arm: filters_for_arm(instrument, arm) for arm in ARMS}
+        arms = {arm: options for arm, options in arms.items() if options}
+        for arm, options in arms.items():
             sequence["properties"][f"{arm}_filter"] = {
-                "type": ["string", "null"],
-                "title": f"{arm.capitalize()} filter",
-                "enum": [None, *options],
+                "type": "string",
+                "title": f"{ARM_TITLES[arm]} filter",
+                "enum": options,
             }
+            default_filter = DEFAULT_ARM_FILTERS[arm]
+            default_sequence[f"{arm}_filter"] = (
+                default_filter if default_filter in options else options[0]
+            )
+        for arm in arms:
             sequence["properties"][f"{arm}_exposure_time"] = {
                 "type": "number",
-                "title": f"{arm.capitalize()} exposure time [s]",
+                "title": f"{ARM_TITLES[arm]} exposure time [s]",
                 "exclusiveMinimum": 0,
                 "description": (
                     "Default 180 s in J, 90 s in H, 60 s in Ks."
@@ -829,10 +834,6 @@ class WENDELSTEINAPI(FollowUpAPI):
                     " of the NIR time plus about 30 s."
                 ),
             }
-            default_filter = DEFAULT_ARM_FILTERS[arm]
-            default_sequence[f"{arm}_filter"] = (
-                default_filter if default_filter in options else options[0]
-            )
         sequence["properties"]["exposure_count"] = {
             "type": "number",
             "title": "Exposures",
@@ -900,7 +901,16 @@ class WENDELSTEINAPI(FollowUpAPI):
         },
     }
 
-    ui_json_schema = {"comment": {"ui:widget": "textarea"}}
+    ui_json_schema = {
+        "comment": {"ui:widget": "textarea"},
+        "sequences": {
+            "items": {
+                "ui:options": {"label": False},
+                **{f"{arm}_filter": {"ui:placeholder": "None"} for arm in ARMS},
+            }
+        },
+        "exposures": {"items": {"ui:options": {"label": False}}},
+    }
 
     alias_lookup = {
         "dither_size": "Dither size",
