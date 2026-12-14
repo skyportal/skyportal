@@ -4,7 +4,7 @@ import AccordionDetails from "@mui/material/AccordionDetails";
 import AccordionSummary from "@mui/material/AccordionSummary";
 import Alert from "@mui/material/Alert";
 import Autocomplete from "@mui/material/Autocomplete";
-import Button from "@mui/material/Button";
+import Box from "@mui/material/Box";
 import Link from "@mui/material/Link";
 import MenuItem from "@mui/material/MenuItem";
 import Stack from "@mui/material/Stack";
@@ -19,6 +19,9 @@ import { v4 as uuid } from "uuid";
 import { useGetGroupsQuery } from "../../ducks/groups";
 import { useAddAnnotationMutation } from "../../ducks/source";
 import { BASE_LAYOUT, plotAxisTheme, plotCanvasTheme } from "../../utils";
+import Button from "../Button";
+import EmptyText from "../EmptyText";
+import softButtonsSx from "../softButtons";
 import {
   parseXrayCsv,
   readXrayDataset,
@@ -119,12 +122,10 @@ const XrayPhotometryPanel = ({ sourceId, annotations, canUpload }: Props) => {
         aria-controls="xray-photometry-content"
         id="xray-photometry-header"
       >
-        <Typography variant="subtitle1" sx={{ fontWeight: 600 }}>
-          X-ray Photometry
-        </Typography>
+        <Typography sx={{ fontSize: "1.25rem" }}>X-ray Photometry</Typography>
       </AccordionSummary>
       <AccordionDetails>
-        <Stack spacing={2}>
+        <Stack spacing={2} sx={softButtonsSx}>
           {displayed ? (
             <>
               {available.length > 1 ? (
@@ -204,19 +205,18 @@ const XrayPhotometryPanel = ({ sourceId, annotations, canUpload }: Props) => {
               ))}
             </>
           ) : (
-            <Typography variant="body2">
-              No X-ray measurements are shared with you for this source.
-            </Typography>
+            <EmptyText>No X-ray photometry yet.</EmptyText>
           )}
           {saved && (
             <Alert severity="success">X-ray photometry uploaded.</Alert>
           )}
-          {canUpload && (
+          {canUpload && !showUpload && (
             <Button
-              onClick={() => setShowUpload(!showUpload)}
+              secondary
+              onClick={() => setShowUpload(true)}
               sx={{ alignSelf: "flex-start" }}
             >
-              {showUpload ? "Cancel upload" : "Upload X-ray CSV"}
+              Upload X-ray photometry
             </Button>
           )}
           {canUpload && showUpload && (
@@ -228,7 +228,7 @@ const XrayPhotometryPanel = ({ sourceId, annotations, canUpload }: Props) => {
                 void submit();
               }}
             >
-              <Typography variant="body2">
+              <Typography variant="body2" color="text.secondary">
                 Upload one quantity per file. Include mjd, energy_min and
                 energy_max in keV, and either value or upper_limit for each
                 measurement. Optional columns are error_minus, error_plus, and
@@ -287,21 +287,36 @@ const XrayPhotometryPanel = ({ sourceId, annotations, canUpload }: Props) => {
                   />
                 )}
               />
-              <input
-                type="file"
-                accept=".csv,text/csv"
-                aria-label="X-ray photometry CSV"
-                onChange={(event) => setFile(event.target.files?.[0] ?? null)}
-              />
+              <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
+                <Button secondary component="label">
+                  Choose CSV
+                  <input
+                    hidden
+                    type="file"
+                    accept=".csv,text/csv"
+                    aria-label="X-ray photometry CSV"
+                    onChange={(event) =>
+                      setFile(event.target.files?.[0] ?? null)
+                    }
+                  />
+                </Button>
+                <Typography variant="body2" color="text.secondary" noWrap>
+                  {file?.name ?? "No file chosen"}
+                </Typography>
+              </Box>
               {uploadError && <Alert severity="error">{uploadError}</Alert>}
-              <Button
-                type="submit"
-                variant="contained"
-                disabled={!file || !selectedGroups.length || isLoading}
-                sx={{ alignSelf: "flex-start" }}
-              >
-                {isLoading ? "Uploading…" : "Upload"}
-              </Button>
+              <Box sx={{ display: "flex", gap: 1 }}>
+                <Button
+                  primary
+                  type="submit"
+                  disabled={!file || !selectedGroups.length || isLoading}
+                >
+                  {isLoading ? "Uploading…" : "Upload"}
+                </Button>
+                <Button secondary onClick={() => setShowUpload(false)}>
+                  Cancel
+                </Button>
+              </Box>
             </Stack>
           )}
         </Stack>

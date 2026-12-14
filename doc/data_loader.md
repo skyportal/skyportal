@@ -85,7 +85,7 @@ values.
 
 ## Chandra X-ray photometry
 
-On a source page, open **X-ray Photometry** and select **Upload X-ray CSV**.
+On a source page, open **X-ray Photometry** and select **Upload X-ray photometry**.
 Choose Chandra ACIS or HRC, the quantity, and the groups that should be able to
 view the measurements. You need the **Annotate** permission. Use one quantity
 per upload. **Energy flux** is for observed flux and **Unabsorbed energy flux**
