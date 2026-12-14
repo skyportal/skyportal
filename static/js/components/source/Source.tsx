@@ -186,6 +186,9 @@ export const useSourceStyles = makeStyles()((theme) => ({
     fontSize: "1.25rem",
     fontWeight: theme.typography.fontWeightRegular,
   },
+  nestedTable: {
+    "& .MuiDataGrid-root .MuiTypography-h6": { fontSize: "1rem" },
+  },
   tableSection: {
     "& .MuiDataGrid-root .MuiTypography-h6": {
       fontWeight: theme.typography.fontWeightRegular,
@@ -370,6 +373,7 @@ const SourceContent = ({ source }: SourceContentProps) => {
   const [rightPanelVisible, setRightPanelVisible] = useState(true);
   const [analysisDialogOpen, setAnalysisDialogOpen] = useState(false);
   const [addClassificationOpen, setAddClassificationOpen] = useState(false);
+  const [notificationOpen, setNotificationOpen] = useState(false);
   const commentPanel = useCommentPanel();
   useCommentTarget(isReadOnly ? null : { type: "source", id: source.id });
   const [magsys, setMagsys] = useState("ab");
@@ -677,6 +681,7 @@ const SourceContent = ({ source }: SourceContentProps) => {
           className={classes.flexColumn}
         >
           <AccordionSummary
+            component="div"
             expandIcon={<ExpandMoreIcon />}
             aria-controls="notifications-content"
             id="notifications-header"
@@ -684,16 +689,46 @@ const SourceContent = ({ source }: SourceContentProps) => {
             <Typography className={classes.accordionHeading}>
               Source Notification
             </Typography>
+            {!isReadOnly && (
+              <Button
+                size="small"
+                variant="outlined"
+                data-testid="sourceNotificationButton"
+                onClick={(e: any) => {
+                  e.stopPropagation();
+                  setNotificationOpen(true);
+                }}
+                sx={{
+                  ml: "auto",
+                  mr: 1,
+                  height: "1.5rem",
+                  fontSize: "0.75rem",
+                }}
+              >
+                Notify
+              </Button>
+            )}
           </AccordionSummary>
-          <AccordionDetails
-            sx={{ display: "flex", flexDirection: "column", gap: 1.5 }}
-          >
-            {!isReadOnly && <SourceNotification sourceId={source.id} />}
+          <AccordionDetails className={classes.nestedTable}>
             {!isReadOnly && (
               <Reminders resourceId={source.id} resourceType="source" />
             )}
           </AccordionDetails>
         </Accordion>
+        <Dialog
+          open={notificationOpen}
+          onClose={() => setNotificationOpen(false)}
+          maxWidth="sm"
+          fullWidth
+        >
+          <DialogTitle>Send notification</DialogTitle>
+          <DialogContent>
+            <SourceNotification
+              sourceId={source.id}
+              onSuccess={() => setNotificationOpen(false)}
+            />
+          </DialogContent>
+        </Dialog>
       </Grid>
     </>
   );
@@ -1663,6 +1698,7 @@ const SourceContent = ({ source }: SourceContentProps) => {
               )}
             </AccordionSummary>
             <AccordionDetails
+              className={classes.nestedTable}
               sx={{ display: "flex", flexDirection: "column", gap: 1.5 }}
             >
               <AnalysisSummaryCards obj_id={source.id} />

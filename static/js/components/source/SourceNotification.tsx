@@ -41,9 +41,13 @@ const useStyles = makeStyles()((theme) => ({
 
 interface SourceNotificationProps {
   sourceId: string;
+  onSuccess?: () => void;
 }
 
-const SourceNotification = ({ sourceId }: SourceNotificationProps) => {
+const SourceNotification = ({
+  sourceId,
+  onSuccess,
+}: SourceNotificationProps) => {
   const { classes } = useStyles();
   const groups = useGetGroupsQuery().data?.userAccessible ?? [];
   const groupIDToName: Record<number, string> = {};
@@ -83,6 +87,7 @@ const SourceNotification = ({ sourceId }: SourceNotificationProps) => {
       await sendAlert(formData).unwrap();
       dispatch(showNotification("Notification queued up successfully", "info"));
       reset(initialFormState);
+      onSuccess?.();
     } catch {
       // error notification handled by the baseQuery
     }

@@ -504,11 +504,13 @@ def test_source_notification(page, user, public_group, public_source):
     page.goto(f"/source/{public_source.id}")
     expect(page.locator(f'//h6[text()="{public_source.id}"]').first).to_be_visible()
 
-    page.locator("//*[@id='selectGroups']").first.click()
+    page.get_by_test_id("sourceNotificationButton").click()
+    dialog = page.get_by_role("dialog")
+    dialog.locator("//*[@id='selectGroups']").first.click()
     page.locator(f'//div[@data-testid="group_{public_group.id}"]').first.click()
     page.keyboard.press("Escape")
-    page.locator("//label[@data-testid='soft']").first.click()
-    page.locator("//button[@data-testid='sendNotificationButton']").first.click()
+    dialog.locator("//label[@data-testid='soft']").first.click()
+    dialog.locator("//button[@data-testid='sendNotificationButton']").first.click()
     expect(
         page.locator("//*[text()='Notification queued up successfully']").first
     ).to_be_visible()
