@@ -50,6 +50,12 @@ class Team(Base):
     background_url = sa.Column(
         sa.String, nullable=True, doc="URL of a background image for this team."
     )
+    features = sa.Column(
+        sa.ARRAY(sa.String),
+        nullable=False,
+        server_default="{}",
+        doc="Optional views shown while this team is active.",
+    )
     groups = relationship(
         "Group",
         secondary="group_teams",

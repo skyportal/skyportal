@@ -1572,6 +1572,9 @@ tess:
   group_ids: [] # groups the annotations are visible to
   bot_user_id: # user recorded as the annotation author
 
+pdl:
+  enabled: False # ingests the earthquakes a USGS PDL client receives, see doc/mma.md
+
 mast:
   enabled: False # adds new JWST and HST spectra from MAST to the saved sources they target
   interval_seconds: 3600

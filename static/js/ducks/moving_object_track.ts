@@ -104,6 +104,7 @@ export interface KnownObjectVerdict {
   matches: KnownObjectMatch[];
   nearby: KnownObjectMatch[];
   errors: string[];
+  throttled?: boolean;
   reason: string;
 }
 
