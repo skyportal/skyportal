@@ -4,9 +4,9 @@ The telescope is operated by hand rather than from a queue, so a 3KK request
 produces a script the observer runs at the telescope. ``submit`` validates and
 records the request; the script itself is rendered on demand from the payload
 by ``generate_script``, so editing a request changes its script. With a Redmine
-API key on the allocation, each request also opens an issue in the
-observatory's Redmine, the queue its observers pick targets from, and
-withdrawing the request closes it.
+API key on the allocation, each request is also filed in the observatory's
+Redmine, the queue its observers pick targets from, with one issue per target
+whatever the instruments.
 """
 
 import json
@@ -55,6 +55,13 @@ CONSTRAINT_DEFAULTS = {
     "minimum_sky": 16.0,
     "lunar_phase": "any",
     "transparency": "any",
+}
+CONSTRAINT_LABELS = {
+    "maximum_airmass": "airmass",
+    "maximum_seeing": "seeing",
+    "minimum_sky": "sky",
+    "lunar_phase": "lunar phase",
+    "transparency": "transparency",
 }
 
 # The arm each 3KK filter sits in, the token the control language uses for it
@@ -306,41 +313,49 @@ def _redmine(request):
     return url, {"X-Redmine-API-Key": altdata["api_key"]}
 
 
-def _issue_id(request):
-    """The id of the issue opened for a request, read from its creation."""
-    for transaction in request.transactions:
-        content = (transaction.response or {}).get("content")
-        try:
-            return json.loads(content)["issue"]["id"]
-        except (TypeError, ValueError, KeyError):
+def _issue(request):
+    """The request's issue id, and whether the request opened it or joined it."""
+    for transaction in reversed(request.transactions):
+        response = transaction.response or {}
+        if not response.get("ok"):
             continue
-    return None
+        try:
+            return json.loads(response.get("content"))["issue"]["id"], True
+        except (TypeError, ValueError, KeyError):
+            pass
+        joined = re.search(
+            r"/issues/(\d+)\.json$", (transaction.request or {}).get("url", "")
+        )
+        if joined:
+            return int(joined.group(1)), False
+    return None, False
+
+
+def _instruments(issue):
+    fields = {f["id"]: f.get("value") for f in issue.get("custom_fields", [])}
+    instruments = fields.get(REDMINE_FIELDS["instrument"]) or []
+    return instruments if isinstance(instruments, list) else [instruments]
 
 
 async def _issue_state(http_session, url, headers, issue_id):
-    """The issue's status name and whether it is closed, or None once deleted."""
+    """The issue and whether it is closed, or None once deleted."""
     async with http_session.get(f"{url}/issues/{issue_id}.json", headers=headers) as r:
         content = await r.text()
         if r.status == 404:
             return None
         if r.status != 200:
             raise ValueError(f"Redmine returned status {r.status}: {content}")
-    status = json.loads(content)["issue"]["status"]
+    issue = json.loads(content)["issue"]
     # Issues carry no is_closed on this Redmine version, only the status list does.
     async with http_session.get(f"{url}/issue_statuses.json", headers=headers) as r:
         statuses = (await r.json())["issue_statuses"]
     closed = {s["id"] for s in statuses if s.get("is_closed")}
-    return status["name"], status["id"] in closed
+    return issue, issue["status"]["id"] in closed
 
 
-async def _open_issue_for(http_session, url, headers, instrument, name):
-    """The id of an open issue for this target on this instrument, from any requester."""
-    params = {
-        "status_id": "open",
-        f"cf_{REDMINE_FIELDS['instrument']}": instrument,
-        "limit": 100,
-        "offset": 0,
-    }
+async def _open_issue_for(http_session, url, headers, name):
+    """An open issue for this target from any requester, with its instruments."""
+    params = {"status_id": "open", "limit": 100, "offset": 0}
     while True:
         async with http_session.get(
             f"{url}/issues.json", params=params, headers=headers
@@ -352,14 +367,8 @@ async def _open_issue_for(http_session, url, headers, instrument, name):
         # Objectname is not a filter on this Redmine, so it is matched here.
         for issue in page["issues"]:
             fields = {f["id"]: f.get("value") for f in issue.get("custom_fields", [])}
-            instruments = fields.get(REDMINE_FIELDS["instrument"]) or []
-            if not isinstance(instruments, list):
-                instruments = [instruments]
-            if (
-                fields.get(REDMINE_FIELDS["object_name"]) == name
-                and instrument in instruments
-            ):
-                return issue["id"]
+            if fields.get(REDMINE_FIELDS["object_name"]) == name:
+                return issue["id"], _instruments(issue)
         params["offset"] += params["limit"]
         if params["offset"] >= page["total_count"]:
             return None
@@ -373,8 +382,8 @@ def _filter_label(filt):
     return filt.removeprefix("sdss")
 
 
-def _issue_fields(request, script):
-    """The issue as the observers write theirs, script included for 3KK."""
+def _issue_fields(request):
+    """The issue as the observers write theirs."""
     payload = request.payload
     obj = request.obj
     name = payload.get("object_name") or request.obj_id
@@ -416,8 +425,6 @@ def _issue_fields(request, script):
         f"https://airmass.org/chart/obsid:wendelstein/object:{name}"
         f"/ra:{obj.ra:.6f}/dec:{obj.dec:.6f}",
     ]
-    if script:
-        lines += ["", "Observation Script:", "<pre>", script.rstrip("\n"), "</pre>"]
 
     values = {
         "instrument": [REDMINE_INSTRUMENTS[request.allocation.instrument.name]],
@@ -442,37 +449,93 @@ def _issue_fields(request, script):
 
 
 async def _sync_issue(request, session, script):
-    """Open the request's Redmine issue, or bring an existing one up to date."""
+    """Open the target's Redmine issue or join its open one, then note each edit."""
     from ..models import FacilityTransaction
 
     url, headers = _redmine(request)
     altdata = request.allocation.altdata
-    issue_id = _issue_id(request)
-    issue = _issue_fields(request, script)
-    issue["project_id"] = request.payload.get("science_case") or altdata.get(
-        "project_id"
-    )
-    if issue_id is None:
-        method, issue_url = "POST", f"{url}/issues.json"
-        issue["tracker_id"] = altdata.get("tracker_id") or REDMINE_TRACKER_ID
-    else:
-        method, issue_url = "PUT", f"{url}/issues/{issue_id}.json"
-        issue["notes"] = "Updated in SkyPortal."
-    body = {"issue": issue}
+    instrument = request.allocation.instrument
+    tag = REDMINE_INSTRUMENTS[instrument.name]
+    name = request.payload.get("object_name") or request.obj_id
+    science_case = request.payload.get("science_case")
+    project_id = science_case or altdata.get("project_id")
+    issue_id, opened = _issue(request)
+    fields = _issue_fields(request)
 
     async with aiohttp.ClientSession() as http_session:
+        joined = None
         if issue_id is None and not request.payload.get("open_duplicate_issue"):
-            name = request.payload.get("object_name") or request.obj_id
-            instrument = REDMINE_INSTRUMENTS[request.allocation.instrument.name]
-            duplicate = await _open_issue_for(
-                http_session, url, headers, instrument, name
-            )
-            if duplicate is not None:
+            joined = await _open_issue_for(http_session, url, headers, name)
+            if joined is not None and tag in joined[1]:
                 raise ValueError(
-                    f"{url}/issues/{duplicate} is already open for {name} on"
-                    f" {instrument}. Tick 'Create a new issue even if one is"
+                    f"{url}/issues/{joined[0]} is already open for {name} on"
+                    f" {tag}. Tick 'Create a new issue even if one is"
                     " already open' to submit anyway."
                 )
+
+        uploads = []
+        if script:
+            filename = f"{name}-{tag}-{request.id}.txt"
+            async with http_session.post(
+                f"{url}/uploads.json",
+                params={"filename": filename},
+                data=script.encode(),
+                headers={**headers, "Content-Type": "application/octet-stream"},
+            ) as r:
+                content = await r.text()
+                if r.status >= 300:
+                    raise ValueError(
+                        f"Redmine refused the script: status {r.status}: {content}"
+                    )
+            token = json.loads(content)["upload"]["token"]
+            uploads = [
+                {"token": token, "filename": filename, "content_type": "text/plain"}
+            ]
+
+        if issue_id is None and joined is None:
+            method, issue_url = "POST", f"{url}/issues.json"
+            issue = {
+                **fields,
+                "project_id": project_id,
+                "tracker_id": altdata.get("tracker_id") or REDMINE_TRACKER_ID,
+            }
+        else:
+            method = "PUT"
+            issue_url = f"{url}/issues/{issue_id or joined[0]}.json"
+            values = {f["id"]: f["value"] for f in fields["custom_fields"]}
+            cases = (instrument.configuration_data or {}).get("science_cases") or {}
+            note = [
+                f"{instrument.name} request {request.id}"
+                f" {'updated in' if issue_id else 'from'} {cfg['app.title']}.",
+                "",
+                "Constraints: "
+                + ", ".join(
+                    f"{label} {values[REDMINE_FIELDS[key]]}"
+                    for key, label in CONSTRAINT_LABELS.items()
+                ),
+            ]
+            if science_case:
+                note.append(f"Science case: {cases.get(science_case, science_case)}")
+            issue = {"notes": "\n".join([*note, "", fields["description"]])}
+            if joined is not None:
+                issue["custom_fields"] = [
+                    {"id": REDMINE_FIELDS["instrument"], "value": [*joined[1], tag]}
+                ]
+            elif opened:
+                # Other requests may have joined, so its instruments stay as they are.
+                issue.update(
+                    {k: v for k, v in fields.items() if k != "custom_fields"},
+                    project_id=project_id,
+                    custom_fields=[
+                        f
+                        for f in fields["custom_fields"]
+                        if f["id"] != REDMINE_FIELDS["instrument"]
+                    ],
+                )
+        if uploads:
+            issue["uploads"] = uploads
+        body = {"issue": issue}
+
         async with http_session.request(
             method, issue_url, json=body, headers=headers
         ) as r:
@@ -504,10 +567,11 @@ class WENDELSTEINAPI(FollowUpAPI):
 
     @staticmethod
     async def submit(request, session, **kwargs):
-        """Record a request, opening its Redmine issue when the allocation has a key.
+        """Record a request, filing it in Redmine when the allocation has a key.
 
-        A 3KK script is fetched from ``/api/followup_request/{id}/script`` and
-        written into the issue.
+        The request opens an issue for its target, or joins the one already
+        open there. A 3KK script, also served at
+        ``/api/followup_request/{id}/script``, is attached to the issue.
 
         Parameters
         ----------
@@ -551,7 +615,7 @@ class WENDELSTEINAPI(FollowUpAPI):
         """
         request = await _reload(request, session)
         redmine = _redmine(request)
-        issue_id = _issue_id(request)
+        issue_id, _ = _issue(request)
         if redmine is None or issue_id is None:
             raise ValueError("This request has no Redmine issue.")
         url, headers = redmine
@@ -561,7 +625,8 @@ class WENDELSTEINAPI(FollowUpAPI):
         if state is None:
             raise ValueError(f"Redmine issue {issue_id} no longer exists.")
 
-        name, closed = state
+        issue, closed = state
+        name = issue["status"]["name"]
         if name == REDMINE_OBSERVED_STATUS:
             request.status = "completed"
         elif closed:
@@ -569,7 +634,9 @@ class WENDELSTEINAPI(FollowUpAPI):
 
     @staticmethod
     async def delete(request, session, **kwargs):
-        """Delete a request, closing its Redmine issue first.
+        """Delete a request, taking its instrument off its Redmine issue first.
+
+        The issue is closed once no instrument is left on it.
 
         Parameters
         ----------
@@ -585,20 +652,31 @@ class WENDELSTEINAPI(FollowUpAPI):
         last_modified_by_id = request.last_modified_by_id
 
         redmine = _redmine(request)
-        issue_id = _issue_id(request)
+        issue_id, _ = _issue(request)
         if redmine is not None and issue_id is not None:
             url, headers = redmine
             altdata = request.allocation.altdata
-            body = {
-                "issue": {
-                    "status_id": altdata.get("withdrawn_status_id")
-                    or REDMINE_WITHDRAWN_STATUS_ID,
-                    "notes": "Withdrawn in SkyPortal.",
-                }
-            }
+            instrument = request.allocation.instrument.name
             async with aiohttp.ClientSession() as http_session:
                 state = await _issue_state(http_session, url, headers, issue_id)
                 if state is not None and not state[1]:
+                    tag = REDMINE_INSTRUMENTS[instrument]
+                    others = [i for i in _instruments(state[0]) if i != tag]
+                    if others:
+                        issue = {
+                            "custom_fields": [
+                                {"id": REDMINE_FIELDS["instrument"], "value": others}
+                            ],
+                            "notes": f"{instrument} request {request.id}"
+                            f" withdrawn in {cfg['app.title']}.",
+                        }
+                    else:
+                        issue = {
+                            "status_id": altdata.get("withdrawn_status_id")
+                            or REDMINE_WITHDRAWN_STATUS_ID,
+                            "notes": "Withdrawn in SkyPortal.",
+                        }
+                    body = {"issue": issue}
                     async with http_session.put(
                         f"{url}/issues/{issue_id}.json", json=body, headers=headers
                     ) as r:
