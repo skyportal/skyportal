@@ -17,7 +17,6 @@ that use outside their web form is unsupported, so it is not something to build
 a service on.
 """
 
-import re
 from concurrent.futures import ThreadPoolExecutor
 
 import requests
@@ -27,6 +26,7 @@ from baselayer.log import make_log
 log = make_log("jpl_sbident")
 
 API_URL = "https://ssd-api.jpl.nasa.gov/sb_ident.api"
+MPC_ORBIT_URL = "https://data.minorplanetcenter.net/api/get-orb"
 
 # The precise pass is minutes of work on JPL's side; a request handler would be
 # long gone before it answers.
@@ -261,6 +261,8 @@ MAX_RATE_DIFFERENCE_ARCSEC_PER_HOUR = 3.0
 # Below this a hit is simply where it was predicted to be, and the offset test
 # has nothing to say.
 CLOSE_ENOUGH_ARCSEC = 10.0
+# The MPC uncertainty up to which an orbit cannot be that far off, as in BOOM.
+MAX_WELL_KNOWN_U = 2
 MIN_DRIFT_BASELINE_DAYS = 0.5
 
 
@@ -298,10 +300,6 @@ def identify_across_arc(matches_by_epoch, detections):
     n_epochs = len(matches_by_epoch)
     verdicts = []
     for name, hits in by_name.items():
-        # "2019 SS77" is provisional, "1010 Marlene (A923 VH)" numbered.
-        numbered = re.match(r"\d+( |$)", name) and not re.match(
-            r"\d{4} [A-Z]{2}\d*$", name
-        )
         offsets = [h["offset_arcsec"] for h in hits]
         drift = max(offsets) - min(offsets)
         nearest = min(offsets)
@@ -336,12 +334,6 @@ def identify_across_arc(matches_by_epoch, detections):
                 f"seen at {nearest:.0f} arcsec only within {baseline * 24:.1f} h, "
                 "too short for a different object to drift away"
             )
-        elif numbered and drift <= MAX_OFFSET_DRIFT_ARCSEC:
-            identified = False
-            reason = (
-                f"numbered, so its orbit is known too well to be {nearest:.0f} "
-                "arcsec off"
-            )
         elif drift <= MAX_OFFSET_DRIFT_ARCSEC:
             identified = True
             reason = (
@@ -372,6 +364,15 @@ def identify_across_arc(matches_by_epoch, detections):
             }
         )
     return sorted(verdicts, key=lambda v: v["nearest_arcsec"])
+
+
+def mpc_uncertainty(name):
+    """MPC's U for a JPL name such as "(2020 BD67)" or "1010 Marlene (A923 VH)"."""
+    desig = name.split()[0] if name[0].isdigit() else name.strip("()")
+    response = requests.get(MPC_ORBIT_URL, json={"desig": desig}, timeout=60)
+    response.raise_for_status()
+    orbits = response.json()[0]["mpc_orb"]
+    return orbits[0]["orbit_fit_statistics"]["U_param"] if orbits else None
 
 
 def check_known_object(detections, obs_time_for, obscode="500", control=None, **kwargs):
@@ -413,6 +414,20 @@ def check_known_object(detections, obs_time_for, obscode="500", control=None, **
     # Judged against the whole arc, not a radius: a known object can sit far
     # outside a stale prediction and still be the object.
     candidates = identify_across_arc(per_epoch, detections)
+    for c in candidates:
+        if not c["identified"] or c["nearest_arcsec"] <= CLOSE_ENOUGH_ARCSEC:
+            continue
+        try:
+            u = mpc_uncertainty(c["name"])
+        except Exception as e:
+            log(f"No MPC orbit quality for {c['name']}: {e}")
+            continue
+        if u is not None and u <= MAX_WELL_KNOWN_U:
+            c["identified"] = False
+            c["reason"] = (
+                f"its orbit (U={u}) is known too well to be "
+                f"{c['nearest_arcsec']:.0f} arcsec off"
+            )
     identified = [c for c in candidates if c["identified"]]
     nearby = [c for c in candidates if not c["identified"]]
 
