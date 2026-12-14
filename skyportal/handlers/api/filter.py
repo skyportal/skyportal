@@ -18,8 +18,8 @@ from ...utils.gcn_crossmatch import (
 )
 from ...utils.sync_marker import (
     SyncMarkerRefused,
+    assert_marker_scoped_to_link,
     expect_marker_kind,
-    refuse_own_marker,
     reject_edit_on_copy,
     require_bot_for_marker,
     resolve_sync_bot_link,
@@ -190,16 +190,17 @@ class FilterHandler(BaseHandler):
                 bot_link = await resolve_sync_bot_link(session, self.current_user)
                 try:
                     require_bot_for_marker(marker, bot_link)
-                    refuse_own_marker(marker)
                     expect_marker_kind(marker, "filter")
+                    assert_marker_scoped_to_link(marker, bot_link)
                 except SyncMarkerRefused as exc:
                     return self.error(str(exc))
                 existing = await session.scalar(
                     sa.select(Filter).where(Filter.sync_marker == marker)
                 )
                 if existing is not None:
+                    # Retry/update: name may change, but don't overwrite altdata.
+                    # The partner's broker-side keys live there after activation.
                     existing.name = body.name
-                    existing.altdata = body.altdata
                     await session.commit()
                     return self.success(data={"id": existing.id})
 
@@ -251,13 +252,6 @@ class FilterHandler(BaseHandler):
         except (TypeError, ValueError):
             return self.error(f"Invalid filter_id: {filter_id}")
         async with self.AsyncSession() as session:
-            marker = await session.scalar(
-                sa.select(Filter.sync_marker).where(Filter.id == filter_id)
-            )
-            try:
-                reject_edit_on_copy(marker, "edit")
-            except SyncMarkerRefused as exc:
-                return self.error(str(exc), status=403)
             f = await session.scalar(
                 Filter.select(
                     session.user_or_token,
@@ -267,6 +261,12 @@ class FilterHandler(BaseHandler):
             )
             if f is None:
                 return self.error(f"Cannot find a filter with ID: {filter_id}.")
+            if f.sync_marker is not None:
+                bot_link = await resolve_sync_bot_link(session, self.current_user)
+                try:
+                    reject_edit_on_copy(f.sync_marker, "edit", bot_link)
+                except SyncMarkerRefused as exc:
+                    return self.error(str(exc), status=403)
 
             if not await has_admin_access_for_group(
                 self.associated_user_object, f.group_id, session
@@ -367,13 +367,6 @@ class FilterHandler(BaseHandler):
         except (TypeError, ValueError):
             return self.error(f"Invalid filter_id: {filter_id}")
         async with self.AsyncSession() as session:
-            marker = await session.scalar(
-                sa.select(Filter.sync_marker).where(Filter.id == filter_id)
-            )
-            try:
-                reject_edit_on_copy(marker, "delete")
-            except SyncMarkerRefused as exc:
-                return self.error(str(exc), status=403)
             f = await session.scalar(
                 Filter.select(
                     session.user_or_token,
@@ -383,6 +376,12 @@ class FilterHandler(BaseHandler):
             )
             if f is None:
                 return self.error(f"Cannot find a filter with ID: {filter_id}.")
+            if f.sync_marker is not None:
+                bot_link = await resolve_sync_bot_link(session, self.current_user)
+                try:
+                    reject_edit_on_copy(f.sync_marker, "delete", bot_link)
+                except SyncMarkerRefused as exc:
+                    return self.error(str(exc), status=403)
 
             if f.created_by_id != self.associated_user_object.id and not (
                 await has_admin_access_for_group(

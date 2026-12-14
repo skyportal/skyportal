@@ -35,6 +35,24 @@ def _marker(
     return f"{sender_url}|{author}|{kind}|{local_id}"
 
 
+def _bot_peer_url(bot_id: int) -> str:
+    """Peer URL of the incoming link whose bot is this user.
+    Scope check requires the marker's sender_url to match this exactly."""
+    link = models.DBSession().scalar(
+        sa.select(models.GroupSyncLink).where(
+            models.GroupSyncLink.direction == "incoming",
+            models.GroupSyncLink.bot_user_id == bot_id,
+        )
+    )
+    return link.peer_instance.url
+
+
+def _marker_for_bot(
+    bot_id: int, kind: str, local_id: int, author: str = "alice"
+) -> str:
+    return _marker(kind, local_id, sender_url=_bot_peer_url(bot_id), author=author)
+
+
 def test_comment_marker_dedup(
     super_admin_token,
     group_admin_user_two_groups,
@@ -53,7 +71,7 @@ def test_comment_marker_dedup(
         ga_token, peer_id, public_group.id, public_group2.id
     )
     bot_token = _bot_token_for(outgoing_id)
-    marker = _marker("comment", 12345)
+    marker = _marker_for_bot(bot_id, "comment", 12345)
     try:
         status, data = api(
             "POST",
@@ -105,17 +123,16 @@ def test_marker_from_non_bot_refused(comment_token, public_source, public_group)
     assert "sync bot" in data["message"].lower()
 
 
-def test_own_url_marker_refused(
+def test_marker_sender_url_must_match_bot_link(
     super_admin_token,
     group_admin_user_two_groups,
     public_group,
     public_group2,
     public_source,
 ):
-    """A marker whose sender URL is this instance's own canonical URL must be
-    refused (loop guard, PR 1 URL identity)."""
-    from skyportal.utils.sync_marker import _this_instance_url
-
+    """A marker whose sender URL doesn't match the bot's link peer URL is
+    refused. In production this also blocks the loop case (own URL would not
+    match any bot's peer URL)."""
     peer_id = _plug_self(super_admin_token)
     ga_token = _issue_group_admin_token(
         group_admin_user_two_groups.id, [public_group.id, public_group2.id]
@@ -124,20 +141,22 @@ def test_own_url_marker_refused(
         ga_token, peer_id, public_group.id, public_group2.id
     )
     bot_token = _bot_token_for(outgoing_id)
-    own = _this_instance_url()
     try:
         status, data = api(
             "POST",
             f"sources/{public_source.id}/comments",
             data={
-                "text": "echo",
+                "text": "forged",
                 "group_ids": [public_group2.id],
-                "sync_marker": _marker("comment", 2, sender_url=own),
+                # Different URL than the bot's link peer URL.
+                "sync_marker": _marker(
+                    "comment", 2, sender_url="http://forged.example"
+                ),
             },
             token=bot_token,
         )
         assert status == 400
-        assert "this instance" in data["message"].lower()
+        assert "does not match" in data["message"].lower()
     finally:
         _cleanup(peer_id, bot_id)
 
@@ -196,7 +215,7 @@ def test_user_cannot_edit_or_delete_copy(
     bot_token = _bot_token_for(outgoing_id)
     # A local Comment token belonging to a user who's in both groups.
     local_token = _bespoke_token(user_two_groups.id, ["Comment"])
-    marker = _marker("comment", 42)
+    marker = _marker_for_bot(bot_id, "comment", 42)
     try:
         status, data = api(
             "POST",
@@ -211,7 +230,8 @@ def test_user_cannot_edit_or_delete_copy(
         assert status == 200
         comment_id = data["data"]["comment_id"]
 
-        # Edit refused.
+        # Non-author local user: access control refuses (403) before the
+        # marker check runs. That's intentional — not leaking the marker.
         status, data = api(
             "PUT",
             f"sources/{public_source.id}/comments/{comment_id}",
@@ -219,9 +239,7 @@ def test_user_cannot_edit_or_delete_copy(
             token=local_token,
         )
         assert status == 403
-        assert "sync copy" in data["message"].lower()
 
-        # Group change refused (same PUT endpoint).
         status, data = api(
             "PUT",
             f"sources/{public_source.id}/comments/{comment_id}",
@@ -230,7 +248,6 @@ def test_user_cannot_edit_or_delete_copy(
         )
         assert status == 403
 
-        # Delete refused.
         status, data = api(
             "DELETE",
             f"sources/{public_source.id}/comments/{comment_id}",
@@ -249,7 +266,6 @@ def test_user_cannot_edit_or_delete_copy(
 def test_source_copy_can_be_unsaved_locally(
     super_admin_token,
     group_admin_user_two_groups,
-    user_two_groups,
     public_group,
     public_group2,
     public_source,
@@ -272,7 +288,7 @@ def test_source_copy_can_be_unsaved_locally(
     # ACL check passes and only the sync-marker lockdown (absent for source
     # DELETE by design) is under test.
     local_token = super_admin_token
-    marker = _marker("source", 77)
+    marker = _marker_for_bot(bot_id, "source", 77)
     try:
         # Insert the copy directly; exercising the full POST /api/sources
         # path belongs with the sync service tests (PR 4). What this test
@@ -341,7 +357,7 @@ def test_owner_retry_does_not_resave_unsaved_copy(
         )
     )
     bot_token = outgoing_link.bot_token
-    marker = _marker("source", 101)
+    marker = _marker_for_bot(bot_id, "source", 101)
     try:
         # Receiver side: a sync bot "saves" the source into group2 with a marker.
         status, data = api(
@@ -430,7 +446,7 @@ def test_marked_source_skips_auto_publishing(
         )
     )
     bot_token = outgoing_link.bot_token
-    marker = _marker("source", 202)
+    marker = _marker_for_bot(bot_id, "source", 202)
     calls: list[dict] = []
 
     async def _fake_publish(**kwargs):
@@ -491,7 +507,7 @@ def test_photometry_marker_atomic_and_idempotent(
         )
     )
     bot_token = outgoing_link.bot_token
-    marker = _marker("photometry", 303)
+    marker = _marker_for_bot(bot_id, "photometry", 303)
     payload = {
         "obj_id": public_source.id,
         "mjd": 58234.5,
@@ -574,7 +590,7 @@ def test_sharing_refuses_photometry_copies(
         )
     )
     bot_token = outgoing_link.bot_token
-    marker = _marker("photometry", 404)
+    marker = _marker_for_bot(bot_id, "photometry", 404)
     try:
         status, data = api(
             "POST",
@@ -619,6 +635,249 @@ def test_sharing_refuses_photometry_copies(
                 models.Photometry.obj_id == public_source.id,
                 models.Photometry.mjd == 58500.0,
             )
+        )
+        models.DBSession().commit()
+        _cleanup(peer_id, bot_id)
+
+
+def test_owner_bot_can_delete_its_own_comment_copy(
+    super_admin_token,
+    group_admin_user_two_groups,
+    public_group,
+    public_group2,
+    public_source,
+):
+    """The sync bot that authored a comment copy must be allowed to delete it,
+    so the owner instance can remove its copies via the sync service.
+    """
+    peer_id = _plug_self(super_admin_token)
+    ga_token = _issue_group_admin_token(
+        group_admin_user_two_groups.id, [public_group.id, public_group2.id]
+    )
+    outgoing_id, _, bot_id = _propose_and_accept(
+        ga_token, peer_id, public_group.id, public_group2.id
+    )
+    bot_token = _bot_token_for(outgoing_id)
+    # Loopback can't both carry an own-URL marker (loop guard) AND exercise
+    # the owner-bot delete, so insert the copy directly with a matching URL.
+    incoming_link = models.DBSession().scalar(
+        sa.select(models.GroupSyncLink).where(
+            models.GroupSyncLink.direction == "incoming",
+            models.GroupSyncLink.bot_user_id == bot_id,
+        )
+    )
+    marker = _marker("comment", 505, sender_url=incoming_link.peer_instance.url)
+    comment = models.Comment(
+        text="copy to be removed",
+        obj_id=public_source.id,
+        author_id=bot_id,
+        sync_marker=marker,
+    )
+    comment.groups = [
+        models.DBSession().get(models.Group, public_group2.id),
+    ]
+    models.DBSession().add(comment)
+    models.DBSession().commit()
+    comment_id = comment.id
+    try:
+        status, data = api(
+            "DELETE",
+            f"sources/{public_source.id}/comments/{comment_id}",
+            token=bot_token,
+        )
+        assert status == 200, data
+        models.DBSession().expire_all()
+        assert models.DBSession().get(models.Comment, comment_id) is None
+    finally:
+        models.DBSession().execute(
+            sa.delete(models.Comment).where(models.Comment.id == comment_id)
+        )
+        models.DBSession().commit()
+        _cleanup(peer_id, bot_id)
+
+
+def test_marked_comment_skips_mentions(
+    super_admin_token,
+    group_admin_user_two_groups,
+    user_two_groups,
+    public_group,
+    public_group2,
+    public_source,
+):
+    """A marked comment that mentions a local username must NOT send a
+    notification: the handle comes from the sender's namespace."""
+    peer_id = _plug_self(super_admin_token)
+    ga_token = _issue_group_admin_token(
+        group_admin_user_two_groups.id, [public_group.id, public_group2.id]
+    )
+    outgoing_id, _, bot_id = _propose_and_accept(
+        ga_token, peer_id, public_group.id, public_group2.id
+    )
+    bot_token = _bot_token_for(outgoing_id)
+    marker = _marker_for_bot(bot_id, "comment", 606)
+    before = models.DBSession().scalar(
+        sa.select(sa.func.count(models.UserNotification.id)).where(
+            models.UserNotification.user_id == user_two_groups.id,
+            models.UserNotification.notification_type == "mention",
+        )
+    )
+    try:
+        status, data = api(
+            "POST",
+            f"sources/{public_source.id}/comments",
+            data={
+                "text": f"hey @{user_two_groups.username} see this",
+                "group_ids": [public_group2.id],
+                "sync_marker": marker,
+            },
+            token=bot_token,
+        )
+        assert status == 200, data
+        models.DBSession().expire_all()
+        after = models.DBSession().scalar(
+            sa.select(sa.func.count(models.UserNotification.id)).where(
+                models.UserNotification.user_id == user_two_groups.id,
+                models.UserNotification.notification_type == "mention",
+            )
+        )
+        assert after == before, "marked comment must not spawn mention notifications"
+    finally:
+        _cleanup(peer_id, bot_id)
+
+
+def test_classification_marker_retry_no_duplicate_vote(
+    super_admin_token,
+    group_admin_user_two_groups,
+    public_group,
+    public_group2,
+    public_source,
+    public_taxonomy,
+):
+    """Posting the same classification marker twice must not add a second
+    ClassificationVote (and must not add any vote: copies are not local)."""
+    peer_id = _plug_self(super_admin_token)
+    ga_token = _issue_group_admin_token(
+        group_admin_user_two_groups.id, [public_group.id, public_group2.id]
+    )
+    outgoing_id, _, bot_id = _propose_and_accept(
+        ga_token,
+        peer_id,
+        public_group.id,
+        public_group2.id,
+        data_types=("classifications",),
+    )
+    bot_token = _bot_token_for(outgoing_id)
+    # Bot needs taxonomy read access; attach it to the partner group too.
+    tax = models.DBSession().get(models.Taxonomy, public_taxonomy.id)
+    tax.groups.append(models.DBSession().get(models.Group, public_group2.id))
+    models.DBSession().commit()
+    marker = _marker_for_bot(bot_id, "classification", 707)
+    payload = {
+        "obj_id": public_source.id,
+        "classification": "Algol",
+        "taxonomy_id": public_taxonomy.id,
+        "probability": 0.8,
+        "ml": False,
+        "group_ids": [public_group2.id],
+        "sync_marker": marker,
+    }
+    try:
+        status, data = api("POST", "classification", data=payload, token=bot_token)
+        assert status == 200, data
+        cid = data["data"]["classification_id"]
+
+        status, data = api("POST", "classification", data=payload, token=bot_token)
+        assert status == 200, data
+
+        models.DBSession().expire_all()
+        votes = (
+            models.DBSession()
+            .execute(
+                sa.select(sa.func.count(models.ClassificationVote.id)).where(
+                    models.ClassificationVote.classification_id == cid
+                )
+            )
+            .scalar()
+        )
+        assert votes == 0, f"copy must not spawn ClassificationVote rows, got {votes}"
+    finally:
+        models.DBSession().execute(
+            sa.delete(models.Classification).where(
+                models.Classification.sync_marker == marker
+            )
+        )
+        models.DBSession().commit()
+        _cleanup(peer_id, bot_id)
+
+
+def test_filter_marker_retry_preserves_altdata(
+    super_admin_token,
+    group_admin_user_two_groups,
+    public_group,
+    public_group2,
+    public_stream,
+):
+    """Owner updates to a marked filter must not wipe altdata: the partner's
+    broker-side state lives there after activation."""
+    peer_id = _plug_self(super_admin_token)
+    ga_token = _issue_group_admin_token(
+        group_admin_user_two_groups.id, [public_group.id, public_group2.id]
+    )
+    outgoing_id, _, bot_id = _propose_and_accept(
+        ga_token,
+        peer_id,
+        public_group.id,
+        public_group2.id,
+        data_types=("filters",),
+    )
+    bot_token = _bot_token_for(outgoing_id)
+    marker = _marker_for_bot(bot_id, "filter", 808)
+    try:
+        status, data = api(
+            "POST",
+            "filters",
+            data={
+                "name": "orig name",
+                "group_id": public_group2.id,
+                "stream_id": public_stream.id,
+                "altdata": {"owner": "v1"},
+                "sync_marker": marker,
+            },
+            token=bot_token,
+        )
+        assert status == 200, data
+        fid = data["data"]["id"]
+
+        # Partner activates on their broker: writes a broker-side key locally.
+        f = models.DBSession().get(models.Filter, fid)
+        f.altdata = {"owner": "v1", "boom": {"filter_id": 42}}
+        models.DBSession().commit()
+
+        # Owner retries with a new altdata (would normally overwrite). Must not
+        # wipe the partner's broker-side key.
+        status, data = api(
+            "POST",
+            "filters",
+            data={
+                "name": "new name",
+                "group_id": public_group2.id,
+                "stream_id": public_stream.id,
+                "altdata": {"owner": "v2"},
+                "sync_marker": marker,
+            },
+            token=bot_token,
+        )
+        assert status == 200, data
+
+        models.DBSession().expire_all()
+        f = models.DBSession().get(models.Filter, fid)
+        assert f.name == "new name", "name must update on retry"
+        assert f.altdata == {"owner": "v1", "boom": {"filter_id": 42}}, (
+            f"altdata must not be overwritten on retry, got {f.altdata}"
+        )
+    finally:
+        models.DBSession().execute(
+            sa.delete(models.Filter).where(models.Filter.sync_marker == marker)
         )
         models.DBSession().commit()
         _cleanup(peer_id, bot_id)

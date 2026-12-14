@@ -48,8 +48,8 @@ from ...utils.parse import get_page_and_n_per_page, mentioned_usernames
 from ...utils.sizeof import SIZE_WARNING_THRESHOLD, sizeof
 from ...utils.sync_marker import (
     SyncMarkerRefused,
+    assert_marker_scoped_to_link,
     expect_marker_kind,
-    refuse_own_marker,
     reject_edit_on_copy,
     require_bot_for_marker,
     resolve_sync_bot_link,
@@ -441,8 +441,9 @@ class CommentHandler(BaseHandler):
                     )
                     try:
                         require_bot_for_marker(marker, sync_bot_link)
-                        refuse_own_marker(marker)
                         expect_marker_kind(marker, "comment")
+                        # Scope check doubles as the loop guard.
+                        assert_marker_scoped_to_link(marker, sync_bot_link)
                     except SyncMarkerRefused as exc:
                         return self.error(str(exc))
 
@@ -805,8 +806,9 @@ class CommentHandler(BaseHandler):
                         f'Unknown resource type "{associated_resource_type}".'
                     )
 
-                users_mentioned_in_comment = await users_mentioned(
-                    comment_text, session
+                # Skip mentions on sync copies (sender-side handles).
+                users_mentioned_in_comment = (
+                    [] if marker else await users_mentioned(comment_text, session)
                 )
                 if users_mentioned_in_comment:
                     for user_mentioned in users_mentioned_in_comment:
@@ -821,8 +823,8 @@ class CommentHandler(BaseHandler):
                             )
                         )
 
-                users_mentioned_in_instrument_comment = await instruments_mentioned(
-                    comment_text, session
+                users_mentioned_in_instrument_comment = (
+                    [] if marker else await instruments_mentioned(comment_text, session)
                 )
                 if users_mentioned_in_instrument_comment:
                     for user_mentioned in users_mentioned_in_instrument_comment:
@@ -958,16 +960,6 @@ class CommentHandler(BaseHandler):
                     )
                 table, resource_id_col = mapping
                 schema = table.__schema__()
-                # Source comments only; marker check is before access control so
-                # the error names the copy and the bot can't edit its own copies.
-                if table is Comment:
-                    marker = await session.scalar(
-                        sa.select(Comment.sync_marker).where(Comment.id == comment_id)
-                    )
-                    try:
-                        reject_edit_on_copy(marker, "edit")
-                    except SyncMarkerRefused as exc:
-                        return self.error(str(exc), status=403)
                 c = await session.scalar(
                     table.select(session.user_or_token, mode="update")
                     .options(selectinload(table.groups))
@@ -977,6 +969,13 @@ class CommentHandler(BaseHandler):
                     return self.error(
                         "Could not find any accessible comments.", status=403
                     )
+                # Block edits on copies except from the owner's own bot.
+                if table is Comment and c.sync_marker is not None:
+                    bot_link = await resolve_sync_bot_link(session, self.current_user)
+                    try:
+                        reject_edit_on_copy(c.sync_marker, "edit", bot_link)
+                    except SyncMarkerRefused as exc:
+                        return self.error(str(exc), status=403)
                 comment_resource_id_str = str(getattr(c, resource_id_col))
 
                 data = body.model_dump(exclude_unset=True)
@@ -1108,14 +1107,6 @@ class CommentHandler(BaseHandler):
                     f'Unsupported associated_resource_type "{associated_resource_type}".'
                 )
             table, resource_id_col = mapping
-            if table is Comment:
-                marker = await session.scalar(
-                    sa.select(Comment.sync_marker).where(Comment.id == comment_id)
-                )
-                try:
-                    reject_edit_on_copy(marker, "delete")
-                except SyncMarkerRefused as exc:
-                    return self.error(str(exc), status=403)
             c = await session.scalar(
                 table.select(session.user_or_token, mode="delete").where(
                     table.id == comment_id
@@ -1123,6 +1114,12 @@ class CommentHandler(BaseHandler):
             )
             if c is None:
                 return self.error("Could not find any accessible comments.", status=403)
+            if table is Comment and c.sync_marker is not None:
+                bot_link = await resolve_sync_bot_link(session, self.current_user)
+                try:
+                    reject_edit_on_copy(c.sync_marker, "delete", bot_link)
+                except SyncMarkerRefused as exc:
+                    return self.error(str(exc), status=403)
             comment_resource_id_str = str(getattr(c, resource_id_col))
 
             # Resolve push-refresh targets BEFORE deletion using async lookups
