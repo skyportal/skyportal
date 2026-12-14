@@ -3,6 +3,7 @@
 import argparse
 from collections import defaultdict
 from datetime import UTC, datetime, timedelta
+from urllib.parse import quote
 
 import sqlalchemy as sa
 from astropy.time import Time
@@ -11,7 +12,7 @@ from sqlalchemy.orm import selectinload
 from skyportal.utils.anomaly_review import (
     METRIC_ORIGIN,
     REVIEW_LABELS,
-    light_curve_features,
+    multiband_light_curve_features,
     rank_anomalies,
 )
 
@@ -41,10 +42,17 @@ def score_queue(session, args, min_snr):
         raise ValueError("The score author must be a member of the review group.")
 
     instrument = session.get(Instrument, args.instrument_id)
-    if instrument is None or args.band not in (instrument.filters or []):
-        raise ValueError("Choose an existing instrument and one of its filters.")
+    bands = sorted(set(args.band))
+    if instrument is None or not set(bands).issubset(instrument.filters or []):
+        raise ValueError("Choose an existing instrument and filters it supports.")
 
-    metric_name = f"group-{group.id}-instrument-{instrument.id}-{args.band}"
+    band_label = "+".join(bands)
+    metric_name = f"group-{group.id}-instrument-{instrument.id}-{band_label}"
+    if len(bands) > 1:
+        band_key = "+".join(quote(band, safe="") for band in bands)
+        metric_name = (
+            f"group-{group.id}-multiband-instrument-{instrument.id}-{band_key}"
+        )
     metric = session.scalar(
         sa.select(PriorityMetric)
         .options(selectinload(PriorityMetric.groups))
@@ -57,7 +65,7 @@ def score_queue(session, args, min_snr):
         metric = PriorityMetric(
             origin=METRIC_ORIGIN,
             name=metric_name,
-            display_name=f"Anomaly review ({group.name}, {instrument.name} {args.band})",
+            display_name=f"Anomaly review ({group.name}, {instrument.name} {band_label})",
             description="Light-curve outliers ranked using group review decisions.",
             higher_is_better=True,
             author_id=args.author_id,
@@ -85,25 +93,30 @@ def score_queue(session, args, min_snr):
     )
     photometry = session.execute(
         sa.select(
-            Photometry.obj_id, Photometry.mjd, Photometry.flux, Photometry.fluxerr
+            Photometry.obj_id,
+            Photometry.filter,
+            Photometry.mjd,
+            Photometry.flux,
+            Photometry.fluxerr,
         )
         .join(cohort, cohort.c.obj_id == Photometry.obj_id)
         .join(GroupPhotometry, GroupPhotometry.photometr_id == Photometry.id)
         .where(
             GroupPhotometry.group_id == group.id,
             Photometry.instrument_id == instrument.id,
-            Photometry.filter == args.band,
+            Photometry.filter.in_(bands),
             Photometry.mjd.between(Time(since).mjd, Time(now).mjd),
         )
         .order_by(Photometry.obj_id, Photometry.id)
     )
-    points = defaultdict(list)
-    for obj_id, mjd, flux, error in photometry:
-        points[obj_id].append((mjd, flux, error))
+    points = defaultdict(dict)
+    for obj_id, band, mjd, flux, error in photometry:
+        points[obj_id].setdefault(band, []).append((mjd, flux, error))
     features = {
         obj_id: summary
         for obj_id, observations in points.items()
-        if (summary := light_curve_features(observations, min_snr)) is not None
+        if (summary := multiband_light_curve_features(observations, min_snr))
+        is not None
     }
     reviews = dict(
         session.execute(
@@ -118,7 +131,7 @@ def score_queue(session, args, min_snr):
         ).all()
     )
     scores = rank_anomalies(features, reviews)
-    reason = f"{args.band} light-curve outlier score informed by group reviews"
+    reason = f"{band_label} light-curve outlier score informed by group reviews"
     expiry = now + timedelta(hours=24)
     existing = {
         row.obj_id: row
@@ -158,7 +171,12 @@ def main():
     parser.add_argument("-C", "--config", action="append", help="SkyPortal config file")
     parser.add_argument("--group-id", type=int, required=True)
     parser.add_argument("--instrument-id", type=int, required=True)
-    parser.add_argument("--band", required=True)
+    parser.add_argument(
+        "--band",
+        action="append",
+        required=True,
+        help="Filter to score. Repeat for multiband photometry.",
+    )
     parser.add_argument("--author-id", type=int, required=True)
     parser.add_argument("--days", type=int, default=30)
     parser.add_argument("--limit", type=int, default=500)
