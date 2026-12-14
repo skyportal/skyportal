@@ -45,7 +45,7 @@ export const SURVEY_FIELD_OF_VIEW_ARCSEC: Record<string, number> = {
 };
 
 const formatFieldOfView = (arcsec: number) =>
-  arcsec >= 60 ? `${Math.round(arcsec / 60)}′` : `${arcsec}″`;
+  arcsec >= 60 ? `${Math.round(arcsec / 60)}′` : `${Math.round(arcsec)}″`;
 
 export const isPlaceholder = (src?: string | null) =>
   !src ||
@@ -100,7 +100,7 @@ const alertTile = (t: any): Tile => ({
     t.type === "new" && t.observed_at
       ? dayjs(t.observed_at).format("YYYY-MM-DD")
       : undefined,
-  fieldOfView: SURVEY_FIELD_OF_VIEW_ARCSEC[t.survey ?? ""],
+  fieldOfView: t.field_of_view ?? SURVEY_FIELD_OF_VIEW_ARCSEC[t.survey ?? ""],
 });
 
 const alertGroups = (sortedThumbnails: any[], objID?: string) => {

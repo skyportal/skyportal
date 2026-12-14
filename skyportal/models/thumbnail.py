@@ -80,6 +80,12 @@ class Thumbnail(Base):
         doc="UTC time of the alert observation the cutout comes from; NULL for "
         "archival thumbnails and when unknown.",
     )
+    field_of_view = sa.Column(
+        sa.Float,
+        nullable=True,
+        doc="Side of the image on the sky, in arcseconds; NULL when unknown, "
+        "where the survey's usual cutout size applies.",
+    )
     is_grayscale = sa.Column(
         sa.Boolean(),
         nullable=True,

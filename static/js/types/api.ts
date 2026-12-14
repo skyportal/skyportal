@@ -45720,6 +45720,8 @@ export interface components {
              * @description UTC time of the alert observation the cutout comes from; NULL for archival thumbnails and when unknown.
              */
             observed_at?: string | null;
+            /** @description Side of the image on the sky, in arcseconds; NULL when unknown, where the survey's usual cutout size applies. */
+            field_of_view?: number | null;
             /** @description Whether the thumbnail is (mostly) grayscale. NULL until a remote (public_url-only) thumbnail is classified by the thumbnail_queue service. */
             is_grayscale?: boolean | null;
             /** @description Unique object identifier. */
@@ -45762,6 +45764,8 @@ export interface components {
              * @description UTC time of the alert observation the cutout comes from; NULL for archival thumbnails and when unknown.
              */
             observed_at?: string | null;
+            /** @description Side of the image on the sky, in arcseconds; NULL when unknown, where the survey's usual cutout size applies. */
+            field_of_view?: number | null;
             /** @description Whether the thumbnail is (mostly) grayscale. NULL until a remote (public_url-only) thumbnail is classified by the thumbnail_queue service. */
             is_grayscale?: boolean | null;
         };
@@ -57463,6 +57467,12 @@ export interface components {
              * @default null
              */
             label: string | null;
+            /**
+             * Field Of View
+             * @description Side of the image on the sky, in arcseconds, when it differs from the survey's usual cutout size.
+             * @default null
+             */
+            field_of_view: number | null;
         };
         /**
          * ThumbnailPostResponse

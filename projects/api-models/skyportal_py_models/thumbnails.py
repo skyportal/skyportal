@@ -43,6 +43,7 @@ class ThumbnailResponse(BaseModel):
     survey: str | None = None
     label: str | None = None
     observed_at: datetime | None = None
+    field_of_view: float | None = None
     is_grayscale: bool | None = None
 
 
@@ -115,6 +116,12 @@ class ThumbnailPostBody(BaseModel):
         "'Roman F213' or 'ALMA 225 GHz continuum'; at most 64 characters. "
         "Required for 'cutout' thumbnails. Posting again with the same obj_id, "
         "ttype, survey and label replaces that image.",
+    )
+    field_of_view: float | None = Field(
+        default=None,
+        gt=0,
+        description="Side of the image on the sky, in arcseconds, when it "
+        "differs from the survey's usual cutout size.",
     )
 
 
