@@ -14,11 +14,6 @@ import { useAppDispatch } from "../../types/hooks";
 import { createFilterOptions } from "@mui/material/Autocomplete";
 import Card from "@mui/material/Card";
 import CardContent from "@mui/material/CardContent";
-import Dialog from "@mui/material/Dialog";
-import DialogActions from "@mui/material/DialogActions";
-import DialogContent from "@mui/material/DialogContent";
-import DialogContentText from "@mui/material/DialogContentText";
-import DialogTitle from "@mui/material/DialogTitle";
 import FormControlLabel from "@mui/material/FormControlLabel";
 import IconButton from "@mui/material/IconButton";
 import Switch from "@mui/material/Switch";
@@ -73,9 +68,6 @@ const UserProfileInfo = () => {
   const [testNotifications] = useTestNotificationsMutation();
   const [editing, setEditing] = useState(false);
   const [testing, setTesting] = useState<string | null>(null);
-  const [welcomeDialogOpen, setWelcomeDialogOpen] = useState(
-    new URLSearchParams(window.location.search).get("newUser") === "true",
-  );
   const {
     handleSubmit,
     register,
@@ -484,30 +476,6 @@ const UserProfileInfo = () => {
           </Box>
         </form>
       </CardContent>
-      <Dialog
-        open={welcomeDialogOpen}
-        onClose={() => setWelcomeDialogOpen(false)}
-        aria-labelledby="alert-dialog-title"
-        aria-describedby="alert-dialog-description"
-      >
-        <DialogTitle id="alert-dialog-title">Welcome!</DialogTitle>
-        <DialogContent>
-          <DialogContentText id="alert-dialog-description">
-            First, please change your username as you see fit. You can also
-            change your contact email address to something other than the one
-            you used to authenticate. If you have a gravatar (
-            <a href="https://en.gravatar.com/">https://en.gravatar.com/</a>)
-            account set up for your contact email address then we&apos;ll use
-            that gravatar picture throughout. Once you&apos;re done setting up
-            your profile info, click Dashboard to get started.
-          </DialogContentText>
-        </DialogContent>
-        <DialogActions>
-          <Button onClick={() => setWelcomeDialogOpen(false)}>
-            Got it. Let&apos;s go!
-          </Button>
-        </DialogActions>
-      </Dialog>
     </Card>
   );
 };
