@@ -1634,6 +1634,7 @@ const SourceContent = ({ source }: SourceContentProps) => {
             className={classes.flexColumn}
           >
             <AccordionSummary
+              component="div"
               expandIcon={<ExpandMoreIcon />}
               aria-controls="analysis-content"
               id="analysis-header"
@@ -1641,17 +1642,31 @@ const SourceContent = ({ source }: SourceContentProps) => {
               <Typography className={classes.accordionHeading}>
                 External Analysis
               </Typography>
+              {!isReadOnly && (
+                <Button
+                  size="small"
+                  variant="outlined"
+                  data-testid="new-analysis-button"
+                  onClick={(e: any) => {
+                    e.stopPropagation();
+                    setAnalysisDialogOpen(true);
+                  }}
+                  sx={{
+                    ml: "auto",
+                    mr: 1,
+                    height: "1.5rem",
+                    fontSize: "0.75rem",
+                  }}
+                >
+                  Add
+                </Button>
+              )}
             </AccordionSummary>
             <AccordionDetails
               sx={{ display: "flex", flexDirection: "column", gap: 1.5 }}
             >
               <AnalysisSummaryCards obj_id={source.id} />
-              <AnalysisList
-                obj_id={source.id}
-                onAdd={
-                  isReadOnly ? undefined : () => setAnalysisDialogOpen(true)
-                }
-              />
+              <AnalysisList obj_id={source.id} />
             </AccordionDetails>
           </Accordion>
           {!isReadOnly && (

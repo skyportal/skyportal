@@ -12,7 +12,6 @@ import IconButton from "@mui/material/IconButton";
 import Link from "@mui/material/Link";
 import Tooltip from "@mui/material/Tooltip";
 import Typography from "@mui/material/Typography";
-import AddIcon from "@mui/icons-material/Add";
 import DeleteIcon from "@mui/icons-material/DeleteOutlineOutlined";
 import { showNotification } from "baselayer/components/Notifications";
 import dayjs from "dayjs";
@@ -53,11 +52,9 @@ const STATUS_COLORS: Record<
 };
 
 const AnalysisToolbar = ({
-  onAdd,
   open,
   onToggle,
 }: {
-  onAdd?: () => void;
   open: boolean;
   onToggle: () => void;
 }) => (
@@ -74,27 +71,17 @@ const AnalysisToolbar = ({
         testId="analysis-list-toggle"
       />
     }
-  >
-    {onAdd && (
-      <Tooltip title="New analysis">
-        <IconButton onClick={onAdd} data-testid="new-analysis-button">
-          <AddIcon />
-        </IconButton>
-      </Tooltip>
-    )}
-  </DataGridToolbar>
+  />
 );
 
 interface AnalysisListProps {
   obj_id: string;
   analysisResourceType?: string;
-  onAdd?: (() => void) | undefined;
 }
 
 const AnalysisList = ({
   obj_id,
   analysisResourceType = "obj",
-  onAdd,
 }: AnalysisListProps) => {
   const dispatch = useAppDispatch();
   const [open, setOpen] = useState(true);
@@ -121,7 +108,7 @@ const AnalysisList = ({
   );
 
   if (isLoading) return <CircularProgress size={24} />;
-  if (analysesList.length === 0 && !onAdd) {
+  if (analysesList.length === 0) {
     return <EmptyText>No analysis yet.</EmptyText>;
   }
 
@@ -344,26 +331,16 @@ const AnalysisList = ({
         getRowHeight={() => "auto"}
         rows={analysesList}
         columns={columns}
-        slots={{
-          toolbar: AnalysisToolbar,
-          noRowsOverlay: () => (
-            <EmptyText sx={{ py: 1.5 }}>No analysis yet.</EmptyText>
-          ),
-        }}
+        slots={{ toolbar: AnalysisToolbar }}
         slotProps={{
-          toolbar: { onAdd, open, onToggle: () => setOpen(!open) },
+          toolbar: { open, onToggle: () => setOpen(!open) },
         }}
         showToolbar
         initialState={{ pagination: { paginationModel: { pageSize: 5 } } }}
         pageSizeOptions={[5, 10, 25]}
         hideFooter={analysesList.length <= 5}
-        {...(analysesList.length === 0 && { columnHeaderHeight: 0 })}
         sx={{
           "& .MuiDataGrid-cell": { display: "flex", alignItems: "center" },
-          ...(analysesList.length === 0 && {
-            "--DataGrid-overlayHeight": "3rem",
-            "& .MuiDataGrid-columnHeaders": { display: "none" },
-          }),
           // Collapsed, the grid keeps only its toolbar.
           ...(!open && {
             "& .MuiDataGrid-main, & .MuiDataGrid-footerContainer": {
