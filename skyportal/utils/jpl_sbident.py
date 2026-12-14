@@ -17,7 +17,6 @@ that use outside their web form is unsupported, so it is not something to build
 a service on.
 """
 
-import re
 from concurrent.futures import ThreadPoolExecutor
 
 import requests
@@ -27,6 +26,7 @@ from baselayer.log import make_log
 log = make_log("jpl_sbident")
 
 API_URL = "https://ssd-api.jpl.nasa.gov/sb_ident.api"
+MPC_ORBIT_URL = "https://data.minorplanetcenter.net/api/get-orb"
 
 # The precise pass is minutes of work on JPL's side; a request handler would be
 # long gone before it answers.
@@ -261,6 +261,10 @@ MAX_RATE_DIFFERENCE_ARCSEC_PER_HOUR = 3.0
 # Below this a hit is simply where it was predicted to be, and the offset test
 # has nothing to say.
 CLOSE_ENOUGH_ARCSEC = 10.0
+# The MPC uncertainty up to which an orbit cannot be that far off, as in BOOM.
+# MPC leaves U at 0 on some single-opposition orbits it never rated.
+MAX_WELL_KNOWN_U = 2
+MIN_WELL_KNOWN_OPPOSITIONS = 2
 MIN_DRIFT_BASELINE_DAYS = 0.5
 
 
@@ -298,10 +302,6 @@ def identify_across_arc(matches_by_epoch, detections):
     n_epochs = len(matches_by_epoch)
     verdicts = []
     for name, hits in by_name.items():
-        # "2019 SS77" is provisional, "1010 Marlene (A923 VH)" numbered.
-        numbered = re.match(r"\d+( |$)", name) and not re.match(
-            r"\d{4} [A-Z]{2}\d*$", name
-        )
         offsets = [h["offset_arcsec"] for h in hits]
         drift = max(offsets) - min(offsets)
         nearest = min(offsets)
@@ -314,7 +314,13 @@ def identify_across_arc(matches_by_epoch, detections):
                 for h in rates
             )
 
-        if len(hits) < n_epochs:
+        if len(hits) < n_epochs and nearest <= CLOSE_ENOUGH_ARCSEC:
+            identified = True
+            reason = (
+                f"within {nearest:.0f} arcsec at only {len(hits)} of {n_epochs} "
+                "epochs, so part of the track is this object"
+            )
+        elif len(hits) < n_epochs:
             identified = False
             reason = (
                 f"seen at {nearest:.0f} arcsec at only {len(hits)} of {n_epochs} "
@@ -335,12 +341,6 @@ def identify_across_arc(matches_by_epoch, detections):
             reason = (
                 f"seen at {nearest:.0f} arcsec only within {baseline * 24:.1f} h, "
                 "too short for a different object to drift away"
-            )
-        elif numbered and drift <= MAX_OFFSET_DRIFT_ARCSEC:
-            identified = False
-            reason = (
-                f"numbered, so its orbit is known too well to be {nearest:.0f} "
-                "arcsec off"
             )
         elif drift <= MAX_OFFSET_DRIFT_ARCSEC:
             identified = True
@@ -372,6 +372,14 @@ def identify_across_arc(matches_by_epoch, detections):
             }
         )
     return sorted(verdicts, key=lambda v: v["nearest_arcsec"])
+
+
+def mpc_orbit_fit(name):
+    """MPC's orbit fit for a JPL name, "(2020 BD67)" or "1010 Marlene (A923 VH)"."""
+    desig = name.split()[0] if name[0].isdigit() else name.strip("()")
+    response = requests.get(MPC_ORBIT_URL, json={"desig": desig}, timeout=60)
+    response.raise_for_status()
+    return response.json()[0]["mpc_orb"][0]["orbit_fit_statistics"]
 
 
 def check_known_object(detections, obs_time_for, obscode="500", control=None, **kwargs):
@@ -413,6 +421,24 @@ def check_known_object(detections, obs_time_for, obscode="500", control=None, **
     # Judged against the whole arc, not a radius: a known object can sit far
     # outside a stale prediction and still be the object.
     candidates = identify_across_arc(per_epoch, detections)
+    for c in candidates:
+        if not c["identified"] or c["nearest_arcsec"] <= CLOSE_ENOUGH_ARCSEC:
+            continue
+        try:
+            fit = mpc_orbit_fit(c["name"])
+            well_known = (
+                fit["U_param"] <= MAX_WELL_KNOWN_U
+                and fit["nopp"] >= MIN_WELL_KNOWN_OPPOSITIONS
+            )
+        except Exception as e:
+            log(f"No MPC orbit fit for {c['name']}: {e}")
+            continue
+        if well_known:
+            c["identified"] = False
+            c["reason"] = (
+                f"its orbit (U={fit['U_param']:g}, {fit['nopp']} oppositions) is "
+                f"known too well to be {c['nearest_arcsec']:.0f} arcsec off"
+            )
     identified = [c for c in candidates if c["identified"]]
     nearby = [c for c in candidates if not c["identified"]]
 
