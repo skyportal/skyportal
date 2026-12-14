@@ -349,7 +349,13 @@ from skyportal.handlers.api.internal import (
     TelegramLinkHandler,
     TokenHandler,
 )
+from skyportal.handlers.api.observation_log import SourceObservationLogHandler
 from skyportal.handlers.api.site_announcement import SiteAnnouncementHandler
+from skyportal.handlers.api.source_explorer import (
+    SourceExplorerColumnsHandler,
+    SourceExplorerRefreshHandler,
+    SourceExplorerTableHandler,
+)
 from skyportal.handlers.mcp import MCPHandler
 from skyportal.handlers.public import (
     ApplyPageHandler,
@@ -792,6 +798,17 @@ skyportal_handlers = [
     (
         r"/api/(sources|spectra|photometry)(/[0-9A-Za-z-_\.\+]+)/annotations(/[0-9]+)?",
         AnnotationHandler,
+    ),
+    (r"/api/source_table", SourceExplorerTableHandler),
+    (r"/api/source_table/columns", SourceExplorerColumnsHandler),
+    (r"/api/source_table/refresh", SourceExplorerRefreshHandler),
+    (
+        r"/api/sources/([0-9A-Za-z-_\.\+]+)/observation_log",
+        SourceObservationLogHandler,
+    ),
+    (
+        r"/api/sources/([0-9A-Za-z-_\.\+]+)/observation_log/([0-9A-Za-z-]+)",
+        SourceObservationLogHandler,
     ),
     (r"/api/sources(/[^/]*)?", SourceHandler),
     (r"/api/source_exists(/.*)?", SourceExistsHandler),

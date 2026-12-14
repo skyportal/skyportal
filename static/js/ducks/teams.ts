@@ -20,6 +20,7 @@ export interface Team {
   secondary_color?: string | null;
   logo_url?: string | null;
   background_url?: string | null;
+  features?: string[];
   groups?: { id: number; name: string; nickname?: string | null }[];
   users?: { id: number; username: string }[];
   num_members?: number;

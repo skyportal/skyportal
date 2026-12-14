@@ -209,6 +209,17 @@ r = requests.post(url, headers={'Authorization':   'token uuid'}, json=params)
 
 It is the responsibility of the 3rd party to maintain any provenance for the analysis (ie. what specific data was used to run the analysis), to delete outdated versions of the analysis on a given obj, and to avoid leaking sensitive data available to the 3rd party but not available to the groups that a specific analysis is attached to.
 
+The `analysis` command can package a JSON object of parameters and PNG plots
+for an existing upload-only analysis service. This example uses a BAGLE fit. The
+plot list is a text file with one path per line. Relative plot paths are
+resolved beside the list.
+
+```bash
+uv run python -m tools.import_survey_data \
+  --host https://skyportal.example.org --group 42 --dry-run \
+  analysis OB260001 --service 7 --model pspl_par --results results.json --plot-list plots.txt
+```
+
 ### Getting specific analysis products programmatically
 
 SkyPortal has an API endpoint that allows programmatic access to GET products (plots, results, and posterior visualization) produced by an analysis service.
