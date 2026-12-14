@@ -373,8 +373,8 @@ def _filter_label(filt):
     return filt.removeprefix("sdss")
 
 
-def _issue_fields(request, script):
-    """The issue as the observers write theirs, script included for 3KK."""
+def _issue_fields(request):
+    """The issue as the observers write theirs."""
     payload = request.payload
     obj = request.obj
     name = payload.get("object_name") or request.obj_id
@@ -416,8 +416,6 @@ def _issue_fields(request, script):
         f"https://airmass.org/chart/obsid:wendelstein/object:{name}"
         f"/ra:{obj.ra:.6f}/dec:{obj.dec:.6f}",
     ]
-    if script:
-        lines += ["", "Observation Script:", "<pre>", script.rstrip("\n"), "</pre>"]
 
     values = {
         "instrument": [REDMINE_INSTRUMENTS[request.allocation.instrument.name]],
@@ -448,7 +446,7 @@ async def _sync_issue(request, session, script):
     url, headers = _redmine(request)
     altdata = request.allocation.altdata
     issue_id = _issue_id(request)
-    issue = _issue_fields(request, script)
+    issue = _issue_fields(request)
     issue["project_id"] = request.payload.get("science_case") or altdata.get(
         "project_id"
     )
@@ -473,6 +471,25 @@ async def _sync_issue(request, session, script):
                     f" {instrument}. Tick 'Create a new issue even if one is"
                     " already open' to submit anyway."
                 )
+        if script:
+            name = request.payload.get("object_name") or request.obj_id
+            tag = REDMINE_INSTRUMENTS[request.allocation.instrument.name]
+            filename = f"{name}-{tag}-{request.id}.txt"
+            async with http_session.post(
+                f"{url}/uploads.json",
+                params={"filename": filename},
+                data=script.encode(),
+                headers={**headers, "Content-Type": "application/octet-stream"},
+            ) as r:
+                content = await r.text()
+                if r.status >= 300:
+                    raise ValueError(
+                        f"Redmine refused the script: status {r.status}: {content}"
+                    )
+            token = json.loads(content)["upload"]["token"]
+            issue["uploads"] = [
+                {"token": token, "filename": filename, "content_type": "text/plain"}
+            ]
         async with http_session.request(
             method, issue_url, json=body, headers=headers
         ) as r:
@@ -506,8 +523,8 @@ class WENDELSTEINAPI(FollowUpAPI):
     async def submit(request, session, **kwargs):
         """Record a request, opening its Redmine issue when the allocation has a key.
 
-        A 3KK script is fetched from ``/api/followup_request/{id}/script`` and
-        written into the issue.
+        A 3KK script, also served at ``/api/followup_request/{id}/script``, is
+        attached to the issue.
 
         Parameters
         ----------
