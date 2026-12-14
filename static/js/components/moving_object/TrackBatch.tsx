@@ -68,7 +68,8 @@ const BatchRow = ({
     brokerId,
     survey,
   });
-  const { data: verdict } = useGetTrackKnownObjectQuery(trackId);
+  const { data: liveVerdict } = useGetTrackKnownObjectQuery(trackId);
+  const verdict = liveVerdict ?? lookup?.known_object;
   const { data: mpc } = useGetTrackMPCQuery({ trackId, brokerId, survey });
   const active = mpc?.submissions.find((s) =>
     ACTIVE_STATUSES.includes(s.mpc_status ?? ""),

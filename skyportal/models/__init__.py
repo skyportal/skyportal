@@ -78,6 +78,7 @@ from .terms_of_service import *
 from .thumbnail import *
 from .tns_retrieval_request import *
 from .topic import *
+from .track_known_object_check import *
 from .user_application import *
 from .user_notification import *
 from .user_token import *
