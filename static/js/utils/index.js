@@ -10,7 +10,9 @@ export {
   LOGTYPE_TO_COLOR,
   plotAxisTheme,
   plotCanvasTheme,
+  legibleColor,
   legibleLineColors,
+  vegaThemeConfig,
 } from "./constants";
 
 export {
