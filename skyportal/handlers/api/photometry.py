@@ -74,6 +74,7 @@ from ...utils.sync_marker import (
     SyncMarkerRefused,
     assert_marker_scoped_to_link,
     expect_marker_kind,
+    refuse_own_marker,
     reject_edit_on_copy,
     require_bot_for_marker,
     resolve_sync_bot_link,
@@ -1965,6 +1966,7 @@ class PhotometryHandler(BaseHandler):
                 bot_link = await resolve_sync_bot_link(session, self.current_user)
                 try:
                     require_bot_for_marker(marker, bot_link)
+                    refuse_own_marker(marker)
                     expect_marker_kind(marker, "photometry")
                     assert_marker_scoped_to_link(marker, bot_link)
                 except SyncMarkerRefused as exc:

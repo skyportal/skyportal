@@ -9,8 +9,25 @@ from skyportal.tests.api_tests.groups_users_analysis.test_sync_links import (
     _cleanup,
     _issue_group_admin_token,
     _plug_self,
-    _propose_and_accept,
 )
+from skyportal.tests.api_tests.groups_users_analysis.test_sync_links import (
+    _propose_and_accept as _orig_propose_and_accept,
+)
+
+# Loopback plugs the instance at its own URL, which makes the own-URL loop
+# guard and the per-link scope check contradict. After setup, rewrite the
+# PeerInstance row's URL to a sentinel so the two checks stay independent.
+# The server-side pipeline is left untouched.
+_SENTINEL_PEER_URL = "http://test-peer.invalid"
+
+
+def _propose_and_accept(*args, **kwargs):
+    outgoing_id, incoming_id, bot_id = _orig_propose_and_accept(*args, **kwargs)
+    models.DBSession().execute(
+        sa.update(models.PeerInstance).values(url=_SENTINEL_PEER_URL)
+    )
+    models.DBSession().commit()
+    return outgoing_id, incoming_id, bot_id
 
 
 def _bespoke_token(user_id: int, acls: list[str]) -> str:
@@ -881,6 +898,77 @@ def test_filter_marker_retry_preserves_altdata(
         )
         models.DBSession().commit()
         _cleanup(peer_id, bot_id)
+
+
+def test_edit_spectrum_comment_regression(
+    comment_token, upload_data_token, public_source, lris
+):
+    """Regression: comment PUT/DELETE used to blindly read table.sync_marker on
+    every comment table; only Comment has the mixin. Editing a non-source
+    comment now gates the marker check on `table is Comment` and should
+    succeed as before."""
+    import datetime
+
+    status, data = api(
+        "POST",
+        "spectrum",
+        data={
+            "obj_id": str(public_source.id),
+            "observed_at": str(datetime.datetime.now()),
+            "instrument_id": lris.id,
+            "wavelengths": [664, 665, 666],
+            "fluxes": [234.2, 232.1, 235.3],
+            "group_ids": "all",
+        },
+        token=upload_data_token,
+    )
+    assert status == 200, data
+    spectrum_id = data["data"]["id"]
+
+    status, data = api(
+        "POST",
+        f"spectra/{spectrum_id}/comments",
+        data={"text": "original"},
+        token=comment_token,
+    )
+    assert status == 200, data
+    cid = data["data"]["comment_id"]
+
+    status, data = api(
+        "PUT",
+        f"spectra/{spectrum_id}/comments/{cid}",
+        data={"text": "edited"},
+        token=comment_token,
+    )
+    assert status == 200, data
+
+    status, data = api(
+        "DELETE",
+        f"spectra/{spectrum_id}/comments/{cid}",
+        token=comment_token,
+    )
+    assert status == 200, data
+
+
+def test_refuse_own_marker_unit():
+    """Integration tests fake out the peer URL to work around loopback;
+    this unit test covers refuse_own_marker against the real own URL."""
+    from skyportal.utils.sync_marker import (
+        SyncMarkerRefused,
+        _this_instance_url,
+        refuse_own_marker,
+    )
+
+    own = _this_instance_url()
+    marker = f"{own}|alice|comment|7"
+    try:
+        refuse_own_marker(marker)
+    except SyncMarkerRefused:
+        pass
+    else:
+        raise AssertionError("own-URL marker must be refused")
+
+    refuse_own_marker(f"{_SENTINEL_PEER_URL}|alice|comment|7")
 
 
 def test_marker_format_helpers_roundtrip():

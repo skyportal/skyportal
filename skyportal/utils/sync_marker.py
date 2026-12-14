@@ -1,8 +1,11 @@
 """Receiver-side helpers for group sync copy markers.
 
-A sync copy is any record whose ``sync_marker`` column is set. The scope check
-(``assert_marker_scoped_to_link``) is the loop guard: a looped record would
-carry this instance's own URL, which wouldn't match any bot link's peer URL.
+A sync copy is any record whose ``sync_marker`` column is set. Two
+independent receiver checks:
+- ``refuse_own_marker``: no record may name this instance as its sender (loop
+  guard; design section 5).
+- ``assert_marker_scoped_to_link``: a bot may only receive markers whose URL
+  matches its link's peer URL and whose kind is in its link's data_types.
 """
 
 from __future__ import annotations
@@ -12,10 +15,32 @@ from skyportal_py_models.peer_instances import normalize_peer_url
 
 from ..models.group_sync_link import GroupSyncLink
 from ..models.sync_copy import MARKER_KINDS, SyncCopyError, parse_sync_marker
+from .app import get_app_base_url
 
 
 class SyncMarkerRefused(Exception):
     """Raised with a user-visible message when an incoming marker is invalid."""
+
+
+def _this_instance_url() -> str:
+    """Canonical base URL for this instance (PR 1's peer identity)."""
+    return normalize_peer_url(get_app_base_url())
+
+
+def refuse_own_marker(marker: str) -> None:
+    """Refuse a marker whose sender URL is this instance's own URL."""
+    try:
+        sender_url, _, _, _ = parse_sync_marker(marker)
+    except SyncCopyError as exc:
+        raise SyncMarkerRefused(str(exc)) from exc
+    try:
+        sender_url = normalize_peer_url(sender_url)
+    except ValueError as exc:
+        raise SyncMarkerRefused(f"Marker carries an invalid sender URL: {exc}") from exc
+    if sender_url == _this_instance_url():
+        raise SyncMarkerRefused(
+            "Refusing a sync_marker whose sender URL is this instance."
+        )
 
 
 def expect_marker_kind(marker: str, kind: str) -> None:
