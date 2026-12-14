@@ -45876,6 +45876,56 @@ export interface components {
             message?: string;
             data?: components["schemas"]["TopicSubscriptionNoID"][];
         };
+        TrackKnownObjectCheck: {
+            broker_id: number;
+            survey: string;
+            track_id: string;
+            /** @description Detections the verdict was computed from. */
+            candids: {
+                [key: string]: unknown;
+            };
+            verdict: {
+                [key: string]: unknown;
+            };
+            /** @description Unique object identifier. */
+            id?: number;
+        };
+        SingleTrackKnownObjectCheck: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["TrackKnownObjectCheck"];
+        };
+        ArrayOfTrackKnownObjectChecks: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["TrackKnownObjectCheck"][];
+        };
+        TrackKnownObjectCheckNoID: {
+            broker_id: number;
+            survey: string;
+            track_id: string;
+            /** @description Detections the verdict was computed from. */
+            candids: {
+                [key: string]: unknown;
+            };
+            verdict: {
+                [key: string]: unknown;
+            };
+        };
+        SingleTrackKnownObjectCheckNoID: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["TrackKnownObjectCheckNoID"];
+        };
+        ArrayOfTrackKnownObjectCheckNoIDs: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["TrackKnownObjectCheckNoID"][];
+        };
         User: {
             readonly roles?: components["schemas"]["Role"][];
             readonly tokens?: components["schemas"]["Token"][];
