@@ -197,15 +197,7 @@ export const useSourceStyles = makeStyles()((theme) => ({
       alignItems: "center",
       backgroundColor: alpha(theme.palette.text.primary, 0.04),
       boxShadow: "none",
-      "& .MuiAccordionSummary-root": {
-        pointerEvents: "none",
-        minHeight: 0,
-        padding: "0.5rem 1rem",
-      },
-      "& .MuiAccordionSummary-content": { margin: 0 },
-      "& .MuiAccordionSummary-content .MuiTypography-root": {
-        fontSize: "1rem",
-      },
+      "& .MuiAccordionSummary-root": { pointerEvents: "none" },
       "& .MuiAccordionSummary-expandIconWrapper": { display: "none" },
       "& .MuiCollapse-root": {
         flex: 1,
@@ -745,63 +737,53 @@ const SourceContent = ({ source }: SourceContentProps) => {
           </AccordionDetails>
         </Accordion>
       </Grid>
-      <Grid
-        size={{ xs: 12, lg: 6 }}
-        sx={{
-          order: 15,
-        }}
-      >
-        <Accordion
-          defaultExpanded
-          disableGutters
-          className={classes.flexColumn}
+      {!isReadOnly && (
+        <Grid
+          size={{ xs: 12, lg: 6 }}
+          sx={{
+            order: 15,
+          }}
         >
-          <AccordionSummary
-            component="div"
-            expandIcon={<ExpandMoreIcon />}
-            aria-controls="notifications-content"
-            sx={softButtonsSx}
-            id="notifications-header"
-          >
-            <Typography className={classes.accordionHeading}>
-              Source Notification
-            </Typography>
-            {!isReadOnly && (
+          <Paper>
+            <Box
+              sx={[
+                softButtonsSx,
+                { display: "flex", alignItems: "center", px: 2, py: 1.5 },
+              ]}
+            >
+              <Typography className={classes.accordionHeading}>
+                Source Notification
+              </Typography>
               <Button
                 secondary
                 size="small"
                 data-testid="sourceNotificationButton"
                 className={classes.headerButton}
-                onClick={(e: any) => {
-                  e.stopPropagation();
-                  setNotificationOpen(true);
-                }}
+                onClick={() => setNotificationOpen(true)}
               >
                 Notify
               </Button>
-            )}
-          </AccordionSummary>
-          <AccordionDetails className={classes.nestedTable}>
-            {!isReadOnly && (
+            </Box>
+            <Box className={classes.nestedTable} sx={{ px: 2, pb: 2 }}>
               <Reminders resourceId={source.id} resourceType="source" />
-            )}
-          </AccordionDetails>
-        </Accordion>
-        <Dialog
-          open={notificationOpen}
-          onClose={() => setNotificationOpen(false)}
-          maxWidth="sm"
-          fullWidth
-        >
-          <DialogTitle>Send notification</DialogTitle>
-          <DialogContent>
-            <SourceNotification
-              sourceId={source.id}
-              onSuccess={() => setNotificationOpen(false)}
-            />
-          </DialogContent>
-        </Dialog>
-      </Grid>
+            </Box>
+          </Paper>
+          <Dialog
+            open={notificationOpen}
+            onClose={() => setNotificationOpen(false)}
+            maxWidth="sm"
+            fullWidth
+          >
+            <DialogTitle>Send notification</DialogTitle>
+            <DialogContent>
+              <SourceNotification
+                sourceId={source.id}
+                onSuccess={() => setNotificationOpen(false)}
+              />
+            </DialogContent>
+          </Dialog>
+        </Grid>
+      )}
     </>
   );
 
