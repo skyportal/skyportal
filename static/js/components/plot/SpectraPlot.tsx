@@ -107,6 +107,7 @@ const useStyles = makeStyles()(() => ({
 
 interface SpectraPlotProps {
   spectra: any[];
+  sourceId?: string;
   redshift?: number;
   mode?: string;
   plotStyle?: {
@@ -116,6 +117,7 @@ interface SpectraPlotProps {
 
 const SpectraPlot = ({
   spectra,
+  sourceId,
   redshift = 0,
   mode = "desktop",
   plotStyle = { height: "55vh" },
@@ -149,20 +151,30 @@ const SpectraPlot = ({
   // Best-fit model spectra from spectral-classification analyses (e.g.
   // SNID-SAGE, NGSF) to overlay on demand -- the analog of the photometry
   // model-lightcurve overlay. Fetched by obj (the spectra carry obj_id).
-  const objId = spectra?.[0]?.obj_id;
+  const objId = sourceId ?? spectra[0]?.obj_id;
+  const fitSpectrumKey = useCallback(
+    (spectrum: any) =>
+      !sourceId || spectrum.obj_id === sourceId
+        ? spectrumKey(spectrum.instrument_name, spectrum.observed_at)
+        : undefined,
+    [sourceId],
+  );
   const { data: objAnalyses } = useGetAnalysesQuery(
     { analysis_resource_type: "obj", params: { objID: objId } },
     { skip: !objId },
   );
-  const modelSpectrumFits = useMemo<ModelSpectrumFit[]>(
-    () =>
+  const modelSpectrumFits = useMemo<ModelSpectrumFit[]>(() => {
+    const fitSpectra = sourceId
+      ? spectra.filter((s) => s.obj_id === sourceId)
+      : spectra;
+    return (
       ((objAnalyses as any[]) || [])
         .filter((a) => a.obj_id === objId && a.model_spectrum)
-        .map((a) => describeFit(a, spectra || []))
+        .map((a) => describeFit(a, fitSpectra))
         // A stable order: oldest spectrum first, then by service name.
-        .sort((a, b) => (a.sortKey || "").localeCompare(b.sortKey || "")),
-    [objAnalyses, objId, spectra],
-  );
+        .sort((a, b) => (a.sortKey || "").localeCompare(b.sortKey || ""))
+    );
+  }, [objAnalyses, objId, sourceId, spectra]);
   // Overlaid fits and their style slot; default none (opt-in, like the
   // photometry overlay). A fit keeps its slot while shown so the picker matches
   // the plot.
@@ -225,7 +237,8 @@ const SpectraPlot = ({
   );
 
   const [types, setTypes] = useState<any[]>([]);
-  const [tabIndex, setTabIndex] = useState(0);
+  const [selectedType, setSelectedType] = useState<string>();
+  const tabIndex = Math.max(0, types.indexOf(selectedType));
   // Each plotted spectrum's line color, for the picker's spectrum swatches.
   const spectrumColors = useMemo(() => {
     const plotted = ((data as any[]) || []).filter(
@@ -233,11 +246,11 @@ const SpectraPlot = ({
     );
     const colors = new Map<string, string>();
     plotted.forEach((s, i) => {
-      const key = spectrumKey(s.instrument_name, s.observed_at);
+      const key = fitSpectrumKey(s);
       if (key) colors.set(key, colorScaleRainbow(i, plotted.length - 1));
     });
     return colors;
-  }, [data, types, tabIndex]);
+  }, [data, types, tabIndex, fitSpectrumKey]);
 
   // Memoize helper functions that don't depend on state
   const findTypes = useCallback((spectraData: any[]) => {
@@ -295,7 +308,7 @@ const SpectraPlot = ({
                 raw ? fluxes[index]?.toPrecision(4) : fluxes[index]?.toFixed(3)
               }<br>Telescope: ${spectrum.telescope_name}<br>Instrument: ${
                 spectrum.instrument_name
-              }<br>Observed at (UTC): ${spectrum.observed_at}<br>PI: ${
+              }<br>Source: ${spectrum.obj_id}<br>Observed at (UTC): ${spectrum.observed_at}<br>PI: ${
                 spectrum.pi || ""
               }<br>Origin: ${spectrum.origin || ""}`,
           );
@@ -387,15 +400,17 @@ const SpectraPlot = ({
 
       // Two spectra from one instrument on one night are common, so the time
       // is what distinguishes them.
-      const formatTraceName = (spectrum: any) =>
-        `${spectrum.instrument_name} (${formatObservedAt(spectrum.observed_at)})`;
+      const formatTraceName = (spectrum: any) => {
+        const name = `${spectrum.instrument_name} (${formatObservedAt(spectrum.observed_at)})`;
+        return sourceId && spectrum.obj_id !== sourceId
+          ? `${name} · ${spectrum.obj_id}`
+          : name;
+      };
 
       // With fits shown, spectra without one go faint grey so the fits and the
       // spectra they were made against stand out; if no fit can be matched to
       // a plotted spectrum, all spectra fade instead.
-      const keyOf = (spectrum: any) =>
-        spectrumKey(spectrum.instrument_name, spectrum.observed_at);
-      const plottedKeys = new Set(spectraFiltered.map(keyOf));
+      const plottedKeys = new Set(spectraFiltered.map(fitSpectrumKey));
       const shownFits = modelSpectrumFits.filter((f) =>
         shownModelIds.has(f.id as string | number),
       );
@@ -410,7 +425,7 @@ const SpectraPlot = ({
       const spectrumColor = (spectrum: any, color: string) => {
         if (shownFits.length === 0) return color;
         if (fittedKeys.size === 0) return alpha(color, 0.35);
-        const key = keyOf(spectrum);
+        const key = fitSpectrumKey(spectrum);
         if (!fittedKeys.has(key)) {
           return alpha(muiTheme.palette.text.secondary, 0.15);
         }
@@ -630,13 +645,14 @@ const SpectraPlot = ({
         }));
       // In raw mode a model returns to the flux of the spectrum it was fitted
       // against, or to the median of the plotted spectra if that one is not shown.
-      const plotted = data.filter((s: any) => s.type === types[tabIndex]);
+      const plotted = data.filter(
+        (s: any) =>
+          s.type === types[tabIndex] && (!sourceId || s.obj_id === sourceId),
+      );
       const scaleOf = rawFlux
         ? (fit: ModelSpectrumFit) =>
             plotted.find(
-              (s: any) =>
-                fit.sourceKey &&
-                spectrumKey(s.instrument_name, s.observed_at) === fit.sourceKey,
+              (s: any) => fit.sourceKey && fitSpectrumKey(s) === fit.sourceKey,
             )?.normfac ??
             (plotted.length ? median(plotted.map((s: any) => s.normfac)) : 1)
         : undefined;
@@ -663,6 +679,8 @@ const SpectraPlot = ({
     shownModelIds,
     fitStyles,
     highlightedFit,
+    fitSpectrumKey,
+    sourceId,
   ]);
 
   // Effect for updating only smoothing (update y-values in place)
@@ -767,11 +785,14 @@ const SpectraPlot = ({
     }
   }, [vExpInput, redshiftInput, customWavelengthInput, specStats, types]);
 
-  const handleChangeTab = useCallback((_event: any, newValue: any) => {
-    setTabIndex(newValue);
-    // Reset the layout when changing tabs to reset zoom
-    setLayoutReset((prev) => prev + 1);
-  }, []);
+  const handleChangeTab = useCallback(
+    (_event: any, newValue: number) => {
+      setSelectedType(types[newValue]);
+      // Reset the layout when changing tabs to reset zoom
+      setLayoutReset((prev) => prev + 1);
+    },
+    [types],
+  );
 
   // Memoize the line toggle handler to prevent creating new functions on each render
   const toggleLine = useCallback((lineName: any) => {

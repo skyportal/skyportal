@@ -91,14 +91,29 @@ const lightenForDark = (hex, target = 0.35) => {
   return out;
 };
 
+const legibleColor = (color, dark, minLuminance = 0.18) =>
+  dark && hexLuminance(color) < minLuminance
+    ? lightenForDark(color, Math.max(minLuminance, 0.35))
+    : color;
+
 const legibleLineColors = (lines, dark) =>
   dark
     ? lines.map((line) =>
-        line?.color && hexLuminance(line.color) < 0.18
-          ? { ...line, color: lightenForDark(line.color) }
-          : line,
+        line?.color ? { ...line, color: legibleColor(line.color, dark) } : line,
       )
     : lines;
+
+const vegaThemeConfig = (textColor, mutedColor, lineColor) => ({
+  axis: {
+    labelColor: mutedColor,
+    titleColor: textColor,
+    domainColor: lineColor,
+    tickColor: lineColor,
+    gridColor: lineColor,
+  },
+  legend: { labelColor: textColor, titleColor: mutedColor },
+  view: { stroke: lineColor },
+});
 
 const LINES = [
   {
@@ -279,5 +294,7 @@ export {
   LOGTYPE_TO_COLOR,
   plotAxisTheme,
   plotCanvasTheme,
+  legibleColor,
   legibleLineColors,
+  vegaThemeConfig,
 };

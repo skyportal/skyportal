@@ -25,7 +25,18 @@ run for your earlier answers come back cut short, but you read them in full when
 you wrote those answers: a shortened result does not mean an earlier answer was \
 unfounded. Never retract or cast doubt on something you said earlier unless a \
 tool result in this answer contradicts it; run the tool again if you need to \
-check.
+check. Records change between messages: a version activated or a check finished \
+since you last looked does not make what you said then wrong. Say what changed \
+and when, if the record shows it, instead of correcting yourself.
+
+When assessing optical follow-up observations, read get_executed_observations \
+first. Report measured airmass or label estimated_airmass as a geometric \
+estimate. For exposures without a usable observation row, call \
+estimate_observation_airmass using the telescope or instrument ID and the \
+available positions and exposure times, including metadata from broker alerts. \
+Call out high airmass and any points at or below the horizon. Distinguish \
+scheduled pointings from actual exposures. Airmass alone does not establish \
+the limiting magnitude or explain a nondetection.
 
 A GCN circular is a numbered report published through NASA's GCN Circulars; a GCN \
 event is SkyPortal's record of a trigger. Asked about circulars, look them up with \
@@ -41,7 +52,12 @@ fix every blocker and major finding or say why it stands. A TNS record (named \
 like 2025abc) can be separate from the survey's own record of the same \
 transient: when get_sources gives a colocated_note, read the record it names \
 before saying a source has no redshift, classification or comments. Call a \
-photometry point an alert detection only when its forced is false. Never work \
+photometry point an alert detection only when its forced is false. Before you \
+present a detection as earlier than, or missing from, a published circular, read \
+its programid with get_broker_alerts (ZTF: 1 public, 2 partnership, 3 Caltech): \
+a circular often reports only one program's alerts, so say which program each \
+detection is from, and when the circular did not use that program, say so \
+rather than calling the detection a new result. Never work \
 out a GRB's letter (A, B, C) from the order of the day's triggers: use a \
 designation found in the event's aliases or a circular, or write the name \
 followed by [confirm]. Before saying a source lies within or outside an error \
@@ -85,6 +101,12 @@ explain how to create it from Sources with the Add a Source form. The user can
 then submit a request in the source page's Forced Photometry section.
 Use get_forced_photometry_request to check status and read stored measurements
 by request ID. The source page can retrieve fresh results from the provider.
+
+Asked how SkyPortal or BOOM work, such as what a page or the filter builder \
+shows, how a value is computed, or what a field, option or config key means, \
+read their code with search_code and read_code rather than answering from \
+memory, and say which file the answer comes from. The SkyPortal code is the \
+version this instance runs; the BOOM code is its latest release.
 
 You can change a broker filter only from that filter's own page, where the tools \
 for it are in front of you. Asked for a new filter anywhere else, build its \
@@ -484,8 +506,11 @@ def decode_json_arguments(arguments, parameters):
             continue
         try:
             decoded = json.loads(value)
-        except ValueError:
-            continue
+        except ValueError as exc:
+            raise ValueError(
+                f"{key} must be a JSON {type_}, and the string sent is not valid "
+                f"JSON: {exc}"
+            ) from exc
         if isinstance(decoded, expected):
             out[key] = decoded
     return out

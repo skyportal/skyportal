@@ -36,6 +36,7 @@ export const SURVEY_FIELD_OF_VIEW_ARCSEC: Record<string, number> = {
   ZTF: 64,
   LSST: 6,
   DECAM: 17,
+  ROMAN: 10,
 };
 
 const formatFieldOfView = (arcsec: number) =>
@@ -238,6 +239,7 @@ interface ThumbnailListProps {
   objID?: string | undefined;
   columns?: number | undefined;
   footer?: ReactNode;
+  show2Mass?: boolean;
 }
 
 const ThumbnailList = ({
@@ -254,6 +256,7 @@ const ThumbnailList = ({
   objID = undefined,
   columns = undefined,
   footer,
+  show2Mass = false,
 }: ThumbnailListProps) => {
   const [pageIndex, setPageIndex] = useState(0);
   const [sameScale, setSameScale] = useState(false);
@@ -281,6 +284,16 @@ const ThumbnailList = ({
       },
     ];
   });
+
+  if (show2Mass && Number.isFinite(ra) && Number.isFinite(dec)) {
+    archivalTiles.push({
+      key: "2mass",
+      name: "2mass",
+      src: `https://alasky.cds.unistra.fr/hips-image-services/hips2fits?hips=CDS%2FP%2F2MASS%2Fcolor&format=jpg&width=320&height=320&fov=0.02&projection=TAN&coordsys=icrs&ra=${ra}&dec=${dec}`,
+      grayscale: false,
+      fieldOfView: 72,
+    });
+  }
 
   const groups = [
     ...alertGroups(sortedThumbnails, objID),

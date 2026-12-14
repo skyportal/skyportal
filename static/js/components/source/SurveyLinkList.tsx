@@ -129,7 +129,7 @@ const SurveyLinkList = ({ ra, dec, id }: SurveyLinkListProps) => {
     <div className={styles.SurveyLinkList}>
       <SurveyLink
         name="ACROSS"
-        url={`https://app.across.sciencecloud.nasa.gov/visibility-calculator?ra=${ra}&dec=${dec}&date_range_begin=${encodeURIComponent(
+        url={`https://science.data.nasa.gov/across/app/visibility-calculator?ra=${ra}&dec=${dec}&date_range_begin=${encodeURIComponent(
           acrossBegin,
         )}&date_range_end=${encodeURIComponent(acrossEnd)}`}
       />
@@ -155,12 +155,12 @@ const SurveyLinkList = ({ ra, dec, id }: SurveyLinkListProps) => {
         url={`https://www.cadc-ccda.hia-iha.nrc-cnrc.gc.ca/en/search/?Observation.collection=CFHT&Plane.position.bounds@Shape1Resolver.value=ALL&Plane.position.bounds=${ra}%20${dec}#resultTableTab`}
       />
       <SurveyLink
-        name="DECam"
-        url={`http://legacysurvey.org/viewer?ra=${ra}&dec=${dec}&zoom=14`}
-      />
-      <SurveyLink
         name="DSS2"
         url={`https://archive.stsci.edu/cgi-bin/dss_search?v=poss2ukstu_red&r=${ra}&d=${dec}&e=J2000&h=15.0&w=15.0&f=gif&c=none&fov=NONE&v3=`}
+      />
+      <SurveyLink
+        name="ESO"
+        url={`https://archive.eso.org/wdb/wdb/eso/eso_archive_main/query?ra=${ra_hrs}&dec=${dec_hrs}&deg_or_hour=hours&box=00+10+00&max_rows_returned=500`}
       />
       <SurveyLink
         name="Extinction"
@@ -191,6 +191,10 @@ const SurveyLinkList = ({ ra, dec, id }: SurveyLinkListProps) => {
         url={`https://heasarc.gsfc.nasa.gov/cgi-bin/vo/datascope/jds.pl?position=${encodeURIComponent(
           ra_to_hours(ra, " "),
         )}%2C${encodeURIComponent(dec_to_dms(dec, " "))}&size=0.25`}
+      />
+      <SurveyLink
+        name="Legacy Survey"
+        url={`https://www.legacysurvey.org/viewer?ra=${ra}&dec=${dec}&layer=ls-dr10&zoom=16&mark=${ra},${dec}`}
       />
       {isDetected && (
         <SurveyLinkForm
@@ -247,10 +251,6 @@ const SurveyLinkList = ({ ra, dec, id }: SurveyLinkListProps) => {
       <SurveyLink
         name="VizieR"
         url={`https://vizier.cds.unistra.fr/viz-bin/VizieR?-source=&-out.add=_r&-out.add=2C_DEJ&-sort=_r&-to=&-out.max=20&-meta.ucd=2&-meta.foot=1&-c=${ra_hrs}+${dec_hrs}&-c.rs=10`}
-      />
-      <SurveyLink
-        name="VLT"
-        url={`http://archive.eso.org/wdb/wdb/eso/eso_archive_main/query?ra=${ra_hrs}&dec=${dec_hrs}&amp;deg_or_hour=hours&box=00+10+00&max_rows_returned=500`}
       />
       <SurveyLink
         name="WISE"

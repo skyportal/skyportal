@@ -16,7 +16,6 @@ from skyportal.utils.paper_corner import (
     ADSClient,
     ProviderRequestLimit,
     ValencyBondClient,
-    paper_corner_enabled,
 )
 from skyportal.utils.services import check_loaded
 
@@ -127,6 +126,6 @@ def service(*args, **kwargs):
         time.sleep(max(interval, resume_at - time.time()))
 
 
-if __name__ == "__main__" and paper_corner_enabled(cfg):
+if __name__ == "__main__":
     init_db(**cfg["database"])
     service()

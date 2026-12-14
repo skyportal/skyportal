@@ -172,7 +172,7 @@ A service that sends no `summary_card` still gets a default card, built from wha
 
 When a service has run more than once on a source, the report of its card also shows a heatmap of its class probabilities across the runs (up to the last 12), read from the cards of the earlier runs. A second heatmap follows the meters of the card across the same runs: each cell names the furthest mark the run reached ("10%", "1/week"), so the runs in which a score fired can be read at a glance. A card that carries its own `heatmap` keeps it. A `heatmap` can carry `labels`, a grid of the same shape as `values`, with the text of each cell, and a `level`, which sets the colour of its cells (the history of the meters is drawn at `warning`). A `meter` and a `heatmap` can also carry a `color` (`"#e11d6a"`), the service's own colour for the strip or the cells; the history of the meters takes the colour of the meter. A flag and the `alert` take a `color` in the same way, in place of the colour of their level.
 
-When two or more services on a source return a `prediction`, SkyPortal also shows a model comparison card with the class, probability and prediction set of each service, and marks the services whose classes are incompatible. Classes are compared by `classification` when given, else by `label`; two classes are compatible when they are equal or when one is an ancestor of the other on a taxonomy (`Ia` and `Supernova`). The card is returned as `summary_card` by `GET /api/obj/analysis/<id>?includeSummaryCard=true` and by `GET /api/obj/analysis?objID=<id>`. SkyPortal serves a card a service sent when it has `"version": 1`, a title, a list of typed blocks or a prediction, and at most 256 kB of JSON, and otherwise logs the reason and serves the default card. The source list returns the full card for the latest completed run of each service and, for older runs, only the `prediction` and the `scores`, `bars` and `meter` blocks that the run history reads. `plot` blocks are left out when the analysis has `show_plots` set to false.
+When two or more services on a source return a `prediction`, SkyPortal also shows a model comparison card with the class, probability and prediction set of each service, and marks the services whose classes are incompatible. Classes are compared by `classification` when given, else by `label`, matching spelling variants (`Type II`, `SN-II`, `II`) and taxonomy `other names` (`TDE` and `Tidal Disruption Event`); two classes are compatible when they resolve to the same class or when one is an ancestor of the other on a taxonomy (`Ia` and `Supernova`). The card is returned as `summary_card` by `GET /api/obj/analysis/<id>?includeSummaryCard=true` and by `GET /api/obj/analysis?objID=<id>`. SkyPortal serves a card a service sent when it has `"version": 1`, a title, a list of typed blocks or a prediction, and at most 256 kB of JSON, and otherwise logs the reason and serves the default card. The source list returns the full card for the latest completed run of each service and, for older runs, only the `prediction` and the `scores`, `bars` and `meter` blocks that the run history reads. `plot` blocks are left out when the analysis has `show_plots` set to false.
 
 ### Upload an Analysis (non-webhook approach)
 
@@ -208,6 +208,17 @@ r = requests.post(url, headers={'Authorization':   'token uuid'}, json=params)
 ```
 
 It is the responsibility of the 3rd party to maintain any provenance for the analysis (ie. what specific data was used to run the analysis), to delete outdated versions of the analysis on a given obj, and to avoid leaking sensitive data available to the 3rd party but not available to the groups that a specific analysis is attached to.
+
+The `analysis` command can package a JSON object of parameters and PNG plots
+for an existing upload-only analysis service. This example uses a BAGLE fit. The
+plot list is a text file with one path per line. Relative plot paths are
+resolved beside the list.
+
+```bash
+uv run python -m tools.import_survey_data \
+  --host https://skyportal.example.org --group 42 --dry-run \
+  analysis OB260001 --service 7 --model pspl_par --results results.json --plot-list plots.txt
+```
 
 ### Getting specific analysis products programmatically
 

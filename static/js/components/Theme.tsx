@@ -3,6 +3,7 @@ import { useActiveTeam } from "../ducks/teams";
 import React from "react";
 
 import {
+  alpha,
   createTheme,
   lighten,
   StyledEngineProvider,
@@ -94,15 +95,18 @@ const Theme = ({ disableTransitions = false, children }: ThemeProps) => {
   const primaryColor = activeTeam?.primary_color || "#457b9d";
   const secondaryColor = activeTeam?.secondary_color || "#b1dae9";
 
-  const greyTheme = createTheme({
+  const baseTheme = createTheme({
     palette: {
-      grey: {
-        main: grey[300],
-        dark: grey[400],
-      },
+      mode: theme || "light",
+      grey: dark
+        ? {
+            main: lighten(scheme.paper, 0.08),
+            dark: lighten(scheme.paper, 0.16),
+          }
+        : { main: grey[300], dark: grey[400] },
     },
   } as any);
-  const materialTheme = createTheme(greyTheme, {
+  const materialTheme = createTheme(baseTheme, {
     palette: {
       mode: theme || "light",
       primary: {
@@ -163,8 +167,8 @@ const Theme = ({ disableTransitions = false, children }: ThemeProps) => {
           {
             props: { variant: "contained", color: "grey" },
             style: {
-              color: greyTheme.palette.getContrastText(
-                greyTheme.palette.grey[300],
+              color: baseTheme.palette.getContrastText(
+                (baseTheme.palette.grey as any).main,
               ),
             },
           },
@@ -210,6 +214,34 @@ const Theme = ({ disableTransitions = false, children }: ThemeProps) => {
           ".MuiMenuItem-root[data-value='']": {
             color: "grey",
           },
+          ...(dark && {
+            "html body #vg-tooltip-element": {
+              backgroundColor: scheme.paper,
+              border: `1px solid ${scheme.divider}`,
+              color: scheme.text,
+            },
+            "html body #vg-tooltip-element table tr td.key": {
+              color: scheme.textSecondary,
+            },
+            "html body .rbc-calendar": {
+              "& .rbc-toolbar button": {
+                color: scheme.text,
+                borderColor: scheme.divider,
+              },
+              "& .rbc-toolbar button:hover, & .rbc-toolbar button:focus, & .rbc-toolbar button:active, & .rbc-toolbar button.rbc-active":
+                {
+                  color: scheme.text,
+                  backgroundColor: lighten(scheme.paper, 0.08),
+                  borderColor: scheme.divider,
+                  boxShadow: "none",
+                },
+              "& .rbc-month-view, & .rbc-month-row + .rbc-month-row, & .rbc-day-bg + .rbc-day-bg, & .rbc-header, & .rbc-header + .rbc-header, & .rbc-time-view, & .rbc-time-header > .rbc-row:first-child, & .rbc-time-header-content, & .rbc-time-header.rbc-overflowing, & .rbc-allday-cell + .rbc-allday-cell, & .rbc-time-content, & .rbc-time-content > * + * > *, & .rbc-timeslot-group, & .rbc-day-slot .rbc-time-slot, & .rbc-agenda-view table.rbc-agenda-table, & .rbc-agenda-view table.rbc-agenda-table *":
+                { borderColor: scheme.divider },
+              "& .rbc-today": { backgroundColor: alpha(primaryColor, 0.15) },
+              "& .rbc-off-range-bg": { background: scheme.default },
+              "& .rbc-off-range": { color: scheme.textSecondary },
+            },
+          }),
         },
       },
     },

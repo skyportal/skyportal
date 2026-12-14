@@ -1036,8 +1036,8 @@ class DuplicateSchedulingHandler(BaseHandler):
             For every object with a follow-up request you can read, report
             whether a group you are not in has one as well: which instrument
             and which group, so the two can be reconciled before the night
-            rather than after it. Nothing about either request's payload is
-            returned. Answers the question a shared instance cannot otherwise
+            rather than after it, plus the ids of your requests it overlaps.
+            Nothing about either request's payload is returned. Answers the question a shared instance cannot otherwise
             answer -- is someone else about to spend their time on this?
         tags:
           - sources
@@ -1114,7 +1114,9 @@ class DuplicateSchedulingHandler(BaseHandler):
                 payload_rows = (
                     await session.execute(
                         sa.select(
-                            FollowupRequest.obj_id, FollowupRequest.payload
+                            FollowupRequest.obj_id,
+                            FollowupRequest.id,
+                            FollowupRequest.payload,
                         ).where(
                             FollowupRequest.id
                             == sa.any_(
@@ -1127,31 +1129,37 @@ class DuplicateSchedulingHandler(BaseHandler):
                         )
                     )
                 ).all()
-                for obj_id, payload in payload_rows:
-                    my_windows.setdefault(obj_id, []).append(_request_window(payload))
+                for obj_id, request_id, payload in payload_rows:
+                    my_windows.setdefault(obj_id, []).append(
+                        (request_id, _request_window(payload))
+                    )
 
             # Two groups holding the same object months apart is not a clash.
             # Only report requests whose window overlaps one of ours; a request
             # with no readable window could be for any night, so it is reported
             # rather than assumed harmless.
-            data = []
-            seen = set()
+            data = {}
             for row in rows:
-                if not any(
-                    _windows_overlap(mine_window, _request_window(row[4]))
-                    for mine_window in my_windows.get(row[0], [(None, None)])
-                ):
+                window = _request_window(row[4])
+                overlapping = {
+                    request_id
+                    for request_id, mine_window in my_windows.get(row[0], [])
+                    if _windows_overlap(mine_window, window)
+                }
+                if not overlapping:
                     continue
                 key = (row[0], row[1], row[2], row[3])
-                if key in seen:
-                    continue
-                seen.add(key)
-                data.append(
+                entry = data.setdefault(
+                    key,
                     {
                         "obj_id": row[0],
                         "instrument_name": row[1],
                         "group_name": row[2],
                         "status": row[3],
-                    }
+                        "request_ids": set(),
+                    },
                 )
-            return self.success(data=data)
+                entry["request_ids"] |= overlapping
+            for entry in data.values():
+                entry["request_ids"] = sorted(entry["request_ids"])
+            return self.success(data=list(data.values()))

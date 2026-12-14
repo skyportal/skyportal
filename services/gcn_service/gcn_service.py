@@ -72,12 +72,6 @@ def get_root_from_payload(payload):
 
 
 def is_configured():
-    if client_id is None or client_id == "":
-        log("No client_id configured to poll gcn events (config: gcn.client_id")
-        return False
-    if client_secret is None or client_secret == "":
-        log("No client_secret configured to poll gcn events (config: gcn.client_secret")
-        return False
     if (
         voevent_notice_types is None
         or voevent_notice_types == ""
@@ -189,6 +183,9 @@ def poll_events(*args, **kwargs):
                 if any(topic in notice_type for notice_type in voevent_notice_types):
                     alert_type = "voevent"
                     root = get_root_from_payload(payload)
+                    if root.attrib.get("role") == "test":
+                        log(f"Rejecting gcn_event from {topic}: test alert")
+                        continue
                     tags = get_tags(root, notice_type)
                     # if the notice_type is svom.voevent.grm but there is no ra/dec/error radius
                     # or if the error radius is negative, we reject the event
@@ -228,6 +225,10 @@ def poll_events(*args, **kwargs):
                     else:
                         payload["notice_type"] = notice_type
                     tags = get_json_tags(payload)
+
+                    if payload.get("alert_tense") == "test":
+                        log(f"Rejecting gcn_event from {topic}: test alert")
+                        continue
 
                     if payload["notice_type"] == "icecube.lvk_nu_track_search":
                         # 2 sigma

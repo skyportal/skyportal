@@ -9,6 +9,7 @@ import List from "@mui/material/List";
 import ListItem from "@mui/material/ListItem";
 import Divider from "@mui/material/Divider";
 import { makeStyles } from "tss-react/mui";
+import { useTheme } from "@mui/material/styles";
 import FormControlLabel from "@mui/material/FormControlLabel";
 import Checkbox from "@mui/material/Checkbox";
 import { showNotification } from "baselayer/components/Notifications";
@@ -22,6 +23,7 @@ import ConfirmDeletionDialog from "../ConfirmDeletionDialog";
 import { useDeleteClassificationMutation } from "../../ducks/source";
 import { useGetTaxonomiesQuery } from "../../ducks/taxonomies";
 import { useGetConfigQuery } from "../../ducks/config";
+import { legibleColor } from "../../utils";
 import { useAppDispatch } from "../../types/hooks";
 
 dayjs.extend(relativeTime);
@@ -98,6 +100,8 @@ const ClassificationList = ({ obj }: ClassificationListProps) => {
   // const acls = useGetProfileQuery().data?.acls;
   let { classifications } = obj;
   const [hideML, setHideML] = useState(false);
+  const theme = useTheme();
+  const dark = theme.palette.mode === "dark";
 
   const hideMLClassifications =
     useGetProfileQuery().data?.preferences?.["hideMLClassifications"];
@@ -159,13 +163,12 @@ const ClassificationList = ({ obj }: ClassificationListProps) => {
     );
   }
 
-  const defaultColor = (isML: any) => {
-    let color = "#000000";
-    if (isML) {
-      color = "#3063ab";
-    }
-    return color;
-  };
+  const textColor = (originColor: string | undefined, isML: any) =>
+    legibleColor(
+      originColor || (isML ? "#3063ab" : theme.palette.text.primary),
+      dark,
+      0.4,
+    );
 
   const renderClassification = ({
     id,
@@ -259,9 +262,10 @@ const ClassificationList = ({ obj }: ClassificationListProps) => {
                     style={{
                       fontWeight: "bold",
                       fontSize: "120%",
-                      color:
-                        classifications_classes["origin"][origin] ||
-                        defaultColor(ml),
+                      color: textColor(
+                        classifications_classes["origin"][origin],
+                        ml,
+                      ),
                       marginRight: "0.1em",
                     }}
                   >
@@ -287,7 +291,7 @@ const ClassificationList = ({ obj }: ClassificationListProps) => {
                       fontWeight: "bold",
                       fontSize: "120%",
                       marginRight: "0.1em",
-                      color: defaultColor(ml),
+                      color: textColor(undefined, ml),
                     }}
                   >
                     {ml ? (
@@ -377,11 +381,11 @@ const ClassificationList = ({ obj }: ClassificationListProps) => {
   );
   const items = groupNames.map((name) => (
     <React.Fragment key={`origin_${name}`}>
-      <ListItem style={{ padding: "2px 8px", backgroundColor: "#f5f5f5" }}>
+      <ListItem sx={{ px: 1, py: 0.25, bgcolor: "action.hover" }}>
         <span
           style={{
             fontWeight: "bold",
-            color: originColors[name] || defaultColor(name !== "Human"),
+            color: textColor(originColors[name], name !== "Human"),
           }}
         >
           {name === "Human" ? "Human classifications" : name}

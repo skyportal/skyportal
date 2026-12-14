@@ -28,6 +28,8 @@ import re
 from datetime import UTC, datetime
 from typing import Any
 
+from .publication_text import normalize_ascii_typography
+
 ATEL_BASE_URL = "https://www.astronomerstelegram.org"
 ATEL_POST_URL = f"{ATEL_BASE_URL}/?printform"
 ATEL_MAX_CHARS = 4000
@@ -746,8 +748,11 @@ def format_atel(
         _add_block(draft["body"])
 
     html_paragraphs = [hp for p in raw_paragraphs if (hp := _paragraph_to_atel_html(p))]
-    body_html = "\n\n".join(html_paragraphs)
-    body_plain = "\n\n".join(_apply_atel_autolinks(p) for p in raw_paragraphs)
+    title = normalize_ascii_typography(title)
+    body_html = normalize_ascii_typography("\n\n".join(html_paragraphs))
+    body_plain = normalize_ascii_typography(
+        "\n\n".join(_apply_atel_autolinks(p) for p in raw_paragraphs)
+    )
 
     resolved_wavebands = [
         wb for wb in (wavebands or []) if wb in ATEL_WAVEBANDS

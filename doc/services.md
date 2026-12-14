@@ -28,9 +28,10 @@ services:
 A name matching no service is ignored silently, so check the spelling below when
 a service you meant to disable keeps starting.
 
-Most services already sleep when the feature they serve is unconfigured, so
-disabling them saves a process and its database connections, not CPU. The ones
-worth listing are those that poll for something you do not use.
+A service that depends on a config setting is not started until that setting is
+on, so there is no need to disable it. For the others, disabling saves a process
+and its database connections, not CPU. The ones worth listing are those that
+poll for something you do not use.
 
 ## baselayer services
 
@@ -52,7 +53,7 @@ worth listing are those that poll for something you do not use.
 | Service                            | Role                                                                                    | Disable                                           |
 | ---------------------------------- | --------------------------------------------------------------------------------------- | ------------------------------------------------- |
 | `health_monitor`                   | Polls each app process and restarts the ones that stop answering                        | Supervising the processes yourself                |
-| `pgbouncer`                        | Bundled connection pooler                                                               | Already inert without `database.pooler.enabled`   |
+| `pgbouncer`                        | Bundled connection pooler                                                               | Not started without `database.pooler.enabled`     |
 | `notification_queue`               | Delivers user notifications (email, SMS, Slack, push)                                   | Never, notifications stop being delivered         |
 | `facility_queue`                   | Submits and polls follow-up requests to observing facilities                            | No follow-up                                      |
 | `followup_status_refresh`          | Refreshes the status of pending LCO and SOAR follow-up requests every hour              | No LCO or SOAR allocation                         |
@@ -63,17 +64,17 @@ worth listing are those that poll for something you do not use.
 | `tns_retrieval_queue`              | Matches your objects against TNS reports                                                | Idles without `app.tns.*`                         |
 | `sharing_service_submission_queue` | Submits sources to TNS and Hermes for the sharing services                              | No sharing service                                |
 | `jpl_sbident_queue`                | Answers "is this a known minor planet?" through JPL SBIdent                             | Feature unused                                    |
-| `gcn_service`                      | Consumes GCN Kafka notices                                                              | Idles without `gcn.client_id`/`gcn.client_secret` |
-| `gcn_crossmatch`                   | Crossmatches GCN alerts against sources, see [GCN crossmatch](gcn_crossmatch)           | Idles without `gcn_crossmatch.enabled`            |
-| `ep_service`                       | Ingests candidates from the proprietary Einstein Probe feed                             | Idles without `einstein_probe.enabled`            |
-| `scout_service`                    | Consumes the JPL Scout NEO ToO Kafka stream                                             | Idles without `scout.*`                           |
-| `neofixer_service`                 | Polls NEOFixer target lists and annotates solar system objects                          | Idles without `neofixer.enabled`                  |
-| `paper_corner`                     | Refreshes ADS paper matches for sources ingested from TNS                               | No ADS token configured                           |
-| `tess_sector`                      | Loads TESS sector footprints and annotates coverage                                     | Idles without `tess.enabled`                      |
-| `mast_retrieval`                   | Adds new JWST and HST spectra from MAST to the saved sources they target                | Idles without `mast.enabled`                      |
-| `broker_ingest`                    | Runs the ingestion loop of each active broker, see [broker ingestion](broker_ingestion) | Idles without `brokers.ingest_enabled`            |
-| `hermes_skyportal_sync`            | Consumes the Hermes Kafka topic into sources and photometry                             | Idles without `app.hermes.sync.*`                 |
-| `pdl_service`                      | Watches a PDL receiver directory and ingests earthquake QuakeML                         | No PDL client feeding it                          |
+| `gcn_service`                      | Consumes GCN Kafka notices                                                              | Not started without the GCN credentials           |
+| `gcn_crossmatch`                   | Crossmatches GCN alerts against sources, see [GCN crossmatch](gcn_crossmatch)           | Not started without `gcn_crossmatch.enabled`      |
+| `ep_service`                       | Ingests candidates from the proprietary Einstein Probe feed                             | Not started without `einstein_probe.enabled`      |
+| `scout_service`                    | Consumes the JPL Scout NEO ToO Kafka stream                                             | Not started without `scout.topic`                 |
+| `neofixer_service`                 | Polls NEOFixer target lists and annotates solar system objects                          | Not started without `neofixer.enabled`            |
+| `paper_corner`                     | Refreshes ADS paper matches for sources ingested from TNS                               | Not started without an ADS or Valency token       |
+| `tess_sector`                      | Loads TESS sector footprints and annotates coverage                                     | Not started without `tess.enabled`                |
+| `mast_retrieval`                   | Adds new JWST and HST spectra from MAST to the saved sources they target                | Not started without `mast.enabled`                |
+| `broker_ingest`                    | Runs the ingestion loop of each active broker, see [broker ingestion](broker_ingestion) | Not started without `brokers.ingest_enabled`      |
+| `hermes_skyportal_sync`            | Consumes the Hermes Kafka topic into sources and photometry                             | Not started without `app.hermes.sync.bot_user_id` |
+| `pdl_service`                      | Watches a PDL receiver directory and ingests earthquake QuakeML                         | Not started without `pdl.enabled`                 |
 | `slack`                            | Proxies Slack notifications so the token stays server-side                              | No Slack integration                              |
 | `assistant`                        | Answers posted assistant messages through the MCP endpoint                              | No `app.assistant` configured                     |
 | `openai_analysis_service`          | [Analysis](analysis) backend: LLM summaries and embeddings                              | No `AnalysisService` record points at it          |

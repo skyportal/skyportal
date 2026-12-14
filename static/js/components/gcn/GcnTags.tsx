@@ -11,6 +11,7 @@ import { useGetConfigQuery } from "../../ducks/config";
 import AddGcnTag from "./AddGcnTag";
 import ConfirmDeletionDialog from "../ConfirmDeletionDialog";
 import RemovableChip from "../RemovableChip";
+import { getContrastColor } from "../ObjectTags";
 
 const aliasId = (aliases: string[] | undefined, prefix: string) =>
   aliases?.find((alias) => alias.startsWith(`${prefix}#`))?.split("#")[1];
@@ -98,6 +99,7 @@ const GcnTags = ({ gcnEvent, addTags = true }: GcnTagsProps) => {
           sx={(theme) => ({
             backgroundColor:
               tagColors[tag] ?? alpha(theme.palette.text.primary, 0.08),
+            ...(tagColors[tag] && { color: getContrastColor(tagColors[tag]) }),
           })}
           {...(permission && {
             onDelete: (event: any) => {

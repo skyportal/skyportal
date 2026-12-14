@@ -858,6 +858,12 @@ def generate_plan(
                         field_tiles = session.scalars(field_tiles_query).unique().all()
                         if len(field_tiles) > 0:
                             cache[query_id] = array_to_bytes(field_tiles)
+                    requested_fields = request.payload.get("field_ids")
+                    if requested_fields:
+                        allowed = set(requested_fields)
+                        field_tiles = [
+                            field_id for field_id in field_tiles if field_id in allowed
+                        ]
                     field_ids[request.instrument.name] = field_tiles
 
         end = time.time()

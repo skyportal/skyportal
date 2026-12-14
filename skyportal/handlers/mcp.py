@@ -22,12 +22,15 @@ import statistics
 import time
 from urllib.parse import quote, urlencode, urlsplit
 
+import arrow
 import jsonschema
+import requests
 import sqlalchemy as sa
 from skyportal_py_models.brokers import (
     MAX_ALERT_POSITIONS_RADIUS_ARCSEC,
     MAX_ALERT_SEARCH_RADIUS_ARCSEC,
 )
+from skyportal_py_models.observations import MAX_AIRMASS_SAMPLES
 from tornado.httpclient import AsyncHTTPClient, HTTPRequest
 from tornado.ioloop import IOLoop
 
@@ -40,7 +43,7 @@ from ..enum_types import WEBHOOK_STATUS_TYPES
 from ..models.assistant import MCPAPIReadAudit
 from ..models.photometry import PHOT_DETECTION_THRESHOLD
 from ..openapi import public_reference, search_reference
-from ..utils import sso
+from ..utils import source_code, sso
 from ..utils.app import app_worker_urls, get_app_base_url
 from ..utils.broker_alerts import summarize_alerts
 from ..utils.gcn_circulars import compute_localization_offset
@@ -2627,19 +2630,34 @@ async def get_broker_filter(handler, args):
         path += f"/{filter_id}"
     record = await handler.api("GET", path, query=args)
     if filter_id is not None and isinstance(record, dict):
-        # Ingestion reads the autosave column; altdata.autoSave is never read.
-        if isinstance(record.get("altdata"), dict):
-            record["altdata"].pop("autoSave", None)
         # Every pipeline at once outgrows the result budget, which then drops them all.
         active = record.get("active_fid")
+        fids = []
         for version in record.get("fv") or []:
-            if isinstance(version, dict) and version.get("fid") != active:
-                version.pop("pipeline", None)
+            if isinstance(version, dict):
+                fids.append(version.get("fid"))
+                if version.get("fid") != active:
+                    version.pop("pipeline", None)
         record["filters"] = [
             version
             for version in record.get("filters") or []
             if isinstance(version, dict) and version.get("fid") == active
         ]
+        altdata = record.get("altdata")
+        if isinstance(altdata, dict):
+            # Ingestion reads the autosave column; altdata.autoSave is never read.
+            altdata.pop("autoSave", None)
+            altdata.pop("filters", None)
+            boom = altdata.get("boom")
+            if (
+                isinstance(boom, dict)
+                and isinstance(boom.get("versions"), dict)
+                and active in fids
+            ):
+                kept = set(fids[fids.index(active) :])
+                boom["versions"] = {
+                    fid: note for fid, note in boom["versions"].items() if fid in kept
+                }
         broker = await handler.api("GET", f"/api/brokers/{broker_id}")
         record["broker"] = {
             "name": broker.get("name"),
@@ -2895,6 +2913,142 @@ async def convert_time(handler, args):
         "day_of_week": when.strftime("%A"),
         "utc": when.strftime("%Y-%m-%d %H:%M:%S UTC (%A)"),
     }
+
+
+@tool(
+    "get_executed_observations",
+    "Read imported executed observations, including measured airmass or "
+    "estimated_airmass calculated by SkyPortal from the field center and exposure time. "
+    "Filter by UTC window and instrument name. An empty result means no imported "
+    "rows matched the query. It does not rule out exposures reported by a broker. "
+    "Rows arrive some time after the night, so when the window ends after the "
+    "instrument's latest imported row, imported_until gives that row's time and "
+    "anything later has to come from the broker alerts.",
+    {
+        "startDate": _prop("string", "Start of the observation window in ISO UTC."),
+        "endDate": _prop("string", "End of the observation window in ISO UTC."),
+        "instrumentName": _prop("string", "Exact instrument name, such as ZTF."),
+        "pageNumber": _prop("integer", "1-indexed results page.", minimum=1),
+        "numPerPage": _prop(
+            "integer", "Rows per page (default 30).", minimum=1, maximum=50
+        ),
+    },
+    required=("startDate", "endDate"),
+)
+async def get_executed_observations(handler, args):
+    data = await handler.api(
+        "GET",
+        "/api/observation",
+        query={
+            "numPerPage": 30,
+            **args,
+            "observationStatus": "executed",
+            "includeAirmassEstimates": True,
+            "sortBy": "obstime",
+        },
+    )
+    result = {
+        "totalMatches": data["totalMatches"],
+        "observations": [
+            {
+                **{
+                    key: row[key]
+                    for key in (
+                        "observation_id",
+                        "instrument_id",
+                        "obstime",
+                        "filt",
+                        "limmag",
+                        "airmass",
+                        "estimated_airmass",
+                    )
+                    if key in row
+                },
+                "field_id": (row.get("field") or {}).get("field_id"),
+            }
+            for row in data["observations"]
+        ],
+    }
+    instrument = args.get("instrumentName")
+    if not instrument:
+        return result
+    since = arrow.get(args["startDate"]).shift(days=-30)
+    latest = await handler.api(
+        "GET",
+        "/api/observation",
+        query={
+            "startDate": since.isoformat(),
+            "endDate": arrow.utcnow().isoformat(),
+            "instrumentName": instrument,
+            "numPerPage": 1,
+            "sortBy": "obstime",
+            "sortOrder": "desc",
+        },
+    )
+    if not latest["observations"]:
+        result["note"] = (
+            f"No {instrument} executed observation has been imported since "
+            f"{since.format('YYYY-MM-DD')}: take the exposures from the broker alerts."
+        )
+    elif arrow.get(latest["observations"][0]["obstime"]) < arrow.get(args["endDate"]):
+        result["imported_until"] = latest["observations"][0]["obstime"]
+        result["note"] = (
+            f"{instrument} executed observations are imported up to "
+            "imported_until; later exposures are not imported yet, so take them "
+            "from the broker alerts."
+        )
+    return result
+
+
+@tool(
+    "estimate_observation_airmass",
+    "Estimate airmass at a fixed ground-based telescope from ICRS coordinates "
+    "and observation times. Use one sample per exposure (or several positions "
+    "per wide field), taken from executed observations or broker alerts. "
+    "Planned inputs only estimate conditions at the scheduled time. Results "
+    "follow the input order. Airmass is null at or below the horizon. "
+    "Give either the telescope ID or the instrument ID from the observation "
+    "or its plan or allocation.",
+    {
+        "telescope_id": _prop("integer", "Telescope ID.", minimum=1),
+        "instrument_id": _prop("integer", "Instrument ID.", minimum=1),
+        "samples": _prop(
+            "array",
+            "Positions and times at which to estimate airmass.",
+            minItems=1,
+            maxItems=MAX_AIRMASS_SAMPLES,
+            items={
+                "type": "object",
+                "properties": {
+                    "ra": _prop(
+                        "number",
+                        "ICRS right ascension in degrees.",
+                        minimum=0,
+                        maximum=360,
+                    ),
+                    "dec": _prop(
+                        "number",
+                        "ICRS declination in degrees.",
+                        minimum=-90,
+                        maximum=90,
+                    ),
+                    "utc": _prop(
+                        "string", "ISO UTC timestamp, e.g. 2026-01-01T04:00:00Z."
+                    ),
+                    "jd": _prop(
+                        "number", "Julian Date in UTC, e.g. from a broker alert."
+                    ),
+                },
+                "required": ["ra", "dec"],
+                "oneOf": [{"required": ["utc"]}, {"required": ["jd"]}],
+                "additionalProperties": False,
+            },
+        ),
+    },
+    required=("samples",),
+)
+async def estimate_observation_airmass(handler, args):
+    return await handler.api("POST", "/api/observation/airmass", body=args)
 
 
 SORTED_PREVIEW_FIELDS = (
@@ -3504,6 +3658,79 @@ async def get_citing_papers(handler, args):
 async def search_skyportal_openapi(handler, args):
     document = await asyncio.to_thread(public_reference)
     return search_reference(document, args["query"], int(args.get("limit", 5)))
+
+
+_CODE_REPO = _prop(
+    "string",
+    "skyportal for the code this instance runs, boom for the latest BOOM release.",
+    enum=["skyportal", "boom"],
+)
+
+
+@tool(
+    "search_code",
+    "Search the source code of SkyPortal or BOOM, line by line, to find how "
+    "something works: what a page or the filter builder shows, how a value is "
+    "computed, what a field or a config key means. Returns matching lines with "
+    "their file and line number; read around them with read_code.",
+    {
+        "repo": _CODE_REPO,
+        "pattern": _prop(
+            "string",
+            "Regular expression or plain text, matched case-insensitively.",
+            minLength=2,
+            maxLength=200,
+        ),
+        "path": _prop(
+            "string",
+            "Only search under this file or directory, e.g. static/js/components "
+            "or src/alert.",
+        ),
+        "limit": _prop("integer", "Maximum matching lines.", minimum=1, maximum=100),
+    },
+    required=("repo", "pattern"),
+)
+async def search_code(handler, args):
+    try:
+        return await asyncio.to_thread(
+            source_code.search_code,
+            args["repo"],
+            args["pattern"],
+            args.get("path"),
+            int(args.get("limit", 30)),
+        )
+    except requests.RequestException as exc:
+        raise ToolError(f"Could not fetch the BOOM code: {exc}") from exc
+
+
+@tool(
+    "read_code",
+    "Read a file of SkyPortal or BOOM source code, with line numbers, or list "
+    "a directory. Use the paths search_code returns; an empty path lists the "
+    "top of the repository.",
+    {
+        "repo": _CODE_REPO,
+        "path": _prop("string", "File or directory path from the repository root."),
+        "start_line": _prop("integer", "First line to read.", minimum=1),
+        "line_count": _prop(
+            "integer", "Number of lines to read.", minimum=1, maximum=400
+        ),
+    },
+    required=("repo", "path"),
+)
+async def read_code(handler, args):
+    try:
+        return await asyncio.to_thread(
+            source_code.read_code,
+            args["repo"],
+            args["path"],
+            int(args.get("start_line", 1)),
+            int(args.get("line_count", 200)),
+        )
+    except FileNotFoundError as exc:
+        raise ToolError(f"{exc}; find paths with search_code.") from exc
+    except requests.RequestException as exc:
+        raise ToolError(f"Could not fetch the BOOM code: {exc}") from exc
 
 
 def _api_read_by_id(route, id_parameter, fields):

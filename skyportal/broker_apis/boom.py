@@ -1,5 +1,6 @@
 import json
 import math
+import re
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 
@@ -12,7 +13,11 @@ from baselayer.log import make_log
 
 from ..utils.cache import Cache, cache_folder, dict_to_bytes
 from ..utils.moving_object_track import activity, fwhm_ratio, sky_rate_arcsec_per_hour
-from ..utils.survey import survey_from_object_id
+from ..utils.survey import (
+    SPACE_BASED_ID_PATTERNS,
+    match_radius_arcsec,
+    survey_from_object_id,
+)
 from .interface import BrokerAPI, normalize_module_streams
 
 log = make_log("broker/boom")
@@ -773,9 +778,17 @@ def counterpart_radius_arcsec(survey, other):
     return max(scale(survey), scale(other))
 
 
+def _match_scale_survey(obj_id, survey):
+    # RAPID's Roman-J names have no survey of their own but match at Roman's scale.
+    if survey is None and any(re.match(p, obj_id) for p in SPACE_BASED_ID_PATTERNS):
+        return "ROMAN"
+    return survey
+
+
 async def link_position_counterparts(obj_id, brokers, session, user):
-    """Link ``obj_id`` to the objs BOOM would match it to across surveys: those
-    already in the database, and those ``brokers`` detected, which are ingested."""
+    """Link ``obj_id`` to the nearest obj of each other survey that BOOM would
+    match it to: one already in the database, or one ``brokers`` detected, which
+    is ingested."""
     import asyncio
 
     import conesearch_alchemy as ca
@@ -790,6 +803,21 @@ async def link_position_counterparts(obj_id, brokers, session, user):
         return set()
     ra, dec = obj.ra, obj.dec
     obj_survey = survey_from_object_id(obj_id)
+    nearest = {}
+
+    def consider(survey, other_id, other_ra, other_dec, broker=None):
+        if survey == obj_survey or other_ra is None or other_dec is None:
+            return
+        separation = great_circle_distance(ra, dec, other_ra, other_dec) * 3600
+        radius = counterpart_radius_arcsec(
+            _match_scale_survey(obj_id, obj_survey),
+            _match_scale_survey(other_id, survey),
+        )
+        if separation > match_radius_arcsec(obj_id, other_id, radius):
+            return
+        if survey not in nearest or separation < nearest[survey][0]:
+            nearest[survey] = (separation, other_id, broker)
+
     nearby = await session.execute(
         sa.select(Obj.id, Obj.ra, Obj.dec).where(
             Obj.within(
@@ -799,14 +827,12 @@ async def link_position_counterparts(obj_id, brokers, session, user):
             Obj.is_roid.isnot(True),
         )
     )
-    counterparts = {
-        other_id
-        for other_id, other_ra, other_dec in nearby
-        if great_circle_distance(ra, dec, other_ra, other_dec) * 3600
-        <= counterpart_radius_arcsec(obj_survey, survey_from_object_id(other_id))
-    }
+    for other_id, other_ra, other_dec in nearby:
+        consider(survey_from_object_id(other_id), other_id, other_ra, other_dec)
     for broker in brokers:
         for survey in BOOMBROKER.configured_surveys(broker.altdata):
+            if survey == obj_survey:
+                continue
             try:
                 alerts = await asyncio.to_thread(
                     BOOMBROKER.query_alerts,
@@ -815,34 +841,49 @@ async def link_position_counterparts(obj_id, brokers, session, user):
                     survey=survey,
                     ra=ra,
                     dec=dec,
-                    radius=counterpart_radius_arcsec(obj_survey, survey),
+                    radius=counterpart_radius_arcsec(
+                        _match_scale_survey(obj_id, obj_survey), survey
+                    ),
                     permissions=None,
                 )
             except Exception as e:
                 log(f"{survey} cone search around {obj_id} failed: {e}")
                 continue
-            match_ids = {str(a["objectId"]) for a in alerts or [] if a.get("objectId")}
-            for match_id in match_ids - {obj_id}:
-                try:
-                    data = await asyncio.to_thread(
-                        BOOMBROKER.get_alert,
+            for alert in alerts or []:
+                candidate = alert.get("candidate") or {}
+                if alert.get("objectId"):
+                    consider(
+                        survey,
+                        str(alert["objectId"]),
+                        candidate.get("ra"),
+                        candidate.get("dec"),
                         broker,
-                        match_id,
-                        None,
-                        survey=survey,
-                        permissions=None,
                     )
-                except Exception as e:
-                    log(f"{survey}/{match_id} fetch failed: {e}")
-                    continue
-                if not data:
-                    continue
-                if await _ingest_counterpart(broker, survey, data, session, user):
-                    await session.commit()
-                    counterparts.add(match_id)
-                else:
-                    await session.rollback()
-                    await session.refresh(user)
+    counterparts = set()
+    for survey, (_, match_id, broker) in nearest.items():
+        if broker is None:
+            counterparts.add(match_id)
+            continue
+        try:
+            data = await asyncio.to_thread(
+                BOOMBROKER.get_alert,
+                broker,
+                match_id,
+                None,
+                survey=survey,
+                permissions=None,
+            )
+        except Exception as e:
+            log(f"{survey}/{match_id} fetch failed: {e}")
+            continue
+        if not data:
+            continue
+        if await _ingest_counterpart(broker, survey, data, session, user):
+            await session.commit()
+            counterparts.add(match_id)
+        else:
+            await session.rollback()
+            await session.refresh(user)
     await associate_super_obj(session, obj_id, counterparts)
     await session.commit()
     return counterparts
@@ -1537,8 +1578,6 @@ class BOOMBROKER(BrokerAPI):
                             boom = (f.altdata or {}).get("boom")
                             if boom and boom.get("filter_id") is not None:
                                 boom_map[boom["filter_id"]] = f.id
-                        # Filters marked `altdata['sso']` route their alerts to the
-                        # solar-system ingest instead of the sidereal one.
                         association_filter_ids = {
                             f.id
                             for f in filters
@@ -1547,6 +1586,7 @@ class BOOMBROKER(BrokerAPI):
                         cache["links"] = (
                             boom_map,
                             sso_filter_targets(filters),
+                            {f.id for f in filters if (f.altdata or {}).get("sso")},
                             association_filter_ids,
                         )
                 except Exception as e:
@@ -1633,7 +1673,12 @@ class BOOMBROKER(BrokerAPI):
 
                 survey = _record_survey(record)
                 data = _normalize_boom_alert(record)
-                boom_map, sso_targets, association_filter_ids = await filter_links()
+                (
+                    boom_map,
+                    sso_targets,
+                    strict_sso_ids,
+                    association_filter_ids,
+                ) = await filter_links()
                 # Route to the skyportal Filters mapped to the passing BOOM filters.
                 passed = [
                     boom_map[f["filter_id"]]
@@ -1673,12 +1718,12 @@ class BOOMBROKER(BrokerAPI):
                     if sso_filter_ids
                     else None
                 )
-                # SSO-routed filters never take the sidereal path: a moving object
-                # keyed by sky position yields fixed-position photometry and single-
-                # point sources. Without a designation there is no identity to
-                # ingest, so those alerts are dropped rather than polluting the SSO
-                # group. Non-SSO filters the alert also passed still ingest normally.
-                sidereal_ids = sidereal_filter_ids(filter_ids, sso_filter_ids)
+                sidereal_ids = sidereal_filter_ids(
+                    filter_ids,
+                    sso_filter_ids
+                    if designation
+                    else [fid for fid in sso_filter_ids if fid in strict_sso_ids],
+                )
                 try:
                     async with async_plain_session_factory() as session:
                         user = await session.scalar(sa.select(User).where(User.id == 1))
@@ -1699,7 +1744,7 @@ class BOOMBROKER(BrokerAPI):
                                 ),
                                 cutouts=cutouts,
                             )
-                        elif sidereal_ids:
+                        if sidereal_ids:
                             await save_object_as_candidate(
                                 data,
                                 survey,

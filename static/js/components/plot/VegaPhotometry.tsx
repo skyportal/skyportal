@@ -2,40 +2,17 @@ import React, { Suspense, useEffect, useMemo, useState } from "react";
 
 import Skeleton from "@mui/material/Skeleton";
 import Switch from "@mui/material/Switch";
+import { useTheme } from "@mui/material/styles";
 
 import { useGetSourcePhotometryMinimalQuery } from "../../ducks/photometry_minimal";
 import { useGetConfigQuery } from "../../ducks/config";
+import { useGetEnumTypesQuery } from "../../ducks/enum_types";
 import { asDetectionOrLimit } from "../../utils/photometrySignificance";
+import { findAnnotationPeriod } from "./annotationPeriod";
+import { legibleColor } from "../../utils";
 
 const VegaPlot = React.lazy(() => import("./VegaPlot"));
 const VegaFoldedPlot = React.lazy(() => import("./VegaFoldedPlot"));
-
-const findPeriodInAnnotations = (annotations: any[] = []) => {
-  // sort the annotations by modified date descending
-  // so we can find the most recent period
-  // `annotations` may be frozen RTK Query data, so copy before sorting in place.
-  const sortedAnnotations = [...annotations].sort((a, b) => {
-    const aDate = new Date(a.modified);
-    const bDate = new Date(b.modified);
-    return bDate.getTime() - aDate.getTime();
-  });
-  let periodAnnotationKey: string | null = null;
-  const periodAnnotation = sortedAnnotations.find((annotation) => {
-    // look if there is a key like period, Period, or PERIOD
-    const periodKey = Object.keys(annotation.data || {}).find(
-      (key) => key.toLowerCase() === "period",
-    );
-    if (periodKey && typeof annotation.data[periodKey] === "number") {
-      periodAnnotationKey = periodKey;
-      return true;
-    }
-    return false;
-  });
-  if (periodAnnotation && periodAnnotationKey) {
-    return periodAnnotation.data[periodAnnotationKey];
-  }
-  return null;
-};
 
 const PlotSkeleton = ({ style }: { style: React.CSSProperties }) => (
   <Skeleton
@@ -48,6 +25,7 @@ interface VegaPhotometryMemoProps {
   values: any[];
   filters: string[];
   wavelengths: string[];
+  dark: boolean;
   period?: number | null;
   style?: React.CSSProperties;
   renderer?: "svg" | "canvas" | undefined;
@@ -59,6 +37,7 @@ const VegaPhotometryMemo = React.memo(
       values,
       filters,
       wavelengths,
+      dark,
       period = null,
       style = {},
       renderer,
@@ -66,7 +45,7 @@ const VegaPhotometryMemo = React.memo(
 
     const colorScale = {
       domain: filters,
-      range: wavelengths,
+      range: wavelengths.map((color) => legibleColor(color, dark)),
     };
 
     // RTK Query data elements are frozen, but Vega mutates each datum (it adds a
@@ -133,6 +112,8 @@ const VegaPhotometry = (props: VegaPhotometryProps) => {
   const { data: photometry, isLoading } =
     useGetSourcePhotometryMinimalQuery(sourceId);
   const { data: config } = useGetConfigQuery() as { data: any };
+  const { data: enumTypes } = useGetEnumTypesQuery();
+  const dark = useTheme().palette.mode === "dark";
   const [filters, setFilters] = useState<string[] | null>(null);
   const [wavelengths, setWavelengths] = useState<string[] | null>(null);
   const [period, setPeriod] = useState<number | null>(null);
@@ -185,11 +166,14 @@ const VegaPhotometry = (props: VegaPhotometryProps) => {
   ]);
 
   useEffect(() => {
-    const p = findPeriodInAnnotations(annotations || []);
+    const p = findAnnotationPeriod(
+      annotations,
+      enumTypes?.["ALLOWED_BANDPASSES"],
+    );
     if (folded && p !== undefined && p !== null) {
       setPeriod(p);
     }
-  }, [annotations, folded]);
+  }, [annotations, folded, enumTypes]);
 
   useEffect(() => {
     if (photometry == null) {
@@ -238,6 +222,7 @@ const VegaPhotometry = (props: VegaPhotometryProps) => {
         values={photDisplayData}
         filters={filters}
         wavelengths={wavelengths}
+        dark={dark}
         period={period}
         style={style}
         renderer={renderer}

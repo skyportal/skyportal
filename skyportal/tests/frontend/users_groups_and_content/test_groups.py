@@ -157,6 +157,7 @@ def test_delete_group(page, super_admin_user, user, public_group):
     page.goto("/groups")
     page.get_by_test_id("showAllGroupsSwitch").locator("input").check()
     page.locator(f'//div[@data-id="{public_group.id}"]').first.click()
+    page.get_by_role("tab", name="Settings", exact=True).click()
     page.locator('//*[@data-testid="deleteGroupButton"]').first.click()
     page.locator('//button[contains(.,"Confirm")]').first.click()
     page.get_by_test_id("showAllGroupsSwitch").locator("input").check()
@@ -251,19 +252,13 @@ def test_edit_group_toggle_auto_accept(
     page, super_admin_user, public_group, super_admin_token
 ):
     page.goto(f"/become_user/{super_admin_user.id}")
-    page.goto(f"/group/{public_group.id}")
-    # The edit button needs both the group and an admin profile to have loaded.
-    # Wait for the group heading first, so a slow profile fetch is not read as a
-    # missing button and each wait gets its own budget.
-    expect(page.locator("//h5[contains(., 'Group:')]").first).to_be_visible()
-    edit_group = page.locator('//*[@data-testid="editGroupButton"]').first
-    expect(edit_group).to_be_visible()
-    edit_group.click()
-    page.locator('//*[@data-testid="editAutoAcceptRequestsCheckbox"]').first.click()
-    submit = page.locator('//*[@data-testid="submitEditGroupButton"]').first
-    submit.click()
-    # On success the dialog closes; wait for it so the PUT has completed.
-    expect(submit).to_be_hidden()
+    page.goto(f"/group/{public_group.id}?tab=settings")
+    expect(page.get_by_role("heading", name=public_group.name).first).to_be_visible()
+    checkbox = page.locator('//*[@data-testid="editAutoAcceptRequestsCheckbox"]').first
+    expect(checkbox).to_be_visible()
+    checkbox.click()
+    page.locator('//*[@data-testid="submitEditGroupButton"]').first.click()
+    expect(page.get_by_text("Group updated")).to_be_visible()
 
     status, data = api("GET", f"groups/{public_group.id}", token=super_admin_token)
     assert status == 200
