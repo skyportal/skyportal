@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useState } from "react";
 import Accordion from "@mui/material/Accordion";
 import AccordionDetails from "@mui/material/AccordionDetails";
 import AccordionSummary from "@mui/material/AccordionSummary";
@@ -24,7 +24,6 @@ import EmptyText from "../EmptyText";
 import softButtonsSx from "../softButtons";
 import {
   parseXrayCsv,
-  readXrayDataset,
   XRAY_INSTRUMENTS,
   XRAY_ORIGIN,
   XRAY_QUANTITIES,
@@ -39,11 +38,11 @@ const quantities = Object.keys(XRAY_QUANTITIES) as XrayQuantity[];
 
 type Props = {
   sourceId: string;
-  annotations: { obj_id?: string; origin?: unknown; data?: unknown }[];
+  datasets: XrayDataset[];
   canUpload: boolean;
 };
 
-const XrayPhotometryPanel = ({ sourceId, annotations, canUpload }: Props) => {
+const XrayPhotometryPanel = ({ sourceId, datasets, canUpload }: Props) => {
   const theme = useTheme();
   const { data: groupData } = useGetGroupsQuery(undefined, {
     skip: !canUpload,
@@ -60,13 +59,6 @@ const XrayPhotometryPanel = ({ sourceId, annotations, canUpload }: Props) => {
   const [saved, setSaved] = useState(false);
   const [showUpload, setShowUpload] = useState(false);
 
-  const datasets = useMemo(
-    () =>
-      annotations.flatMap(({ obj_id, origin, data }) =>
-        obj_id === sourceId ? (readXrayDataset(origin, data) ?? []) : [],
-      ),
-    [annotations, sourceId],
-  );
   const available = quantities.filter((key) =>
     datasets.some((dataset) => dataset.quantity === key),
   );
@@ -83,8 +75,6 @@ const XrayPhotometryPanel = ({ sourceId, annotations, canUpload }: Props) => {
       ),
     ),
   ];
-
-  if (!canUpload && !datasets.length) return null;
 
   const selectedGroups = groups.filter(({ id }) => groupIds.includes(id));
   const submit = async () => {
