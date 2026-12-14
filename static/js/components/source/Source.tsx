@@ -510,6 +510,7 @@ const SourceContent = ({ source }: SourceContentProps) => {
           data-testid="source-classifications"
         >
           <AccordionSummary
+            component="div"
             expandIcon={<ExpandMoreIcon />}
             aria-controls="classifications-content"
           >
