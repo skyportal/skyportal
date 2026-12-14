@@ -7734,7 +7734,8 @@ export interface paths {
          * Check a track against the known small bodies
          * @description Start a JPL check of whether a track is an already-known small body
          *     and return at once, since JPL takes minutes to answer. The verdict is
-         *     pushed to the requester's browser as skyportal/TRACK_KNOWN_OBJECT.
+         *     pushed to the requester's browser as skyportal/TRACK_KNOWN_OBJECT,
+         *     and kept for the track lookup when the check ran.
          */
         post: {
             parameters: {
@@ -7790,6 +7791,7 @@ export interface paths {
          *
          *     Detections the requester's streams do not cover are omitted and
          *     counted, so a partially visible track cannot pass for a short one.
+         *     The last JPL verdict on these same detections comes as known_object.
          */
         get: {
             parameters: {
@@ -45877,6 +45879,56 @@ export interface components {
             status: "success";
             message?: string;
             data?: components["schemas"]["TopicSubscriptionNoID"][];
+        };
+        TrackKnownObjectCheck: {
+            broker_id: number;
+            survey: string;
+            track_id: string;
+            /** @description Detections the verdict was computed from. */
+            candids: {
+                [key: string]: unknown;
+            };
+            verdict: {
+                [key: string]: unknown;
+            };
+            /** @description Unique object identifier. */
+            id?: number;
+        };
+        SingleTrackKnownObjectCheck: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["TrackKnownObjectCheck"];
+        };
+        ArrayOfTrackKnownObjectChecks: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["TrackKnownObjectCheck"][];
+        };
+        TrackKnownObjectCheckNoID: {
+            broker_id: number;
+            survey: string;
+            track_id: string;
+            /** @description Detections the verdict was computed from. */
+            candids: {
+                [key: string]: unknown;
+            };
+            verdict: {
+                [key: string]: unknown;
+            };
+        };
+        SingleTrackKnownObjectCheckNoID: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["TrackKnownObjectCheckNoID"];
+        };
+        ArrayOfTrackKnownObjectCheckNoIDs: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["TrackKnownObjectCheckNoID"][];
         };
         User: {
             readonly roles?: components["schemas"]["Role"][];

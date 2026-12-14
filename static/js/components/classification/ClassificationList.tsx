@@ -23,6 +23,7 @@ import { formatProbability } from "./ShowClassification";
 import { useDeleteClassificationMutation } from "../../ducks/source";
 import { useGetTaxonomiesQuery } from "../../ducks/taxonomies";
 import { useGetConfigQuery } from "../../ducks/config";
+import { legibleColor } from "../../utils";
 import { useAppDispatch } from "../../types/hooks";
 
 dayjs.extend(relativeTime);
@@ -292,9 +293,16 @@ const ClassificationList = ({ obj }: ClassificationListProps) => {
                   variant="body2"
                   sx={{
                     fontWeight: 600,
-                    color:
-                      classifications_classes?.["origin"]?.[name] ||
-                      "text.primary",
+                    color: (theme) => {
+                      const color = classifications_classes?.["origin"]?.[name];
+                      return color
+                        ? legibleColor(
+                            color,
+                            theme.palette.mode === "dark",
+                            0.4,
+                          )
+                        : theme.palette.text.primary;
+                    },
                   }}
                 >
                   {name === "Human" ? "Added by users" : name}

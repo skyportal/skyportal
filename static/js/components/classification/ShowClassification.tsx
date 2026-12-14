@@ -16,6 +16,8 @@ import { showNotification } from "baselayer/components/Notifications";
 import { useAppDispatch } from "../../types/hooks";
 import Button from "../Button";
 import ConfirmDeletionDialog from "../ConfirmDeletionDialog";
+import { getContrastColor } from "../ObjectTags";
+import { legibleColor } from "../../utils";
 
 import {
   useAddClassificationVoteMutation,
@@ -298,12 +300,19 @@ const ClassificationRow = ({
         <Chip
           label={label}
           size="small"
-          sx={{
+          sx={(theme) => ({
             fontSize,
             fontWeight: "bold",
-            color: originColor || (isML ? "#3063ab" : "#000000"),
-            ...(backgroundColor && { backgroundColor }),
-          }}
+            ...(backgroundColor
+              ? { backgroundColor, color: getContrastColor(backgroundColor) }
+              : {
+                  color: legibleColor(
+                    originColor,
+                    theme.palette.mode === "dark",
+                    0.4,
+                  ),
+                }),
+          })}
         />
       </Tooltip>
       <ConfirmDeletionDialog

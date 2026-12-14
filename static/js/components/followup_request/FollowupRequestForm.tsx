@@ -96,15 +96,29 @@ const followupTemplates = {
   FieldTemplate: FollowupFieldTemplate,
 };
 
+// A required choice like a science case must not preselect its first option.
+const defaultFormStateBehavior = { constAsDefaults: "skipOneOf" } as const;
+
 const FIELDS =
   "& form.rjsf > .rjsf-field-object > .MuiFormControl-root > .MuiGrid-container";
+const ITEM_FIELDS =
+  "& .rjsf-field-array .rjsf-field-object > .MuiFormControl-root > .MuiGrid-container";
 const formGridSx = {
   [FIELDS]: {
     display: "grid",
     gridTemplateColumns: "repeat(auto-fill, minmax(16rem, 1fr))",
     columnGap: 2,
   },
-  [`${FIELDS} > .MuiGrid-root`]: { width: "auto", maxWidth: "none" },
+  [ITEM_FIELDS]: {
+    display: "grid",
+    gridTemplateColumns: "repeat(auto-fill, minmax(14rem, 1fr))",
+    columnGap: 2,
+    marginTop: 0,
+  },
+  [`${FIELDS} > .MuiGrid-root, ${ITEM_FIELDS} > .MuiGrid-root`]: {
+    width: "auto",
+    maxWidth: "none",
+  },
   [`${FIELDS} > .MuiGrid-root:has(.rjsf-field-array, textarea)`]: {
     gridColumn: "1 / -1",
   },
@@ -424,6 +438,7 @@ const FollowupRequestForm = ({
           uiSchema={uiSchema}
           templates={followupTemplates}
           fields={localeSafeFields}
+          experimental_defaultFormStateBehavior={defaultFormStateBehavior}
           customValidate={validate}
           onSubmit={handleSubmit}
           disabled={isSubmitting}

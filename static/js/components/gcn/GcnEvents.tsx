@@ -39,6 +39,7 @@ import DefaultGcnTagPage from "./DefaultGcnTagPage";
 import Crossmatch from "./CrossmatchGcnEvents";
 import GcnEventAllocationTriggers from "./GcnEventAllocationTriggers";
 import { localizationTagTexts } from "./GcnTags";
+import { getContrastColor } from "../ObjectTags";
 
 const DEFAULT_NUM_PER_PAGE = 25;
 const FILTER_KEYS = [
@@ -216,14 +217,17 @@ const GcnEvents = () => {
       minWidth: 120,
       renderCell: ({ row }: any) => (
         <ExpandableCell
-          items={[...new Set<string>(row.tags ?? [])].map((tag) => (
-            <Chip
-              size="small"
-              key={tag}
-              label={tag}
-              sx={{ bgcolor: gcnTagsClasses?.[tag] ?? "#999999" }}
-            />
-          ))}
+          items={[...new Set<string>(row.tags ?? [])].map((tag) => {
+            const color = gcnTagsClasses?.[tag] ?? "#999999";
+            return (
+              <Chip
+                size="small"
+                key={tag}
+                label={tag}
+                sx={{ bgcolor: color, color: getContrastColor(color) }}
+              />
+            );
+          })}
         />
       ),
     },

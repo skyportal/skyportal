@@ -2748,7 +2748,8 @@ const PhotometryPlot = ({
             flexWrap: "wrap",
             gap: "0.4rem",
             alignItems: "center",
-            padding: "0.3rem 0.5rem",
+            py: "0.3rem",
+            px: 2,
           })}
         >
           {effectiveModelFits.length > 0 && (
