@@ -106,7 +106,7 @@ const parseSyncMarker = (
   if (!marker) return null;
   const parts = marker.split("|");
   if (parts.length !== 4) return null;
-  return { senderUrl: parts[0], author: parts[1] };
+  return { senderUrl: parts[0]!, author: parts[1]! };
 };
 
 const Comment = ({
