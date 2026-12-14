@@ -95,6 +95,9 @@ const SurveyLinkForm = ({
   );
 };
 
+export const nedConeSearchUrl = (ra: number, dec: number) =>
+  `https://ned.ipac.caltech.edu/conesearch?search_type=Near%20Position%20Search&in_csys=Equatorial&in_equinox=J2000&ra=${ra}d&dec=${dec}d&radius=1.0&Z_CONSTRAINT=Unconstrained`;
+
 interface SurveyLinkListProps {
   ra: number;
   dec: number;
@@ -229,10 +232,7 @@ const SurveyLinkList = ({ ra, dec, id }: SurveyLinkListProps) => {
           urlEncoded
         />
       )}
-      <SurveyLink
-        name="NED"
-        url={`https://ned.ipac.caltech.edu/conesearch?search_type=Near%20Position%20Search&in_csys=Equatorial&in_equinox=J2000&ra=${ra}d&dec=${dec}d&radius=1.0&Z_CONSTRAINT=Unconstrained`}
-      />
+      <SurveyLink name="NED" url={nedConeSearchUrl(ra, dec)} />
       <SurveyLink
         name="PTF"
         url={`https://irsa.ipac.caltech.edu/applications/ptf/#id=Hydra_ptf_ptf_image_pos&RequestClass=ServerRequest&DoSearch=true&intersect=CENTER&size=0.0083333334&subsize=0.13888889000000001&mcenter=all&dpLevel=l1&UserTargetWorldPt=${ra};${dec};EQ_J2000&SimpleTargetPanel.field.resolvedBy=nedthensimbad&ptfField=&ccdId=&projectId=ptf&searchName=ptf_image_pos&shortDesc=Search%20by%20Position&isBookmarkAble=true&isDrillDownRoot=true&isSearchResult=true`}

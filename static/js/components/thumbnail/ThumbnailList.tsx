@@ -285,7 +285,21 @@ const ThumbnailList = ({
     ];
   });
 
-  if (show2Mass && Number.isFinite(ra) && Number.isFinite(dec)) {
+  const fetchesDone = latestArchival.every(
+    (t) =>
+      !FETCHED_TYPES.includes(t.type) ||
+      isPlaceholder(t.public_url) ||
+      fetched[`${t.id}`],
+  );
+  const noArchivalImage = archivalTiles.every(
+    (t) => isPlaceholder(t.src) || t.message,
+  );
+  if (
+    (show2Mass ||
+      (latestArchival.length > 0 && fetchesDone && noArchivalImage)) &&
+    Number.isFinite(ra) &&
+    Number.isFinite(dec)
+  ) {
     archivalTiles.push({
       key: "2mass",
       name: "2mass",
