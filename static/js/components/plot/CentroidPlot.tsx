@@ -424,7 +424,7 @@ const CentroidPlot = ({
 
   if (!filter2color) {
     return (
-      <EmptyText id="no-centroid-plot">
+      <EmptyText id="no-centroid-plot" section>
         No valid filter to color mapping.
       </EmptyText>
     );
@@ -432,7 +432,7 @@ const CentroidPlot = ({
 
   if (id === null || ra === null || dec === null || id !== sourceId) {
     return (
-      <EmptyText id="no-centroid-plot">
+      <EmptyText id="no-centroid-plot" section>
         No valid source selected to compute the centroid.
       </EmptyText>
     );
@@ -440,7 +440,7 @@ const CentroidPlot = ({
 
   if (!data?.refRA && !data?.refDec) {
     return (
-      <EmptyText id="no-centroid-plot">
+      <EmptyText id="no-centroid-plot" section>
         No valid photometry data to compute the centroid.
       </EmptyText>
     );

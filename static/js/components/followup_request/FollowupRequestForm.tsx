@@ -178,7 +178,7 @@ const FollowupRequestForm = ({
 
   if (!allocation) {
     return (
-      <EmptyText>
+      <EmptyText section>
         {isForcedPhotometry
           ? "No forced photometry allocation available."
           : "No follow-up allocation available."}

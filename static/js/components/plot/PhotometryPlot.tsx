@@ -41,6 +41,7 @@ import { shallowEqual } from "react-redux";
 import { showNotification } from "baselayer/components/Notifications";
 import { useAppSelector, useAppDispatch } from "../../types/hooks";
 import Button from "../Button";
+import softButtonsSx from "../softButtons";
 
 import { useGetGroupsQuery } from "../../ducks/groups";
 import { useAddAnnotationMutation } from "../../ducks/source";
@@ -2740,14 +2741,15 @@ const PhotometryPlot = ({
         onClear={() => setCutoutPins([])}
       />
       {(effectiveModelFits.length > 0 || !isReadOnly) && (
-        <div
-          style={{
+        <Box
+          sx={(theme) => ({
+            ...softButtonsSx(theme),
             display: "flex",
             flexWrap: "wrap",
             gap: "0.4rem",
             alignItems: "center",
             padding: "0.3rem 0.5rem",
-          }}
+          })}
         >
           {effectiveModelFits.length > 0 && (
             <Typography variant="caption" style={{ marginRight: 4 }}>
@@ -2832,15 +2834,15 @@ const PhotometryPlot = ({
           })}
           {!isReadOnly && (
             <Button
+              secondary
               size="small"
-              variant="outlined"
               onClick={() => setRunFitOpen(true)}
               data-testid="photometry-run-fit"
             >
               Run fit
             </Button>
           )}
-        </div>
+        </Box>
       )}
       <Dialog
         open={runFitOpen}

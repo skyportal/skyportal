@@ -6,11 +6,13 @@ interface EmptyTextProps {
   children: ReactNode;
   sx?: SxProps<Theme>;
   id?: string;
+  section?: boolean;
 }
 
-const EmptyText = ({ children, sx = {}, id }: EmptyTextProps) => (
+const EmptyText = ({ children, sx = {}, id, section }: EmptyTextProps) => (
   <Box
     id={id}
+    data-section-empty={section || undefined}
     sx={[
       {
         padding: "0.25rem 0.5rem",

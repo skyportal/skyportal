@@ -15,6 +15,7 @@ import { Link } from "react-router-dom";
 
 import { makeStyles } from "tss-react/mui";
 import Box from "@mui/material/Box";
+import Chip from "@mui/material/Chip";
 import { alpha } from "@mui/material/styles";
 import { deepPurple, teal } from "@mui/material/colors";
 import SendOutlinedIcon from "@mui/icons-material/SendOutlined";
@@ -67,6 +68,7 @@ import EditSourceGroups from "./EditSourceGroups";
 import SavedGroupChips from "../group/SavedGroupChips";
 import SimilarSources from "./SimilarSources";
 import SimilarObjects from "./SimilarObjects";
+import { emptyChipSx } from "./EditDialog";
 import SourceAcknowledgment from "./SourceAcknowledgment";
 import SourceAlias from "./SourceAlias";
 import SourceOrigin from "./SourceOrigin";
@@ -182,6 +184,37 @@ export const useSourceStyles = makeStyles()((theme) => ({
       justifyContent: "flex-start",
       gap: "0.5rem",
       alignItems: "center",
+    },
+  },
+  headerButton: {
+    marginLeft: "auto",
+    marginRight: theme.spacing(1),
+    height: "1.75rem",
+  },
+  emptyBand: {
+    "&:has(.MuiAccordionDetails-root [data-section-empty]:only-child)": {
+      flexDirection: "row",
+      alignItems: "center",
+      backgroundColor: alpha(theme.palette.text.primary, 0.04),
+      boxShadow: "none",
+      "& .MuiAccordionSummary-root": {
+        pointerEvents: "none",
+        minHeight: 0,
+        padding: "0.5rem 1rem",
+      },
+      "& .MuiAccordionSummary-content": { margin: 0 },
+      "& .MuiAccordionSummary-content .MuiTypography-root": {
+        fontSize: "1rem",
+      },
+      "& .MuiAccordionSummary-expandIconWrapper": { display: "none" },
+      "& .MuiCollapse-root": {
+        flex: 1,
+        minWidth: 0,
+        height: "auto !important",
+        visibility: "visible",
+      },
+      "& .MuiAccordionDetails-root": { padding: "0 1rem 0 0" },
+      "& [data-section-empty]": { textAlign: "right", padding: 0 },
     },
   },
   accordionHeading: {
@@ -573,24 +606,20 @@ const SourceContent = ({ source }: SourceContentProps) => {
             component="div"
             expandIcon={<ExpandMoreIcon />}
             aria-controls="classifications-content"
+            sx={softButtonsSx}
           >
             <Typography className={classes.accordionHeading}>
               Classifications
             </Typography>
             {!isReadOnly && (
               <Button
+                secondary
                 size="small"
-                variant="outlined"
                 data-testid="addClassificationButton"
+                className={classes.headerButton}
                 onClick={(e: any) => {
                   e.stopPropagation();
                   setAddClassificationOpen(true);
-                }}
-                sx={{
-                  ml: "auto",
-                  mr: 1,
-                  height: "1.5rem",
-                  fontSize: "0.75rem",
                 }}
               >
                 Add
@@ -628,7 +657,7 @@ const SourceContent = ({ source }: SourceContentProps) => {
         <Accordion
           defaultExpanded
           disableGutters
-          className={classes.flexColumn}
+          className={`${classes.flexColumn} ${classes.emptyBand}`}
         >
           <AccordionSummary
             expandIcon={<ExpandMoreIcon />}
@@ -664,7 +693,7 @@ const SourceContent = ({ source }: SourceContentProps) => {
           <Accordion
             defaultExpanded
             disableGutters
-            className={classes.flexColumn}
+            className={`${classes.flexColumn} ${classes.emptyBand}`}
           >
             <AccordionSummary
               expandIcon={<ExpandMoreIcon />}
@@ -690,7 +719,7 @@ const SourceContent = ({ source }: SourceContentProps) => {
         <Accordion
           defaultExpanded
           disableGutters
-          className={classes.flexColumn}
+          className={`${classes.flexColumn} ${classes.emptyBand}`}
         >
           <AccordionSummary
             expandIcon={<ExpandMoreIcon />}
@@ -711,7 +740,7 @@ const SourceContent = ({ source }: SourceContentProps) => {
                 />
               </Suspense>
             ) : (
-              <EmptyText>No color-magnitude data yet.</EmptyText>
+              <EmptyText section>No color-magnitude data yet.</EmptyText>
             )}
           </AccordionDetails>
         </Accordion>
@@ -731,6 +760,7 @@ const SourceContent = ({ source }: SourceContentProps) => {
             component="div"
             expandIcon={<ExpandMoreIcon />}
             aria-controls="notifications-content"
+            sx={softButtonsSx}
             id="notifications-header"
           >
             <Typography className={classes.accordionHeading}>
@@ -738,18 +768,13 @@ const SourceContent = ({ source }: SourceContentProps) => {
             </Typography>
             {!isReadOnly && (
               <Button
+                secondary
                 size="small"
-                variant="outlined"
                 data-testid="sourceNotificationButton"
+                className={classes.headerButton}
                 onClick={(e: any) => {
                   e.stopPropagation();
                   setNotificationOpen(true);
-                }}
-                sx={{
-                  ml: "auto",
-                  mr: 1,
-                  height: "1.5rem",
-                  fontSize: "0.75rem",
                 }}
               >
                 Notify
@@ -931,7 +956,7 @@ const SourceContent = ({ source }: SourceContentProps) => {
                 <Tooltip title="Events this object was matched to by the GCN crossmatch or by hand">
                   <FieldLabel>GCN matches</FieldLabel>
                 </Tooltip>
-                {source.gcn_crossmatch?.length > 0 && (
+                {source.gcn_crossmatch?.length > 0 ? (
                   <SourceGCNCrossmatchList
                     gcn_crossmatches={gcn_crossmatches}
                     source={source}
@@ -941,6 +966,13 @@ const SourceContent = ({ source }: SourceContentProps) => {
                         gcn.matched_localization_name,
                       ]),
                     )}
+                  />
+                ) : (
+                  <Chip
+                    size="small"
+                    variant="outlined"
+                    label="None"
+                    sx={emptyChipSx}
                   />
                 )}
                 {!isReadOnly && (
@@ -1373,6 +1405,7 @@ const SourceContent = ({ source }: SourceContentProps) => {
               component="div"
               expandIcon={<ExpandMoreIcon />}
               aria-controls="photometry-content"
+              sx={softButtonsSx}
               id="photometry-header"
               className={classes.accordionSummary}
               style={{ justifyContent: "space-between" }}
@@ -1414,15 +1447,10 @@ const SourceContent = ({ source }: SourceContentProps) => {
                     >
                       <div className={classes.switchContainer}>
                         <Button
+                          primary={showExtinctionCorrection}
+                          secondary={!showExtinctionCorrection}
                           size="small"
-                          variant={
-                            showExtinctionCorrection ? "contained" : "outlined"
-                          }
-                          style={{
-                            height: "1.5rem",
-                            fontSize: "0.75rem",
-                            marginTop: "-0.2rem",
-                          }}
+                          sx={{ height: "1.75rem" }}
                           onClick={(e: any) => {
                             e.stopPropagation();
                             setShowExtinctionCorrection(
@@ -1587,7 +1615,7 @@ const SourceContent = ({ source }: SourceContentProps) => {
           <Accordion
             defaultExpanded
             disableGutters
-            className={classes.flexColumn}
+            className={`${classes.flexColumn} ${classes.emptyBand}`}
             data-testid="tour-source-followup"
           >
             <AccordionSummary
@@ -1636,7 +1664,10 @@ const SourceContent = ({ source }: SourceContentProps) => {
             order: { xs: 11, md: 12, lg: 10 },
           }}
         >
-          <Accordion disableGutters className={classes.flexColumn}>
+          <Accordion
+            disableGutters
+            className={`${classes.flexColumn} ${classes.emptyBand}`}
+          >
             <AccordionSummary
               expandIcon={<ExpandMoreIcon />}
               aria-controls="followup-content"
@@ -1684,7 +1715,7 @@ const SourceContent = ({ source }: SourceContentProps) => {
           <Accordion
             defaultExpanded
             disableGutters
-            className={classes.flexColumn}
+            className={`${classes.flexColumn} ${classes.emptyBand}`}
           >
             <AccordionSummary
               expandIcon={<ExpandMoreIcon />}
@@ -1736,6 +1767,7 @@ const SourceContent = ({ source }: SourceContentProps) => {
               component="div"
               expandIcon={<ExpandMoreIcon />}
               aria-controls="analysis-content"
+              sx={softButtonsSx}
               id="analysis-header"
             >
               <Typography className={classes.accordionHeading}>
@@ -1743,18 +1775,13 @@ const SourceContent = ({ source }: SourceContentProps) => {
               </Typography>
               {!isReadOnly && (
                 <Button
+                  secondary
                   size="small"
-                  variant="outlined"
                   data-testid="new-analysis-button"
+                  className={classes.headerButton}
                   onClick={(e: any) => {
                     e.stopPropagation();
                     setAnalysisDialogOpen(true);
-                  }}
-                  sx={{
-                    ml: "auto",
-                    mr: 1,
-                    height: "1.5rem",
-                    fontSize: "0.75rem",
                   }}
                 >
                   Add

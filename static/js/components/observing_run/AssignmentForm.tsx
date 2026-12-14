@@ -58,13 +58,13 @@ const AssignmentForm = ({
 
   if (upcomingObservingRuns.length === 0) {
     return (
-      <EmptyText>
+      <EmptyText section>
         No upcoming observing run to assign this source to.
         <MuiLink
           component={Link}
           to="/runs"
           underline="none"
-          sx={{ display: "block", mt: 0.5, fontWeight: 500 }}
+          sx={{ ml: 1, fontWeight: 500 }}
         >
           See observing runs
         </MuiLink>

@@ -271,12 +271,13 @@ const Reminders = ({
   // Memoized: a toolbar remount on list load leaves test element references stale.
   const CustomToolbar = useMemo(
     () =>
-      function RemindersToolbar() {
+      function RemindersToolbar({ hasRows = false }: { hasRows?: boolean }) {
         return (
           <DataGridToolbar
             title="Reminders"
             showColumns={false}
             showExport={false}
+            showQuickFilter={hasRows}
             quickFilterTestId="reminders-quick-filter"
           >
             {!isReadOnly && (
@@ -372,6 +373,9 @@ const Reminders = ({
             noRowsOverlay: () => (
               <EmptyText sx={{ py: 1.5 }}>No reminder yet.</EmptyText>
             ),
+          }}
+          slotProps={{
+            toolbar: { hasRows: remindersList.length > 0 } as any,
           }}
           showToolbar
           hideFooter={remindersList.length === 0}

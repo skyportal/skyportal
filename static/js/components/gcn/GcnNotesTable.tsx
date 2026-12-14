@@ -116,6 +116,7 @@ const GcnNotesTable = ({
             pagination: { paginationModel: { pageSize: canExpand ? 5 : 25 } },
           }}
           pageSizeOptions={[5, 25, 50, 100]}
+          hideFooter={tableData.length <= (canExpand ? 5 : 25)}
           slots={{ toolbar: CustomToolbar }}
           showToolbar
         />
