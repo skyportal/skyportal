@@ -99,6 +99,7 @@ const CustomGroupsWidget = ({
     id="groupSelect"
     label="Choose Group (public if not specified)"
     multiple
+    disableCloseOnSelect={false}
     options={options.enumOptions ?? []}
     value={value ?? []}
     onChange={onChange}
