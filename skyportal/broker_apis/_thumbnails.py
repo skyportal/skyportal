@@ -42,7 +42,7 @@ BRIGHT_STAR_RATIO = 5
 
 # Side, in pixels, of a survey's full stamp. One taken near a chip edge comes
 # clipped, which leaves the detection off-centre.
-STAMP_SIZE = {"ZTF": 63, "ROMAN": 129}
+STAMP_SIZE = {"ZTF": 63, "LSST": 30, "ROMAN": 129}
 
 
 def edge_padding(cutouts, survey):
@@ -221,6 +221,10 @@ def make_thumbnail(
     data_array, header = decode_cutout(cutout_data, survey)
     if padding is not None and data_array.ndim == 2:
         data_array = np.pad(data_array.astype(float), padding, constant_values=np.nan)
+    size = STAMP_SIZE.get((survey or "").upper())
+    if size and data_array.ndim == 2:
+        y, x = (max((n - size) // 2, 0) for n in data_array.shape)
+        data_array = data_array[y : y + size, x : x + size]
     data_array = clean_image_array(orient_cutout(data_array, survey, header))
     stretch = LinearStretch() if cutout_type == "cutoutDifference" else LogStretch()
     buff = render_cutout_png(
