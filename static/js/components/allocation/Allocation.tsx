@@ -530,7 +530,8 @@ const AllocationSummaryTable = ({
     },
     {
       field: "rise_time_utc",
-      headerName: "Rises at (>30deg alt, UT)",
+      headerName: "Rises (UT)",
+      description: "Time the target rises above 30° altitude",
       flex: 1,
       minWidth: 150,
       sortable: false,
@@ -541,7 +542,8 @@ const AllocationSummaryTable = ({
     },
     {
       field: "set_time_utc",
-      headerName: "Sets at (<30deg alt, UT)",
+      headerName: "Sets (UT)",
+      description: "Time the target sets below 30° altitude",
       flex: 1,
       minWidth: 150,
       sortable: false,

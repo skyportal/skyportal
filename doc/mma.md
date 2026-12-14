@@ -102,3 +102,4 @@ In order to deploy the service, one must:
 - Email Michelle Guy (mguy@usgs.gov) with the static IP address of the server and explain the tool's usage
 - Download the [Product Client](https://github.com/usgs/pdl/releases/download/2.7.10/ProductClient.jar) and place it in the services/pdl_service/ directory.
 - Deploy the Product Client from within services/pdl_service/ by running: ./init.sh start
+- Set `pdl.enabled: true` in the config

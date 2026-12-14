@@ -38,10 +38,12 @@ export interface SelectedTrack {
 interface RowState {
   checked: boolean;
   eligible: boolean;
+  throttled: boolean;
   reason: string;
 }
 
-const CHECKS_AT_ONCE = 3;
+// JPL blocks the whole address when it gets many requests at once.
+const CHECKS_AT_ONCE = 1;
 const SUBMISSIONS_AT_ONCE = 3;
 const CHECK_TIMEOUT_MS = 10 * 60 * 1000;
 
@@ -51,12 +53,14 @@ const BatchRow = ({
   result,
   onRemove,
   onState,
+  onThrottled,
 }: {
   track: SelectedTrack;
   checking: boolean;
   result: string | undefined;
   onRemove: () => void;
   onState: (trackId: string, state: RowState) => void;
+  onThrottled: (trackId: string) => void;
 }) => {
   const { trackId, brokerId, objId, survey } = track;
   const { data: lookup } = useGetMovingObjectTrackQuery({
@@ -64,7 +68,8 @@ const BatchRow = ({
     brokerId,
     survey,
   });
-  const { data: verdict } = useGetTrackKnownObjectQuery(trackId);
+  const { data: liveVerdict } = useGetTrackKnownObjectQuery(trackId);
+  const verdict = liveVerdict ?? lookup?.known_object;
   const { data: mpc } = useGetTrackMPCQuery({ trackId, brokerId, survey });
   const active = mpc?.submissions.find((s) =>
     ACTIVE_STATUSES.includes(s.mpc_status ?? ""),
@@ -74,14 +79,20 @@ const BatchRow = ({
   if (lookup?.designation) reason = `known: ${lookup.designation}`;
   else if (active) reason = `already ${active.mpc_status}`;
   else if (!verdict) reason = checking ? "checking JPL" : "JPL not checked";
+  else if (verdict.throttled) reason = "JPL busy, check again later";
   else if (!verdict.verified) reason = "JPL check failed";
   else if (verdict.known) reason = "known to JPL";
   const eligible = reason === "ready" && Boolean(lookup) && Boolean(mpc);
-  const checked = Boolean(verdict);
+  const throttled = Boolean(verdict?.throttled);
+  const checked = Boolean(verdict) && !throttled;
 
   useEffect(() => {
-    onState(trackId, { checked, eligible, reason });
-  }, [trackId, checked, eligible, reason, onState]);
+    onState(trackId, { checked, eligible, throttled, reason });
+  }, [trackId, checked, eligible, throttled, reason, onState]);
+
+  useEffect(() => {
+    if (verdict?.throttled) onThrottled(trackId);
+  }, [verdict, trackId, onThrottled]);
 
   return (
     <Box
@@ -168,6 +179,10 @@ const TrackBatch = ({ selected, onRemove, onClear }: TrackBatchProps) => {
       setRows((current) => ({ ...current, [trackId]: state })),
     [],
   );
+  const stopChecks = useCallback((trackId: string) => {
+    setStarted((current) => ({ ...current, [trackId]: 0 }));
+    setQueue([]);
+  }, []);
   const isRunning = (id: string) =>
     !rows[id]?.checked && (started[id] ?? 0) > now - CHECK_TIMEOUT_MS;
   const running = Object.keys(started).filter(isRunning).length;
@@ -210,6 +225,7 @@ const TrackBatch = ({ selected, onRemove, onClear }: TrackBatchProps) => {
     (t) => rows[t.trackId]?.eligible && !results[t.trackId],
   );
   const checksPending = queue.length > 0 || running > 0;
+  const throttled = selectedIds.some((id) => rows[id]?.throttled);
 
   const submitAll = async () => {
     if (serviceId === "") return;
@@ -277,10 +293,16 @@ const TrackBatch = ({ selected, onRemove, onClear }: TrackBatchProps) => {
             </Button>
             {checksPending && (
               <Typography variant="body2" color="text.secondary">
-                {queue.length + running} checks left, {CHECKS_AT_ONCE} at a time
+                {queue.length + running} checks left, one at a time
               </Typography>
             )}
           </Box>
+          {throttled && !checksPending && (
+            <Alert severity="warning">
+              JPL is refusing requests for now. Check the remaining tracks again
+              later.
+            </Alert>
+          )}
           {mpcServices.length === 0 ? (
             open && (
               <Alert severity="warning">
@@ -328,6 +350,7 @@ const TrackBatch = ({ selected, onRemove, onClear }: TrackBatchProps) => {
                 result={results[track.trackId]}
                 onRemove={() => onRemove(track.trackId)}
                 onState={reportRow}
+                onThrottled={stopChecks}
               />
             ))}
           </Box>

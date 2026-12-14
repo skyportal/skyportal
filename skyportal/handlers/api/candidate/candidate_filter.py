@@ -68,9 +68,12 @@ class CandidateFilterHandler(BaseHandler):
         query = self.parse_query(CandidateFilterGetQuery)
 
         async with self.AsyncSession() as session:
-            group_ids, filter_ids = await accessible_group_and_filter_ids(
-                session, session.user_or_token, query.groupIDs, query.filterIDs
-            )
+            try:
+                group_ids, filter_ids = await accessible_group_and_filter_ids(
+                    session, session.user_or_token, query.groupIDs, query.filterIDs
+                )
+            except ValueError as e:
+                return self.error(str(e))
 
             try:
                 page_number, n_per_page = get_page_and_n_per_page(

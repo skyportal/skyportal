@@ -451,10 +451,8 @@ def answer(
             calls_made += 1
             arguments, ok = {}, True
             try:
-                arguments = decode_json_arguments(
-                    json.loads(call["function"]["arguments"] or "{}"),
-                    parameters.get(name),
-                )
+                arguments = json.loads(call["function"]["arguments"] or "{}")
+                arguments = decode_json_arguments(arguments, parameters.get(name))
                 result = call_tool(
                     token, name, arguments, offered, context_id, min(120, left)
                 )
@@ -946,7 +944,7 @@ def answer_message(message_id):
             notify = message.notify
             preferred_model = message.model
             task = message.run_status is not None
-            if already_answered(session, message):
+            if task and already_answered(session, message):
                 log(f"message {message_id} already has an answer; not answering twice")
                 return
             conversation = conversation_of(

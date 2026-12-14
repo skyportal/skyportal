@@ -1,5 +1,7 @@
+import ObservationLogPanel from "./ObservationLogPanel";
 import { useGetProfileQuery, useIsReadOnly } from "../../ducks/profile";
 import { useGetGroupsQuery } from "../../ducks/groups";
+import { useActiveTeam } from "../../ducks/teams";
 import { useGetTaxonomiesQuery } from "../../ducks/taxonomies";
 import { useGetObservingRunsQuery } from "../../ducks/observingRuns";
 import React, {
@@ -105,6 +107,7 @@ import Button from "../Button";
 
 import ObjectTags from "../ObjectTags";
 import { useFetchSourceSpectraQuery } from "../../ducks/spectra";
+import useAssociatedSpectra from "./useAssociatedSpectra";
 import {
   useGetSourceQuery,
   useGetAssociatedGcnsQuery,
@@ -130,11 +133,13 @@ import {
   useGetBrokersQuery,
 } from "../../ducks/brokers";
 import SourceHost from "./SourceHost";
+import { astrometryFromAnnotations } from "./epochAstrometry";
 import FieldLabel from "./FieldLabel";
 import { SourceCatalogMatches } from "../spatial_catalog/CatalogSearch";
 import softButtonsSx from "../softButtons";
 
 const VegaHR = React.lazy(() => import("../plot/VegaHR"));
+const EpochAstrometryPanel = React.lazy(() => import("./EpochAstrometryPanel"));
 
 const CentroidPlot = React.lazy(
   () => import(/* webpackChunkName: "CentroidPlot" */ "../plot/CentroidPlot"),
@@ -296,15 +301,59 @@ interface SourceContentProps {
   source: any;
 }
 
+const OBSERVATION_LOG_ORIGIN = "MNTLEAF_OBSERVATION_LOG";
+
+const MICROLENSING_ORIGINS = [
+  "BAGLE",
+  "OGLE",
+  "MOA",
+  "KMTNET",
+  "PRIME",
+  "PUZLE",
+];
+
+function microlensingMetric(value: unknown, keys: string[]): number | null {
+  if (!value || typeof value !== "object") return null;
+  for (const [key, field] of Object.entries(value)) {
+    if (keys.includes(key.toLowerCase().replace(/[^a-z0-9]/g, ""))) {
+      const numeric =
+        typeof field === "number"
+          ? field
+          : typeof field === "string" && field.trim()
+            ? Number(field)
+            : NaN;
+      if (Number.isFinite(numeric) && numeric > 0) return numeric;
+    }
+    const nested = microlensingMetric(field, keys);
+    if (nested != null) return nested;
+  }
+  return null;
+}
+
 const SourceContent = ({ source }: SourceContentProps) => {
   const { classes } = useSourceStyles() as { classes: any };
 
   const { data: currentUser } = useGetProfileQuery();
   const isReadOnly = useIsReadOnly();
+  const teamFeatures = useActiveTeam().activeTeam?.features ?? [];
   const groups = ((useGetGroupsQuery().data?.all ?? null) || []).filter(
     (g: any) => !g.single_user_group,
   );
-  const { data: spectra } = useFetchSourceSpectraQuery({ id: source.id });
+  const {
+    currentData: spectra,
+    isFetching: fetchingSpectra,
+    isError: failedSpectra,
+  } = useFetchSourceSpectraQuery({ id: source.id });
+  const associatedSpectra = useAssociatedSpectra(
+    source.id,
+    source.associated_objs,
+  );
+  const plottedSpectra = useMemo(
+    () => [...(spectra ?? []), ...associatedSpectra.spectra],
+    [spectra, associatedSpectra.spectra],
+  );
+  const waitingForSpectra =
+    (fetchingSpectra && spectra === undefined) || associatedSpectra.isLoading;
   // Spectra exist that the viewer cannot open: "no spectrum exists" would be
   // the wrong thing to say, and there is something to ask for.
   const { data: dataAvailability } = useGetDataAvailabilityQuery(source.id, {
@@ -339,6 +388,10 @@ const SourceContent = ({ source }: SourceContentProps) => {
 
   const [showStarList, setShowStarList] = useState(false);
   const [showPhotometry, setShowPhotometry] = useState(false);
+  const epochAstrometry = useMemo(
+    () => astrometryFromAnnotations(source.id, source.annotations ?? []),
+    [source.id, source.annotations],
+  );
   const closePhotometryTable = useCallback(() => setShowPhotometry(false), []);
   const [rightPanelVisible, setRightPanelVisible] = useState(true);
   const [analysisDialogOpen, setAnalysisDialogOpen] = useState(false);
@@ -373,6 +426,18 @@ const SourceContent = ({ source }: SourceContentProps) => {
   );
 
   const awaiting = awaitingItems(source, instrumentList, instrumentFormParams);
+
+  const microlensingAnnotations = MICROLENSING_ORIGINS.flatMap((origin) =>
+    (source.annotations ?? []).filter(
+      (annotation: any) => annotation.origin?.toUpperCase() === origin,
+    ),
+  );
+  const annotationMetric = (keys: string[]) =>
+    microlensingAnnotations
+      .map((annotation: any) => microlensingMetric(annotation.data, keys))
+      .find((value: number | null) => value !== null) ?? null;
+  const einsteinTime = annotationMetric(["te", "tedays", "einsteintimescale"]);
+  const annotatedT0 = annotationMetric(["t0", "t0mjd", "timeofmaximum"]);
 
   const spectrumAnnotations: any[] = [];
   if (spectra) {
@@ -439,7 +504,10 @@ const SourceContent = ({ source }: SourceContentProps) => {
         <Paper id="annotations-content" className={classes.flexColumn}>
           <AnnotationsTable
             title="Auto-annotations"
-            annotations={source.annotations}
+            annotations={source.annotations?.filter(
+              (annotation: any) =>
+                !annotation.origin?.startsWith(OBSERVATION_LOG_ORIGIN),
+            )}
             spectrumAnnotations={spectrumAnnotations}
           />
           {!isReadOnly && (
@@ -739,9 +807,19 @@ const SourceContent = ({ source }: SourceContentProps) => {
                 )}
                 <div>
                   <FieldLabel>T0</FieldLabel>
-                  <UpdateSourceT0 source={source} readOnly={isReadOnly} />
+                  <UpdateSourceT0
+                    source={source}
+                    annotatedT0={annotatedT0}
+                    readOnly={isReadOnly}
+                  />
                 </div>
               </div>
+              {einsteinTime != null && (
+                <div>
+                  <FieldLabel>Einstein timescale</FieldLabel>
+                  {Number(einsteinTime.toFixed(3))} days
+                </div>
+              )}
               <div>
                 <FieldLabel>Aliases</FieldLabel>
                 <SourceAlias source={source} readOnly={isReadOnly} />
@@ -1169,6 +1247,7 @@ const SourceContent = ({ source }: SourceContentProps) => {
               ra={source.ra}
               dec={source.dec}
               thumbnails={source.thumbnails}
+              show2Mass={!source.is_roid && teamFeatures.includes("2mass")}
               objID={source.id}
               size="100%"
               minSize={rightPanelVisible || downLg ? "6rem" : "10rem"}
@@ -1199,6 +1278,12 @@ const SourceContent = ({ source }: SourceContentProps) => {
               <SurveyLinkList id={source.id} ra={source.ra} dec={source.dec} />
             </div>
           </Paper>
+          {!isReadOnly && teamFeatures.includes("observation_log") && (
+            <ObservationLogPanel
+              key={`log-${source.id}`}
+              sourceId={source.id}
+            />
+          )}
           <SourcePapers objID={source.id} />
         </Grid>
         <Grid
@@ -1345,6 +1430,13 @@ const SourceContent = ({ source }: SourceContentProps) => {
             </AccordionDetails>
           </Accordion>
         </Grid>
+        {epochAstrometry.length > 0 && (
+          <Grid size={12} sx={{ order: { xs: 4, md: 6 } }}>
+            <Suspense fallback={<CircularProgress size={24} />}>
+              <EpochAstrometryPanel key={source.id} series={epochAstrometry} />
+            </Suspense>
+          </Grid>
+        )}
         <Grid
           size={12}
           sx={{
@@ -1368,19 +1460,19 @@ const SourceContent = ({ source }: SourceContentProps) => {
             <AccordionDetails className={classes.accordionPlot}>
               <Grid container id="spectroscopy-container">
                 <div className={classes.plotContainer}>
-                  {!source.spectrum_exists &&
-                    (!spectra || spectra?.length === 0) &&
+                  {plottedSpectra.length === 0 && waitingForSpectra && (
+                    <CircularProgress color="secondary" />
+                  )}
+                  {plottedSpectra.length === 0 &&
+                    !waitingForSpectra &&
                     unsharedSpectraCount === 0 && (
                       <div style={{ marginLeft: "1rem" }}>
-                        {" "}
-                        No spectrum exists{" "}
+                        {failedSpectra || associatedSpectra.isError
+                          ? "Could not load spectra"
+                          : "No spectrum exists"}
                       </div>
                     )}
-                  {source.spectrum_exists &&
-                    (!spectra || spectra?.length === 0) && (
-                      <CircularProgress color="secondary" />
-                    )}
-                  {source?.spectrum_exists && (spectra?.length ?? 0) > 0 && (
+                  {plottedSpectra.length > 0 && (
                     <Suspense
                       fallback={
                         <div>
@@ -1389,7 +1481,8 @@ const SourceContent = ({ source }: SourceContentProps) => {
                       }
                     >
                       <SpectraPlot
-                        spectra={spectra ?? []}
+                        spectra={plottedSpectra}
+                        sourceId={source.id}
                         redshift={source.redshift || 0}
                         plotStyle={{
                           height: rightPanelVisible ? "55vh" : "70vh",

@@ -44,6 +44,8 @@ ANNOTATION_ORIGIN = "JPL-sbident"
 REQUEST_SPACING_SECONDS = 5
 MAX_RETRIES = 3
 RETRY_DELAY_SECONDS = 600
+THROTTLE_PAUSE_SECONDS = 900
+MAX_THROTTLE_PAUSE_SECONDS = 4 * 3600
 
 
 def _annotation_data(matches):
@@ -93,6 +95,7 @@ def next_task(queue):
 
 def process_queue(queue):
     """Answer queued checks, spacing the calls out."""
+    pause = THROTTLE_PAUSE_SECONDS
     while True:
         task = next_task(queue)
         if task is None:
@@ -129,6 +132,7 @@ def process_queue(queue):
                 obscode=task.get("obscode", "500"),
                 max_arcsec=task.get("max_arcsec", DEFAULT_MATCH_ARCSEC),
             )
+            pause = THROTTLE_PAUSE_SECONDS
 
             with DBSession() as session:
                 user = session.get(User, task["user_id"])
@@ -141,8 +145,15 @@ def process_queue(queue):
                 "*", "skyportal/REFRESH_SOURCE", payload={"obj_key": internal_key}
             )
         except JPLSBIdentError as e:
-            # A refusal or a timeout is about this call, not the queue: the next
-            # task is unaffected, and the object can be asked about again.
+            if e.throttled:
+                # JPL refuses the whole address, so the next task would fail too.
+                queue.insert(0, task)
+                log(f"{obj_id}: JPL is refusing requests, pausing for {pause}s")
+                time.sleep(pause)
+                pause = min(2 * pause, MAX_THROTTLE_PAUSE_SECONDS)
+                continue
+            # A timeout or a server error is about this call, not the queue: the
+            # next task is unaffected, and the object can be asked about again.
             retries = task.get("retries", 0)
             if e.transient and retries < MAX_RETRIES:
                 task["retries"] = retries + 1

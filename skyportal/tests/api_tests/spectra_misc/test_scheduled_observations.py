@@ -208,3 +208,37 @@ def test_overlapping_windows_are_a_collision(
     collisions = duplicates(upload_data_token)
     assert len(collisions) == 1, collisions
     assert collisions[0]["group_name"] == public_group2.name
+
+
+def test_only_your_overlapping_request_is_named(
+    public_source_two_groups,
+    public_group_sedm_allocation,
+    public_group2_sedm_allocation,
+    upload_data_token,
+    upload_data_token_two_groups,
+):
+    """The page flags the request that clashes, not every request on the object."""
+    obj_id = public_source_two_groups.id
+
+    overlapping = request_followup(
+        obj_id,
+        public_group_sedm_allocation.id,
+        upload_data_token,
+        payload={**PAYLOAD, "start_date": "3010-01-01", "end_date": "3010-03-01"},
+    )
+    request_followup(
+        obj_id,
+        public_group_sedm_allocation.id,
+        upload_data_token,
+        payload={**PAYLOAD, "start_date": "3011-06-01", "end_date": "3011-07-01"},
+    )
+    request_followup(
+        obj_id,
+        public_group2_sedm_allocation.id,
+        upload_data_token_two_groups,
+        payload={**PAYLOAD, "start_date": "3010-02-01", "end_date": "3010-04-01"},
+    )
+
+    collisions = duplicates(upload_data_token)
+    assert len(collisions) == 1, collisions
+    assert collisions[0]["request_ids"] == [overlapping]

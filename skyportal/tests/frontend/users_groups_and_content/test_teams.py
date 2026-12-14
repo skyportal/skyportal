@@ -25,7 +25,7 @@ def test_teams_page_and_switcher(
 
     page.goto(f"/become_user/{super_admin_user.id}")
     page.goto("/teams")
-    expect(page.locator('//h5[text()="Create New Team"]').first).to_be_visible()
+    expect(page.locator('[data-testid="newTeamButton"]')).to_be_visible()
     expect(page.locator(f'//*[contains(text(),"{team_name}")]').first).to_be_visible()
 
     # The header switcher shows once the user has at least one team.

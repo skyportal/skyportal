@@ -11,14 +11,24 @@ from skyportal_py_models.moving_objects import (
     MovingObjectTrackMPCPostBody,
     MovingObjectTrackPostBody,
 )
+from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import joinedload
 from tornado.ioloop import IOLoop
 
 from baselayer.app.access import auth_or_token
 from baselayer.app.env import load_env
 from baselayer.app.flow import Flow
+from baselayer.app.models import db_engine
+from baselayer.log import make_log
 
-from ...models import Broker, Instrument, Obj, SharingService, SharingServiceSubmission
+from ...models import (
+    Broker,
+    Instrument,
+    Obj,
+    SharingService,
+    SharingServiceSubmission,
+    TrackKnownObjectCheck,
+)
 from ...utils.moving_object_track import (
     NotMeasurable,
     band_flux_agreements,
@@ -42,6 +52,7 @@ from ..base import BaseHandler
 from .broker import alert_permissions_async
 
 _, cfg = load_env()
+log = make_log("api/moving_object")
 
 
 class MovingObjectFollowupHandler(BaseHandler):
@@ -206,6 +217,27 @@ async def known_object_check(user, broker, detections, survey, session):
     )
 
 
+def track_candids(detections):
+    return sorted(str(d["candid"]) for d in detections)
+
+
+def store_known_object(broker_id, survey, track_id, detections, verdict):
+    stmt = insert(TrackKnownObjectCheck).values(
+        broker_id=broker_id,
+        survey=survey,
+        track_id=track_id,
+        candids=track_candids(detections),
+        verdict=verdict,
+    )
+    stmt = stmt.on_conflict_do_update(
+        index_elements=["broker_id", "survey", "track_id"],
+        set_={c: stmt.excluded[c] for c in ("candids", "verdict", "modified")},
+    )
+    with sa.orm.Session(db_engine()) as session:
+        session.execute(stmt)
+        session.commit()
+
+
 class MovingObjectTrackHandler(BaseHandler):
     @auth_or_token
     async def post(self, *, body: MovingObjectTrackPostBody = None):
@@ -355,6 +387,7 @@ class MovingObjectTrackLookupHandler(BaseHandler):
 
           Detections the requester's streams do not cover are omitted and
           counted, so a partially visible track cannot pass for a short one.
+          The last JPL verdict on these same detections comes as known_object.
         tags:
           - moving objects
         responses:
@@ -400,6 +433,22 @@ class MovingObjectTrackLookupHandler(BaseHandler):
                 )
             except Exception as e:
                 return self.error(f"Error fetching track from {broker.name}: {e}")
+            stored = (
+                await session.execute(
+                    sa.select(
+                        TrackKnownObjectCheck.candids, TrackKnownObjectCheck.verdict
+                    ).where(
+                        TrackKnownObjectCheck.broker_id == broker.id,
+                        TrackKnownObjectCheck.survey == survey,
+                        TrackKnownObjectCheck.track_id == track_id,
+                    )
+                )
+            ).first()
+            data["known_object"] = (
+                stored.verdict
+                if stored and stored.candids == track_candids(data["detections"])
+                else None
+            )
             return self.success(data=data)
 
 
@@ -412,7 +461,8 @@ class MovingObjectTrackKnownHandler(BaseHandler):
         description: |
           Start a JPL check of whether a track is an already-known small body
           and return at once, since JPL takes minutes to answer. The verdict is
-          pushed to the requester's browser as skyportal/TRACK_KNOWN_OBJECT.
+          pushed to the requester's browser as skyportal/TRACK_KNOWN_OBJECT,
+          and kept for the track lookup when the check ran.
         tags:
           - moving objects
         responses:
@@ -454,6 +504,7 @@ class MovingObjectTrackKnownHandler(BaseHandler):
             check = await known_object_check(
                 self.current_user, broker, track["detections"], body.survey, session
             )
+            broker_id = broker.id
 
         def run():
             try:
@@ -467,6 +518,13 @@ class MovingObjectTrackKnownHandler(BaseHandler):
                     "errors": [str(e)],
                     "reason": f"the check failed: {e}",
                 }
+            if verdict["known"] is not None:
+                try:
+                    store_known_object(
+                        broker_id, body.survey, track_id, track["detections"], verdict
+                    )
+                except Exception as e:
+                    log(f"Could not keep the JPL verdict on {track_id}: {e}")
             Flow().push(
                 user_id,
                 "skyportal/TRACK_KNOWN_OBJECT",

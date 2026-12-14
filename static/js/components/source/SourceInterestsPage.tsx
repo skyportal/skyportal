@@ -1,5 +1,6 @@
 import { useMemo, useState } from "react";
 import { Link } from "react-router-dom";
+import Box from "@mui/material/Box";
 import Chip from "@mui/material/Chip";
 import MuiLink from "@mui/material/Link";
 import Stack from "@mui/material/Stack";
@@ -31,7 +32,9 @@ const COLUMNS: GridColDef<SourceInterestRow>[] = [
     minWidth: 130,
     sortable: false,
     renderCell: ({ row }) => (
-      <Link to={`/source/${row.obj_id}`}>{row.obj_id}</Link>
+      <Box sx={{ overflowWrap: "anywhere" }}>
+        <Link to={`/source/${row.obj_id}`}>{row.obj_id}</Link>
+      </Box>
     ),
   },
   {
@@ -85,7 +88,18 @@ const COLUMNS: GridColDef<SourceInterestRow>[] = [
     rowSpanValueGetter: () => null,
     renderCell: ({ row }) =>
       row.link && (
-        <MuiLink href={row.link} target="_blank" rel="noreferrer">
+        <MuiLink
+          href={row.link}
+          target="_blank"
+          rel="noreferrer"
+          title={row.link}
+          sx={{
+            display: "block",
+            overflow: "hidden",
+            textOverflow: "ellipsis",
+            whiteSpace: "nowrap",
+          }}
+        >
           {row.link}
         </MuiLink>
       ),
