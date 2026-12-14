@@ -2740,13 +2740,14 @@ const PhotometryPlot = ({
         onClear={() => setCutoutPins([])}
       />
       {(effectiveModelFits.length > 0 || !isReadOnly) && (
-        <div
-          style={{
+        <Box
+          sx={{
             display: "flex",
             flexWrap: "wrap",
             gap: "0.4rem",
             alignItems: "center",
-            padding: "0.3rem 0.5rem",
+            py: "0.3rem",
+            px: 2,
           }}
         >
           {effectiveModelFits.length > 0 && (
@@ -2840,7 +2841,7 @@ const PhotometryPlot = ({
               Run fit
             </Button>
           )}
-        </div>
+        </Box>
       )}
       <Dialog
         open={runFitOpen}
