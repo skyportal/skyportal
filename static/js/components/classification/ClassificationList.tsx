@@ -266,7 +266,9 @@ const ClassificationList = ({
   return (
     <Box sx={{ display: "flex", flexDirection: "column", gap: 1 }}>
       {groupNames.length === 0 ? (
-        <Box sx={emptyTextSx}>No classification yet.</Box>
+        <Box sx={{ ...emptyTextSx, padding: "0 0.5rem" }}>
+          No classification yet.
+        </Box>
       ) : (
         <Box
           sx={{
@@ -356,7 +358,13 @@ const ClassificationList = ({
         resourceName="classification"
       />
       {!readOnly && (
-        <Box sx={{ mt: 1, pt: 2, borderTop: 1, borderColor: "divider" }}>
+        <Box
+          sx={
+            groupNames.length
+              ? { mt: 1, pt: 2, borderTop: 1, borderColor: "divider" }
+              : {}
+          }
+        >
           <Typography variant="subtitle2" sx={{ mb: 1.5 }}>
             Add classification
           </Typography>
