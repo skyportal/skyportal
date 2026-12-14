@@ -771,16 +771,18 @@ const SourceContent = ({ source }: SourceContentProps) => {
               </Box>
             )}
             <SourceCoordinates source={sourceWithPosition} />
-            <AllocationTriggers
-              key={source.id}
-              sourceId={source.id}
-              followupRequests={source.followup_requests}
-              onShowFollowup={() => setFollowupExpanded(true)}
-              readOnly={isReadOnly}
-              showPassed
-              showUnset
-              showTitle
-            />
+            {source.groups?.length > 0 && (
+              <AllocationTriggers
+                key={source.id}
+                sourceId={source.id}
+                followupRequests={source.followup_requests}
+                onShowFollowup={() => setFollowupExpanded(true)}
+                readOnly={isReadOnly}
+                showPassed
+                showUnset
+                showTitle
+              />
+            )}
             <Box
               sx={{
                 display: "flex",
