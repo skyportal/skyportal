@@ -91,8 +91,10 @@ const lightenForDark = (hex, target = 0.35) => {
   return out;
 };
 
-const legibleColor = (color, dark) =>
-  dark && hexLuminance(color) < 0.18 ? lightenForDark(color) : color;
+const legibleColor = (color, dark, minLuminance = 0.18) =>
+  dark && hexLuminance(color) < minLuminance
+    ? lightenForDark(color, Math.max(minLuminance, 0.35))
+    : color;
 
 const legibleLineColors = (lines, dark) =>
   dark

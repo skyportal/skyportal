@@ -9,6 +9,7 @@ import { useGetGcnEventsQuery } from "../../ducks/gcnEvents";
 import { useGetConfigQuery } from "../../ducks/config";
 import StyledDataGrid, { DataGridToolbar } from "../StyledDataGrid";
 import ExpandableCell from "../ExpandableCell";
+import { getContrastColor } from "../ObjectTags";
 
 const numPerPage = 25;
 
@@ -59,14 +60,17 @@ const MMADetectorEventsDialog = ({
       renderCell: ({ value }: any) => (
         <ExpandableCell
           maxVisible={6}
-          items={[...new Set<string>(value ?? [])].map((tag) => (
-            <Chip
-              key={tag}
-              size="small"
-              label={tag}
-              sx={{ bgcolor: tagColors?.[tag] ?? "#999999" }}
-            />
-          ))}
+          items={[...new Set<string>(value ?? [])].map((tag) => {
+            const color = tagColors?.[tag] ?? "#999999";
+            return (
+              <Chip
+                key={tag}
+                size="small"
+                label={tag}
+                sx={{ bgcolor: color, color: getContrastColor(color) }}
+              />
+            );
+          })}
         />
       ),
     },
