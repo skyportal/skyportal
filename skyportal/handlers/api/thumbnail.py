@@ -45,6 +45,7 @@ async def post_thumbnail(data, user_id, session):
 
     obj_id, ttype = data["obj_id"], data["ttype"]
     observed_at = data.get("observed_at")
+    field_of_view = data.get("field_of_view")
     user = await session.get(User, user_id)
 
     if await session.scalar(Obj.select(user).where(Obj.id == obj_id)) is None:
@@ -139,6 +140,7 @@ async def post_thumbnail(data, user_id, session):
                     public_url=public_url,
                     is_grayscale=is_grayscale,
                     observed_at=observed_at,
+                    field_of_view=field_of_view,
                 )
                 .on_conflict_do_update(
                     index_elements=[
@@ -153,6 +155,7 @@ async def post_thumbnail(data, user_id, session):
                         "public_url": public_url,
                         "is_grayscale": is_grayscale,
                         "observed_at": observed_at,
+                        "field_of_view": field_of_view,
                         "modified": utcnow,
                     },
                 )
@@ -175,6 +178,7 @@ async def post_thumbnail(data, user_id, session):
             t.public_url = public_url
             t.is_grayscale = is_grayscale
             t.observed_at = observed_at
+            t.field_of_view = field_of_view
             await session.flush()
             thumbnail_id = t.id
 
