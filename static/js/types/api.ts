@@ -20704,6 +20704,99 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/sources/{obj_id}/triggers/{allocation_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get an object's trigger decision for an allocation */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    obj_id: string;
+                    allocation_id: number;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: never;
+        };
+        /**
+         * Record an allocation trigger decision for a source
+         * @description <b>Permission(s) required:</b> <em>Manage allocations (or System admin)</em><br><br>
+         */
+        put: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    obj_id: string;
+                    allocation_id: number;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["SourceAllocationTriggerPutBody"];
+                };
+            };
+            responses: never;
+        };
+        post?: never;
+        /**
+         * Clear an allocation trigger decision for a source
+         * @description <b>Permission(s) required:</b> <em>Manage allocations (or System admin)</em><br><br>
+         */
+        delete: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    obj_id: string;
+                    allocation_id: number;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: never;
+        };
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sources/{obj_id}/triggers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List an object's allocation trigger decisions */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    obj_id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: never;
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/sources/{obj_id}": {
         parameters: {
             query?: never;
@@ -25929,7 +26022,11 @@ export interface paths {
         put?: never;
         /**
          * Upload thumbnails
-         * @description <b>Permission(s) required:</b> <em>Upload data (or System admin)</em><br><br>Upload thumbnails
+         * @description <b>Permission(s) required:</b> <em>Upload data (or System admin)</em><br><br>Upload a PNG thumbnail of an object. An object keeps one thumbnail per
+         *     (ttype, survey, label): posting the same combination again replaces
+         *     the image. Use ttype 'cutout' with a label (e.g. 'Roman F213') for
+         *     images from instruments that are not alert surveys; an object can
+         *     carry any number of them, and each tile is titled with its label.
          */
         post: {
             parameters: {
@@ -43756,6 +43853,46 @@ export interface components {
             message?: string;
             data?: components["schemas"]["SiteAnnouncementNoID"][];
         };
+        SourceAllocationTrigger: {
+            readonly obj?: components["schemas"]["Obj"];
+            readonly allocation?: components["schemas"]["Allocation"];
+            obj_id: string;
+            allocation_id: number;
+            triggered: boolean;
+            /** @description Unique object identifier. */
+            id?: number;
+        };
+        SingleSourceAllocationTrigger: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["SourceAllocationTrigger"];
+        };
+        ArrayOfSourceAllocationTriggers: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["SourceAllocationTrigger"][];
+        };
+        SourceAllocationTriggerNoID: {
+            readonly obj?: components["schemas"]["Obj"];
+            readonly allocation?: components["schemas"]["Allocation"];
+            obj_id: string;
+            allocation_id: number;
+            triggered: boolean;
+        };
+        SingleSourceAllocationTriggerNoID: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["SourceAllocationTriggerNoID"];
+        };
+        ArrayOfSourceAllocationTriggerNoIDs: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["SourceAllocationTriggerNoID"][];
+        };
         SourceInterest: {
             /** @description The Obj the record relates to. */
             readonly obj?: components["schemas"]["Obj"];
@@ -45623,7 +45760,7 @@ export interface components {
              * @description Thumbnail type (e.g., ref, new, sub, ls, ps1, ...)
              * @enum {string|null}
              */
-            type?: "new" | "ref" | "sub" | "sdss" | "dr8" | "ls" | "ps1" | "sm" | "hst" | "chandra" | "jwst" | "new_gz" | "ref_gz" | "sub_gz" | null;
+            type?: "new" | "ref" | "sub" | "sdss" | "dr8" | "ls" | "ps1" | "sm" | "hst" | "chandra" | "jwst" | "new_gz" | "ref_gz" | "sub_gz" | "cutout" | null;
             /** @description Path of the Thumbnail on the machine running SkyPortal. */
             file_uri?: string | null;
             /** @description Publically accessible URL of the thumbnail. */
@@ -45632,6 +45769,8 @@ export interface components {
             origin?: string | null;
             /** @description Survey the cutout came from (e.g. ZTF, LSST), for per-survey labeling; NULL for all-sky archival thumbnails (sdss, ps1, ...) and legacy rows. */
             survey?: string | null;
+            /** @description Display title of the thumbnail (e.g. 'Roman F213'), shown in place of its type. Required for 'cutout' thumbnails, which it tells apart. */
+            label?: string | null;
             /** @description ID of the thumbnail's obj. */
             obj_id: string;
             /**
@@ -45639,6 +45778,8 @@ export interface components {
              * @description UTC time of the alert observation the cutout comes from; NULL for archival thumbnails and when unknown.
              */
             observed_at?: string | null;
+            /** @description Side of the image on the sky, in arcseconds; NULL when unknown, where the survey's usual cutout size applies. */
+            field_of_view?: number | null;
             /** @description Whether the thumbnail is (mostly) grayscale. NULL until a remote (public_url-only) thumbnail is classified by the thumbnail_queue service. */
             is_grayscale?: boolean | null;
             /** @description Unique object identifier. */
@@ -45663,7 +45804,7 @@ export interface components {
              * @description Thumbnail type (e.g., ref, new, sub, ls, ps1, ...)
              * @enum {string|null}
              */
-            type?: "new" | "ref" | "sub" | "sdss" | "dr8" | "ls" | "ps1" | "sm" | "hst" | "chandra" | "jwst" | "new_gz" | "ref_gz" | "sub_gz" | null;
+            type?: "new" | "ref" | "sub" | "sdss" | "dr8" | "ls" | "ps1" | "sm" | "hst" | "chandra" | "jwst" | "new_gz" | "ref_gz" | "sub_gz" | "cutout" | null;
             /** @description Path of the Thumbnail on the machine running SkyPortal. */
             file_uri?: string | null;
             /** @description Publically accessible URL of the thumbnail. */
@@ -45672,6 +45813,8 @@ export interface components {
             origin?: string | null;
             /** @description Survey the cutout came from (e.g. ZTF, LSST), for per-survey labeling; NULL for all-sky archival thumbnails (sdss, ps1, ...) and legacy rows. */
             survey?: string | null;
+            /** @description Display title of the thumbnail (e.g. 'Roman F213'), shown in place of its type. Required for 'cutout' thumbnails, which it tells apart. */
+            label?: string | null;
             /** @description ID of the thumbnail's obj. */
             obj_id: string;
             /**
@@ -45679,6 +45822,8 @@ export interface components {
              * @description UTC time of the alert observation the cutout comes from; NULL for archival thumbnails and when unknown.
              */
             observed_at?: string | null;
+            /** @description Side of the image on the sky, in arcseconds; NULL when unknown, where the survey's usual cutout size applies. */
+            field_of_view?: number | null;
             /** @description Whether the thumbnail is (mostly) grayscale. NULL until a remote (public_url-only) thumbnail is classified by the thumbnail_queue service. */
             is_grayscale?: boolean | null;
         };
@@ -54842,6 +54987,11 @@ export interface components {
              */
             group_ids: number[] | null;
         };
+        /** SourceAllocationTriggerPutBody */
+        SourceAllocationTriggerPutBody: {
+            /** Triggered */
+            triggered: boolean;
+        };
         /**
          * SourcePostBody
          * @description Request body for saving a new (or existing) source.
@@ -57401,7 +57551,7 @@ export interface components {
             data: string;
             /**
              * Ttype
-             * @description Thumbnail type. Must be one of 'new', 'ref', 'sub', 'sdss', 'dr8', 'new_gz', 'ref_gz', 'sub_gz'
+             * @description Thumbnail type: 'new', 'ref' or 'sub' for an alert's science, reference and difference cutouts; 'cutout' for any other image of the object (e.g. from Roman or ALMA), of which an object can carry several; or an archival type ('sdss', 'dr8', 'ls', 'ps1', ...).
              */
             ttype: string;
             /**
@@ -57410,6 +57560,18 @@ export interface components {
              * @default null
              */
             survey: string | null;
+            /**
+             * Label
+             * @description Title shown on the thumbnail in place of its type, e.g. 'Roman F213' or 'ALMA 225 GHz continuum'; at most 64 characters. Required for 'cutout' thumbnails. Posting again with the same obj_id, ttype, survey and label replaces that image.
+             * @default null
+             */
+            label: string | null;
+            /**
+             * Field Of View
+             * @description Side of the image on the sky, in arcseconds, when it differs from the survey's usual cutout size.
+             * @default null
+             */
+            field_of_view: number | null;
         };
         /**
          * ThumbnailPostResponse

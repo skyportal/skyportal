@@ -37,7 +37,7 @@ import GcnEventsFilterForm from "./GcnEventsFilterForm";
 import NewGcnEvent from "./NewGcnEvent";
 import DefaultGcnTagPage from "./DefaultGcnTagPage";
 import Crossmatch from "./CrossmatchGcnEvents";
-import GcnEventAllocationTriggers from "./GcnEventAllocationTriggers";
+import AllocationTriggers from "../followup_request/AllocationTriggers";
 import { localizationTagTexts } from "./GcnTags";
 import { getContrastColor } from "../ObjectTags";
 
@@ -235,7 +235,7 @@ const GcnEvents = () => {
       field: "allocation_triggers",
       headerName: "Allocation Triggers",
       renderCell: ({ row }: any) => (
-        <GcnEventAllocationTriggers gcnEvent={row} showPassed />
+        <AllocationTriggers gcnEvent={row} showPassed />
       ),
     },
     {

@@ -30,7 +30,7 @@ The vast majority of follow-up instruments will require some form of authenticat
 - TTT: The authentication takes the form `{"username": "username", "password": "password", "proposal_id": "proposal_id"}`. All information can be found at their website [here](https://dto.ttt.lightbridges.es).
 - For VLA Rubin Alert follow-up, set the VLA instrument's API class to `VLAAPI` and create a triggered allocation for the group that should have access. Leave `altdata` empty. When SkyPortal has the required Rubin alert metadata, the allocation offers a prefilled NRAO form that the requester reviews and submits. The demo configuration includes an `ALRT01` allocation.
 - For a facility reached outside SkyPortal (email, Slack, its own website), set the instrument's API class to `MANUALAPI` and create an allocation with empty `altdata`. Requests are saved as submitted without being sent anywhere, and their status is set by hand from the request list.
-- WENDELSTEIN: Covers Wendelstein 3KK and SEDM-FTW at the Fraunhofer 2m, and Wendelstein QHY600 at the 43cm, whose requests list their exposures per filter. A 3KK request produces an observing script that the observer runs at the telescope, downloaded from `/api/followup_request/<id>/script`. The script is rendered from the request's current payload rather than stored, so editing a request and downloading again gives the corrected script. Wendelstein 3KK exposes its three arms as one filter each per sequence; the form offers each arm only the filters the instrument record carries for it. With `altdata` left empty that is all. With `{"api_key": "key", "project_id": "project"}` (a Redmine API key and the program's project identifier, plus optional `redmine_url`, `tracker_id` and `withdrawn_status_id`), each request opens an issue in the observatory's Redmine with the observing constraints and, for 3KK, the script, unless an open issue already targets the same object on the same instrument and the request does not ask for a new one anyway; editing the request updates the issue, deleting it closes the issue, and Retrieve marks the request completed once the observer sets the issue to Observed. To let requesters file the issue under one of the project's science cases, list their Redmine identifiers and names in the instrument's configuration data as `{"science_cases": {"z-lions": "Z+LIONS"}}`.
+- WENDELSTEIN: Covers Wendelstein 3KK and SEDM-FTW at the Fraunhofer 2m, and Wendelstein QHY600 at the 43cm, whose requests list their exposures per filter. A 3KK request produces an observing script that the observer runs at the telescope, downloaded from `/api/followup_request/<id>/script`. The script is rendered from the request's current payload rather than stored, so editing a request and downloading again gives the corrected script. Wendelstein 3KK exposes its three arms as one filter each per sequence; the form offers each arm only the filters the instrument record carries for it. With `altdata` left empty that is all. With `{"api_key": "key", "project_id": "project"}` (a Redmine API key and the program's project identifier, plus optional `redmine_url`, `tracker_id` and `withdrawn_status_id`), each request is filed in the observatory's Redmine with one issue per target: the first request opens it with the observing constraints, and requests on other instruments join it, adding their instrument and a comment that sums them up. A 3KK script is attached as a file. A request on an instrument the open issue already lists is refused unless it asks for a new issue anyway. Editing a request adds a comment and a new script file, deleting it takes its instrument off the issue and closes the issue once none is left, and Retrieve marks every request on the issue completed once the observer sets it to Observed. To let requesters file the issue under one of the project's science cases, list their Redmine identifiers and names in the instrument's configuration data as `{"science_cases": {"z-lions": "Z+LIONS"}}`.
 - SPRING: The authentication takes the form `{"username": "username", "password": "password", "program_name": "program_name", "program_api_key": "program_api_key"}`. SPRING is an optical camera on the WINTER telescope. The credentials are provided by the WINTER team.
 - WINTER: The authentication takes the form `{"username": "username", "password": "password", "program_name": "program_name", "program_api_key": "program_api_key"}`. The credentials are provided by the WINTER team.
 - ZTF Triggering: An API token for an admin user for [Kowalski](https://github.com/dmitryduev/kowalski) can be passed as `{"access_token": "your_token"}`.
@@ -47,6 +47,24 @@ In addition to sending requests to their respective API, the `SEDM`, `Swift`, `W
 _We plan on adding this notification functionality to all follow-up instruments in the future._
 
 When creating an allocation from the web interface, upon selecting an instrument the relevant `altdata` fields will be displayed in the form. When editing an existing allocation, these `altdata` fields will also be displayed, along with a new field `replace_altdata`. This checkbox field allows the user to choose whether to replace all altdata fields or update only the specified ones.
+
+## Recording a source trigger
+
+Use **Triggered** at the top of a source page to record a decision against a
+SkyPortal observing allocation. For Chandra, use a triggered allocation
+associated with the proposal and its ACIS or HRC instrument. A facility API
+is optional. A submitted, queued, running, or completed observing request for
+this source marks its allocation **Triggered** automatically. Use the request
+link in the panel to open **Follow-up**. A draft, failed submission, or
+forced-photometry request does not mark an allocation as triggered.
+
+To record a decision without a qualifying request in SkyPortal, select the
+instrument and mark the allocation **Triggered**, **Skipped**, or **Not set**.
+A qualifying request takes precedence while it is in one of the statuses above.
+Submit external requests through the facility's normal process.
+
+You need **Manage allocations** and access to the source and allocation to
+change the decision.
 
 ## Coordinated observing campaigns
 

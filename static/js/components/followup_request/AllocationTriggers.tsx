@@ -1,3 +1,4 @@
+import { skipToken } from "@reduxjs/toolkit/query";
 import { useGetProfileQuery } from "../../ducks/profile";
 import { useState } from "react";
 import Box from "@mui/material/Box";
@@ -6,6 +7,7 @@ import Dialog from "@mui/material/Dialog";
 import DialogActions from "@mui/material/DialogActions";
 import DialogContent from "@mui/material/DialogContent";
 import DialogTitle from "@mui/material/DialogTitle";
+import Link from "@mui/material/Link";
 import Table from "@mui/material/Table";
 import TableBody from "@mui/material/TableBody";
 import TableCell from "@mui/material/TableCell";
@@ -26,9 +28,18 @@ import {
   useGetAllocationsApiObsplanQuery,
 } from "../../ducks/allocations";
 import { useGetInstrumentsQuery } from "../../ducks/instruments";
+import {
+  useGetSourceAllocationTriggersQuery,
+  useSetSourceAllocationTriggerMutation,
+} from "../../ducks/source";
 import Button from "../Button";
 import softButtonsSx from "../softButtons";
-import EventInfoRow from "./EventInfoRow";
+import EventInfoRow from "../gcn/EventInfoRow";
+import {
+  allocationTriggerState,
+  followupTriggerCounts,
+  type FollowupTriggerRequest,
+} from "./allocationTriggerState";
 
 const STATE_LABELS: Record<string, string> = {
   triggered: "Triggered",
@@ -90,28 +101,39 @@ const tableSx = {
   },
 };
 
-interface GcnEventAllocationTriggersProps {
-  gcnEvent: any;
+interface AllocationTriggersProps {
+  gcnEvent?: any;
+  sourceId?: string;
+  followupRequests?: FollowupTriggerRequest[];
+  onShowFollowup?: () => void;
+  readOnly?: boolean;
   showTriggered?: boolean;
   showPassed?: boolean;
   showUnset?: boolean;
   showTitle?: boolean;
 }
 
-const GcnEventAllocationTriggers = ({
+const AllocationTriggers = ({
   gcnEvent,
+  sourceId,
+  followupRequests = [],
+  onShowFollowup,
+  readOnly = false,
   showTriggered = true,
   showPassed = false,
   showUnset = false,
   showTitle = false,
-}: GcnEventAllocationTriggersProps) => {
+}: AllocationTriggersProps) => {
   const dispatch = useAppDispatch();
   const [putGcnTrigger] = usePutGcnTriggerMutation();
   const [deleteGcnTrigger] = useDeleteGcnTriggerMutation();
+  const { currentData: sourceTriggers, isSuccess: sourceTriggersLoaded } =
+    useGetSourceAllocationTriggersQuery(sourceId ?? skipToken);
+  const [setSourceAllocationTrigger] = useSetSourceAllocationTriggerMutation();
 
   const { data: currentUser } = useGetProfileQuery();
   const { data: allocationListApiObsplan = [] } =
-    useGetAllocationsApiObsplanQuery();
+    useGetAllocationsApiObsplanQuery(undefined, { skip: Boolean(sourceId) });
   const { data: allocationList = [] } = useGetAllocationsQuery();
 
   const { data: instrumentList = [] } = useGetInstrumentsQuery();
@@ -122,30 +144,35 @@ const GcnEventAllocationTriggers = ({
   const [pending, setPending] = useState(false);
 
   const permission =
-    currentUser?.permissions?.includes("System admin") ||
-    currentUser?.permissions?.includes("Manage allocations");
+    !readOnly &&
+    (currentUser?.permissions?.includes("System admin") ||
+      currentUser?.permissions?.includes("Manage allocations"));
 
   const instNameLookUp: Record<string, any> = {};
   instrumentList?.forEach((instrumentObj: any) => {
-    instNameLookUp[instrumentObj.id] = instrumentObj.name;
+    if (instrumentObj.name.trim().toUpperCase() !== "UVOT") {
+      instNameLookUp[instrumentObj.id] = instrumentObj.name;
+    }
   });
 
   const allocationLookUp: Record<string, any> = {};
-  // link the allocation_id to the instrument name
-  if (showUnset === false) {
-    // we do not need to find instruments that haven't set a triggered status
-    allocationList?.forEach((allocation: any) => {
-      allocationLookUp[allocation.id] =
-        instNameLookUp[allocation.instrument_id];
-    });
-  } else {
-    allocationListApiObsplan?.forEach((allocation: any) => {
-      allocationLookUp[allocation.id] =
-        instNameLookUp[allocation.instrument_id];
-    });
-  }
+  const allocations = sourceId
+    ? allocationList.filter((allocation) =>
+        allocation.types?.includes("triggered"),
+      )
+    : showUnset
+      ? allocationListApiObsplan
+      : allocationList;
+  allocations.forEach((allocation) => {
+    if (allocation.id == null || allocation.instrument_id == null) return;
+    const name = instNameLookUp[allocation.instrument_id];
+    if (name) allocationLookUp[allocation.id] = name;
+  });
 
-  const triggers = gcnEvent?.gcn_triggers || [];
+  const triggers = sourceId
+    ? (sourceTriggers ?? [])
+    : (gcnEvent?.gcn_triggers ?? []);
+  const counts = followupTriggerCounts(followupRequests);
   const instruments_triggered: Record<string, any> = {};
 
   instrumentList.forEach((instrument: any) => {
@@ -171,12 +198,8 @@ const GcnEventAllocationTriggers = ({
         allocation_triggered: [],
       };
     }
-    let triggered = "not_set";
-    if (t?.triggered === true) {
-      triggered = "triggered";
-    } else if (t?.triggered === false) {
-      triggered = "passed";
-    }
+    const followupCount = counts.get(Number(allocation_id)) ?? 0;
+    const triggered = allocationTriggerState(t?.triggered, followupCount);
     const instrumentTrigger =
       instruments_triggered[allocationLookUp[allocation_id]];
     if (triggered !== "not_set") {
@@ -192,7 +215,8 @@ const GcnEventAllocationTriggers = ({
         allocationLookUp[allocation_id]
       ].allocation_triggered.push({
         triggered,
-        trigger_id: t?.id || null,
+        followupCount,
+        hasManualFlag: t !== null,
         allocation: [...allocationListApiObsplan, ...allocationList].find(
           (allocation: any) => allocation.id === parseInt(allocation_id, 10),
         ),
@@ -231,12 +255,21 @@ const GcnEventAllocationTriggers = ({
     }
   });
 
-  if (!Object.keys(filtered_instruments_triggered).length) return null;
+  if (
+    (sourceId && !sourceTriggersLoaded) ||
+    !Object.keys(filtered_instruments_triggered).length
+  )
+    return null;
 
   const updateTrigger = (allocationID: number, triggered: boolean | null) => {
     setPending(true);
-    const request: Promise<unknown> =
-      triggered === null
+    const request: Promise<unknown> = sourceId
+      ? setSourceAllocationTrigger({
+          sourceId,
+          allocationID,
+          triggered,
+        }).unwrap()
+      : triggered === null
         ? deleteGcnTrigger({ dateobs: gcnEvent.dateobs, allocationID }).unwrap()
         : putGcnTrigger({
             dateobs: gcnEvent.dateobs,
@@ -263,7 +296,9 @@ const GcnEventAllocationTriggers = ({
     <>
       <Box
         sx={{ display: "flex", flexWrap: "wrap", gap: 0.5 }}
-        {...({ name: "gcn_triggers-chips" } as any)}
+        {...({
+          name: sourceId ? "source_triggers-chips" : "gcn_triggers-chips",
+        } as any)}
       >
         {Object.keys(filtered_instruments_triggered).map((instrument) => (
           <StateChip
@@ -271,9 +306,9 @@ const GcnEventAllocationTriggers = ({
             label={instrument}
             key={instrument}
             id={`${instrument}_${filtered_instruments_triggered[instrument].triggered}`}
-            clickable={permission || false}
+            clickable={Boolean(permission || sourceId)}
             onClick={() => {
-              if (permission) {
+              if (permission || sourceId) {
                 setSelectedInstrument(instrument);
               } else {
                 dispatch(
@@ -299,12 +334,18 @@ const GcnEventAllocationTriggers = ({
               <TableRow>
                 <TableCell>Allocation</TableCell>
                 <TableCell>State</TableCell>
-                <TableCell align="right">Set to</TableCell>
+                {permission && <TableCell align="right">Set to</TableCell>}
               </TableRow>
             </TableHead>
             <TableBody>
               {selectedAllocations.map((allocationTrigger: any) => {
-                const { allocation } = allocationTrigger;
+                const { allocation, followupCount, hasManualFlag } =
+                  allocationTrigger;
+                const stateOptions = STATE_OPTIONS.filter(({ state }) =>
+                  followupCount > 0
+                    ? hasManualFlag && state === "not_set"
+                    : state !== allocationTrigger.triggered,
+                );
                 return (
                   <TableRow key={allocation?.id}>
                     <TableCell>
@@ -327,31 +368,49 @@ const GcnEventAllocationTriggers = ({
                         label={STATE_LABELS[allocationTrigger.triggered]}
                         id={`${allocation?.id}_current`}
                       />
+                      {followupCount > 0 && (
+                        <Link
+                          sx={{ display: "block" }}
+                          variant="caption"
+                          href="#followup-header"
+                          onClick={() => {
+                            setSelectedInstrument(null);
+                            onShowFollowup?.();
+                          }}
+                        >
+                          {followupCount} follow-up{" "}
+                          {followupCount === 1 ? "request" : "requests"}
+                        </Link>
+                      )}
                     </TableCell>
-                    <TableCell>
-                      <Box
-                        sx={{
-                          display: "flex",
-                          justifyContent: "flex-end",
-                          gap: 0.75,
-                        }}
-                      >
-                        {STATE_OPTIONS.filter(
-                          ({ state }) => state !== allocationTrigger.triggered,
-                        ).map(({ state, idSuffix, value }) => (
-                          <Button
-                            key={state}
-                            secondary
-                            size="small"
-                            id={`${allocation?.id}_${idSuffix}`}
-                            disabled={pending}
-                            onClick={() => updateTrigger(allocation?.id, value)}
-                          >
-                            {STATE_LABELS[state]}
-                          </Button>
-                        ))}
-                      </Box>
-                    </TableCell>
+                    {permission && (
+                      <TableCell>
+                        <Box
+                          sx={{
+                            display: "flex",
+                            justifyContent: "flex-end",
+                            gap: 0.75,
+                          }}
+                        >
+                          {stateOptions.map(({ state, idSuffix, value }) => (
+                            <Button
+                              key={state}
+                              secondary
+                              size="small"
+                              id={`${allocation?.id}_${idSuffix}`}
+                              disabled={pending}
+                              onClick={() =>
+                                updateTrigger(allocation?.id, value)
+                              }
+                            >
+                              {followupCount > 0
+                                ? "Clear manual flag"
+                                : STATE_LABELS[state]}
+                            </Button>
+                          ))}
+                        </Box>
+                      </TableCell>
+                    )}
                   </TableRow>
                 );
               })}
@@ -373,4 +432,4 @@ const GcnEventAllocationTriggers = ({
   );
 };
 
-export default GcnEventAllocationTriggers;
+export default AllocationTriggers;

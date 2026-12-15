@@ -109,14 +109,27 @@ const SourceAnnotationButtons = ({ source }: SourceAnnotationButtonsProps) => {
     <Box
       sx={(theme) => ({
         ...softButtonsSx(theme),
-        display: "flex",
-        flexWrap: "wrap",
+        display: "grid",
+        gridTemplateColumns: "repeat(auto-fill, minmax(80px, 1fr))",
         gap: 0.75,
+        "& .MuiButton-sizeSmall": {
+          width: "100%",
+          minWidth: 0,
+          py: 0.25,
+          px: 0.5,
+          fontSize: "0.8rem",
+          whiteSpace: "nowrap",
+        },
+        "& > div": {
+          display: "flex",
+          justifyContent: "center",
+          alignItems: "center",
+        },
       })}
     >
       {isSubmittingAnnotationGaia === source.id ? (
         <div>
-          <CircularProgress />
+          <CircularProgress size={20} />
         </div>
       ) : (
         <Button
@@ -133,7 +146,7 @@ const SourceAnnotationButtons = ({ source }: SourceAnnotationButtonsProps) => {
       )}
       {isSubmittingAnnotationWise === source.id ? (
         <div>
-          <CircularProgress />
+          <CircularProgress size={20} />
         </div>
       ) : (
         <Button
@@ -145,12 +158,12 @@ const SourceAnnotationButtons = ({ source }: SourceAnnotationButtonsProps) => {
           type="submit"
           data-testid={`wiseRequest_${source.id}`}
         >
-          WISE Colors
+          WISE
         </Button>
       )}
       {isSubmittingAnnotationQuasar === source.id ? (
         <div>
-          <CircularProgress />
+          <CircularProgress size={20} />
         </div>
       ) : (
         <Button
@@ -162,12 +175,12 @@ const SourceAnnotationButtons = ({ source }: SourceAnnotationButtonsProps) => {
           type="submit"
           data-testid={`quasarRequest_${source.id}`}
         >
-          Million Quasar
+          Milliquas
         </Button>
       )}
       {isSubmittingAnnotationGalex === source.id ? (
         <div>
-          <CircularProgress />
+          <CircularProgress size={20} />
         </div>
       ) : (
         <Button
@@ -184,7 +197,7 @@ const SourceAnnotationButtons = ({ source }: SourceAnnotationButtonsProps) => {
       )}
       {isSubmittingAnnotationPhotoz === source.id ? (
         <div>
-          <CircularProgress />
+          <CircularProgress size={20} />
         </div>
       ) : (
         <Button
@@ -196,12 +209,12 @@ const SourceAnnotationButtons = ({ source }: SourceAnnotationButtonsProps) => {
           type="submit"
           data-testid={`photozRequest_${source.id}`}
         >
-          Photoz LS DR10
+          LS DR10
         </Button>
       )}
       {isSubmittingAnnotationPhotozDesi === source.id ? (
         <div>
-          <CircularProgress />
+          <CircularProgress size={20} />
         </div>
       ) : (
         <Button
@@ -218,7 +231,7 @@ const SourceAnnotationButtons = ({ source }: SourceAnnotationButtonsProps) => {
       )}
       {isSubmittingAnnotationPS1 === source.id ? (
         <div>
-          <CircularProgress />
+          <CircularProgress size={20} />
         </div>
       ) : (
         <Button
@@ -235,7 +248,7 @@ const SourceAnnotationButtons = ({ source }: SourceAnnotationButtonsProps) => {
       )}
       {isSubmittingAnnotationAlma === source.id ? (
         <div>
-          <CircularProgress />
+          <CircularProgress size={20} />
         </div>
       ) : (
         <Button
@@ -252,7 +265,7 @@ const SourceAnnotationButtons = ({ source }: SourceAnnotationButtonsProps) => {
       )}
       {isSubmittingAnnotationSpherex === source.id ? (
         <div>
-          <CircularProgress />
+          <CircularProgress size={20} />
         </div>
       ) : (
         <Button

@@ -35,6 +35,7 @@ import { allocationLabel } from "../../utils/format";
 import VlaFollowupButton, { type VlaRubinAlert } from "./VlaFollowupButton";
 import { MatchingSourceWarning } from "../source/AssociatedObjs";
 import AwaitingWarning from "../classification_queue/AwaitingWarning";
+import EmptyText from "../EmptyText";
 
 dayjs.extend(relativeTime);
 dayjs.extend(utc);
@@ -191,11 +192,11 @@ const FollowupRequestForm = ({
 
   if (!allocation) {
     return (
-      <Typography variant="body2" sx={{ color: "text.secondary" }}>
+      <EmptyText section>
         {isForcedPhotometry
-          ? "No forced photometry allocation available"
-          : "No follow-up allocation available"}
-      </Typography>
+          ? "No forced photometry allocation available."
+          : "No follow-up allocation available."}
+      </EmptyText>
     );
   }
   if (!allGroups.length || !telescopeList.length || !instrumentList.length) {

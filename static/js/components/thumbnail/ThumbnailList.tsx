@@ -26,12 +26,17 @@ const ARCHIVAL_THUMBNAIL_TYPES = [
   "chandra",
   "jwst",
 ];
+const CUTOUT_TYPE = "cutout";
 const ON_DEMAND_TYPES = ["sm", "hst", "chandra", "jwst"];
 const PS1_MIN_DEC = -30;
 const FETCHED_TYPES = ["sdss", "ls"];
 const MAXIMUM_NB_OF_RETRIES = 3;
 const MAX_VISIBLE_THUMBNAILS = 3;
-const thumbnailTypes = [...ALERT_THUMBNAIL_TYPES, ...ARCHIVAL_THUMBNAIL_TYPES];
+const thumbnailTypes = [
+  ...ALERT_THUMBNAIL_TYPES,
+  CUTOUT_TYPE,
+  ...ARCHIVAL_THUMBNAIL_TYPES,
+];
 export const SURVEY_FIELD_OF_VIEW_ARCSEC: Record<string, number> = {
   ZTF: 64,
   LSST: 6,
@@ -40,7 +45,7 @@ export const SURVEY_FIELD_OF_VIEW_ARCSEC: Record<string, number> = {
 };
 
 const formatFieldOfView = (arcsec: number) =>
-  arcsec >= 60 ? `${Math.round(arcsec / 60)}′` : `${arcsec}″`;
+  arcsec >= 60 ? `${Math.round(arcsec / 60)}′` : `${Math.round(arcsec)}″`;
 
 export const isPlaceholder = (src?: string | null) =>
   !src ||
@@ -50,6 +55,7 @@ export const isPlaceholder = (src?: string | null) =>
 interface Tile {
   key: string;
   name: string;
+  label?: string | undefined;
   survey?: string | undefined;
   detail?: string | undefined;
   fieldOfView?: number | undefined;
@@ -72,6 +78,7 @@ interface Block {
 const toTile = (t: any): Tile => ({
   key: `${t.id}`,
   name: t.type,
+  label: t.label ?? undefined,
   src: t.public_url,
   grayscale: t.is_grayscale,
 });
@@ -93,7 +100,7 @@ const alertTile = (t: any): Tile => ({
     t.type === "new" && t.observed_at
       ? dayjs(t.observed_at).format("YYYY-MM-DD")
       : undefined,
-  fieldOfView: SURVEY_FIELD_OF_VIEW_ARCSEC[t.survey ?? ""],
+  fieldOfView: t.field_of_view ?? SURVEY_FIELD_OF_VIEW_ARCSEC[t.survey ?? ""],
 });
 
 const alertGroups = (sortedThumbnails: any[], objID?: string) => {
@@ -285,7 +292,21 @@ const ThumbnailList = ({
     ];
   });
 
-  if (show2Mass && Number.isFinite(ra) && Number.isFinite(dec)) {
+  const fetchesDone = latestArchival.every(
+    (t) =>
+      !FETCHED_TYPES.includes(t.type) ||
+      isPlaceholder(t.public_url) ||
+      fetched[`${t.id}`],
+  );
+  const noArchivalImage = archivalTiles.every(
+    (t) => isPlaceholder(t.src) || t.message,
+  );
+  if (
+    (show2Mass ||
+      (latestArchival.length > 0 && fetchesDone && noArchivalImage)) &&
+    Number.isFinite(ra) &&
+    Number.isFinite(dec)
+  ) {
     archivalTiles.push({
       key: "2mass",
       name: "2mass",
@@ -295,8 +316,15 @@ const ThumbnailList = ({
     });
   }
 
+  // Upload order, so the uploader decides how their cutouts line up.
+  const cutoutTiles = sortedThumbnails
+    .filter((t) => t.type === CUTOUT_TYPE)
+    .sort((a, b) => a.id - b.id)
+    .map(toTile);
+
   const groups = [
     ...alertGroups(sortedThumbnails, objID),
+    { key: "cutouts", label: "Cutouts", tiles: cutoutTiles },
     { key: "archival", label: "Archival", tiles: archivalTiles },
   ]
     .map((group) => ({
@@ -382,6 +410,7 @@ const ThumbnailList = ({
       ra={ra}
       dec={dec}
       name={tile.name}
+      label={tile.label}
       survey={tile.survey}
       detail={tile.detail}
       fieldOfView={

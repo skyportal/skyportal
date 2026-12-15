@@ -1,24 +1,24 @@
 import { useGetProfileQuery } from "../../ducks/profile";
-import React, { useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import DeleteIcon from "@mui/icons-material/Delete";
-import HistoryIcon from "@mui/icons-material/History";
 import Tooltip from "@mui/material/Tooltip";
 import Chip from "@mui/material/Chip";
-import GroupIcon from "@mui/icons-material/Group";
 import List from "@mui/material/List";
 import ListItem from "@mui/material/ListItem";
-import Divider from "@mui/material/Divider";
-import { makeStyles } from "tss-react/mui";
-import { useTheme } from "@mui/material/styles";
+import Box from "@mui/material/Box";
+import IconButton from "@mui/material/IconButton";
+import Typography from "@mui/material/Typography";
+import { alpha } from "@mui/material/styles";
 import FormControlLabel from "@mui/material/FormControlLabel";
-import Checkbox from "@mui/material/Checkbox";
+import Switch from "@mui/material/Switch";
 import { showNotification } from "baselayer/components/Notifications";
 
 import dayjs from "dayjs";
 import relativeTime from "dayjs/plugin/relativeTime";
 import utc from "dayjs/plugin/utc";
-import Button from "../Button";
 import ConfirmDeletionDialog from "../ConfirmDeletionDialog";
+import EmptyText from "../EmptyText";
+import { formatProbability } from "./ShowClassification";
 
 import { useDeleteClassificationMutation } from "../../ducks/source";
 import { useGetTaxonomiesQuery } from "../../ducks/taxonomies";
@@ -29,60 +29,11 @@ import { useAppDispatch } from "../../types/hooks";
 dayjs.extend(relativeTime);
 dayjs.extend(utc);
 
-const useStyles = makeStyles()(() => ({
-  classification: {
-    fontSize: "90%",
-    display: "flex",
-    flexDirection: "column",
-    minHeight: "80px",
-    maxHeight: "80px",
-    marginBottom: "5px",
-    padding: 0,
-    alignItems: "start",
-    justifyContent: "space-between",
-    overflowAnchor: "none",
-  },
-  classificationHeader: {
-    flexGrow: "4",
-    flexDirection: "row",
-    alignItems: "start",
-  },
-  classificationTime: {
-    flexGrow: "4",
-    color: "gray",
-    fontSize: "80%",
-  },
-  classificationMessage: {
-    maxWidth: "30em",
-  },
-  classificationUserDomain: {
-    color: "lightgray",
-    fontSize: "80%",
-    paddingRight: "0.5em",
-  },
-  wrap: {
-    display: "flex",
-    flexDirection: "row",
-    justifyContent: "space-between",
-    alignItems: "start",
-    minHeight: "1.6875rem",
-    maxWidth: "30em",
-  },
-  classificationDelete: {
-    height: "2.1875rem",
-    paddingTop: "0.5em",
-    paddingBottom: "0.5em",
-    alignItems: "center",
-  },
-}));
-
 interface ClassificationListProps {
   obj: any;
 }
 
 const ClassificationList = ({ obj }: ClassificationListProps) => {
-  const { classes: styles } = useStyles();
-
   const dispatch = useAppDispatch();
   const { data: taxonomyList = [] } = useGetTaxonomiesQuery();
   const [deleteClassificationMutation] = useDeleteClassificationMutation();
@@ -100,16 +51,10 @@ const ClassificationList = ({ obj }: ClassificationListProps) => {
   // const acls = useGetProfileQuery().data?.acls;
   let { classifications } = obj;
   const [hideML, setHideML] = useState(false);
-  const theme = useTheme();
-  const dark = theme.palette.mode === "dark";
-
-  const hideMLClassifications =
-    useGetProfileQuery().data?.preferences?.["hideMLClassifications"];
-
+  const hideMLPreference = userProfile?.preferences?.["hideMLClassifications"];
   useEffect(() => {
-    setHideML(hideMLClassifications);
-  }, [hideMLClassifications]);
-
+    setHideML(Boolean(hideMLPreference));
+  }, [hideMLPreference]);
   useEffect(() => {
     if (
       currentGroupUser?.admin !== undefined &&
@@ -163,215 +108,155 @@ const ClassificationList = ({ obj }: ClassificationListProps) => {
     );
   }
 
-  const textColor = (originColor: string | undefined, isML: any) =>
-    legibleColor(
-      originColor || (isML ? "#3063ab" : theme.palette.text.primary),
-      dark,
-      0.4,
-    );
-
-  const renderClassification = ({
-    id,
-    author_name,
-    created_at,
-    classification,
-    probability,
-    origin,
-    ml,
-    taxonomy_id,
-    groups,
-    obj_id,
-    edits,
-    sync_marker,
-  }: any) => {
+  const renderClassification = (
+    {
+      id,
+      author_name,
+      created_at,
+      classification,
+      probability,
+      taxonomy_id,
+      groups,
+      obj_id,
+      edits,
+      sync_marker,
+    }: any,
+    index: number,
+  ) => {
     // Marker: "<sender_url>|<author>|<kind>|<local_id>"
     const syncParts: string[] | null =
       sync_marker && sync_marker.split("|").length === 4
         ? sync_marker.split("|")
         : null;
-    const authorDisplay = syncParts
-      ? `${syncParts[1]} @ ${syncParts[0]}`
-      : author_name;
-    // Meta-object provenance: when this classification was aggregated from a
-    // different underlying source (SuperObj member), show which one.
     const fromLinkedObj = obj_id && obj.id && obj_id !== obj.id;
-    let taxname: any = taxonomyList.filter((i: any) => i.id === taxonomy_id);
-    if (taxname.length > 0) {
-      taxname = taxname[0].name;
-    } else {
-      taxname = "Unknown taxonomy";
-    }
+    const taxname =
+      taxonomyList.find((t: any) => t.id === taxonomy_id)?.name ??
+      "Unknown taxonomy";
     const permission =
       userProfile?.permissions.includes("System admin") ||
       userProfile?.permissions.includes("Manage groups") ||
       isGroupAdmin ||
       userProfile?.username === author_name;
     return (
-      <React.Fragment key={`classification_${id}`}>
-        <ListItem className={styles.classification}>
-          <div className={styles.classificationHeader}>
-            <span className={(styles as any).classificationUser}>
+      <ListItem
+        key={`classification_${id}`}
+        disableGutters
+        sx={{
+          alignItems: "flex-start",
+          gap: 1,
+          px: 1.5,
+          py: 0.75,
+          borderTop: index > 0 ? 1 : 0,
+          borderColor: "divider",
+        }}
+      >
+        <Box sx={{ flex: 1, minWidth: 0 }}>
+          <Typography
+            component="span"
+            variant="body2"
+            sx={{ fontWeight: 600, color: "primary.main" }}
+          >
+            {probability < 0.1 ? `${classification}?` : classification}
+          </Typography>
+          <Tooltip
+            title={`Groups: ${groups?.map((group: any) => group.name)?.join(", ")}`}
+            placement="bottom-start"
+          >
+            <Typography
+              variant="caption"
+              component="div"
+              sx={{
+                color: "text.secondary",
+                "& > span + span::before": { content: '" · "' },
+              }}
+            >
               {syncParts ? (
                 <Tooltip title={`Sync copy from ${syncParts[0]}`}>
-                  <span>{authorDisplay}</span>
+                  <span>{`${syncParts[1]} @ ${syncParts[0]}`}</span>
                 </Tooltip>
               ) : (
-                <span>{authorDisplay}</span>
+                <span>{author_name}</span>
               )}
-            </span>
-            &nbsp;
-            <span className={styles.classificationTime}>
-              {dayjs().to(dayjs.utc(`${created_at}Z`))}
-            </span>
-            &nbsp;
-            <Tooltip
-              title={groups?.map((group: any) => group.name)?.join(", ")}
-            >
-              <GroupIcon
-                fontSize="small"
-                style={{ paddingTop: "6px", paddingBottom: "0px" }}
-              />
-            </Tooltip>
-            {fromLinkedObj && (
-              <Tooltip title={`From linked source ${obj_id}`}>
-                <Chip
-                  label={obj_id}
-                  size="small"
-                  variant="outlined"
-                  component="a"
-                  href={`/source/${obj_id}`}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  clickable
-                  style={{ marginLeft: "0.4em", height: "18px" }}
-                />
-              </Tooltip>
-            )}
-          </div>
-          <div className={styles.wrap} data-testid={`classificationDiv_${id}`}>
-            <div className={styles.classificationMessage}>
-              <div
-                style={{
-                  display: "flex",
-                  flexDirection: "row",
-                  alignItems: "center",
-                }}
-              >
-                {origin && classifications_classes?.["origin"] ? (
-                  <span
-                    style={{
-                      fontWeight: "bold",
-                      fontSize: "120%",
-                      color: textColor(
-                        classifications_classes["origin"][origin],
-                        ml,
-                      ),
-                      marginRight: "0.1em",
-                    }}
-                  >
-                    {ml ? (
-                      <Tooltip title="classification from an ML classifier">
-                        <span>
-                          {probability < 0.1
-                            ? `ML: ${classification}?`
-                            : `ML: ${classification}`}
-                        </span>
-                      </Tooltip>
-                    ) : (
-                      <span>
-                        {probability < 0.1
-                          ? `${classification}?`
-                          : `${classification}`}
-                      </span>
-                    )}
-                  </span>
-                ) : (
-                  <span
-                    style={{
-                      fontWeight: "bold",
-                      fontSize: "120%",
-                      marginRight: "0.1em",
-                      color: textColor(undefined, ml),
-                    }}
-                  >
-                    {ml ? (
-                      <Tooltip title="classification from an ML classifier">
-                        <span>
-                          {probability < 0.1
-                            ? `ML: ${classification}?`
-                            : `ML: ${classification}`}
-                        </span>
-                      </Tooltip>
-                    ) : (
-                      <span>
-                        {probability < 0.1
-                          ? `${classification}?`
-                          : `${classification}`}
-                      </span>
-                    )}
-                  </span>
-                )}
-                {origin ? (
-                  <span>{`(P=${probability}, origin=${origin})`}</span>
-                ) : (
-                  <span>{`(P=${probability})`}</span>
-                )}
-                {edits?.length > 0 && (
-                  <Tooltip
-                    title={
-                      <div>
-                        {edits.map((edit: any) => (
-                          <div key={`edit_${edit.id}`}>
-                            {`${edit.editor_name}: ${
-                              edit.old_probability ?? "none"
-                            } → ${edit.new_probability ?? "none"}, ${dayjs().to(
-                              dayjs.utc(`${edit.created_at}Z`),
-                            )}`}
-                          </div>
-                        ))}
-                      </div>
-                    }
-                  >
-                    <HistoryIcon
-                      fontSize="small"
-                      style={{ marginLeft: "0.2em", color: "gray" }}
-                    />
-                  </Tooltip>
-                )}
-              </div>
-              <div>
-                <i>{taxname}</i>
-              </div>
-            </div>
-            <div>
-              <Button
+              <span>{dayjs().to(dayjs.utc(`${created_at}Z`))}</span>
+              <span>{taxname}</span>
+              {edits?.length > 0 && (
+                <Tooltip
+                  title={
+                    <div>
+                      {edits.map((edit: any) => (
+                        <div key={`edit_${edit.id}`}>
+                          {`${edit.editor_name}: ${
+                            edit.old_probability ?? "none"
+                          } → ${edit.new_probability ?? "none"}, ${dayjs().to(
+                            dayjs.utc(`${edit.created_at}Z`),
+                          )}`}
+                        </div>
+                      ))}
+                    </div>
+                  }
+                >
+                  <span>edited</span>
+                </Tooltip>
+              )}
+            </Typography>
+          </Tooltip>
+          {fromLinkedObj && (
+            <Chip
+              label={`From ${obj_id}`}
+              size="small"
+              variant="outlined"
+              component="a"
+              href={`/source/${obj_id}`}
+              target="_blank"
+              rel="noopener noreferrer"
+              clickable
+              sx={{ mt: 0.5, height: 20 }}
+            />
+          )}
+        </Box>
+        <Typography
+          component="span"
+          variant="body2"
+          sx={{
+            mt: "5px",
+            px: 0.75,
+            borderRadius: 1,
+            lineHeight: "20px",
+            fontWeight: 600,
+            fontVariantNumeric: "tabular-nums",
+            color: "primary.dark",
+            bgcolor: (theme) => alpha(theme.palette.primary.main, 0.1),
+          }}
+        >
+          {formatProbability(probability)}
+        </Typography>
+        <Box sx={{ width: 30, flexShrink: 0 }}>
+          {permission && (
+            <Tooltip title="Delete">
+              <IconButton
                 size="small"
-                type="button"
                 name={`deleteClassificationButton${id}`}
                 onClick={() => openDialog(id)}
-                disabled={!permission}
-                className={styles.classificationDelete}
+                sx={{
+                  color: "text.secondary",
+                  transition: "color 150ms, background-color 150ms",
+                  "&:hover": {
+                    color: "error.main",
+                    bgcolor: (theme) => alpha(theme.palette.error.main, 0.08),
+                  },
+                }}
               >
-                <DeleteIcon />
-              </Button>
-              <ConfirmDeletionDialog
-                deleteFunction={deleteClassification}
-                dialogOpen={dialogOpen}
-                closeDialog={closeDialog}
-                resourceName="classification"
-              />
-            </div>
-          </div>
-        </ListItem>
-        <Divider style={{ height: "1px" }} />
-      </React.Fragment>
+                <DeleteIcon fontSize="small" />
+              </IconButton>
+            </Tooltip>
+          )}
+        </Box>
+      </ListItem>
     );
   };
 
-  // One block per classifier: group by origin (humans first, ML origins after),
-  // so each classifier's labels render as their own set.
-  const originColors = classifications_classes?.["origin"] || {};
-  const grouped: Record<string, any[]> = {};
+  const hasML = classifications.some((c: any) => c.ml);
+  const grouped: Record<string, any[]> = hasML ? { Human: [] } : {};
   sorted_classifications.forEach((c: any) => {
     const key = c.origin || (c.ml ? "ML" : "Human");
     (grouped[key] = grouped[key] || []).push(c);
@@ -379,51 +264,107 @@ const ClassificationList = ({ obj }: ClassificationListProps) => {
   const groupNames = Object.keys(grouped).sort((a, b) =>
     a === "Human" ? -1 : b === "Human" ? 1 : a.localeCompare(b),
   );
-  const items = groupNames.map((name) => (
-    <React.Fragment key={`origin_${name}`}>
-      <ListItem sx={{ px: 1, py: 0.25, bgcolor: "action.hover" }}>
-        <span
-          style={{
-            fontWeight: "bold",
-            color: textColor(originColors[name], name !== "Human"),
-          }}
-        >
-          {name === "Human" ? "Human classifications" : name}
-        </span>
-      </ListItem>
-      {(grouped[name] ?? []).map((c: any) => renderClassification(c))}
-    </React.Fragment>
-  ));
 
   return (
-    <div style={{ display: classifications.length > 0 ? "block" : "none" }}>
-      <List
-        sx={{
-          maxHeight: Math.min(
-            360,
-            parseInt((classifications.length * 85) as any, 10),
-          ),
-          width: "100%",
-          overflowY: "auto",
-        }}
-      >
-        {items}
-      </List>
-      <FormControlLabel
-        label="Hide ML-based?"
-        control={
-          <Checkbox
-            {...({
-              color: "primary",
-              title: "Hide ML-based?",
-              type: "checkbox",
-              onChange: (event: any) => setHideML(event.target.checked),
-              checked: hideML || false,
-            } as any)}
-          />
-        }
+    <Box sx={{ display: "flex", flexDirection: "column", gap: 1 }}>
+      {groupNames.length === 0 ? (
+        <EmptyText>No classification yet.</EmptyText>
+      ) : (
+        <Box
+          sx={{
+            maxHeight: 420,
+            overflowY: "auto",
+            display: "flex",
+            flexDirection: "column",
+            gap: 1,
+          }}
+        >
+          {groupNames.map((name) => (
+            <Box
+              key={`origin_${name}`}
+              sx={{
+                border: 1,
+                borderColor: (theme) => alpha(theme.palette.primary.main, 0.2),
+                borderRadius: 1.5,
+                overflow: "hidden",
+                flexShrink: 0,
+              }}
+            >
+              <Box
+                sx={{
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "space-between",
+                  gap: 1,
+                  px: 1.5,
+                  minHeight: 34,
+                  bgcolor: (theme) => alpha(theme.palette.primary.main, 0.08),
+                }}
+              >
+                <Typography
+                  variant="body2"
+                  sx={{
+                    fontWeight: 600,
+                    color: (theme) => {
+                      const color = classifications_classes?.["origin"]?.[name];
+                      return color
+                        ? legibleColor(
+                            color,
+                            theme.palette.mode === "dark",
+                            0.4,
+                          )
+                        : theme.palette.text.primary;
+                    },
+                  }}
+                >
+                  {name === "Human" ? "Added by users" : name}
+                </Typography>
+                {name === "Human" && hasML && (
+                  <FormControlLabel
+                    label="Show ML"
+                    labelPlacement="start"
+                    sx={{
+                      mr: -0.5,
+                      "& .MuiFormControlLabel-label": {
+                        typography: "caption",
+                        color: "text.secondary",
+                      },
+                    }}
+                    control={
+                      <Switch
+                        size="small"
+                        checked={!hideML}
+                        onChange={(event) => setHideML(!event.target.checked)}
+                      />
+                    }
+                  />
+                )}
+                {grouped[name]?.some((c: any) => c.ml) && (
+                  <Typography variant="caption" sx={{ color: "primary.main" }}>
+                    ML classifier
+                  </Typography>
+                )}
+              </Box>
+              {grouped[name]?.length ? (
+                <List dense disablePadding>
+                  {grouped[name]?.map((c: any, index: number) =>
+                    renderClassification(c, index),
+                  )}
+                </List>
+              ) : (
+                <EmptyText sx={{ py: 2 }}>No classification yet.</EmptyText>
+              )}
+            </Box>
+          ))}
+        </Box>
+      )}
+      <ConfirmDeletionDialog
+        deleteFunction={deleteClassification}
+        dialogOpen={dialogOpen}
+        closeDialog={closeDialog}
+        resourceName="classification"
       />
-    </div>
+    </Box>
   );
 };
 

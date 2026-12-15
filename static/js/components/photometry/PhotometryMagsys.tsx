@@ -55,7 +55,7 @@ const PhotometryMagsys = ({ magsys, setMagsys }: PhotometryMagsysProps) => {
       {magsys && (
         <div className={styles.magsysSelect}>
           <Button
-            variant="contained"
+            secondary
             aria-controls={open ? "basic-menu" : undefined}
             aria-haspopup="true"
             aria-expanded={open ? "true" : undefined}

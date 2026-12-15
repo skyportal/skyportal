@@ -230,24 +230,24 @@ def test_classifications(page, user, taxonomy_token, public_group, public_source
     classifications_div = page.locator(
         '//div[@data-testid="source-classifications"]'
     ).first
-    classifications_div.locator('//div[@id="root_taxonomy"]').first.click()
+    classifications_div.get_by_test_id("addClassificationButton").click()
+    dialog = page.get_by_role("dialog")
+    dialog.locator('//div[@id="root_taxonomy"]').first.click()
     page.locator(f'//li[contains(., "{tax_name} ({tax_version})")]').first.click()
-    page.keyboard.press("Escape")
 
-    classifications_div.locator('//*[@id="classification"]').first.click()
-    classifications_div.locator('//*[@id="classification"]').first.fill("Symmetrical")
+    dialog.locator('//*[@id="classification"]').first.click()
+    dialog.locator('//*[@id="classification"]').first.fill("Symmetrical")
     page.locator('//div[contains(@id, "Symmetrical")]').first.click()
-    page.keyboard.press("Escape")
 
-    classifications_div.locator('//*[@id="probability"]').first.fill("1")
-    classifications_div.locator("//*[text()='Submit']").first.click()
+    dialog.locator('//*[@id="probability"]').first.fill("1")
+    dialog.locator("//*[text()='Submit']").first.click()
     expect(page.locator("//*[text()='Classification saved']").first).to_be_visible()
 
     del_button_xpath = "//button[starts-with(@name, 'deleteClassificationButton')]"
     classifications_div.locator(del_button_xpath).first.click()
     page.locator("//*[text()='Confirm']").first.click()
-    expect(page.locator("//*[contains(text(), '(P=1)')]").first).to_be_hidden()
-    expect(page.locator(f"//i[text()='{tax_name}']").first).to_be_hidden()
+    expect(classifications_div.locator("//span[text()='100%']").first).to_be_hidden()
+    expect(page.locator(f"//span[text()='{tax_name}']").first).to_be_hidden()
     expect(
         page.locator(
             "//span[contains(@class, 'MuiButton-label') and text()='Symmetrical']"
@@ -255,21 +255,21 @@ def test_classifications(page, user, taxonomy_token, public_group, public_source
     ).to_be_hidden()
 
     # ensure low probability classifications have a question mark on the label
-    classifications_div.locator('//div[@id="root_taxonomy"]').first.click()
+    classifications_div.get_by_test_id("addClassificationButton").click()
+    dialog = page.get_by_role("dialog")
+    dialog.locator('//div[@id="root_taxonomy"]').first.click()
     page.locator(f'//li[contains(., "{tax_name} ({tax_version})")]').first.click()
-    page.keyboard.press("Escape")
 
-    classifications_div.locator('//*[@id="classification"]').first.click()
-    classifications_div.locator('//*[@id="classification"]').first.fill("Mult-mode")
+    dialog.locator('//*[@id="classification"]').first.click()
+    dialog.locator('//*[@id="classification"]').first.fill("Mult-mode")
     page.locator('//div[contains(@id, "Mult-mode")]').first.click()
-    page.keyboard.press("Escape")
 
-    classifications_div.locator('//*[@id="probability"]').first.fill("0.02")
-    classifications_div.locator("//*[text()='Submit']").first.click()
+    dialog.locator('//*[@id="probability"]').first.fill("0.02")
+    dialog.locator("//*[text()='Submit']").first.click()
     expect(page.locator("//*[text()='Classification saved']").first).to_be_visible()
 
     expect(page.locator("//span[text()='Mult-mode?']").first).to_be_visible()
-    expect(page.locator("//span[text()='(P=0.02)']").first).to_be_visible()
+    expect(classifications_div.locator("//span[text()='2%']").first).to_be_visible()
 
 
 @pytest.mark.flaky(reruns=2)
@@ -380,6 +380,7 @@ def test_delete_comment(page, user, public_source):
     comment_div = comment_p.locator("xpath=../..")
     comment_id = comment_div.get_attribute("name").split("commentDivSource")[-1]
     comment_div.hover()
+    page.locator(f'//*[@name="commentActionsButton{comment_id}"]').first.click()
     page.locator(f'//*[@name="deleteCommentButton{comment_id}"]').first.click()
     expect(comment_p).to_be_hidden()
 
@@ -424,6 +425,7 @@ def test_super_user_can_delete_unowned_comment(
     comment_div = comment_p.locator("xpath=../..")
     comment_id = comment_div.get_attribute("name").split("commentDivSource")[-1]
     comment_div.hover()
+    page.locator(f'//*[@name="commentActionsButton{comment_id}"]').first.click()
     page.locator(f'//*[@name="deleteCommentButton{comment_id}"]').first.click()
     expect(comment_p).to_be_hidden()
 
@@ -502,11 +504,13 @@ def test_source_notification(page, user, public_group, public_source):
     page.goto(f"/source/{public_source.id}")
     expect(page.locator(f'//h6[text()="{public_source.id}"]').first).to_be_visible()
 
-    page.locator("//*[@id='selectGroups']").first.click()
+    page.get_by_test_id("sourceNotificationButton").click()
+    dialog = page.get_by_role("dialog")
+    dialog.locator("//*[@id='selectGroups']").first.click()
     page.locator(f'//div[@data-testid="group_{public_group.id}"]').first.click()
     page.keyboard.press("Escape")
-    page.locator("//label[@data-testid='soft']").first.click()
-    page.locator("//button[@data-testid='sendNotificationButton']").first.click()
+    dialog.locator("//label[@data-testid='soft']").first.click()
+    dialog.locator("//button[@data-testid='sendNotificationButton']").first.click()
     expect(
         page.locator("//*[text()='Notification queued up successfully']").first
     ).to_be_visible()
