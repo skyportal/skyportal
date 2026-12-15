@@ -663,7 +663,7 @@ def test_service_runs_the_analysis_service_and_posts_its_spectra(
 
         svc.poll_once(settings)
         (spectrum,) = spectra_of(source.id)
-        assert spectrum.altdata["analysis_id"] == analysis_id
+        assert DBSession().get(ObjAnalysis, analysis_id) is None
         row = rows_of(source.id)[prism]
         assert (row.status, row.spectrum_id) == ("posted", spectrum.id)
         assert len(comments_of(source.id)) == 1

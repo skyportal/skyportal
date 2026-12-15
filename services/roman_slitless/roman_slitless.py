@@ -176,11 +176,9 @@ def request_obs_ids(rows):
     return [e["obs_id"] for e in selected]
 
 
-def spectrum_data(spectrum, obj_id, instrument_id, settings, analysis_id=None):
+def spectrum_data(spectrum, obj_id, instrument_id, settings):
     altdata = dict(spectrum.get("altdata") or {})
     altdata["summary"] = spectrum.get("summary") or {}
-    if analysis_id is not None:
-        altdata["analysis_id"] = analysis_id
     return {
         "obj_id": obj_id,
         "instrument_id": instrument_id,
@@ -290,7 +288,7 @@ def ingest(
         members = [o for o in rs.spectrum_obs_ids(spectrum) if o in rows]
         if not members:
             continue
-        payload = spectrum_data(spectrum, obj_id, instrument_id, settings, analysis_id)
+        payload = spectrum_data(spectrum, obj_id, instrument_id, settings)
         previous = sorted({rows[o][2] for o in members if rows[o][2] is not None})
         updated = bool(previous) and replace_spectrum(previous[0], payload)
         if updated:
@@ -440,6 +438,11 @@ def collect_finished(instrument_id, settings):
             analysis_id=analysis_id,
         )
         log(f"Analysis {analysis_id} of {obj_id}: {status}, {posted} spectra")
+        if posted:
+            # Kept analyses would reach max_analysis_per_obj_per_user.
+            with new_session() as session:
+                session.delete(session.get(ObjAnalysis, analysis_id))
+                session.commit()
 
 
 def request_extractions(instrument_id, settings):
@@ -459,7 +462,7 @@ def request_extractions(instrument_id, settings):
                 RomanSlitlessExposure.obj_id.not_in(queued),
             )
             .group_by(RomanSlitlessExposure.obj_id)
-            .order_by(sa.func.min(RomanSlitlessExposure.created_at))
+            .order_by(sa.func.min(RomanSlitlessExposure.modified))
             .limit(settings["max_objs_per_pass"])
         ).all()
     for obj_id in obj_ids:
@@ -501,6 +504,17 @@ def request_extractions(instrument_id, settings):
             analysis_id = start_analysis(obj_id, obs_ids, settings)
         except Exception as e:
             log(f"Could not start the roman_slitless analysis of {obj_id}: {e}")
+            # Also updates `modified`, which sends the source to the back of the queue.
+            with new_session() as session:
+                session.execute(
+                    sa.update(RomanSlitlessExposure)
+                    .where(
+                        RomanSlitlessExposure.obj_id == obj_id,
+                        RomanSlitlessExposure.status == "pending",
+                    )
+                    .values(message=str(e)[:1024])
+                )
+                session.commit()
             continue
         with new_session() as session:
             for row in session.scalars(
