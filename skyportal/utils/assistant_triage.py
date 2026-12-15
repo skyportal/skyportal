@@ -528,6 +528,26 @@ def _host_facts(flare, source, catalogs, peak_mag):
     return facts
 
 
+def _known_transient_facts(source, catalogs):
+    own_name = (source.get("tns_name") or "").split(" ")[-1]
+    others = []
+    for entry in (catalogs or {}).get("TNS") or []:
+        if entry.get("name") == own_name or source.get("id") in (
+            entry.get("internal_names") or []
+        ):
+            continue
+        sep, _ = _nearest([entry], source)
+        if sep is not None:
+            others.append((sep, entry))
+    return [
+        f'Another transient reported to TNS {sep:.2f}" away: '
+        f"{entry.get('name_prefix') or 'AT'} {entry.get('name')} "
+        f"({entry.get('type') or 'unclassified'}), "
+        f"discovered {str(entry.get('discovery_date'))[:10]}."
+        for sep, entry in sorted(others, key=lambda pair: pair[0])[:3]
+    ]
+
+
 def _other_classifier_facts(classifications):
     latest = {}
     for c in classifications or []:
@@ -586,6 +606,7 @@ def triage_facts(flare, source, light_curve, catalogs, classifications):
         _classification_facts(flare)
         + _light_curve_facts(light_curve)
         + _host_facts(flare, source or {}, catalogs, min(peaks, default=None))
+        + _known_transient_facts(source or {}, catalogs)
         + _other_classifier_facts(classifications)
         + _non_ml_classification_facts(classifications)
         + _spectrum_facts(source or {})
