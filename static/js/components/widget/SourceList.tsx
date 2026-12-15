@@ -12,9 +12,13 @@ import ImageNotSupportedOutlined from "@mui/icons-material/ImageNotSupportedOutl
 import DynamicTagDisplay from "./DynamicTagDisplay";
 import { muted } from "./WidgetCard";
 import ExpandableCell from "../ExpandableCell";
-import { isPlaceholder } from "../thumbnail/ThumbnailList";
+import CutoutImage from "../thumbnail/CutoutImage";
+import {
+  FETCHED_TYPES,
+  isPlaceholder,
+  twoMassUrl,
+} from "../thumbnail/ThumbnailList";
 import { dec_to_dms, ra_to_hours } from "../../units";
-import { useGetProfileQuery } from "../../ducks/profile";
 
 const STAMP_SIZE = "5rem";
 
@@ -38,12 +42,18 @@ const tnsUrl = (tnsName: string) =>
   }`;
 
 const SourceStamp = ({ source }: { source: any }) => {
-  const invert = useGetProfileQuery().data?.preferences?.["invertThumbnails"];
   const [failed, setFailed] = useState(0);
   const [loadedSrc, setLoadedSrc] = useState<string | null>(null);
-  const thumbnail = (source.thumbnails ?? []).filter(
+  const thumbnails = (source.thumbnails ?? []).filter(
     (t: any) => !isPlaceholder(t.public_url),
-  )[failed];
+  );
+  if (thumbnails.some((t: any) => FETCHED_TYPES.includes(t.type))) {
+    thumbnails.push({
+      type: "2mass",
+      public_url: twoMassUrl(source.ra, source.dec),
+    });
+  }
+  const thumbnail = thumbnails[failed];
   const loaded = thumbnail && loadedSrc === thumbnail.public_url;
 
   return (
@@ -65,20 +75,18 @@ const SourceStamp = ({ source }: { source: any }) => {
     >
       {thumbnail ? (
         <>
-          <Box
-            component="img"
-            src={thumbnail.public_url}
+          <CutoutImage
+            key={thumbnail.public_url}
+            thumbnail={thumbnail}
             alt={source.obj_id}
-            loading="lazy"
             onLoad={() => setLoadedSrc(thumbnail.public_url)}
-            onError={() => setFailed(failed + 1)}
+            onFail={() => setFailed(failed + 1)}
             sx={{
               width: "100%",
               height: "100%",
               display: "block",
               opacity: loaded ? 1 : 0,
               transition: "opacity 0.3s",
-              filter: invert && thumbnail.is_grayscale ? "invert(1)" : "none",
             }}
           />
           {!loaded && (
