@@ -1544,6 +1544,7 @@ const SourceContent = ({ source }: SourceContentProps) => {
               sourceId={source.id}
               datasets={xrayDatasets}
               canUpload={canUploadXray}
+              t0={source.t0}
             />
           </Grid>
         )}
