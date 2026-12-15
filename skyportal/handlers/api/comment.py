@@ -46,6 +46,7 @@ from ...utils.fits_display import get_fits_preview
 from ...utils.notifications import wants_in_app
 from ...utils.parse import get_page_and_n_per_page, mentioned_usernames
 from ...utils.sizeof import SIZE_WARNING_THRESHOLD, sizeof
+from ...utils.sync_enqueue import enqueue_sync
 from ...utils.sync_marker import (
     SyncMarkerRefused,
     assert_marker_scoped_to_link,
@@ -855,6 +856,16 @@ class CommentHandler(BaseHandler):
                             bot=is_bot_request,
                             origin=body.origin,
                         )
+                    )
+                # Queue the comment for any linked partner group (copies skipped internally).
+                if (
+                    isinstance(comment, Comment)
+                    and associated_resource_type.lower() == "sources"
+                ):
+                    if comment.id is None:
+                        await session.flush()
+                    await enqueue_sync(
+                        session, "comment", comment, [g.id for g in groups]
                     )
                 await session.commit()
                 if data_to_disk is not None:

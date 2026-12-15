@@ -313,9 +313,7 @@ def test_source_copy_can_be_unsaved_locally(
     local_token = super_admin_token
     marker = _marker_for_bot(bot_id, "source", 77)
     try:
-        # Insert the copy directly; exercising the full POST /api/sources
-        # path belongs with the sync service tests (PR 4). What this test
-        # cares about is the unsave behaviour on a pre-existing copy.
+        # Insert the copy directly; this test only cares about unsave behaviour on an existing copy.
         source_row = models.Source(
             obj_id=public_source.id,
             group_id=public_group2.id,
