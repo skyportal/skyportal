@@ -991,6 +991,8 @@ const SourceContent = ({ source }: SourceContentProps) => {
                 key={source.id}
                 sourceId={source.id}
                 followupRequests={source.followup_requests}
+                assignments={source.assignments}
+                spectra={spectra ?? []}
                 onShowFollowup={() => setFollowupExpanded(true)}
                 readOnly={isReadOnly}
                 showPassed
