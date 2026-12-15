@@ -20,7 +20,7 @@ import {
   useMeasureTrackGeometryMutation,
 } from "../../ducks/moving_object_track";
 import KnownObjectChip, { sbdbUrl } from "./KnownObjectChip";
-import TrackMPCSubmit from "./TrackMPCSubmit";
+import TrackMPCSubmit, { trackDoubts } from "./TrackMPCSubmit";
 import TrackVettingPanel from "./TrackVettingPanel";
 
 export const MPC_SURVEYS = ["ZTF", "DECAM"];
@@ -278,6 +278,7 @@ const TrackCandidateSummary = ({
               objId={objId}
               survey={survey}
               excludeCandids={excluded}
+              doubts={trackDoubts(track, excluded)}
             />
           </DialogActions>
         )}
