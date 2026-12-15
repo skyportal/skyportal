@@ -871,18 +871,6 @@ const SourceContent = ({ source }: SourceContentProps) => {
               </Box>
             )}
             <SourceCoordinates source={sourceWithPosition} />
-            {source.groups?.length > 0 && (
-              <AllocationTriggers
-                key={source.id}
-                sourceId={source.id}
-                followupRequests={source.followup_requests}
-                onShowFollowup={() => setFollowupExpanded(true)}
-                readOnly={isReadOnly}
-                showPassed
-                showUnset
-                showTitle
-              />
-            )}
             <Box
               sx={{
                 display: "flex",
@@ -998,6 +986,18 @@ const SourceContent = ({ source }: SourceContentProps) => {
               </Box>
             </Box>
             <SourceOrigin source={source} readOnly={isReadOnly} />
+            {source.groups?.length > 0 && (
+              <AllocationTriggers
+                key={source.id}
+                sourceId={source.id}
+                followupRequests={source.followup_requests}
+                onShowFollowup={() => setFollowupExpanded(true)}
+                readOnly={isReadOnly}
+                showPassed
+                showUnset
+                showTitle
+              />
+            )}
             <SourceHost
               source={source}
               brokerHosts={brokerHosts}
