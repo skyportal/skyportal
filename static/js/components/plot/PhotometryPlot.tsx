@@ -787,11 +787,10 @@ const PhotometryPlot = ({
 
   const [t0Max, setT0Max] = useState(mjdnow());
   const [plotAxes, setPlotAxes] = usePlotAxes(axes);
-  const {
-    sinceT0: displayXAxisSinceT0,
-    logTime: displayXAxisInlog,
-    logFlux: displayFluxAxisInLog,
-  } = plotAxes;
+  const t0InRange = !t0 || t0 < t0Max;
+  const displayXAxisSinceT0 = plotAxes.sinceT0 && t0InRange;
+  const displayXAxisInlog = plotAxes.logTime && t0InRange;
+  const displayFluxAxisInLog = plotAxes.logFlux;
   const [fluxUnit, setFluxUnit] = useState<string>("µJy");
   const [timeBinMinutes, setTimeBinMinutes] = useState(0);
   const [showNonDetections, setShowNonDetections] = useState(true);
@@ -1964,12 +1963,6 @@ const PhotometryPlot = ({
     }
     return newLayouts;
   };
-
-  useEffect(() => {
-    if (t0 && t0 >= t0Max) {
-      setPlotAxes((current) => withLogTimeSinceT0(current, false));
-    }
-  }, [t0, t0Max, setPlotAxes]);
 
   useEffect(() => {
     if (!filter2color && config?.bandpassesColors) {
@@ -3262,12 +3255,12 @@ const PhotometryPlot = ({
               />
             )}
             {t0 && (
-              <Tooltip title={t0 >= t0Max ? "T0 is out of range" : ""}>
+              <Tooltip title={t0InRange ? "" : "T0 is out of range"}>
                 <FormControlLabel
                   control={
                     <Switch
                       size="small"
-                      disabled={t0 >= t0Max}
+                      disabled={!t0InRange}
                       checked={displayXAxisSinceT0}
                       onChange={() =>
                         setPlotAxes((current) =>
