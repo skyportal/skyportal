@@ -265,7 +265,6 @@ async def task_message(
     )
 
 
-HOST_CATALOGS = ("LSDR9", "LSDR10", "NED", "DESI_DR1", "AllWISE", "Gaia_DR4", "LSPSC")
 CROSSMATCH_RADIUS_ARCSEC = 10.0
 
 FACTS_PROMPT = (
@@ -455,7 +454,11 @@ def _host_facts(flare, source, catalogs, peak_mag):
         sep, galaxy = _nearest(
             [g for g in legacy if g.get("objtype") not in (None, "PSF", "DUP")], source
         )
-        if galaxy is None:
+        if not legacy:
+            facts.append(
+                f"Legacy Survey: no entry within {radius}, possibly not covered."
+            )
+        elif galaxy is None:
             facts.append(f"Legacy Survey: no galaxy within {radius}.")
         else:
             line = f'Nearest Legacy Survey galaxy: {sep:.2f}" away (type {galaxy["objtype"]}'
