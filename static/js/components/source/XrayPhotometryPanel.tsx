@@ -22,6 +22,12 @@ import { v4 as uuid } from "uuid";
 import { useGetGroupsQuery } from "../../ducks/groups";
 import { useAddAnnotationMutation } from "../../ducks/source";
 import { BASE_LAYOUT, plotAxisTheme, plotCanvasTheme } from "../../utils";
+import {
+  isLogTimeSinceT0,
+  usePlotAxes,
+  withLogTimeSinceT0,
+  type PlotAxesState,
+} from "../plot/plotAxes";
 import Button from "../Button";
 import EmptyText from "../EmptyText";
 import softButtonsSx from "../softButtons";
@@ -45,6 +51,8 @@ type Props = {
   datasets: XrayDataset[];
   canUpload: boolean;
   t0?: number | null;
+  // Axis switches shared with the photometry plot.
+  axes?: PlotAxesState;
 };
 
 const XrayPhotometryPanel = ({
@@ -52,6 +60,7 @@ const XrayPhotometryPanel = ({
   datasets,
   canUpload,
   t0 = null,
+  axes,
 }: Props) => {
   const theme = useTheme();
   const { data: groupData } = useGetGroupsQuery(undefined, {
@@ -68,8 +77,8 @@ const XrayPhotometryPanel = ({
   const [uploadError, setUploadError] = useState("");
   const [saved, setSaved] = useState(false);
   const [showUpload, setShowUpload] = useState(false);
-  const [logFlux, setLogFlux] = useState(false);
-  const [logTime, setLogTime] = useState(false);
+  const [plotAxes, setPlotAxes] = usePlotAxes(axes);
+  const { logFlux } = plotAxes;
 
   const available = quantities.filter((key) =>
     datasets.some((dataset) => dataset.quantity === key),
@@ -84,7 +93,7 @@ const XrayPhotometryPanel = ({
         dataset.quantity === displayed &&
         dataset.epochs.some(({ mjd }) => mjd > t0),
     );
-  const sinceT0 = logTime && hasEpochAfterT0;
+  const sinceT0 = isLogTimeSinceT0(plotAxes) && hasEpochAfterT0;
   const { traces, hidden } = displayed
     ? xrayTraces(datasets, displayed, { t0: sinceT0 ? t0 : null, logFlux })
     : { traces: [], hidden: 0 };
@@ -188,7 +197,12 @@ const XrayPhotometryPanel = ({
                     <Switch
                       size="small"
                       checked={logFlux}
-                      onChange={() => setLogFlux(!logFlux)}
+                      onChange={() =>
+                        setPlotAxes((current) => ({
+                          ...current,
+                          logFlux: !current.logFlux,
+                        }))
+                      }
                     />
                   }
                   label="Log flux"
@@ -208,7 +222,14 @@ const XrayPhotometryPanel = ({
                         size="small"
                         disabled={!hasEpochAfterT0}
                         checked={sinceT0}
-                        onChange={() => setLogTime(!logTime)}
+                        onChange={() =>
+                          setPlotAxes((current) =>
+                            withLogTimeSinceT0(
+                              current,
+                              !isLogTimeSinceT0(current),
+                            ),
+                          )
+                        }
                       />
                     }
                     label="Log time since T0"
