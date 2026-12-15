@@ -109,6 +109,8 @@ interface ThumbnailProps {
   ra: number;
   dec: number;
   name: string;
+  // Title set by the uploader (e.g. "Roman F213"), shown in place of the type.
+  label?: string | undefined;
   // Survey the cutout came from (e.g. ZTF, LSST), shown beside the title for
   // alert cutouts. Undefined for archival/legacy tiles.
   survey?: string | undefined;
@@ -129,6 +131,7 @@ const Thumbnail = ({
   ra,
   dec,
   name,
+  label,
   survey,
   detail,
   fieldOfView,
@@ -157,7 +160,10 @@ const Thumbnail = ({
     setStatus(message ?? defaultState(src));
   }, [src, message]);
 
-  const { alt, link, thumbnailName } = getThumbnailAltAndLink(name, ra, dec);
+  const typeInfo = getThumbnailAltAndLink(name, ra, dec);
+  const { link } = typeInfo;
+  const alt = label || typeInfo.alt;
+  const thumbnailName = label || typeInfo.thumbnailName;
   const headerDetail = [
     survey && ["new", "ref", "sub"].includes(name) && survey.toUpperCase(),
     detail,

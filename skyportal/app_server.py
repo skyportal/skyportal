@@ -254,6 +254,7 @@ from skyportal.handlers.api import (
     SimilarityVettingHandler,
     SimilarSourcesHandler,
     SkymapTriggerAPIHandler,
+    SourceAllocationTriggerHandler,
     SourceColocatedRecordsHandler,
     SourceCopyPhotometryHandler,
     SourceExistsHandler,
@@ -799,6 +800,10 @@ skyportal_handlers = [
         r"/api/(sources|spectra|photometry)(/[0-9A-Za-z-_\.\+]+)/annotations(/[0-9]+)?",
         AnnotationHandler,
     ),
+    (
+        r"/api/sources(/[0-9A-Za-z-_\.\+]+)/triggers(/[0-9]+)?",
+        SourceAllocationTriggerHandler,
+    ),
     (r"/api/source_table", SourceExplorerTableHandler),
     (r"/api/source_table/columns", SourceExplorerColumnsHandler),
     (r"/api/source_table/refresh", SourceExplorerRefreshHandler),
@@ -1068,7 +1073,6 @@ def make_app(cfg, baselayer_handlers, baselayer_settings, process=None, env=None
                 "skyportal.onboarding.user_details",
                 "skyportal.onboarding.setup_invited_user_permissions",
             ),
-            "SOCIAL_AUTH_NEW_USER_REDIRECT_URL": "/profile?newUser=true",
             "SOCIAL_AUTH_FIELDS_STORED_IN_SESSION": ["invite_token"],
             "debug": env.debug if env is not None else False,
         }

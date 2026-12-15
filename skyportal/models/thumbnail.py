@@ -24,9 +24,15 @@ class Thumbnail(Base):
 
     __table_args__ = (
         sa.Index("ix_thumbnails_obj_id_type", "obj_id", "type"),
-        # NULLs stay exempt, so sdss/ps1 keep several rows per obj.
-        sa.UniqueConstraint(
-            "obj_id", "type", "survey", name="thumbnails_obj_id_type_survey_key"
+        # NULL surveys stay exempt, so sdss/ps1 keep several rows per obj; NULL
+        # labels count as one value, so unlabeled alert cutouts still upsert by survey.
+        sa.Index(
+            "thumbnails_obj_id_type_survey_label_key",
+            "obj_id",
+            "type",
+            "survey",
+            sa.func.coalesce(sa.column("label"), sa.literal_column("''")),
+            unique=True,
         ),
     )
 
@@ -50,6 +56,12 @@ class Thumbnail(Base):
         doc="Survey the cutout came from (e.g. ZTF, LSST), for per-survey labeling; "
         "NULL for all-sky archival thumbnails (sdss, ps1, ...) and legacy rows.",
     )
+    label = sa.Column(
+        sa.String,
+        nullable=True,
+        doc="Display title of the thumbnail (e.g. 'Roman F213'), shown in place of "
+        "its type. Required for 'cutout' thumbnails, which it tells apart.",
+    )
     obj = relationship(
         "Obj",
         back_populates="thumbnails",
@@ -67,6 +79,12 @@ class Thumbnail(Base):
         nullable=True,
         doc="UTC time of the alert observation the cutout comes from; NULL for "
         "archival thumbnails and when unknown.",
+    )
+    field_of_view = sa.Column(
+        sa.Float,
+        nullable=True,
+        doc="Side of the image on the sky, in arcseconds; NULL when unknown, "
+        "where the survey's usual cutout size applies.",
     )
     is_grayscale = sa.Column(
         sa.Boolean(),

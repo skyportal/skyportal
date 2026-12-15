@@ -396,7 +396,7 @@ const CommentPanel = ({ inline = false }: CommentPanelProps) => {
         flexDirection: "column",
         overflow: "hidden",
         ...(inline
-          ? { height: { xs: "auto", lg: "60vh" }, maxHeight: "60vh" }
+          ? { maxHeight: "60vh" }
           : {
               position: "fixed",
               right: panelRight,
@@ -576,7 +576,14 @@ const CommentPanel = ({ inline = false }: CommentPanelProps) => {
           </Box>
         )}
       </Box>
-      <Box sx={{ flexGrow: 1, minHeight: 0 }}>
+      <Box
+        sx={{
+          flexGrow: 1,
+          minHeight: 0,
+          display: "flex",
+          flexDirection: "column",
+        }}
+      >
         <Suspense
           fallback={
             <Box sx={centeredSx}>

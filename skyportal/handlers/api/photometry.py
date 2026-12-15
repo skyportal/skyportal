@@ -2167,7 +2167,7 @@ class PhotometryHandler(BaseHandler):
                 # single-row INSERT per duplicate).
                 new_group_photometry = []
                 new_stream_photometry = []
-                # Exclude sync copies from group/stream adds and overwrites.
+                # Sync copies keep their content but still gain uploader groups/streams.
                 dup_copy_ids = set(
                     (
                         await session.scalars(
@@ -2180,10 +2180,8 @@ class PhotometryHandler(BaseHandler):
                     ).all()
                 )
                 for df_index, duplicate in duplicated_photometry:
-                    if duplicate.id in dup_copy_ids:
-                        id_map[df_index] = duplicate.id
-                        continue
                     id_map[df_index] = duplicate.id
+                    is_copy = duplicate.id in dup_copy_ids
                     duplicate_group_ids = {g.id for g in duplicate.groups}
                     duplicate_stream_ids = {s.id for s in duplicate.streams}
 
@@ -2216,7 +2214,7 @@ class PhotometryHandler(BaseHandler):
                     # Matched on the full dedup index, so this is one identified
                     # row and refreshing its altdata cannot land on a different
                     # measurement -- no origin needed, unlike the flux overwrite.
-                    if duplicate.id in altdata_updatable_ids:
+                    if not is_copy and duplicate.id in altdata_updatable_ids:
                         posted = df.loc[df_index].get("altdata")
                         if isinstance(posted, dict) and posted:
                             # Rows written by the flux overwrite below hold a JSON
@@ -2238,7 +2236,8 @@ class PhotometryHandler(BaseHandler):
                     # update duplicate's flux and fluxerr if we are ignoring flux deduplication
                     # and both the duplicate and the new datapoint have origins that are not None, '', 'nan', or 'null'
                     if (
-                        "origin" in df.columns
+                        not is_copy
+                        and "origin" in df.columns
                         and ignore_flux
                         and overwrite_flux
                         and str(duplicate.origin).strip().lower()
@@ -2955,22 +2954,24 @@ class ObjPhotometryHandler(BaseHandler):
             if n == 0:
                 return self.error("Invalid object id.")
 
-            # Skip sync copies: only the owner instance may remove them.
-            copy_ids = (
-                await session.scalars(
-                    sa.select(PhotometrySyncCopy.photometry_id).where(
-                        PhotometrySyncCopy.photometry_id.in_(
-                            [p.id for p in photometry_to_delete]
+            # Sync copies are owned remotely; drop them and delete the rest.
+            # Join on obj_id to avoid Postgres' 65535-parameter IN-list limit.
+            copy_ids = set(
+                (
+                    await session.scalars(
+                        sa.select(PhotometrySyncCopy.photometry_id)
+                        .join(
+                            Photometry,
+                            Photometry.id == PhotometrySyncCopy.photometry_id,
                         )
+                        .where(Photometry.obj_id == obj_id)
                     )
-                )
-            ).all()
-            if copy_ids:
-                return self.error(
-                    f"Cannot bulk-delete: {len(copy_ids)} points are sync "
-                    "copies that only their owner instance may remove.",
-                    status=403,
-                )
+                ).all()
+            )
+            photometry_to_delete = [
+                p for p in photometry_to_delete if p.id not in copy_ids
+            ]
+            n = len(photometry_to_delete)
 
             for phot in photometry_to_delete:
                 await session.delete(phot)
@@ -3035,22 +3036,24 @@ class BulkDeletePhotometryHandler(BaseHandler):
             if n == 0:
                 return self.error("Invalid bulk upload id.")
 
-            # Skip sync copies: only the owner instance may remove them.
-            copy_ids = (
-                await session.scalars(
-                    sa.select(PhotometrySyncCopy.photometry_id).where(
-                        PhotometrySyncCopy.photometry_id.in_(
-                            [p.id for p in photometry_to_delete]
+            # Sync copies are owned remotely; drop them and delete the rest.
+            # Join on upload_id to avoid Postgres' 65535-parameter IN-list limit.
+            copy_ids = set(
+                (
+                    await session.scalars(
+                        sa.select(PhotometrySyncCopy.photometry_id)
+                        .join(
+                            Photometry,
+                            Photometry.id == PhotometrySyncCopy.photometry_id,
                         )
+                        .where(Photometry.upload_id == upload_id)
                     )
-                )
-            ).all()
-            if copy_ids:
-                return self.error(
-                    f"Cannot bulk-delete: {len(copy_ids)} points in this upload "
-                    "are sync copies that only their owner instance may remove.",
-                    status=403,
-                )
+                ).all()
+            )
+            photometry_to_delete = [
+                p for p in photometry_to_delete if p.id not in copy_ids
+            ]
+            n = len(photometry_to_delete)
 
             for phot in photometry_to_delete:
                 await session.delete(phot)

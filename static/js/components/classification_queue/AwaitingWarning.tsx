@@ -1,7 +1,9 @@
 import dayjs from "dayjs";
 import relativeTime from "dayjs/plugin/relativeTime";
 import utc from "dayjs/plugin/utc";
+import { useState } from "react";
 import Alert from "@mui/material/Alert";
+import Box from "@mui/material/Box";
 
 import type { InstrumentFormParams } from "../../ducks/instruments";
 import { statusCategory } from "../followup_request/status";
@@ -93,14 +95,42 @@ export const awaitingItems = (
   return [...requests, ...assignments];
 };
 
-const AwaitingWarning = ({ items }: { items?: AwaitingItem[] | undefined }) =>
-  items?.length ? (
-    <Alert severity="warning" data-testid="awaitingClassificationWarning">
-      Already awaiting classification:
-      {items.map(({ key, text }) => (
-        <div key={key}>{text}</div>
-      ))}
+const AwaitingWarning = ({ items }: { items?: AwaitingItem[] | undefined }) => {
+  const [expanded, setExpanded] = useState(false);
+  if (!items?.length) return null;
+  return (
+    <Alert
+      severity="warning"
+      data-testid="awaitingClassificationWarning"
+      sx={{ py: 0, fontSize: "0.8rem", "& .MuiAlert-icon": { fontSize: 18 } }}
+    >
+      Already awaiting classification:{" "}
+      {expanded
+        ? items.map(({ key, text }) => <div key={key}>{text}</div>)
+        : items[0]!.text}
+      {items.length > 1 && (
+        <Box
+          component="button"
+          type="button"
+          onClick={() => setExpanded(!expanded)}
+          sx={{
+            display: expanded ? "block" : "inline",
+            ml: expanded ? 0 : 0.75,
+            border: 0,
+            p: 0,
+            bgcolor: "transparent",
+            font: "inherit",
+            fontWeight: 600,
+            color: "inherit",
+            cursor: "pointer",
+            "&:hover": { opacity: 0.75 },
+          }}
+        >
+          {expanded ? "Show less" : `+${items.length - 1} more`}
+        </Box>
+      )}
     </Alert>
-  ) : null;
+  );
+};
 
 export default AwaitingWarning;

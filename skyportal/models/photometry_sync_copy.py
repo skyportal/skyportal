@@ -33,7 +33,6 @@ class PhotometrySyncCopy(Base):
     )
     photometry = relationship(
         "Photometry",
-        back_populates="sync_copy",
         doc="The Photometry row this copy marker applies to.",
     )
 

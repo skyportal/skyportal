@@ -94,6 +94,8 @@ THUMBNAIL_TYPES = (
     "new_gz",
     "ref_gz",
     "sub_gz",
+    # A user-supplied cutout (e.g. Roman, ALMA), told apart by its label.
+    "cutout",
 )
 # "pending": proposed, not scanned yet. "ambiguous": scanned, but undecided.
 GCN_EVENT_OBJ_STATUSES = ("pending", "confirmed", "ambiguous", "rejected")

@@ -52,10 +52,11 @@ def post_thumbnail(
     client : httpx.Client
         Client from :func:`skyportal_py.create_client`.
     payload : ThumbnailPost
-        Object ID, base64-encoded PNG contents, thumbnail type (one of
-        ``"new"``, ``"ref"``, ``"sub"``, ``"sdss"``, ``"dr8"``, ``"new_gz"``,
-        ``"ref_gz"``, ``"sub_gz"``) and optionally the survey the cutout came
-        from (``None`` for all-sky archival thumbnails).
+        Object ID, base64-encoded PNG contents, thumbnail type (for example
+        ``"new"``, ``"ref"``, ``"sub"``, ``"sdss"`` or ``"cutout"``),
+        optionally the survey the cutout came from (``None`` for all-sky
+        archival thumbnails), and a label shown as the thumbnail's title
+        (required for ``"cutout"``, which can appear several times per object).
     """
     response = client.post("/api/thumbnail", json=payload.model_dump(exclude_none=True))
     return ThumbnailPostResponse.model_validate(unwrap(response))

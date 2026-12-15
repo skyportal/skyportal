@@ -19,6 +19,7 @@ import { observingRunTitle } from "./ObservingRunTitle";
 import { MatchingSourceWarning } from "../source/AssociatedObjs";
 import AwaitingWarning from "../classification_queue/AwaitingWarning";
 import { useGetInstrumentsQuery } from "../../ducks/instruments";
+import EmptyText from "../EmptyText";
 
 dayjs.extend(utc);
 
@@ -57,32 +58,17 @@ const AssignmentForm = ({
 
   if (upcomingObservingRuns.length === 0) {
     return (
-      <Box
-        sx={{
-          display: "flex",
-          alignItems: "center",
-          justifyContent: "space-between",
-          gap: 2,
-          px: 2,
-          py: 1.5,
-          border: 1,
-          borderStyle: "dashed",
-          borderColor: "divider",
-          borderRadius: 1,
-          color: "text.secondary",
-          fontSize: "0.875rem",
-        }}
-      >
+      <EmptyText section>
         No upcoming observing run to assign this source to.
         <MuiLink
           component={Link}
           to="/runs"
           underline="none"
-          sx={{ fontWeight: 600, whiteSpace: "nowrap" }}
+          sx={{ ml: 1, fontWeight: 500 }}
         >
-          Observing runs
+          See observing runs
         </MuiLink>
-      </Box>
+      </EmptyText>
     );
   }
 

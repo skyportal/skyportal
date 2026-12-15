@@ -228,14 +228,6 @@ class Photometry(conesearch_alchemy.Point, Base):
         doc="Photometry validation check.",
     )
 
-    sync_copy = relationship(
-        "PhotometrySyncCopy",
-        back_populates="photometry",
-        uselist=False,
-        passive_deletes=True,
-        doc="Sync-copy marker when this row was received from another instance.",
-    )
-
     @hybrid_property
     def mag(self):
         """The magnitude of the photometry point in the AB system."""

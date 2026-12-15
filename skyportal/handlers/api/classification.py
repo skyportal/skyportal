@@ -647,14 +647,8 @@ class ObjClassificationHandler(BaseHandler):
             )
             classifications = result.unique().all()
 
-            # Skip sync copies: only the owner instance may remove them.
-            copies = [c for c in classifications if c.sync_marker is not None]
-            if copies:
-                return self.error(
-                    f"Cannot bulk-delete: {len(copies)} classifications are "
-                    "sync copies that only their owner instance may remove.",
-                    status=403,
-                )
+            # Sync copies are owned remotely; skip them and delete the rest.
+            classifications = [c for c in classifications if c.sync_marker is None]
 
             obj_key = None
             for c in classifications:

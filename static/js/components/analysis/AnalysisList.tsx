@@ -12,7 +12,6 @@ import IconButton from "@mui/material/IconButton";
 import Link from "@mui/material/Link";
 import Tooltip from "@mui/material/Tooltip";
 import Typography from "@mui/material/Typography";
-import AddIcon from "@mui/icons-material/Add";
 import DeleteIcon from "@mui/icons-material/DeleteOutlineOutlined";
 import { showNotification } from "baselayer/components/Notifications";
 import dayjs from "dayjs";
@@ -35,6 +34,7 @@ import ConfirmDeletionDialog from "../ConfirmDeletionDialog";
 import StyledDataGrid, { DataGridToolbar } from "../StyledDataGrid";
 import AnalysisCornerPlot from "./AnalysisCornerPlot";
 import CollapseToggle from "./CollapseToggle";
+import EmptyText from "../EmptyText";
 
 dayjs.extend(relativeTime);
 dayjs.extend(utc);
@@ -52,11 +52,9 @@ const STATUS_COLORS: Record<
 };
 
 const AnalysisToolbar = ({
-  onAdd,
   open,
   onToggle,
 }: {
-  onAdd?: () => void;
   open: boolean;
   onToggle: () => void;
 }) => (
@@ -73,27 +71,17 @@ const AnalysisToolbar = ({
         testId="analysis-list-toggle"
       />
     }
-  >
-    {onAdd && (
-      <Tooltip title="New analysis">
-        <IconButton onClick={onAdd} data-testid="new-analysis-button">
-          <AddIcon />
-        </IconButton>
-      </Tooltip>
-    )}
-  </DataGridToolbar>
+  />
 );
 
 interface AnalysisListProps {
   obj_id: string;
   analysisResourceType?: string;
-  onAdd?: (() => void) | undefined;
 }
 
 const AnalysisList = ({
   obj_id,
   analysisResourceType = "obj",
-  onAdd,
 }: AnalysisListProps) => {
   const dispatch = useAppDispatch();
   const [open, setOpen] = useState(true);
@@ -120,12 +108,8 @@ const AnalysisList = ({
   );
 
   if (isLoading) return <CircularProgress size={24} />;
-  if (analysesList.length === 0 && !onAdd) {
-    return (
-      <Typography variant="body2" sx={{ color: "text.secondary" }}>
-        No analyses yet
-      </Typography>
-    );
+  if (analysesList.length === 0) {
+    return <EmptyText>No analysis yet.</EmptyText>;
   }
 
   const apiUrl = (analysis: any) =>
@@ -349,10 +333,9 @@ const AnalysisList = ({
         columns={columns}
         slots={{ toolbar: AnalysisToolbar }}
         slotProps={{
-          toolbar: { onAdd, open, onToggle: () => setOpen(!open) },
+          toolbar: { open, onToggle: () => setOpen(!open) },
         }}
         showToolbar
-        localeText={{ noRowsLabel: "No analyses yet" }}
         initialState={{ pagination: { paginationModel: { pageSize: 5 } } }}
         pageSizeOptions={[5, 10, 25]}
         hideFooter={analysesList.length <= 5}
