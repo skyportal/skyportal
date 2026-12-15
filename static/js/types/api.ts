@@ -45517,7 +45517,7 @@ export interface components {
             nickname?: string | null;
             /** @description Longer description of the team. */
             description?: string | null;
-            /** @description Hex color used to theme the app banner when this team is active. */
+            /** @description Hex color of the team switcher button when this team is active. */
             primary_color?: string | null;
             /** @description Hex accent color for this team's theme. */
             secondary_color?: string | null;
@@ -45550,7 +45550,7 @@ export interface components {
             nickname?: string | null;
             /** @description Longer description of the team. */
             description?: string | null;
-            /** @description Hex color used to theme the app banner when this team is active. */
+            /** @description Hex color of the team switcher button when this team is active. */
             primary_color?: string | null;
             /** @description Hex accent color for this team's theme. */
             secondary_color?: string | null;

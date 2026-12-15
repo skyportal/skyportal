@@ -24,7 +24,7 @@ export const TeamBadge = () => {
         fontWeight: 600,
         whiteSpace: "nowrap",
         color: "#fff",
-        bgcolor: activeTeam.primary_color || "primary.main",
+        bgcolor: "primary.main",
       }}
     >
       {activeTeam.name}
