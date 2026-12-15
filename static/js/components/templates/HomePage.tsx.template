@@ -79,7 +79,7 @@ const RESET_BUTTON_SX = {
   "&:hover": { bgcolor: "background.paper", color: "text.primary", boxShadow: 6 },
 };
 
-const withSavedPositions = (saved: any) =>
+const withSavedPositions = (saved: any, onboardingDismissed: boolean) =>
   Object.fromEntries(
     Object.entries(defaultLayouts).map(([breakpoint, items]: [string, any]) => {
       // Saved layouts can still hold widgets that were since removed.
@@ -93,12 +93,13 @@ const withSavedPositions = (saved: any) =>
       let rowHeight = 0;
       return [
         breakpoint,
-        items.map((item: any) => {
+        items.flatMap((item: any) => {
           const savedItem = savedItems.find((s: any) => s.i === item.i);
           if (savedItem) {
             const { x, y, w, h } = savedItem;
             return { ...item, x, y, w, h };
           }
+          if (onboardingDismissed && item.i === "GettingStarted") return [];
           if (nextX + item.w > gridCols[breakpoint]) {
             nextX = 0;
             nextY += rowHeight;
@@ -180,6 +181,11 @@ const compacted = (layouts: any, breakpoint: string) =>
     verticalCompactor.compact(layouts[breakpoint] ?? [], gridCols[breakpoint]),
   );
 
+const sameLayouts = (a: any, b: any) =>
+  Object.keys(defaultLayouts).every(
+    (breakpoint) => compacted(a, breakpoint) === compacted(b, breakpoint),
+  );
+
 const HomePage = () => {
   const [updateUserPreferences] = useUpdateUserPreferencesMutation();
 
@@ -196,6 +202,7 @@ const HomePage = () => {
     profile?.preferences?.["onboardingDismissed"] === true;
   const savedLayouts = withSavedPositions(
     (profile?.preferences as any)?.layouts,
+    onboardingDismissed,
   );
   const currentLayouts = onboardingDismissed
     ? withoutGettingStarted(savedLayouts)
@@ -203,26 +210,20 @@ const HomePage = () => {
   const expectedLayouts = onboardingDismissed
     ? defaultLayoutsWithoutGettingStarted
     : defaultLayouts;
-  const isDefaultLayout = Object.keys(defaultLayouts).every(
-    (breakpoint) =>
-      compacted(currentLayouts, breakpoint) ===
-      compacted(expectedLayouts, breakpoint),
-  );
+  const isDefaultLayout = sameLayouts(currentLayouts, expectedLayouts);
 
   const layoutChangeHandler = (_: any, allLayouts: any) => {
     // The grid also fires this on mount, which would save a layout nobody chose.
-    const changed = Object.entries(allLayouts).some(
-      ([breakpoint, items]: [string, any]) =>
-        geometry(items) !== geometry(currentLayouts[breakpoint]),
-    );
-    if (!changed) return;
-    updateUserPreferences({ layouts: allLayouts });
+    if (sameLayouts(allLayouts, currentLayouts)) return;
+    updateUserPreferences({
+      layouts: sameLayouts(allLayouts, expectedLayouts) ? null : allLayouts,
+    });
   };
 
   // The container must render unconditionally: the effect gives up if the node is missing.
   const { width, containerRef, mounted } = useContainerWidth();
 
-  const resetLayouts = () => updateUserPreferences({ layouts: defaultLayouts });
+  const resetLayouts = () => updateUserPreferences({ layouts: null });
 
   return (
     <>
