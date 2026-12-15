@@ -12,20 +12,14 @@ import useDebounced from "../hooks/useDebounced";
 import { GET } from "../API";
 
 const SEARCH_TYPES = [
-  "Sources",
-  "Candidates",
+  "Objects",
   "Source comments",
   "GCN Events",
   "GCN comments",
   "Users",
 ] as const;
 type SearchType = (typeof SEARCH_TYPES)[number];
-const DEFAULT_TYPES: SearchType[] = [
-  "Sources",
-  "Candidates",
-  "GCN Events",
-  "Users",
-];
+const DEFAULT_TYPES: SearchType[] = ["Objects", "GCN Events", "Users"];
 
 const useStyles = makeStyles()((theme) => ({
   root: {
@@ -93,7 +87,11 @@ const QuickSearchBar = () => {
   const cache = useRef<Record<string, any>>({});
 
   useEffect(() => {
-    const get = (searchType: SearchType, val: string, numPerPage: number) => {
+    const get = async (
+      searchType: SearchType,
+      val: string,
+      numPerPage: number,
+    ) => {
       if (searchType === "GCN Events") {
         return dispatch(
           GET(
@@ -102,21 +100,30 @@ const QuickSearchBar = () => {
           ),
         );
       }
-      if (searchType === "Sources") {
-        return dispatch(
-          GET(
-            `/api/sources?sourceID=${encodeURIComponent(val)}&pageNumber=1&numPerPage=${numPerPage}&includeComments=false&removeNested=true`,
-            "skyportal/FETCH_AUTOCOMPLETE_SOURCES",
+      if (searchType === "Objects") {
+        const [sourcesResponse, candidatesResponse]: any[] = await Promise.all([
+          dispatch(
+            GET(
+              `/api/sources?sourceID=${encodeURIComponent(val)}&pageNumber=1&numPerPage=${numPerPage}&includeComments=false&removeNested=true`,
+              "skyportal/FETCH_AUTOCOMPLETE_SOURCES",
+            ),
           ),
-        );
-      }
-      if (searchType === "Candidates") {
-        return dispatch(
-          GET(
-            `/api/candidates?objID=${encodeURIComponent(val)}&nameOnly=true&numPerPage=${numPerPage}`,
-            "skyportal/FETCH_AUTOCOMPLETE_CANDIDATES",
+          dispatch(
+            GET(
+              `/api/candidates?objID=${encodeURIComponent(val)}&nameOnly=true&numPerPage=${numPerPage}`,
+              "skyportal/FETCH_AUTOCOMPLETE_CANDIDATES",
+            ),
           ),
-        );
+        ]);
+        const sources: any[] = sourcesResponse?.data?.sources ?? [];
+        const candidates: any[] = candidatesResponse?.data?.candidates ?? [];
+        const sourceIds = new Set(sources.map(({ id }) => id));
+        return {
+          data: [
+            ...sources,
+            ...candidates.filter(({ id }) => !sourceIds.has(id)),
+          ],
+        };
       }
       if (searchType === "Source comments") {
         return dispatch(
@@ -147,13 +154,11 @@ const QuickSearchBar = () => {
 
     const toOptions = (searchType: SearchType, response: any) => {
       let matchingEntries: any = [];
-      if (searchType === "Sources") {
-        matchingEntries = response?.data?.sources;
-      } else if (searchType === "Candidates") {
-        matchingEntries = response?.data?.candidates;
-      } else if (searchType === "GCN Events") {
+      if (searchType === "GCN Events") {
         matchingEntries = response?.data?.events;
-      } else if (["Source comments", "GCN comments"].includes(searchType)) {
+      } else if (
+        ["Objects", "Source comments", "GCN comments"].includes(searchType)
+      ) {
         matchingEntries = response?.data;
       } else if (searchType === "Users") {
         matchingEntries = response?.data?.users;
@@ -176,7 +181,7 @@ const QuickSearchBar = () => {
               match_name,
             };
           }
-          if (searchType === "Sources") {
+          if (searchType === "Objects") {
             let name = matchingEntries[key].id;
             let match_name = matchingEntries[key].id;
             if (matchingEntries[key]?.tns_name?.length > 0) {
@@ -211,13 +216,6 @@ const QuickSearchBar = () => {
               id: matchingEntries[key].id,
               name,
               match_name,
-            };
-          }
-          if (searchType === "Candidates") {
-            return {
-              id: matchingEntries[key].id,
-              name: matchingEntries[key].id,
-              match_name: matchingEntries[key].id,
             };
           }
           if (searchType === "Source comments") {
@@ -280,15 +278,7 @@ const QuickSearchBar = () => {
       results[searchType] = cache.current[key];
       pending -= 1;
       setLoading(pending > 0);
-      const sourceIds = new Set(results.Sources?.map((option) => option.id));
-      setOptions(
-        types
-          .flatMap((t) => results[t] ?? [])
-          .filter(
-            (option) =>
-              option.type !== "Candidates" || !sourceIds.has(option.id),
-          ),
-      );
+      setOptions(types.flatMap((t) => results[t] ?? []));
       setOpen(true);
     });
     return () => {
@@ -306,7 +296,7 @@ const QuickSearchBar = () => {
   };
 
   const goToPage = (id: any, resourceType: string) => {
-    if (["Sources", "Source comments", "Candidates"].includes(resourceType)) {
+    if (["Objects", "Source comments"].includes(resourceType)) {
       navigate(`/source/${id}`);
     } else if (["GCN Events", "GCN comments"].includes(resourceType)) {
       navigate(`/gcn_events/${id}`);
