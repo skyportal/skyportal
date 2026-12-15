@@ -37,6 +37,34 @@ AUTOMATIC_USER_IDS = sa.select(User.id).where(
     or_(User.id == SYSTEM_USER_ID, User.is_bot.is_(True))
 )
 
+# Each automatic option and the main categories whose automatic items it shows.
+AUTOMATIC_OPTIONS = {
+    "includeAutomaticSaves": ("sources",),
+    "includeCommentsFromBots": ("comments",),
+    "includeAutomaticUploads": ("spectra", "photometry"),
+}
+
+
+def feed_selection(categories):
+    """Map newsFeed category preferences to the items shown for each category.
+
+    Values are "all", "human" or "automatic"; categories left out are not shown.
+    An automatic option adds its items to the ticked categories it goes with, and
+    shows them on their own when none of those is ticked.
+    """
+    selection = {}
+    for option, kinds in AUTOMATIC_OPTIONS.items():
+        include_automatic = categories.get(option, False)
+        ticked = [kind for kind in kinds if categories.get(kind, True)]
+        for kind in ticked:
+            selection[kind] = "all" if include_automatic else "human"
+        if include_automatic and not ticked:
+            for kind in kinds:
+                selection[kind] = "automatic"
+    if categories.get("classifications", True):
+        selection["classifications"] = "all"
+    return selection
+
 
 class NewsFeedHandler(BaseHandler):
     @auth_or_token
@@ -134,35 +162,38 @@ class NewsFeedHandler(BaseHandler):
             except ValueError as e:
                 return self.error(str(e))
 
+            def by_author(column, authors):
+                if authors == "human":
+                    return column.not_in(AUTOMATIC_USER_IDS)
+                if authors == "automatic":
+                    return column.in_(AUTOMATIC_USER_IDS)
+                return sa.true()
+
             def build_newest_stmt(
                 model,
                 window_days,
-                include_bot_comments,
+                authors,
                 include_ml_classifications,
-                include_automatic,
             ):
                 stmt = model.select(self.associated_user_object).options(
                     *loader_options.get(model, [])
                 )
-                if model == Source and not include_automatic:
-                    stmt = stmt.where(Source.saved_by_id.not_in(AUTOMATIC_USER_IDS))
-                elif model == Spectrum and not include_automatic:
-                    stmt = stmt.where(Spectrum.owner_id.not_in(AUTOMATIC_USER_IDS))
+                if model == Source:
+                    stmt = stmt.where(by_author(Source.saved_by_id, authors))
+                elif model == Spectrum:
+                    stmt = stmt.where(by_author(Spectrum.owner_id, authors))
                 elif model == Photometry:
                     stmt = stmt.where(
                         or_(
                             Photometry.followup_request_id.isnot(None),
                             Photometry.assignment_id.isnot(None),
-                        )
+                        ),
+                        by_author(Photometry.owner_id, authors),
                     )
-                    if not include_automatic:
-                        stmt = stmt.where(
-                            Photometry.owner_id.not_in(AUTOMATIC_USER_IDS)
-                        )
                 elif model == Comment:
                     stmt = stmt.where(Comment.channel.is_(None))
-                    if not include_bot_comments:
-                        stmt = stmt.where(Comment.bot.is_(False))
+                    if authors != "all":
+                        stmt = stmt.where(Comment.bot.is_(authors == "automatic"))
                     if not self.associated_user_object.is_admin:
                         stmt = stmt.where(
                             Comment.obj_id.in_(
@@ -222,9 +253,8 @@ class NewsFeedHandler(BaseHandler):
 
             async def fetch_newest(
                 model,
-                include_bot_comments=False,
+                authors="all",
                 include_ml_classifications=False,
-                include_automatic=False,
             ):
                 newest = []
                 windows = list(FEED_WINDOWS_DAYS)
@@ -233,9 +263,8 @@ class NewsFeedHandler(BaseHandler):
                     stmt = build_newest_stmt(
                         model,
                         window_days,
-                        include_bot_comments,
+                        authors,
                         include_ml_classifications,
-                        include_automatic,
                     )
                     fetch_result = await session.scalars(stmt)
                     newest = fetch_result.unique().all()
@@ -278,20 +307,12 @@ class NewsFeedHandler(BaseHandler):
                 full_name = f"{user.first_name or ''} {user.last_name or ''}".strip()
                 return full_name or user.username
 
+            selection = feed_selection(
+                preferences.get("newsFeed", {}).get("categories", {})
+            )
             news_feed_items = []
-            if (
-                preferences.get("newsFeed", {})
-                .get("categories", {})
-                .get("sources", True)
-            ):
-                include_automatic_saves = (
-                    preferences.get("newsFeed", {})
-                    .get("categories", {})
-                    .get("includeAutomaticSaves", False)
-                )
-                sources = await fetch_newest(
-                    Source, include_automatic=include_automatic_saves
-                )
+            if "sources" in selection:
+                sources = await fetch_newest(Source, selection["sources"])
                 for s in sources:
                     saver = s.saved_by
                     news_feed_items.append(
@@ -311,17 +332,8 @@ class NewsFeedHandler(BaseHandler):
                             "classification": latest_classification(s.obj_id),
                         }
                     )
-            if (
-                preferences.get("newsFeed", {})
-                .get("categories", {})
-                .get("comments", True)
-            ):
-                include_bot_comments = (
-                    preferences.get("newsFeed", {})
-                    .get("categories", {})
-                    .get("includeCommentsFromBots", False)
-                )
-                comments = await fetch_newest(Comment, include_bot_comments)
+            if "comments" in selection:
+                comments = await fetch_newest(Comment, selection["comments"])
                 # Add latest comments
                 news_feed_items.extend(
                     [
@@ -337,11 +349,7 @@ class NewsFeedHandler(BaseHandler):
                         for c in comments
                     ]
                 )
-            if (
-                preferences.get("newsFeed", {})
-                .get("categories", {})
-                .get("classifications", True)
-            ):
+            if "classifications" in selection:
                 classifications = await fetch_newest(Classification)
                 # Add latest classifications
                 news_feed_items.extend(
@@ -358,19 +366,8 @@ class NewsFeedHandler(BaseHandler):
                         for c in classifications
                     ]
                 )
-            include_automatic_uploads = (
-                preferences.get("newsFeed", {})
-                .get("categories", {})
-                .get("includeAutomaticUploads", False)
-            )
-            if (
-                preferences.get("newsFeed", {})
-                .get("categories", {})
-                .get("spectra", True)
-            ):
-                spectra = await fetch_newest(
-                    Spectrum, include_automatic=include_automatic_uploads
-                )
+            if "spectra" in selection:
+                spectra = await fetch_newest(Spectrum, selection["spectra"])
                 # Add latest spectra
                 news_feed_items.extend(
                     [
@@ -389,14 +386,8 @@ class NewsFeedHandler(BaseHandler):
                         for s in spectra
                     ]
                 )
-            if (
-                preferences.get("newsFeed", {})
-                .get("categories", {})
-                .get("photometry", True)
-            ):
-                photometry = await fetch_newest(
-                    Photometry, include_automatic=include_automatic_uploads
-                )
+            if "photometry" in selection:
+                photometry = await fetch_newest(Photometry, selection["photometry"])
                 # Add latest follow-up photometry
                 news_feed_items.extend(
                     [
