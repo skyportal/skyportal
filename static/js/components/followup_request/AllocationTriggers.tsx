@@ -38,6 +38,7 @@ import EventInfoRow from "../gcn/EventInfoRow";
 import {
   allocationTriggerState,
   followupTriggerCounts,
+  sortInstrumentNames,
   type FollowupTriggerRequest,
 } from "./allocationTriggerState";
 
@@ -300,27 +301,29 @@ const AllocationTriggers = ({
           name: sourceId ? "source_triggers-chips" : "gcn_triggers-chips",
         } as any)}
       >
-        {Object.keys(filtered_instruments_triggered).map((instrument) => (
-          <StateChip
-            state={filtered_instruments_triggered[instrument].triggered}
-            label={instrument}
-            key={instrument}
-            id={`${instrument}_${filtered_instruments_triggered[instrument].triggered}`}
-            clickable={Boolean(permission || sourceId)}
-            onClick={() => {
-              if (permission || sourceId) {
-                setSelectedInstrument(instrument);
-              } else {
-                dispatch(
-                  showNotification(
-                    "You do not have permission to edit this GCN event allocation triggers",
-                    "error",
-                  ),
-                );
-              }
-            }}
-          />
-        ))}
+        {sortInstrumentNames(Object.keys(filtered_instruments_triggered)).map(
+          (instrument) => (
+            <StateChip
+              state={filtered_instruments_triggered[instrument].triggered}
+              label={instrument}
+              key={instrument}
+              id={`${instrument}_${filtered_instruments_triggered[instrument].triggered}`}
+              clickable={Boolean(permission || sourceId)}
+              onClick={() => {
+                if (permission || sourceId) {
+                  setSelectedInstrument(instrument);
+                } else {
+                  dispatch(
+                    showNotification(
+                      "You do not have permission to edit this GCN event allocation triggers",
+                      "error",
+                    ),
+                  );
+                }
+              }}
+            />
+          ),
+        )}
       </Box>
       <Dialog
         open={selectedAllocations.length > 0}

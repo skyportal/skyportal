@@ -43,3 +43,13 @@ export function allocationTriggerState(
   if (followupCount > 0 || manual === true) return "triggered";
   return manual === false ? "passed" : "not_set";
 }
+
+const instrumentCollator = new Intl.Collator("en", {
+  numeric: true,
+  sensitivity: "base",
+});
+
+// Case-insensitive, comparing digit runs as numbers so "GHTS 2" precedes "GHTS 10".
+export function sortInstrumentNames(names: string[]) {
+  return [...names].sort(instrumentCollator.compare);
+}
