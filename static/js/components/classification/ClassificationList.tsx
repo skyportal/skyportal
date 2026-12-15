@@ -119,9 +119,15 @@ const ClassificationList = ({ obj }: ClassificationListProps) => {
       groups,
       obj_id,
       edits,
+      sync_marker,
     }: any,
     index: number,
   ) => {
+    // Marker: "<sender_url>|<author>|<kind>|<local_id>"
+    const syncParts: string[] | null =
+      sync_marker && sync_marker.split("|").length === 4
+        ? sync_marker.split("|")
+        : null;
     const fromLinkedObj = obj_id && obj.id && obj_id !== obj.id;
     const taxname =
       taxonomyList.find((t: any) => t.id === taxonomy_id)?.name ??
@@ -164,7 +170,13 @@ const ClassificationList = ({ obj }: ClassificationListProps) => {
                 "& > span + span::before": { content: '" · "' },
               }}
             >
-              <span>{author_name}</span>
+              {syncParts ? (
+                <Tooltip title={`Sync copy from ${syncParts[0]}`}>
+                  <span>{`${syncParts[1]} @ ${syncParts[0]}`}</span>
+                </Tooltip>
+              ) : (
+                <span>{author_name}</span>
+              )}
               <span>{dayjs().to(dayjs.utc(`${created_at}Z`))}</span>
               <span>{taxname}</span>
               {edits?.length > 0 && (

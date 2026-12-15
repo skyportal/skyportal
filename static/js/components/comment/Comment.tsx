@@ -92,7 +92,18 @@ interface CommentProps {
   shiftID?: number | null;
   compact?: boolean;
   versionSwitch?: ReactNode;
+  sync_marker?: string | null;
 }
+
+// Marker format: "<sender_url>|<author>|<kind>|<local_id>"
+const parseSyncMarker = (
+  marker?: string | null,
+): { senderUrl: string; author: string } | null => {
+  if (!marker) return null;
+  const parts = marker.split("|");
+  if (parts.length !== 4) return null;
+  return { senderUrl: parts[0]!, author: parts[1]! };
+};
 
 const Comment = ({
   resourceType = "sources",
@@ -114,7 +125,9 @@ const Comment = ({
   shiftID = null,
   compact = false,
   versionSwitch = null,
+  sync_marker = null,
 }: CommentProps) => {
+  const syncOrigin = parseSyncMarker(sync_marker);
   const [editing, setEditing] = useState(false);
   const [menuAnchor, setMenuAnchor] = useState<HTMLElement | null>(null);
   const { data: streams } = useGetStreamsQuery(undefined, {
@@ -287,7 +300,13 @@ const Comment = ({
               color: bot ? "text.secondary" : "text.primary",
             }}
           >
-            {bot ? (
+            {syncOrigin ? (
+              <Tooltip title={`Sync copy from ${syncOrigin.senderUrl}`}>
+                <Box component="span">
+                  {syncOrigin.author} @ {syncOrigin.senderUrl}
+                </Box>
+              </Tooltip>
+            ) : bot ? (
               `Bot message (${author["username"]})`
             ) : author["id"] ? (
               <Link

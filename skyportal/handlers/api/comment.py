@@ -46,6 +46,15 @@ from ...utils.fits_display import get_fits_preview
 from ...utils.notifications import wants_in_app
 from ...utils.parse import get_page_and_n_per_page, mentioned_usernames
 from ...utils.sizeof import SIZE_WARNING_THRESHOLD, sizeof
+from ...utils.sync_marker import (
+    SyncMarkerRefused,
+    assert_marker_scoped_to_link,
+    expect_marker_kind,
+    refuse_own_marker,
+    reject_edit_on_copy,
+    require_bot_for_marker,
+    resolve_sync_bot_link,
+)
 from ..base import BaseHandler
 
 AssociatedResourceType = Annotated[
@@ -411,9 +420,34 @@ class CommentHandler(BaseHandler):
         author_id = self.associated_user_object.id
         author_username = self.associated_user_object.username
         is_bot_request = isinstance(self.current_user, Token)
+        marker = body.sync_marker
 
         async with self.AsyncSession() as session:
             try:
+                sync_bot_link = None
+                if marker is not None:
+                    # source comments only; sync bot auth; refuse own marker (loop guard).
+                    if associated_resource_type.lower() != "sources":
+                        return self.error(
+                            "sync_marker is only accepted on comments on sources."
+                        )
+                    if body.public_text is not None:
+                        return self.error(
+                            "sync_marker is not accepted alongside public_text; "
+                            "the sender should post private and public copies "
+                            "as separate requests."
+                        )
+                    sync_bot_link = await resolve_sync_bot_link(
+                        session, self.current_user
+                    )
+                    try:
+                        require_bot_for_marker(marker, sync_bot_link)
+                        refuse_own_marker(marker)
+                        expect_marker_kind(marker, "comment")
+                        assert_marker_scoped_to_link(marker, sync_bot_link)
+                    except SyncMarkerRefused as exc:
+                        return self.error(str(exc))
+
                 group_ids = body.group_ids
                 if not isinstance(group_ids, list) or len(group_ids) == 0:
                     public_group = await session.scalar(
@@ -471,7 +505,20 @@ class CommentHandler(BaseHandler):
 
                 if associated_resource_type.lower() == "sources":
                     obj_id = resource_id
-                    if is_bot_request:
+                    if marker is not None:
+                        # Marker is the dedup key for sync copies; skip the bot content check.
+                        existing = await session.scalar(
+                            sa.select(Comment).where(Comment.sync_marker == marker)
+                        )
+                        if existing is not None:
+                            existing.text = comment_text
+                            existing.channel = channel
+                            existing.stream_ids = stream_ids
+                            existing.hidden_stream_ids = hidden_stream_ids
+                            existing.attachment_bytes = attachment_bytes
+                            existing.attachment_name = attachment_name
+                            comment = existing
+                    elif is_bot_request:
                         existing_result = await session.scalars(
                             Comment.select(session.user_or_token)
                             .options(selectinload(Comment.groups))
@@ -511,6 +558,7 @@ class CommentHandler(BaseHandler):
                             groups=groups,
                             bot=is_bot_request,
                             origin=body.origin,
+                            sync_marker=marker,
                         )
                 elif associated_resource_type.lower() == "spectra":
                     try:
@@ -699,7 +747,10 @@ class CommentHandler(BaseHandler):
                         f'Unknown resource type "{associated_resource_type}".'
                     )
 
-                if existing is not None:
+                if existing is not None and marker is None:
+                    # Bot content-dedup shortcut: an identical comment already
+                    # exists, no new write. The marker path falls through to
+                    # commit so attribute updates on the existing row persist.
                     return self.success(
                         data={
                             "comment_id": existing.id,
@@ -756,8 +807,9 @@ class CommentHandler(BaseHandler):
                         f'Unknown resource type "{associated_resource_type}".'
                     )
 
-                users_mentioned_in_comment = await users_mentioned(
-                    comment_text, session
+                # Skip mentions on sync copies (sender-side handles).
+                users_mentioned_in_comment = (
+                    [] if marker else await users_mentioned(comment_text, session)
                 )
                 if users_mentioned_in_comment:
                     for user_mentioned in users_mentioned_in_comment:
@@ -772,8 +824,8 @@ class CommentHandler(BaseHandler):
                             )
                         )
 
-                users_mentioned_in_instrument_comment = await instruments_mentioned(
-                    comment_text, session
+                users_mentioned_in_instrument_comment = (
+                    [] if marker else await instruments_mentioned(comment_text, session)
                 )
                 if users_mentioned_in_instrument_comment:
                     for user_mentioned in users_mentioned_in_instrument_comment:
@@ -918,6 +970,13 @@ class CommentHandler(BaseHandler):
                     return self.error(
                         "Could not find any accessible comments.", status=403
                     )
+                # Block edits on copies except from the owner's own bot.
+                if table is Comment and c.sync_marker is not None:
+                    bot_link = await resolve_sync_bot_link(session, self.current_user)
+                    try:
+                        reject_edit_on_copy(c.sync_marker, "edit", bot_link)
+                    except SyncMarkerRefused as exc:
+                        return self.error(str(exc), status=403)
                 comment_resource_id_str = str(getattr(c, resource_id_col))
 
                 data = body.model_dump(exclude_unset=True)
@@ -1056,6 +1115,12 @@ class CommentHandler(BaseHandler):
             )
             if c is None:
                 return self.error("Could not find any accessible comments.", status=403)
+            if table is Comment and c.sync_marker is not None:
+                bot_link = await resolve_sync_bot_link(session, self.current_user)
+                try:
+                    reject_edit_on_copy(c.sync_marker, "delete", bot_link)
+                except SyncMarkerRefused as exc:
+                    return self.error(str(exc), status=403)
             comment_resource_id_str = str(getattr(c, resource_id_col))
 
             # Resolve push-refresh targets BEFORE deletion using async lookups
@@ -1428,7 +1493,12 @@ class CommentChannelHandler(BaseHandler):
             if not comment_ids:
                 return self.error("Invalid channel")
 
-            await session.execute(sa.delete(table).where(table.id.in_(comment_ids)))
+            # Sync copies are owned remotely; keep them, delete the rest.
+            delete_stmt = sa.delete(table).where(table.id.in_(comment_ids))
+            if table is Comment:
+                delete_stmt = delete_stmt.where(Comment.sync_marker.is_(None))
+
+            await session.execute(delete_stmt)
             await session.commit()
 
             await self._push_refresh(session, associated_resource_type, coerced)

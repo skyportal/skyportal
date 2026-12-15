@@ -51,6 +51,7 @@ from ...models import (
     Obj,
     PhotometricSeries,
     Photometry,
+    PhotometrySyncCopy,
     PhotStat,
     Stream,
     StreamPhotometry,
@@ -69,6 +70,15 @@ from ...utils.data_access import default_extra_share_group_ids
 from ...utils.extinction import calculate_extinction, deredden_flux
 from ...utils.naive_datetime import utcnow_naive
 from ...utils.parse import str_to_bool
+from ...utils.sync_marker import (
+    SyncMarkerRefused,
+    assert_marker_scoped_to_link,
+    expect_marker_kind,
+    refuse_own_marker,
+    reject_edit_on_copy,
+    require_bot_for_marker,
+    resolve_sync_bot_link,
+)
 from ..base import BaseHandler, format_doc
 from .photometry_validation import USE_PHOTOMETRY_VALIDATION
 
@@ -1361,6 +1371,7 @@ async def insert_new_photometry_data(
     validate=True,
     refresh=False,
     duplicates=None,
+    sync_marker=None,
 ):
     # validate=True ⇒ ON CONFLICT DO NOTHING + raise if any row conflicted
     # (preserves the user-visible "duplicates already exist" error path).
@@ -1586,6 +1597,13 @@ async def insert_new_photometry_data(
             phot_stat_by_obj[obj_id].full_update(phot_by_obj.get(obj_id, []))
         for p in all_phot:
             session.expunge(p)
+    # Same transaction as the point; ON CONFLICT makes retries idempotent.
+    if sync_marker is not None and ids:
+        await session.execute(
+            pg_insert(PhotometrySyncCopy.__table__)
+            .values(photometry_id=ids[0], sync_marker=sync_marker)
+            .on_conflict_do_nothing(index_elements=["photometry_id"])
+        )
     await session.commit()
 
     if refresh:
@@ -1951,8 +1969,19 @@ class PhotometryHandler(BaseHandler):
         query = self.parse_query(PhotometryPostQuery)
         body = self.parse_body(PhotometryPostBody)
         refresh = query.refresh
+        marker = body.sync_marker
 
         async with self.AsyncSession() as session:
+            if marker is not None:
+                bot_link = await resolve_sync_bot_link(session, self.current_user)
+                try:
+                    require_bot_for_marker(marker, bot_link)
+                    refuse_own_marker(marker)
+                    expect_marker_kind(marker, "photometry")
+                    assert_marker_scoped_to_link(marker, bot_link)
+                except SyncMarkerRefused as exc:
+                    return self.error(str(exc))
+
             try:
                 group_ids = await get_group_ids(
                     body.model_dump(exclude_unset=True),
@@ -1971,8 +2000,12 @@ class PhotometryHandler(BaseHandler):
                 return self.error(e.args[0])
 
             try:
+                body_dict = body.model_dump(exclude_unset=True)
+                # The marshmallow photometry schemas reject unknown fields;
+                # sync_marker is carried through the handler, not down the schema.
+                body_dict.pop("sync_marker", None)
                 df, instrument_cache = await standardize_photometry_data(
-                    body.model_dump(exclude_unset=True), session
+                    body_dict, session
                 )
             except (ValidationError, RuntimeError) as e:
                 return self.error(e.args[0])
@@ -1982,6 +2015,27 @@ class PhotometryHandler(BaseHandler):
                     f"Maximum number of photometry rows to post exceeded: {len(df.index)} > {MAX_NUMBER_ROWS}. "
                     "Please break up the data into smaller sets and try again"
                 )
+
+            if marker is not None and len(df.index) != 1:
+                return self.error(
+                    "sync_marker requires exactly one photometry row per request."
+                )
+
+            if marker is not None:
+                # Lookup by marker: if the side table already has a row, the
+                # linked Photometry is the copy to update in place.
+                existing_copy = await session.scalar(
+                    sa.select(PhotometrySyncCopy).where(
+                        PhotometrySyncCopy.sync_marker == marker
+                    )
+                )
+                if existing_copy is not None:
+                    return self.success(
+                        data={
+                            "ids": [existing_copy.photometry_id],
+                            "upload_id": None,
+                        }
+                    )
 
             obj_id = df["obj_id"].unique()[0]
             username = self.associated_user_object.username
@@ -1998,6 +2052,7 @@ class PhotometryHandler(BaseHandler):
                     self.associated_user_object,
                     session,
                     refresh=refresh,
+                    sync_marker=marker,
                 )
             except Exception as e:
                 await session.rollback()
@@ -2112,8 +2167,21 @@ class PhotometryHandler(BaseHandler):
                 # single-row INSERT per duplicate).
                 new_group_photometry = []
                 new_stream_photometry = []
+                # Sync copies keep their content but still gain uploader groups/streams.
+                dup_copy_ids = set(
+                    (
+                        await session.scalars(
+                            sa.select(PhotometrySyncCopy.photometry_id).where(
+                                PhotometrySyncCopy.photometry_id.in_(
+                                    [d.id for _, d in duplicated_photometry]
+                                )
+                            )
+                        )
+                    ).all()
+                )
                 for df_index, duplicate in duplicated_photometry:
                     id_map[df_index] = duplicate.id
+                    is_copy = duplicate.id in dup_copy_ids
                     duplicate_group_ids = {g.id for g in duplicate.groups}
                     duplicate_stream_ids = {s.id for s in duplicate.streams}
 
@@ -2146,7 +2214,7 @@ class PhotometryHandler(BaseHandler):
                     # Matched on the full dedup index, so this is one identified
                     # row and refreshing its altdata cannot land on a different
                     # measurement -- no origin needed, unlike the flux overwrite.
-                    if duplicate.id in altdata_updatable_ids:
+                    if not is_copy and duplicate.id in altdata_updatable_ids:
                         posted = df.loc[df_index].get("altdata")
                         if isinstance(posted, dict) and posted:
                             # Rows written by the flux overwrite below hold a JSON
@@ -2168,7 +2236,8 @@ class PhotometryHandler(BaseHandler):
                     # update duplicate's flux and fluxerr if we are ignoring flux deduplication
                     # and both the duplicate and the new datapoint have origins that are not None, '', 'nan', or 'null'
                     if (
-                        "origin" in df.columns
+                        not is_copy
+                        and "origin" in df.columns
                         and ignore_flux
                         and overwrite_flux
                         and str(duplicate.origin).strip().lower()
@@ -2401,6 +2470,18 @@ class PhotometryHandler(BaseHandler):
                     f"Cannot find photometry point with ID: {photometry_id}."
                 )
 
+            copy_marker = await session.scalar(
+                sa.select(PhotometrySyncCopy.sync_marker).where(
+                    PhotometrySyncCopy.photometry_id == photometry_id
+                )
+            )
+            if copy_marker:
+                bot_link = await resolve_sync_bot_link(session, self.current_user)
+                try:
+                    reject_edit_on_copy(copy_marker, "edit", bot_link)
+                except SyncMarkerRefused as exc:
+                    return self.error(str(exc), status=403)
+
             original_user_data = copy.deepcopy(data)
 
             # PhotometryFlux/PhotometryMag accept null flux/mag/magerr (a
@@ -2584,6 +2665,18 @@ class PhotometryHandler(BaseHandler):
                 return self.error(
                     f"Cannot find photometry point with ID: {photometry_id}."
                 )
+
+            copy_marker = await session.scalar(
+                sa.select(PhotometrySyncCopy.sync_marker).where(
+                    PhotometrySyncCopy.photometry_id == photometry_id
+                )
+            )
+            if copy_marker:
+                bot_link = await resolve_sync_bot_link(session, self.current_user)
+                try:
+                    reject_edit_on_copy(copy_marker, "delete", bot_link)
+                except SyncMarkerRefused as exc:
+                    return self.error(str(exc), status=403)
 
             obj_id = photometry.obj_id
 
@@ -2861,6 +2954,25 @@ class ObjPhotometryHandler(BaseHandler):
             if n == 0:
                 return self.error("Invalid object id.")
 
+            # Sync copies are owned remotely; drop them and delete the rest.
+            # Join on obj_id to avoid Postgres' 65535-parameter IN-list limit.
+            copy_ids = set(
+                (
+                    await session.scalars(
+                        sa.select(PhotometrySyncCopy.photometry_id)
+                        .join(
+                            Photometry,
+                            Photometry.id == PhotometrySyncCopy.photometry_id,
+                        )
+                        .where(Photometry.obj_id == obj_id)
+                    )
+                ).all()
+            )
+            photometry_to_delete = [
+                p for p in photometry_to_delete if p.id not in copy_ids
+            ]
+            n = len(photometry_to_delete)
+
             for phot in photometry_to_delete:
                 await session.delete(phot)
 
@@ -2923,6 +3035,25 @@ class BulkDeletePhotometryHandler(BaseHandler):
             n = len(photometry_to_delete)
             if n == 0:
                 return self.error("Invalid bulk upload id.")
+
+            # Sync copies are owned remotely; drop them and delete the rest.
+            # Join on upload_id to avoid Postgres' 65535-parameter IN-list limit.
+            copy_ids = set(
+                (
+                    await session.scalars(
+                        sa.select(PhotometrySyncCopy.photometry_id)
+                        .join(
+                            Photometry,
+                            Photometry.id == PhotometrySyncCopy.photometry_id,
+                        )
+                        .where(Photometry.upload_id == upload_id)
+                    )
+                ).all()
+            )
+            photometry_to_delete = [
+                p for p in photometry_to_delete if p.id not in copy_ids
+            ]
+            n = len(photometry_to_delete)
 
             for phot in photometry_to_delete:
                 await session.delete(phot)

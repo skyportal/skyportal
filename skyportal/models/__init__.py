@@ -46,6 +46,7 @@ from .peer_instance import *
 from .phot_stat import *
 from .photometric_series import *
 from .photometry import *
+from .photometry_sync_copy import *
 from .photometry_validation import *
 from .priority_score import *
 from .public_pages.public_release import *
@@ -72,6 +73,7 @@ from .stream import *
 from .summary_embedding import *
 from .super_obj import *
 from .survey_efficiency import *
+from .sync_copy import *
 from .tag import *
 from .taxonomy import *
 from .team import *

@@ -5,7 +5,15 @@ from sqlalchemy.orm import selectinload
 
 from baselayer.app.access import permissions
 
-from ...models import Group, GroupPhotometry, GroupUser, Obj, Photometry, Spectrum
+from ...models import (
+    Group,
+    GroupPhotometry,
+    GroupUser,
+    Obj,
+    Photometry,
+    PhotometrySyncCopy,
+    Spectrum,
+)
 from ..base import BaseHandler
 
 
@@ -81,6 +89,20 @@ class SharingHandler(BaseHandler):
 
                 if len(invalid_phot_ids) > 0:
                     return self.error(f"Invalid photometry IDs: {invalid_phot_ids}.")
+
+                # Refuse to share sync copies with other local groups
+                copy_markers = (
+                    await session.scalars(
+                        sa.select(PhotometrySyncCopy.photometry_id).where(
+                            PhotometrySyncCopy.photometry_id.in_(valid_phot_ids)
+                        )
+                    )
+                ).all()
+                if copy_markers:
+                    return self.error(
+                        f"Cannot share sync copies with other local groups: "
+                        f"photometry IDs {sorted(copy_markers)} are copies."
+                    )
 
                 # `can_share_photometry` only lets a user widen access within
                 # their own collaborations, so re-sharing someone else's point

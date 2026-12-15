@@ -94,6 +94,14 @@ class CommentPostBody(BaseModel):
         default=None,
         description="Optional workflow that created the comment.",
     )
+    sync_marker: str | None = Field(
+        default=None,
+        description=(
+            "Origin marker of the form '<sender_url>|<author>|comment|<local_id>' "
+            "when this comment is a copy pushed by a group sync bot. Only sync "
+            "bots may post with a sync_marker."
+        ),
+    )
 
 
 class CommentPostResponse(BaseModel):
