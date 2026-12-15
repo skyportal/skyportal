@@ -140,6 +140,7 @@ import {
 } from "../../ducks/brokers";
 import SourceHost from "./SourceHost";
 import { astrometryFromAnnotations } from "./epochAstrometry";
+import { readXrayDataset } from "./xrayPhotometry";
 import FieldLabel from "./FieldLabel";
 import { SourceCatalogMatches } from "../spatial_catalog/CatalogSearch";
 import softButtonsSx from "../softButtons";
@@ -433,6 +434,16 @@ const SourceContent = ({ source }: SourceContentProps) => {
     () => astrometryFromAnnotations(source.id, source.annotations ?? []),
     [source.id, source.annotations],
   );
+  const xrayDatasets = useMemo(
+    () =>
+      (source.annotations ?? []).flatMap(
+        ({ obj_id, origin, data }: Record<string, unknown>) =>
+          obj_id === source.id ? (readXrayDataset(origin, data) ?? []) : [],
+      ),
+    [source.id, source.annotations],
+  );
+  const canUploadXray =
+    !isReadOnly && Boolean(currentUser?.permissions?.includes("Annotate"));
   const closePhotometryTable = useCallback(() => setShowPhotometry(false), []);
   const [rightPanelVisible, setRightPanelVisible] = useState(true);
   const [analysisDialogOpen, setAnalysisDialogOpen] = useState(false);
@@ -1525,16 +1536,17 @@ const SourceContent = ({ source }: SourceContentProps) => {
               </Grid>
             </AccordionDetails>
           </Accordion>
-          <XrayPhotometryPanel
-            key={source.id}
-            sourceId={source.id}
-            annotations={source.annotations ?? []}
-            canUpload={
-              !isReadOnly &&
-              Boolean(currentUser?.permissions?.includes("Annotate"))
-            }
-          />
         </Grid>
+        {(canUploadXray || xrayDatasets.length > 0) && (
+          <Grid size={12} sx={{ order: { xs: 4, md: 6 } }}>
+            <XrayPhotometryPanel
+              key={source.id}
+              sourceId={source.id}
+              datasets={xrayDatasets}
+              canUpload={canUploadXray}
+            />
+          </Grid>
+        )}
         {epochAstrometry.length > 0 && (
           <Grid size={12} sx={{ order: { xs: 4, md: 6 } }}>
             <Suspense fallback={<CircularProgress size={24} />}>
