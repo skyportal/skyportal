@@ -187,17 +187,17 @@ def test_candidate_name_only_search(
     )
     assert status == 200
 
-    # nameOnly autocomplete (toolbar quick-search): a prefix of the obj_id
+    # nameOnly autocomplete (toolbar quick-search): any part of the obj_id
     # returns the candidate's obj_id.
     status, data = api(
         "GET",
-        f"candidates?objID={obj_id[:8]}&nameOnly=true&numPerPage=25",
+        f"candidates?objID={obj_id[4:]}&nameOnly=true&numPerPage=25",
         token=view_only_token,
     )
     assert status == 200
     assert obj_id in [c["id"] for c in data["data"]["candidates"]]
 
-    # a non-matching prefix does not return it
+    # a non-matching name does not return it
     status, data = api(
         "GET",
         "candidates?objID=zzz-no-such-candidate&nameOnly=true",
