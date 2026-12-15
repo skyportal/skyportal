@@ -1,13 +1,10 @@
 import { type ReactNode, useState } from "react";
 import { useParams } from "react-router-dom";
 
-import ExpandMoreIcon from "@mui/icons-material/ExpandMore";
 import Alert from "@mui/material/Alert";
 import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
-import Collapse from "@mui/material/Collapse";
 import Typography from "@mui/material/Typography";
-import { alpha } from "@mui/material/styles";
 
 import { useCommentPanel } from "../../contexts/CommentPanelContext";
 import { AssistantProposal } from "../../ducks/assistant";
@@ -18,14 +15,8 @@ import {
 import { decompilePipeline } from "../../utils/mongoPipelineDecompiler";
 import LasairFilterProposal from "../broker/lasair/LasairFilterProposal";
 import NewFilterDialog from "../filter/NewFilterDialog";
-import {
-  cardNoteSx,
-  cardSx,
-  cardTitleSx,
-  chevronSx,
-  linkButtonSx,
-  pillButtonSx,
-} from "./chatStyles";
+import AssistantPipeline from "./AssistantPipeline";
+import { cardNoteSx, cardSx, cardTitleSx, pillButtonSx } from "./chatStyles";
 
 const matchCount = (summary: string) => {
   try {
@@ -61,7 +52,6 @@ const ProposalCard = ({
   proposal,
   children,
 }: AssistantFilterProposalProps & { children: ReactNode }) => {
-  const [showPipeline, setShowPipeline] = useState(false);
   const count = matchCount(proposal.preview?.summary ?? "");
   return (
     <Box sx={cardSx}>
@@ -73,32 +63,7 @@ const ProposalCard = ({
             : `Matched ${count.toLocaleString()} alerts in the previewed window.`}
         </Typography>
       </Box>
-      <Box
-        component="button"
-        type="button"
-        aria-expanded={showPipeline}
-        onClick={() => setShowPipeline(!showPipeline)}
-        sx={linkButtonSx}
-      >
-        Pipeline
-        <ExpandMoreIcon sx={chevronSx(showPipeline)} />
-      </Box>
-      <Collapse in={showPipeline} unmountOnExit sx={{ alignSelf: "stretch" }}>
-        <Box
-          component="pre"
-          sx={(theme) => ({
-            margin: 0,
-            padding: "0.5rem 0.65rem",
-            maxHeight: "12rem",
-            overflow: "auto",
-            fontSize: "0.7rem",
-            borderRadius: "8px",
-            backgroundColor: alpha(theme.palette.text.primary, 0.05),
-          })}
-        >
-          {JSON.stringify(proposal.pipeline, null, 2)}
-        </Box>
-      </Collapse>
+      <AssistantPipeline label="Pipeline" pipeline={proposal.pipeline} />
       {children}
     </Box>
   );

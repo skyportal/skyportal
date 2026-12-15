@@ -315,14 +315,29 @@ def test_replayed_tool_call_ids_suit_every_chat_template():
 
 
 def test_a_long_replayed_argument_is_shortened_and_still_json():
-    pipeline = [{"$match": {f"candidate.f{i}": i}} for i in range(200)]
-    call = {**GROUPS_CALL, "arguments": {"pipeline": pipeline, "broker_id": 1}}
+    call = {**GROUPS_CALL, "arguments": {"name": "x" * 900, "broker_id": 1}}
     messages = build_messages(
         [_message("q"), _answered("a", [call]), _message("q2")], 40
     )
     arguments = json.loads(messages[2]["tool_calls"][0]["function"]["arguments"])
     assert arguments["broker_id"] == 1
-    assert len(arguments["pipeline"]) < 400
+    assert len(arguments["name"]) < 400
+
+
+def test_only_the_newest_filters_are_replayed_whole():
+    pipeline = [{"$match": {f"candidate.f{i}": i}} for i in range(250)]
+    call = {**GROUPS_CALL, "arguments": {"pipeline": pipeline}}
+    messages = build_messages(
+        [_message("q"), _answered("a", [call]), _message("q2")] * 3, 40
+    )
+    replayed = [
+        json.loads(call["function"]["arguments"])["pipeline"]
+        for m in messages
+        if m.get("tool_calls")
+        for call in m["tool_calls"]
+    ]
+    assert len(replayed[0]) < 400
+    assert replayed[1:] == [pipeline, pipeline]
 
 
 def test_a_trailing_answer_and_its_tools_are_not_sent():
