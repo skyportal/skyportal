@@ -21,6 +21,7 @@ from ....models import (
     FollowupRequest,
     Galaxy,
     GcnEventObj,
+    Instrument,
     Obj,
     ObjToSuperObj,
     ObservingRun,
@@ -829,4 +830,42 @@ class ScanReportItemHandler(BaseHandler):
                     ScanReportItem.scan_report_id == report_id
                 )
             )
-            return self.success(data=result.unique().all())
+            items = [item.to_dict() for item in result.unique().all()]
+
+            with_spectra = [
+                item for item in items if (item["data"] or {}).get("spectra")
+            ]
+            # The snapshot holds what the author could read, not what the reader can.
+            readable = {
+                (obj_id, instrument, observed_at.isoformat())
+                for obj_id, instrument, observed_at in await session.execute(
+                    Spectrum.select(
+                        session.user_or_token,
+                        columns=[
+                            Spectrum.obj_id,
+                            Instrument.name,
+                            Spectrum.observed_at,
+                        ],
+                    )
+                    .join(Instrument, Instrument.id == Spectrum.instrument_id)
+                    .where(
+                        Spectrum.obj_id.in_({item["obj_id"] for item in with_spectra})
+                    )
+                )
+            }
+            for item in with_spectra:
+                item["data"] = {
+                    **item["data"],
+                    "spectra": [
+                        spectrum
+                        for spectrum in item["data"]["spectra"]
+                        if (
+                            item["obj_id"],
+                            spectrum["instrument"],
+                            spectrum["observed_at"],
+                        )
+                        in readable
+                    ]
+                    or None,
+                }
+            return self.success(data=items)
