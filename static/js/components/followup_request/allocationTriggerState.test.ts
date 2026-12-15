@@ -3,6 +3,7 @@ import { describe, expect, it } from "bun:test";
 import {
   allocationTriggerState,
   followupTriggerCounts,
+  sortInstrumentNames,
 } from "./allocationTriggerState";
 
 describe("source allocation triggers", () => {
@@ -55,5 +56,33 @@ describe("source allocation triggers", () => {
     expect(allocationTriggerState(false, 0)).toBe("passed");
     expect(allocationTriggerState(true, 0)).toBe("triggered");
     expect(allocationTriggerState(undefined, 0)).toBe("not_set");
+  });
+});
+
+describe("allocation trigger chips", () => {
+  it("orders instruments alphabetically, ignoring case, with numbers in order", () => {
+    const names = [
+      "ZTF",
+      "ACIS",
+      "Wendelstein 3KK",
+      "sedm",
+      "SEDM-FTW",
+      "WINTER",
+      "TAROT/TRE",
+      "GHTS 10",
+      "GHTS 2",
+    ];
+    expect(sortInstrumentNames(names)).toEqual([
+      "ACIS",
+      "GHTS 2",
+      "GHTS 10",
+      "sedm",
+      "SEDM-FTW",
+      "TAROT/TRE",
+      "Wendelstein 3KK",
+      "WINTER",
+      "ZTF",
+    ]);
+    expect(names[0]).toBe("ZTF");
   });
 });
