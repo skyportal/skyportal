@@ -1,7 +1,7 @@
 """group sync copy marker
 
 Revision ID: c71a5e2d9b8f
-Revises: c1e4a7b92f58
+Revises: b3e8f1c2d4a6
 Create Date: 2026-12-08 18:00:00.000000
 
 """
@@ -11,7 +11,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision = "c71a5e2d9b8f"
-down_revision = "c1e4a7b92f58"
+down_revision = "b3e8f1c2d4a6"
 branch_labels = None
 depends_on = None
 
