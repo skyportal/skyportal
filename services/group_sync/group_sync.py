@@ -10,6 +10,7 @@ from threading import Thread
 import requests
 import sqlalchemy as sa
 from skyportal_py_models.peer_instances import normalize_peer_url
+from sqlalchemy.exc import IntegrityError
 
 from baselayer.app.env import load_env
 from baselayer.app.models import init_db, session_context_id
@@ -107,7 +108,15 @@ def _mark_failed(session, row_id, error, attempts):
     row.attempts = attempts
     row.last_error = (error or "")[:2000]
     row.next_attempt_at = utcnow_naive() + timedelta(seconds=_backoff_for(attempts))
-    session.commit()
+    try:
+        session.commit()
+    except IntegrityError:
+        # A newer pending row for this record+action already exists: it carries
+        # the latest content, so this failed sending row is stale. Drop it.
+        session.rollback()
+        session.execute(sa.delete(SyncQueue).where(SyncQueue.id == row_id))
+        session.commit()
+        log(f"sync_queue row {row_id} superseded by a newer pending row; dropped")
 
 
 def _delete_row(session, row_id):
@@ -151,10 +160,12 @@ def _deliver_comment(session, row):
         raise RuntimeError(f"Comment {comment.id} has no author user.")
 
     # Owner-side sources row for (obj, link group) carries the id in the source marker.
+    # active=False means the owner unsaved it locally; its comments must not cross.
     source_row = session.scalar(
         sa.select(Source).where(
             Source.obj_id == comment.obj_id,
             Source.group_id == link.group_id,
+            Source.active.is_(True),
         )
     )
     if source_row is None:
@@ -254,14 +265,26 @@ def process_sync_queue():
 
 
 def recover_in_flight():
-    # Rows claimed by a worker that then crashed would otherwise stay 'sending' forever.
+    # Rows claimed by a worker that then crashed would otherwise stay 'sending'
+    # forever. Flip each one back to 'pending'; if a newer pending row has
+    # taken its (link, kind, local_id, action) slot in the meantime, drop the
+    # stale row.
     with DBSession() as session:
-        session.execute(
-            sa.update(SyncQueue)
-            .where(SyncQueue.state == "sending")
-            .values(state="pending")
-        )
-        session.commit()
+        row_ids = session.scalars(
+            sa.select(SyncQueue.id).where(SyncQueue.state == "sending")
+        ).all()
+        for row_id in row_ids:
+            row = session.get(SyncQueue, row_id)
+            if row is None:
+                continue
+            row.state = "pending"
+            try:
+                session.commit()
+            except IntegrityError:
+                session.rollback()
+                session.execute(sa.delete(SyncQueue).where(SyncQueue.id == row_id))
+                session.commit()
+                log(f"sync_queue row {row_id} superseded on recovery; dropped")
 
 
 @check_loaded(logger=log)

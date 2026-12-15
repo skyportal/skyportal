@@ -37,6 +37,13 @@ async def enqueue_sync(
     if getattr(record, "sync_marker", None) is not None:
         return 0
 
+    # Stream-restricted records stay local: a partner-group viewer may lack the
+    # stream access the restriction encodes.
+    if getattr(record, "stream_ids", None) or getattr(
+        record, "hidden_stream_ids", None
+    ):
+        return 0
+
     local_id = getattr(record, "id", None)
     if local_id is None:
         raise ValueError("Record must be flushed (have an id) before enqueuing.")
