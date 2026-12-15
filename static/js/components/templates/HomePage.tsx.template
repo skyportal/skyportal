@@ -216,7 +216,17 @@ const HomePage = () => {
     // The grid also fires this on mount, which would save a layout nobody chose.
     if (sameLayouts(allLayouts, currentLayouts)) return;
     updateUserPreferences({
-      layouts: sameLayouts(allLayouts, expectedLayouts) ? null : allLayouts,
+      layouts: sameLayouts(allLayouts, expectedLayouts)
+        ? null
+        : Object.fromEntries(
+            Object.entries(allLayouts).map(([breakpoint, items]) => [
+              breakpoint,
+              compacted(allLayouts, breakpoint) ===
+              compacted(expectedLayouts, breakpoint)
+                ? null
+                : items,
+            ]),
+          ),
     });
   };
 

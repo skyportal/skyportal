@@ -5,6 +5,8 @@ Revises: b3e8f1c2d4a6
 
 """
 
+import json
+
 import sqlalchemy as sa
 
 from alembic import op
@@ -58,26 +60,22 @@ def compact(positions):
     return placed
 
 
-def is_default(layouts):
-    for index, breakpoint in enumerate(BREAKPOINTS):
-        saved = {
-            item.get("i"): tuple(item.get(key) for key in "xywh")
-            for item in layouts.get(breakpoint) or []
+def is_default(index, items):
+    saved = {
+        item.get("i"): tuple(item.get(key) for key in "xywh") for item in items or []
+    }
+    if any(
+        name not in DEFAULTS or None in position for name, position in saved.items()
+    ):
+        return False
+    expected = {name: DEFAULTS[name][index] for name in saved}
+    if "GettingStarted" not in saved and index < 3:
+        expected |= {
+            name: positions[index]
+            for name, positions in WITHOUT_GETTING_STARTED.items()
+            if name in saved
         }
-        if any(
-            name not in DEFAULTS or None in position for name, position in saved.items()
-        ):
-            return False
-        expected = {name: DEFAULTS[name][index] for name in saved}
-        if "GettingStarted" not in saved and index < 3:
-            expected |= {
-                name: positions[index]
-                for name, positions in WITHOUT_GETTING_STARTED.items()
-                if name in saved
-            }
-        if compact(saved) != compact(expected):
-            return False
-    return True
+    return compact(saved) == compact(expected)
 
 
 def upgrade():
@@ -88,13 +86,19 @@ def upgrade():
             " WHERE jsonb_typeof(preferences -> 'layouts') = 'object'"
         )
     ).all()
-    user_ids = [user_id for user_id, layouts in rows if is_default(layouts)]
-    conn.execute(
-        sa.text(
-            "UPDATE users SET preferences = preferences - 'layouts' WHERE id = ANY(:ids)"
-        ),
-        {"ids": user_ids},
-    )
+    for user_id, layouts in rows:
+        customized = {
+            breakpoint: layouts[breakpoint]
+            for index, breakpoint in enumerate(BREAKPOINTS)
+            if not is_default(index, layouts.get(breakpoint))
+        }
+        conn.execute(
+            sa.text(
+                "UPDATE users SET preferences = jsonb_set(preferences, '{layouts}', CAST(:layouts AS jsonb))"
+                " WHERE id = :user_id"
+            ),
+            {"user_id": user_id, "layouts": json.dumps(customized or None)},
+        )
 
 
 def downgrade():
