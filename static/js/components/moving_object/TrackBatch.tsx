@@ -26,7 +26,7 @@ import {
   useSubmitTrackToMPCMutation,
 } from "../../ducks/moving_object_track";
 import KnownObjectChip from "./KnownObjectChip";
-import { ACTIVE_STATUSES } from "./TrackMPCSubmit";
+import { ACTIVE_STATUSES, trackDoubts } from "./TrackMPCSubmit";
 
 export interface SelectedTrack {
   trackId: string;
@@ -75,9 +75,12 @@ const BatchRow = ({
     ACTIVE_STATUSES.includes(s.mpc_status ?? ""),
   );
 
+  const doubts = lookup ? trackDoubts(lookup) : [];
+
   let reason = "ready";
   if (lookup?.designation) reason = `known: ${lookup.designation}`;
   else if (active) reason = `already ${active.mpc_status}`;
+  else if (doubts.length) reason = `review individually: ${doubts.join(", ")}`;
   else if (!verdict) reason = checking ? "checking JPL" : "JPL not checked";
   else if (verdict.throttled) reason = "JPL busy, check again later";
   else if (!verdict.verified) reason = "JPL check failed";
