@@ -18,6 +18,7 @@ a service on.
 """
 
 from concurrent.futures import ThreadPoolExecutor
+from math import dist
 
 import requests
 
@@ -135,6 +136,12 @@ def parse_matches(payload, max_arcsec=DEFAULT_MATCH_ARCSEC):
     dec_rate_at = next(
         (i for i, f in enumerate(fields) if f.startswith("Dec rate")), None
     )
+    ra_offset_at = next(
+        (i for i, f in enumerate(fields) if f.startswith("Dist. from center RA")), None
+    )
+    dec_offset_at = next(
+        (i for i, f in enumerate(fields) if f.startswith("Dist. from center Dec")), None
+    )
 
     matches = []
     for row in rows:
@@ -147,7 +154,12 @@ def parse_matches(payload, max_arcsec=DEFAULT_MATCH_ARCSEC):
                 match["magnitude"] = float(row[magnitude_at])
             except (TypeError, ValueError):
                 pass
-        for key, index in (("ra_rate", ra_rate_at), ("dec_rate", dec_rate_at)):
+        for key, index in (
+            ("ra_rate", ra_rate_at),
+            ("dec_rate", dec_rate_at),
+            ("ra_offset_arcsec", ra_offset_at),
+            ("dec_offset_arcsec", dec_offset_at),
+        ):
             if index is not None and index < len(row):
                 try:
                     match[key] = float(row[index])
@@ -261,6 +273,7 @@ MAX_RATE_DIFFERENCE_ARCSEC_PER_HOUR = 3.0
 # Below this a hit is simply where it was predicted to be, and the offset test
 # has nothing to say.
 CLOSE_ENOUGH_ARCSEC = 10.0
+MAX_WELL_KNOWN_OFFSET_ARCSEC = 3.0
 # The MPC uncertainty up to which an orbit cannot be that far off, as in BOOM.
 # MPC leaves U at 0 on some single-opposition orbits it never rated.
 MAX_WELL_KNOWN_U = 2
@@ -304,7 +317,11 @@ def identify_across_arc(matches_by_epoch, detections):
     for name, hits in by_name.items():
         offsets = [h["offset_arcsec"] for h in hits]
         drift = max(offsets) - min(offsets)
+        if all("ra_offset_arcsec" in h and "dec_offset_arcsec" in h for h in hits):
+            positions = [(h["ra_offset_arcsec"], h["dec_offset_arcsec"]) for h in hits]
+            drift = max(dist(a, b) for a in positions for b in positions)
         nearest = min(offsets)
+        crossed = len(hits) < n_epochs or drift > MAX_OFFSET_DRIFT_ARCSEC
         baseline = max(h["jd"] for h in hits) - min(h["jd"] for h in hits)
         rates = [h for h in hits if h.get("ra_rate") is not None]
         rate_difference = None
@@ -314,10 +331,11 @@ def identify_across_arc(matches_by_epoch, detections):
                 for h in rates
             )
 
-        if len(hits) < n_epochs and nearest <= CLOSE_ENOUGH_ARCSEC:
+        if crossed and nearest <= CLOSE_ENOUGH_ARCSEC:
             identified = True
+            close = sum(offset <= CLOSE_ENOUGH_ARCSEC for offset in offsets)
             reason = (
-                f"within {nearest:.0f} arcsec at only {len(hits)} of {n_epochs} "
+                f"within {nearest:.0f} arcsec at only {close} of {n_epochs} "
                 "epochs, so part of the track is this object"
             )
         elif len(hits) < n_epochs:
@@ -358,6 +376,7 @@ def identify_across_arc(matches_by_epoch, detections):
                 "identified": identified,
                 "nearest_arcsec": round(nearest, 2),
                 "offset_drift_arcsec": round(drift, 2),
+                "crossed": crossed,
                 "rate_difference_arcsec_per_hour": (
                     round(rate_difference, 2) if rate_difference is not None else None
                 ),
@@ -422,7 +441,10 @@ def check_known_object(detections, obs_time_for, obscode="500", control=None, **
     # outside a stale prediction and still be the object.
     candidates = identify_across_arc(per_epoch, detections)
     for c in candidates:
-        if not c["identified"] or c["nearest_arcsec"] <= CLOSE_ENOUGH_ARCSEC:
+        tolerance = (
+            MAX_WELL_KNOWN_OFFSET_ARCSEC if c["crossed"] else CLOSE_ENOUGH_ARCSEC
+        )
+        if not c["identified"] or c["nearest_arcsec"] <= tolerance:
             continue
         try:
             fit = mpc_orbit_fit(c["name"])
