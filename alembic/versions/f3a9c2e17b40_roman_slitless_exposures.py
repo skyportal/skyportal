@@ -1,7 +1,7 @@
 """roman slitless exposures
 
 Revision ID: f3a9c2e17b40
-Revises: b3e8f1c2d4a6
+Revises: a6d2f94c1e37
 Create Date: 2026-12-15
 
 """
@@ -11,7 +11,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision = "f3a9c2e17b40"
-down_revision = "b3e8f1c2d4a6"
+down_revision = "a6d2f94c1e37"
 branch_labels = None
 depends_on = None
 
