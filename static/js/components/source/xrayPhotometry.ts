@@ -1,8 +1,17 @@
 import Papa from "papaparse";
 
 export const XRAY_ORIGIN = "X-ray photometry/";
-const instruments = ["Chandra ACIS", "Chandra HRC"] as const;
-export const XRAY_INSTRUMENTS = instruments;
+// Offered in the upload form; any label that passes isXrayInstrument is accepted.
+export const XRAY_INSTRUMENT_SUGGESTIONS = [
+  "Chandra ACIS",
+  "Chandra HRC",
+  "NuSTAR",
+  "Swift XRT",
+  "XMM-Newton EPIC",
+];
+const instrumentPattern = /^[a-zA-Z0-9][a-zA-Z0-9 .()+/-]{0,79}$/;
+export const isXrayInstrument = (label: string) =>
+  instrumentPattern.test(label);
 export const XRAY_QUANTITIES = {
   energy_flux: { label: "Energy flux", unit: "erg cm⁻² s⁻¹" },
   unabsorbed_energy_flux: {
@@ -14,7 +23,6 @@ export const XRAY_QUANTITIES = {
 } as const;
 
 export type XrayQuantity = keyof typeof XRAY_QUANTITIES;
-export type XrayInstrument = (typeof instruments)[number];
 type Epoch = {
   mjd: number;
   energy_min: number;
@@ -154,7 +162,7 @@ export function readXrayDataset(
   if (
     version !== 1 ||
     typeof instrument !== "string" ||
-    !/^[a-zA-Z0-9][a-zA-Z0-9 .()+/-]{0,79}$/.test(instrument) ||
+    !isXrayInstrument(instrument) ||
     !quantity ||
     !Object.prototype.hasOwnProperty.call(XRAY_QUANTITIES, quantity) ||
     !Array.isArray(epochs) ||
@@ -177,59 +185,101 @@ export function readXrayDataset(
   }
 }
 
-export function xrayTraces(datasets: XrayDataset[], quantity: XrayQuantity) {
-  const series = new Map<string, { detections: Epoch[]; limits: Epoch[] }>();
+const colors = [
+  "#357bd1",
+  "#da7b20",
+  "#269362",
+  "#b35db5",
+  "#ba5050",
+  "#2e8d91",
+];
+
+type PlotOptions = {
+  // When set, x is seconds since this MJD, for a log time axis.
+  t0?: number | null;
+  logFlux?: boolean;
+};
+
+type Point = Epoch & { x: number; y: number; instrument: string };
+
+// One series per energy band, whatever facility measured it; points a log axis
+// cannot show are left out and counted in `hidden`.
+export function xrayTraces(
+  datasets: XrayDataset[],
+  quantity: XrayQuantity,
+  { t0 = null, logFlux = false }: PlotOptions = {},
+) {
+  const bands = new Map<
+    string,
+    { energy: [number, number]; points: Point[] }
+  >();
+  let hidden = 0;
   for (const dataset of datasets) {
     if (dataset.quantity !== quantity) continue;
     for (const epoch of dataset.epochs) {
-      const name = `${dataset.instrument} · ${epoch.energy_min}–${epoch.energy_max} keV`;
-      const band = series.get(name) ?? { detections: [], limits: [] };
-      (epoch.value === null ? band.limits : band.detections).push(epoch);
-      series.set(name, band);
+      const x = t0 === null ? epoch.mjd : (epoch.mjd - t0) * 86400;
+      // parseEpoch guarantees exactly one of value and upper_limit.
+      const y = (epoch.value ?? epoch.upper_limit) as number;
+      if ((t0 !== null && x <= 0) || (logFlux && y <= 0)) {
+        hidden += 1;
+        continue;
+      }
+      const name = `${epoch.energy_min}–${epoch.energy_max} keV`;
+      const band = bands.get(name) ?? {
+        energy: [epoch.energy_min, epoch.energy_max],
+        points: [],
+      };
+      band.points.push({ ...epoch, x, y, instrument: dataset.instrument });
+      bands.set(name, band);
     }
   }
 
-  return Array.from(series).flatMap(([name, { detections, limits }], index) => {
-    const colors = [
-      "#357bd1",
-      "#da7b20",
-      "#269362",
-      "#b35db5",
-      "#ba5050",
-      "#2e8d91",
-    ];
-    const color = colors[index % colors.length];
-    return [
-      { epochs: detections, limit: false },
-      { epochs: limits, limit: true },
-    ]
-      .filter(({ epochs }) => epochs.length)
-      .map(({ epochs, limit }) => ({
-        name: limit ? `${name} (upper limits)` : name,
-        type: "scatter",
-        mode: "markers",
-        x: epochs.map(({ mjd }) => mjd),
-        y: epochs.map(({ value, upper_limit }) => value ?? upper_limit),
-        marker: {
-          color,
-          size: 8,
-          symbol: limit ? "triangle-down-open" : "circle",
-        },
-        error_y: limit
-          ? undefined
-          : {
-              type: "data",
-              symmetric: false,
-              array: epochs.map(({ error_plus }) => error_plus ?? undefined),
-              arrayminus: epochs.map(
-                ({ error_minus }) => error_minus ?? undefined,
-              ),
-              visible: true,
-            },
-        text: epochs.map(({ obsid }) =>
-          obsid === null ? "" : `<br>ObsID ${obsid}`,
-        ),
-        hovertemplate: `MJD %{x:.5f}<br>${limit ? "Upper limit" : XRAY_QUANTITIES[quantity].label} %{y:.4g} ${XRAY_QUANTITIES[quantity].unit}%{text}<extra>%{fullData.name}</extra>`,
-      }));
-  });
+  const { label, unit } = XRAY_QUANTITIES[quantity];
+  const xHover =
+    t0 === null ? "MJD %{x:.5f}" : "T - T0 %{x:.4g} s (%{customdata:.3g} d)";
+  const traces = Array.from(bands)
+    .sort(
+      ([, a], [, b]) => a.energy[0] - b.energy[0] || a.energy[1] - b.energy[1],
+    )
+    .flatMap(([name, { points }], index) => {
+      const color = colors[index % colors.length];
+      return [false, true]
+        .map((limit) => ({
+          limit,
+          points: points.filter(({ value }) => (value === null) === limit),
+        }))
+        .filter(({ points: group }) => group.length)
+        .map(({ limit, points: group }) => ({
+          name: limit ? `${name} (upper limits)` : name,
+          type: "scatter",
+          mode: "markers",
+          x: group.map(({ x }) => x),
+          y: group.map(({ y }) => y),
+          customdata: group.map(({ x }) => x / 86400),
+          marker: {
+            color,
+            size: 8,
+            symbol: limit ? "triangle-down-open" : "circle",
+          },
+          error_y: limit
+            ? undefined
+            : {
+                type: "data",
+                symmetric: false,
+                array: group.map(({ error_plus }) => error_plus ?? undefined),
+                arrayminus: group.map(
+                  ({ error_minus }) => error_minus ?? undefined,
+                ),
+                visible: true,
+              },
+          text: group.map(
+            ({ mjd, instrument, obsid }) =>
+              `${t0 === null ? "" : `<br>MJD ${mjd.toFixed(5)}`}<br>${instrument}${
+                obsid === null ? "" : `<br>ObsID ${obsid}`
+              }`,
+          ),
+          hovertemplate: `${xHover}<br>${limit ? "Upper limit" : label} %{y:.4g} ${unit}%{text}<extra>%{fullData.name}</extra>`,
+        }));
+    });
+  return { traces, hidden };
 }

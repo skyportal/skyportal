@@ -19,6 +19,7 @@ import VisibilityOffIcon from "@mui/icons-material/VisibilityOff";
 import Button from "../Button";
 import Paper from "../Paper";
 import UserAvatar, { getUserRealName } from "./UserAvatar";
+import CutoutImage from "../thumbnail/CutoutImage";
 import { isPlaceholder } from "../thumbnail/ThumbnailList";
 import {
   useGetProfileQuery,
@@ -240,7 +241,6 @@ interface MediaProps {
 
 const Media = ({ objId, obj, colors }: MediaProps) => {
   const [failed, setFailed] = useState<string[]>([]);
-  const invert = useGetProfileQuery().data?.preferences?.["invertThumbnails"];
   const stamps = obj.thumbnails
     .filter(
       (t) => !isPlaceholder(t.public_url) && !failed.includes(t.public_url),
@@ -256,18 +256,12 @@ const Media = ({ objId, obj, colors }: MediaProps) => {
       sx={{ display: "flex", gap: 0.5, mt: 1 }}
     >
       {stamps.map((t) => (
-        <Box
+        <CutoutImage
           key={t.public_url}
-          component="img"
-          src={t.public_url}
+          thumbnail={t}
           alt={`${objId} ${t.type}`}
-          loading="lazy"
-          onError={() => setFailed((urls) => [...urls, t.public_url])}
-          sx={{
-            ...TILE,
-            objectFit: "cover",
-            filter: invert && t.is_grayscale ? "invert(1)" : undefined,
-          }}
+          onFail={() => setFailed((urls) => [...urls, t.public_url])}
+          sx={{ ...TILE, objectFit: "cover" }}
         />
       ))}
       {curve && <LightCurve points={obj.photometry} colors={colors} />}

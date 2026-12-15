@@ -5,11 +5,22 @@ import Box from "@mui/material/Box";
 import Collapse from "@mui/material/Collapse";
 
 import { AssistantToolCall } from "../../ducks/assistant";
+import AssistantPipeline from "./AssistantPipeline";
 import { chevronSx, linkButtonSx } from "./chatStyles";
 
-// The arguments worth showing in the one-line summary of a call. A pipeline is
-// the whole point of the call it appears in, and is shown in the proposal.
-const KEY_ARGS = ["survey", "search", "prefix", "name", "filter_id", "fid"];
+// The arguments worth showing in the one-line summary of a call.
+const KEY_ARGS = [
+  "survey",
+  "search",
+  "prefix",
+  "name",
+  "filter_id",
+  "fid",
+  "dateobs",
+  "credible_level",
+  "start_jd",
+  "end_jd",
+];
 
 const describe = (call: AssistantToolCall) => {
   const shown = KEY_ARGS.filter((k) => call.arguments?.[k] != null).map(
@@ -94,6 +105,12 @@ const AssistantToolTrace = ({ calls }: AssistantToolTraceProps) => {
               <Box sx={{ color: "text.secondary", overflowWrap: "anywhere" }}>
                 {call.summary}
               </Box>
+              <AssistantPipeline
+                label="Filter"
+                pipeline={
+                  call.arguments?.["pipeline"] ?? call.arguments?.["conditions"]
+                }
+              />
             </Box>
           ))}
         </Box>

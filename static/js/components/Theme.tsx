@@ -1,5 +1,4 @@
 import { useGetProfileQuery } from "../ducks/profile";
-import { useActiveTeam } from "../ducks/teams";
 import React from "react";
 
 import {
@@ -88,12 +87,8 @@ const Theme = ({ disableTransitions = false, children }: ThemeProps) => {
       profileTheme === "dark" ? schemeFor(profileScheme).default : "";
   }, [profileTheme, profileScheme]);
 
-  // When a team is active, its colors drive the whole MUI palette so every
-  // primary/secondary-colored element themes at once. No active team → the
-  // original SkyPortal palette.
-  const { activeTeam } = useActiveTeam();
-  const primaryColor = activeTeam?.primary_color || "#457b9d";
-  const secondaryColor = activeTeam?.secondary_color || "#b1dae9";
+  const primaryColor = "#457b9d";
+  const secondaryColor = "#b1dae9";
 
   const baseTheme = createTheme({
     palette: {

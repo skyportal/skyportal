@@ -29,7 +29,7 @@ const ARCHIVAL_THUMBNAIL_TYPES = [
 const CUTOUT_TYPE = "cutout";
 const ON_DEMAND_TYPES = ["sm", "hst", "chandra", "jwst"];
 const PS1_MIN_DEC = -30;
-const FETCHED_TYPES = ["sdss", "ls"];
+export const FETCHED_TYPES = ["sdss", "ls"];
 const MAXIMUM_NB_OF_RETRIES = 3;
 const MAX_VISIBLE_THUMBNAILS = 3;
 const thumbnailTypes = [
@@ -51,6 +51,9 @@ export const isPlaceholder = (src?: string | null) =>
   !src ||
   src.includes("outside_survey") ||
   src.includes("currently_unavailable");
+
+export const twoMassUrl = (ra: number, dec: number) =>
+  `https://alasky.cds.unistra.fr/hips-image-services/hips2fits?hips=CDS%2FP%2F2MASS%2Fcolor&format=jpg&width=320&height=320&fov=0.02&projection=TAN&coordsys=icrs&ra=${ra}&dec=${dec}`;
 
 interface Tile {
   key: string;
@@ -195,7 +198,7 @@ const fetchCutout = async (
   return { url: URL.createObjectURL(blob) };
 };
 
-const useFetchedCutouts = (thumbnails: any[]) => {
+export const useFetchedCutouts = (thumbnails: any[]) => {
   const requests = JSON.stringify(
     thumbnails
       .filter(
@@ -310,7 +313,7 @@ const ThumbnailList = ({
     archivalTiles.push({
       key: "2mass",
       name: "2mass",
-      src: `https://alasky.cds.unistra.fr/hips-image-services/hips2fits?hips=CDS%2FP%2F2MASS%2Fcolor&format=jpg&width=320&height=320&fov=0.02&projection=TAN&coordsys=icrs&ra=${ra}&dec=${dec}`,
+      src: twoMassUrl(ra, dec),
       grayscale: false,
       fieldOfView: 72,
     });

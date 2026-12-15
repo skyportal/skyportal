@@ -70,7 +70,6 @@ const teamForm = (team?: Team) => ({
   nickname: team?.nickname ?? "",
   description: team?.description ?? "",
   primary_color: team?.primary_color ?? "#457b9d",
-  secondary_color: team?.secondary_color ?? "#a8dadc",
   logo_url: team?.logo_url ?? "",
   background_url: team?.background_url ?? "",
   features: team?.features ?? [],
@@ -85,60 +84,6 @@ const SectionLabel = ({ children }: { children: React.ReactNode }) => (
   >
     {children}
   </Typography>
-);
-
-const ColorField = ({
-  label,
-  name,
-  value,
-  onChange,
-}: {
-  label: string;
-  name: string;
-  value: string;
-  onChange: (event: React.ChangeEvent<HTMLInputElement>) => void;
-}) => (
-  <Box
-    component="label"
-    sx={{
-      position: "relative",
-      display: "flex",
-      alignItems: "center",
-      gap: 1.5,
-      px: 1.5,
-      py: 0.75,
-      flex: 1,
-      border: 1,
-      borderColor: "divider",
-      borderRadius: 1,
-      cursor: "pointer",
-      "&:hover": { borderColor: "text.primary" },
-    }}
-  >
-    <Box
-      sx={{
-        width: 24,
-        height: 24,
-        borderRadius: "50%",
-        bgcolor: value,
-        border: 1,
-        borderColor: "divider",
-      }}
-    />
-    <Box>
-      <Typography variant="body2">{label}</Typography>
-      <Typography variant="caption" color="text.secondary">
-        {value}
-      </Typography>
-    </Box>
-    <input
-      type="color"
-      name={name}
-      value={value}
-      onChange={onChange}
-      style={{ position: "absolute", inset: 0, opacity: 0, cursor: "pointer" }}
-    />
-  </Box>
 );
 
 const TeamDialog = ({
@@ -256,18 +201,49 @@ const TeamDialog = ({
           fullWidth
         />
         <SectionLabel>Appearance</SectionLabel>
-        <Box sx={{ display: "flex", gap: 2 }}>
-          <ColorField
-            label="Primary color"
+        <Box
+          component="label"
+          sx={{
+            position: "relative",
+            display: "flex",
+            alignItems: "center",
+            gap: 1.5,
+            px: 1.5,
+            py: 0.75,
+            border: 1,
+            borderColor: "divider",
+            borderRadius: 1,
+            cursor: "pointer",
+            "&:hover": { borderColor: "text.primary" },
+          }}
+        >
+          <Box
+            sx={{
+              width: 24,
+              height: 24,
+              borderRadius: "50%",
+              bgcolor: form.primary_color,
+              border: 1,
+              borderColor: "divider",
+            }}
+          />
+          <Box>
+            <Typography variant="body2">Color</Typography>
+            <Typography variant="caption" color="text.secondary">
+              {form.primary_color}
+            </Typography>
+          </Box>
+          <input
+            type="color"
             name="primary_color"
             value={form.primary_color}
             onChange={handleChange}
-          />
-          <ColorField
-            label="Accent color"
-            name="secondary_color"
-            value={form.secondary_color}
-            onChange={handleChange}
+            style={{
+              position: "absolute",
+              inset: 0,
+              opacity: 0,
+              cursor: "pointer",
+            }}
           />
         </Box>
         <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>

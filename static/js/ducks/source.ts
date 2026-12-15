@@ -474,8 +474,7 @@ export const sourceApi = skyportalApi.injectEndpoints({
       { allocation_id: number; triggered: boolean }[],
       string
     >({
-      query: (sourceId) =>
-        `api/sources/${encodeURIComponent(sourceId)}/triggers`,
+      query: (sourceId) => `api/sources/${sourceId}/triggers`,
       providesTags: (_result, _error, sourceId) => sourceTag(sourceId),
     }),
     setSourceAllocationTrigger: build.mutation<
@@ -483,7 +482,7 @@ export const sourceApi = skyportalApi.injectEndpoints({
       { sourceId: string; allocationID: number; triggered: boolean | null }
     >({
       query: ({ sourceId, allocationID, triggered }) => ({
-        url: `api/sources/${encodeURIComponent(sourceId)}/triggers/${allocationID}`,
+        url: `api/sources/${sourceId}/triggers/${allocationID}`,
         ...(triggered === null
           ? { method: "DELETE" }
           : {

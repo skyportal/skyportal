@@ -54,6 +54,7 @@ from .public_pages.public_source_page import *
 from .publication_credential import *
 from .recurring_api import *
 from .reminder import *
+from .roman_slitless import *
 from .scan_report.scan_report import *
 from .scan_report.scan_report_item import *
 from .schema import setup_schema
