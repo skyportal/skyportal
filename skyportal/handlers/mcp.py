@@ -2422,7 +2422,8 @@ async def get_broker_alerts_at_positions(handler, args):
     "An object's alert photometry from a broker, as a light curve rather than "
     "as alert packets. This is the cheap way to ask how an object behaved; "
     "get_broker_alerts is for the per-alert vetting fields. Omit broker_id to "
-    "use the instance's default broker for the survey.",
+    "use the instance's default broker for the survey. An object with no record "
+    "in SkyPortal comes back as its alerts from the broker.",
     {
         "object_id": _prop("string", "Survey object id, e.g. ZTF20abwysqy."),
         "broker_id": _prop("integer", "Broker ID. Defaults to the configured one."),
@@ -2442,7 +2443,30 @@ async def get_broker_alert_photometry(handler, args):
         if broker_id is not None
         else f"/api/brokers/photometry/{object_id}"
     )
-    return await handler.api("GET", path, query=args or None)
+    try:
+        return await handler.api("GET", path, query=args or None)
+    except APIError as exc:
+        if exc.status != 403:
+            raise
+    if broker_id is None:
+        brokers = await handler.api("GET", "/api/brokers")
+        broker_id = next(
+            (b["id"] for b in brokers if b["active"] and b["default_photometry"]), None
+        )
+        if broker_id is None:
+            raise ToolError(
+                f"SkyPortal has no record of {object_id} and no default broker for "
+                "photometry. Give a broker_id."
+            )
+    query = {"objectId": object_id}
+    if args.get("survey"):
+        query["survey"] = args["survey"]
+    alerts = await handler.api("GET", f"/api/brokers/{broker_id}/alerts", query=query)
+    return {
+        "note": f"SkyPortal has no record of {object_id} that this user can read. "
+        "These are its alerts from the broker, in AB magnitudes.",
+        "alerts": summarize_alerts(alerts),
+    }
 
 
 @tool(
