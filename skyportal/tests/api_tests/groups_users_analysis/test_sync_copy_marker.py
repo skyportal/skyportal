@@ -1011,3 +1011,486 @@ def test_marker_format_helpers_roundtrip():
         pass
     else:
         raise AssertionError("Expected SyncCopyError for unknown kind")
+
+
+def _post_photometry_copy(
+    bot_token,
+    bot_id,
+    public_source,
+    public_group2,
+    ztf_camera,
+    mjd,
+    flux,
+    local_id,
+    origin=None,
+):
+    """Post a sync-copy photometry row via the bot and return its id."""
+    marker = _marker_for_bot(bot_id, "photometry", local_id)
+    payload = {
+        "obj_id": public_source.id,
+        "mjd": mjd,
+        "instrument_id": ztf_camera.id,
+        "flux": flux,
+        "fluxerr": 0.1,
+        "zp": 25.0,
+        "magsys": "ab",
+        "filter": "ztfg",
+        "group_ids": [public_group2.id],
+        "sync_marker": marker,
+    }
+    if origin is not None:
+        payload["origin"] = origin
+    status, data = api("POST", "photometry", data=payload, token=bot_token)
+    assert status == 200, data
+    return data["data"]["ids"][0], marker
+
+
+def test_put_photometry_copy_match_adds_groups_not_flux(
+    super_admin_token,
+    group_admin_user_two_groups,
+    public_group,
+    public_group2,
+    public_source,
+    ztf_camera,
+):
+    """A user re-uploading a point identical to a sync copy gets the copy's
+    row id back, the uploader's group is linked, and the copy's flux stays
+    untouched even with overwrite_flux + duplicate_ignore_flux.
+    """
+    peer_id = _plug_self(super_admin_token)
+    ga_token = _issue_group_admin_token(
+        group_admin_user_two_groups.id, [public_group.id, public_group2.id]
+    )
+    _, _, bot_id = _propose_and_accept(
+        ga_token,
+        peer_id,
+        public_group.id,
+        public_group2.id,
+        data_types=("photometry",),
+    )
+    outgoing_link = models.DBSession().scalar(
+        sa.select(models.GroupSyncLink).where(
+            models.GroupSyncLink.direction == "outgoing",
+            models.GroupSyncLink.state == "active",
+        )
+    )
+    bot_token = outgoing_link.bot_token
+    mjd = 58777.25
+    # Share the dedup-key origin with the copy; ignore_flux keys on
+    # (obj_id, instrument_id, origin, mjd, filter), and a mismatch would skip
+    # the duplicate branch and insert a new row instead of hitting the guard.
+    origin = "owner"
+    copy_id, marker = _post_photometry_copy(
+        bot_token,
+        bot_id,
+        public_source,
+        public_group2,
+        ztf_camera,
+        mjd,
+        3.14,
+        909,
+        origin=origin,
+    )
+    # Snapshot the stored (standardized) flux: stored_flux != posted flux
+    # because standardize_photometry_data rescales to PHOT_ZP, so the guard
+    # has to be verified against the stored value, not the raw 3.14.
+    flux_before = models.DBSession().get(models.Photometry, copy_id).flux
+    try:
+        # Super admin reposts the same (jd, instrument, filter, origin) with
+        # their own group, forcing overwrite_flux + ignore_flux so the
+        # flux-overwrite branch runs. The copy-guard must still skip it.
+        status, data = api(
+            "PUT",
+            "photometry?duplicate_ignore_flux=True&overwrite_flux=True",
+            data={
+                "obj_id": public_source.id,
+                "mjd": mjd,
+                "instrument_id": ztf_camera.id,
+                "flux": 99.9,
+                "fluxerr": 0.1,
+                "zp": 25.0,
+                "magsys": "ab",
+                "filter": "ztfg",
+                "origin": origin,
+                "group_ids": [public_group.id],
+            },
+            token=super_admin_token,
+        )
+        assert status == 200, data
+        assert data["data"]["ids"] == [copy_id], (
+            f"Should reuse the copy row, got {data['data']['ids']}"
+        )
+
+        models.DBSession().expire_all()
+        phot = models.DBSession().get(models.Photometry, copy_id)
+        assert phot.flux == flux_before, (
+            f"Copy flux must stay untouched, got {phot.flux} vs {flux_before}"
+        )
+        group_ids = {g.id for g in phot.groups}
+        assert public_group.id in group_ids, (
+            f"Uploader's group {public_group.id} must be linked, got {group_ids}"
+        )
+        # Sender's original group is still there too.
+        assert public_group2.id in group_ids, group_ids
+    finally:
+        models.DBSession().execute(
+            sa.delete(models.PhotometrySyncCopy).where(
+                models.PhotometrySyncCopy.sync_marker == marker
+            )
+        )
+        models.DBSession().execute(
+            sa.delete(models.Photometry).where(models.Photometry.id == copy_id)
+        )
+        models.DBSession().commit()
+        _cleanup(peer_id, bot_id)
+
+
+def test_delete_photometry_by_obj_skips_copies(
+    super_admin_token,
+    group_admin_user_two_groups,
+    upload_data_token,
+    public_group,
+    public_group2,
+    public_source,
+    ztf_camera,
+):
+    """DELETE /api/sources/<obj>/photometry removes local points, keeps copies,
+    and reports the post-filter count in its success message."""
+    peer_id = _plug_self(super_admin_token)
+    ga_token = _issue_group_admin_token(
+        group_admin_user_two_groups.id, [public_group.id, public_group2.id]
+    )
+    _, _, bot_id = _propose_and_accept(
+        ga_token,
+        peer_id,
+        public_group.id,
+        public_group2.id,
+        data_types=("photometry",),
+    )
+    outgoing_link = models.DBSession().scalar(
+        sa.select(models.GroupSyncLink).where(
+            models.GroupSyncLink.direction == "outgoing",
+            models.GroupSyncLink.state == "active",
+        )
+    )
+    bot_token = outgoing_link.bot_token
+    # Earlier tests may leave stray photometry on the shared public_source; wipe
+    # it so "Deleted N" can be asserted exactly.
+    models.DBSession().execute(
+        sa.delete(models.Photometry).where(models.Photometry.obj_id == public_source.id)
+    )
+    models.DBSession().commit()
+    copy_id, marker = _post_photometry_copy(
+        bot_token,
+        bot_id,
+        public_source,
+        public_group2,
+        ztf_camera,
+        58801.5,
+        4.2,
+        910,
+    )
+    local_ids: list[int] = []
+    try:
+        status, data = api(
+            "POST",
+            "photometry",
+            data={
+                "obj_id": str(public_source.id),
+                "mjd": [58802.0, 58803.0],
+                "instrument_id": ztf_camera.id,
+                "flux": [5.0, 6.0],
+                "fluxerr": [0.1, 0.1],
+                "filter": ["ztfg", "ztfg"],
+                "zp": [25.0, 25.0],
+                "magsys": ["ab", "ab"],
+                "group_ids": [public_group.id],
+            },
+            token=upload_data_token,
+        )
+        assert status == 200, data
+        local_ids = data["data"]["ids"]
+        assert len(local_ids) == 2
+
+        status, data = api(
+            "DELETE",
+            f"sources/{public_source.id}/photometry",
+            token=super_admin_token,
+        )
+        assert status == 200, data
+        assert data["data"] == (
+            f"Deleted 2 photometry point(s) of {public_source.id}."
+        ), data["data"]
+
+        models.DBSession().expire_all()
+        for pid in local_ids:
+            assert models.DBSession().get(models.Photometry, pid) is None, (
+                f"Local point {pid} should have been deleted"
+            )
+        assert models.DBSession().get(models.Photometry, copy_id) is not None, (
+            "Sync copy must survive the bulk delete"
+        )
+    finally:
+        models.DBSession().execute(
+            sa.delete(models.PhotometrySyncCopy).where(
+                models.PhotometrySyncCopy.sync_marker == marker
+            )
+        )
+        models.DBSession().execute(
+            sa.delete(models.Photometry).where(
+                models.Photometry.obj_id == public_source.id
+            )
+        )
+        models.DBSession().commit()
+        _cleanup(peer_id, bot_id)
+
+
+def test_delete_photometry_by_upload_skips_copies(
+    super_admin_token,
+    group_admin_user_two_groups,
+    upload_data_token,
+    public_group,
+    public_group2,
+    public_source,
+    ztf_camera,
+):
+    """DELETE /api/photometry/bulk_delete/<upload_id> deletes the upload's
+    local points and leaves a sync copy on the same object intact. A sync-marked
+    row carries its own upload_id, so the upload here has no copies in it; the
+    success count must match the number of rows actually deleted."""
+    peer_id = _plug_self(super_admin_token)
+    ga_token = _issue_group_admin_token(
+        group_admin_user_two_groups.id, [public_group.id, public_group2.id]
+    )
+    _, _, bot_id = _propose_and_accept(
+        ga_token,
+        peer_id,
+        public_group.id,
+        public_group2.id,
+        data_types=("photometry",),
+    )
+    outgoing_link = models.DBSession().scalar(
+        sa.select(models.GroupSyncLink).where(
+            models.GroupSyncLink.direction == "outgoing",
+            models.GroupSyncLink.state == "active",
+        )
+    )
+    bot_token = outgoing_link.bot_token
+    copy_id, marker = _post_photometry_copy(
+        bot_token,
+        bot_id,
+        public_source,
+        public_group2,
+        ztf_camera,
+        58901.0,
+        7.0,
+        911,
+    )
+    try:
+        status, data = api(
+            "POST",
+            "photometry",
+            data={
+                "obj_id": str(public_source.id),
+                "mjd": [58902.0, 58903.0, 58904.0],
+                "instrument_id": ztf_camera.id,
+                "flux": [8.0, 9.0, 10.0],
+                "fluxerr": [0.1, 0.1, 0.1],
+                "filter": ["ztfg", "ztfg", "ztfg"],
+                "zp": [25.0, 25.0, 25.0],
+                "magsys": ["ab", "ab", "ab"],
+                "group_ids": [public_group.id],
+            },
+            token=upload_data_token,
+        )
+        assert status == 200, data
+        upload_id = data["data"]["upload_id"]
+        local_ids = data["data"]["ids"]
+
+        status, data = api(
+            "DELETE",
+            f"photometry/bulk_delete/{upload_id}",
+            token=super_admin_token,
+        )
+        assert status == 200, data
+        assert data["data"] == "Deleted 3 photometry point(s).", data["data"]
+
+        models.DBSession().expire_all()
+        for pid in local_ids:
+            assert models.DBSession().get(models.Photometry, pid) is None
+        assert models.DBSession().get(models.Photometry, copy_id) is not None, (
+            "Sync copy must survive the bulk delete"
+        )
+    finally:
+        models.DBSession().execute(
+            sa.delete(models.PhotometrySyncCopy).where(
+                models.PhotometrySyncCopy.sync_marker == marker
+            )
+        )
+        models.DBSession().execute(
+            sa.delete(models.Photometry).where(
+                models.Photometry.obj_id == public_source.id
+            )
+        )
+        models.DBSession().commit()
+        _cleanup(peer_id, bot_id)
+
+
+def test_delete_classifications_by_obj_skips_copies(
+    super_admin_token,
+    group_admin_user_two_groups,
+    classification_token,
+    public_group,
+    public_group2,
+    public_source,
+    public_taxonomy,
+):
+    """DELETE /api/sources/<obj>/classifications drops the local classification
+    and preserves the sync copy on the same object."""
+    peer_id = _plug_self(super_admin_token)
+    ga_token = _issue_group_admin_token(
+        group_admin_user_two_groups.id, [public_group.id, public_group2.id]
+    )
+    outgoing_id, _, bot_id = _propose_and_accept(
+        ga_token,
+        peer_id,
+        public_group.id,
+        public_group2.id,
+        data_types=("classifications",),
+    )
+    bot_token = _bot_token_for(outgoing_id)
+    # Bot needs taxonomy read access; attach it to the partner group too.
+    tax = models.DBSession().get(models.Taxonomy, public_taxonomy.id)
+    tax.groups.append(models.DBSession().get(models.Group, public_group2.id))
+    models.DBSession().commit()
+    marker = _marker_for_bot(bot_id, "classification", 912)
+    local_id = None
+    try:
+        status, data = api(
+            "POST",
+            "classification",
+            data={
+                "obj_id": public_source.id,
+                "classification": "Algol",
+                "taxonomy_id": public_taxonomy.id,
+                "probability": 0.8,
+                "ml": False,
+                "group_ids": [public_group2.id],
+                "sync_marker": marker,
+            },
+            token=bot_token,
+        )
+        assert status == 200, data
+        copy_id = data["data"]["classification_id"]
+
+        status, data = api(
+            "POST",
+            "classification",
+            data={
+                "obj_id": public_source.id,
+                "classification": "Algol",
+                "taxonomy_id": public_taxonomy.id,
+                "probability": 0.5,
+                "ml": False,
+                "group_ids": [public_group.id],
+            },
+            token=classification_token,
+        )
+        assert status == 200, data
+        local_id = data["data"]["classification_id"]
+
+        status, data = api(
+            "DELETE",
+            f"sources/{public_source.id}/classifications",
+            token=super_admin_token,
+        )
+        assert status == 200, data
+
+        models.DBSession().expire_all()
+        assert models.DBSession().get(models.Classification, local_id) is None
+        assert models.DBSession().get(models.Classification, copy_id) is not None, (
+            "Sync copy must survive the bulk delete"
+        )
+    finally:
+        models.DBSession().execute(
+            sa.delete(models.Classification).where(
+                models.Classification.obj_id == public_source.id
+            )
+        )
+        models.DBSession().commit()
+        _cleanup(peer_id, bot_id)
+
+
+def test_delete_comment_channel_skips_copies(
+    super_admin_token,
+    group_admin_user_two_groups,
+    public_group,
+    public_group2,
+    public_source,
+):
+    """DELETE /api/sources/<obj>/comments/channels removes local comments in
+    the channel and keeps the sync copy that shares the channel name."""
+    peer_id = _plug_self(super_admin_token)
+    ga_token = _issue_group_admin_token(
+        group_admin_user_two_groups.id, [public_group.id, public_group2.id]
+    )
+    outgoing_id, _, bot_id = _propose_and_accept(
+        ga_token, peer_id, public_group.id, public_group2.id
+    )
+    bot_token = _bot_token_for(outgoing_id)
+    channel = f"chan_{uuid.uuid4().hex[:8]}"
+    marker = _marker_for_bot(bot_id, "comment", 913)
+    local_id = None
+    try:
+        # Super admin opens the channel with a local comment first, then the
+        # bot posts a copy into the same channel. Channel delete is restricted
+        # to the opener (or a sysadmin).
+        status, data = api(
+            "POST",
+            f"sources/{public_source.id}/comments",
+            data={
+                "text": "local original",
+                "group_ids": [public_group.id],
+                "channel": channel,
+            },
+            token=super_admin_token,
+        )
+        assert status == 200, data
+        local_id = data["data"]["comment_id"]
+
+        status, data = api(
+            "POST",
+            f"sources/{public_source.id}/comments",
+            data={
+                "text": "copy in the same channel",
+                "group_ids": [public_group2.id],
+                "channel": channel,
+                "sync_marker": marker,
+            },
+            token=bot_token,
+        )
+        assert status == 200, data
+        copy_id = data["data"]["comment_id"]
+
+        status, data = api(
+            "DELETE",
+            f"sources/{public_source.id}/comments/channels",
+            params={"channel": channel},
+            token=super_admin_token,
+        )
+        assert status == 200, data
+
+        models.DBSession().expire_all()
+        assert models.DBSession().get(models.Comment, local_id) is None
+        assert models.DBSession().get(models.Comment, copy_id) is not None, (
+            "Sync copy must survive the channel delete"
+        )
+    finally:
+        models.DBSession().execute(
+            sa.delete(models.Comment).where(
+                models.Comment.obj_id == public_source.id,
+                models.Comment.channel == channel,
+            )
+        )
+        models.DBSession().commit()
+        _cleanup(peer_id, bot_id)
