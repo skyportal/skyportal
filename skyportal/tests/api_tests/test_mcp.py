@@ -169,6 +169,7 @@ def test_mcp_tools_list(view_only_token):
         "get_counterpart_search_defaults",
         "get_alert_schema",
         "search_filters",
+        "get_filter_candidates",
         "attach_filter_to_broker",
         "get_broker_filter",
         "diff_broker_filter_versions",
