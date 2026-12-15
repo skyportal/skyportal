@@ -10,7 +10,6 @@ import SearchableSelect from "./SearchableSelect";
 import { useAppDispatch } from "../types/hooks";
 import useDebounced from "../hooks/useDebounced";
 import { GET } from "../API";
-import SaveCandidateGroupsDialog from "./SaveCandidateGroupsDialog";
 
 const SEARCH_TYPES = [
   "Sources",
@@ -21,7 +20,12 @@ const SEARCH_TYPES = [
   "Users",
 ] as const;
 type SearchType = (typeof SEARCH_TYPES)[number];
-const DEFAULT_TYPES: SearchType[] = ["Sources", "GCN Events", "Users"];
+const DEFAULT_TYPES: SearchType[] = [
+  "Sources",
+  "Candidates",
+  "GCN Events",
+  "Users",
+];
 
 const useStyles = makeStyles()((theme) => ({
   root: {
@@ -84,7 +88,6 @@ const QuickSearchBar = () => {
   const [loading, setLoading] = useState(false);
   const [open, setOpen] = useState(false);
   const [types, setTypes] = useState<SearchType[]>(DEFAULT_TYPES);
-  const [saveDialogObjId, setSaveDialogObjId] = useState<string | null>(null);
 
   const debouncedInputValue = useDebounced(inputValue, 500);
   const cache = useRef<Record<string, any>>({});
@@ -277,7 +280,15 @@ const QuickSearchBar = () => {
       results[searchType] = cache.current[key];
       pending -= 1;
       setLoading(pending > 0);
-      setOptions(types.flatMap((t) => results[t] ?? []));
+      const sourceIds = new Set(results.Sources?.map((option) => option.id));
+      setOptions(
+        types
+          .flatMap((t) => results[t] ?? [])
+          .filter(
+            (option) =>
+              option.type !== "Candidates" || !sourceIds.has(option.id),
+          ),
+      );
       setOpen(true);
     });
     return () => {
@@ -305,98 +316,83 @@ const QuickSearchBar = () => {
   };
 
   return (
-    <>
-      <div
-        data-testid="tour-search"
-        style={{
-          display: "flex",
-          flexDirection: "row",
-          alignItems: "center",
-          width: "100%",
-          justifyContent: "flex-end",
-        }}
-      >
-        <Select
-          id="type-select"
-          multiple
-          value={types}
-          onChange={handleChangeTypes}
-          renderValue={(selected) => {
-            if (selected.length === SEARCH_TYPES.length) {
-              return "All";
-            }
-            return selected.length > 1
-              ? `${selected[0]} +${selected.length - 1}`
-              : selected[0];
-          }}
-          size="small"
-          className={classes.typeSelect}
-        >
-          {SEARCH_TYPES.map((searchType) => (
-            <MenuItem key={searchType} value={searchType} dense>
-              <Checkbox
-                checked={types.includes(searchType)}
-                size="small"
-                sx={{ p: 0, mr: 1 }}
-              />
-              {searchType}
-            </MenuItem>
-          ))}
-        </Select>
-        <SearchableSelect
-          id="quick-search-bar"
-          classes={{ root: classes.root, paper: (classes as any).paper }}
-          getOptionLabel={(option) => option.name || ""}
-          filterOptions={filterOptions}
-          onInputChange={(_e, val) => setInputValue(val)}
-          onChange={(_event, newValue: any, reason) => {
-            if (reason === "selectOption") {
-              setInputValue("");
-              setValue("");
-              setOpen(false);
-              if (newValue.type === "Candidates") {
-                // Candidates: open the save-to-groups dialog (which also links to
-                // the source page) instead of navigating straight there.
-                setSaveDialogObjId(newValue.id);
-              } else {
-                goToPage(newValue.id, newValue.type);
-              }
-            } else if (reason === "clear") {
-              setOpen(false);
-            } else {
-              setValue(newValue);
-            }
-          }}
-          onClose={() => setOpen(false)}
-          groupBy={types.length > 1 ? (option) => option.type : undefined}
-          noOptionsText={
-            types.length > 1
-              ? "No matching results."
-              : `No matching ${types[0]}.`
+    <div
+      data-testid="tour-search"
+      style={{
+        display: "flex",
+        flexDirection: "row",
+        alignItems: "center",
+        width: "100%",
+        justifyContent: "flex-end",
+      }}
+    >
+      <Select
+        id="type-select"
+        multiple
+        value={types}
+        onChange={handleChangeTypes}
+        renderValue={(selected) => {
+          if (selected.length === SEARCH_TYPES.length) {
+            return "All";
           }
-          options={options}
-          open={open}
-          loading={loading}
-          clearOnEscape
-          clearOnBlur
-          selectOnFocus
-          limitTags={15}
-          value={value}
-          popupIcon={null}
-          placeholder="Search"
-          textFieldProps={{
-            slotProps: {
-              input: { className: classes.textField },
-            },
-          }}
-        />
-      </div>
-      <SaveCandidateGroupsDialog
-        objId={saveDialogObjId}
-        open={saveDialogObjId !== null}
-        onClose={() => setSaveDialogObjId(null)}
+          return selected.length > 1
+            ? `${selected[0]} +${selected.length - 1}`
+            : selected[0];
+        }}
+        size="small"
+        className={classes.typeSelect}
+      >
+        {SEARCH_TYPES.map((searchType) => (
+          <MenuItem key={searchType} value={searchType} dense>
+            <Checkbox
+              checked={types.includes(searchType)}
+              size="small"
+              sx={{ p: 0, mr: 1 }}
+            />
+            {searchType}
+          </MenuItem>
+        ))}
+      </Select>
+      <SearchableSelect
+        id="quick-search-bar"
+        classes={{ root: classes.root, paper: (classes as any).paper }}
+        getOptionLabel={(option) => option.name || ""}
+        filterOptions={filterOptions}
+        onInputChange={(_e, val) => setInputValue(val)}
+        onChange={(_event, newValue: any, reason) => {
+          if (reason === "selectOption") {
+            setInputValue("");
+            setValue("");
+            setOpen(false);
+            goToPage(newValue.id, newValue.type);
+          } else if (reason === "clear") {
+            setOpen(false);
+          } else {
+            setValue(newValue);
+          }
+        }}
+        onClose={() => setOpen(false)}
+        groupBy={types.length > 1 ? (option) => option.type : undefined}
+        noOptionsText={
+          types.length > 1 ? "No matching results." : `No matching ${types[0]}.`
+        }
+        options={options}
+        open={open}
+        loading={loading}
+        clearOnEscape
+        clearOnBlur
+        selectOnFocus
+        limitTags={15}
+        value={value}
+        popupIcon={null}
+        placeholder="Search"
+        textFieldProps={{
+          slotProps: {
+            input: { className: classes.textField },
+          },
+        }}
       />
-    </>
+    </div>
   );
 };
 
