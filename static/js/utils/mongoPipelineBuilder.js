@@ -392,16 +392,24 @@ export const buildMongoAggregationPipeline = (
   }
 };
 
-/**
- * Builds a comprehensive dependency graph for all variables
- */
-const buildDependencyGraph = (
-  filters,
+let lastVariableGraph = null;
+
+const buildVariableGraph = (
   customVariables,
   customListVariables,
   customSwitchCases,
   fieldOptions,
 ) => {
+  const inputs = [
+    customVariables,
+    customListVariables,
+    customSwitchCases,
+    fieldOptions,
+  ];
+  if (lastVariableGraph?.inputs.every((input, i) => input === inputs[i])) {
+    return lastVariableGraph.graph;
+  }
+
   // Validate that custom variable names don't conflict with schema fields
   const schemaFieldNames = new Set(
     fieldOptions.map((f) => f.value).concat(fieldOptions.map((f) => f.label)),
@@ -441,14 +449,6 @@ const buildDependencyGraph = (
     variables: new Map(), // variable name -> dependencies
     reverseDeps: new Map(), // variable name -> variables that depend on it
     levels: new Map(), // variable name -> dependency level
-    usedFields: {
-      baseFields: new Set(),
-      customVariables: new Set(),
-      listVariables: new Set(),
-      switchCases: new Set(),
-    },
-    customBlockUsage: new Map(), // custom block name -> { count, block }
-    listVariableUsage: new Map(), // list variable name -> { count, variable, mustMaterialize }
     nameCollisions: nameCollisions, // Track collisions for later reference
   };
 
@@ -458,16 +458,6 @@ const buildDependencyGraph = (
       graph.variables.set(varDef.name, new Set());
       graph.reverseDeps.set(varDef.name, new Set());
     },
-  );
-
-  // Analyze filters to find used fields
-  analyzeFiltersForUsage(
-    filters,
-    graph,
-    customVariables,
-    customListVariables,
-    customSwitchCases,
-    fieldOptions,
   );
 
   // Build dependencies for each variable type
@@ -493,14 +483,6 @@ const buildDependencyGraph = (
     fieldOptions,
   );
 
-  // Recursively mark dependencies as used
-  markDependenciesAsUsed(
-    graph,
-    customVariables,
-    customListVariables,
-    customSwitchCases,
-  );
-
   // Calculate dependency levels using topological sort.
   // Arithmetic variables are always inlined into the expressions that reference
   // them, so they never produce a separate $addFields stage. Excluding them
@@ -508,6 +490,55 @@ const buildDependencyGraph = (
   // pushed to higher levels just because they reference an arithmetic variable.
   const arithmeticVarNames = new Set(customVariables.map((v) => v.name));
   calculateDependencyLevels(graph, arithmeticVarNames);
+
+  lastVariableGraph = { inputs, graph };
+  return graph;
+};
+
+/**
+ * Builds a comprehensive dependency graph for all variables
+ */
+const buildDependencyGraph = (
+  filters,
+  customVariables,
+  customListVariables,
+  customSwitchCases,
+  fieldOptions,
+) => {
+  const graph = {
+    ...buildVariableGraph(
+      customVariables,
+      customListVariables,
+      customSwitchCases,
+      fieldOptions,
+    ),
+    usedFields: {
+      baseFields: new Set(),
+      customVariables: new Set(),
+      listVariables: new Set(),
+      switchCases: new Set(),
+    },
+    customBlockUsage: new Map(), // custom block name -> { count, block }
+    listVariableUsage: new Map(), // list variable name -> { count, variable, mustMaterialize }
+  };
+
+  // Analyze filters to find used fields
+  analyzeFiltersForUsage(
+    filters,
+    graph,
+    customVariables,
+    customListVariables,
+    customSwitchCases,
+    fieldOptions,
+  );
+
+  // Recursively mark dependencies as used
+  markDependenciesAsUsed(
+    graph,
+    customVariables,
+    customListVariables,
+    customSwitchCases,
+  );
 
   return graph;
 };
