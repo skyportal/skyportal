@@ -84,13 +84,3 @@ class SyncCopyMixin:
                 postgresql_where=sa.text("sync_marker IS NOT NULL"),
             ),
         )
-
-    @property
-    def is_sync_copy(self) -> bool:
-        return self.sync_marker is not None
-
-    def parse_marker(self) -> tuple[str, str, str, int] | None:
-        """Return ``(sender_url, author, kind, local_id)`` or None if not a copy."""
-        if not self.sync_marker:
-            return None
-        return parse_sync_marker(self.sync_marker)

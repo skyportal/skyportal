@@ -41587,8 +41587,6 @@ export interface components {
             readonly owner?: components["schemas"]["User"];
             readonly annotations?: components["schemas"]["AnnotationOnPhotometry"][];
             readonly validations?: components["schemas"]["PhotometryValidation"][];
-            /** @description Sync-copy marker when this row was received from another instance. */
-            readonly sync_copy?: components["schemas"]["PhotometrySyncCopy"];
             /** @description Unique object identifier. */
             id?: number;
             /** @description MJD of the observation. */
@@ -41833,8 +41831,6 @@ export interface components {
             readonly owner?: components["schemas"]["User"];
             readonly annotations?: components["schemas"]["AnnotationOnPhotometry"][];
             readonly validations?: components["schemas"]["PhotometryValidation"][];
-            /** @description Sync-copy marker when this row was received from another instance. */
-            readonly sync_copy?: components["schemas"]["PhotometrySyncCopy"];
             /** @description MJD of the observation. */
             mjd: number;
             /** @description Flux of the observation in µJy. Corresponds to an AB Zeropoint of 23.9 in all filters. */

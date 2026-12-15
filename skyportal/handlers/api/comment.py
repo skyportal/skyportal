@@ -1493,26 +1493,12 @@ class CommentChannelHandler(BaseHandler):
             if not comment_ids:
                 return self.error("Invalid channel")
 
-            # Refuse to delete a channel that contains any sync copy: only the
-            # owner instance may remove its copies.
+            # Sync copies are owned remotely; keep them, delete the rest.
+            delete_stmt = sa.delete(table).where(table.id.in_(comment_ids))
             if table is Comment:
-                copy_markers = (
-                    await session.scalars(
-                        sa.select(Comment.sync_marker).where(
-                            Comment.id.in_(comment_ids),
-                            Comment.sync_marker.isnot(None),
-                        )
-                    )
-                ).all()
-                if copy_markers:
-                    return self.error(
-                        "Cannot delete the channel: it contains "
-                        f"{len(copy_markers)} sync copies that only their "
-                        "owner instance may remove.",
-                        status=403,
-                    )
+                delete_stmt = delete_stmt.where(Comment.sync_marker.is_(None))
 
-            await session.execute(sa.delete(table).where(table.id.in_(comment_ids)))
+            await session.execute(delete_stmt)
             await session.commit()
 
             await self._push_refresh(session, associated_resource_type, coerced)
