@@ -73,7 +73,7 @@ const TeamSwitcher = () => {
       rules.push(`.MuiDrawer-paper { background: ${primary} !important; }`);
     }
     if (secondary) {
-      // Quick-search widgets: the search input and the "type" (Sources/…)
+      // Quick-search widgets: the search input and the "type" (Objects/…)
       // dropdown. Scoped by their stable ids so the team switcher select and
       // other header controls are untouched.
       rules.push(
