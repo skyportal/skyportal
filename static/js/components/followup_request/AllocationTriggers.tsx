@@ -35,6 +35,8 @@ import {
 import Button from "../Button";
 import softButtonsSx from "../softButtons";
 import EventInfoRow from "../gcn/EventInfoRow";
+import FieldLabel from "../source/FieldLabel";
+import { emptyChipSx } from "../source/EditDialog";
 import {
   allocationTriggerState,
   followupTriggerCounts,
@@ -308,6 +310,10 @@ const AllocationTriggers = ({
               label={instrument}
               key={instrument}
               id={`${instrument}_${filtered_instruments_triggered[instrument].triggered}`}
+              {...(sourceId &&
+              filtered_instruments_triggered[instrument].triggered === "not_set"
+                ? { sx: emptyChipSx }
+                : {})}
               clickable={Boolean(permission || sourceId)}
               onClick={() => {
                 if (permission || sourceId) {
@@ -428,10 +434,24 @@ const AllocationTriggers = ({
       </Dialog>
     </>
   );
-  return showTitle ? (
-    <EventInfoRow label="Triggered">{content}</EventInfoRow>
+  if (!showTitle) {
+    return <Box sx={{ display: "flex", alignItems: "center" }}>{content}</Box>;
+  }
+  return sourceId ? (
+    <Box
+      sx={{
+        flexBasis: "100%",
+        display: "flex",
+        alignItems: "center",
+        minHeight: 32,
+        py: 0.25,
+      }}
+    >
+      <FieldLabel>Triggered</FieldLabel>
+      {content}
+    </Box>
   ) : (
-    <Box sx={{ display: "flex", alignItems: "center" }}>{content}</Box>
+    <EventInfoRow label="Triggered">{content}</EventInfoRow>
   );
 };
 
