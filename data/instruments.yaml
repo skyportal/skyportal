@@ -1195,6 +1195,7 @@
 - name: SPHEREx
   type: imager
   telescope_id: =SPHEREx
+  api_classname: SPHEREXAPI
 - name: LAT
   type: imager
   telescope_id: =Fermi

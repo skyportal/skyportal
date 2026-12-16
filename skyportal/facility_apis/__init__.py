@@ -44,6 +44,7 @@ _APIS = {
     "VLAAPI": "vla",
     "MANUALAPI": "manual",
     "SALTAPI": "salt",
+    "SPHEREXAPI": "spherex",
 }
 
 # Listeners, listed in implementation order, to keep matching enum in db stable
