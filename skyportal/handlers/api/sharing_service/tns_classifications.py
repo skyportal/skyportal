@@ -26,6 +26,7 @@ from ....models import (
 from ....utils.data_access import tns_report_group_ids
 from ....utils.naive_datetime import utcnow_naive
 from ....utils.parse import is_null
+from ....utils.spectrum_pointing import pointing_offset
 from ....utils.tns import missing_spectrum_credits, tns_classification_id
 from ...base import BaseHandler
 
@@ -89,6 +90,9 @@ def _not_reported_reason(
         return "no_spectrum", "No spectrum"
     if tns_classification_id(classification.classification) is None:
         return "no_tns_type", f"{classification.classification} has no TNS type"
+    offset = pointing_offset(spectrum, obj)
+    if offset is not None:
+        return "manual", f"Check the spectrum: taken {offset:.1f}° from this source"
     missing = missing_spectrum_credits(spectrum)
     if missing:
         return "missing_credits", f"Spectrum has no {', '.join(missing)}"

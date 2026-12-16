@@ -19,6 +19,7 @@ import Chip from "@mui/material/Chip";
 import { alpha } from "@mui/material/styles";
 import { deepPurple, teal } from "@mui/material/colors";
 import SendOutlinedIcon from "@mui/icons-material/SendOutlined";
+import Alert from "@mui/material/Alert";
 import Grid from "@mui/material/Grid";
 import Tooltip from "@mui/material/Tooltip";
 import Accordion from "@mui/material/Accordion";
@@ -1560,6 +1561,20 @@ const SourceContent = ({ source }: SourceContentProps) => {
             <AccordionDetails className={classes.accordionPlot}>
               <Grid container id="spectroscopy-container">
                 <div className={classes.plotContainer}>
+                  {spectra
+                    ?.filter((spectrum: any) => spectrum.pointing_offset)
+                    .map((spectrum: any) => (
+                      <Alert
+                        key={spectrum.id}
+                        severity="warning"
+                        sx={{ mb: 1 }}
+                      >
+                        The {spectrum.instrument_name} spectrum of{" "}
+                        {spectrum.observed_at.slice(0, 10)} was taken{" "}
+                        {spectrum.pointing_offset.toFixed(1)}° away from this
+                        source. It may show another object.
+                      </Alert>
+                    ))}
                   {plottedSpectra.length === 0 &&
                     waitingForSpectra &&
                     (source.spectrum_exists ? (
