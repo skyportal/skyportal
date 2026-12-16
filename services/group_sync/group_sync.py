@@ -182,6 +182,11 @@ def _deliver_comment(session, row):
     if comment.origin is not None:
         comment_body["origin"] = comment.origin
     peer_post(peer, f"/api/sources/{obj.id}/comments", comment_body, token=bot_token)
+    if comment.attachment_name:
+        log(
+            f"Comment {comment.id} had attachment {comment.attachment_name!r}; "
+            "attachment sync not yet supported, text crossed alone"
+        )
     _delete_row(session, row.id)
 
 

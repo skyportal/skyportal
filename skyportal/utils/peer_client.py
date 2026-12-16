@@ -47,7 +47,7 @@ def peer_get(
     try:
         resp = requests.get(
             url,
-            headers=_headers(token or peer.peer_token),
+            headers=_headers(token if token is not None else peer.peer_token),
             params=params,
             timeout=PEER_REQUEST_TIMEOUT,
         )
@@ -64,7 +64,7 @@ def peer_post(
     try:
         resp = requests.post(
             url,
-            headers=_headers(token or peer.peer_token),
+            headers=_headers(token if token is not None else peer.peer_token),
             json=body or {},
             timeout=PEER_REQUEST_TIMEOUT,
         )
