@@ -366,7 +366,7 @@ const FollowupRequestForm = ({
 
   let schema = baseSchema;
   const { start_date, end_date } = baseSchema?.properties ?? {};
-  if (start_date && end_date) {
+  if (start_date?.default && end_date?.default) {
     const now = Date.now();
     const [start, end] = isForcedPhotometry
       ? [now - 30 * DAY_MS, now]

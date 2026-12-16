@@ -333,6 +333,10 @@ def service():
                             except Exception as e:
                                 session.rollback()
                                 status = req.status = f"error: {e}"
+                        elif job["status"] == "timeout":
+                            status = req.status = (
+                                "error: SPHEREx took too long, try a shorter date range"
+                            )
                         elif "fail" in job["status"] or "error" in job["status"]:
                             status = req.status = f"error: job {job['status']}"
                         else:
