@@ -299,9 +299,7 @@ def generate_script(request, instrument, issue_id=None):
         lines.append(f"{telescope}autofocus")
 
     for index, (filter_line, exposure_lines) in enumerate(blocks):
-        lines.append("")
-        if sequenced:
-            lines += [obj_line, radec_line]
+        lines += ["", obj_line, radec_line]
         if index:
             lines.append(filter_line)
         lines += exposure_lines
