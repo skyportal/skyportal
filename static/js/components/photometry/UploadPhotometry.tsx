@@ -51,7 +51,7 @@ const sampleMagSpaceText = `mjd,mag,magerr,limiting_mag,magsys,filter,altdata.me
 
 export const HtmlTooltip = withStyles(Tooltip, (theme) => ({
   tooltip: {
-    backgroundColor: theme.palette.info.main,
+    backgroundColor: theme.palette.background.paper,
     color: theme.palette.text.primary,
     maxWidth: 700,
     fontSize: theme.typography.pxToRem(12),

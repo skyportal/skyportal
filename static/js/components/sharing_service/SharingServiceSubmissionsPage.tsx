@@ -72,7 +72,6 @@ export const renderStatus = (status: string) => {
   return (
     <Box
       sx={(theme: any) => {
-        // tint from the text shade: the theme's `info.main` is an off-white
         const shade = theme.palette.mode === "dark" ? "light" : "dark";
         const base = severity ? theme.palette[severity][shade] : null;
         return {
