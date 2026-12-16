@@ -1,6 +1,6 @@
 import { skipToken } from "@reduxjs/toolkit/query";
 import { useGetProfileQuery } from "../../ducks/profile";
-import { useState } from "react";
+import { type MouseEvent, useState } from "react";
 import Box from "@mui/material/Box";
 import Chip, { type ChipProps } from "@mui/material/Chip";
 import Dialog from "@mui/material/Dialog";
@@ -8,6 +8,8 @@ import DialogActions from "@mui/material/DialogActions";
 import DialogContent from "@mui/material/DialogContent";
 import DialogTitle from "@mui/material/DialogTitle";
 import Link from "@mui/material/Link";
+import Menu from "@mui/material/Menu";
+import MenuItem from "@mui/material/MenuItem";
 import Table from "@mui/material/Table";
 import TableBody from "@mui/material/TableBody";
 import TableCell from "@mui/material/TableCell";
@@ -144,6 +146,7 @@ const AllocationTriggers = ({
   const [selectedInstrument, setSelectedInstrument] = useState<string | null>(
     null,
   );
+  const [menuAnchor, setMenuAnchor] = useState<HTMLElement | null>(null);
   const [pending, setPending] = useState(false);
 
   const permission =
@@ -258,9 +261,20 @@ const AllocationTriggers = ({
     }
   });
 
+  const shownInstruments = sortInstrumentNames(
+    Object.keys(filtered_instruments_triggered),
+  );
+  const unsetInstruments = sourceId
+    ? sortInstrumentNames(
+        Object.keys(instruments_triggered).filter(
+          (name) => instruments_triggered[name].triggered === "not_set",
+        ),
+      )
+    : [];
+
   if (
     (sourceId && !sourceTriggersLoaded) ||
-    !Object.keys(filtered_instruments_triggered).length
+    !(shownInstruments.length || unsetInstruments.length)
   )
     return null;
 
@@ -303,34 +317,61 @@ const AllocationTriggers = ({
           name: sourceId ? "source_triggers-chips" : "gcn_triggers-chips",
         } as any)}
       >
-        {sortInstrumentNames(Object.keys(filtered_instruments_triggered)).map(
-          (instrument) => (
-            <StateChip
-              state={filtered_instruments_triggered[instrument].triggered}
-              label={instrument}
-              key={instrument}
-              id={`${instrument}_${filtered_instruments_triggered[instrument].triggered}`}
-              {...(sourceId &&
-              filtered_instruments_triggered[instrument].triggered === "not_set"
-                ? { sx: emptyChipSx }
-                : {})}
-              clickable={Boolean(permission || sourceId)}
-              onClick={() => {
-                if (permission || sourceId) {
-                  setSelectedInstrument(instrument);
-                } else {
-                  dispatch(
-                    showNotification(
-                      "You do not have permission to edit this GCN event allocation triggers",
-                      "error",
-                    ),
-                  );
-                }
-              }}
+        {shownInstruments.map((instrument) => (
+          <StateChip
+            state={filtered_instruments_triggered[instrument].triggered}
+            label={instrument}
+            key={instrument}
+            id={`${instrument}_${filtered_instruments_triggered[instrument].triggered}`}
+            clickable={Boolean(permission || sourceId)}
+            onClick={() => {
+              if (permission || sourceId) {
+                setSelectedInstrument(instrument);
+              } else {
+                dispatch(
+                  showNotification(
+                    "You do not have permission to edit this GCN event allocation triggers",
+                    "error",
+                  ),
+                );
+              }
+            }}
+          />
+        ))}
+        {unsetInstruments.length > 0 &&
+          (permission || !shownInstruments.length) && (
+            <Chip
+              size="small"
+              variant="outlined"
+              sx={emptyChipSx}
+              label={shownInstruments.length ? "+ Instrument" : "None"}
+              data-testid="setTriggerChip"
+              {...(permission && {
+                onClick: (event: MouseEvent<HTMLElement>) =>
+                  setMenuAnchor(event.currentTarget),
+              })}
             />
-          ),
-        )}
+          )}
       </Box>
+      <Menu
+        anchorEl={menuAnchor}
+        open={Boolean(menuAnchor)}
+        onClose={() => setMenuAnchor(null)}
+        slotProps={{ paper: { sx: { maxHeight: 320 } } }}
+      >
+        {unsetInstruments.map((instrument) => (
+          <MenuItem
+            key={instrument}
+            dense
+            onClick={() => {
+              setMenuAnchor(null);
+              setSelectedInstrument(instrument);
+            }}
+          >
+            {instrument}
+          </MenuItem>
+        ))}
+      </Menu>
       <Dialog
         open={selectedAllocations.length > 0}
         onClose={() => setSelectedInstrument(null)}

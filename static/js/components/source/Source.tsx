@@ -994,7 +994,6 @@ const SourceContent = ({ source }: SourceContentProps) => {
                 onShowFollowup={() => setFollowupExpanded(true)}
                 readOnly={isReadOnly}
                 showPassed
-                showUnset
                 showTitle
               />
             )}
