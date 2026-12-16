@@ -29,6 +29,10 @@ check. Records change between messages: a version activated or a check finished 
 since you last looked does not make what you said then wrong. Say what changed \
 and when, if the record shows it, instead of correcting yourself.
 
+Before you explain something by a setting or an event, check in a tool result \
+that the setting was on, or the event happened, before what you explain. If you \
+cannot check, call it a possible reason and say what would confirm it.
+
 When assessing optical follow-up observations, read get_executed_observations \
 first. Report measured airmass or label estimated_airmass as a geometric \
 estimate. For exposures without a usable observation row, call \
@@ -227,9 +231,10 @@ def build_messages(
     while recent and recent[-1]["system"]:
         recent = recent[:-1]
     turns = []
+    whole = calls_with_whole_filter(recent)
     for index, message in enumerate(recent):
         if message["system"]:
-            turns.extend(earlier_tool_turns(message.get("tool_calls"), index))
+            turns.extend(earlier_tool_turns(message.get("tool_calls"), index, whole))
             turns.append({"role": "assistant", "content": message["text"]})
             continue
         note = asked_note(message) if index < len(recent) - 1 else None
@@ -255,10 +260,28 @@ def asked_note(message):
     return f"(Earlier question, asked {str(asked_at)[:16]} UTC {where}.)"
 
 
+FILTER_ARGS = ("pipeline", "conditions")
 HISTORY_ARG_BUDGET = 300
+HISTORY_FILTER_BUDGET = 20000
 
 
-def earlier_tool_turns(calls, turn_index):
+def calls_with_whole_filter(messages):
+    """(message, call) positions of the newest filters that fit HISTORY_FILTER_BUDGET."""
+    whole, left = set(), HISTORY_FILTER_BUDGET
+    for index, message in reversed(list(enumerate(messages))):
+        for n, call in reversed(list(enumerate(message.get("tool_calls") or []))):
+            arguments = call.get("arguments") or {}
+            filters = [arguments[key] for key in FILTER_ARGS if key in arguments]
+            if not filters:
+                continue
+            left -= len(json.dumps(filters, default=str))
+            if left < 0:
+                return whole
+            whole.add((index, n))
+    return whole
+
+
+def earlier_tool_turns(calls, turn_index, whole):
     """An earlier answer's tool calls, as the tool-call turns that produced them.
 
     Given back as prose instead, a small model copies that prose into its next
@@ -277,10 +300,12 @@ def earlier_tool_turns(calls, turn_index):
                 "type": "function",
                 "function": {
                     "name": call.get("name") or "",
-                    "arguments": history_arguments(call.get("arguments")),
+                    "arguments": history_arguments(
+                        call.get("arguments"), (turn_index, n) in whole
+                    ),
                 },
             }
-            for call_id, call in zip(ids, calls)
+            for n, (call_id, call) in enumerate(zip(ids, calls))
         ],
     }
     note = (
@@ -301,7 +326,7 @@ def earlier_tool_turns(calls, turn_index):
     return [requested, *results]
 
 
-def history_arguments(arguments):
+def history_arguments(arguments, whole_filter):
     """Arguments as a JSON string, each value cut short enough to replay.
 
     A server may parse the string back into an object, so a value is shortened
@@ -313,6 +338,7 @@ def history_arguments(arguments):
         out[key] = (
             value
             if len(rendered) <= HISTORY_ARG_BUDGET
+            or (whole_filter and key in FILTER_ARGS)
             else rendered[:HISTORY_ARG_BUDGET] + "\u2026"
         )
     return json.dumps(out, default=str)
@@ -524,7 +550,7 @@ def trim(arguments, budget):
     """
     out = {}
     for key, value in (arguments or {}).items():
-        if key in ("pipeline", "conditions"):
+        if key in FILTER_ARGS:
             out[key] = value
             continue
         rendered = value if isinstance(value, str) else json.dumps(value, default=str)

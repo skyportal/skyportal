@@ -745,14 +745,19 @@ class CandidateHandler(BaseHandler):
                     session.user_or_token, session
                 )
                 matches = await session.scalars(
-                    sa.select(Candidate.obj_id)
-                    .join(Filter, Filter.id == Candidate.filter_id)
+                    sa.select(Obj.id)
                     .where(
-                        Candidate.obj_id.ilike(f"{obj_id_partial}%"),
-                        Filter.group_id.in_(group_ids),
+                        Obj.id.icontains(obj_id_partial.strip(), autoescape=True),
+                        sa.exists().where(
+                            Candidate.obj_id == Obj.id,
+                            Candidate.filter_id.in_(
+                                sa.select(Filter.id).where(
+                                    Filter.group_id.in_(group_ids)
+                                )
+                            ),
+                        ),
                     )
-                    .distinct()
-                    .order_by(Candidate.obj_id)
+                    .order_by(Obj.id)
                     .limit(int(n_per_page))
                 )
                 return self.success(

@@ -21,6 +21,7 @@ from ....models import (
     FollowupRequest,
     Galaxy,
     GcnEventObj,
+    Group,
     Obj,
     ObjToSuperObj,
     ObservingRun,
@@ -289,6 +290,7 @@ def _build_scan_report_item(
 
     classifications = [
         {
+            "id": classification.id,
             "probability": classification.probability,
             "classification": classification.classification,
             "ml": classification.ml,
@@ -315,6 +317,7 @@ def _build_scan_report_item(
     # can see who requested what, where and at which priority.
     followups = [
         {
+            "id": followup.id,
             "instrument": followup.instrument.name,
             "type": _followup_request_type(
                 followup.allocation, followup.instrument, followup.payload
@@ -333,6 +336,7 @@ def _build_scan_report_item(
     # actually observed.
     spectra_taken = [
         {
+            "id": spectrum.id,
             "instrument": spectrum.instrument.name if spectrum.instrument else None,
             "observed_at": (
                 spectrum.observed_at.isoformat() if spectrum.observed_at else None
@@ -344,6 +348,7 @@ def _build_scan_report_item(
 
     assignments = [
         {
+            "id": assignment.id,
             "instrument": assignment.run.instrument.name,
             "run_date": (
                 assignment.run.calendar_date.isoformat()
@@ -829,4 +834,54 @@ class ScanReportItemHandler(BaseHandler):
                     ScanReportItem.scan_report_id == report_id
                 )
             )
-            return self.success(data=result.unique().all())
+            items = [
+                {**item.to_dict(), "data": {**(item.data or {})}}
+                for item in result.unique().all()
+            ]
+
+            # The snapshot holds what the author could read, not what the reader can.
+            for key, model in (
+                ("classifications", Classification),
+                ("followups", FollowupRequest),
+                ("assignments", ClassicalAssignment),
+                ("spectra", Spectrum),
+            ):
+                ids = {
+                    entry.get("id")
+                    for item in items
+                    for entry in item["data"].get(key) or []
+                }
+                readable_ids = set(
+                    await session.scalars(
+                        model.select(session.user_or_token, columns=[model.id]).where(
+                            model.id.in_(ids - {None})
+                        )
+                    )
+                )
+                for item in items:
+                    item["data"][key] = [
+                        entry
+                        for entry in item["data"].get(key) or []
+                        if entry.get("id") in readable_ids
+                    ] or None
+
+            readable_groups = set(
+                await session.scalars(
+                    sa.select(Group.name).where(
+                        Group.id.in_(
+                            Source.select(
+                                session.user_or_token, columns=[Source.group_id]
+                            ).where(
+                                Source.obj_id.in_({item["obj_id"] for item in items})
+                            )
+                        )
+                    )
+                )
+            )
+            for item in items:
+                item["data"]["groups_saved_to"] = [
+                    name
+                    for name in item["data"].get("groups_saved_to") or []
+                    if name in readable_groups
+                ] or None
+            return self.success(data=items)

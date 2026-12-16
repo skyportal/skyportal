@@ -385,15 +385,6 @@ export const buildMongoAggregationPipeline = (
       }
     }
 
-    // Validate that all field references in the pipeline are defined
-    const validationErrors = validatePipelineFieldReferences(
-      pipeline,
-      fieldOptions,
-      customVariables,
-      customListVariables,
-      customSwitchCases,
-    );
-
     return pipeline;
   } catch (error) {
     console.error("Failed to build MongoDB aggregation pipeline:", error);
@@ -401,16 +392,24 @@ export const buildMongoAggregationPipeline = (
   }
 };
 
-/**
- * Builds a comprehensive dependency graph for all variables
- */
-const buildDependencyGraph = (
-  filters,
+let lastVariableGraph = null;
+
+const buildVariableGraph = (
   customVariables,
   customListVariables,
   customSwitchCases,
   fieldOptions,
 ) => {
+  const inputs = [
+    customVariables,
+    customListVariables,
+    customSwitchCases,
+    fieldOptions,
+  ];
+  if (lastVariableGraph?.inputs.every((input, i) => input === inputs[i])) {
+    return lastVariableGraph.graph;
+  }
+
   // Validate that custom variable names don't conflict with schema fields
   const schemaFieldNames = new Set(
     fieldOptions.map((f) => f.value).concat(fieldOptions.map((f) => f.label)),
@@ -450,14 +449,6 @@ const buildDependencyGraph = (
     variables: new Map(), // variable name -> dependencies
     reverseDeps: new Map(), // variable name -> variables that depend on it
     levels: new Map(), // variable name -> dependency level
-    usedFields: {
-      baseFields: new Set(),
-      customVariables: new Set(),
-      listVariables: new Set(),
-      switchCases: new Set(),
-    },
-    customBlockUsage: new Map(), // custom block name -> { count, block }
-    listVariableUsage: new Map(), // list variable name -> { count, variable, mustMaterialize }
     nameCollisions: nameCollisions, // Track collisions for later reference
   };
 
@@ -467,16 +458,6 @@ const buildDependencyGraph = (
       graph.variables.set(varDef.name, new Set());
       graph.reverseDeps.set(varDef.name, new Set());
     },
-  );
-
-  // Analyze filters to find used fields
-  analyzeFiltersForUsage(
-    filters,
-    graph,
-    customVariables,
-    customListVariables,
-    customSwitchCases,
-    fieldOptions,
   );
 
   // Build dependencies for each variable type
@@ -502,14 +483,6 @@ const buildDependencyGraph = (
     fieldOptions,
   );
 
-  // Recursively mark dependencies as used
-  markDependenciesAsUsed(
-    graph,
-    customVariables,
-    customListVariables,
-    customSwitchCases,
-  );
-
   // Calculate dependency levels using topological sort.
   // Arithmetic variables are always inlined into the expressions that reference
   // them, so they never produce a separate $addFields stage. Excluding them
@@ -517,6 +490,55 @@ const buildDependencyGraph = (
   // pushed to higher levels just because they reference an arithmetic variable.
   const arithmeticVarNames = new Set(customVariables.map((v) => v.name));
   calculateDependencyLevels(graph, arithmeticVarNames);
+
+  lastVariableGraph = { inputs, graph };
+  return graph;
+};
+
+/**
+ * Builds a comprehensive dependency graph for all variables
+ */
+const buildDependencyGraph = (
+  filters,
+  customVariables,
+  customListVariables,
+  customSwitchCases,
+  fieldOptions,
+) => {
+  const graph = {
+    ...buildVariableGraph(
+      customVariables,
+      customListVariables,
+      customSwitchCases,
+      fieldOptions,
+    ),
+    usedFields: {
+      baseFields: new Set(),
+      customVariables: new Set(),
+      listVariables: new Set(),
+      switchCases: new Set(),
+    },
+    customBlockUsage: new Map(), // custom block name -> { count, block }
+    listVariableUsage: new Map(), // list variable name -> { count, variable, mustMaterialize }
+  };
+
+  // Analyze filters to find used fields
+  analyzeFiltersForUsage(
+    filters,
+    graph,
+    customVariables,
+    customListVariables,
+    customSwitchCases,
+    fieldOptions,
+  );
+
+  // Recursively mark dependencies as used
+  markDependenciesAsUsed(
+    graph,
+    customVariables,
+    customListVariables,
+    customSwitchCases,
+  );
 
   return graph;
 };
@@ -3619,283 +3641,6 @@ const parseValueForComparison = (
 
   // Return as literal value
   return parseNumberIfNeeded(value);
-};
-
-/**
- * MongoDB operators that should not be treated as field references
- */
-const MONGODB_OPERATORS = new Set([
-  // Arithmetic operators
-  "$abs",
-  "$add",
-  "$ceil",
-  "$divide",
-  "$exp",
-  "$floor",
-  "$ln",
-  "$log",
-  "$log10",
-  "$mod",
-  "$multiply",
-  "$pow",
-  "$round",
-  "$sqrt",
-  "$subtract",
-  "$trunc",
-  // Array operators
-  "$arrayElemAt",
-  "$arrayToObject",
-  "$concatArrays",
-  "$filter",
-  "$first",
-  "$in",
-  "$indexOfArray",
-  "$isArray",
-  "$last",
-  "$map",
-  "$objectToArray",
-  "$range",
-  "$reduce",
-  "$reverseArray",
-  "$size",
-  "$slice",
-  "$zip",
-  "$allElementsTrue",
-  "$anyElementTrue",
-  // Boolean operators
-  "$and",
-  "$not",
-  "$or",
-  "$nor",
-  // Comparison operators
-  "$cmp",
-  "$eq",
-  "$gt",
-  "$gte",
-  "$lt",
-  "$lte",
-  "$ne",
-  // Conditional operators
-  "$cond",
-  "$ifNull",
-  "$switch",
-  // Date operators
-  "$dateFromString",
-  "$dateToString",
-  "$dayOfMonth",
-  "$dayOfWeek",
-  "$dayOfYear",
-  "$hour",
-  "$isoDayOfWeek",
-  "$isoWeek",
-  "$isoWeekYear",
-  "$millisecond",
-  "$minute",
-  "$month",
-  "$second",
-  "$toDate",
-  "$week",
-  "$year",
-  // String operators
-  "$concat",
-  "$indexOfBytes",
-  "$indexOfCP",
-  "$ltrim",
-  "$regexFind",
-  "$regexFindAll",
-  "$regexMatch",
-  "$replaceAll",
-  "$replaceOne",
-  "$rtrim",
-  "$split",
-  "$strLenBytes",
-  "$strLenCP",
-  "$strcasecmp",
-  "$substr",
-  "$substrBytes",
-  "$substrCP",
-  "$toLower",
-  "$toString",
-  "$trim",
-  "$toUpper",
-  // Type operators
-  "$convert",
-  "$toBool",
-  "$toDecimal",
-  "$toDouble",
-  "$toInt",
-  "$toLong",
-  "$toObjectId",
-  "$type",
-  // Aggregation operators
-  "$avg",
-  "$max",
-  "$min",
-  "$stdDevPop",
-  "$stdDevSamp",
-  "$sum",
-  "$median",
-  // Other operators
-  "$let",
-  "$literal",
-  "$mergeObjects",
-  "$rand",
-  "$sampleRate",
-]);
-
-/**
- * Validates that all field references in a pipeline are defined
- * @param {Array} pipeline - MongoDB aggregation pipeline
- * @param {Array} fieldOptions - Available schema fields
- * @param {Array} customVariables - Arithmetic variables
- * @param {Array} customListVariables - List variables
- * @param {Array} customSwitchCases - Switch cases
- * @returns {Array} Array of undefined field reference errors
- */
-const validatePipelineFieldReferences = (
-  pipeline,
-  fieldOptions,
-  customVariables,
-  customListVariables,
-  customSwitchCases,
-) => {
-  const errors = [];
-  const definedFields = new Set();
-
-  // Add all schema fields to defined fields
-  fieldOptions.forEach((field) => {
-    const fieldValue = field.value || field.label;
-    if (fieldValue) {
-      definedFields.add(fieldValue);
-      definedFields.add(fieldValue.split(".")[0]);
-    }
-    if (field.label && field.label !== field.value) {
-      definedFields.add(field.label);
-      definedFields.add(field.label.split(".")[0]);
-    }
-  });
-
-  // Add all custom variables
-  customVariables.forEach((v) => definedFields.add(v.name));
-  customListVariables.forEach((v) => definedFields.add(v.name));
-  customSwitchCases.forEach((v) => definedFields.add(v.name));
-
-  // Special system fields that are always available
-  definedFields.add("_id");
-  definedFields.add("objectId");
-
-  /**
-   * Recursively extracts field references from an expression.
-   * @param {*} value - The value to inspect
-   * @param {string} path - Current location path (for error messages)
-   * @param {boolean} inIteratorScope - True when inside $map.in / $filter.cond / $reduce.in,
-   *   where bare $field references are relative to the array element, not the document.
-   */
-  const extractFieldReferences = (
-    value,
-    path = "",
-    inIteratorScope = false,
-  ) => {
-    const references = [];
-
-    if (typeof value === "string") {
-      // Inside an iterator scope ($map.in etc.), $field refers to the array element —
-      // skip document-level validation for those references.
-      if (
-        !inIteratorScope &&
-        value.startsWith("$") &&
-        !value.startsWith("$$")
-      ) {
-        const fieldName = value.substring(1);
-        // Extract the root field name (before any dots)
-        const rootField = fieldName.split(".")[0];
-
-        // Skip MongoDB operators
-        if (!MONGODB_OPERATORS.has(value)) {
-          references.push({
-            field: rootField,
-            fullPath: fieldName,
-            location: path,
-          });
-        }
-      }
-    } else if (Array.isArray(value)) {
-      value.forEach((item, index) => {
-        references.push(
-          ...extractFieldReferences(item, `${path}[${index}]`, inIteratorScope),
-        );
-      });
-    } else if (value && typeof value === "object") {
-      const ITERATOR_OPS = new Set(["$map", "$filter", "$reduce"]);
-      Object.entries(value).forEach(([key, val]) => {
-        const newPath = path ? `${path}.${key}` : key;
-        if (ITERATOR_OPS.has(key) && val && typeof val === "object") {
-          // Peek inside $map/$filter/$reduce body and mark 'in'/'cond' as iterator scope,
-          // since $field references there are relative to the array element, not the document.
-          Object.entries(val).forEach(([innerKey, innerVal]) => {
-            const innerPath = `${newPath}.${innerKey}`;
-            const isIteratorBody = innerKey === "in" || innerKey === "cond";
-            references.push(
-              ...extractFieldReferences(
-                innerVal,
-                innerPath,
-                inIteratorScope || isIteratorBody,
-              ),
-            );
-          });
-        } else {
-          references.push(
-            ...extractFieldReferences(val, newPath, inIteratorScope),
-          );
-        }
-      });
-    }
-
-    return references;
-  };
-
-  /**
-   * Tracks fields that are defined in a stage
-   */
-  const trackDefinedFields = (stage) => {
-    if (stage.$project) {
-      Object.entries(stage.$project).forEach(([field, value]) => {
-        // Only track if the field is included (value is 1 or an expression)
-        if (value === 1 || (typeof value === "object" && value !== null)) {
-          // Extract root field name (before any dots)
-          const rootField = field.split(".")[0];
-          definedFields.add(rootField);
-        }
-      });
-    } else if (stage.$addFields) {
-      Object.keys(stage.$addFields).forEach((field) => {
-        const rootField = field.split(".")[0];
-        definedFields.add(rootField);
-      });
-    }
-  };
-
-  // Process each stage
-  pipeline.forEach((stage, stageIndex) => {
-    // Extract all field references in this stage
-    const references = extractFieldReferences(stage, `stage[${stageIndex}]`);
-
-    // Check each reference
-    references.forEach(({ field, fullPath, location }) => {
-      if (!definedFields.has(field)) {
-        errors.push({
-          field: fullPath,
-          location,
-          message: `Field reference "$${fullPath}" is not defined. Make sure to define it in a previous stage or check for typos.`,
-        });
-      }
-    });
-
-    // Track fields defined by this stage for subsequent stages
-    trackDefinedFields(stage);
-  });
-
-  return errors;
 };
 
 /**

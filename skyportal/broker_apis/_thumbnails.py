@@ -44,6 +44,8 @@ BRIGHT_STAR_RATIO = 5
 # clipped, which leaves the detection off-centre.
 STAMP_SIZE = {"ZTF": 63, "ROMAN": 129}
 
+VARIABLE_STAMP_PIXEL_SCALE = {"LSST": 0.2}
+
 
 def edge_padding(cutouts, survey):
     """Padding that restores a clipped stamp to full size, with the detection
@@ -221,6 +223,10 @@ def make_thumbnail(
     data_array, header = decode_cutout(cutout_data, survey)
     if padding is not None and data_array.ndim == 2:
         data_array = np.pad(data_array.astype(float), padding, constant_values=np.nan)
+    pixel_scale = VARIABLE_STAMP_PIXEL_SCALE.get(survey.upper())
+    field_of_view = (
+        round(min(data_array.shape) * pixel_scale, 1) if pixel_scale else None
+    )
     data_array = clean_image_array(orient_cutout(data_array, survey, header))
     stretch = LinearStretch() if cutout_type == "cutoutDifference" else LogStretch()
     buff = render_cutout_png(
@@ -232,6 +238,7 @@ def make_thumbnail(
         "ttype": thumbnail_type,
         "survey": survey,
         "observed_at": Time(jd, format="jd").datetime if jd else None,
+        "field_of_view": field_of_view,
     }
 
 

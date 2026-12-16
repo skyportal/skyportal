@@ -83,7 +83,7 @@ export const topicsApi = skyportalApi.injectEndpoints({
     }),
     removeTopicSource: build.mutation<unknown, { id: number; objId: string }>({
       query: ({ id, objId }) => ({
-        url: `api/topics/${id}/sources/${encodeURIComponent(objId)}`,
+        url: `api/topics/${id}/sources/${objId}`,
         method: "DELETE",
       }),
       invalidatesTags: [FEED],

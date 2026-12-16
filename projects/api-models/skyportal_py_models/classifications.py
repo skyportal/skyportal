@@ -106,6 +106,14 @@ class ClassificationPostItem(BaseModel):
     ml: bool | str | None = Field(
         default=None, description="Whether this is a machine-learning classification."
     )
+    sync_marker: str | None = Field(
+        default=None,
+        description=(
+            "Origin marker '<sender_url>|<author>|classification|<local_id>' when this "
+            "classification is a copy pushed by a group sync bot. Only sync bots "
+            "may post with a sync_marker."
+        ),
+    )
 
 
 class ClassificationPostBody(ClassificationPostItem):

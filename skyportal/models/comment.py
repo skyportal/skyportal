@@ -25,6 +25,7 @@ from baselayer.log import make_log
 
 from ..utils.files import delete_file_data, save_file_data
 from .group import accessible_by_groups_members
+from .sync_copy import SyncCopyMixin
 
 _, cfg = load_env()
 
@@ -231,7 +232,7 @@ class StreamAccessControl(UserAccessControl):
         return stmt if columns is None else stmt.with_only_columns(*columns)
 
 
-class Comment(Base, CommentMixin):
+class Comment(Base, CommentMixin, SyncCopyMixin):
     """A comment made by a User or a Robot (via the API) on a Source."""
 
     create = AccessibleIfRelatedRowsAreAccessible(obj="read")

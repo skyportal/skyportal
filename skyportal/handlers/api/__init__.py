@@ -324,6 +324,7 @@ from .source_publication_report import (
     SourcePublicationCheckHandler,
     SourcePublicationReportHandler,
 )
+from .source_trigger import SourceAllocationTriggerHandler
 from .spatial_catalog import (
     SpatialCatalogASCIIFileHandler,
     SpatialCatalogContainmentHandler,

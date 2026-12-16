@@ -41,6 +41,7 @@ import { shallowEqual } from "react-redux";
 import { showNotification } from "baselayer/components/Notifications";
 import { useAppSelector, useAppDispatch } from "../../types/hooks";
 import Button from "../Button";
+import softButtonsSx from "../softButtons";
 
 import { useGetGroupsQuery } from "../../ducks/groups";
 import { useAddAnnotationMutation } from "../../ducks/source";
@@ -84,6 +85,11 @@ import SolarSystemPlot, {
   useSolarSystemPlot,
 } from "./SolarSystemPlot";
 import PhotometryPlotSkeleton from "./PhotometryPlotSkeleton";
+import {
+  usePlotAxes,
+  withLogTimeSinceT0,
+  type PlotAxesState,
+} from "./plotAxes";
 import PhotometryTimeBinControl from "./PhotometryTimeBinControl";
 import { getValidationStatus } from "../photometry/PhotometryValidation";
 import { SsoPoint } from "./ssoTransforms";
@@ -348,6 +354,8 @@ interface PhotometryPlotProps {
   // Analysis-service model fits to overlay on the photometry (e.g. NMMA);
   // each carries a per-filter model_lightcurve {filter: [[mjd, med, lo, hi]]}.
   modelFits?: ModelFit[];
+  // Axis switches shared with other plots on the page.
+  axes?: PlotAxesState;
 }
 
 const PhotometryPlot = ({
@@ -365,6 +373,7 @@ const PhotometryPlot = ({
   showExtinctionCorrection = false,
   is_roid = false,
   modelFits = EMPTY_MODEL_FITS,
+  axes,
 }: PhotometryPlotProps) => {
   const muiTheme = useTheme();
   const axisTheme = useMemo(() => plotAxisTheme(muiTheme), [muiTheme]);
@@ -777,9 +786,11 @@ const PhotometryPlot = ({
   );
 
   const [t0Max, setT0Max] = useState(mjdnow());
-  const [displayXAxisSinceT0, setDisplayXAxisSinceT0] = useState(false);
-  const [displayXAxisInlog, setDisplayXAxisInlog] = useState(false);
-  const [displayFluxAxisInLog, setDisplayFluxAxisInLog] = useState(false);
+  const [plotAxes, setPlotAxes] = usePlotAxes(axes);
+  const t0InRange = !t0 || t0 < t0Max;
+  const displayXAxisSinceT0 = plotAxes.sinceT0 && t0InRange;
+  const displayXAxisInlog = plotAxes.logTime && t0InRange;
+  const displayFluxAxisInLog = plotAxes.logFlux;
   const [fluxUnit, setFluxUnit] = useState<string>("µJy");
   const [timeBinMinutes, setTimeBinMinutes] = useState(0);
   const [showNonDetections, setShowNonDetections] = useState(true);
@@ -1954,13 +1965,6 @@ const PhotometryPlot = ({
   };
 
   useEffect(() => {
-    if (t0 && t0 >= t0Max) {
-      setDisplayXAxisSinceT0(false);
-      setDisplayXAxisInlog(false);
-    }
-  }, [t0, t0Max]);
-
-  useEffect(() => {
     if (!filter2color && config?.bandpassesColors) {
       setFilter2Color(config?.bandpassesColors);
     }
@@ -2740,14 +2744,16 @@ const PhotometryPlot = ({
         onClear={() => setCutoutPins([])}
       />
       {(effectiveModelFits.length > 0 || !isReadOnly) && (
-        <div
-          style={{
+        <Box
+          sx={(theme) => ({
+            ...softButtonsSx(theme),
             display: "flex",
             flexWrap: "wrap",
             gap: "0.4rem",
             alignItems: "center",
-            padding: "0.3rem 0.5rem",
-          }}
+            py: "0.3rem",
+            px: 2,
+          })}
         >
           {effectiveModelFits.length > 0 && (
             <Typography variant="caption" style={{ marginRight: 4 }}>
@@ -2832,15 +2838,15 @@ const PhotometryPlot = ({
           })}
           {!isReadOnly && (
             <Button
+              secondary
               size="small"
-              variant="outlined"
               onClick={() => setRunFitOpen(true)}
               data-testid="photometry-run-fit"
             >
               Run fit
             </Button>
           )}
-        </div>
+        </Box>
       )}
       <Dialog
         open={runFitOpen}
@@ -2941,7 +2947,7 @@ const PhotometryPlot = ({
               <Slider
                 size="small"
                 aria-label="Period"
-                value={period}
+                value={Number(period)}
                 onChange={(_e, newValue) => setPeriod(newValue)}
                 valueLabelDisplay="auto"
                 step={0.1}
@@ -3015,7 +3021,7 @@ const PhotometryPlot = ({
                 <Slider
                   size="small"
                   aria-label="Smoothing"
-                  value={smoothing}
+                  value={Number(smoothing)}
                   onChange={(_e, newValue) => setSmoothing(newValue)}
                   valueLabelDisplay="auto"
                   step={1}
@@ -3238,7 +3244,10 @@ const PhotometryPlot = ({
                     size="small"
                     checked={displayFluxAxisInLog}
                     onChange={() =>
-                      setDisplayFluxAxisInLog(!displayFluxAxisInLog)
+                      setPlotAxes((current) => ({
+                        ...current,
+                        logFlux: !current.logFlux,
+                      }))
                     }
                   />
                 }
@@ -3246,17 +3255,18 @@ const PhotometryPlot = ({
               />
             )}
             {t0 && (
-              <Tooltip title={t0 >= t0Max ? "T0 is out of range" : ""}>
+              <Tooltip title={t0InRange ? "" : "T0 is out of range"}>
                 <FormControlLabel
                   control={
                     <Switch
                       size="small"
-                      disabled={t0 >= t0Max}
+                      disabled={!t0InRange}
                       checked={displayXAxisSinceT0}
-                      onChange={() => {
-                        setDisplayXAxisInlog(!displayXAxisSinceT0);
-                        setDisplayXAxisSinceT0(!displayXAxisSinceT0);
-                      }}
+                      onChange={() =>
+                        setPlotAxes((current) =>
+                          withLogTimeSinceT0(current, !current.sinceT0),
+                        )
+                      }
                     />
                   }
                   label="Time since T0"
@@ -3269,7 +3279,12 @@ const PhotometryPlot = ({
                   <Switch
                     size="small"
                     checked={displayXAxisInlog}
-                    onChange={() => setDisplayXAxisInlog(!displayXAxisInlog)}
+                    onChange={() =>
+                      setPlotAxes((current) => ({
+                        ...current,
+                        logTime: !current.logTime,
+                      }))
+                    }
                   />
                 }
                 label="Log time"

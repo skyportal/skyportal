@@ -28,6 +28,7 @@ class FilterResponse(BaseModel):
     altdata: dict[str, Any] | None = None
     autosave: bool | None = None
     stream: StreamResponse | None = None
+    sync_marker: str | None = None
 
 
 class FilterPost(BaseModel):
@@ -69,6 +70,14 @@ class FilterPostBody(BaseModel):
     altdata: dict[str, Any] | None = Field(
         default=None,
         description="Arbitrary additional JSON data associated with the Filter.",
+    )
+    sync_marker: str | None = Field(
+        default=None,
+        description=(
+            "Origin marker '<sender_url>|<author>|filter|<local_id>' when this filter "
+            "is a copy pushed by a group sync bot. Only sync bots may post with a "
+            "sync_marker."
+        ),
     )
 
 

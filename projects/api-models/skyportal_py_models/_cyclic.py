@@ -335,6 +335,7 @@ class ClassificationResponse(BaseModel):
     author: dict[str, Any] | None = None
     # typed as dict to avoid an import cycle with sources
     obj: dict[str, Any] | None = None
+    sync_marker: str | None = None
 
 
 class CommentResponse(BaseModel):
@@ -377,6 +378,7 @@ class CommentResponse(BaseModel):
     earthquake: dict[str, Any] | None = None
     dateobs: datetime | None = None
     resource_type: str | None = Field(alias="resourceType", default=None)
+    sync_marker: str | None = None
 
 
 class EventObservationPlanStatisticsResponse(BaseModel):

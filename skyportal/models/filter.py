@@ -7,9 +7,10 @@ from sqlalchemy.orm import relationship
 from baselayer.app.models import AccessibleIfRelatedRowsAreAccessible, Base
 
 from .group import accessible_by_group_members
+from .sync_copy import SyncCopyMixin
 
 
-class Filter(Base):
+class Filter(Base, SyncCopyMixin):
     """An alert filter that operates on a Stream. A Filter is associated
     with exactly one Group, and a Group may have multiple operational Filters.
     """

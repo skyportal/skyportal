@@ -10,10 +10,11 @@ from baselayer.app.models import (
 )
 
 from .group import accessible_by_groups_admins, accessible_by_groups_members
+from .sync_copy import SyncCopyMixin
 from .taxonomy import Taxonomy, ok_if_tax_and_obj_readable
 
 
-class Classification(Base):
+class Classification(Base, SyncCopyMixin):
     """Classification of an Obj."""
 
     create = ok_if_tax_and_obj_readable

@@ -1,9 +1,8 @@
 import { useGetProfileQuery } from "../../ducks/profile";
 import { useEffect, useRef, useState } from "react";
 
-import type { Theme } from "@mui/material/styles";
-import FormControlLabel from "@mui/material/FormControlLabel";
-import Checkbox from "@mui/material/Checkbox";
+import { alpha, type Theme } from "@mui/material/styles";
+import Chip from "@mui/material/Chip";
 import Box from "@mui/material/Box";
 import Skeleton from "@mui/material/Skeleton";
 
@@ -35,6 +34,7 @@ import {
   useAddCommentOnEarthquakeMutation,
 } from "../../ducks/earthquake";
 import SegmentedControl from "../SegmentedControl";
+import EmptyText from "../EmptyText";
 
 import CommentForm from "./CommentForm";
 import Comment from "./Comment";
@@ -254,8 +254,12 @@ const CommentThread = ({
     );
   }
 
-  if (!includeBots && !channel) {
-    comments = comments?.filter((comment: any) => comment.bot === false);
+  const botComments = channel
+    ? 0
+    : comments.filter((comment: any) => comment.bot !== false).length;
+  const hiddenBotComments = includeBots ? 0 : botComments;
+  if (hiddenBotComments > 0) {
+    comments = comments.filter((comment: any) => comment.bot === false);
   }
 
   comments = [...comments].sort((a: any, b: any) =>
@@ -350,18 +354,42 @@ const CommentThread = ({
             </Box>
           ))}
         {!loading && comments.length === 0 && (
-          <Box
-            sx={{
-              padding: "1.5rem 0.5rem",
-              textAlign: "center",
-              fontSize: "0.8rem",
-              color: "text.secondary",
-            }}
-          >
-            {channel && !pinned
-              ? "This conversation is only kept once a message is sent."
-              : "No comment yet."}
-          </Box>
+          <EmptyText sx={{ py: 3 }}>
+            {channel && !pinned && (
+              <>This conversation is only kept once a message is sent.</>
+            )}
+            {(!channel || pinned) && hiddenBotComments === 0 && (
+              <>No comment yet.</>
+            )}
+            {(!channel || pinned) && hiddenBotComments > 0 && (
+              <>
+                No human comment yet.
+                <Box
+                  component="button"
+                  type="button"
+                  onClick={() => setIncludeBots(true)}
+                  sx={{
+                    display: "block",
+                    mx: "auto",
+                    mt: 0.5,
+                    border: 0,
+                    p: 0,
+                    bgcolor: "transparent",
+                    font: "inherit",
+                    fontWeight: 500,
+                    color: "primary.main",
+                    cursor: "pointer",
+                    transition: "color 150ms",
+                    "&:hover": { color: "primary.dark" },
+                  }}
+                >
+                  {`Show ${hiddenBotComments} bot comment${
+                    hiddenBotComments > 1 ? "s" : ""
+                  }`}
+                </Box>
+              </>
+            )}
+          </EmptyText>
         )}
         {comments?.map(
           ({
@@ -379,6 +407,7 @@ const CommentThread = ({
             bot,
             system,
             pairID,
+            sync_marker,
           }: any) =>
             system ? (
               <Box key={`system${id}`} sx={systemCommentSx}>
@@ -431,63 +460,59 @@ const CommentThread = ({
                   hoverID={hoverID}
                   shiftID={shiftID}
                   versionSwitch={pairID ? versionSwitch(pairID) : null}
+                  sync_marker={sync_marker}
                 />
               </Box>
             ),
         )}
       </Box>
-      {!channel && !compact && (
+      {!channel && !compact && (onMergeLinkedChange || botComments > 0) && (
         <Box
           sx={{
             display: "flex",
             justifyContent: "flex-end",
-            gap: "0.75rem",
-            padding: "0 0.75rem",
-            "& .MuiFormControlLabel-root": { margin: 0, gap: "0.25rem" },
-            "& .MuiCheckbox-root": { padding: "0.125rem" },
+            gap: 0.75,
+            padding: "0.25rem 0.75rem",
           }}
         >
           {onMergeLinkedChange && (
-            <FormControlLabel
-              label={
-                <Box
-                  component="span"
-                  sx={{ fontSize: "0.75rem", color: "text.secondary" }}
-                >
-                  Matching sources&apos; comments
-                </Box>
-              }
-              control={
-                <Checkbox
-                  color="primary"
-                  size="small"
-                  onChange={(event) =>
-                    onMergeLinkedChange(event.target.checked)
-                  }
-                  checked={mergeLinked}
-                />
-              }
+            <Chip
+              size="small"
+              variant="outlined"
+              color={mergeLinked ? "primary" : "default"}
+              aria-pressed={mergeLinked}
+              label="Matching sources' comments"
+              onClick={() => onMergeLinkedChange(!mergeLinked)}
+              sx={{
+                fontSize: "0.75rem",
+                ...(mergeLinked && {
+                  bgcolor: (theme: Theme) =>
+                    alpha(theme.palette.primary.main, 0.12),
+                }),
+              }}
             />
           )}
-          <FormControlLabel
-            label={
-              <Box
-                component="span"
-                sx={{ fontSize: "0.75rem", color: "text.secondary" }}
-              >
-                Include bots
-              </Box>
-            }
-            control={
-              <Checkbox
-                color="primary"
-                size="small"
-                onChange={(event) => setIncludeBots(event.target.checked)}
-                checked={includeBots || false}
-                {...({ title: "Include Bots?", type: "checkbox" } as any)}
-              />
-            }
-          />
+          {botComments > 0 && (
+            <Chip
+              size="small"
+              variant="outlined"
+              color={includeBots ? "primary" : "default"}
+              aria-pressed={Boolean(includeBots)}
+              label={
+                <>
+                  <span>Include bots</span> <strong>{botComments}</strong>
+                </>
+              }
+              onClick={() => setIncludeBots(!includeBots)}
+              sx={{
+                fontSize: "0.75rem",
+                ...(includeBots && {
+                  bgcolor: (theme: Theme) =>
+                    alpha(theme.palette.primary.main, 0.12),
+                }),
+              }}
+            />
+          )}
         </Box>
       )}
       {permissions?.includes("Comment") &&

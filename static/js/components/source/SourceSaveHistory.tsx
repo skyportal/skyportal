@@ -76,6 +76,17 @@ const SourceSaveHistory = ({ groups }: SourceSaveHistoryProps) => {
                 valueFormatter: (value: string) =>
                   dayjs(value).format("YYYY-MM-DD HH:mm:ss"),
               },
+              {
+                field: "sync_marker",
+                headerName: "From",
+                flex: 1,
+                // Marker format: <sender_url>|<author>|<kind>|<local_id>
+                valueGetter: (value: string | null | undefined) => {
+                  if (!value) return "";
+                  const parts = value.split("|");
+                  return parts.length === 4 ? `${parts[1]} @ ${parts[0]}` : "";
+                },
+              },
             ]}
             initialState={{
               sorting: { sortModel: [{ field: "saved_at", sort: "desc" }] },

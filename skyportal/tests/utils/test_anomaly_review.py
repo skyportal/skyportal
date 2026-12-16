@@ -1,7 +1,11 @@
 import numpy as np
 import pytest
 
-from skyportal.utils.anomaly_review import light_curve_features, rank_anomalies
+from skyportal.utils.anomaly_review import (
+    light_curve_features,
+    multiband_light_curve_features,
+    rank_anomalies,
+)
 
 
 def test_light_curve_features_use_distinct_clear_detections():
@@ -9,6 +13,33 @@ def test_light_curve_features_use_distinct_clear_detections():
     points.extend([(60000, 50, 10), (60050, np.nan, 1), (60055, 100, -1)])
     assert light_curve_features(points, 5) == pytest.approx((0, np.log(5), 0))
     assert light_curve_features(points[1:], 6) is None
+
+
+def test_multiband_features_pool_epochs_and_remove_band_offsets():
+    points = {
+        "ztfg": [(1, 100, 1), (2, 100, 1), (3, 100, 1)],
+        "ztfr": [(2, 10, 1), (4, 10, 1), (5, 10, 1)],
+        "ztfi": [(100, 1000, 1), (101, 1, 1)],
+    }
+    assert light_curve_features(points["ztfg"], 3) is None
+    assert light_curve_features(points["ztfr"], 3) is None
+    assert multiband_light_curve_features(points, 3) == pytest.approx((0, np.log(5), 0))
+
+
+def test_multiband_features_count_simultaneous_detections_once_for_eligibility():
+    points = {
+        "ztfg": [(1, 100, 1), (1, 60, 1), (2, 100, 1), (3, 100, 1)],
+        "ztfr": [(3, 10, 1), (4, 10, 1)],
+        "ztfi": [(5, 1000, 1)],
+    }
+    assert multiband_light_curve_features(points, 3) is None
+
+
+def test_multiband_features_reduce_to_the_existing_single_band_features():
+    points = [(t, 10 * t, 1) for t in range(1, 6)]
+    assert multiband_light_curve_features({"ztfr": points}, 3) == light_curve_features(
+        points, 3
+    )
 
 
 def test_group_feedback_reranks_pending_sources():

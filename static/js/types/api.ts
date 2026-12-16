@@ -20756,6 +20756,99 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/sources/{obj_id}/triggers/{allocation_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get an object's trigger decision for an allocation */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    obj_id: string;
+                    allocation_id: number;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: never;
+        };
+        /**
+         * Record an allocation trigger decision for a source
+         * @description <b>Permission(s) required:</b> <em>Manage allocations (or System admin)</em><br><br>
+         */
+        put: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    obj_id: string;
+                    allocation_id: number;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["SourceAllocationTriggerPutBody"];
+                };
+            };
+            responses: never;
+        };
+        post?: never;
+        /**
+         * Clear an allocation trigger decision for a source
+         * @description <b>Permission(s) required:</b> <em>Manage allocations (or System admin)</em><br><br>
+         */
+        delete: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    obj_id: string;
+                    allocation_id: number;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: never;
+        };
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sources/{obj_id}/triggers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List an object's allocation trigger decisions */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    obj_id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: never;
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/sources/{obj_id}": {
         parameters: {
             query?: never;
@@ -25981,7 +26074,11 @@ export interface paths {
         put?: never;
         /**
          * Upload thumbnails
-         * @description <b>Permission(s) required:</b> <em>Upload data (or System admin)</em><br><br>Upload thumbnails
+         * @description <b>Permission(s) required:</b> <em>Upload data (or System admin)</em><br><br>Upload a PNG thumbnail of an object. An object keeps one thumbnail per
+         *     (ttype, survey, label): posting the same combination again replaces
+         *     the image. Use ttype 'cutout' with a label (e.g. 'Roman F213') for
+         *     images from instruments that are not alert surveys; an object can
+         *     carry any number of them, and each tile is titled with its label.
          */
         post: {
             parameters: {
@@ -30256,6 +30353,8 @@ export interface components {
             obj_id: string;
             /** @description Unique object identifier. */
             id?: number;
+            /** @description Origin marker '<sender_url>|<author>|<kind>|<local_id>'. NULL on locally-authored records. */
+            sync_marker?: string | null;
         };
         SingleClassification: {
             /** @enum {string} */
@@ -30354,6 +30453,8 @@ export interface components {
             author_name: string;
             /** @description ID of the Classification's Obj. */
             obj_id: string;
+            /** @description Origin marker '<sender_url>|<author>|<kind>|<local_id>'. NULL on locally-authored records. */
+            sync_marker?: string | null;
         };
         SingleClassificationNoID: {
             /** @enum {string} */
@@ -30485,6 +30586,8 @@ export interface components {
             attachment_bytes?: string | null;
             /** @description ID of the Comment author's User instance. */
             author_id: number;
+            /** @description Origin marker '<sender_url>|<author>|<kind>|<local_id>'. NULL on locally-authored records. */
+            sync_marker?: string | null;
         };
         SingleComment: {
             /** @enum {string} */
@@ -30530,6 +30633,8 @@ export interface components {
             attachment_bytes?: string | null;
             /** @description ID of the Comment author's User instance. */
             author_id: number;
+            /** @description Origin marker '<sender_url>|<author>|<kind>|<local_id>'. NULL on locally-authored records. */
+            sync_marker?: string | null;
         };
         SingleCommentNoID: {
             /** @enum {string} */
@@ -32441,6 +32546,8 @@ export interface components {
             autosave?: boolean;
             /** @description Unique object identifier. */
             id?: number;
+            /** @description Origin marker '<sender_url>|<author>|<kind>|<local_id>'. NULL on locally-authored records. */
+            sync_marker?: string | null;
         };
         SingleFilter: {
             /** @enum {string} */
@@ -32512,6 +32619,8 @@ export interface components {
             created_by_id?: number | null;
             /** @description If set, objects passing this filter during broker ingestion are auto-saved as Sources to the Filter's Group (in addition to being registered as Candidates). */
             autosave?: boolean;
+            /** @description Origin marker '<sender_url>|<author>|<kind>|<local_id>'. NULL on locally-authored records. */
+            sync_marker?: string | null;
         };
         SingleFilterNoID: {
             /** @enum {string} */
@@ -34948,6 +35057,8 @@ export interface components {
              * @description ISO UTC time when the Obj was unsaved from Group.
              */
             unsaved_at?: string | null;
+            /** @description Origin marker '<sender_url>|<author>|source|<local_id>'. NULL on local saves. */
+            sync_marker?: string | null;
         };
         SingleGroupObj: {
             /** @enum {string} */
@@ -35026,6 +35137,8 @@ export interface components {
              * @description ISO UTC time when the Obj was unsaved from Group.
              */
             unsaved_at?: string | null;
+            /** @description Origin marker '<sender_url>|<author>|source|<local_id>'. NULL on local saves. */
+            sync_marker?: string | null;
         };
         SingleGroupObjNoID: {
             /** @enum {string} */
@@ -41950,6 +42063,48 @@ export interface components {
             message?: string;
             data?: components["schemas"]["PhotometryRangeQuery"][];
         };
+        PhotometrySyncCopy: {
+            /** @description The Photometry row this copy marker applies to. */
+            readonly photometry?: components["schemas"]["Photometry"];
+            /** @description ID of the Photometry row this copy marker applies to. */
+            photometry_id: number;
+            /** @description Origin marker '<sender_url>|<author>|photometry|<local_id>'. */
+            sync_marker: string;
+            /** @description Unique object identifier. */
+            id?: number;
+        };
+        SinglePhotometrySyncCopy: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["PhotometrySyncCopy"];
+        };
+        ArrayOfPhotometrySyncCopys: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["PhotometrySyncCopy"][];
+        };
+        PhotometrySyncCopyNoID: {
+            /** @description The Photometry row this copy marker applies to. */
+            readonly photometry?: components["schemas"]["Photometry"];
+            /** @description ID of the Photometry row this copy marker applies to. */
+            photometry_id: number;
+            /** @description Origin marker '<sender_url>|<author>|photometry|<local_id>'. */
+            sync_marker: string;
+        };
+        SinglePhotometrySyncCopyNoID: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["PhotometrySyncCopyNoID"];
+        };
+        ArrayOfPhotometrySyncCopyNoIDs: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["PhotometrySyncCopyNoID"][];
+        };
         PhotometryValidation: {
             /** @description The Photometry referred to by this validation. */
             readonly photometry?: components["schemas"]["Photometry"];
@@ -42994,6 +43149,64 @@ export interface components {
             message?: string;
             data?: components["schemas"]["RoleNoID"][];
         };
+        RomanSlitlessExposure: {
+            /** @description MAST obs_id of the L2 exposure. */
+            obs_id: string;
+            obj_id: string;
+            /** @description PRISM or GRISM. */
+            element: string;
+            /** @description Mid-exposure MJD. */
+            mjd: number;
+            /** @enum {string} */
+            status?: "pending" | "queued" | "posted" | "refused" | "failed" | "no_spectrum";
+            /** @description Why it was refused or failed. */
+            message?: string | null;
+            attempts?: number;
+            analysis_id?: number | null;
+            spectrum_id?: number | null;
+            /** @description Unique object identifier. */
+            id?: number;
+        };
+        SingleRomanSlitlessExposure: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["RomanSlitlessExposure"];
+        };
+        ArrayOfRomanSlitlessExposures: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["RomanSlitlessExposure"][];
+        };
+        RomanSlitlessExposureNoID: {
+            /** @description MAST obs_id of the L2 exposure. */
+            obs_id: string;
+            obj_id: string;
+            /** @description PRISM or GRISM. */
+            element: string;
+            /** @description Mid-exposure MJD. */
+            mjd: number;
+            /** @enum {string} */
+            status?: "pending" | "queued" | "posted" | "refused" | "failed" | "no_spectrum";
+            /** @description Why it was refused or failed. */
+            message?: string | null;
+            attempts?: number;
+            analysis_id?: number | null;
+            spectrum_id?: number | null;
+        };
+        SingleRomanSlitlessExposureNoID: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["RomanSlitlessExposureNoID"];
+        };
+        ArrayOfRomanSlitlessExposureNoIDs: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["RomanSlitlessExposureNoID"][];
+        };
         ScanReport: {
             /** @description The User that created this report */
             readonly author?: components["schemas"]["User"];
@@ -43749,6 +43962,46 @@ export interface components {
             status: "success";
             message?: string;
             data?: components["schemas"]["SiteAnnouncementNoID"][];
+        };
+        SourceAllocationTrigger: {
+            readonly obj?: components["schemas"]["Obj"];
+            readonly allocation?: components["schemas"]["Allocation"];
+            obj_id: string;
+            allocation_id: number;
+            triggered: boolean;
+            /** @description Unique object identifier. */
+            id?: number;
+        };
+        SingleSourceAllocationTrigger: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["SourceAllocationTrigger"];
+        };
+        ArrayOfSourceAllocationTriggers: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["SourceAllocationTrigger"][];
+        };
+        SourceAllocationTriggerNoID: {
+            readonly obj?: components["schemas"]["Obj"];
+            readonly allocation?: components["schemas"]["Allocation"];
+            obj_id: string;
+            allocation_id: number;
+            triggered: boolean;
+        };
+        SingleSourceAllocationTriggerNoID: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["SourceAllocationTriggerNoID"];
+        };
+        ArrayOfSourceAllocationTriggerNoIDs: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["SourceAllocationTriggerNoID"][];
         };
         SourceInterest: {
             /** @description The Obj the record relates to. */
@@ -45432,7 +45685,7 @@ export interface components {
             nickname?: string | null;
             /** @description Longer description of the team. */
             description?: string | null;
-            /** @description Hex color used to theme the app banner when this team is active. */
+            /** @description Hex color of the team switcher button when this team is active. */
             primary_color?: string | null;
             /** @description Hex accent color for this team's theme. */
             secondary_color?: string | null;
@@ -45465,7 +45718,7 @@ export interface components {
             nickname?: string | null;
             /** @description Longer description of the team. */
             description?: string | null;
-            /** @description Hex color used to theme the app banner when this team is active. */
+            /** @description Hex color of the team switcher button when this team is active. */
             primary_color?: string | null;
             /** @description Hex accent color for this team's theme. */
             secondary_color?: string | null;
@@ -45617,7 +45870,7 @@ export interface components {
              * @description Thumbnail type (e.g., ref, new, sub, ls, ps1, ...)
              * @enum {string|null}
              */
-            type?: "new" | "ref" | "sub" | "sdss" | "dr8" | "ls" | "ps1" | "sm" | "hst" | "chandra" | "jwst" | "new_gz" | "ref_gz" | "sub_gz" | null;
+            type?: "new" | "ref" | "sub" | "sdss" | "dr8" | "ls" | "ps1" | "sm" | "hst" | "chandra" | "jwst" | "new_gz" | "ref_gz" | "sub_gz" | "cutout" | null;
             /** @description Path of the Thumbnail on the machine running SkyPortal. */
             file_uri?: string | null;
             /** @description Publically accessible URL of the thumbnail. */
@@ -45626,6 +45879,8 @@ export interface components {
             origin?: string | null;
             /** @description Survey the cutout came from (e.g. ZTF, LSST), for per-survey labeling; NULL for all-sky archival thumbnails (sdss, ps1, ...) and legacy rows. */
             survey?: string | null;
+            /** @description Display title of the thumbnail (e.g. 'Roman F213'), shown in place of its type. Required for 'cutout' thumbnails, which it tells apart. */
+            label?: string | null;
             /** @description ID of the thumbnail's obj. */
             obj_id: string;
             /**
@@ -45633,6 +45888,8 @@ export interface components {
              * @description UTC time of the alert observation the cutout comes from; NULL for archival thumbnails and when unknown.
              */
             observed_at?: string | null;
+            /** @description Side of the image on the sky, in arcseconds; NULL when unknown, where the survey's usual cutout size applies. */
+            field_of_view?: number | null;
             /** @description Whether the thumbnail is (mostly) grayscale. NULL until a remote (public_url-only) thumbnail is classified by the thumbnail_queue service. */
             is_grayscale?: boolean | null;
             /** @description Unique object identifier. */
@@ -45657,7 +45914,7 @@ export interface components {
              * @description Thumbnail type (e.g., ref, new, sub, ls, ps1, ...)
              * @enum {string|null}
              */
-            type?: "new" | "ref" | "sub" | "sdss" | "dr8" | "ls" | "ps1" | "sm" | "hst" | "chandra" | "jwst" | "new_gz" | "ref_gz" | "sub_gz" | null;
+            type?: "new" | "ref" | "sub" | "sdss" | "dr8" | "ls" | "ps1" | "sm" | "hst" | "chandra" | "jwst" | "new_gz" | "ref_gz" | "sub_gz" | "cutout" | null;
             /** @description Path of the Thumbnail on the machine running SkyPortal. */
             file_uri?: string | null;
             /** @description Publically accessible URL of the thumbnail. */
@@ -45666,6 +45923,8 @@ export interface components {
             origin?: string | null;
             /** @description Survey the cutout came from (e.g. ZTF, LSST), for per-survey labeling; NULL for all-sky archival thumbnails (sdss, ps1, ...) and legacy rows. */
             survey?: string | null;
+            /** @description Display title of the thumbnail (e.g. 'Roman F213'), shown in place of its type. Required for 'cutout' thumbnails, which it tells apart. */
+            label?: string | null;
             /** @description ID of the thumbnail's obj. */
             obj_id: string;
             /**
@@ -45673,6 +45932,8 @@ export interface components {
              * @description UTC time of the alert observation the cutout comes from; NULL for archival thumbnails and when unknown.
              */
             observed_at?: string | null;
+            /** @description Side of the image on the sky, in arcseconds; NULL when unknown, where the survey's usual cutout size applies. */
+            field_of_view?: number | null;
             /** @description Whether the thumbnail is (mostly) grayscale. NULL until a remote (public_url-only) thumbnail is classified by the thumbnail_queue service. */
             is_grayscale?: boolean | null;
         };
@@ -48286,6 +48547,12 @@ export interface components {
              * @default null
              */
             ml: (boolean | string) | null;
+            /**
+             * Sync Marker
+             * @description Origin marker '<sender_url>|<author>|classification|<local_id>' when this classification is a copy pushed by a group sync bot. Only sync bots may post with a sync_marker.
+             * @default null
+             */
+            sync_marker: string | null;
         };
         /**
          * ClassificationPostBody
@@ -48347,6 +48614,12 @@ export interface components {
              * @default null
              */
             ml: (boolean | string) | null;
+            /**
+             * Sync Marker
+             * @description Origin marker '<sender_url>|<author>|classification|<local_id>' when this classification is a copy pushed by a group sync bot. Only sync bots may post with a sync_marker.
+             * @default null
+             */
+            sync_marker: string | null;
             /**
              * Classifications
              * @description List of classifications to post in a single request. If provided, the top-level single-classification fields are ignored.
@@ -48824,6 +49097,12 @@ export interface components {
             altdata: {
                 [key: string]: unknown;
             } | null;
+            /**
+             * Sync Marker
+             * @description Origin marker '<sender_url>|<author>|filter|<local_id>' when this filter is a copy pushed by a group sync bot. Only sync bots may post with a sync_marker.
+             * @default null
+             */
+            sync_marker: string | null;
         };
         /**
          * FilterPostResponse
@@ -49431,6 +49710,12 @@ export interface components {
              * @constant
              */
             origin: "scanning";
+            /**
+             * Sync Marker
+             * @description Origin marker of the form '<sender_url>|<author>|comment|<local_id>' when this comment is a copy pushed by a group sync bot. Only sync bots may post with a sync_marker.
+             * @default null
+             */
+            sync_marker: string | null;
         };
         /**
          * CommentPostResponse
@@ -52607,6 +52892,12 @@ export interface components {
              * @default null
              */
             e_magref: (number | (number | null)[]) | null;
+            /**
+             * Sync Marker
+             * @description Origin marker '<sender_url>|<author>|photometry|<local_id>' when this point is a copy pushed by a group sync bot. Only sync bots may post with a sync_marker; exactly one photometry row is required when set.
+             * @default null
+             */
+            sync_marker: string | null;
         };
         /**
          * PhotometryPostResponse
@@ -53910,6 +54201,11 @@ export interface components {
             autosave: boolean | null;
             /** @default null */
             stream: components["schemas"]["StreamResponse"];
+            /**
+             * Sync Marker
+             * @default null
+             */
+            sync_marker: string | null;
         };
         /**
          * GroupMemberResponse
@@ -54801,6 +55097,11 @@ export interface components {
              */
             group_ids: number[] | null;
         };
+        /** SourceAllocationTriggerPutBody */
+        SourceAllocationTriggerPutBody: {
+            /** Triggered */
+            triggered: boolean;
+        };
         /**
          * SourcePostBody
          * @description Request body for saving a new (or existing) source.
@@ -55020,6 +55321,12 @@ export interface components {
             saver_per_group_id: {
                 [key: string]: unknown;
             } | null;
+            /**
+             * Sync Marker
+             * @description Origin marker '<sender_url>|<author>|source|<local_id>' when this save is pushed by a group sync bot. Only sync bots may post with a sync_marker; exactly one group_id is required when set.
+             * @default null
+             */
+            sync_marker: string | null;
         };
         /**
          * SourcePatchBody
@@ -57354,7 +57661,7 @@ export interface components {
             data: string;
             /**
              * Ttype
-             * @description Thumbnail type. Must be one of 'new', 'ref', 'sub', 'sdss', 'dr8', 'new_gz', 'ref_gz', 'sub_gz'
+             * @description Thumbnail type: 'new', 'ref' or 'sub' for an alert's science, reference and difference cutouts; 'cutout' for any other image of the object (e.g. from Roman or ALMA), of which an object can carry several; or an archival type ('sdss', 'dr8', 'ls', 'ps1', ...).
              */
             ttype: string;
             /**
@@ -57363,6 +57670,18 @@ export interface components {
              * @default null
              */
             survey: string | null;
+            /**
+             * Label
+             * @description Title shown on the thumbnail in place of its type, e.g. 'Roman F213' or 'ALMA 225 GHz continuum'; at most 64 characters. Required for 'cutout' thumbnails. Posting again with the same obj_id, ttype, survey and label replaces that image.
+             * @default null
+             */
+            label: string | null;
+            /**
+             * Field Of View
+             * @description Side of the image on the sky, in arcseconds, when it differs from the survey's usual cutout size.
+             * @default null
+             */
+            field_of_view: number | null;
         };
         /**
          * ThumbnailPostResponse

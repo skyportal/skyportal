@@ -145,6 +145,7 @@ class SourceSavedGroupResponse(GroupResponse):
     requested: bool | None = None
     saved_at: datetime | None = None
     saved_by: UserResponse | None = None
+    sync_marker: str | None = None
 
 
 class SourceDuplicateResponse(BaseModel):
@@ -340,6 +341,7 @@ class SavedSourceResponse(BaseModel):
     requested: bool | None = None
     unsaved_by_id: int | None = None
     unsaved_at: datetime | None = None
+    sync_marker: str | None = None
 
 
 class SourcesSaveSummaryPageResponse(BaseModel):
@@ -1565,6 +1567,14 @@ class SourcePostBody(ObjBody):
         None,
         description="Admin-only. Dict mapping group_ids to the user_ids to record as "
         "the saver for that group. Defaults to the requesting user.",
+    )
+    sync_marker: str | None = Field(
+        None,
+        description=(
+            "Origin marker '<sender_url>|<author>|source|<local_id>' when this save is "
+            "pushed by a group sync bot. Only sync bots may post with a sync_marker; "
+            "exactly one group_id is required when set."
+        ),
     )
 
 

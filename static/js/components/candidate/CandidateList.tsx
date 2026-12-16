@@ -48,6 +48,7 @@ import SavedGroupChips from "../group/SavedGroupChips";
 import SourceMPCAssociation from "../source/SourceMPCAssociation";
 import SourceGCNCrossmatchList from "../source/SourceGCNCrossmatchList";
 import DisplayPhotStats from "../source/DisplayPhotStats";
+import { nedConeSearchUrl } from "../source/SurveyLinkList";
 import ObjectTags from "../ObjectTags";
 import RejectButton from "../RejectButton";
 import VegaPhotometry from "../plot/VegaPhotometry";
@@ -530,9 +531,16 @@ const CandidateInfo = ({
           </Box>
         </Box>
       )}
-      {hosts && (
+      {candidate.ra != null && candidate.dec != null && (
         <InfoRow label="Host:">
-          <BrokerHostChip host={hosts[candidate.id]} />
+          {hosts && <BrokerHostChip host={hosts[candidate.id]} />}
+          <a
+            href={nedConeSearchUrl(candidate.ra, candidate.dec)}
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            NED
+          </a>
         </InfoRow>
       )}
       <InfoRow label="MPC:">

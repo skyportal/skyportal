@@ -196,6 +196,20 @@ def mcp_api_read_audit(user):
 
 
 @pytest.fixture
+def source_allocation_trigger(public_source, public_group2_sedm_allocation):
+    trigger = models.SourceAllocationTrigger(
+        obj_id=public_source.id,
+        allocation_id=public_group2_sedm_allocation.id,
+        triggered=True,
+    )
+    models.DBSession.add(trigger)
+    models.DBSession.commit()
+    yield trigger
+    models.DBSession.delete(trigger)
+    models.DBSession.commit()
+
+
+@pytest.fixture
 def public_campaign_plan(public_group):
     plan = models.CampaignPlan(
         group=public_group, trigger_type="gw", version=1, enabled=True, definition={}
@@ -279,6 +293,21 @@ def track_known_object_check(broker):
     models.DBSession.commit()
 
 
+@pytest.fixture
+def roman_slitless_exposure(public_source):
+    exposure = models.RomanSlitlessExposure(
+        obs_id="r0102206124001002001_0001_wfi04_prism",
+        obj_id=public_source.id,
+        element="PRISM",
+        mjd=61318.1654,
+    )
+    models.DBSession.add(exposure)
+    models.DBSession.commit()
+    yield exposure
+    models.DBSession.delete(exposure)
+    models.DBSession.commit()
+
+
 FIXTURE_MODEL = {
     "public_campaign_plan": "CampaignPlan",
     "public_campaign": "Campaign",
@@ -286,6 +315,7 @@ FIXTURE_MODEL = {
     "site_announcement": "SiteAnnouncement",
     "site_announcement_email": "SiteAnnouncementEmail",
     "track_known_object_check": "TrackKnownObjectCheck",
+    "roman_slitless_exposure": "RomanSlitlessExposure",
     "broker": "Broker",
     "deployment": "Deployment",
     "instance_manager": "InstanceManager",
@@ -420,6 +450,7 @@ FIXTURE_MODEL = {
     "public_shift": "Shift",
     "public_source_interest": "SourceInterest",
     "public_source_label": "SourceLabel",
+    "source_allocation_trigger": "SourceAllocationTrigger",
     "public_source_view": "SourceView",
     "public_tns_retrieval_request": "TNSRetrievalRequest",
     "public_gcn_event_obj": "GcnEventObj",
@@ -490,6 +521,13 @@ CASES = [
     ("user", "track_known_object_check", "update", False),
     ("user", "track_known_object_check", "delete", False),
     ("super_admin_user", "track_known_object_check", "read", True),
+    ("user", "roman_slitless_exposure", "create", False),
+    ("user", "roman_slitless_exposure", "read", False),
+    ("user", "roman_slitless_exposure", "update", False),
+    ("user", "roman_slitless_exposure", "delete", False),
+    ("group_admin_user", "roman_slitless_exposure", "read", False),
+    ("super_admin_user", "roman_slitless_exposure", "read", True),
+    ("super_admin_user", "roman_slitless_exposure", "update", True),
     # --- Broker  (broker): read public, create/update/delete sysadmin-only ---
     ("user", "broker", "create", False),
     ("user", "broker", "read", True),
@@ -3733,6 +3771,23 @@ CASES = [
     ("super_admin_user", "public_obj_priority_score", "read", True),
     ("super_admin_user", "public_obj_priority_score", "update", True),
     ("super_admin_user", "public_obj_priority_score", "delete", True),
+    # --- SourceAllocationTrigger (source_allocation_trigger) ---
+    ("user", "source_allocation_trigger", "create", False),
+    ("user", "source_allocation_trigger", "read", False),
+    ("user", "source_allocation_trigger", "update", False),
+    ("user", "source_allocation_trigger", "delete", False),
+    ("user_group2", "source_allocation_trigger", "create", False),
+    ("user_group2", "source_allocation_trigger", "read", False),
+    ("user_group2", "source_allocation_trigger", "update", False),
+    ("user_group2", "source_allocation_trigger", "delete", False),
+    ("user_two_groups", "source_allocation_trigger", "create", True),
+    ("user_two_groups", "source_allocation_trigger", "read", True),
+    ("user_two_groups", "source_allocation_trigger", "update", True),
+    ("user_two_groups", "source_allocation_trigger", "delete", True),
+    ("super_admin_user", "source_allocation_trigger", "create", True),
+    ("super_admin_user", "source_allocation_trigger", "read", True),
+    ("super_admin_user", "source_allocation_trigger", "update", True),
+    ("super_admin_user", "source_allocation_trigger", "delete", True),
     # --- CampaignPlan  (public_campaign_plan) ---
     ("user", "public_campaign_plan", "create", False),
     ("user", "public_campaign_plan", "read", True),
@@ -3854,6 +3909,7 @@ KNOWN_UNCOVERED = frozenset(
         "ObjToSuperObj",
         "Partial",
         "PeerInstance",
+        "PhotometrySyncCopy",
         "PlannedObservation",
         "QueuedObservation",
         "Role",

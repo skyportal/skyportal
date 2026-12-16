@@ -707,7 +707,7 @@ export default function ObservationLogPanel({ sourceId }) {
   const [targetDialogOpen, setTargetDialogOpen] = useState(false);
   const [editingObservation, setEditingObservation] = useState(null);
 
-  const endpoint = `/api/sources/${encodeURIComponent(sourceId)}/observation_log`;
+  const endpoint = `/api/sources/${sourceId}/observation_log`;
 
   const groupQuery = groupId == null ? "" : `?groupID=${groupId}`;
 

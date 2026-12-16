@@ -46,6 +46,7 @@ from .peer_instance import *
 from .phot_stat import *
 from .photometric_series import *
 from .photometry import *
+from .photometry_sync_copy import *
 from .photometry_validation import *
 from .priority_score import *
 from .public_pages.public_release import *
@@ -53,6 +54,7 @@ from .public_pages.public_source_page import *
 from .publication_credential import *
 from .recurring_api import *
 from .reminder import *
+from .roman_slitless import *
 from .scan_report.scan_report import *
 from .scan_report.scan_report_item import *
 from .schema import setup_schema
@@ -63,6 +65,7 @@ from .source import *
 from .source_interest import *
 from .source_label import *
 from .source_notification import *
+from .source_trigger import *
 from .source_view import *
 from .spatial_catalog import *
 from .spectrum import *
@@ -70,6 +73,7 @@ from .stream import *
 from .summary_embedding import *
 from .super_obj import *
 from .survey_efficiency import *
+from .sync_copy import *
 from .tag import *
 from .taxonomy import *
 from .team import *

@@ -24,6 +24,7 @@ import { showNotification } from "baselayer/components/Notifications";
 import { useAppDispatch } from "../types/hooks";
 import Button from "./Button";
 import StyledDataGrid, { DataGridToolbar } from "./StyledDataGrid";
+import EmptyText from "./EmptyText";
 
 import {
   useGetRemindersQuery,
@@ -270,12 +271,13 @@ const Reminders = ({
   // Memoized: a toolbar remount on list load leaves test element references stale.
   const CustomToolbar = useMemo(
     () =>
-      function RemindersToolbar() {
+      function RemindersToolbar({ hasRows = false }: { hasRows?: boolean }) {
         return (
           <DataGridToolbar
             title="Reminders"
             showColumns={false}
             showExport={false}
+            showQuickFilter={hasRows}
             quickFilterTestId="reminders-quick-filter"
           >
             {!isReadOnly && (
@@ -366,8 +368,24 @@ const Reminders = ({
           rows={remindersList}
           columns={columns}
           getRowId={(row: any) => row.id}
-          slots={{ toolbar: CustomToolbar }}
+          slots={{
+            toolbar: CustomToolbar,
+            noRowsOverlay: () => (
+              <EmptyText sx={{ py: 1.5 }}>No reminder yet.</EmptyText>
+            ),
+          }}
+          slotProps={{
+            toolbar: { hasRows: remindersList.length > 0 } as any,
+          }}
           showToolbar
+          hideFooter={remindersList.length === 0}
+          {...(remindersList.length === 0 && {
+            columnHeaderHeight: 0,
+            sx: {
+              "--DataGrid-overlayHeight": "3rem",
+              "& .MuiDataGrid-columnHeaders": { display: "none" },
+            },
+          })}
         />
       </Box>
       <Dialog open={open} onClose={() => setOpen(false)}>

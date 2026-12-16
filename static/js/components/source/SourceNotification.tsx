@@ -3,6 +3,7 @@ import { useState } from "react";
 import { Controller, useForm } from "react-hook-form";
 
 import { makeStyles } from "tss-react/mui";
+import Box from "@mui/material/Box";
 import FormControl from "@mui/material/FormControl";
 import FormControlLabel from "@mui/material/FormControlLabel";
 import FormLabel from "@mui/material/FormLabel";
@@ -40,9 +41,13 @@ const useStyles = makeStyles()((theme) => ({
 
 interface SourceNotificationProps {
   sourceId: string;
+  onSuccess?: () => void;
 }
 
-const SourceNotification = ({ sourceId }: SourceNotificationProps) => {
+const SourceNotification = ({
+  sourceId,
+  onSuccess,
+}: SourceNotificationProps) => {
   const { classes } = useStyles();
   const groups = useGetGroupsQuery().data?.userAccessible ?? [];
   const groupIDToName: Record<number, string> = {};
@@ -82,6 +87,7 @@ const SourceNotification = ({ sourceId }: SourceNotificationProps) => {
       await sendAlert(formData).unwrap();
       dispatch(showNotification("Notification queued up successfully", "info"));
       reset(initialFormState);
+      onSuccess?.();
     } catch {
       // error notification handled by the baseQuery
     }
@@ -94,10 +100,6 @@ const SourceNotification = ({ sourceId }: SourceNotificationProps) => {
           <FormValidationError message="No target group(s) selected for notification" />
         )}
         <div className={classes.formContainer}>
-          <FormControl
-            className={classes.formControl}
-            data-testid="sourceNotification_groupSelect"
-          />
           <GroupShareSelect
             groupList={groups}
             setGroupIDs={setSelectedGroupIds}
@@ -110,16 +112,16 @@ const SourceNotification = ({ sourceId }: SourceNotificationProps) => {
               control={control}
               rules={{ required: true }}
               render={({ field: { onChange, value } }) => (
-                <RadioGroup value={value} onChange={onChange}>
+                <RadioGroup row value={value} onChange={onChange}>
                   <FormControlLabel
                     value="soft"
-                    control={<Radio />}
+                    control={<Radio size="small" />}
                     label="Soft Alert (email)"
                     data-testid="soft"
                   />
                   <FormControlLabel
                     value="hard"
-                    control={<Radio />}
+                    control={<Radio size="small" />}
                     label="Hard Alert (email + SMS)"
                     data-testid="hard"
                   />
@@ -148,15 +150,18 @@ const SourceNotification = ({ sourceId }: SourceNotificationProps) => {
             control={control}
           />
 
-          <Button
-            primary
-            type="submit"
-            name="sendNotificationButton"
-            data-testid="sendNotificationButton"
-            onClick={() => formSubmit()}
-          >
-            Send Notification
-          </Button>
+          <Box sx={{ display: "flex", justifyContent: "flex-end" }}>
+            <Button
+              primary
+              size="small"
+              type="submit"
+              name="sendNotificationButton"
+              data-testid="sendNotificationButton"
+              onClick={() => formSubmit()}
+            >
+              Send notification
+            </Button>
+          </Box>
         </div>
       </form>
     </div>

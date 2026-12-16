@@ -33,6 +33,7 @@ class ThumbnailResponse(BaseModel):
             "new_gz",
             "ref_gz",
             "sub_gz",
+            "cutout",
         ]
         | None
     ) = None
@@ -40,7 +41,9 @@ class ThumbnailResponse(BaseModel):
     public_url: str | None = None
     origin: str | None = None
     survey: str | None = None
+    label: str | None = None
     observed_at: datetime | None = None
+    field_of_view: float | None = None
     is_grayscale: bool | None = None
 
 
@@ -70,6 +73,7 @@ ThumbnailType = Literal[
     "new_gz",
     "ref_gz",
     "sub_gz",
+    "cutout",
 ]
 
 
@@ -82,6 +86,7 @@ class ThumbnailPost(BaseModel):
     data: str
     ttype: ThumbnailType
     survey: str | None = None
+    label: str | None = None
 
 
 class ThumbnailPostBody(BaseModel):
@@ -95,13 +100,28 @@ class ThumbnailPostBody(BaseModel):
         "be between 16px and 500px on a side."
     )
     ttype: str = Field(
-        description="Thumbnail type. Must be one of 'new', 'ref', 'sub', "
-        "'sdss', 'dr8', 'new_gz', 'ref_gz', 'sub_gz'"
+        description="Thumbnail type: 'new', 'ref' or 'sub' for an alert's "
+        "science, reference and difference cutouts; 'cutout' for any other "
+        "image of the object (e.g. from Roman or ALMA), of which an object can "
+        "carry several; or an archival type ('sdss', 'dr8', 'ls', 'ps1', ...)."
     )
     survey: str | None = Field(
         default=None,
         description="Survey the cutout came from (e.g. ZTF, LSST). NULL for "
         "all-sky archival thumbnails.",
+    )
+    label: str | None = Field(
+        default=None,
+        description="Title shown on the thumbnail in place of its type, e.g. "
+        "'Roman F213' or 'ALMA 225 GHz continuum'; at most 64 characters. "
+        "Required for 'cutout' thumbnails. Posting again with the same obj_id, "
+        "ttype, survey and label replaces that image.",
+    )
+    field_of_view: float | None = Field(
+        default=None,
+        gt=0,
+        description="Side of the image on the sky, in arcseconds, when it "
+        "differs from the survey's usual cutout size.",
     )
 
 

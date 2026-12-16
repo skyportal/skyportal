@@ -119,22 +119,7 @@ def test_news_feed_prefs_widget(
             ).first
         ).to_be_hidden()
 
-    page.locator('//*[@id="newsFeedSettingsIcon"]').first.click()
-    page.locator('//*[@data-testid="categories.comments"]').first.click()
-    page.locator('//form//button[@type="submit" and contains(., "Save")]').first.click()
-    for i in range(2):
-        expect(
-            page.locator(f'//p[contains(text(),"comment_text_{i}")]').first
-        ).to_be_hidden()
-
-    page.locator('//*[@id="newsFeedSettingsIcon"]').first.click()
-    page.locator('//*[@data-testid="categories.comments"]').first.click()
-    page.locator('//form//button[@type="submit" and contains(., "Save")]').first.click()
-    for i in range(2):
-        expect(
-            page.locator(f'//p[contains(text(),"comment_text_{i}")]').first
-        ).to_be_visible()
-
+    # The seeded comments were posted with a token, so they are bot comments.
     page.locator('//*[@id="newsFeedSettingsIcon"]').first.click()
     page.locator('//*[@data-testid="categories.includeCommentsFromBots"]').first.click()
     page.mouse.move(0, 0)  # dismiss tooltip that can cover the submit button
@@ -143,3 +128,14 @@ def test_news_feed_prefs_widget(
         expect(
             page.locator(f'//p[contains(text(),"comment_text_{i}")]').first
         ).to_be_hidden()
+
+    # Comments from bots on its own shows the bot comments.
+    page.locator('//*[@id="newsFeedSettingsIcon"]').first.click()
+    page.locator('//*[@data-testid="categories.comments"]').first.click()
+    page.locator('//*[@data-testid="categories.includeCommentsFromBots"]').first.click()
+    page.mouse.move(0, 0)
+    page.locator('//form//button[@type="submit" and contains(., "Save")]').first.click()
+    for i in range(2):
+        expect(
+            page.locator(f'//p[contains(text(),"comment_text_{i}")]').first
+        ).to_be_visible()

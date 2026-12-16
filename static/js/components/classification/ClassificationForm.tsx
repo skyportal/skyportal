@@ -1,6 +1,8 @@
 import { useGetGroupsQuery } from "../../ducks/groups";
 import { useState } from "react";
 import TextField from "@mui/material/TextField";
+import Box from "@mui/material/Box";
+import Button from "../Button";
 import { createFilterOptions } from "@mui/material/Autocomplete";
 import SearchableSelect from "../SearchableSelect";
 import SearchableValueSelect from "../SearchableValueSelect";
@@ -63,9 +65,10 @@ const CustomProbabilityWidget = ({
 }: CustomProbabilityWidgetProps) => (
   <TextField
     id="probability"
-    label="Probability"
+    label="Probability (0 to 1)"
     type="number"
-    helperText="[0-1]"
+    size="small"
+    fullWidth
     slotProps={{
       inputLabel: {
         shrink: true,
@@ -96,6 +99,7 @@ const CustomGroupsWidget = ({
     id="groupSelect"
     label="Choose Group (public if not specified)"
     multiple
+    disableCloseOnSelect={false}
     options={options.enumOptions ?? []}
     value={value ?? []}
     onChange={onChange}
@@ -104,7 +108,6 @@ const CustomGroupsWidget = ({
         {group.label}
       </span>
     )}
-    size="medium"
     fullWidth
   />
 );
@@ -165,11 +168,13 @@ const CustomClassificationWidget = ({
 interface ClassificationFormProps {
   obj_id: string;
   taxonomyList: any[];
+  onSuccess?: () => void;
 }
 
 const ClassificationForm = ({
   obj_id,
   taxonomyList,
+  onSuccess,
 }: ClassificationFormProps) => {
   const dispatch = useAppDispatch();
   const [addClassification] = useAddClassificationMutation();
@@ -197,6 +202,7 @@ const ClassificationForm = ({
     try {
       await addClassification(data).unwrap();
       dispatch(showNotification("Classification saved"));
+      onSuccess?.();
     } catch {
       // error notification handled by the baseQuery
     }
@@ -210,7 +216,6 @@ const ClassificationForm = ({
   };
 
   const formSchema: any = {
-    description: "Add Classification",
     type: "object",
     required: ["taxonomy", "classification", "probability"],
     properties: {
@@ -266,11 +271,21 @@ const ClassificationForm = ({
     });
   });
   const uiSchema: any = {
+    "ui:order": ["taxonomy", "classification", "probability", "ml", "*"],
+    "ui:options": {
+      mui: {
+        rjsfSlotProps: {
+          objectGridContainer: { spacing: 1.5, sx: { mt: 0 } },
+          objectGridItem: { sx: { mb: 0 } },
+        },
+      },
+    },
     groupIDs: {
       "ui:widget": "customGroupsWidget",
       "ui:enumNames": groups?.map((group) => group.name),
     },
     taxonomy: {
+      "ui:options": { mui: { size: "small" } },
       "ui:enumNames": latestTaxonomyList?.map(
         (taxonomy) => `${taxonomy.name} (${taxonomy.version})`,
       ),
@@ -306,7 +321,18 @@ const ClassificationForm = ({
           setSelectedFormData(formData);
         }) as any
       }
-    />
+    >
+      <Box sx={{ mt: 1.5, display: "flex", justifyContent: "flex-end" }}>
+        <Button
+          primary
+          type="submit"
+          size="small"
+          disabled={submissionRequestInProcess}
+        >
+          Submit
+        </Button>
+      </Box>
+    </Form>
   );
 };
 

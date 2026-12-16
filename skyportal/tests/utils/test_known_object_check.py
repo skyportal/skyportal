@@ -426,3 +426,42 @@ def test_a_single_epoch_reject_says_why_not_just_how_many():
     reason = verdicts_for(SS77_HITS, SS77_TRACK)["2003 TO7"]["reason"]
     assert "drifted out of the cone" in reason
     assert "262 arcsec" in reason
+
+
+def test_a_steady_distance_in_a_turning_direction_is_not_our_object():
+    def seen(jd, ra_offset, dec_offset, offset):
+        return (
+            jd,
+            [
+                {
+                    "name": "(2025 PD223)",
+                    "offset_arcsec": offset,
+                    "ra_offset_arcsec": ra_offset,
+                    "dec_offset_arcsec": dec_offset,
+                }
+            ],
+        )
+
+    hits = [
+        seen(2461300.81, 135.0, -14.0, 135.8),
+        seen(2461303.83, 109.0, -47.5, 118.9),
+    ]
+    assert verdicts_for(hits, MOVER)["(2025 PD223)"]["identified"] is False
+
+
+@pytest.mark.parametrize("u_param, known", [(0, False), (6, True)])
+def test_an_object_met_once_is_ours_unless_its_orbit_rules_it_out(
+    monkeypatch, u_param, known
+):
+    def behaviour(ra, *a, **k):
+        if ra == CONTROL["ra"]:
+            return [{"name": "1 Ceres", "offset_arcsec": 3.7}]
+        if ra == TRACK[-1]["ra"]:
+            return [{"name": "(2001 VG138)", "offset_arcsec": 9.1}]
+        return []
+
+    patch_identify(monkeypatch, behaviour)
+    monkeypatch.setattr(
+        sbident, "mpc_orbit_fit", lambda name: {"U_param": u_param, "nopp": 4}
+    )
+    assert check_known_object(TRACK, times, control=CONTROL)["known"] is known

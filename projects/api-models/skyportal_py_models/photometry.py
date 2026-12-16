@@ -443,6 +443,15 @@ class PhotometryFlexibleBody(BaseModel):
 class PhotometryPostBody(PhotometryFlexibleBody):
     """Request body for uploading photometry (POST)."""
 
+    sync_marker: str | None = Field(
+        default=None,
+        description=(
+            "Origin marker '<sender_url>|<author>|photometry|<local_id>' when this point "
+            "is a copy pushed by a group sync bot. Only sync bots may post with a "
+            "sync_marker; exactly one photometry row is required when set."
+        ),
+    )
+
 
 class PhotometryPutBody(PhotometryFlexibleBody):
     """Request body for updating and/or uploading photometry (PUT)."""

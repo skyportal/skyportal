@@ -3,7 +3,7 @@ import { makeStyles } from "tss-react/mui";
 import { useTheme } from "@mui/material/styles";
 import useMediaQuery from "@mui/material/useMediaQuery";
 import * as d3 from "d3";
-import Typography from "@mui/material/Typography";
+import EmptyText from "../EmptyText";
 
 import Plotly from "plotly.js-basic-dist";
 import createPlotlyComponent from "react-plotly.js/factory";
@@ -424,31 +424,25 @@ const CentroidPlot = ({
 
   if (!filter2color) {
     return (
-      <div className={classes.plotContainer} id="no-centroid-plot">
-        <Typography variant="body1">
-          No valid filter to color mapping
-        </Typography>
-      </div>
+      <EmptyText id="no-centroid-plot" section>
+        No valid filter to color mapping.
+      </EmptyText>
     );
   }
 
   if (id === null || ra === null || dec === null || id !== sourceId) {
     return (
-      <div className={classes.plotContainer} id="no-centroid-plot">
-        <Typography variant="body1">
-          No valid source selected to compute the centroid
-        </Typography>
-      </div>
+      <EmptyText id="no-centroid-plot" section>
+        No valid source selected to compute the centroid.
+      </EmptyText>
     );
   }
 
   if (!data?.refRA && !data?.refDec) {
     return (
-      <div className={classes.plotContainer} id="no-centroid-plot">
-        <Typography variant="body1">
-          No valid photometry data to compute the centroid
-        </Typography>
-      </div>
+      <EmptyText id="no-centroid-plot" section>
+        No valid photometry data to compute the centroid.
+      </EmptyText>
     );
   }
 
