@@ -2,17 +2,24 @@ import Box from "@mui/material/Box";
 import Skeleton from "@mui/material/Skeleton";
 
 const TAB_WIDTHS = ["2.5rem", "2.5rem", "3.5rem"];
+const BAND_WIDTHS = ["2.5rem", "3rem", "3rem", "3rem"];
+const CONTROL_ROWS = [
+  { height: 33, widths: ["24rem", "11rem"] },
+  { height: 24, widths: ["8rem", "10rem", "7rem", "8rem"] },
+];
+const DUPLICATES_ROW = { height: 32, widths: ["40rem"] };
 
-const CONTROL_ROWS = [2, 3, 2, 2, 1, 2];
+interface PhotometryPlotSkeletonProps {
+  height: string;
+  showRunFit: boolean;
+  showDuplicates: boolean;
+}
 
-const ControlRow = () => (
-  <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
-    <Skeleton variant="text" width="7rem" height={24} />
-    <Skeleton variant="rounded" width={32} height={16} />
-  </Box>
-);
-
-const PhotometryPlotSkeleton = ({ height }: { height: string }) => (
+const PhotometryPlotSkeleton = ({
+  height,
+  showRunFit,
+  showDuplicates,
+}: PhotometryPlotSkeletonProps) => (
   <Box sx={{ width: "100%" }}>
     <Box sx={{ display: "flex", gap: 3, paddingX: 2, paddingY: 1.5 }}>
       {TAB_WIDTHS.map((width, index) => (
@@ -24,23 +31,50 @@ const PhotometryPlotSkeleton = ({ height }: { height: string }) => (
         />
       ))}
     </Box>
+    <Box sx={{ display: "flex", gap: 1, paddingX: 2, paddingTop: 1.5 }}>
+      {BAND_WIDTHS.map((width, index) => (
+        <Skeleton
+          key={`band-${index}`}
+          variant="rounded"
+          width={width}
+          height={28}
+        />
+      ))}
+    </Box>
     <Skeleton variant="rounded" width="100%" height={height} />
+    {showRunFit && (
+      <Box sx={{ paddingX: 2, paddingY: "0.3rem" }}>
+        <Skeleton variant="rounded" width="4.25rem" height={32} />
+      </Box>
+    )}
     <Box
       sx={{
-        display: "grid",
-        gridTemplateColumns: "repeat(3, 1fr)",
-        columnGap: 4,
+        display: "flex",
+        flexDirection: "column",
+        gap: 1.5,
+        marginX: 2,
+        marginTop: 1,
         paddingX: 2,
-        paddingTop: 1,
+        paddingY: 1.5,
       }}
     >
-      {CONTROL_ROWS.map((rows, index) => (
-        <Box key={`control-${index}`}>
-          {[...Array(rows)].map((_, row) => (
-            <ControlRow key={`control-${index}-${row}`} />
-          ))}
-        </Box>
-      ))}
+      {[...CONTROL_ROWS, ...(showDuplicates ? [DUPLICATES_ROW] : [])].map(
+        ({ height: rowHeight, widths }, row) => (
+          <Box
+            key={`control-${row}`}
+            sx={{ display: "flex", columnGap: 3, overflow: "hidden" }}
+          >
+            {widths.map((width, index) => (
+              <Skeleton
+                key={`control-${row}-${index}`}
+                variant="rounded"
+                width={width}
+                height={rowHeight}
+              />
+            ))}
+          </Box>
+        ),
+      )}
     </Box>
   </Box>
 );
