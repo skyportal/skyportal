@@ -56,7 +56,8 @@ const useStyles = makeStyles()((theme) => ({
     marginTop: "2.5em", // top bar height
     "& a:not(.MuiLink-root):not(.MuiButtonBase-root)": {
       textDecoration: "none",
-      color: "gray",
+      color:
+        theme.palette.mode === "dark" ? theme.palette.text.secondary : "gray",
       fontWeight: "bold",
     },
     [theme.breakpoints.down("sm")]: {

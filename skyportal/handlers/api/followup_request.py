@@ -2028,6 +2028,7 @@ class FollowupRequestScriptHandler(BaseHandler):
                         Allocation.instrument
                     ),
                     selectinload(FollowupRequest.obj),
+                    selectinload(FollowupRequest.transactions),
                 )
             )
             if followup_request is None:

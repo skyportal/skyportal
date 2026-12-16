@@ -63,6 +63,7 @@ from ...utils.data_access import (
     accessible_group_ids_async,
     default_extra_share_group_ids,
 )
+from ...utils.spectrum_pointing import pointing_offset
 from ..base import BaseHandler
 from .photometry import add_external_photometry
 
@@ -1528,6 +1529,7 @@ class ObjSpectraHandler(BaseHandler):
                 spec_dict["reducers"] = spec.reducers
                 spec_dict["observers"] = spec.observers
                 spec_dict["observed_at_mjd"] = Time(spec.observed_at).mjd
+                spec_dict["pointing_offset"] = pointing_offset(spec, obj)
 
                 for attr, by_spectrum in externals.items():
                     row = by_spectrum.get(spec.id)

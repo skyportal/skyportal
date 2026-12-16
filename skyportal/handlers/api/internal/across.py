@@ -3,6 +3,7 @@ from datetime import UTC, datetime, timedelta, timezone
 
 import aiohttp
 import sqlalchemy as sa
+from astropy import time as ap_time
 from tornado.ioloop import IOLoop
 
 from baselayer.app.access import auth_or_token
