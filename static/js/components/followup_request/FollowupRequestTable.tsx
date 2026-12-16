@@ -239,7 +239,10 @@ const FollowupRequestTable = ({
             editable={
               !!methodsImplemented.update && requestTypeOf(row) === "triggered"
             }
-            canTagPurpose={requestTypeOf(row) === "triggered"}
+            canTagPurpose={
+              requestTypeOf(row) === "triggered" &&
+              instrumentParams.formSchema?.properties?.purpose == null
+            }
             manualStatus={!!instrumentParams.manualStatus}
             refresh
             onEdit={setRequestIdToEdit}
@@ -251,7 +254,7 @@ const FollowupRequestTable = ({
   };
 
   const columns: any[] = [
-    actionsColumn("update", "Edit", 90, (row: any) =>
+    actionsColumn("update", "Edit", 120, (row: any) =>
       renderActions(row, "update"),
     ),
     {

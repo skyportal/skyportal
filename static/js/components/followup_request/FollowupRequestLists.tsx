@@ -156,7 +156,10 @@ const FollowupRequestLists = ({
           request={row}
           methodsImplemented={methodsImplemented}
           editable={!!methodsImplemented.update && requestType === "triggered"}
-          canTagPurpose={requestType === "triggered"}
+          canTagPurpose={
+            requestType === "triggered" &&
+            instrumentParams?.formSchema?.properties?.purpose == null
+          }
           manualStatus={!!instrumentParams?.manualStatus}
           refresh={false}
           onEdit={setRequestIdToEdit}

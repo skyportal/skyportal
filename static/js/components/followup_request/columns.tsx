@@ -74,7 +74,7 @@ const PURPOSE_LABELS: Record<string, string> = Object.fromEntries(
 export const purposeColumn = {
   field: "purpose",
   headerName: "Purpose",
-  minWidth: 120,
+  minWidth: 135,
   sortable: false,
   type: "singleSelect",
   valueOptions: ASSIGNMENT_PURPOSES,
