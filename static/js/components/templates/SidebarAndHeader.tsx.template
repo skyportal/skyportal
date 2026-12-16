@@ -110,15 +110,15 @@ const useStyles = makeStyles()((theme) => ({
     paddingTop: "3em",
   },
   link: {
-    color: theme.palette.info.main,
+    color: "#f1faee",
     textDecoration: "none",
   },
   bold: {
-    color: theme.palette.info.main,
+    color: "#f1faee",
     fontWeight: "bold"
   },
   icon: {
-    color: theme.palette.info.main,
+    color: "#f1faee",
   },
   linkText: {
     overflow: 'hidden',

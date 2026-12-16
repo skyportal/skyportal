@@ -132,8 +132,6 @@ const useStyles = makeStyles()((theme) => ({
   plot: { maxWidth: "100%", marginTop: theme.spacing(0.5) },
 }));
 
-// Palette of a level. `info` takes the primary colour: the info colour of the
-// theme is close to its background.
 const palette = (level: Exclude<Level, "default">) =>
   level === "info" ? "primary" : level;
 
