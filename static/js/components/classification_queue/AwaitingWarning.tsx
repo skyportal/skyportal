@@ -67,7 +67,9 @@ export const awaitingItems = (
       key: `request-${request.id}`,
       text: `${request.allocation?.instrument?.name} request (${
         request.status
-      }, ${utcDate(request.created_at).fromNow()}${by(request)})`,
+      }${request.purpose ? `, ${request.purpose}` : ""}, ${utcDate(
+        request.created_at,
+      ).fromNow()}${by(request)})`,
     }));
 
   const assignments = (source.assignments ?? [])

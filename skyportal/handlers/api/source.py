@@ -988,6 +988,7 @@ async def get_source(
                         "obj_id": req.obj_id,
                         "survey": survey_from_object_id(req.obj_id),
                         "status": req.status,
+                        "purpose": req.purpose,
                         "payload": req.payload,
                         "created_at": req.created_at,
                         "allocation": {

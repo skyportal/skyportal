@@ -282,7 +282,7 @@ const ClassificationQueuePage = () => {
         <TextField
           select
           size="small"
-          label="Assignment purpose"
+          label="Purpose"
           value={purpose}
           onChange={(e) => update(setPurpose)(e.target.value)}
         >
