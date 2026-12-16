@@ -127,6 +127,10 @@ def test_shift(
     page.keyboard.press("Escape")
 
     page.locator(add_members_button_xpath).first.click()
+    # the new chip moves the remove button, a click during that move is lost
+    expect(
+        page.locator(f'//*[@data-testid="shift-member-chip-{view_only_user.id}"]').first
+    ).to_be_visible()
     page.locator(remove_members_button_xpath).first.click()
 
     expect(
@@ -146,7 +150,7 @@ def test_shift(
 
     expect(
         page.locator(f'//*[@data-testid="shift-member-chip-{view_only_user.id}"]').first
-    ).to_be_visible()
+    ).to_be_hidden()
 
     leave_button_xpath = '//*[@id="leave_button"]'
     page.locator(leave_button_xpath).first.click()
