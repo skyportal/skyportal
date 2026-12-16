@@ -56,7 +56,7 @@ def commit_spectra(archive, request, session):
             None,
         )
         if name is None:
-            return "complete: no SPHEREx data at this position"
+            return "complete: no SPHEREx data for this request"
         with files.open(name) as file:
             measurements = pd.read_csv(file).sort_values("mjd")
 
@@ -90,19 +90,30 @@ def commit_spectra(archive, request, session):
             .value
             for column in ("flux_bkgsub_jy", "flux_bkgsub_err_jy")
         )
+        first_mjd, last_mjd = visit["mjd"].min(), visit["mjd"].max()
         start, end, observed_at = (
             Time(mjd, format="mjd").to_datetime()
-            for mjd in (visit["mjd"].min(), visit["mjd"].max(), usable["mjd"].median())
+            for mjd in (first_mjd, last_mjd, usable["mjd"].median())
         )
 
         # Requesting again fills in a visit that was still in progress.
-        spectrum = session.scalar(
+        saved_spectra = session.scalars(
             sa.select(Spectrum).where(
                 Spectrum.obj_id == request.obj_id,
                 Spectrum.instrument_id == allocation.instrument_id,
                 Spectrum.origin == SPECTRUM_ORIGIN,
                 Spectrum.observed_at.between(start, end),
             )
+        ).all()
+        spectrum = max(
+            (
+                saved
+                for saved in saved_spectra
+                if min(saved.altdata["mjd"]) >= first_mjd
+                and max(saved.altdata["mjd"]) <= last_mjd
+            ),
+            key=lambda saved: len(saved.altdata["mjd"]),
+            default=None,
         )
         if spectrum is None:
             spectrum = Spectrum(
@@ -128,7 +139,7 @@ def commit_spectra(archive, request, session):
     session.commit()
 
     if n_spectra == 0:
-        return "complete: no usable SPHEREx data at this position"
+        return "complete: no usable SPHEREx data for this request"
 
     flow = Flow()
     flow.push(
@@ -193,15 +204,21 @@ class SPHEREXAPI(FollowUpAPI):
                 "try again later"
             )
 
-        payload = {
-            "targets": [
-                {
-                    "targetname": request.obj_id,
-                    "ra": request.obj.ra,
-                    "dec": request.obj.dec,
-                }
-            ]
+        target = {
+            "targetname": request.obj_id,
+            "ra": request.obj.ra,
+            "dec": request.obj.dec,
         }
+        start_date = request.payload.get("start_date")
+        end_date = request.payload.get("end_date")
+        if start_date:
+            target["mjd_min"] = Time(start_date).mjd
+        if end_date:
+            target["mjd_max"] = Time(end_date).mjd + 1
+        if start_date and end_date and target["mjd_min"] >= target["mjd_max"]:
+            raise ValueError("start_date must come before end_date")
+
+        payload = {"targets": [target]}
         async with aiohttp.ClientSession() as http_session:
             async with http_session.post(
                 url,
@@ -275,9 +292,21 @@ class SPHEREXAPI(FollowUpAPI):
         "type": "object",
         "description": (
             "Measures the 0.75 to 5 micron flux in every SPHEREx image of this "
-            "position. Each visit, about one every six months, is saved as a spectrum."
+            "position. Each visit, about one every six months, is saved as a spectrum. "
+            "Near the ecliptic poles, set a short date range or the request times out."
         ),
-        "properties": {},
+        "properties": {
+            "start_date": {
+                "type": "string",
+                "format": "date",
+                "title": "Start Date (UT, optional)",
+            },
+            "end_date": {
+                "type": "string",
+                "format": "date",
+                "title": "End Date (UT, optional)",
+            },
+        },
     }
 
     ui_json_schema = {}
