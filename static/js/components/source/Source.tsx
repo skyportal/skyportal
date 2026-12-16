@@ -1180,10 +1180,12 @@ const SourceContent = ({ source }: SourceContentProps) => {
                         }}
                       />
                     }
-                  />
-                  <ValencyPublish
-                    sourceId={source.id}
-                    sourceGroups={source.groups ?? []}
+                    report={
+                      <ValencyPublish
+                        sourceId={source.id}
+                        sourceGroups={source.groups ?? []}
+                      />
+                    }
                   />
                 </>
               )}
