@@ -1,7 +1,7 @@
 from .calculations import great_circle_distance
 
-# SEDM and Binospec headers sit up to 6 arcmin off their target.
-MAX_POINTING_OFFSET = 10 / 60
+# Some headers sit off their target: 6 arcmin for Binospec, 0.4 degrees for FIRE.
+MAX_POINTING_OFFSET = 0.5
 
 
 def _header_number(value):
