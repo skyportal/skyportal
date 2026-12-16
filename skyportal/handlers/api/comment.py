@@ -930,8 +930,6 @@ class CommentHandler(BaseHandler):
                 # Compute push-target keys/IDs via async reads on the freshly
                 # committed comment instead of lazy relationship access.
                 if isinstance(comment, Comment | CommentOnSpectrum):
-                    from ...models import Obj
-
                     target_obj_id = comment.obj_id
                     target_obj = await session.scalar(
                         sa.select(Obj).where(Obj.id == target_obj_id)
@@ -1089,8 +1087,6 @@ class CommentHandler(BaseHandler):
 
                 # Push refreshes using async lookups instead of lazy relationships.
                 if isinstance(c, Comment | CommentOnSpectrum):
-                    from ...models import Obj
-
                     target_obj = await session.scalar(
                         sa.select(Obj).where(Obj.id == c.obj_id)
                     )
@@ -1204,8 +1200,6 @@ class CommentHandler(BaseHandler):
             elif isinstance(c, CommentOnShift):
                 shift_target_id = c.shift_id
             else:
-                from ...models import Obj
-
                 target_obj = await session.scalar(
                     sa.select(Obj).where(Obj.id == c.obj_id)
                 )
