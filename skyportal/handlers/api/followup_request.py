@@ -1794,6 +1794,7 @@ class FollowupRequestHandler(BaseHandler):
                 return self.error("Cannot delete requests on this instrument.")
 
             followup_request.last_modified_by_id = self.associated_user_object.id
+            await session.flush()
 
             _req = followup_request
             _api = api
