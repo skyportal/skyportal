@@ -4400,7 +4400,7 @@ export interface paths {
                     instrumentIDs?: number[];
                     /** @description Comma-separated list of group IDs the source must be saved to */
                     groupIDs?: number[];
-                    /** @description Only keep observing run assignments with this purpose */
+                    /** @description Only keep follow-up requests and observing run assignments with this purpose */
                     purpose?: "classification" | "follow-up" | null;
                     /** @description Only include sources awaiting on more than one instrument */
                     multipleOnly?: boolean;
@@ -6143,6 +6143,8 @@ export interface paths {
                     priorityThreshold?: number | null;
                     /** @description Status category to filter by (complete, submitted, pending, failed, deleted or other), or any other string to match the status against. */
                     status?: string | null;
+                    /** @description Purpose of the follow-up request to filter on (classification or follow-up). */
+                    purpose?: "classification" | "follow-up" | null;
                     /** @description Keep requests whose status is this reason, or starts with it followed by ": " (e.g. "rejected" matches "rejected: invalid token"). */
                     statusReason?: string | null;
                     /** @description Return the number of matching requests for each status, with the status's category, instead of the requests. */
@@ -31211,6 +31213,8 @@ export interface components {
             comment?: string | null;
             /** @description Operator override: if false, an existing matching request is never updated (priority-bumped) by this default request even if the instrument API supports updates. Defaults to true when null. */
             implements_update?: boolean | null;
+            /** @description Purpose of the default follow-up request [classification, follow-up]. */
+            purpose?: string | null;
             /** @description Unique object identifier. */
             id?: number;
         };
@@ -31258,6 +31262,8 @@ export interface components {
             comment?: string | null;
             /** @description Operator override: if false, an existing matching request is never updated (priority-bumped) by this default request even if the instrument API supports updates. Defaults to true when null. */
             implements_update?: boolean | null;
+            /** @description Purpose of the default follow-up request [classification, follow-up]. */
+            purpose?: string | null;
         };
         SingleDefaultFollowupRequestNoID: {
             /** @enum {string} */
@@ -32617,6 +32623,8 @@ export interface components {
             allocation_id: number;
             /** @description Comment on the follow-up request. */
             comment?: string | null;
+            /** @description Purpose of the follow-up request [classification, follow-up]. */
+            purpose?: string | null;
             /** @description Unique object identifier. */
             id?: number;
         };
@@ -32698,6 +32706,8 @@ export interface components {
             allocation_id: number;
             /** @description Comment on the follow-up request. */
             comment?: string | null;
+            /** @description Purpose of the follow-up request [classification, follow-up]. */
+            purpose?: string | null;
         };
         SingleFollowupRequestNoID: {
             /** @enum {string} */
@@ -32723,6 +32733,11 @@ export interface components {
              * @default pending submission
              */
             status: string;
+            /**
+             * @description Purpose of the follow-up request.
+             * @enum {string|null}
+             */
+            purpose?: "classification" | "follow-up" | null;
             /** @description Followup request allocation ID. */
             allocation_id: number;
             /** @description IDs of groups to share the results of the followup request with. */
@@ -48754,6 +48769,13 @@ export interface components {
              */
             comment: string | null;
             /**
+             * Purpose
+             * @description Purpose of the default follow-up request (classification or follow-up).
+             * @default null
+             * @enum {string|null}
+             */
+            purpose: "classification" | "follow-up" | null;
+            /**
              * Implements Update
              * @description Operator override: if false, never priority-bump an existing matching request even if the instrument supports updates. Defaults to true.
              * @default null
@@ -48886,6 +48908,12 @@ export interface components {
              * @default null
              */
             comment: string | null;
+            /**
+             * Purpose
+             * @default null
+             * @enum {string|null}
+             */
+            purpose: "classification" | "follow-up" | null;
             /**
              * Implements Update
              * @default null
@@ -49258,6 +49286,13 @@ export interface components {
              */
             status: string | null;
             /**
+             * Purpose
+             * @description Purpose of the follow-up request (classification or follow-up).
+             * @default null
+             * @enum {string|null}
+             */
+            purpose: "classification" | "follow-up" | null;
+            /**
              * Allocation Id
              * @description Followup request allocation ID.
              */
@@ -49374,9 +49409,10 @@ export interface components {
          * FollowupRequestPutBody
          * @description Request body for updating a follow-up request.
          *
-         *     Every field is optional: a body containing ``status`` performs a
-         *     status-only update, otherwise the request is (re)submitted/updated and the
-         *     marshmallow ``FollowupRequestPost`` schema enforces the required fields.
+         *     Every field is optional: a body containing ``status`` or only ``purpose``
+         *     performs a metadata-only update without calling the facility API, otherwise
+         *     the request is (re)submitted/updated and the marshmallow
+         *     ``FollowupRequestPost`` schema enforces the required fields.
          */
         FollowupRequestPutBody: {
             /**
@@ -49399,6 +49435,13 @@ export interface components {
              * @default null
              */
             status: string | null;
+            /**
+             * Purpose
+             * @description Purpose of the follow-up request (classification or follow-up).
+             * @default null
+             * @enum {string|null}
+             */
+            purpose: "classification" | "follow-up" | null;
             /**
              * Allocation Id
              * @description Followup request allocation ID.

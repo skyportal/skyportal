@@ -9,10 +9,12 @@ import CloudDownloadOutlinedIcon from "@mui/icons-material/CloudDownloadOutlined
 import DeleteOutlinedIcon from "@mui/icons-material/DeleteOutlined";
 import EditOutlinedIcon from "@mui/icons-material/EditOutlined";
 import FactCheckOutlinedIcon from "@mui/icons-material/FactCheckOutlined";
+import LocalOfferOutlinedIcon from "@mui/icons-material/LocalOfferOutlined";
 import SendOutlinedIcon from "@mui/icons-material/SendOutlined";
 
 import { showNotification } from "baselayer/components/Notifications";
 import { useAppDispatch } from "../../types/hooks";
+import { ASSIGNMENT_PURPOSES } from "../observing_run/AssignmentForm";
 import {
   useDeleteFollowupRequestMutation,
   useEditFollowupRequestMutation,
@@ -59,6 +61,7 @@ interface FollowupRequestActionsProps {
   request: any;
   methodsImplemented: { get?: boolean; delete?: boolean; submit?: boolean };
   editable: boolean;
+  canTagPurpose?: boolean;
   manualStatus?: boolean;
   refresh: boolean;
   onEdit: (id: number) => void;
@@ -69,6 +72,7 @@ const FollowupRequestActions = ({
   request,
   methodsImplemented,
   editable,
+  canTagPurpose = false,
   manualStatus = false,
   refresh,
   onEdit,
@@ -81,6 +85,7 @@ const FollowupRequestActions = ({
   const [loading, setLoading] = useState<string | null>(null);
   const [hasRetrieved, setHasRetrieved] = useState(false);
   const [statusAnchor, setStatusAnchor] = useState<HTMLElement | null>(null);
+  const [purposeAnchor, setPurposeAnchor] = useState<HTMLElement | null>(null);
   const params = refresh ? { refreshRequests: true } : {};
   const { id, status } = request;
   const isDeleted = status === "deleted";
@@ -109,6 +114,16 @@ const FollowupRequestActions = ({
     setStatusAnchor(null);
     run("status", () =>
       editFollowupRequest({ params: { status: newStatus }, requestID: id }),
+    );
+  };
+
+  const setPurpose = (newPurpose: string | null) => {
+    setPurposeAnchor(null);
+    run("purpose", () =>
+      editFollowupRequest({
+        params: { purpose: newPurpose, ...params },
+        requestID: id,
+      }),
     );
   };
 
@@ -190,6 +205,40 @@ const FollowupRequestActions = ({
                 onClick={() => setStatus(option.status)}
               >
                 {option.label}
+              </MenuItem>
+            ))}
+          </Menu>
+        </>
+      )}
+      {actions !== "delete" && canTagPurpose && !isDeleted && (
+        <>
+          <ActionButton
+            title="Set purpose"
+            color="primary"
+            loading={loading === "purpose"}
+            onClick={(event) => setPurposeAnchor(event.currentTarget)}
+            testId={`setRequestPurpose_${id}`}
+          >
+            <LocalOfferOutlinedIcon fontSize="small" />
+          </ActionButton>
+          <Menu
+            anchorEl={purposeAnchor}
+            open={!!purposeAnchor}
+            onClose={() => setPurposeAnchor(null)}
+          >
+            <MenuItem
+              selected={!request.purpose}
+              onClick={() => setPurpose(null)}
+            >
+              None
+            </MenuItem>
+            {ASSIGNMENT_PURPOSES.map(({ value, label }) => (
+              <MenuItem
+                key={value}
+                selected={request.purpose === value}
+                onClick={() => setPurpose(value)}
+              >
+                {label}
               </MenuItem>
             ))}
           </Menu>

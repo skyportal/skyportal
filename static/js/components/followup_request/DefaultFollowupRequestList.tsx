@@ -28,7 +28,7 @@ import StyledDataGrid, {
 } from "../StyledDataGrid";
 import NewDefaultFollowupRequest from "./NewDefaultFollowupRequest";
 import JsonCell from "../JsonCell";
-import { PLAIN_LINKS_SX } from "./columns";
+import { PLAIN_LINKS_SX, purposeColumn } from "./columns";
 
 const DefaultFollowupRequestToolbar = ({ onAdd }: { onAdd?: () => void }) => (
   <DataGridToolbar
@@ -162,6 +162,7 @@ const DefaultFollowupRequestList = ({
       flex: 1,
       minWidth: 120,
     },
+    purposeColumn,
     {
       field: "group",
       headerName: "Group",

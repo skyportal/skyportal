@@ -8,6 +8,7 @@ import relativeTime from "dayjs/plugin/relativeTime";
 import utc from "dayjs/plugin/utc";
 
 import JsonCell from "../JsonCell";
+import { ASSIGNMENT_PURPOSES } from "../observing_run/AssignmentForm";
 import { statusColor } from "./status";
 
 dayjs.extend(relativeTime);
@@ -64,6 +65,27 @@ export const objectColumn = {
     (row) => `/source/${row.obj_id}`,
   ),
   minWidth: 140,
+};
+
+const PURPOSE_LABELS: Record<string, string> = Object.fromEntries(
+  ASSIGNMENT_PURPOSES.map(({ value, label }) => [value, label]),
+);
+
+export const purposeColumn = {
+  field: "purpose",
+  headerName: "Purpose",
+  minWidth: 135,
+  sortable: false,
+  type: "singleSelect",
+  valueOptions: ASSIGNMENT_PURPOSES,
+  renderCell: ({ value }: any) =>
+    value ? (
+      <Chip
+        size="small"
+        variant="outlined"
+        label={PURPOSE_LABELS[value] ?? value}
+      />
+    ) : null,
 };
 
 export const statusColumn = {

@@ -67,7 +67,7 @@ from baselayer.app.access import auth_or_token, permissions
 from baselayer.app.flow import Flow
 from baselayer.log import make_log
 
-from ...enum_types import FOLLOWUP_STATUS_CATEGORIES
+from ...enum_types import ASSIGNMENT_PURPOSES, FOLLOWUP_STATUS_CATEGORIES
 from ...models import (
     Allocation,
     ClassicalAssignment,
@@ -111,6 +111,19 @@ FOLLOWUP_CONSTRAINT_KEYS = (
 
 # Recognized priority keys in a follow-up payload, highest-precedence first.
 FOLLOWUP_PRIORITY_ALIASES = ("priority", "urgency", "Urgency")
+
+
+def infer_followup_purpose(purpose, payload):
+    """Return an explicit purpose, or fall back to a valid payload['purpose']."""
+    if purpose is not None:
+        return purpose
+    if isinstance(payload, dict):
+        raw = payload.get("purpose")
+        if isinstance(raw, str):
+            normalized = raw.strip().lower()
+            if normalized in ASSIGNMENT_PURPOSES:
+                return normalized
+    return None
 
 
 def build_constraints_dict(data):
@@ -804,6 +817,7 @@ async def post_followup_request_async(
         payload=data["payload"],
         allocation_id=data["allocation_id"],
         comment=data.get("comment", None),
+        purpose=infer_followup_purpose(data.get("purpose"), data.get("payload")),
     )
     followup_request.obj = obj
     followup_request.requester = requester
@@ -1084,6 +1098,7 @@ async def _post_default_followup_requests_async(
                     "requester_id": user_id,
                     "last_modified_by_id": user_id,
                     "target_group_ids": target_group_ids,
+                    "purpose": followup_request.get("purpose"),
                 }
 
                 await post_followup_request_async(
@@ -1369,6 +1384,10 @@ class FollowupRequestHandler(BaseHandler):
                 followup_requests = followup_requests.where(
                     followup_status_reason_clause(query.statusReason)
                 )
+            if query.purpose:
+                followup_requests = followup_requests.where(
+                    FollowupRequest.purpose == query.purpose
+                )
             if len(requesters) > 0:
                 followup_requests = followup_requests.where(
                     FollowupRequest.requester_id.in_(requesters)
@@ -1619,11 +1638,26 @@ class FollowupRequestHandler(BaseHandler):
                 exclude_unset=True, exclude={"refreshSource", "refreshRequests"}
             )
 
-            if "status" in data:
-                # updating status does not require instrument API interaction
+            if "status" in data or (data and set(data.keys()) <= {"purpose"}):
+                # updating status or purpose alone does not require instrument API interaction
                 for k in data:
                     setattr(followup_request, k, data[k])
+                followup_request.last_modified_by_id = self.associated_user_object.id
                 await session.commit()
+                if refresh_source or refresh_requests:
+                    flow = Flow()
+                    if refresh_source:
+                        flow.push(
+                            "*",
+                            "skyportal/REFRESH_SOURCE",
+                            payload={"obj_key": followup_request.obj.internal_key},
+                        )
+                    if refresh_requests:
+                        flow.push(
+                            followup_request.last_modified_by_id,
+                            "skyportal/REFRESH_FOLLOWUP_REQUESTS",
+                            payload={"request_id": followup_request.id},
+                        )
             else:
                 try:
                     data = FollowupRequestPost.load(data)
@@ -1631,6 +1665,11 @@ class FollowupRequestHandler(BaseHandler):
                     return self.error(
                         f"Invalid / missing parameters: {e.normalized_messages()}"
                     )
+
+                if "purpose" not in data:
+                    inferred_purpose = infer_followup_purpose(None, data.get("payload"))
+                    if inferred_purpose is not None:
+                        data["purpose"] = inferred_purpose
 
                 data["id"] = request_id
                 data["last_modified_by_id"] = self.associated_user_object.id
@@ -2847,6 +2886,7 @@ class DefaultFollowupRequestHandler(BaseHandler):
                 priority_order=priority_order,
                 validity_days=validity_days,
                 comment=data.get("comment", None),
+                purpose=infer_followup_purpose(data.get("purpose"), payload),
                 implements_update=data.get("implements_update", True),
                 active=data.get("active", True),
             )
@@ -3028,6 +3068,15 @@ class DefaultFollowupRequestHandler(BaseHandler):
 
             if "comment" in data:
                 default_followup_request.comment = data["comment"]
+
+            if "purpose" in data:
+                default_followup_request.purpose = data["purpose"]
+            elif "payload" in data:
+                inferred_purpose = infer_followup_purpose(
+                    None, default_followup_request.payload
+                )
+                if inferred_purpose is not None:
+                    default_followup_request.purpose = inferred_purpose
 
             if "implements_update" in data:
                 default_followup_request.implements_update = data["implements_update"]

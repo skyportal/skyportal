@@ -1278,6 +1278,12 @@ class FollowupRequestPost(_Schema):
         required=False,
     )
 
+    purpose = fields.String(
+        allow_none=True,
+        validate=validate.OneOf(ASSIGNMENT_PURPOSES),
+        metadata={"description": "Purpose of the follow-up request."},
+    )
+
     allocation_id = fields.Integer(
         required=True,
         metadata={"description": "Followup request allocation ID."},
