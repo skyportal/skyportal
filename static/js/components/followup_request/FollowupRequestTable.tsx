@@ -251,7 +251,7 @@ const FollowupRequestTable = ({
   };
 
   const columns: any[] = [
-    actionsColumn("update", "Edit", 90, (row: any) =>
+    actionsColumn("update", "Edit", 120, (row: any) =>
       renderActions(row, "update"),
     ),
     {
