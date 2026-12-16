@@ -279,6 +279,9 @@ const TrackCandidateSummary = ({
               survey={survey}
               excludeCandids={excluded}
               doubts={trackDoubts(track, excluded)}
+              designation={track.designation}
+              knownObject={known}
+              checkingKnown={checking}
             />
           </DialogActions>
         )}

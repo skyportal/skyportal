@@ -4705,7 +4705,7 @@ requires-dist = [
     { name = "simsurvey", specifier = "==0.7.5" },
     { name = "skyportal", extras = ["pittgoogle"], marker = "extra == 'brokers-all'" },
     { name = "skyportal-py-models", editable = "projects/api-models" },
-    { name = "sncosmo", specifier = "==2.13.1" },
+    { name = "sncosmo", specifier = "==2.13.3" },
     { name = "suds-py3", specifier = "==1.4.5.0" },
     { name = "swifttools", specifier = "==4.0.6" },
     { name = "tables", specifier = ">=3.10.1,<4.0.0" },
@@ -4803,7 +4803,7 @@ wheels = [
 
 [[package]]
 name = "sncosmo"
-version = "2.13.1"
+version = "2.13.3"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "astropy" },
@@ -4814,12 +4814,16 @@ dependencies = [
     { name = "pyyaml" },
     { name = "scipy" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/8a/d5/46105cfbc023a0a18df7951ac40428cd0f3ba1eba2c241c4e265e0759cc1/sncosmo-2.13.1.tar.gz", hash = "sha256:156cdc768bd39e29de01fb5ef0e131b78d309ab509eb32f0472cdf1422d397a0", size = 241778, upload-time = "2026-09-11T16:46:16.328Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/13/fb/f7e54321fd8b3cef64dbdb47472f1f182bfcb19356d1b24b6d5d247fd7ef/sncosmo-2.13.3.tar.gz", hash = "sha256:117b7ba9adc6d7e38341509acb896e1a6d0c5c4b0466f3e2b8ff144ba0302683", size = 244684, upload-time = "2026-12-16T02:39:30.855Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/62/b0/c7ee5323dbfa9758dc0d251bc8edfc923d0477119b5c53f828d4f2f0f7ad/sncosmo-2.13.1-cp312-cp312-macosx_10_13_x86_64.whl", hash = "sha256:567fa00e493596d3638ece08405009123cc4c592a5bd7d99aff2ad9ae25b51e0", size = 351092, upload-time = "2026-09-11T16:46:03.675Z" },
-    { url = "https://files.pythonhosted.org/packages/d6/c5/f6871aba62b242d6786ca0dc03406e79578b5d038c7f9b788f0b565a14c4/sncosmo-2.13.1-cp312-cp312-macosx_11_0_arm64.whl", hash = "sha256:e8835842328c0f945b45790aa2d19a970601528f01413f9c24c62fdd8a84962a", size = 350689, upload-time = "2026-09-11T16:46:04.665Z" },
-    { url = "https://files.pythonhosted.org/packages/2a/57/75e69732d4f3662f52f3ad724cce1f77920ec94fa19b0faaa1f03dc672a9/sncosmo-2.13.1-cp312-cp312-win32.whl", hash = "sha256:0775f4b132b98d82ce465dc3bad213e887fcecb23a693d48720f1382d4da6659", size = 323398, upload-time = "2026-09-11T16:46:05.859Z" },
-    { url = "https://files.pythonhosted.org/packages/37/ec/16ae0df44346ebe0369007d48bb43fbd02d98df54688ec86beb7c900475f/sncosmo-2.13.1-cp312-cp312-win_amd64.whl", hash = "sha256:fdebc8f62ade5129ffd1256f2148fc3ed4d8bbbb9140d218631aba6fba5c851b", size = 335496, upload-time = "2026-09-11T16:46:07.142Z" },
+    { url = "https://files.pythonhosted.org/packages/ec/72/9cb0f763f064baae9afcf35858c211ff57763b328818b439bad5415467f7/sncosmo-2.13.3-cp312-cp312-macosx_10_13_x86_64.whl", hash = "sha256:8d620483a83d68d96a14395e508e2252942f8f7a96ca0ae20ba8666925df99c7", size = 351592, upload-time = "2026-12-16T02:38:52.013Z" },
+    { url = "https://files.pythonhosted.org/packages/3c/27/cfa26ecfc17df0ef4cd396e245f35e407fc6fe9426c381f4880e37b33c18/sncosmo-2.13.3-cp312-cp312-macosx_11_0_arm64.whl", hash = "sha256:0ed90d5b4477a8dccc1800b3cc03f157099840229fc6e1bc03ad72b868ceb9e8", size = 351133, upload-time = "2026-12-16T02:38:53.214Z" },
+    { url = "https://files.pythonhosted.org/packages/86/4d/d6fcf31b1df81eb07551450cd60e41dbf5d6d013dcdc935f587679b56d56/sncosmo-2.13.3-cp312-cp312-manylinux2014_aarch64.manylinux_2_17_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:a323092ca0ce44c184352bc605399a8470c4de371e909ddbdd2b5c9343185639", size = 855450, upload-time = "2026-12-16T02:38:54.286Z" },
+    { url = "https://files.pythonhosted.org/packages/6e/3f/6a4c10273dbbd0cdfc38a543cd0020e31a2bb355fc7fe594e9ec098c1f74/sncosmo-2.13.3-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:6ec2e46ea01edee19e76535e9479fbc82eca3c8df9ce53a4085573c68b988f14", size = 870522, upload-time = "2026-12-16T02:38:55.404Z" },
+    { url = "https://files.pythonhosted.org/packages/71/15/5276e7d933e8803b2e3fcf821ed5d53c84c07a7f72e04e505db9a8b492cc/sncosmo-2.13.3-cp312-cp312-musllinux_1_2_aarch64.whl", hash = "sha256:e9a0daab1e59e82bc205debc92c92d6ceecfa864bc3bc6ea53944adbe390cb58", size = 845053, upload-time = "2026-12-16T02:38:56.354Z" },
+    { url = "https://files.pythonhosted.org/packages/55/e6/f7f48b5aee7758aef0a8379d7603f574881e316475e35306cf4f75d1bad1/sncosmo-2.13.3-cp312-cp312-musllinux_1_2_x86_64.whl", hash = "sha256:c35102bde5cf059157dd75bd15099eed7a033ae6207992ed776d0e5e5e0d6dfe", size = 868446, upload-time = "2026-12-16T02:38:57.378Z" },
+    { url = "https://files.pythonhosted.org/packages/77/96/1b8a7f5daa0eb87297f831fc606f6c1ef195e9997e563300e5b170cb5a8e/sncosmo-2.13.3-cp312-cp312-win32.whl", hash = "sha256:73a03e77934b3d00cf0d4b3818e09dc81ea9332b9a560a52247e873af297e054", size = 323920, upload-time = "2026-12-16T02:38:58.249Z" },
+    { url = "https://files.pythonhosted.org/packages/87/13/1a9cbc1e0f769690baf7949e3bd803a7f15c6bcb2cbca8cdebe2e3b374fa/sncosmo-2.13.3-cp312-cp312-win_amd64.whl", hash = "sha256:97ad6cd544226ffcc3f944f818322a2ad3fda98c24792eb01650d63c626510f3", size = 335224, upload-time = "2026-12-16T02:38:59.28Z" },
 ]
 
 [[package]]
