@@ -21,7 +21,7 @@ interface PublicationReviewPanelProps {
   reviewMode: PublicationReviewMode;
   isRunning?: boolean;
   onRunReview?: () => void;
-  onAutoRevise?: () => void;
+  onAutoRevise?: (() => void) | undefined;
   overrideReview?: boolean;
   onOverrideReviewChange?: (checked: boolean) => void;
   overrideReason?: string;
@@ -32,9 +32,9 @@ const VERDICT_META: Record<
   PublicationReview["verdict"],
   { severity: "success" | "warning" | "error"; label: string }
 > = {
-  approve: { severity: "success", label: "Referee Approved" },
-  revise: { severity: "warning", label: "Revision Recommended" },
-  block: { severity: "error", label: "Blocked by Pre-Publication Gate" },
+  approve: { severity: "success", label: "Approved" },
+  revise: { severity: "warning", label: "Needs changes" },
+  block: { severity: "error", label: "Blocked" },
 };
 
 const SEVERITY_COLOR: Record<
@@ -91,7 +91,7 @@ const PublicationReviewPanel = ({
             spacing={1}
             sx={{ alignItems: "center", flexWrap: "wrap" }}
           >
-            <Typography variant="subtitle2">Pre-Publication Review</Typography>
+            <Typography variant="subtitle2">Automatic review</Typography>
             {review && meta && (
               <Chip size="small" color={meta.severity} label={meta.label} />
             )}
@@ -99,7 +99,7 @@ const PublicationReviewPanel = ({
               <Chip
                 size="small"
                 variant="outlined"
-                label={`Referee: ${review.reviewer_model ?? "Assistant"}`}
+                label={review.reviewer_model ?? "Assistant"}
               />
             )}
             {(review?.revisions_applied ?? 0) > 0 && (
@@ -107,14 +107,9 @@ const PublicationReviewPanel = ({
                 size="small"
                 variant="outlined"
                 color="primary"
-                label={`${review?.revisions_applied} auto-revision${review?.revisions_applied === 1 ? "" : "s"}`}
+                label={`Revised ${review?.revisions_applied} time${review?.revisions_applied === 1 ? "" : "s"}`}
               />
             )}
-            <Chip
-              size="small"
-              variant="outlined"
-              label={`Mode: ${reviewMode}`}
-            />
           </Stack>
 
           <Stack direction="row" spacing={1}>
@@ -127,8 +122,10 @@ const PublicationReviewPanel = ({
               >
                 {isRunning ? (
                   <CircularProgress size={14} color="inherit" />
+                ) : review ? (
+                  "Review again"
                 ) : (
-                  "Run Agentic Review"
+                  "Review"
                 )}
               </Button>
             )}
@@ -139,7 +136,7 @@ const PublicationReviewPanel = ({
                 disabled={isRunning}
                 onClick={onAutoRevise}
               >
-                Auto-Revise Draft
+                Fix with the assistant
               </Button>
             )}
           </Stack>
@@ -153,7 +150,7 @@ const PublicationReviewPanel = ({
                 variant="caption"
                 sx={{ display: "block", mt: 0.5, color: "text.secondary" }}
               >
-                Agentic reviewer note: {review.agentic_error}
+                The assistant could not review it: {review.agentic_error}
               </Typography>
             )}
           </Alert>
@@ -185,13 +182,6 @@ const PublicationReviewPanel = ({
                     variant="outlined"
                     label={finding.category.replace(/_/g, " ")}
                   />
-                  {finding.source && (
-                    <Chip
-                      size="small"
-                      variant="outlined"
-                      label={finding.source}
-                    />
-                  )}
                   <Typography variant="subtitle2">{finding.claim}</Typography>
                 </Stack>
                 <Typography variant="body2" color="text.secondary">
@@ -223,14 +213,14 @@ const PublicationReviewPanel = ({
                     onChange={(e) => onOverrideReviewChange(e.target.checked)}
                   />
                 }
-                label="Override blocking referee finding(s) with logged rationale"
+                label="Publish anyway"
               />
               {overrideReview && (
                 <TextField
                   size="small"
                   fullWidth
-                  label="Override rationale (required for audit log)"
-                  placeholder="e.g., Confirmed super-Chandrasekhar SN Ia-CSM by spectroscopic team"
+                  label="Reason (kept in the logs)"
+                  placeholder="Classification confirmed by the spectroscopic team"
                   value={overrideReason}
                   onChange={(e) => onOverrideReasonChange(e.target.value)}
                 />

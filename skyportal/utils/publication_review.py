@@ -1452,9 +1452,9 @@ def review_publication(
     agentic_error: str | None = None
     llm_verdict: str | None = None
     summary = (
-        "Deterministic pre-flight passed with no issues."
+        "No problem found."
         if not det_findings
-        else f"Deterministic pre-flight flagged {len(det_findings)} issue(s) ({len(det_blockers)} blocker(s))."
+        else f"{len(det_findings)} problem(s) found, {len(det_blockers)} blocking."
     )
     auto_fixable = False
     revision_instructions = ""
