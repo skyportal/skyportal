@@ -937,6 +937,12 @@ def build_astronote_template_draft(
         "keywords": _infer_astronote_keywords(facts),
         "version_notes": f"TNS AstroNote ({eff_archetype}) drafted from verified SkyPortal facts.",
         "draft_mode": "template",
+        "assistant_model": None,
+        "machine_contribution": {
+            "used_ai": False,
+            "statement": "Template TNS AstroNote generated deterministically from SkyPortal facts.",
+            "tools": [],
+        },
         "astronote_archetype": eff_archetype,
     }
 
