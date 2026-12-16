@@ -18,6 +18,7 @@ import { showNotification } from "baselayer/components/Notifications";
 import { useAppDispatch } from "../../types/hooks";
 import { useGetSharingServicesQuery } from "../../ducks/sharingServices";
 import {
+  KnownObjectVerdict,
   TrackLookup,
   useGetTrackMPCQuery,
   useSubmitTrackToMPCMutation,
@@ -30,6 +31,9 @@ interface TrackMPCSubmitProps {
   survey: string;
   excludeCandids: string[];
   doubts: string[];
+  designation: string | null;
+  knownObject: KnownObjectVerdict | null | undefined;
+  checkingKnown: boolean;
 }
 
 export const ACTIVE_STATUSES = ["pending", "processing", "submitted"];
@@ -63,7 +67,10 @@ const TrackMPCSubmit = ({
   objId,
   survey,
   excludeCandids,
-  doubts,
+  doubts: trackProblems,
+  designation,
+  knownObject,
+  checkingKnown,
 }: TrackMPCSubmitProps) => {
   const dispatch = useAppDispatch();
   const [open, setOpen] = useState(false);
@@ -112,6 +119,18 @@ const TrackMPCSubmit = ({
 
   const edited = Boolean(preview?.psv) && psv !== preview?.psv;
 
+  let knownDoubt: string | null = null;
+  if (designation) knownDoubt = `known: ${designation}`;
+  else if (knownObject && !knownObject.verified)
+    knownDoubt = "JPL check failed";
+  else if (knownObject?.known) knownDoubt = "known to JPL";
+  const doubts = knownDoubt ? [knownDoubt, ...trackProblems] : trackProblems;
+  const jplPending = !knownObject && !designation;
+
+  useEffect(() => {
+    setSubmitAnyway(false);
+  }, [knownDoubt]);
+
   const download = () => {
     const url = URL.createObjectURL(new Blob([psv], { type: "text/plain" }));
     const link = document.createElement("a");
@@ -137,6 +156,7 @@ const TrackMPCSubmit = ({
       exclude_candids: excludeCandids,
       psv: edited ? psv : undefined,
       submission_type: submissionType,
+      known_object_reviewed: Boolean(knownDoubt),
     });
     if ("error" in result) return;
     dispatch(showNotification(`${trackId} queued for the MPC`));
@@ -239,6 +259,13 @@ const TrackMPCSubmit = ({
                   out.
                 </Alert>
               )}
+              {jplPending && (
+                <Alert severity="info">
+                  {checkingKnown
+                    ? "Waiting for JPL, this takes a few minutes"
+                    : "Not checked against JPL, reopen the vetting"}
+                </Alert>
+              )}
               {doubts.length > 0 && (
                 <Alert
                   severity="warning"
@@ -302,6 +329,7 @@ const TrackMPCSubmit = ({
                 isFetching ||
                 submitting ||
                 Boolean(active) ||
+                jplPending ||
                 (doubts.length > 0 && !submitAnyway)
               }
             >
