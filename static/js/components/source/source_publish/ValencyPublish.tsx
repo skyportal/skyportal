@@ -13,8 +13,9 @@ import Link from "@mui/material/Link";
 import MenuItem from "@mui/material/MenuItem";
 import Select from "@mui/material/Select";
 import Stack from "@mui/material/Stack";
-import Tab from "@mui/material/Tab";
-import Tabs from "@mui/material/Tabs";
+import Step from "@mui/material/Step";
+import StepButton from "@mui/material/StepButton";
+import Stepper from "@mui/material/Stepper";
 import TextField from "@mui/material/TextField";
 import Tooltip from "@mui/material/Tooltip";
 import Typography from "@mui/material/Typography";
@@ -161,6 +162,8 @@ const ValencyPublish = ({
   const publicGroupName = statusData?.public_group_name ?? "Sitewide Group";
   const allGroupIds = sourceGroups.map((g) => g.id);
   const scopedGroupIds = includeNonPublicGroups ? allGroupIds : [];
+  const privateGroups = sourceGroups.filter((g) => g.name !== publicGroupName);
+  const withAssistant = Boolean(statusData?.assistant_enabled) && useAssistant;
   const canSubmitViaApi =
     Boolean(statusData?.direct_publish_enabled) || Boolean(hubToken.trim());
 
@@ -485,17 +488,120 @@ const ValencyPublish = ({
     result?.publish_result?.status === "unchanged" ||
     result?.publish_result?.status === "open_submission_exists";
 
+  const contentColumns = [
+    {
+      title: "Data",
+      options: [
+        {
+          label: "Photometry",
+          checked: includePhotometry,
+          onChange: setIncludePhotometry,
+        },
+        {
+          label: "Spectroscopy",
+          checked: includeSpectroscopy,
+          onChange: setIncludeSpectroscopy,
+        },
+        {
+          label: "Classifications",
+          checked: includeClassifications,
+          onChange: setIncludeClassifications,
+        },
+        {
+          label: "Model fits and analyses",
+          checked: includeAnalyses,
+          onChange: setIncludeAnalyses,
+        },
+        {
+          label: "GCN events",
+          checked: includeGcnEvents,
+          onChange: setIncludeGcnEvents,
+        },
+      ],
+    },
+    {
+      title: "Figures",
+      options: [
+        {
+          label: "Light curve",
+          checked: includeLightcurvePlot,
+          onChange: setIncludeLightcurvePlot,
+          disabled: !includePhotometry,
+        },
+        {
+          label: "Color evolution",
+          checked: includeColorPanel,
+          onChange: setIncludeColorPanel,
+          disabled: !includePhotometry || !includeLightcurvePlot,
+        },
+        {
+          label: "Phase-space diagram",
+          checked: includePhaseSpacePlot,
+          onChange: setIncludePhaseSpacePlot,
+          disabled: !includePhotometry,
+        },
+        {
+          label: "Model fits",
+          checked: includeAnalysisPlots,
+          onChange: setIncludeAnalysisPlots,
+          disabled: !includeAnalyses,
+        },
+        {
+          label: "Discovery and host cutout",
+          checked: includeCutoutPlot,
+          onChange: setIncludeCutoutPlot,
+        },
+      ],
+    },
+    {
+      title: "Context",
+      options: [
+        {
+          label: "Source summary",
+          checked: includeSummary,
+          onChange: setIncludeSummary,
+        },
+        {
+          label: "Bot comments",
+          checked: includeAgentComments,
+          onChange: setIncludeAgentComments,
+        },
+        {
+          label: "Curated citations",
+          checked: includeCuratedRefs,
+          onChange: setIncludeCuratedRefs,
+        },
+        ...(statusData?.literature_search_enabled
+          ? [
+              {
+                label: "Related literature",
+                checked: includeLiterature,
+                onChange: setIncludeLiterature,
+              },
+            ]
+          : []),
+        ...(reviewChannel === "astronote"
+          ? [
+              {
+                label: "Earlier AstroNotes on TNS",
+                checked: fetchLiveTnsAstronotes,
+                onChange: setFetchLiveTnsAstronotes,
+              },
+            ]
+          : []),
+      ],
+    },
+  ];
+
   return (
     <DialogContent>
-      <Tabs
-        value={tab}
-        onChange={(_e, next: number) => setTab(next)}
-        sx={{ mb: 2, borderBottom: 1, borderColor: "divider" }}
-      >
-        <Tab label="1. Scope & Draft" />
-        <Tab label="2. Review & Edit" disabled={!editedDraft} />
-        <Tab label="3. Publish / Export" />
-      </Tabs>
+      <Stepper nonLinear activeStep={tab} sx={{ mb: 3 }}>
+        {["Draft", "Review", "Publish"].map((label, index) => (
+          <Step key={label} disabled={index === 1 && !editedDraft}>
+            <StepButton onClick={() => setTab(index)}>{label}</StepButton>
+          </Step>
+        ))}
+      </Stepper>
 
       {feedback && (
         <Alert
@@ -508,23 +614,20 @@ const ValencyPublish = ({
       )}
 
       {tab === 0 && (
-        <Stack spacing={2}>
-          <Typography variant="body2" color="text.secondary">
-            By default, SkyPortal scopes inputs strictly to public data in{" "}
-            <strong>{publicGroupName}</strong> (matching TNS/GCN reporting),
-            computes verified diagnostics, and drafts a publication-ready{" "}
-            <strong>TNS AstroNote</strong>,{" "}
-            <strong>Astronomer&apos;s Telegram (ATel)</strong>,{" "}
-            <strong>GCN Circular</strong>, or <strong>Valency Hub</strong> note.
-          </Typography>
-
-          <Stack direction={{ xs: "column", sm: "row" }} spacing={2}>
-            <FormControl size="small" sx={{ minWidth: 205 }}>
-              <InputLabel id="pub-channel-label">Target Channel</InputLabel>
+        <Stack spacing={3}>
+          <Box
+            sx={{
+              display: "grid",
+              gridTemplateColumns: { xs: "1fr", sm: "1fr 1fr" },
+              gap: 2,
+            }}
+          >
+            <FormControl size="small">
+              <InputLabel id="pub-channel-label">Report type</InputLabel>
               <Select
                 labelId="pub-channel-label"
                 value={reviewChannel}
-                label="Target Channel"
+                label="Report type"
                 onChange={(e) =>
                   setReviewChannel(e.target.value as PublicationReviewChannel)
                 }
@@ -534,315 +637,69 @@ const ValencyPublish = ({
                   Astronomer&apos;s Telegram (ATel)
                 </MenuItem>
                 <MenuItem value="gcn_circular">GCN Circular</MenuItem>
-                <MenuItem value="valency">Valency Hub Note</MenuItem>
+                <MenuItem value="valency">Valency Hub note</MenuItem>
               </Select>
             </FormControl>
 
-            <FormControl size="small" sx={{ minWidth: 175 }}>
-              <InputLabel id="pub-review-mode-label">Review Gate</InputLabel>
+            <FormControl size="small">
+              <InputLabel id="pub-review-mode-label">
+                Automatic review
+              </InputLabel>
               <Select
                 labelId="pub-review-mode-label"
                 value={reviewMode}
-                label="Review Gate"
+                label="Automatic review"
                 onChange={(e) =>
                   setReviewMode(e.target.value as PublicationReviewMode)
                 }
               >
-                <MenuItem value="advisory">Advisory (warn only)</MenuItem>
-                <MenuItem value="gate">Strict Gate</MenuItem>
+                <MenuItem value="advisory">Warn only</MenuItem>
+                <MenuItem value="gate">Block if it finds problems</MenuItem>
                 <MenuItem value="off">Off</MenuItem>
               </Select>
             </FormControl>
 
-            <FormControlLabel
-              control={
-                <Checkbox
-                  checked={includeCuratedRefs}
-                  onChange={(e) => setIncludeCuratedRefs(e.target.checked)}
-                />
-              }
-              label="Curated citations & paper summaries"
-            />
-          </Stack>
-
-          {reviewChannel === "astronote" && (
-            <Stack direction={{ xs: "column", sm: "row" }} spacing={2}>
-              <FormControl size="small" sx={{ minWidth: 195 }}>
-                <InputLabel id="astronote-archetype-label">
-                  AstroNote Style
-                </InputLabel>
-                <Select
-                  labelId="astronote-archetype-label"
-                  value={astronoteArchetype}
-                  label="AstroNote Style"
-                  onChange={(e) =>
-                    setAstronoteArchetype(
-                      e.target.value as
-                        | "auto"
-                        | "fast_transient"
-                        | "classification"
-                        | "followup",
-                    )
-                  }
-                >
-                  <MenuItem value="auto">Auto-detect</MenuItem>
-                  <MenuItem value="fast_transient">
-                    Fast Transient / LFBOT
-                  </MenuItem>
-                  <MenuItem value="classification">
-                    Discovery &amp; Classification
-                  </MenuItem>
-                  <MenuItem value="followup">Follow-up Update</MenuItem>
-                </Select>
-              </FormControl>
-              <TextField
-                size="small"
-                label="TNS Source Group (optional)"
-                placeholder="e.g., ZTF"
-                value={sourceGroup}
-                onChange={(e) => setSourceGroup(e.target.value)}
-                sx={{ minWidth: 180 }}
-              />
-              <FormControlLabel
-                control={
-                  <Checkbox
-                    checked={fetchLiveTnsAstronotes}
+            {reviewChannel === "astronote" && (
+              <>
+                <FormControl size="small">
+                  <InputLabel id="astronote-archetype-label">Style</InputLabel>
+                  <Select
+                    labelId="astronote-archetype-label"
+                    value={astronoteArchetype}
+                    label="Style"
                     onChange={(e) =>
-                      setFetchLiveTnsAstronotes(e.target.checked)
+                      setAstronoteArchetype(
+                        e.target.value as
+                          | "auto"
+                          | "fast_transient"
+                          | "classification"
+                          | "followup",
+                      )
                     }
-                  />
-                }
-                label="Check wis-tns.org for prior AstroNotes"
-              />
-            </Stack>
-          )}
-
-          {reviewChannel === "valency" && updatableWorks.length > 0 && (
-            <FormControl size="small" fullWidth>
-              <InputLabel id="valency-target-work-label">
-                Submission Target
-              </InputLabel>
-              <Select
-                labelId="valency-target-work-label"
-                label="Submission Target"
-                value={
-                  updatableWorks.some((w) => w.work_id === targetWorkId)
-                    ? targetWorkId
-                    : ""
-                }
-                onChange={(e) => {
-                  setTargetInitialized(true);
-                  setTargetWorkId(String(e.target.value));
-                }}
-              >
-                {updatableWorks.map((pub) => (
-                  <MenuItem key={pub.work_id} value={pub.work_id}>
-                    Update existing paper (v{(pub.version ?? 1) + 1}):{" "}
-                    {pub.title ?? pub.permalink_id}
-                  </MenuItem>
-                ))}
-                <MenuItem value="">
-                  Start a new distinct Valency Hub paper
-                </MenuItem>
-              </Select>
-            </FormControl>
-          )}
-
-          <Box sx={{ display: "flex", flexWrap: "wrap", gap: 1 }}>
-            <FormControlLabel
-              control={
-                <Checkbox
-                  checked={includePhotometry}
-                  onChange={(e) => setIncludePhotometry(e.target.checked)}
+                  >
+                    <MenuItem value="auto">Auto-detect</MenuItem>
+                    <MenuItem value="fast_transient">
+                      Fast transient / LFBOT
+                    </MenuItem>
+                    <MenuItem value="classification">
+                      Discovery and classification
+                    </MenuItem>
+                    <MenuItem value="followup">Follow-up update</MenuItem>
+                  </Select>
+                </FormControl>
+                <TextField
+                  size="small"
+                  label="TNS source group (optional)"
+                  placeholder="ZTF"
+                  value={sourceGroup}
+                  onChange={(e) => setSourceGroup(e.target.value)}
                 />
-              }
-              label="Photometry"
-            />
-            <FormControlLabel
-              control={
-                <Checkbox
-                  checked={includeLightcurvePlot}
-                  disabled={!includePhotometry}
-                  onChange={(e) => setIncludeLightcurvePlot(e.target.checked)}
-                />
-              }
-              label="Light-curve plot"
-            />
-            <FormControlLabel
-              control={
-                <Checkbox
-                  checked={includeColorPanel}
-                  disabled={!includePhotometry || !includeLightcurvePlot}
-                  onChange={(e) => setIncludeColorPanel(e.target.checked)}
-                />
-              }
-              label="Color-evolution subpanel"
-            />
-            <FormControlLabel
-              control={
-                <Checkbox
-                  checked={includeCutoutPlot}
-                  onChange={(e) => setIncludeCutoutPlot(e.target.checked)}
-                />
-              }
-              label="Discovery & host cutout"
-            />
-            <FormControlLabel
-              control={
-                <Checkbox
-                  checked={includePhaseSpacePlot}
-                  disabled={!includePhotometry}
-                  onChange={(e) => setIncludePhaseSpacePlot(e.target.checked)}
-                />
-              }
-              label="Phase-space diagram"
-            />
-            <FormControlLabel
-              control={
-                <Checkbox
-                  checked={includeSpectroscopy}
-                  onChange={(e) => setIncludeSpectroscopy(e.target.checked)}
-                />
-              }
-              label="Spectroscopy"
-            />
-            <FormControlLabel
-              control={
-                <Checkbox
-                  checked={includeClassifications}
-                  onChange={(e) => setIncludeClassifications(e.target.checked)}
-                />
-              }
-              label="Classifications"
-            />
-            <FormControlLabel
-              control={
-                <Checkbox
-                  checked={includeGcnEvents}
-                  onChange={(e) => setIncludeGcnEvents(e.target.checked)}
-                />
-              }
-              label="GCN associations"
-            />
-            <FormControlLabel
-              control={
-                <Checkbox
-                  checked={includeAnalyses}
-                  onChange={(e) => setIncludeAnalyses(e.target.checked)}
-                />
-              }
-              label="Model fits & analyses (Redback/MOSFiT/Fiesta/NGSF/FLARE)"
-            />
-            <FormControlLabel
-              control={
-                <Checkbox
-                  checked={includeAnalysisPlots}
-                  disabled={!includeAnalyses}
-                  onChange={(e) => setIncludeAnalysisPlots(e.target.checked)}
-                />
-              }
-              label="Analysis fit plots"
-            />
-            <FormControlLabel
-              control={
-                <Checkbox
-                  checked={includeAgentComments}
-                  onChange={(e) => setIncludeAgentComments(e.target.checked)}
-                />
-              }
-              label="Agent readings (skybot)"
-            />
-            <FormControlLabel
-              control={
-                <Checkbox
-                  checked={includeSummary}
-                  onChange={(e) => setIncludeSummary(e.target.checked)}
-                />
-              }
-              label="Existing summary"
-            />
-            {statusData?.literature_search_enabled && (
-              <FormControlLabel
-                control={
-                  <Checkbox
-                    checked={includeLiterature}
-                    onChange={(e) => setIncludeLiterature(e.target.checked)}
-                  />
-                }
-                label="Related & analog literature (Valency Bond)"
-              />
+              </>
             )}
-          </Box>
 
-          {statusData?.literature_search_enabled && includeLiterature && (
-            <TextField
-              size="small"
-              label="Physical-analog literature query (optional)"
-              placeholder="e.g., relativistic jetted TDE fast blue optical transient"
-              value={analogQuery}
-              onChange={(e) => setAnalogQuery(e.target.value)}
-              fullWidth
-            />
-          )}
-
-          {(statusData?.available_analysis_services?.length ?? 0) > 0 && (
-            <FormControl size="small" fullWidth>
-              <InputLabel id="valency-trigger-fitters-label">
-                Trigger additional SkyPortal fitters on draft (optional)
-              </InputLabel>
-              <Select
-                labelId="valency-trigger-fitters-label"
-                label="Trigger additional SkyPortal fitters on draft (optional)"
-                multiple
-                value={triggerServiceIds}
-                onChange={(e) => {
-                  const val = e.target.value;
-                  setTriggerServiceIds(
-                    Array.isArray(val) ? val.map((v) => Number(v)) : [],
-                  );
-                }}
-                renderValue={(selected) => {
-                  const services =
-                    statusData?.available_analysis_services ?? [];
-                  return selected
-                    .map(
-                      (id) =>
-                        services.find((s) => s.id === id)?.display_name ??
-                        String(id),
-                    )
-                    .join(", ");
-                }}
-              >
-                {(statusData?.available_analysis_services ?? []).map((svc) => (
-                  <MenuItem key={svc.id} value={svc.id}>
-                    <Checkbox
-                      size="small"
-                      checked={triggerServiceIds.includes(svc.id)}
-                    />
-                    {svc.display_name}
-                    {svc.already_completed ? " (already completed)" : ""}
-                  </MenuItem>
-                ))}
-              </Select>
-            </FormControl>
-          )}
-
-          {allGroupIds.length > 0 && (
-            <FormControlLabel
-              control={
-                <Checkbox
-                  checked={includeNonPublicGroups}
-                  onChange={(e) => setIncludeNonPublicGroups(e.target.checked)}
-                />
-              }
-              label={`Include non-public source groups (${allGroupIds.length} groups — only enable if authorized to publish)`}
-            />
-          )}
-
-          <Stack direction={{ xs: "column", sm: "row" }} spacing={2}>
             {reviewChannel === "valency" && (
               <>
-                <FormControl size="small" sx={{ minWidth: 160 }}>
+                <FormControl size="small">
                   <InputLabel id="valency-license-label">License</InputLabel>
                   <Select
                     labelId="valency-license-label"
@@ -856,52 +713,201 @@ const ValencyPublish = ({
                     <MenuItem value="CC-BY-SA-4.0">CC-BY-SA-4.0</MenuItem>
                   </Select>
                 </FormControl>
-
                 <TextField
                   size="small"
-                  label="Valency Primary Field Slug"
+                  label="Primary field"
                   value={primaryField}
                   onChange={(e) => setPrimaryField(e.target.value)}
-                  sx={{ minWidth: 240 }}
                 />
+                {updatableWorks.length > 0 && (
+                  <FormControl size="small" sx={{ gridColumn: "1 / -1" }}>
+                    <InputLabel id="valency-target-work-label" shrink>
+                      Submit as
+                    </InputLabel>
+                    <Select
+                      labelId="valency-target-work-label"
+                      label="Submit as"
+                      displayEmpty
+                      notched
+                      value={
+                        updatableWorks.some((w) => w.work_id === targetWorkId)
+                          ? targetWorkId
+                          : ""
+                      }
+                      onChange={(e) => {
+                        setTargetInitialized(true);
+                        setTargetWorkId(String(e.target.value));
+                      }}
+                    >
+                      {updatableWorks.map((pub) => (
+                        <MenuItem key={pub.work_id} value={pub.work_id}>
+                          Version {(pub.version ?? 1) + 1} of{" "}
+                          {pub.title ?? pub.permalink_id}
+                        </MenuItem>
+                      ))}
+                      <MenuItem value="">New paper</MenuItem>
+                    </Select>
+                  </FormControl>
+                )}
               </>
             )}
+          </Box>
 
-            <FormControlLabel
-              control={
-                <Checkbox
-                  checked={useAssistant}
-                  onChange={(e) => setUseAssistant(e.target.checked)}
+          <Box
+            sx={{
+              display: "grid",
+              gridTemplateColumns: { xs: "1fr", sm: "repeat(3, 1fr)" },
+              columnGap: 2,
+              rowGap: 1,
+            }}
+          >
+            {contentColumns.map(({ title, options }) => (
+              <Stack key={title}>
+                <Typography variant="subtitle2">{title}</Typography>
+                {options.map(({ label, checked, onChange, disabled }) => (
+                  <FormControlLabel
+                    key={label}
+                    label={label}
+                    disabled={Boolean(disabled)}
+                    slotProps={{ typography: { variant: "body2" } }}
+                    control={
+                      <Checkbox
+                        size="small"
+                        checked={checked}
+                        onChange={(e) => onChange(e.target.checked)}
+                      />
+                    }
+                  />
+                ))}
+              </Stack>
+            ))}
+            <Box sx={{ gridColumn: "1 / -1" }}>
+              <Typography variant="body2" color="text.secondary">
+                Uses the data shared with {publicGroupName}.
+              </Typography>
+              {privateGroups.length > 0 && (
+                <FormControlLabel
+                  label={`Also use data from ${privateGroups.map((g) => g.name).join(", ")} (only if you may publish it)`}
+                  slotProps={{ typography: { variant: "body2" } }}
+                  control={
+                    <Checkbox
+                      size="small"
+                      checked={includeNonPublicGroups}
+                      onChange={(e) =>
+                        setIncludeNonPublicGroups(e.target.checked)
+                      }
+                    />
+                  }
                 />
-              }
+              )}
+            </Box>
+          </Box>
+
+          <Stack spacing={2}>
+            {statusData?.literature_search_enabled && includeLiterature && (
+              <TextField
+                size="small"
+                label="Similar objects to look for in the literature (optional)"
+                placeholder="relativistic jetted TDE, fast blue optical transient"
+                value={analogQuery}
+                onChange={(e) => setAnalogQuery(e.target.value)}
+                fullWidth
+              />
+            )}
+
+            {(statusData?.available_analysis_services?.length ?? 0) > 0 && (
+              <FormControl size="small" fullWidth>
+                <InputLabel id="valency-trigger-fitters-label">
+                  Start new fits (optional)
+                </InputLabel>
+                <Select
+                  labelId="valency-trigger-fitters-label"
+                  label="Start new fits (optional)"
+                  multiple
+                  value={triggerServiceIds}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    setTriggerServiceIds(
+                      Array.isArray(val) ? val.map((v) => Number(v)) : [],
+                    );
+                  }}
+                  renderValue={(selected) => {
+                    const services =
+                      statusData?.available_analysis_services ?? [];
+                    return selected
+                      .map(
+                        (id) =>
+                          services.find((s) => s.id === id)?.display_name ??
+                          String(id),
+                      )
+                      .join(", ");
+                  }}
+                >
+                  {(statusData?.available_analysis_services ?? []).map(
+                    (svc) => (
+                      <MenuItem key={svc.id} value={svc.id}>
+                        <Checkbox
+                          size="small"
+                          checked={triggerServiceIds.includes(svc.id)}
+                        />
+                        {svc.display_name}
+                        {svc.already_completed ? " (already completed)" : ""}
+                      </MenuItem>
+                    ),
+                  )}
+                </Select>
+              </FormControl>
+            )}
+
+            {statusData?.assistant_enabled && (
+              <Box>
+                <FormControlLabel
+                  label={
+                    statusData.assistant_model
+                      ? `Write with the assistant (${statusData.assistant_model})`
+                      : "Write with the assistant"
+                  }
+                  slotProps={{ typography: { variant: "body2" } }}
+                  control={
+                    <Checkbox
+                      size="small"
+                      checked={useAssistant}
+                      onChange={(e) => setUseAssistant(e.target.checked)}
+                    />
+                  }
+                />
+              </Box>
+            )}
+
+            <TextField
+              size="small"
               label={
-                statusData?.assistant_enabled
-                  ? `Draft with Assistant (${statusData.assistant_model ?? "configured"})`
-                  : "Draft with Assistant (fallback template)"
+                withAssistant
+                  ? "Instructions for the assistant (optional)"
+                  : "Text to add to the draft (optional)"
               }
+              placeholder={
+                withAssistant
+                  ? "Emphasize the rapid blue rise and request Keck/LRIS spectroscopy"
+                  : ""
+              }
+              multiline
+              minRows={2}
+              value={authorNotes}
+              onChange={(e) => setAuthorNotes(e.target.value)}
+              fullWidth
+            />
+
+            <TextField
+              size="small"
+              label="Acknowledgments (optional)"
+              value={acknowledgments}
+              onChange={(e) => setAcknowledgments(e.target.value)}
+              fullWidth
             />
           </Stack>
 
-          <TextField
-            label="Steering notes for the Assistant (optional)"
-            placeholder="e.g., Emphasize the rapid blue rise and request Keck/LRIS spectroscopy"
-            multiline
-            minRows={2}
-            value={authorNotes}
-            onChange={(e) => setAuthorNotes(e.target.value)}
-            fullWidth
-          />
-
-          <TextField
-            label="Acknowledgments (optional)"
-            placeholder="Facility grants, telescope time awards, or team acknowledgments"
-            value={acknowledgments}
-            onChange={(e) => setAcknowledgments(e.target.value)}
-            fullWidth
-            size="small"
-          />
-
-          <Box sx={{ display: "flex", justifyContent: "flex-end", gap: 1 }}>
+          <Box sx={{ display: "flex", justifyContent: "flex-end" }}>
             <Tooltip
               title={
                 manageSourcesAccess ? "" : "Requires Manage sources permission"
@@ -915,14 +921,8 @@ const ValencyPublish = ({
                 >
                   {isRunning ? (
                     <CircularProgress size={18} color="inherit" />
-                  ) : reviewChannel === "astronote" ? (
-                    "Generate TNS AstroNote Draft"
-                  ) : reviewChannel === "atel" ? (
-                    "Generate ATel Draft"
-                  ) : reviewChannel === "gcn_circular" ? (
-                    "Generate GCN Circular Draft"
                   ) : (
-                    "Generate Valency Draft"
+                    "Generate draft"
                   )}
                 </Button>
               </span>
