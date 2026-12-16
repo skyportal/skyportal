@@ -10,7 +10,6 @@ import AddIcon from "@mui/icons-material/Add";
 import DeleteIcon from "@mui/icons-material/Delete";
 import EditIcon from "@mui/icons-material/Edit";
 import IconButton from "@mui/material/IconButton";
-import ChecklistIcon from "@mui/icons-material/Checklist";
 import BugReportIcon from "@mui/icons-material/BugReport";
 import Tooltip from "@mui/material/Tooltip";
 import Dialog from "@mui/material/Dialog";
@@ -40,6 +39,8 @@ import StyledDataGridBase, {
 } from "../StyledDataGrid";
 import TransferList from "../TransferList";
 import ConfirmDeletionDialog from "../ConfirmDeletionDialog";
+import ExpandableCell from "../ExpandableCell";
+import { matchingTableSx } from "../source/AssociatedObjs";
 import {
   useGetSharingServicesQuery,
   useAddSharingServiceMutation,
@@ -66,36 +67,19 @@ const Form = withTheme(CustomCheckboxWidgetMuiTheme as any);
 
 const StyledDataGrid: any = StyledDataGridBase;
 
-const chipListSx = {
-  display: "flex",
-  alignItems: "center",
-  flexWrap: "wrap",
-  gap: 0.5,
-};
-
 const byName = (a: any, b: any) => a?.name?.localeCompare(b?.name);
 
 const lookupById = (items: any[]): Record<string, any> =>
   Object.fromEntries((items || []).map((item: any) => [item.id, item]));
 
-const renderChips = (labels: string[]) => (
-  <Box sx={chipListSx}>
-    {labels.map((label) => (
-      <Tooltip key={label} title={label} placement="right">
-        <Chip size="small" label={label} variant="outlined" />
-      </Tooltip>
-    ))}
-  </Box>
-);
-
-interface AddChipProps {
+interface AddButtonProps {
   title: string;
   disabled?: boolean;
   onAdd: () => Promise<void>;
   children: ReactNode;
 }
 
-const AddChip = ({ title, disabled, onAdd, children }: AddChipProps) => {
+const AddButton = ({ title, disabled, onAdd, children }: AddButtonProps) => {
   const [open, setOpen] = useState(false);
   const [loading, setLoading] = useState(false);
 
@@ -108,7 +92,16 @@ const AddChip = ({ title, disabled, onAdd, children }: AddChipProps) => {
 
   return (
     <>
-      <Chip size="small" label="+" onClick={() => setOpen(true)} />
+      <Tooltip title={title}>
+        <IconButton
+          size="small"
+          aria-label={title}
+          onClick={() => setOpen(true)}
+          sx={{ p: 0.25 }}
+        >
+          <AddIcon fontSize="small" />
+        </IconButton>
+      </Tooltip>
       <Dialog open={open} onClose={() => setOpen(false)}>
         <DialogTitle>{title}</DialogTitle>
         <DialogContent
@@ -525,8 +518,8 @@ const SharingServiceGroups = ({
   };
 
   return (
-    <Box sx={chipListSx}>
-      {sharingServiceGroups.map((sharingServiceGroup: any) => (
+    <ExpandableCell
+      items={sharingServiceGroups.map((sharingServiceGroup: any) => (
         <SharingServiceGroup
           key={sharingServiceGroup.group_id}
           sharingServiceGroup={sharingServiceGroup}
@@ -535,23 +528,25 @@ const SharingServiceGroups = ({
           usersLookup={usersLookup}
         />
       ))}
-      <AddChip title="Add Group" onAdd={handleAdd} disabled={!group}>
-        <SearchableValueSelect
-          label="Group"
-          options={groupOptions}
-          value={group}
-          onChange={setGroup}
-          sx={{ mt: "0.4rem", minWidth: "20vw" }}
-        />
-        <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
-          <InputLabel>Owner</InputLabel>
-          <Switch
-            checked={owner}
-            onChange={(e) => setOwner(e.target.checked)}
+      action={
+        <AddButton title="Add group" onAdd={handleAdd} disabled={!group}>
+          <SearchableValueSelect
+            label="Group"
+            options={groupOptions}
+            value={group}
+            onChange={setGroup}
+            sx={{ mt: "0.4rem", minWidth: "20vw" }}
           />
-        </Box>
-      </AddChip>
-    </Box>
+          <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
+            <InputLabel>Owner</InputLabel>
+            <Switch
+              checked={owner}
+              onChange={(e) => setOwner(e.target.checked)}
+            />
+          </Box>
+        </AddButton>
+      }
+    />
   );
 };
 
@@ -572,7 +567,7 @@ const SharingServiceCoauthor = ({
   const [deleteSharingServiceCoauthor] =
     useDeleteSharingServiceCoauthorMutation();
   const [deleteOpen, setDeleteOpen] = useState(false);
-  const label = `${position}. ${userLabel(usersLookup[user_id], false, true)}`;
+  const user = usersLookup[user_id];
 
   const deleteCoauthor = async () => {
     const result = await deleteSharingServiceCoauthor({
@@ -586,8 +581,12 @@ const SharingServiceCoauthor = ({
 
   return (
     <>
-      <Tooltip title={label} placement="right">
-        <Chip label={label} size="small" onDelete={() => setDeleteOpen(true)} />
+      <Tooltip title={userLabel(user, false, true)} placement="right">
+        <Chip
+          label={`${position}. ${userLabel(user)}`}
+          size="small"
+          onDelete={() => setDeleteOpen(true)}
+        />
       </Tooltip>
       <ConfirmDeletionDialog
         deleteFunction={deleteCoauthor}
@@ -667,8 +666,8 @@ const SharingServiceCoauthors = ({
   const draggable = userIds.length > 1;
 
   return (
-    <Box data-testid="tour-sharing-service-coauthors" sx={chipListSx}>
-      {userIds.map((userId, index) => (
+    <ExpandableCell
+      items={userIds.map((userId, index) => (
         <Box
           key={userId}
           draggable={draggable}
@@ -692,34 +691,35 @@ const SharingServiceCoauthors = ({
           />
         </Box>
       ))}
-      <AddChip title="Add Coauthor" onAdd={handleAdd} disabled={!selectedUser}>
-        <FormControl sx={{ mt: "0.4rem", minWidth: "20vw" }}>
-          <SearchableSelect
-            label="Coauthor"
-            value={selectedUser}
-            onChange={(_event, newValue) => setSelectedUser(newValue)}
-            options={userOptions}
-            getOptionLabel={(option) => userLabel(option, false, true)}
-            isOptionEqualToValue={(option, val) => option?.id === val?.id}
-            fullWidth
-          />
-        </FormControl>
-      </AddChip>
-      {sharingService.acknowledgments && (
-        <Tooltip
-          title={`Acknowledgments, added at the end of the author list: "${sharingService.acknowledgments}"`}
-          placement="right"
-        >
-          <Chip
-            size="small"
-            variant="outlined"
-            icon={<InfoIcon />}
-            label={sharingService.acknowledgments}
-            sx={{ maxWidth: "12rem" }}
-          />
-        </Tooltip>
-      )}
-    </Box>
+      action={
+        <>
+          <AddButton
+            title="Add coauthor"
+            onAdd={handleAdd}
+            disabled={!selectedUser}
+          >
+            <FormControl sx={{ mt: "0.4rem", minWidth: "20vw" }}>
+              <SearchableSelect
+                label="Coauthor"
+                value={selectedUser}
+                onChange={(_event, newValue) => setSelectedUser(newValue)}
+                options={userOptions}
+                getOptionLabel={(option) => userLabel(option, false, true)}
+                isOptionEqualToValue={(option, val) => option?.id === val?.id}
+                fullWidth
+              />
+            </FormControl>
+          </AddButton>
+          {sharingService.acknowledgments && (
+            <Tooltip title="Added at the end of the author list">
+              <Typography variant="caption" sx={{ color: "text.secondary" }}>
+                {sharingService.acknowledgments}
+              </Typography>
+            </Tooltip>
+          )}
+        </>
+      }
+    />
   );
 };
 
@@ -742,9 +742,11 @@ const SharingServicesToolbar = ({ onCreate }: { onCreate?: () => void }) => (
       Publication reports
     </Button>
     {onCreate && (
-      <IconButton onClick={onCreate}>
-        <AddIcon />
-      </IconButton>
+      <Tooltip title="New sharing service">
+        <IconButton aria-label="New sharing service" onClick={onCreate}>
+          <AddIcon />
+        </IconButton>
+      </Tooltip>
     )}
   </DataGridToolbar>
 );
@@ -1030,10 +1032,18 @@ const SharingServicesPage = () => {
     {
       field: "name",
       headerName: "Name",
-      flex: 1,
-      minWidth: 160,
+      flex: 1.1,
+      minWidth: 150,
       renderCell: ({ row }: any) => (
-        <Box sx={{ display: "flex", alignItems: "center", gap: 0.5 }}>
+        <Box
+          sx={{
+            display: "flex",
+            alignItems: "center",
+            gap: 0.5,
+            overflowWrap: "anywhere",
+          }}
+        >
+          <Link to={`/sharing_service/${row.id}/submissions`}>{row.name}</Link>
           {row.testing === true && (
             <Tooltip
               title={
@@ -1049,20 +1059,14 @@ const SharingServicesPage = () => {
               <BugReportIcon sx={{ color: "orange" }} />
             </Tooltip>
           )}
-          <Typography
-            variant="body1"
-            sx={{ minWidth: 0, overflowWrap: "anywhere" }}
-          >
-            {row.name}
-          </Typography>
         </Box>
       ),
     },
     {
       field: "sending_to",
       headerName: "Sending to",
-      flex: 0.7,
-      minWidth: 120,
+      flex: 0.5,
+      minWidth: 105,
       sortable: false,
       valueGetter: (_value: any, row: any) =>
         [
@@ -1074,7 +1078,7 @@ const SharingServicesPage = () => {
           .filter(Boolean)
           .join(", "),
       renderCell: ({ row }: any) => (
-        <Box sx={chipListSx}>
+        <Box sx={{ display: "flex", flexWrap: "wrap", gap: 0.5 }}>
           {row.enable_sharing_with_tns && (
             <Tooltip
               title={
@@ -1091,7 +1095,6 @@ const SharingServicesPage = () => {
               <Chip
                 size="small"
                 label="TNS"
-                icon={<InfoIcon />}
                 color="primary"
                 variant="outlined"
               />
@@ -1131,7 +1134,6 @@ const SharingServicesPage = () => {
               <Chip
                 size="small"
                 label="MPC"
-                icon={<InfoIcon />}
                 color="primary"
                 variant="outlined"
               />
@@ -1182,77 +1184,81 @@ const SharingServicesPage = () => {
     {
       field: "instruments",
       headerName: "Instruments",
-      flex: 0.7,
-      minWidth: 110,
+      flex: 0.5,
+      minWidth: 105,
       valueGetter: (_value: any, row: any) =>
         (row.instruments || []).map((i: any) => i.name).join(", "),
-      renderCell: ({ row }: any) =>
-        renderChips((row.instruments || []).map((i: any) => i.name)),
     },
     {
       field: "streams",
       headerName: "Streams",
-      flex: 0.7,
-      minWidth: 110,
+      flex: 0.9,
+      minWidth: 105,
       valueGetter: (_value: any, row: any) =>
         (row.streams || []).map((stream: any) => stream.name).join(", "),
       renderCell: ({ row }: any) =>
-        renderChips((row.streams || []).map((stream: any) => stream.name)),
+        (row.streams || []).map((stream: any) => (
+          <Tooltip key={stream.id} title={stream.name} placement="right">
+            <Typography variant="body2" noWrap>
+              {stream.name}
+            </Typography>
+          </Tooltip>
+        )),
     },
-    {
-      field: "manage",
-      headerName: "",
-      width: managePermission ? 150 : 70,
-      sortable: false,
-      filterable: false,
-      disableColumnMenu: true,
-      resizable: false,
-      align: "right",
-      renderCell: ({ row }: any) => (
-        <Box sx={{ display: "flex", alignItems: "center" }}>
-          <Link to={`/sharing_service/${row.id}/submissions`} target="_blank">
-            <Tooltip title="View publishing submissions">
-              <IconButton>
-                <ChecklistIcon />
-              </IconButton>
-            </Tooltip>
-          </Link>
-          {managePermission && (
-            <>
-              <IconButton
-                onClick={() => {
-                  setSharingServiceToManage({
-                    ...row,
-                    ...row.photometry_options,
-                    ...Object.fromEntries(
-                      MPC_FIELDS.map(([key]) => [
-                        `mpc_${key}`,
-                        row.mpc_header?.[key],
-                      ]),
-                    ),
-                  });
-                  setEnablePublishToTNS(row.enable_sharing_with_tns);
-                  setEnablePublishToHermes(row.enable_sharing_with_hermes);
-                  setEnablePublishToTrove(row.enable_sharing_with_trove);
-                  setEnablePublishToMPC(row.enable_sharing_with_mpc);
-                  setManageDialogOpen(true);
-                }}
-              >
-                <EditIcon />
-              </IconButton>
-              <IconButton
-                onClick={() => {
-                  setSharingServiceToManage(row);
-                  setDeleteDialogOpen(true);
-                }}
-              >
-                <DeleteIcon />
-              </IconButton>
-            </>
-          )}
-        </Box>
-      ),
-    },
+    ...(managePermission
+      ? [
+          {
+            field: "manage",
+            headerName: "",
+            width: 100,
+            sortable: false,
+            filterable: false,
+            disableColumnMenu: true,
+            resizable: false,
+            align: "right",
+            renderCell: ({ row }: any) => (
+              <Box sx={{ display: "flex" }}>
+                <Tooltip title="Edit">
+                  <IconButton
+                    aria-label="Edit"
+                    onClick={() => {
+                      setSharingServiceToManage({
+                        ...row,
+                        ...row.photometry_options,
+                        ...Object.fromEntries(
+                          MPC_FIELDS.map(([key]) => [
+                            `mpc_${key}`,
+                            row.mpc_header?.[key],
+                          ]),
+                        ),
+                      });
+                      setEnablePublishToTNS(row.enable_sharing_with_tns);
+                      setEnablePublishToHermes(row.enable_sharing_with_hermes);
+                      setEnablePublishToTrove(row.enable_sharing_with_trove);
+                      setEnablePublishToMPC(row.enable_sharing_with_mpc);
+                      setManageDialogOpen(true);
+                    }}
+                  >
+                    <EditIcon />
+                  </IconButton>
+                </Tooltip>
+                <Tooltip title="Delete">
+                  <IconButton
+                    aria-label="Delete"
+                    color="error"
+                    onClick={() => {
+                      setSharingServiceToManage(row);
+                      setDeleteDialogOpen(true);
+                    }}
+                  >
+                    <DeleteIcon />
+                  </IconButton>
+                </Tooltip>
+              </Box>
+            ),
+          },
+        ]
+      : []),
   ];
 
   return (
@@ -1263,7 +1269,14 @@ const SharingServicesPage = () => {
         columns={columns}
         getRowId={(row: any) => row.id}
         getRowHeight={() => "auto"}
-        sx={{ "& .MuiDataGrid-cell": { whiteSpace: "normal", py: 1 } }}
+        sx={[
+          matchingTableSx,
+          {
+            "& .MuiDataGrid-row--dynamicHeight > .MuiDataGrid-cell": {
+              whiteSpace: "normal",
+            },
+          },
+        ]}
         pageSizeOptions={[25, 50, 100, { value: -1, label: "All" }]}
         initialState={{ pagination: { paginationModel: { pageSize: -1 } } }}
         slots={{ toolbar: SharingServicesToolbar }}
