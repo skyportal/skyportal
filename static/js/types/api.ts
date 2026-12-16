@@ -7681,6 +7681,10 @@ export interface paths {
          * @description Queue a vetted track for the Minor Planet Center, filed under the
          *     requester's name with the sharing service's MPC header. The PSV is
          *     fixed now, so the MPC receives what the reviewer previewed.
+         *
+         *     Refused when the track is a known object, or when JPL has not been
+         *     asked about it in the last 24 hours, unless known_object_reviewed is
+         *     set.
          */
         post: {
             parameters: {
@@ -7791,7 +7795,8 @@ export interface paths {
          *
          *     Detections the requester's streams do not cover are omitted and
          *     counted, so a partially visible track cannot pass for a short one.
-         *     The last JPL verdict on these same detections comes as known_object.
+         *     The last JPL verdict on these same detections comes as known_object,
+         *     unless it is more than 24 hours old.
          */
         get: {
             parameters: {
@@ -50034,6 +50039,12 @@ export interface components {
              * @enum {string}
              */
             submission_type: "regular" | "neo_candidate" | "new_comet";
+            /**
+             * Known Object Reviewed
+             * @description Submit even though the track is a known object, or JPL could not tell.
+             * @default false
+             */
+            known_object_reviewed: boolean;
         };
         /**
          * MovingObjectTrackKnownPostBody

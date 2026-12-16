@@ -193,6 +193,11 @@ class MovingObjectTrackMPCPostBody(BaseModel):
         description="MPC channel the track goes to: the regular one, NEO candidates "
         "or new comets.",
     )
+    known_object_reviewed: bool = Field(
+        default=False,
+        description="Submit even though the track is a known object, or JPL could "
+        "not tell.",
+    )
 
 
 class MovingObjectTrackKnownPostBody(BaseModel):
