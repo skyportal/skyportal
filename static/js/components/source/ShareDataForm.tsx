@@ -326,6 +326,10 @@ const ShareDataForm = ({ route }: ShareDataFormProps) => {
       minWidth: 200,
       sortable: false,
       filterable: false,
+      // row.groups is an array of objects; without a valueGetter the table's
+      // search and CSV export would see "[object Object]".
+      valueGetter: (_value: unknown, row: any) =>
+        (row.groups ?? []).map((g: any) => g.name).join(", "),
       renderCell: ({ row }: any) => (
         <Box sx={{ display: "flex", flexWrap: "wrap", gap: "4px", py: 0.5 }}>
           {row.groups.map((group: any) => (

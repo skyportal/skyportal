@@ -524,6 +524,41 @@ def test_can_share_photometry_grants_unshare(
     assert status == 200, data
 
 
+def test_non_owner_cannot_unshare_group_they_do_not_belong_to(
+    upload_data_token,
+    upload_data_token_group2,
+    user_group2,
+    super_admin_token,
+    public_source_two_groups,
+    public_group,
+    public_group2,
+    ztf_camera,
+):
+    # user_group2 is a member of public_group2 only. Give them sharing rights
+    # there, so they clear the "sharing rights in some existing group" check,
+    # then try to remove public_group — which they do not belong to.
+    photometry_id = _upload_photometry(
+        upload_data_token, public_source_two_groups.id, public_group.id, ztf_camera.id
+    )
+    _share_photometry_with(upload_data_token, photometry_id, public_group2.id)
+
+    status, _ = api(
+        "PATCH",
+        f"groups/{public_group2.id}/users",
+        data={"userID": user_group2.id, "canSharePhotometry": True},
+        token=super_admin_token,
+    )
+    assert status == 200
+
+    status, data = api(
+        "DELETE",
+        f"photometry/{photometry_id}/groups/{public_group.id}",
+        token=upload_data_token_group2,
+    )
+    assert status == 400
+    assert "not a member" in data["message"].lower()
+
+
 def test_system_admin_can_unshare_unowned_photometry(
     upload_data_token,
     super_admin_token,

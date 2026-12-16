@@ -310,20 +310,28 @@ class PhotometryGroupsHandler(BaseHandler):
 
             is_system_admin = "System admin" in self.associated_user_object.permissions
             if phot.owner_id != self.associated_user_object.id and not is_system_admin:
-                shareable_group_ids = set(
-                    (
-                        await session.scalars(
-                            sa.select(GroupUser.group_id).where(
-                                GroupUser.user_id == self.associated_user_object.id,
-                                GroupUser.can_share_photometry.is_(True),
-                            )
-                        )
-                    ).all()
-                )
+                memberships = (
+                    await session.execute(
+                        sa.select(
+                            GroupUser.group_id, GroupUser.can_share_photometry
+                        ).where(GroupUser.user_id == self.associated_user_object.id)
+                    )
+                ).all()
+                member_group_ids = {gid for gid, _ in memberships}
+                shareable_group_ids = {
+                    gid for gid, can_share in memberships if can_share
+                }
                 if not existing_group_ids & shareable_group_ids:
                     return self.error(
                         f"Cannot unshare photometry id {phot.id}: you are not the "
                         f"owner and do not have sharing rights in any of its groups."
+                    )
+                # Mirror POST /api/sharing: a non-owner may only touch groups
+                # they themselves belong to.
+                if group_id not in member_group_ids:
+                    return self.error(
+                        f"Cannot unshare photometry id {phot.id} from group "
+                        f"{group_id}: you are not a member of that group."
                     )
 
             # Bypass ORM access rules; the checks above are the permission boundary.
