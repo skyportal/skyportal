@@ -98,15 +98,14 @@ def test_clear_tns_name(page, user, view_only_user, public_source, super_admin_t
 
     page.goto(f"/become_user/{view_only_user.id}")
     page.goto(f"/source/{public_source.id}")
-    tns_chip.click()
-    expect(page.get_by_test_id("tnsLink")).to_have_attribute(
-        "href", "https://www.wis-tns.org/object/2002kj"
-    )
+    expect(tns_chip).to_have_attribute("href", "https://www.wis-tns.org/object/2002kj")
+    page.get_by_test_id("tnsDetailsButton").click()
+    expect(page.get_by_role("dialog")).to_be_visible()
     expect(page.get_by_test_id("clearTNSNameButton")).to_have_count(0)
 
     page.goto(f"/become_user/{user.id}")
     page.goto(f"/source/{public_source.id}")
-    tns_chip.click()
+    page.get_by_test_id("tnsDetailsButton").click()
     page.get_by_test_id("editTNSNameButton").click()
     page.get_by_test_id("clearTNSNameButton").click()
     page.get_by_test_id("updateTNSNameSubmitButton").click()

@@ -1,6 +1,7 @@
 import { Fragment, useState } from "react";
 import CloseIcon from "@mui/icons-material/Close";
 import EditIcon from "@mui/icons-material/Edit";
+import InfoOutlinedIcon from "@mui/icons-material/InfoOutlined";
 import ReactJson from "react-json-view";
 import { useTheme } from "@mui/material/styles";
 import Alert from "@mui/material/Alert";
@@ -19,6 +20,7 @@ import { useAppDispatch } from "../../types/hooks";
 import Button from "../Button";
 import { useAddTNSMutation, useUpdateSourceMutation } from "../../ducks/source";
 import EditDialog, { emptyChipSx, nameLinkSx } from "./EditDialog";
+import HoverAction from "./HoverAction";
 
 interface TNSRequest {
   status: "pending" | "processing" | "found" | "not_found" | "error";
@@ -138,6 +140,14 @@ const SourceTNSAssociation = ({
     setOpen(false);
   };
 
+  const openDialog = () => {
+    setNewName(name ?? "");
+    setNameError("");
+    setEditMode(false);
+    setShowPayload(false);
+    setOpen(true);
+  };
+
   const clear = async () => {
     setPending("clear");
     const response = await updateSource({
@@ -178,19 +188,31 @@ const SourceTNSAssociation = ({
               />
             ) : undefined
           }
-          onClick={
-            readOnly && !name
-              ? undefined
-              : () => {
-                  setNewName(name ?? "");
-                  setNameError("");
-                  setEditMode(false);
-                  setShowPayload(false);
-                  setOpen(true);
-                }
-          }
+          {...(name
+            ? {
+                component: "a",
+                href: tnsUrl(name),
+                target: "_blank",
+                rel: "noopener noreferrer",
+                clickable: true,
+              }
+            : { onClick: readOnly ? undefined : openDialog })}
         />
       </Tooltip>
+      {name && (
+        <HoverAction>
+          <Tooltip title={readOnly ? "TNS details" : "TNS details and edit"}>
+            <IconButton
+              size="small"
+              aria-label="TNS details"
+              onClick={openDialog}
+              data-testid="tnsDetailsButton"
+            >
+              {readOnly ? <InfoOutlinedIcon /> : <EditIcon />}
+            </IconButton>
+          </Tooltip>
+        </HoverAction>
+      )}
       <EditDialog
         open={open}
         onClose={() => setOpen(false)}
@@ -321,7 +343,6 @@ const SourceTNSAssociation = ({
                 target="_blank"
                 rel="noopener noreferrer"
                 underline="none"
-                data-testid="tnsLink"
                 sx={nameLinkSx}
               >
                 {name}

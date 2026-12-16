@@ -32,9 +32,7 @@ import Menu from "@mui/material/Menu";
 import Divider from "@mui/material/Divider";
 import ListItemIcon from "@mui/material/ListItemIcon";
 import SearchIcon from "@mui/icons-material/Search";
-import ImageOutlinedIcon from "@mui/icons-material/ImageOutlined";
 import PictureAsPdfOutlinedIcon from "@mui/icons-material/PictureAsPdfOutlined";
-import ShowChartOutlinedIcon from "@mui/icons-material/ShowChartOutlined";
 import FormatListBulletedOutlinedIcon from "@mui/icons-material/FormatListBulletedOutlined";
 import MenuItem from "@mui/material/MenuItem";
 import IconButton from "@mui/material/IconButton";
@@ -144,6 +142,7 @@ import SourceHost from "./SourceHost";
 import { astrometryFromAnnotations } from "./epochAstrometry";
 import { readXrayDataset } from "./xrayPhotometry";
 import FieldLabel from "./FieldLabel";
+import HoverAction from "./HoverAction";
 import { SourceCatalogMatches } from "../spatial_catalog/CatalogSearch";
 import softButtonsSx from "../softButtons";
 
@@ -308,32 +307,6 @@ const LinkedObjsRow = ({
     >
       {children}
     </Box>
-  </Box>
-);
-
-const HoverAction = ({ children }: { children: React.ReactNode }) => (
-  <Box
-    component="span"
-    sx={{
-      position: "absolute",
-      left: "100%",
-      top: "50%",
-      transform: "translateY(-50%)",
-      ml: "-1px",
-      display: "flex",
-      opacity: 0,
-      transition: "opacity 0.15s",
-      "*:hover > &, *:focus-within > &": { opacity: 1 },
-      "@media (hover: none)": { opacity: 1 },
-      "& .MuiIconButton-root": {
-        p: "1px",
-        color: "text.secondary",
-        "&:hover": { color: "primary.main" },
-      },
-      "& .MuiSvgIcon-root": { fontSize: "0.75rem" },
-    }}
-  >
-    {children}
   </Box>
 );
 
@@ -937,7 +910,11 @@ const SourceContent = ({ source }: SourceContentProps) => {
                 columnGap: 2,
               }}
             >
-              <Box className={classes.rowInfo} data-testid="tour-source-tns">
+              <Box
+                className={classes.rowInfo}
+                data-testid="tour-source-tns"
+                sx={{ position: "relative" }}
+              >
                 <FieldLabel>TNS</FieldLabel>
                 <SourceTNSAssociation
                   sourceId={source.id}
@@ -1088,9 +1065,8 @@ const SourceContent = ({ source }: SourceContentProps) => {
                     color: "text.primary",
                     "&:hover": { bgcolor: alpha(success.main, 0.24) },
                   },
-                  "& [data-testid=observing-button]": tint(
-                    dark ? secondary.main : primary.main,
-                  ),
+                  "& [data-testid=finding-chart-button], & [data-testid=observability-button], & [data-testid=observing-button]":
+                    tint(dark ? secondary.main : primary.main),
                   "& [data-testid=send-to-button]": tint(
                     dark ? deepPurple[200] : deepPurple[500],
                   ),
@@ -1100,6 +1076,28 @@ const SourceContent = ({ source }: SourceContentProps) => {
                 };
               }}
             >
+              <Button
+                secondary
+                color="primary"
+                size="small"
+                component={Link}
+                to={`/source/${source.id}/finder`}
+                target="_blank"
+                data-testid="finding-chart-button"
+              >
+                Finding chart
+              </Button>
+              <Button
+                secondary
+                color="primary"
+                size="small"
+                component={Link}
+                to={`/observability/${source.id}`}
+                target="_blank"
+                data-testid="observability-button"
+              >
+                Observability
+              </Button>
               <Button
                 secondary
                 color="primary"
@@ -1120,17 +1118,6 @@ const SourceContent = ({ source }: SourceContentProps) => {
                 slotProps={{ list: { dense: true } }}
               >
                 <MenuItem
-                  component={Link}
-                  to={`/source/${source.id}/finder`}
-                  target="_blank"
-                  onClick={() => setAnchorElObserving(null)}
-                >
-                  <ListItemIcon>
-                    <ImageOutlinedIcon fontSize="small" />
-                  </ListItemIcon>
-                  Finding chart
-                </MenuItem>
-                <MenuItem
                   component="a"
                   href={`/api/sources/${source.id}/finder`}
                   download="finder-chart"
@@ -1140,18 +1127,6 @@ const SourceContent = ({ source }: SourceContentProps) => {
                     <PictureAsPdfOutlinedIcon fontSize="small" />
                   </ListItemIcon>
                   Finding chart PDF
-                </MenuItem>
-                <Divider />
-                <MenuItem
-                  component={Link}
-                  to={`/observability/${source.id}`}
-                  target="_blank"
-                  onClick={() => setAnchorElObserving(null)}
-                >
-                  <ListItemIcon>
-                    <ShowChartOutlinedIcon fontSize="small" />
-                  </ListItemIcon>
-                  Observability
                 </MenuItem>
                 <MenuItem
                   component="a"
