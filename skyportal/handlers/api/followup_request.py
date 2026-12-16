@@ -1232,8 +1232,8 @@ async def withdraw_classified_requests(classification_ids, user_id):
                     ),
                 ),
             ):
-                item_ids = await session.scalars(
-                    sa.select(model.id)
+                waiting = (
+                    sa.select(model)
                     .join(parent)
                     .where(
                         model.obj_id == classification.obj_id,
@@ -1247,17 +1247,18 @@ async def withdraw_classified_requests(classification_ids, user_id):
                         ),
                     )
                 )
+                item_ids = await session.scalars(waiting.with_only_columns(model.id))
                 for item_id in item_ids:
-                    withdrawable.setdefault((model, item_id), classification)
+                    withdrawable.setdefault((model, item_id), (classification, waiting))
 
     flow = Flow()
-    for (model, item_id), classification in withdrawable.items():
+    for (model, item_id), (classification, waiting) in withdrawable.items():
         is_assignment = model is ClassicalAssignment
         try:
             async with baselayer_models.async_plain_session_factory() as session:
                 item = await session.scalar(
-                    sa.select(model)
-                    .where(model.id == item_id)
+                    waiting.where(model.id == item_id)
+                    .with_for_update(of=model, key_share=True)
                     .options(
                         selectinload(model.obj),
                         selectinload(model.requester),

@@ -901,6 +901,81 @@ def test_classification_withdraws_what_was_waiting_for_it(
     assert request_status("follow-up") == follow_up_status
 
 
+def test_withdrawal_leaves_what_changed_purpose_meanwhile(
+    public_group_generic_allocation,
+    red_transients_run,
+    user,
+    public_group,
+    public_taxonomy,
+    public_source,
+    monkeypatch,
+):
+    from baselayer.app import models as baselayer_models
+    from skyportal.facility_apis import GENERICAPI
+    from skyportal.handlers.api.followup_request import withdraw_classified_requests
+    from skyportal.models import ClassicalAssignment, DBSession
+    from skyportal.tests.fixtures import (
+        ClassicalAssignmentFactory,
+        ClassificationFactory,
+        FollowupRequestFactory,
+    )
+
+    request_ids = {
+        FollowupRequestFactory(
+            obj=public_source,
+            allocation=public_group_generic_allocation,
+            payload={},
+            purpose="classification",
+            status="submitted",
+            requester=user,
+            last_modified_by=user,
+            target_groups=[public_group],
+        ).id
+        for _ in range(2)
+    }
+    assignment_id = ClassicalAssignmentFactory(
+        obj=public_source,
+        run=red_transients_run,
+        purpose="classification",
+        requester=user,
+        last_modified_by=user,
+    ).id
+    classification_id = ClassificationFactory(
+        obj=public_source,
+        taxonomy=public_taxonomy,
+        classification="Algol",
+        probability=1.0,
+        author=user,
+        groups=[public_group],
+    ).id
+    withdrawn_ids = []
+
+    async def delete(request, session, **kwargs):
+        withdrawn_ids.append(request.id)
+        async with baselayer_models.async_plain_session_factory() as other_session:
+            for model, ids in (
+                (FollowupRequest, request_ids - {request.id}),
+                (ClassicalAssignment, {assignment_id}),
+            ):
+                await other_session.execute(
+                    sa.update(model)
+                    .where(model.id.in_(ids))
+                    .values(purpose="follow-up")
+                )
+            await other_session.commit()
+        request.status = "deleted"
+
+    monkeypatch.setattr(GENERICAPI, "delete", staticmethod(delete))
+
+    asyncio.run(withdraw_classified_requests([classification_id], user.id))
+
+    DBSession().expire_all()
+    assert len(withdrawn_ids) == 1
+    (kept_id,) = request_ids - set(withdrawn_ids)
+    assert DBSession().get(FollowupRequest, kept_id).status == "submitted"
+    assert DBSession().get(ClassicalAssignment, assignment_id) is not None
+
+
 def test_followup_request_purpose_and_classification_queue(
     public_group_sedm_allocation,
     public_source,
