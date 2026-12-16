@@ -8,6 +8,7 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from baselayer.app.models import utcnow
 
 from ..models.group_sync_link import GroupSyncLink
+from ..models.source import Source
 from ..models.sync_queue import SYNC_QUEUE_ACTIONS, SYNC_QUEUE_KINDS, SyncQueue
 
 # Marker kinds and link data types do not use the same vocabulary.
@@ -49,6 +50,27 @@ async def enqueue_sync(
         raise ValueError("Record must be flushed (have an id) before enqueuing.")
     if not group_ids:
         return 0
+
+    # Comments attach to a Source row; without an active one, there's nothing
+    # for the service to sync. Delivery-time check still runs as a defense
+    # against an unsave between enqueue and send.
+    if kind == "comment":
+        saved = (
+            (
+                await session.execute(
+                    sa.select(Source.group_id).where(
+                        Source.obj_id == record.obj_id,
+                        Source.group_id.in_(group_ids),
+                        Source.active.is_(True),
+                    )
+                )
+            )
+            .scalars()
+            .all()
+        )
+        group_ids = [gid for gid in group_ids if gid in set(saved)]
+        if not group_ids:
+            return 0
 
     link_ids = (
         (

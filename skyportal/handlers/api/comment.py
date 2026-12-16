@@ -536,6 +536,13 @@ class CommentHandler(BaseHandler):
                                 existing.attachment_name = attachment_name
                                 comment = existing
                             else:
+                                # Catches a sender bug early: the marker maps
+                                # to one owner-side record, which has one obj.
+                                if existing.obj_id != obj_id:
+                                    return self.error(
+                                        f"sync_marker matches a comment on "
+                                        f"{existing.obj_id}, not {obj_id}."
+                                    )
                                 # Raw INSERT bypasses the ORM author-match check:
                                 # marker scope proved the bot is on this peer,
                                 # and the group attached is its own link's.

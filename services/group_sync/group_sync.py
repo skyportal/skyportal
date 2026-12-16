@@ -7,7 +7,6 @@ import uuid
 from datetime import timedelta
 from threading import Thread
 
-import requests
 import sqlalchemy as sa
 from skyportal_py_models.peer_instances import normalize_peer_url
 from sqlalchemy.exc import IntegrityError
@@ -28,6 +27,7 @@ from skyportal.models import (
 from skyportal.models.sync_copy import build_sync_marker
 from skyportal.utils.app import get_app_base_url
 from skyportal.utils.naive_datetime import utcnow_naive
+from skyportal.utils.peer_client import peer_post
 from skyportal.utils.services import check_loaded
 
 env, cfg = load_env()
@@ -41,37 +41,6 @@ POLL_INTERVAL_SECONDS = 1.0
 
 # Capped back-off; first retry is quick, last is long enough to tolerate a dead peer.
 BACKOFF_SECONDS = (5, 15, 60, 300, 900)
-
-REQUEST_TIMEOUT = 20
-
-
-def _bot_headers(bot_token):
-    return {
-        "Authorization": f"token {bot_token}",
-        "Content-Type": "application/json",
-    }
-
-
-def _unwrap(resp):
-    try:
-        body = resp.json()
-    except ValueError as exc:
-        raise RuntimeError(
-            f"Peer returned non-JSON ({resp.status_code}): {resp.text[:200]}"
-        ) from exc
-    if resp.status_code >= 400 or body.get("status") != "success":
-        raise RuntimeError(
-            body.get("message") or f"Peer call failed ({resp.status_code})"
-        )
-    return body.get("data")
-
-
-def _post(peer_url, path, bot_token, body):
-    url = f"{peer_url.rstrip('/')}{path}"
-    resp = requests.post(
-        url, headers=_bot_headers(bot_token), json=body, timeout=REQUEST_TIMEOUT
-    )
-    return _unwrap(resp)
 
 
 def _backoff_for(attempts):
@@ -196,7 +165,7 @@ def _deliver_comment(session, row):
         "group_ids": [link.partner_group_id],
         "sync_marker": source_marker,
     }
-    source_data = _post(peer.url, "/api/sources", bot_token, source_body)
+    source_data = peer_post(peer, "/api/sources", source_body, token=bot_token)
     if source_data is not None and source_data.get("active") is False:
         log(
             f"Partner group {link.partner_group_id} on {peer.url} removed "
@@ -212,7 +181,7 @@ def _deliver_comment(session, row):
     }
     if comment.origin is not None:
         comment_body["origin"] = comment.origin
-    _post(peer.url, f"/api/sources/{obj.id}/comments", bot_token, comment_body)
+    peer_post(peer, f"/api/sources/{obj.id}/comments", comment_body, token=bot_token)
     _delete_row(session, row.id)
 
 
@@ -256,8 +225,8 @@ def process_sync_queue():
                         log(f"Error rolling back after delivery failure: {rb_exc}")
                     traceback.print_exc()
                     log(f"Delivery failed for sync_queue row {row_id}: {exc}")
-                    with DBSession() as retry_session:
-                        _mark_failed(retry_session, row_id, str(exc), attempts)
+                    # Same scoped session; the rollback above cleared the failed state.
+                    _mark_failed(session, row_id, str(exc), attempts)
         except Exception as e:
             log(f"Error in group_sync loop, retrying: {e}")
             time.sleep(5)
