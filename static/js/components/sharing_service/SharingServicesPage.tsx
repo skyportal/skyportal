@@ -665,33 +665,33 @@ const SharingServiceCoauthors = ({
   const draggable = userIds.length > 1;
 
   return (
-    <>
-      <ExpandableCell
-        items={userIds.map((userId, index) => (
-          <Box
-            key={userId}
-            draggable={draggable}
-            onDragStart={(event) => {
-              // Firefox only starts a drag once data is set
-              event.dataTransfer.setData("text/plain", "");
-              setDraggedIndex(index);
-            }}
-            onDragOver={(event) => {
-              event.preventDefault();
-              moveTo(index);
-            }}
-            onDragEnd={saveOrder}
-            sx={{ display: "flex", cursor: draggable ? "grab" : "default" }}
-          >
-            <SharingServiceCoauthor
-              sharing_service_id={sharingService.id}
-              user_id={userId}
-              usersLookup={usersLookup}
-              position={index + 1}
-            />
-          </Box>
-        ))}
-        action={
+    <ExpandableCell
+      items={userIds.map((userId, index) => (
+        <Box
+          key={userId}
+          draggable={draggable}
+          onDragStart={(event) => {
+            // Firefox only starts a drag once data is set
+            event.dataTransfer.setData("text/plain", "");
+            setDraggedIndex(index);
+          }}
+          onDragOver={(event) => {
+            event.preventDefault();
+            moveTo(index);
+          }}
+          onDragEnd={saveOrder}
+          sx={{ display: "flex", cursor: draggable ? "grab" : "default" }}
+        >
+          <SharingServiceCoauthor
+            sharing_service_id={sharingService.id}
+            user_id={userId}
+            usersLookup={usersLookup}
+            position={index + 1}
+          />
+        </Box>
+      ))}
+      action={
+        <>
           <AddButton
             title="Add coauthor"
             onAdd={handleAdd}
@@ -709,20 +709,16 @@ const SharingServiceCoauthors = ({
               />
             </FormControl>
           </AddButton>
-        }
-      />
-      {sharingService.acknowledgments && (
-        <Tooltip title="Added at the end of the author list">
-          <Typography
-            variant="caption"
-            component="div"
-            sx={{ width: "fit-content", mt: 0.5, color: "text.secondary" }}
-          >
-            {sharingService.acknowledgments}
-          </Typography>
-        </Tooltip>
-      )}
-    </>
+          {sharingService.acknowledgments && (
+            <Tooltip title="Added at the end of the author list">
+              <Typography variant="caption" sx={{ color: "text.secondary" }}>
+                {sharingService.acknowledgments}
+              </Typography>
+            </Tooltip>
+          )}
+        </>
+      }
+    />
   );
 };
 
@@ -1035,7 +1031,7 @@ const SharingServicesPage = () => {
     {
       field: "name",
       headerName: "Name",
-      flex: 1,
+      flex: 1.1,
       minWidth: 150,
       renderCell: ({ row }: any) => (
         <Box
@@ -1201,7 +1197,7 @@ const SharingServicesPage = () => {
     {
       field: "streams",
       headerName: "Streams",
-      flex: 1,
+      flex: 0.9,
       minWidth: 105,
       valueGetter: (_value: any, row: any) =>
         (row.streams || []).map((stream: any) => stream.name).join(", "),
