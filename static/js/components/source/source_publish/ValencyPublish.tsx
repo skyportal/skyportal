@@ -2,10 +2,8 @@ import { useEffect, useState } from "react";
 import Alert from "@mui/material/Alert";
 import Box from "@mui/material/Box";
 import Checkbox from "@mui/material/Checkbox";
-import Chip from "@mui/material/Chip";
 import CircularProgress from "@mui/material/CircularProgress";
 import DialogContent from "@mui/material/DialogContent";
-import Divider from "@mui/material/Divider";
 import FormControl from "@mui/material/FormControl";
 import FormControlLabel from "@mui/material/FormControlLabel";
 import InputLabel from "@mui/material/InputLabel";
@@ -47,11 +45,21 @@ const SECTION_FIELDS: Array<{
   key: keyof ValencyDraft["sections"];
   label: string;
 }> = [
-  { key: "discovery_and_observations", label: "Discovery & Observations" },
-  { key: "photometry_and_spectroscopy", label: "Photometry & Spectroscopy" },
-  { key: "interpretation", label: "Host Environment & Interpretation" },
-  { key: "followup_recommendations", label: "Follow-up Recommendations" },
+  { key: "discovery_and_observations", label: "Discovery and observations" },
+  { key: "photometry_and_spectroscopy", label: "Photometry and spectroscopy" },
+  { key: "interpretation", label: "Host and interpretation" },
+  { key: "followup_recommendations", label: "Follow-up recommendations" },
 ];
+
+const preSx = {
+  m: 0,
+  p: 1.5,
+  overflow: "auto",
+  whiteSpace: "pre-wrap",
+  bgcolor: "action.hover",
+  borderRadius: 1,
+  fontSize: "0.75rem",
+};
 
 function downloadBase64Zip(base64Data: string, filename: string) {
   const binary = window.atob(base64Data);
@@ -128,10 +136,9 @@ const ValencyPublish = ({
   const [result, setResult] = useState<ValencyDraftResponse | null>(null);
   const [editedDraft, setEditedDraft] = useState<ValencyDraft | null>(null);
   const [keywordsText, setKeywordsText] = useState("");
-  const [previewKind, setPreviewKind] = useState<
-    "none" | "tex" | "toml" | "atel"
-  >("none");
-  const [atelRef, setAtelRef] = useState("");
+  const [previewKind, setPreviewKind] = useState<"none" | "tex" | "toml">(
+    "none",
+  );
 
   // Direct Valency Hub CLI v1 submission state
   const [hubToken, setHubToken] = useState("");
@@ -139,8 +146,7 @@ const ValencyPublish = ({
   const [targetInitialized, setTargetInitialized] = useState(false);
   const [integrityNote, setIntegrityNote] = useState("");
 
-  // Record published Valency permalink
-  const [workRef, setWorkRef] = useState("");
+  const [publishedRef, setPublishedRef] = useState("");
   const [feedback, setFeedback] = useState<string | null>(null);
 
   const uuidRe =
@@ -174,6 +180,7 @@ const ValencyPublish = ({
       | "export"
       | "dry_run"
       | "publish"
+      | "record_astronote"
       | "record_atel"
       | "resolve_integrity",
     includeEditedDraft: boolean,
@@ -222,7 +229,11 @@ const ValencyPublish = ({
         payload.fetch_live_tns_astronotes = true;
       }
     }
-    if (action === "draft" && triggerServiceIds.length > 0) {
+    if (
+      action === "draft" &&
+      !includeEditedDraft &&
+      triggerServiceIds.length > 0
+    ) {
       payload.trigger_service_ids = triggerServiceIds;
     }
     if (authorNotes.trim()) {
@@ -277,6 +288,30 @@ const ValencyPublish = ({
     }
   };
 
+  const goToStep = async (step: number) => {
+    if (
+      step === 2 &&
+      editedDraft &&
+      result &&
+      (editedDraft !== result.draft ||
+        keywordsText !== result.draft.keywords.join(", "))
+    ) {
+      setFeedback(null);
+      try {
+        const res = await runValencyAnalysis({
+          sourceId,
+          payload: buildBasePayload("draft", true),
+        }).unwrap();
+        setResult(res);
+        setEditedDraft(res.draft);
+        setKeywordsText(res.draft.keywords.join(", "));
+      } catch {
+        return;
+      }
+    }
+    setTab(step);
+  };
+
   const handleRunReview = async (autoRevise = false) => {
     setFeedback(null);
     try {
@@ -290,11 +325,7 @@ const ValencyPublish = ({
       setResult(res);
       setEditedDraft(res.draft);
       setKeywordsText(res.draft.keywords.join(", "));
-      setFeedback(
-        autoRevise
-          ? `Auto-revision complete (verdict: ${res.review?.verdict ?? "done"}).`
-          : `Referee review complete (verdict: ${res.review?.verdict ?? "done"}).`,
-      );
+      setFeedback(autoRevise ? "Draft revised." : "Review done.");
     } catch {
       // notification handled centrally
     }
@@ -310,9 +341,7 @@ const ValencyPublish = ({
       setResult(res);
       if (res.bundle_base64) {
         downloadBase64Zip(res.bundle_base64, res.filename);
-        setFeedback(
-          `Downloaded ${res.filename} (${(res.size_bytes / 1024).toFixed(1)} KB) with valency.toml and main.tex.`,
-        );
+        setFeedback(`Downloaded ${res.filename}.`);
       }
     } catch {
       // notification handled centrally
@@ -420,50 +449,51 @@ const ValencyPublish = ({
     }
   };
 
-  const handleRecordLink = async () => {
-    if (!workRef.trim()) return;
+  const handleRecord = async () => {
+    const ref = publishedRef.trim();
     setFeedback(null);
     try {
-      const payload: ValencyRecordPayload = {
-        work_ref: workRef.trim(),
-        license,
-        group_ids: allGroupIds,
-        post_comment: true,
-      };
-      if (editedDraft?.title) {
-        payload.title = editedDraft.title;
+      if (reviewChannel === "valency") {
+        const payload: ValencyRecordPayload = {
+          work_ref: ref,
+          license,
+          group_ids: allGroupIds,
+          post_comment: true,
+        };
+        if (editedDraft?.title) {
+          payload.title = editedDraft.title;
+        }
+        if (editedDraft?.draft_mode) {
+          payload.draft_mode = editedDraft.draft_mode;
+        }
+        if (editedDraft?.assistant_model !== undefined) {
+          payload.assistant_model = editedDraft.assistant_model;
+        }
+        const recorded = await recordValencyWork({
+          sourceId,
+          payload,
+        }).unwrap();
+        setFeedback(`Recorded ${recorded.permalink_id}.`);
+      } else {
+        const isAtel = reviewChannel === "atel";
+        const res = await runValencyAnalysis({
+          sourceId,
+          payload: {
+            ...buildBasePayload(
+              isAtel ? "record_atel" : "record_astronote",
+              Boolean(editedDraft),
+            ),
+            ...(isAtel ? { atel_ref: ref } : { astronote_ref: ref }),
+          },
+        }).unwrap();
+        setResult(res);
+        setFeedback(
+          isAtel
+            ? `Recorded ${res.recorded_atel?.atel_label ?? ref}.`
+            : `Recorded AstroNote ${res.recorded_astronote?.astronote_id ?? ref}.`,
+        );
       }
-      if (editedDraft?.draft_mode) {
-        payload.draft_mode = editedDraft.draft_mode;
-      }
-      if (editedDraft?.assistant_model !== undefined) {
-        payload.assistant_model = editedDraft.assistant_model;
-      }
-      const recorded = await recordValencyWork({
-        sourceId,
-        payload,
-      }).unwrap();
-      setWorkRef("");
-      setFeedback(`Recorded Valency Hub work ${recorded.permalink_id}.`);
-    } catch {
-      // notification handled centrally
-    }
-  };
-
-  const handleRecordAtel = async () => {
-    if (!atelRef.trim()) return;
-    setFeedback(null);
-    try {
-      const payload = buildBasePayload("record_atel", Boolean(editedDraft));
-      payload.atel_ref = atelRef.trim();
-      const res = await runValencyAnalysis({ sourceId, payload }).unwrap();
-      setResult(res);
-      setAtelRef("");
-      setFeedback(
-        res.recorded_atel?.url
-          ? `Recorded ${res.recorded_atel.atel_label}: ${res.recorded_atel.url}`
-          : "Recorded Astronomer's Telegram.",
-      );
+      setPublishedRef("");
     } catch {
       // notification handled centrally
     }
@@ -471,7 +501,7 @@ const ValencyPublish = ({
 
   const copyText = (label: string, text: string) => {
     navigator.clipboard.writeText(text);
-    setFeedback(`Copied ${label} to clipboard.`);
+    setFeedback(`Copied the ${label}.`);
   };
 
   const tokensUrl =
@@ -487,6 +517,48 @@ const ValencyPublish = ({
     integrityPending ||
     result?.publish_result?.status === "unchanged" ||
     result?.publish_result?.status === "open_submission_exists";
+
+  const figures = [
+    result?.has_cutout_plot && "cutout",
+    result?.has_lightcurve_plot && "light curve",
+    result?.has_multiwavelength_lc && "multi-wavelength light curve",
+    result?.has_broadband_sed && "broadband SED",
+    result?.has_spectra_plot && "spectra",
+    result?.has_phase_space_plot && "phase space",
+    result?.analysis_plot_count &&
+      `${result.analysis_plot_count} model fit${result.analysis_plot_count === 1 ? "" : "s"}`,
+  ].filter(Boolean);
+
+  const webForm = {
+    astronote: {
+      site: "TNS",
+      text: result?.tns_astronote?.copy_text,
+      url: result?.tns_astronote?.webform_url,
+    },
+    atel: {
+      site: "ATel",
+      text: result?.atel?.copy_text,
+      url: result?.atel?.webform_url,
+    },
+    gcn_circular: {
+      site: "GCN",
+      text:
+        result?.gcn_circular &&
+        `${result.gcn_circular.subject}\n\n${result.gcn_circular.body}`,
+      url: result?.gcn_circular?.webform_url,
+    },
+    valency: null,
+  }[reviewChannel];
+
+  const publishedRefField = {
+    astronote: { label: "AstroNote ID or URL", placeholder: "2026-142" },
+    atel: { label: "ATel number or URL", placeholder: "17123" },
+    gcn_circular: null,
+    valency: {
+      label: "Valency work ID or URL",
+      placeholder: "vlnc:W_v57sv5av_v1",
+    },
+  }[reviewChannel];
 
   const contentColumns = [
     {
@@ -597,8 +669,11 @@ const ValencyPublish = ({
     <DialogContent>
       <Stepper nonLinear activeStep={tab} sx={{ mb: 3 }}>
         {["Draft", "Review", "Publish"].map((label, index) => (
-          <Step key={label} disabled={index === 1 && !editedDraft}>
-            <StepButton onClick={() => setTab(index)}>{label}</StepButton>
+          <Step
+            key={label}
+            disabled={isRunning || (index === 1 && !editedDraft)}
+          >
+            <StepButton onClick={() => goToStep(index)}>{label}</StepButton>
           </Step>
         ))}
       </Stepper>
@@ -628,9 +703,10 @@ const ValencyPublish = ({
                 labelId="pub-channel-label"
                 value={reviewChannel}
                 label="Report type"
-                onChange={(e) =>
-                  setReviewChannel(e.target.value as PublicationReviewChannel)
-                }
+                onChange={(e) => {
+                  setReviewChannel(e.target.value as PublicationReviewChannel);
+                  setPublishedRef("");
+                }}
               >
                 <MenuItem value="astronote">TNS AstroNote</MenuItem>
                 <MenuItem value="atel">
@@ -933,80 +1009,17 @@ const ValencyPublish = ({
 
       {tab === 1 && editedDraft && result && (
         <Stack spacing={2}>
-          <Box
-            sx={{
-              display: "flex",
-              alignItems: "center",
-              gap: 1,
-              flexWrap: "wrap",
-            }}
-          >
-            <Chip
-              size="small"
-              color={
-                editedDraft.draft_mode === "assistant" ? "primary" : "default"
-              }
-              label={
-                editedDraft.draft_mode === "assistant"
-                  ? `Assistant draft (${editedDraft.assistant_model ?? "LLM"})`
-                  : "Template draft"
-              }
-            />
-            <Chip
-              size="small"
-              variant="outlined"
-              label={`${result.facts.n_detections} detections / ${result.facts.n_upper_limits} limits`}
-            />
-            {result.has_cutout_plot && (
-              <Chip
-                size="small"
-                variant="outlined"
-                label="Cutout figure included"
-              />
-            )}
-            {result.has_lightcurve_plot && (
-              <Chip
-                size="small"
-                variant="outlined"
-                label="Light-curve figure included"
-              />
-            )}
-            {result.has_multiwavelength_lc && (
-              <Chip
-                size="small"
-                variant="outlined"
-                label="Multi-wavelength LC included"
-              />
-            )}
-            {result.has_broadband_sed && (
-              <Chip
-                size="small"
-                variant="outlined"
-                label="Broadband SED included"
-              />
-            )}
-            {result.has_spectra_plot && (
-              <Chip
-                size="small"
-                variant="outlined"
-                label="Spectroscopy figure included"
-              />
-            )}
-            {result.has_phase_space_plot && (
-              <Chip
-                size="small"
-                variant="outlined"
-                label="Phase-space figure included"
-              />
-            )}
-            {(result.analysis_plot_count ?? 0) > 0 && (
-              <Chip
-                size="small"
-                variant="outlined"
-                label={`${result.analysis_plot_count} fit figure${result.analysis_plot_count === 1 ? "" : "s"} included`}
-              />
-            )}
-          </Box>
+          <Typography variant="body2">
+            {[
+              editedDraft.draft_mode === "assistant"
+                ? `Written by the assistant (${editedDraft.assistant_model ?? "LLM"})`
+                : "Written from a template",
+              `${result.facts.n_detections} detections, ${result.facts.n_upper_limits} upper limits`,
+              figures.length > 0
+                ? `Figures: ${figures.join(", ")}`
+                : "No figures",
+            ].join(" · ")}
+          </Typography>
 
           <PublicationReviewPanel
             review={result.review}
@@ -1014,48 +1027,37 @@ const ValencyPublish = ({
             reviewMode={reviewMode}
             isRunning={isRunning}
             onRunReview={() => handleRunReview(false)}
-            onAutoRevise={() => handleRunReview(true)}
+            onAutoRevise={
+              statusData?.assistant_enabled
+                ? () => handleRunReview(true)
+                : undefined
+            }
             overrideReview={overrideReview}
             onOverrideReviewChange={setOverrideReview}
             overrideReason={overrideReason}
             onOverrideReasonChange={setOverrideReason}
           />
 
-          {result.verification &&
-            (result.verification.passed ? (
-              <Alert severity="success">
-                Automated claim-to-fact verification passed (
-                {result.verification.n_tables} table
-                {result.verification.n_tables === 1 ? "" : "s"},{" "}
-                {result.verification.n_figures} figure
-                {result.verification.n_figures === 1 ? "" : "s"} verified).
-              </Alert>
-            ) : (
-              <Alert severity="warning">
-                <Typography variant="subtitle2" gutterBottom>
-                  Verification checks flagged{" "}
-                  {result.verification.warnings.length} item
-                  {result.verification.warnings.length === 1 ? "" : "s"} for
-                  astronomer review:
-                </Typography>
-                <Box component="ul" sx={{ m: 0, pl: 2.5 }}>
-                  {result.verification.warnings.map((w, idx) => (
-                    <li key={idx}>
-                      <Typography variant="body2">{w}</Typography>
-                    </li>
-                  ))}
-                </Box>
-              </Alert>
-            ))}
+          {result.verification && !result.verification.passed && (
+            <Alert severity="warning">
+              <Typography variant="subtitle2">
+                Check before publishing
+              </Typography>
+              <Box component="ul" sx={{ m: 0, pl: 2.5 }}>
+                {result.verification.warnings.map((w, idx) => (
+                  <li key={idx}>{w}</li>
+                ))}
+              </Box>
+            </Alert>
+          )}
 
           {(result.triggered_analyses?.length ?? 0) > 0 && (
             <Alert severity="info">
-              Triggered SkyPortal analysis service(s):{" "}
+              Started{" "}
               {(result.triggered_analyses ?? [])
                 .map((t) => `${t.service_name} (${t.status})`)
                 .join(", ")}
-              . Re-generate the draft once jobs complete to include their fitted
-              parameters and plots.
+              . Generate the draft again once they finish to include them.
             </Alert>
           )}
 
@@ -1076,7 +1078,7 @@ const ValencyPublish = ({
               setEditedDraft({ ...editedDraft, abstract: e.target.value })
             }
             multiline
-            minRows={3}
+            minRows={2}
             fullWidth
             size="small"
           />
@@ -1110,179 +1112,73 @@ const ValencyPublish = ({
               fullWidth
               size="small"
             />
-            <TextField
-              label="Version notes"
-              value={editedDraft.version_notes}
-              onChange={(e) =>
-                setEditedDraft({
-                  ...editedDraft,
-                  version_notes: e.target.value,
-                })
-              }
-              fullWidth
-              size="small"
-            />
+            {reviewChannel === "valency" && (
+              <TextField
+                label="Version notes"
+                value={editedDraft.version_notes}
+                onChange={(e) =>
+                  setEditedDraft({
+                    ...editedDraft,
+                    version_notes: e.target.value,
+                  })
+                }
+                fullWidth
+                size="small"
+              />
+            )}
           </Stack>
 
-          <Alert severity="info">
-            <strong>Valency Machine Contribution Statement: </strong>
-            {editedDraft.machine_contribution.statement}
-          </Alert>
-
-          <Box>
-            <Stack
-              direction="row"
-              spacing={1}
-              useFlexGap
-              sx={{ flexWrap: "wrap" }}
-            >
-              <Button
-                secondary
-                size="small"
-                onClick={() =>
-                  setPreviewKind((k) => (k === "tex" ? "none" : "tex"))
-                }
-              >
-                {previewKind === "tex" ? "Hide main.tex" : "Preview main.tex"}
-              </Button>
-              <Button
-                secondary
-                size="small"
-                component="a"
-                href={result.gcn_circular?.webform_url}
-                disabled={!result.gcn_circular?.webform_url}
-                target="_blank"
-                rel="noopener noreferrer"
-                endIcon={<OpenInNewIcon />}
-              >
-                Open in GCN Web Form
-              </Button>
-              {result.atel && (
-                <>
-                  <Button
-                    secondary
-                    size="small"
-                    onClick={() =>
-                      setPreviewKind((k) => (k === "atel" ? "none" : "atel"))
-                    }
-                  >
-                    {previewKind === "atel"
-                      ? "Hide ATel HTML"
-                      : `Preview ATel (${result.atel.char_count}/${result.atel.max_chars})`}
-                  </Button>
-                  <Button
-                    secondary
-                    size="small"
-                    endIcon={<ContentCopyIcon />}
-                    onClick={() =>
-                      copyText("ATel HTML", result.atel!.copy_text)
-                    }
-                  >
-                    Copy ATel
-                  </Button>
-                  <Button
-                    secondary
-                    size="small"
-                    component="a"
-                    href={result.atel.webform_url}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    endIcon={<OpenInNewIcon />}
-                  >
-                    Open ATel Post Form
-                  </Button>
-                </>
-              )}
-              <Button
-                secondary
-                size="small"
-                onClick={() =>
-                  setPreviewKind((k) => (k === "toml" ? "none" : "toml"))
-                }
-              >
-                {previewKind === "toml"
-                  ? "Hide valency.toml"
-                  : "Preview valency.toml"}
-              </Button>
-            </Stack>
-            {previewKind !== "none" && (
-              <Box
-                component="pre"
-                sx={{
-                  mt: 1,
-                  p: 1.5,
-                  maxHeight: 260,
-                  overflow: "auto",
-                  bgcolor: "action.hover",
-                  borderRadius: 1,
-                  fontSize: "0.75rem",
-                }}
-              >
-                {previewKind === "tex"
-                  ? result.latex
-                  : previewKind === "atel"
-                    ? result.atel?.copy_text
-                    : result.valency_toml}
-              </Box>
-            )}
-          </Box>
+          {reviewChannel === "valency" && (
+            <Typography variant="body2">
+              AI statement: {editedDraft.machine_contribution.statement}
+            </Typography>
+          )}
 
           <Box sx={{ display: "flex", justifyContent: "flex-end", gap: 1 }}>
-            <Button secondary onClick={() => setTab(0)}>
+            <Button secondary disabled={isRunning} onClick={() => setTab(0)}>
               Back
             </Button>
-            <Button primary onClick={() => setTab(2)}>
-              Continue to Submit / Export
+            <Button primary disabled={isRunning} onClick={() => goToStep(2)}>
+              {isRunning ? (
+                <CircularProgress size={18} color="inherit" />
+              ) : (
+                "Continue"
+              )}
             </Button>
           </Box>
         </Stack>
       )}
 
       {tab === 2 && (
-        <Stack spacing={2}>
-          {editedDraft && result ? (
-            <>
-              <Typography variant="subtitle2">
-                Option A: Submit Draft Directly via Valency CLI API v1
-              </Typography>
-              <Typography variant="body2" color="text.secondary">
-                Creates and finalizes a private draft on Valency Hub via{" "}
-                <code>/api/cli/v1/submissions</code> (publishing still happens
-                on the Valency review page after automated checks).{" "}
-                <Link
-                  href={tokensUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                >
-                  Create a token (Submit papers)
-                </Link>
-                .
-              </Typography>
+        <Stack spacing={3}>
+          {!editedDraft && (
+            <Alert severity="info">
+              {publishedRefField
+                ? "Generate a draft first, or record a report that is already published."
+                : "Generate a draft first."}
+            </Alert>
+          )}
 
-              <Stack direction={{ xs: "column", sm: "row" }} spacing={1}>
-                <TextField
-                  size="small"
-                  type="password"
-                  fullWidth
-                  label={
-                    statusData?.direct_publish_enabled
-                      ? "Valency CLI Token (optional — overrides server token)"
-                      : "Valency CLI Token (tok_...)"
-                  }
-                  placeholder="tok_..."
-                  value={hubToken}
-                  onChange={(e) => setHubToken(e.target.value)}
-                />
-                <TextField
-                  size="small"
-                  label="Revision of Work UUID (optional)"
-                  placeholder="UUID for new version"
-                  value={targetWorkId}
-                  onChange={(e) => setTargetWorkId(e.target.value)}
-                  sx={{ minWidth: 230 }}
-                />
-              </Stack>
-
+          {editedDraft && result && webForm && (
+            <Stack spacing={2}>
+              <Typography variant="body2">
+                {reviewChannel !== "gcn_circular"
+                  ? `Copy the text, post it on ${webForm.site}, then record it below.`
+                  : result.gcn_circular?.truncated
+                    ? "The text is too long to be filled in for you: copy it into the GCN form."
+                    : "The GCN form opens with the text filled in."}
+              </Typography>
+              <Box component="pre" sx={{ ...preSx, maxHeight: 320 }}>
+                {webForm.text}
+              </Box>
+              {reviewChannel === "atel" &&
+                result.atel &&
+                !result.atel.within_char_limit && (
+                  <Alert severity="warning">
+                    {result.atel.char_count} characters, ATel accepts{" "}
+                    {result.atel.max_chars}.
+                  </Alert>
+                )}
               <Stack
                 direction="row"
                 spacing={1}
@@ -1290,70 +1186,140 @@ const ValencyPublish = ({
                 sx={{ flexWrap: "wrap" }}
               >
                 <Button
-                  secondary
-                  disabled={
-                    !manageSourcesAccess || !canSubmitViaApi || isRunning
-                  }
-                  onClick={handleDryRun}
+                  primary
+                  component="a"
+                  href={webForm.url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  endIcon={<OpenInNewIcon />}
                 >
-                  Validate (Dry-run)
+                  Open {webForm.site} form
                 </Button>
                 <Button
-                  primary
-                  disabled={
-                    !manageSourcesAccess || !canSubmitViaApi || isRunning
-                  }
-                  onClick={handleDirectSubmitDraft}
+                  secondary
+                  endIcon={<ContentCopyIcon />}
+                  onClick={() => copyText("text", webForm.text ?? "")}
                 >
-                  {isRunning
-                    ? "Submitting Draft..."
-                    : targetWorkId.trim()
-                      ? "Submit New Version to Valency Hub"
-                      : "Submit Draft to Valency Hub"}
+                  Copy text
                 </Button>
-                {profileUrl && (
-                  <Button
-                    secondary
-                    component="a"
-                    href={profileUrl}
+                <Button
+                  secondary
+                  disabled={!manageSourcesAccess || isRunning}
+                  onClick={handleExportZip}
+                  endIcon={<DownloadIcon />}
+                >
+                  Download figures and LaTeX
+                </Button>
+              </Stack>
+            </Stack>
+          )}
+
+          {editedDraft && result && reviewChannel === "valency" && (
+            <>
+              <Stack spacing={2}>
+                <Typography variant="body2">
+                  This creates a private draft that you publish on Valency Hub.{" "}
+                  <Link
+                    href={tokensUrl}
                     target="_blank"
                     rel="noopener noreferrer"
-                    endIcon={<OpenInNewIcon />}
                   >
-                    Set Profile Name on Valency Hub
-                  </Button>
-                )}
-                {reviewUrl && (
+                    Create a token
+                  </Link>
+                </Typography>
+
+                <Box
+                  sx={{
+                    display: "grid",
+                    gridTemplateColumns: { xs: "1fr", sm: "1fr 1fr" },
+                    gap: 2,
+                  }}
+                >
+                  <TextField
+                    size="small"
+                    type="password"
+                    label={
+                      statusData?.direct_publish_enabled
+                        ? "Valency token (optional)"
+                        : "Valency token"
+                    }
+                    placeholder="tok_..."
+                    value={hubToken}
+                    onChange={(e) => setHubToken(e.target.value)}
+                  />
+                  <TextField
+                    size="small"
+                    label="UUID of the paper to update (optional)"
+                    value={targetWorkId}
+                    onChange={(e) => setTargetWorkId(e.target.value)}
+                  />
+                </Box>
+
+                <Stack
+                  direction="row"
+                  spacing={1}
+                  useFlexGap
+                  sx={{ flexWrap: "wrap" }}
+                >
                   <Button
                     primary
-                    component="a"
-                    href={reviewUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    endIcon={<OpenInNewIcon />}
+                    disabled={
+                      !manageSourcesAccess || !canSubmitViaApi || isRunning
+                    }
+                    onClick={handleDirectSubmitDraft}
                   >
-                    Review &amp; Publish on Valency Hub
+                    {targetWorkId.trim() ? "Submit new version" : "Submit"}
                   </Button>
-                )}
-              </Stack>
+                  <Button
+                    secondary
+                    disabled={
+                      !manageSourcesAccess || !canSubmitViaApi || isRunning
+                    }
+                    onClick={handleDryRun}
+                  >
+                    Check without submitting
+                  </Button>
+                  {profileUrl && (
+                    <Button
+                      secondary
+                      component="a"
+                      href={profileUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      endIcon={<OpenInNewIcon />}
+                    >
+                      Set your name on Valency Hub
+                    </Button>
+                  )}
+                  {reviewUrl && (
+                    <Button
+                      primary
+                      component="a"
+                      href={reviewUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      endIcon={<OpenInNewIcon />}
+                    >
+                      Publish on Valency Hub
+                    </Button>
+                  )}
+                </Stack>
 
-              {integrityPending &&
-                result.publish_result?.submission_id &&
-                result.publish_result.finding_id && (
-                  <Alert severity="warning">
-                    <Stack spacing={1}>
-                      <Typography variant="subtitle2">
-                        Is this a new version of an existing Valency paper?
-                      </Typography>
-                      {matchedWork && (
-                        <Typography variant="body2">
-                          Matched work:{" "}
-                          <strong>{matchedWork.title ?? matchedWork.id}</strong>
-                          {matchedWork.state ? ` (${matchedWork.state})` : ""}
-                          {matchedWork.url && (
-                            <>
-                              {" "}
-                              —{" "}
+                {integrityPending &&
+                  result.publish_result?.submission_id &&
+                  result.publish_result.finding_id && (
+                    <Alert severity="warning">
+                      <Stack spacing={1}>
+                        <Typography variant="subtitle2">
+                          Is this a new version of an existing paper?
+                        </Typography>
+                        {matchedWork && (
+                          <Typography variant="body2">
+                            {matchedWork.title ?? matchedWork.id}
+                            {matchedWork.state
+                              ? ` (${matchedWork.state})`
+                              : ""}{" "}
+                            {matchedWork.url && (
                               <Link
                                 href={matchedWork.url}
                                 target="_blank"
@@ -1361,237 +1327,169 @@ const ValencyPublish = ({
                               >
                                 View on Valency Hub
                               </Link>
-                            </>
-                          )}
-                        </Typography>
-                      )}
-                      <TextField
-                        size="small"
-                        label="Note (optional — required if confirming as a distinct paper)"
-                        placeholder="e.g., Separate follow-up study focusing on late-time spectroscopy"
-                        value={integrityNote}
-                        onChange={(e) => setIntegrityNote(e.target.value)}
-                        fullWidth
-                      />
-                      <Stack
-                        direction="row"
-                        spacing={1}
-                        useFlexGap
-                        sx={{ flexWrap: "wrap" }}
-                      >
-                        <Button
-                          primary
+                            )}
+                          </Typography>
+                        )}
+                        <TextField
                           size="small"
-                          disabled={isRunning || !canSubmitViaApi}
-                          onClick={() => handleResolveIntegrity("new_version")}
+                          label="Why it is a different paper (required if it is)"
+                          value={integrityNote}
+                          onChange={(e) => setIntegrityNote(e.target.value)}
+                          fullWidth
+                        />
+                        <Stack
+                          direction="row"
+                          spacing={1}
+                          useFlexGap
+                          sx={{ flexWrap: "wrap" }}
                         >
-                          Submit as New Version of This Paper
-                        </Button>
-                        <Button
-                          secondary
-                          size="small"
-                          disabled={
-                            isRunning ||
-                            !canSubmitViaApi ||
-                            !integrityNote.trim()
-                          }
-                          onClick={() =>
-                            handleResolveIntegrity("different_work")
-                          }
-                        >
-                          Confirm as Distinct Paper
-                        </Button>
+                          <Button
+                            primary
+                            size="small"
+                            disabled={isRunning || !canSubmitViaApi}
+                            onClick={() =>
+                              handleResolveIntegrity("new_version")
+                            }
+                          >
+                            New version
+                          </Button>
+                          <Button
+                            secondary
+                            size="small"
+                            disabled={
+                              isRunning ||
+                              !canSubmitViaApi ||
+                              !integrityNote.trim()
+                            }
+                            onClick={() =>
+                              handleResolveIntegrity("different_work")
+                            }
+                          >
+                            Different paper
+                          </Button>
+                        </Stack>
                       </Stack>
-                    </Stack>
-                  </Alert>
+                    </Alert>
+                  )}
+              </Stack>
+
+              <Stack spacing={1}>
+                <Typography variant="subtitle2">
+                  Or submit from your terminal
+                </Typography>
+                <Box component="pre" sx={preSx}>
+                  {result.cli_command}
+                </Box>
+                <Stack
+                  direction="row"
+                  spacing={1}
+                  useFlexGap
+                  sx={{ flexWrap: "wrap" }}
+                >
+                  <Button
+                    secondary
+                    disabled={!manageSourcesAccess || isRunning}
+                    onClick={handleExportZip}
+                    endIcon={<DownloadIcon />}
+                  >
+                    Download ZIP
+                  </Button>
+                  <Button
+                    secondary
+                    endIcon={<ContentCopyIcon />}
+                    onClick={() => copyText("command", result.cli_command)}
+                  >
+                    Copy command
+                  </Button>
+                  <Button
+                    secondary
+                    onClick={() =>
+                      setPreviewKind((k) => (k === "tex" ? "none" : "tex"))
+                    }
+                  >
+                    {previewKind === "tex" ? "Hide" : "Show"} main.tex
+                  </Button>
+                  <Button
+                    secondary
+                    onClick={() =>
+                      setPreviewKind((k) => (k === "toml" ? "none" : "toml"))
+                    }
+                  >
+                    {previewKind === "toml" ? "Hide" : "Show"} valency.toml
+                  </Button>
+                </Stack>
+                {previewKind !== "none" && (
+                  <Box component="pre" sx={{ ...preSx, maxHeight: 320 }}>
+                    {previewKind === "tex" ? result.latex : result.valency_toml}
+                  </Box>
                 )}
-
-              <Divider />
-
-              <Typography variant="subtitle2">
-                Option B: Export Bundle for <code>valency submit</code> in Your
-                Terminal
-              </Typography>
-              <Box
-                component="pre"
-                sx={{
-                  p: 1,
-                  m: 0,
-                  overflow: "auto",
-                  bgcolor: "action.hover",
-                  borderRadius: 1,
-                  fontSize: "0.75rem",
-                }}
-              >
-                {result.cli_command}
-              </Box>
-              <Stack
-                direction="row"
-                spacing={1}
-                useFlexGap
-                sx={{ flexWrap: "wrap" }}
-              >
-                <Button
-                  primary
-                  disabled={!manageSourcesAccess || isRunning}
-                  onClick={handleExportZip}
-                  endIcon={<DownloadIcon />}
-                >
-                  {isRunning
-                    ? "Packaging..."
-                    : "Download valency.toml + LaTeX ZIP"}
-                </Button>
-                <Button
-                  secondary
-                  size="small"
-                  endIcon={<ContentCopyIcon />}
-                  onClick={() =>
-                    copyText("valency submit command", result.cli_command)
-                  }
-                >
-                  Copy Command
-                </Button>
-                <Button
-                  secondary
-                  size="small"
-                  endIcon={<ContentCopyIcon />}
-                  onClick={() => copyText("valency.toml", result.valency_toml)}
-                >
-                  Copy valency.toml
-                </Button>
               </Stack>
             </>
-          ) : (
-            <Alert severity="info">
-              Generate a draft in Step 1 first to submit or export a{" "}
-              <code>valency.toml</code> bundle, or record an existing Valency
-              Hub link below.
-            </Alert>
           )}
 
-          <Divider />
-
-          <Typography variant="subtitle2">
-            Post &amp; Record Astronomer&apos;s Telegram (ATel) on {sourceId}
-          </Typography>
-          <Typography variant="caption" color="text.secondary">
-            Copy the formatted HTML telegram, submit with your ATel credential
-            at{" "}
-            <Link
-              href="https://www.astronomerstelegram.org/?printform"
-              target="_blank"
-              rel="noopener noreferrer"
-            >
-              astronomerstelegram.org/?printform
-            </Link>
-            , then record the assigned ATel number below.
-          </Typography>
-          <Stack direction={{ xs: "column", sm: "row" }} spacing={1}>
-            {result?.atel && (
-              <Button
-                secondary
-                size="small"
-                endIcon={<ContentCopyIcon />}
-                onClick={() => copyText("ATel HTML", result.atel!.copy_text)}
-              >
-                Copy ATel ({result.atel.char_count}/{result.atel.max_chars})
-              </Button>
-            )}
-            <Button
-              secondary
-              size="small"
-              component="a"
-              href="https://www.astronomerstelegram.org/?printform"
-              target="_blank"
-              rel="noopener noreferrer"
-              endIcon={<OpenInNewIcon />}
-            >
-              Open ATel Form
-            </Button>
-            <TextField
-              size="small"
-              fullWidth
-              label="Published ATel Number or URL"
-              placeholder="e.g. 17123 or https://www.astronomerstelegram.org/?read=17123"
-              value={atelRef}
-              onChange={(e) => setAtelRef(e.target.value)}
-            />
-            <Button
-              secondary
-              disabled={!manageSourcesAccess || !atelRef.trim() || isRunning}
-              onClick={handleRecordAtel}
-            >
-              Record ATel
-            </Button>
-          </Stack>
-
-          <Divider />
-
-          <Typography variant="subtitle2">
-            Record Published Valency Hub Work on {sourceId}
-          </Typography>
-          <Stack direction={{ xs: "column", sm: "row" }} spacing={1}>
-            <TextField
-              size="small"
-              fullWidth
-              label="Valency Work ID, UUID, or URL"
-              placeholder="vlnc:W_v57sv5av_v1 or https://hub.valency.io/works/W_v57sv5av"
-              value={workRef}
-              onChange={(e) => setWorkRef(e.target.value)}
-            />
-            <Button
-              primary
-              disabled={!manageSourcesAccess || !workRef.trim() || isRecording}
-              onClick={handleRecordLink}
-            >
-              {isRecording ? "Saving..." : "Record Link"}
-            </Button>
-          </Stack>
-
-          {statusData?.publications && statusData.publications.length > 0 && (
-            <Box>
-              <Typography variant="subtitle2" sx={{ mb: 0.5 }}>
-                Recorded Valency Works &amp; Drafts
+          {publishedRefField && (
+            <Stack spacing={1}>
+              <Typography variant="subtitle2">
+                Record the published report on {sourceId}
               </Typography>
-              <Stack spacing={0.5}>
-                {statusData.publications.map((pub) => (
+              <Stack direction="row" spacing={1}>
+                <TextField
+                  size="small"
+                  fullWidth
+                  label={publishedRefField.label}
+                  placeholder={publishedRefField.placeholder}
+                  value={publishedRef}
+                  onChange={(e) => setPublishedRef(e.target.value)}
+                />
+                <Button
+                  secondary
+                  disabled={
+                    !manageSourcesAccess ||
+                    !publishedRef.trim() ||
+                    isRunning ||
+                    isRecording
+                  }
+                  onClick={handleRecord}
+                >
+                  Record
+                </Button>
+              </Stack>
+            </Stack>
+          )}
+
+          {reviewChannel === "valency" &&
+            (statusData?.publications?.length ?? 0) > 0 && (
+              <Stack spacing={1}>
+                <Typography variant="subtitle2">Recorded papers</Typography>
+                {(statusData?.publications ?? []).map((pub) => (
                   <Box
                     key={pub.work_id}
                     sx={{
                       display: "flex",
                       alignItems: "center",
+                      justifyContent: "space-between",
                       gap: 1,
-                      flexWrap: "wrap",
                     }}
                   >
-                    <Link
-                      href={pub.url}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                    >
-                      {pub.permalink_id}
-                    </Link>
-                    {pub.version && (
-                      <Chip
-                        size="small"
-                        color="primary"
-                        variant="outlined"
-                        label={`v${pub.version}`}
-                      />
-                    )}
-                    {pub.title && (
-                      <Typography variant="body2" color="text.secondary">
-                        — {pub.title}
+                    <Box>
+                      <Link
+                        href={pub.url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                      >
+                        {pub.title ?? pub.permalink_id}
+                      </Link>
+                      <Typography variant="body2">
+                        {[
+                          pub.title && pub.permalink_id,
+                          pub.version && `version ${pub.version}`,
+                          pub.status,
+                          pub.license,
+                        ]
+                          .filter(Boolean)
+                          .join(" · ")}
                       </Typography>
-                    )}
-                    {pub.status && (
-                      <Chip
-                        size="small"
-                        variant="outlined"
-                        label={pub.status}
-                      />
-                    )}
-                    {pub.license && <Chip size="small" label={pub.license} />}
+                    </Box>
                     {uuidRe.test(pub.work_id) && (
                       <Button
                         secondary
@@ -1601,7 +1499,7 @@ const ValencyPublish = ({
                           setTargetWorkId(pub.work_id);
                           setTab(0);
                           setFeedback(
-                            `Selected ${pub.permalink_id} as update target — generate a refreshed draft to submit v${(pub.version ?? 1) + 1}.`,
+                            `Generate a draft to submit version ${(pub.version ?? 1) + 1} of ${pub.permalink_id}.`,
                           );
                         }}
                       >
@@ -1611,8 +1509,7 @@ const ValencyPublish = ({
                   </Box>
                 ))}
               </Stack>
-            </Box>
-          )}
+            )}
         </Stack>
       )}
     </DialogContent>

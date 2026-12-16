@@ -11,6 +11,7 @@ import type {
   PublicationReviewChannel,
   PublicationReviewGate,
   PublicationReviewMode,
+  TnsAstroNotePayload,
 } from "./publicationReports";
 
 export type {
@@ -204,7 +205,13 @@ export interface ValencyDraftResponse {
   review?: PublicationReview | null;
   review_gate?: PublicationReviewGate | null;
   gcn_circular?: GcnCircularPayload | null;
+  tns_astronote?: TnsAstroNotePayload | null;
   atel?: AtelPayload | null;
+  recorded_astronote?: {
+    astronote_id: string;
+    url: string;
+    title?: string;
+  };
   recorded_atel?: {
     atel_id: number;
     atel_label: string;
@@ -265,6 +272,7 @@ export interface ValencyActionPayload {
     "auto" | "fast_transient" | "classification" | "followup";
   source_group?: string;
   fetch_live_tns_astronotes?: boolean;
+  astronote_ref?: string;
   atel_ref?: string;
   atel_wavebands?: string[];
   atel_subjects?: string[];
