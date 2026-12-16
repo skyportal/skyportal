@@ -125,6 +125,7 @@ import {
 import PhotometryPlot from "../plot/PhotometryPlot";
 import { DEFAULT_PLOT_AXES } from "../plot/plotAxes";
 import SpectraPlot from "../plot/SpectraPlot";
+import SpectraPlotSkeleton from "../plot/SpectraPlotSkeleton";
 import PhotometryMagsys from "../photometry/PhotometryMagsys";
 import SourcePublish from "./source_publish/SourcePublish";
 import ValencyPublish from "./source_publish/ValencyPublish";
@@ -994,7 +995,6 @@ const SourceContent = ({ source }: SourceContentProps) => {
                 onShowFollowup={() => setFollowupExpanded(true)}
                 readOnly={isReadOnly}
                 showPassed
-                showUnset
                 showTitle
               />
             )}
@@ -1583,9 +1583,15 @@ const SourceContent = ({ source }: SourceContentProps) => {
             <AccordionDetails className={classes.accordionPlot}>
               <Grid container id="spectroscopy-container">
                 <div className={classes.plotContainer}>
-                  {plottedSpectra.length === 0 && waitingForSpectra && (
-                    <CircularProgress color="secondary" />
-                  )}
+                  {plottedSpectra.length === 0 &&
+                    waitingForSpectra &&
+                    (source.spectrum_exists ? (
+                      <SpectraPlotSkeleton
+                        height={rightPanelVisible ? "55vh" : "70vh"}
+                      />
+                    ) : (
+                      <CircularProgress color="secondary" />
+                    ))}
                   {plottedSpectra.length === 0 &&
                     !waitingForSpectra &&
                     unsharedSpectraCount === 0 && (

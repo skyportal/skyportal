@@ -116,9 +116,6 @@ const Theme = ({ disableTransitions = false, children }: ThemeProps) => {
         dark: "#76aace",
         contrastText: "#fff",
       },
-      info: {
-        main: "#f1faee",
-      },
       warning: {
         main: "#fca311",
       },
