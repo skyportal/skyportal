@@ -2421,7 +2421,13 @@ const PhotometryPlot = ({
     : [];
 
   if (!(photometry && config && photStats)) {
-    return <PhotometryPlotSkeleton height={plotStyle?.height || "70vh"} />;
+    return (
+      <PhotometryPlotSkeleton
+        height={plotStyle?.height || "70vh"}
+        showRunFit={!isReadOnly}
+        showDuplicates={duplicateOptions?.length > 0}
+      />
+    );
   }
 
   // Traces hidden outright (visible: false) are off by a display setting
