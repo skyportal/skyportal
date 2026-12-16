@@ -10,6 +10,7 @@ import AddIcon from "@mui/icons-material/Add";
 import DeleteIcon from "@mui/icons-material/Delete";
 import EditIcon from "@mui/icons-material/Edit";
 import IconButton from "@mui/material/IconButton";
+import BugReportIcon from "@mui/icons-material/BugReport";
 import Tooltip from "@mui/material/Tooltip";
 import Dialog from "@mui/material/Dialog";
 import DialogContent from "@mui/material/DialogContent";
@@ -1037,8 +1038,7 @@ const SharingServicesPage = () => {
         <Box
           sx={{
             display: "flex",
-            flexDirection: "column",
-            alignItems: "flex-start",
+            alignItems: "center",
             gap: 0.5,
             overflowWrap: "anywhere",
           }}
@@ -1056,12 +1056,7 @@ const SharingServicesPage = () => {
               }
               placement="right"
             >
-              <Chip
-                size="small"
-                label="Testing"
-                color="warning"
-                variant="outlined"
-              />
+              <BugReportIcon sx={{ color: "orange" }} />
             </Tooltip>
           )}
         </Box>
