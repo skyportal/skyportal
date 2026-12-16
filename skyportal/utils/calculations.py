@@ -354,8 +354,14 @@ def get_rise_set_time(target, altitude=30 * u.degree, **kwargs):
     )
     set_time = observer.target_set_time(sunset, target, which="next", horizon=altitude)
 
-    # Check if the rise or set times are None (masked)
+    # Masked times: the target never crosses the altitude, it stays above or below it
     if rise_time.masked or set_time.masked:
+        if (
+            kwargs.get("night_only", False)
+            and np.all(rise_time.mask & set_time.mask)
+            and np.all(observer.target_is_up(sunset, target, horizon=altitude))
+        ):
+            return sunset, sunrise
         return None, None
 
     recalc = set_time < rise_time
@@ -454,15 +460,9 @@ def get_next_valid_observing_time(
         )
 
     if observe_at_optimal_airmass:
-        # Retrieve the real rise and set time to calculate the optimal airmass time
-        rise_time, set_time = get_rise_set_time(
-            target=target,
-            altitude=altitude_limit * u.degree,
-            observer=telescope.observer,
-            time=observing_time,
-            night_only=False,
+        optimal_airmass_time = telescope.observer.target_meridian_transit_time(
+            valid_rise_time, target, which="next"
         )
-        optimal_airmass_time = Time((rise_time.unix + set_time.unix) / 2, format="unix")
         if valid_rise_time < optimal_airmass_time < valid_set_time:
             valid_rise_time = optimal_airmass_time
 
