@@ -239,7 +239,10 @@ const FollowupRequestTable = ({
             editable={
               !!methodsImplemented.update && requestTypeOf(row) === "triggered"
             }
-            canTagPurpose={requestTypeOf(row) === "triggered"}
+            canTagPurpose={
+              requestTypeOf(row) === "triggered" &&
+              instrumentParams.formSchema?.properties?.purpose == null
+            }
             manualStatus={!!instrumentParams.manualStatus}
             refresh
             onEdit={setRequestIdToEdit}
