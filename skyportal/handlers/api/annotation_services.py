@@ -24,6 +24,7 @@ import pandas as pd
 import sqlalchemy as sa
 from astroquery.ipac.irsa import Irsa
 from astroquery.vizier import Vizier
+from astroquery.vizier import conf as vizier_conf
 from pydantic import BaseModel, ConfigDict
 from skyportal_py_models.annotations import (
     ALMAQueryBody,
@@ -673,12 +674,18 @@ class VizierQueryHandler(BaseHandler):
             catalog = body.catalog
             radius_arcsec = body.crossmatchRadius
             candidate_coord = SkyCoord(ra=obj.ra * u.deg, dec=obj.dec * u.deg)
+            # The mirror returns no rows, not an error, for large catalogs like GALEX.
+            server = (
+                "vizier.cfa.harvard.edu" if catalog == "VII/290" else vizier_conf.server
+            )
 
             await session.commit()
             try:
                 tl = await IOLoop.current().run_in_executor(
                     None,
-                    lambda: Vizier(columns=["*", "+_r"]).query_region(
+                    lambda: Vizier(
+                        columns=["*", "+_r"], vizier_server=server
+                    ).query_region(
                         coordinates=candidate_coord,
                         catalog=catalog,
                         radius=radius_arcsec * u.arcsec,
