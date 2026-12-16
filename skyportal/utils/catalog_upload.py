@@ -14,7 +14,7 @@ import sqlalchemy as sa
 from ..models import new_session
 from ..models.catalog_upload import catalog_upload_chunks as chunks
 from ..models.catalog_upload import catalog_uploads as uploads
-from .catalog_import import LeaseLost, import_simbad
+from .catalog_import import LeaseLost, import_points, import_simbad
 from .galaxy_catalog_import import import_galaxies
 
 log = logging.getLogger(__name__)
@@ -107,17 +107,30 @@ def load_upload(session, upload_id, manifest, progress, save_progress):
                 "rows_skipped": skipped,
                 "negative_redshifts": blueshifted,
             }
-        release = import_simbad(
-            session,
-            sources["basic"],
-            sources["ident"],
-            manifest["release"],
-            group_ids=groups,
-            allow_existing=False,
-            before_activation=verify,
-            progress=progress,
-            save_progress=save_progress,
-        )
+        options = {
+            "group_ids": groups,
+            "allow_existing": False,
+            "before_activation": verify,
+            "progress": progress,
+            "save_progress": save_progress,
+        }
+        if manifest["kind"] == "points":
+            release = import_points(
+                session,
+                sources["points"],
+                manifest["catalog_name"],
+                manifest["release"],
+                url=manifest.get("url"),
+                **options,
+            )
+        else:
+            release = import_simbad(
+                session,
+                sources["basic"],
+                sources["ident"],
+                manifest["release"],
+                **options,
+            )
         return {"rows_imported": release.entries_count}
 
 

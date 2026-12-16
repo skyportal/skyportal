@@ -1,9 +1,10 @@
 # Catalogs
 
 The Catalogs page searches locally available catalogs by object name or sky position.
-It includes Galaxy catalogs, catalogs with cone or ellipse footprints, and any imported
-SIMBAD release. Existing galaxy targeting, host associations, and footprint uploads use
-their original pages and API endpoints.
+It includes Galaxy catalogs, catalogs with cone or ellipse footprints, any imported
+SIMBAD release, and other point catalogs uploaded over HTTPS. Existing galaxy
+targeting, host associations, and footprint uploads use their original pages and
+API endpoints.
 
 ## Searching catalogs
 
@@ -27,12 +28,15 @@ calls use the same access checks through the `resolve_catalog_object` and
 Use [skyportal-catalogs](https://github.com/skyportal/skyportal-catalogs) to
 download and prepare upstream data, then upload it to a SkyPortal instance.
 The upload API requires a token with **System admin** access. It supports
-prepared Galaxy CSVs and a matched pair of SIMBAD CSV exports.
+prepared Galaxy CSVs, a matched pair of SIMBAD CSV exports, and point
+catalog CSVs.
 
 - `POST /api/catalogs/uploads` opens an upload from a manifest. A Galaxy
   manifest has `kind: "galaxy"`, `catalog_name`, and a `galaxies` file.
   A SIMBAD manifest has `kind: "simbad"`, `release`, and `basic` and
-  `ident` files. Each entry under `files` has a byte `size`, lowercase
+  `ident` files. A point catalog manifest has `kind: "points"`,
+  `catalog_name`, `release`, an optional `url` for the catalog's home page,
+  and a `points` file. Each entry under `files` has a byte `size`, lowercase
   hex `sha256`, and optional `encoding` (`identity` or `gzip`).
   `group_ids` optionally restricts access to a new catalog. Sending the
   same manifest as the same user returns the existing upload ID.
@@ -54,9 +58,15 @@ are stored in PostgreSQL so requests can resume across server workers and
 restarts. SkyPortal streams those bytes into the catalog loader, checks the
 manifest, and loads in committed batches. A Galaxy import fills a hidden
 catalog that takes its name only once every file checks out, and SIMBAD
-fills an inactive release that is activated at the same point. A load
-interrupted by a restart resumes from its last committed batch. The staging space contributes to database disk usage
+and point catalogs fill an inactive release that is activated at the same
+point. A load interrupted by a restart resumes from its last committed batch. The staging space contributes to database disk usage
 during a large load.
+
+A `points` CSV requires `name`, `ra`, and `dec` and also accepts
+`object_type` and `redshift`. Every row needs a position, and names must be
+unique because each name is also the entry's ID. Names resolve through
+`GET /api/catalogs/resolve`. A new release of the same catalog replaces the
+active one, and the catalog keeps the groups it was created with.
 
 ## Importing SIMBAD
 
