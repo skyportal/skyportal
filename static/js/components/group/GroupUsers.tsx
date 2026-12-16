@@ -162,14 +162,9 @@ const GroupUsers = ({ group, currentUser, isAdmin }: GroupUsersProps) => {
         columnBufferPx={3000}
         disableVirtualization
         showToolbar
-        slots={{
-          toolbar: () => (
-            <MembersToolbar
-              showBots={showBots}
-              setShowBots={setShowBots}
-              botCount={botCount}
-            />
-          ),
+        slots={{ toolbar: MembersToolbar }}
+        slotProps={{
+          toolbar: { showBots, setShowBots, botCount },
         }}
       />
     </Box>
