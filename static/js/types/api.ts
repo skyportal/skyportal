@@ -4740,7 +4740,9 @@ export interface paths {
         put?: never;
         /**
          * Post a classification
-         * @description <b>Permission(s) required:</b> <em>Classify (or System admin)</em><br><br>Post a classification
+         * @description <b>Permission(s) required:</b> <em>Classify (or System admin)</em><br><br>Post a classification. Unless it is a machine learning one, the open
+         *     follow-up requests and observing run assignments of the source tagged
+         *     for classification are withdrawn.
          */
         post: {
             parameters: {

@@ -7,7 +7,7 @@ import sqlalchemy as sa
 from astropy.time import Time
 
 from skyportal.models import FollowupRequest
-from skyportal.tests import api
+from skyportal.tests import api, retry_until
 
 from ....utils.naive_datetime import utcnow_naive
 
@@ -820,6 +820,85 @@ def test_infer_followup_purpose():
     assert infer_followup_purpose(None, {"purpose": "Follow-up"}) == "follow-up"
     assert infer_followup_purpose(None, {"purpose": "something else"}) is None
     assert infer_followup_purpose(None, {}) is None
+
+
+def test_classification_withdraws_what_was_waiting_for_it(
+    public_group_generic_allocation,
+    red_transients_run,
+    public_group,
+    public_source,
+    public_taxonomy,
+    upload_data_token,
+    classification_token,
+):
+    request_ids = {}
+    for purpose in ("classification", "follow-up"):
+        status, data = api(
+            "POST",
+            "followup_request",
+            data={
+                "allocation_id": public_group_generic_allocation.id,
+                "obj_id": public_source.id,
+                "purpose": purpose,
+                "payload": {
+                    "priority": 5,
+                    "start_date": "3010-09-01",
+                    "end_date": "3012-09-01",
+                    "observation_choices": ["sdssg"],
+                    "exposure_time": 300,
+                    "exposure_counts": 1,
+                    "maximum_airmass": 2,
+                    "minimum_lunar_distance": 30,
+                },
+            },
+            token=upload_data_token,
+        )
+        assert status == 200, data
+        request_ids[purpose] = data["data"]["id"]
+
+    status, data = api(
+        "POST",
+        "assignment",
+        data={
+            "obj_id": public_source.id,
+            "run_id": red_transients_run.id,
+            "priority": "3",
+            "purpose": "classification",
+        },
+        token=upload_data_token,
+    )
+    assert status == 200, data
+    assignment_id = data["data"]["id"]
+
+    def request_status(purpose):
+        status, data = api(
+            "GET", f"followup_request/{request_ids[purpose]}", token=upload_data_token
+        )
+        assert status == 200, data
+        return data["data"]["status"]
+
+    follow_up_status = request_status("follow-up")
+
+    status, data = api(
+        "POST",
+        "classification",
+        data={
+            "obj_id": public_source.id,
+            "taxonomy_id": public_taxonomy.id,
+            "classification": "Algol",
+            "group_ids": [public_group.id],
+        },
+        token=classification_token,
+    )
+    assert status == 200, data
+
+    def check_withdrawn():
+        assert request_status("classification") == "deleted"
+        status, _ = api("GET", f"assignment/{assignment_id}", token=upload_data_token)
+        assert status == 400
+
+    retry_until(check_withdrawn)
+    assert request_status("follow-up") == follow_up_status
 
 
 def test_followup_request_purpose_and_classification_queue(
