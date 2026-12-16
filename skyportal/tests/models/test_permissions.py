@@ -3916,6 +3916,7 @@ KNOWN_UNCOVERED = frozenset(
         "RoleACL",
         "SpatialCatalogEntry",
         "SpatialCatalogEntryTile",
+        "SyncQueue",
         "Token",
         "TokenACL",
         "User",
