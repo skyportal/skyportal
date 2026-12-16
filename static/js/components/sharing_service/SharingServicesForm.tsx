@@ -47,6 +47,7 @@ interface SharingServicesDialogProps {
   dialogOpen: boolean;
   setDialogOpen: (...a: any[]) => void;
   publicPage?: ReactNode;
+  report?: ReactNode;
 }
 
 const SharingServicesDialog = ({
@@ -54,9 +55,11 @@ const SharingServicesDialog = ({
   dialogOpen,
   setDialogOpen,
   publicPage,
+  report,
 }: SharingServicesDialogProps) => {
   const dispatch = useAppDispatch();
   const [tab, setTab] = useState(0);
+  const [reportOpened, setReportOpened] = useState(false);
   const [addSharingServiceSubmission] =
     useAddSharingServiceSubmissionMutation();
   // Skipped until the dialog opens: the response is the whole user table.
@@ -495,21 +498,30 @@ const SharingServicesDialog = ({
     <Dialog
       open={dialogOpen}
       onClose={() => setDialogOpen(false)}
+      keepMounted={reportOpened}
+      maxWidth={tab === 2 ? "md" : "sm"}
+      fullWidth={tab === 2}
       slotProps={{ transition: { onExited: () => setTab(0) } }}
     >
       {publicPage && (
         <Tabs
           value={tab}
-          onChange={(_, value) => setTab(value)}
+          onChange={(_, value) => {
+            setTab(value);
+            if (value === 2) setReportOpened(true);
+          }}
           sx={{ px: 3, borderBottom: 1, borderColor: "divider" }}
         >
           <Tab label="Services" />
           <Tab label="Public page" />
+          {report && <Tab label="Draft report" />}
         </Tabs>
       )}
-      {publicPage && tab === 1 ? (
-        publicPage
-      ) : (
+      {reportOpened && (
+        <Box sx={{ display: tab === 2 ? "contents" : "none" }}>{report}</Box>
+      )}
+      {tab === 1 && publicPage}
+      {tab === 0 && (
         <>
           <DialogTitle>
             <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
