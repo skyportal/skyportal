@@ -15,6 +15,7 @@ from skyportal_py_models.classifications import (
 )
 from sqlalchemy import func
 from sqlalchemy.orm import selectinload
+from tornado.ioloop import IOLoop
 
 from baselayer.app.access import auth_or_token, permissions
 from baselayer.app.env import load_env
@@ -42,6 +43,7 @@ from ...utils.sync_marker import (
     resolve_sync_bot_link,
 )
 from ..base import BaseHandler
+from .followup_request import withdraw_classified_requests
 from .source_labels import add_source_labels
 
 _, cfg = load_env()
@@ -188,7 +190,13 @@ async def post_classification(data, user_id, session):
 
 
 class ClassificationHandler(BaseHandler):
-    async def _queue_tns_classification_reports(self, classification_ids):
+    async def _process_new_classifications(self, classification_ids):
+        IOLoop.current().spawn_callback(
+            withdraw_classified_requests,
+            classification_ids,
+            self.associated_user_object.id,
+        )
+
         # A session of its own per classification, so a failure here neither
         # fails the request nor leaves its session unusable
         for classification_id in classification_ids:
@@ -327,7 +335,10 @@ class ClassificationHandler(BaseHandler):
         """
         ---
         summary: Post a classification
-        description: Post a classification
+        description: |
+          Post a classification. Unless it is a machine learning one, the open
+          follow-up requests and observing run assignments of the source tagged
+          for classification are withdrawn.
         tags:
           - classifications
         responses:
@@ -367,7 +378,7 @@ class ClassificationHandler(BaseHandler):
                     classification_ids.append(classification_id)
                     if item_data.get("sync_marker") is None:
                         locally_authored_ids.append(classification_id)
-                await self._queue_tns_classification_reports(locally_authored_ids)
+                await self._process_new_classifications(locally_authored_ids)
                 return self.success(data={"classification_ids": classification_ids})
             else:
                 data = body.model_dump(exclude_unset=True)
@@ -379,7 +390,7 @@ class ClassificationHandler(BaseHandler):
                 except Exception as e:
                     return self.error(f"Error posting classification: {str(e)}")
                 if data.get("sync_marker") is None:
-                    await self._queue_tns_classification_reports([classification_id])
+                    await self._process_new_classifications([classification_id])
                 return self.success(data={"classification_id": classification_id})
 
     @permissions(["Classify"])

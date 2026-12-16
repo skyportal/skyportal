@@ -775,6 +775,8 @@ class WENDELSTEINAPI(FollowUpAPI):
                 "title": "Purpose",
                 "type": "string",
                 "enum": ["Classification", "Follow-up"],
+                "description": "Classification requests are withdrawn once the"
+                " source is classified.",
             },
             "priority": {
                 "type": "number",

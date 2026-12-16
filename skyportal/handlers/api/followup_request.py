@@ -85,6 +85,7 @@ from ...models import (
     Source,
     Spectrum,
     User,
+    UserNotification,
     cosmo,
 )
 from ...models.schema import AssignmentSchema, FollowupRequestPost
@@ -1191,6 +1192,139 @@ def followup_status_reason_clause(reason):
     return FollowupRequest.status.regexp_match(rf"^\s*{escaped}(\s*$|:\s)")
 
 
+async def withdraw_classified_requests(classification_ids, user_id):
+    """Withdraw the follow-up requests and the observing run assignments that
+    were only waiting for these classifications.
+
+    One stays in place when its requester cannot see the classification, when
+    its instrument already took a spectrum of the source, or when the facility
+    cannot withdraw it.
+    """
+    withdrawable = {}
+    async with baselayer_models.async_plain_session_factory() as session:
+        classifications = await session.scalars(
+            sa.select(Classification).where(
+                Classification.id.in_(classification_ids),
+                Classification.ml.is_(False),
+                sa.or_(
+                    Classification.probability.is_(None),
+                    Classification.probability > 0,
+                ),
+            )
+        )
+        for classification in classifications.all():
+            for model, parent, is_open in (
+                (
+                    FollowupRequest,
+                    Allocation,
+                    sa.or_(
+                        followup_status_category_clause("pending"),
+                        followup_status_category_clause("submitted"),
+                    ),
+                ),
+                (
+                    ClassicalAssignment,
+                    ObservingRun,
+                    sa.and_(
+                        ClassicalAssignment.status == "pending",
+                        ObservingRun.calendar_date
+                        >= (utcnow_naive() - timedelta(days=1)).date(),
+                    ),
+                ),
+            ):
+                item_ids = await session.scalars(
+                    sa.select(model.id)
+                    .join(parent)
+                    .where(
+                        model.obj_id == classification.obj_id,
+                        model.purpose == "classification",
+                        model.created_at < classification.created_at,
+                        is_open,
+                        ~sa.exists().where(
+                            Spectrum.obj_id == model.obj_id,
+                            Spectrum.instrument_id == parent.instrument_id,
+                            Spectrum.created_at >= model.created_at,
+                        ),
+                    )
+                )
+                for item_id in item_ids:
+                    withdrawable.setdefault((model, item_id), classification)
+
+    flow = Flow()
+    for (model, item_id), classification in withdrawable.items():
+        is_assignment = model is ClassicalAssignment
+        try:
+            async with baselayer_models.async_plain_session_factory() as session:
+                item = await session.scalar(
+                    sa.select(model)
+                    .where(model.id == item_id)
+                    .options(
+                        selectinload(model.obj),
+                        selectinload(model.requester),
+                        selectinload(ClassicalAssignment.run).selectinload(
+                            ObservingRun.instrument
+                        )
+                        if is_assignment
+                        else selectinload(FollowupRequest.allocation).selectinload(
+                            Allocation.instrument
+                        ),
+                    )
+                )
+                if item is None or item.requester is None:
+                    continue
+                visible = await session.scalar(
+                    Classification.select(
+                        item.requester, columns=[Classification.id]
+                    ).where(Classification.id == classification.id)
+                )
+                if visible is None:
+                    continue
+
+                if is_assignment:
+                    await session.delete(item)
+                else:
+                    api = item.instrument.api_class
+                    if not api.implements()["delete"]:
+                        continue
+                    item.last_modified_by_id = user_id
+                    await session.flush()
+                    await api.delete(item, session)
+                    await session.commit()
+                    status = await session.scalar(
+                        sa.select(FollowupRequest.status).where(
+                            FollowupRequest.id == item_id
+                        )
+                    )
+                    if status not in (None, "deleted"):
+                        continue
+
+                session.add(
+                    UserNotification(
+                        user_id=item.requester_id,
+                        text=f"Your *{item.instrument.name}* "
+                        f"{'assignment' if is_assignment else 'request'} for "
+                        f"*{item.obj_id}* was withdrawn: it is now classified as "
+                        f"*{classification.classification}*",
+                        url=f"/source/{item.obj_id}",
+                    )
+                )
+                await session.commit()
+                flow.push(item.requester_id, "skyportal/FETCH_NOTIFICATIONS", {})
+                flow.push(
+                    "*",
+                    "skyportal/REFRESH_SOURCE",
+                    payload={"obj_key": item.obj.internal_key},
+                )
+                if is_assignment:
+                    flow.push(
+                        "*",
+                        "skyportal/REFRESH_OBSERVING_RUN",
+                        payload={"run_id": item.run_id},
+                    )
+        except Exception as e:
+            log(f"Could not withdraw {model.__name__} {item_id}: {e}")
+
+
 class FollowupRequestHandler(BaseHandler):
     @auth_or_token
     @format_doc(MAX_FOLLOWUP_REQUESTS=MAX_FOLLOWUP_REQUESTS)
@@ -1794,6 +1928,7 @@ class FollowupRequestHandler(BaseHandler):
                 return self.error("Cannot delete requests on this instrument.")
 
             followup_request.last_modified_by_id = self.associated_user_object.id
+            await session.flush()
 
             _req = followup_request
             _api = api

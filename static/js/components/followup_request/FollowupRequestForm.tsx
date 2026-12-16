@@ -7,6 +7,7 @@ import DialogActions from "@mui/material/DialogActions";
 import DialogContent from "@mui/material/DialogContent";
 import DialogTitle from "@mui/material/DialogTitle";
 import FormControl from "@mui/material/FormControl";
+import FormHelperText from "@mui/material/FormHelperText";
 import InputLabel from "@mui/material/InputLabel";
 import MenuItem from "@mui/material/MenuItem";
 import Select from "@mui/material/Select";
@@ -402,7 +403,7 @@ const FollowupRequestForm = ({
           display: "flex",
           flexWrap: "wrap",
           gap: 1,
-          alignItems: "center",
+          alignItems: "flex-start",
           justifyContent: "space-between",
         }}
       >
@@ -428,6 +429,11 @@ const FollowupRequestForm = ({
                 </MenuItem>
               ))}
             </Select>
+            {purpose === "classification" && (
+              <FormHelperText>
+                Withdrawn once the source is classified
+              </FormHelperText>
+            )}
           </FormControl>
         )}
         <Tooltip
@@ -451,6 +457,7 @@ const FollowupRequestForm = ({
             label="Validity Ranges"
             size="small"
             icon={<HelpOutlineIcon />}
+            sx={{ mt: 1 }}
           />
         </Tooltip>
       </Box>
