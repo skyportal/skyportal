@@ -165,13 +165,18 @@ const DecisionDialog = ({
   const [decide] = useDecideUserApplicationMutation();
   const myStreams = useGetStreamsQuery().data ?? [];
   const { publicGroupName } = (useGetConfigQuery().data as any) ?? {};
-  const myGroups = (useGetGroupsQuery().data?.user ?? []).filter(
+  const userGroups = useGetGroupsQuery().data?.user ?? [];
+  const myGroups = userGroups.filter(
     (group: any) => !group.single_user_group && group.name !== publicGroupName,
   );
+  const publicStreamIDs: number[] = groupStreams(
+    userGroups.find((group) => group.name === publicGroupName),
+  ).map((stream) => stream.id);
   const roles = useHasPermission("System admin")
     ? ROLES
     : ROLES.filter((option) => option !== "Super admin");
-  const [streamIDs, setStreamIDs] = useState<number[]>([]);
+  const [pickedStreamIDs, setPickedStreamIDs] = useState<number[] | null>(null);
+  const streamIDs = pickedStreamIDs ?? publicStreamIDs;
   const [groupIDs, setGroupIDs] = useState<number[]>([]);
   const [role, setRole] = useState<(typeof ROLES)[number]>("Full user");
   const [reason, setReason] = useState("");
@@ -184,7 +189,7 @@ const DecisionDialog = ({
   );
 
   const chooseStreams = (selected: number[]) => {
-    setStreamIDs(selected);
+    setPickedStreamIDs(selected);
     setGroupIDs((picked) =>
       picked.filter((id) =>
         groupStreams(myGroups.find((group: any) => group.id === id)).every(
@@ -281,7 +286,7 @@ const DecisionDialog = ({
               <DialogContentText variant="body2">
                 {`An invitation will be emailed to ${application.contact_email}. You can only grant streams you have yourself, and groups you belong to that those streams cover.`}
                 {publicGroupName &&
-                  ` They also join ${publicGroupName} by default.`}
+                  ` They always join ${publicGroupName} and get its streams.`}
               </DialogContentText>
             </>
           ) : (
