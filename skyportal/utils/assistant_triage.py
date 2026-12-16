@@ -39,6 +39,7 @@ log = make_log("assistant_triage")
 
 SKYBOT_USERNAME = "skybot"
 REPEAT_WINDOW = timedelta(hours=6)
+SAME_RESULT_WINDOW = timedelta(days=7)
 
 # Appended to every query run so the answer ends with a machine-readable urgency
 # marker; the assistant service posts the comment either way but only notifies
@@ -158,7 +159,7 @@ async def enqueue_query_run(session, analysis, queries) -> int | None:
     for query in queries:
         if await _query_members_have_access(
             session, query, skybot.id
-        ) and not await _nothing_new(session, query, analysis.obj_id):
+        ) and not await _nothing_new(session, query, analysis):
             runnable.append(query)
     if not runnable:
         return None
@@ -194,14 +195,33 @@ async def _query_bot(session):
     )
 
 
-async def _nothing_new(session, query, obj_id):
-    """Whether this query triaged this object lately, with no photometry since."""
+async def _nothing_new(session, query, analysis):
+    """Whether this query triaged this object lately, with no photometry since or
+    with the same FLARE detections and verdict."""
+    obj_id = analysis.obj_id
+    channel = AssistantMessage.channel == f"query:{query.id}:{obj_id}"
     last = await session.scalar(
-        sa.select(sa.func.max(AssistantMessage.created_at)).where(
-            AssistantMessage.channel == f"query:{query.id}:{obj_id}"
-        )
+        sa.select(sa.func.max(AssistantMessage.created_at)).where(channel)
     )
-    if last is None or last < utcnow_naive() - REPEAT_WINDOW:
+    now = utcnow_naive()
+    if last is None or last < now - SAME_RESULT_WINDOW:
+        return False
+    flare = flare_result(
+        {"data": {"results": {"data": analysis.serialize_results_data()}}}
+    )
+    if flare is not None and flare.get("n_detections") is not None:
+        answer = await session.scalar(
+            sa.select(AssistantMessage.text)
+            .where(channel, AssistantMessage.system.is_(True))
+            .order_by(AssistantMessage.id.desc())
+            .limit(1)
+        )
+        if {_detections_fact(flare), _verdict_fact(flare)} <= {
+            line.removeprefix("- ") for line in (answer or "").splitlines()
+        }:
+            log(f"query {query.id} triaged {obj_id} at {last} with the same result")
+            return True
+    if last < now - REPEAT_WINDOW:
         return False
     newer = await session.scalar(
         sa.select(Photometry.id)
@@ -265,7 +285,6 @@ async def task_message(
     )
 
 
-HOST_CATALOGS = ("LSDR9", "LSDR10", "NED", "DESI_DR1", "AllWISE", "Gaia_DR4", "LSPSC")
 CROSSMATCH_RADIUS_ARCSEC = 10.0
 
 FACTS_PROMPT = (
@@ -319,6 +338,20 @@ def _positive(value):
     return value if value is not None and value > 0 else None
 
 
+def _detections_fact(flare):
+    return (
+        f"FLARE used {flare['n_detections']} detections over "
+        f"{flare.get('span_days') or 0:.1f} d."
+    )
+
+
+def _verdict_fact(flare):
+    triage = flare.get("triage") or {}
+    return (
+        f"FLARE verdict: {triage.get('verdict')} (priority {triage.get('priority')})."
+    )
+
+
 def _classification_facts(flare):
     c = flare.get("classification") or {}
     probabilities = sorted(
@@ -344,10 +377,7 @@ def _classification_facts(flare):
         )
     )
     if flare.get("n_detections") is not None:
-        facts.append(
-            f"FLARE used {flare['n_detections']} detections over "
-            f"{flare.get('span_days') or 0:.1f} d."
-        )
+        facts.append(_detections_fact(flare))
     anomaly = c.get("anomaly") or {}
     if anomaly:
         alarms = anomaly.get("alarms") or {}
@@ -366,10 +396,7 @@ def _classification_facts(flare):
                 "percentile of the stream (a model score, not a physical energy)"
             )
         facts.append(f"Anomaly: {alarm}.")
-    triage = flare.get("triage") or {}
-    facts.append(
-        f"FLARE verdict: {triage.get('verdict')} (priority {triage.get('priority')})."
-    )
+    facts.append(_verdict_fact(flare))
     return facts
 
 
@@ -455,7 +482,11 @@ def _host_facts(flare, source, catalogs, peak_mag):
         sep, galaxy = _nearest(
             [g for g in legacy if g.get("objtype") not in (None, "PSF", "DUP")], source
         )
-        if galaxy is None:
+        if not legacy:
+            facts.append(
+                f"Legacy Survey: no entry within {radius}, possibly not covered."
+            )
+        elif galaxy is None:
             facts.append(f"Legacy Survey: no galaxy within {radius}.")
         else:
             line = f'Nearest Legacy Survey galaxy: {sep:.2f}" away (type {galaxy["objtype"]}'
@@ -525,6 +556,26 @@ def _host_facts(flare, source, catalogs, peak_mag):
     return facts
 
 
+def _known_transient_facts(source, catalogs):
+    own_name = (source.get("tns_name") or "").split(" ")[-1]
+    others = []
+    for entry in (catalogs or {}).get("TNS") or []:
+        if entry.get("name") == own_name or source.get("id") in (
+            entry.get("internal_names") or []
+        ):
+            continue
+        sep, _ = _nearest([entry], source)
+        if sep is not None:
+            others.append((sep, entry))
+    return [
+        f'Another transient reported to TNS {sep:.2f}" away: '
+        f"{entry.get('name_prefix') or 'AT'} {entry.get('name')} "
+        f"({entry.get('type') or 'unclassified'}), "
+        f"discovered {str(entry.get('discovery_date'))[:10]}."
+        for sep, entry in sorted(others, key=lambda pair: pair[0])[:3]
+    ]
+
+
 def _other_classifier_facts(classifications):
     latest = {}
     for c in classifications or []:
@@ -583,6 +634,7 @@ def triage_facts(flare, source, light_curve, catalogs, classifications):
         _classification_facts(flare)
         + _light_curve_facts(light_curve)
         + _host_facts(flare, source or {}, catalogs, min(peaks, default=None))
+        + _known_transient_facts(source or {}, catalogs)
         + _other_classifier_facts(classifications)
         + _non_ml_classification_facts(classifications)
         + _spectrum_facts(source or {})

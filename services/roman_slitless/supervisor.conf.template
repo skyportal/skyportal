@@ -1,0 +1,7 @@
+{% if roman_slitless.enabled %}
+[program:roman_slitless]
+command=/usr/bin/env python services/roman_slitless/roman_slitless.py %(ENV_FLAGS)s
+environment=PYTHONPATH=".",PYTHONUNBUFFERED="1"
+stdout_logfile=log/roman_slitless.log
+redirect_stderr=true
+{% endif %}

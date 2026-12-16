@@ -81,7 +81,7 @@ The same submission's Hermes, TROVE and MPC statuses come with it.
 
 ## Broker filters
 
-Ten tools cover a filter from nothing to running on the live alert stream, so
+Eleven tools cover a filter from nothing to running on the live alert stream, so
 an assistant can build one from a description of what the user wants to catch.
 
 | Tool                              | Purpose                                                              |
@@ -96,6 +96,7 @@ an assistant can build one from a description of what the user wants to catch.
 | `activate_broker_filter_version`  | Make a version the one the broker runs                               |
 | `get_broker_filter`               | Read a filter: its versions, which is active, its auto-save settings |
 | `diff_broker_filter_versions`     | Unified diff of two versions' pipelines                              |
+| `get_filter_candidates`           | The candidates a running filter created, with when each one passed   |
 
 Three things about this sequence are not visible from the schemas, so they are
 also stated in the server's `instructions`:

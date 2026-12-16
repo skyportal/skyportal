@@ -853,7 +853,7 @@ app:
         lg: [7, 6, 5, 3]
         md: [5, 9, 5, 3]
         sm: [0, 14, 6, 2]
-        xs: [0, 24, 4, 2]
+        xs: [0, 21, 4, 2]
 
     SourceCounts:
       props:
@@ -914,7 +914,7 @@ app:
         xlg: [5, 3, 6, 3]
         lg: [4, 3, 4, 3]
         md: [0, 6, 5, 3]
-        sm: [0, 11, 3, 3]
+        sm: [0, 11, 6, 3]
         xs: [0, 18, 4, 3]
 
     PaperCorner:
@@ -922,11 +922,11 @@ app:
       resizeable: true
       minW: 2
       layouts:
-        xlg: [0, 12, 8, 3]
-        lg: [0, 12, 6, 3]
-        md: [0, 15, 5, 3]
-        sm: [0, 19, 6, 3]
-        xs: [0, 29, 4, 3]
+        xlg: [0, 6, 10, 3]
+        lg: [0, 6, 7, 3]
+        md: [0, 9, 5, 3]
+        sm: [0, 16, 6, 3]
+        xs: [0, 23, 4, 3]
 
     # Use linkToGroupSources: true in props to link to the group sources page instead.
     GroupList:
@@ -1585,6 +1585,27 @@ mast:
   hst_instruments: [STIS, COS]
   group_ids: [] # groups the spectra are shared with
   bot_user_id: # user recorded as the spectra owner
+
+roman_slitless:
+  enabled: False # extracts new Roman WFI prism and grism spectra of saved sources from MAST
+  interval_seconds: 3600
+  look_back_days: 60 # exposures observed in this window; MAST may publish them weeks later
+  # analysis_service: start the roman_slitless analysis service of osg-skyportal-plugin.
+  # command: run that plugin's roman_slitless_wrapper.py here, in a directory holding
+  # inputs.json, e.g. "apptainer exec <image> python /path/to/roman_slitless_wrapper.py".
+  runner: analysis_service
+  analysis_service_id:
+  command:
+  command_timeout_seconds: 1800
+  watch_group_ids: [] # sources saved to these groups; empty watches every saved source
+  detection_window_days: [-30, 365] # exposure time relative to the source's first detection
+  max_objs_per_pass: 20
+  max_attempts: 3 # for exposures MAST could not serve
+  group_ids: [] # groups the spectra and comments are shared with
+  bot_user_id: # user recorded as the spectra and comment owner
+  instrument_id: # defaults to the instrument named ROMAN
+  exclude_mjd_ranges: # exposures with a known bad L2 WCS
+    - [61304.37, 61304.41] # program 1022 visit, WCS off by about 195"
 
 # JPL Scout NEO Target-of-Opportunity candidates, published by
 # lsst-sssc/scout-alert-bridge. Leave `topic` unset to disable the service.

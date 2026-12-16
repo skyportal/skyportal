@@ -123,6 +123,7 @@ import {
 } from "../../ducks/source";
 
 import PhotometryPlot from "../plot/PhotometryPlot";
+import { DEFAULT_PLOT_AXES } from "../plot/plotAxes";
 import SpectraPlot from "../plot/SpectraPlot";
 import PhotometryMagsys from "../photometry/PhotometryMagsys";
 import SourcePublish from "./source_publish/SourcePublish";
@@ -421,6 +422,8 @@ const SourceContent = ({ source }: SourceContentProps) => {
     useState<any>(null);
   const [confirmSourceDuplicate] = useConfirmSourceDuplicateMutation();
   const [sendToDialogOpen, setSendToDialogOpen] = useState(false);
+  // One set of log/T0 axis switches for the photometry plot and X-ray panel.
+  const plotAxes = useState(DEFAULT_PLOT_AXES);
 
   // Needed for buttons that open popover menus, indicates where the popover should be anchored
   // (where it will appear on the screen)
@@ -868,18 +871,6 @@ const SourceContent = ({ source }: SourceContentProps) => {
               </Box>
             )}
             <SourceCoordinates source={sourceWithPosition} />
-            {source.groups?.length > 0 && (
-              <AllocationTriggers
-                key={source.id}
-                sourceId={source.id}
-                followupRequests={source.followup_requests}
-                onShowFollowup={() => setFollowupExpanded(true)}
-                readOnly={isReadOnly}
-                showPassed
-                showUnset
-                showTitle
-              />
-            )}
             <Box
               sx={{
                 display: "flex",
@@ -995,6 +986,18 @@ const SourceContent = ({ source }: SourceContentProps) => {
               </Box>
             </Box>
             <SourceOrigin source={source} readOnly={isReadOnly} />
+            {source.groups?.length > 0 && (
+              <AllocationTriggers
+                key={source.id}
+                sourceId={source.id}
+                followupRequests={source.followup_requests}
+                onShowFollowup={() => setFollowupExpanded(true)}
+                readOnly={isReadOnly}
+                showPassed
+                showUnset
+                showTitle
+              />
+            )}
             <SourceHost
               source={source}
               brokerHosts={brokerHosts}
@@ -1497,6 +1500,7 @@ const SourceContent = ({ source }: SourceContentProps) => {
                       }}
                       mode={downMd ? "mobile" : "desktop"}
                       t0={source.t0}
+                      axes={plotAxes}
                       showExtinctionCorrection={showExtinctionCorrection}
                       is_roid={source.is_roid}
                     />
@@ -1544,6 +1548,8 @@ const SourceContent = ({ source }: SourceContentProps) => {
               sourceId={source.id}
               datasets={xrayDatasets}
               canUpload={canUploadXray}
+              t0={source.t0}
+              axes={plotAxes}
             />
           </Grid>
         )}

@@ -43097,6 +43097,64 @@ export interface components {
             message?: string;
             data?: components["schemas"]["RoleNoID"][];
         };
+        RomanSlitlessExposure: {
+            /** @description MAST obs_id of the L2 exposure. */
+            obs_id: string;
+            obj_id: string;
+            /** @description PRISM or GRISM. */
+            element: string;
+            /** @description Mid-exposure MJD. */
+            mjd: number;
+            /** @enum {string} */
+            status?: "pending" | "queued" | "posted" | "refused" | "failed" | "no_spectrum";
+            /** @description Why it was refused or failed. */
+            message?: string | null;
+            attempts?: number;
+            analysis_id?: number | null;
+            spectrum_id?: number | null;
+            /** @description Unique object identifier. */
+            id?: number;
+        };
+        SingleRomanSlitlessExposure: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["RomanSlitlessExposure"];
+        };
+        ArrayOfRomanSlitlessExposures: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["RomanSlitlessExposure"][];
+        };
+        RomanSlitlessExposureNoID: {
+            /** @description MAST obs_id of the L2 exposure. */
+            obs_id: string;
+            obj_id: string;
+            /** @description PRISM or GRISM. */
+            element: string;
+            /** @description Mid-exposure MJD. */
+            mjd: number;
+            /** @enum {string} */
+            status?: "pending" | "queued" | "posted" | "refused" | "failed" | "no_spectrum";
+            /** @description Why it was refused or failed. */
+            message?: string | null;
+            attempts?: number;
+            analysis_id?: number | null;
+            spectrum_id?: number | null;
+        };
+        SingleRomanSlitlessExposureNoID: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["RomanSlitlessExposureNoID"];
+        };
+        ArrayOfRomanSlitlessExposureNoIDs: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["RomanSlitlessExposureNoID"][];
+        };
         ScanReport: {
             /** @description The User that created this report */
             readonly author?: components["schemas"]["User"];
@@ -45575,7 +45633,7 @@ export interface components {
             nickname?: string | null;
             /** @description Longer description of the team. */
             description?: string | null;
-            /** @description Hex color used to theme the app banner when this team is active. */
+            /** @description Hex color of the team switcher button when this team is active. */
             primary_color?: string | null;
             /** @description Hex accent color for this team's theme. */
             secondary_color?: string | null;
@@ -45608,7 +45666,7 @@ export interface components {
             nickname?: string | null;
             /** @description Longer description of the team. */
             description?: string | null;
-            /** @description Hex color used to theme the app banner when this team is active. */
+            /** @description Hex color of the team switcher button when this team is active. */
             primary_color?: string | null;
             /** @description Hex accent color for this team's theme. */
             secondary_color?: string | null;

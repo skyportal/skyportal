@@ -15,7 +15,7 @@ export const similarityApi = skyportalApi.injectEndpoints({
       { objId: string; topK?: number }
     >({
       query: ({ objId, topK = 10 }) =>
-        `api/sources/${encodeURIComponent(objId)}/similar?topK=${topK}`,
+        `api/sources/${objId}/similar?topK=${topK}`,
       extraOptions: { suppressErrorNotification: true },
     }),
     getSimilarityVetting: build.query<

@@ -293,6 +293,21 @@ def track_known_object_check(broker):
     models.DBSession.commit()
 
 
+@pytest.fixture
+def roman_slitless_exposure(public_source):
+    exposure = models.RomanSlitlessExposure(
+        obs_id="r0102206124001002001_0001_wfi04_prism",
+        obj_id=public_source.id,
+        element="PRISM",
+        mjd=61318.1654,
+    )
+    models.DBSession.add(exposure)
+    models.DBSession.commit()
+    yield exposure
+    models.DBSession.delete(exposure)
+    models.DBSession.commit()
+
+
 FIXTURE_MODEL = {
     "public_campaign_plan": "CampaignPlan",
     "public_campaign": "Campaign",
@@ -300,6 +315,7 @@ FIXTURE_MODEL = {
     "site_announcement": "SiteAnnouncement",
     "site_announcement_email": "SiteAnnouncementEmail",
     "track_known_object_check": "TrackKnownObjectCheck",
+    "roman_slitless_exposure": "RomanSlitlessExposure",
     "broker": "Broker",
     "deployment": "Deployment",
     "instance_manager": "InstanceManager",
@@ -505,6 +521,13 @@ CASES = [
     ("user", "track_known_object_check", "update", False),
     ("user", "track_known_object_check", "delete", False),
     ("super_admin_user", "track_known_object_check", "read", True),
+    ("user", "roman_slitless_exposure", "create", False),
+    ("user", "roman_slitless_exposure", "read", False),
+    ("user", "roman_slitless_exposure", "update", False),
+    ("user", "roman_slitless_exposure", "delete", False),
+    ("group_admin_user", "roman_slitless_exposure", "read", False),
+    ("super_admin_user", "roman_slitless_exposure", "read", True),
+    ("super_admin_user", "roman_slitless_exposure", "update", True),
     # --- Broker  (broker): read public, create/update/delete sysadmin-only ---
     ("user", "broker", "create", False),
     ("user", "broker", "read", True),
