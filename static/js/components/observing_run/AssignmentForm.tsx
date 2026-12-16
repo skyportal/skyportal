@@ -5,6 +5,7 @@ import Select from "@mui/material/Select";
 import InputLabel from "@mui/material/InputLabel";
 import TextField from "@mui/material/TextField";
 import FormControl from "@mui/material/FormControl";
+import FormHelperText from "@mui/material/FormHelperText";
 import MenuItem from "@mui/material/MenuItem";
 import Box from "@mui/material/Box";
 import MuiLink from "@mui/material/Link";
@@ -103,7 +104,7 @@ const AssignmentForm = ({
             md: "minmax(0, 3fr) 7rem 10rem minmax(0, 2fr) auto",
           },
           gap: 1.5,
-          alignItems: "center",
+          alignItems: "start",
           pt: 1,
         }}
       >
@@ -185,21 +186,28 @@ const AssignmentForm = ({
             name="purpose"
             control={control}
             render={({ field: { onChange, value } }) => (
-              <Select
-                labelId="purposeSelect"
-                label="Purpose"
-                onChange={onChange}
-                value={value}
-                size="small"
-                data-testid="assignmentPurposeSelect"
-              >
-                <MenuItem value="">None</MenuItem>
-                {ASSIGNMENT_PURPOSES.map(({ value: purpose, label }) => (
-                  <MenuItem value={purpose} key={purpose}>
-                    {label}
-                  </MenuItem>
-                ))}
-              </Select>
+              <>
+                <Select
+                  labelId="purposeSelect"
+                  label="Purpose"
+                  onChange={onChange}
+                  value={value}
+                  size="small"
+                  data-testid="assignmentPurposeSelect"
+                >
+                  <MenuItem value="">None</MenuItem>
+                  {ASSIGNMENT_PURPOSES.map(({ value: purpose, label }) => (
+                    <MenuItem value={purpose} key={purpose}>
+                      {label}
+                    </MenuItem>
+                  ))}
+                </Select>
+                {value === "classification" && (
+                  <FormHelperText>
+                    Withdrawn once the source is classified
+                  </FormHelperText>
+                )}
+              </>
             )}
           />
         </FormControl>

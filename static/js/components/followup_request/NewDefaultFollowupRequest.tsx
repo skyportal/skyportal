@@ -2,6 +2,7 @@ import { useState } from "react";
 import Box from "@mui/material/Box";
 import CircularProgress from "@mui/material/CircularProgress";
 import FormControl from "@mui/material/FormControl";
+import FormHelperText from "@mui/material/FormHelperText";
 import InputLabel from "@mui/material/InputLabel";
 import MenuItem from "@mui/material/MenuItem";
 import Select from "@mui/material/Select";
@@ -125,6 +126,11 @@ const NewDefaultFollowupRequest = () => {
               </MenuItem>
             ))}
           </Select>
+          {purpose === "classification" && (
+            <FormHelperText>
+              Withdrawn once the source is classified
+            </FormHelperText>
+          )}
         </FormControl>
       )}
       <Form
