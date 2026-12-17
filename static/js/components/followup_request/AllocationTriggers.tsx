@@ -41,9 +41,12 @@ import FieldLabel from "../source/FieldLabel";
 import { emptyChipSx } from "../source/EditDialog";
 import {
   allocationTriggerState,
+  assignmentTriggerRuns,
   followupTriggerCounts,
   sortInstrumentNames,
   type FollowupTriggerRequest,
+  type TriggerAssignment,
+  type TriggerSpectrum,
 } from "./allocationTriggerState";
 
 const STATE_LABELS: Record<string, string> = {
@@ -110,6 +113,8 @@ interface AllocationTriggersProps {
   gcnEvent?: any;
   sourceId?: string;
   followupRequests?: FollowupTriggerRequest[];
+  assignments?: TriggerAssignment[];
+  spectra?: TriggerSpectrum[];
   onShowFollowup?: () => void;
   readOnly?: boolean;
   showTriggered?: boolean;
@@ -122,6 +127,8 @@ const AllocationTriggers = ({
   gcnEvent,
   sourceId,
   followupRequests = [],
+  assignments = [],
+  spectra = [],
   onShowFollowup,
   readOnly = false,
   showTriggered = true,
@@ -178,7 +185,7 @@ const AllocationTriggers = ({
   const triggers = sourceId
     ? (sourceTriggers ?? [])
     : (gcnEvent?.gcn_triggers ?? []);
-  const counts = followupTriggerCounts(followupRequests);
+  const counts = followupTriggerCounts(followupRequests, spectra);
   const instruments_triggered: Record<string, any> = {};
 
   instrumentList.forEach((instrument: any) => {
@@ -229,6 +236,33 @@ const AllocationTriggers = ({
       });
     }
   });
+
+  // Observing runs have no allocation, so their rows carry no manual flag.
+  assignmentTriggerRuns(sourceId ? assignments : [], spectra).forEach(
+    (runs, instrumentId) => {
+      const name = instNameLookUp[instrumentId];
+      if (!name) return;
+      if (instruments_triggered[name] === undefined) {
+        instruments_triggered[name] = {
+          triggered: "not_set",
+          allocation_triggered: [],
+        };
+      }
+      const instrumentTrigger = instruments_triggered[name];
+      instrumentTrigger.triggered = ["not_set", "triggered"].includes(
+        instrumentTrigger.triggered,
+      )
+        ? "triggered"
+        : "mixed";
+      runs.forEach(({ run, count }) =>
+        instrumentTrigger.allocation_triggered.push({
+          triggered: "triggered",
+          run,
+          assignmentCount: count,
+        }),
+      );
+    },
+  );
 
   // now, bassed on the showTriggered, showPassed, and showUnset props, filter out the instruments_triggered object
   const filtered_instruments_triggered: Record<string, any> = {};
@@ -309,6 +343,22 @@ const AllocationTriggers = ({
       instruments_triggered[selectedInstrument]?.allocation_triggered) ||
     [];
 
+  const followupLink = (text: string) => (
+    <Link
+      sx={{ display: "block" }}
+      variant="caption"
+      href="#followup-header"
+      onClick={() => {
+        setSelectedInstrument(null);
+        onShowFollowup?.();
+      }}
+    >
+      {text}
+    </Link>
+  );
+  const hasRunRows = selectedAllocations.some((row: any) => row.run);
+  const hasAllocationRows = selectedAllocations.some((row: any) => !row.run);
+
   const content = (
     <>
       <Box
@@ -382,13 +432,53 @@ const AllocationTriggers = ({
           <Table size="small" sx={tableSx}>
             <TableHead>
               <TableRow>
-                <TableCell>Allocation</TableCell>
+                <TableCell>
+                  {hasRunRows
+                    ? hasAllocationRows
+                      ? "Allocation or observing run"
+                      : "Observing run"
+                    : "Allocation"}
+                </TableCell>
                 <TableCell>State</TableCell>
-                {permission && <TableCell align="right">Set to</TableCell>}
+                {permission && hasAllocationRows && (
+                  <TableCell align="right">Set to</TableCell>
+                )}
               </TableRow>
             </TableHead>
             <TableBody>
               {selectedAllocations.map((allocationTrigger: any) => {
+                if (allocationTrigger.run) {
+                  const { run, assignmentCount } = allocationTrigger;
+                  return (
+                    <TableRow key={`run-${run.id}`}>
+                      <TableCell>
+                        <Typography variant="body2" sx={{ fontWeight: 500 }}>
+                          Observing run {run.calendar_date}
+                        </Typography>
+                        {run.pi && (
+                          <Typography
+                            variant="caption"
+                            component="div"
+                            color="text.secondary"
+                          >
+                            PI: {run.pi}
+                          </Typography>
+                        )}
+                      </TableCell>
+                      <TableCell>
+                        <StateChip
+                          state="triggered"
+                          label={STATE_LABELS["triggered"]}
+                          id={`run-${run.id}_current`}
+                        />
+                        {followupLink(
+                          `${assignmentCount} ${assignmentCount === 1 ? "assignment" : "assignments"}`,
+                        )}
+                      </TableCell>
+                      {permission && hasAllocationRows && <TableCell />}
+                    </TableRow>
+                  );
+                }
                 const { allocation, followupCount, hasManualFlag } =
                   allocationTrigger;
                 const stateOptions = STATE_OPTIONS.filter(({ state }) =>
@@ -418,20 +508,10 @@ const AllocationTriggers = ({
                         label={STATE_LABELS[allocationTrigger.triggered]}
                         id={`${allocation?.id}_current`}
                       />
-                      {followupCount > 0 && (
-                        <Link
-                          sx={{ display: "block" }}
-                          variant="caption"
-                          href="#followup-header"
-                          onClick={() => {
-                            setSelectedInstrument(null);
-                            onShowFollowup?.();
-                          }}
-                        >
-                          {followupCount} follow-up{" "}
-                          {followupCount === 1 ? "request" : "requests"}
-                        </Link>
-                      )}
+                      {followupCount > 0 &&
+                        followupLink(
+                          `${followupCount} follow-up ${followupCount === 1 ? "request" : "requests"}`,
+                        )}
                     </TableCell>
                     {permission && (
                       <TableCell>
