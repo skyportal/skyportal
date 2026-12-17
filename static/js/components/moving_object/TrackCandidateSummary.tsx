@@ -141,6 +141,7 @@ const TrackCandidateSummary = ({
       {showId && <Chip size="small" label={track.id} />}
       <Chip
         size="small"
+        color={track.detections.length ? "default" : "warning"}
         label={
           nOther
             ? `${track.detections.length} ${survey} + ${nOther} from other surveys`
@@ -240,7 +241,11 @@ const TrackCandidateSummary = ({
         />
       )}
       <KnownObjectChip verdict={known} checking={checking} />
-      <Button size="small" onClick={openVetting}>
+      <Button
+        size="small"
+        onClick={openVetting}
+        disabled={!track.detections.length}
+      >
         Vet cutouts
       </Button>
 

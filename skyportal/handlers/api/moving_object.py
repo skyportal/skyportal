@@ -514,7 +514,11 @@ class MovingObjectTrackKnownHandler(BaseHandler):
             except Exception as e:
                 return self.error(f"Error fetching track from {broker.name}: {e}")
             if not track["detections"]:
-                return self.error(f"No detection of {track_id} is visible to you.")
+                return self.error(
+                    f"Your streams do not cover the {body.survey} detections of {track_id}."
+                    if track["members_withheld"]
+                    else f"{track_id} has no {body.survey} detection."
+                )
             check = await known_object_check(
                 self.current_user, broker, track["detections"], body.survey, session
             )
