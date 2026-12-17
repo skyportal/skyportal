@@ -16,6 +16,7 @@ from baselayer.app.env import load_env
 from baselayer.log import make_log
 
 from ..models import Instrument
+from .cache import Cache, cache_folder
 from .calculations import great_circle_distance
 from .parse import is_null
 from .spectrum_pointing import pointing_offset
@@ -32,10 +33,16 @@ tns_url_dict = {
     "report": "api/set/bulk-report",
     "file_upload": "api/set/file-upload",
     "report_reply": "api/get/bulk-report-reply",
+    "values": "api/get/values",
     "groups": "groups",
 }
 
 log = make_log("tns_utils")
+
+tns_values_cache = Cache(
+    cache_dir=f"{cache_folder}/tns_values",
+    max_age=cfg.get("app.tns.values_cache_hours", 24) * 3600,
+)
 
 # IDs here: https://www.wis-tns.org/api/values
 
@@ -444,6 +451,43 @@ def _tns_request(
         )
         time.sleep(retry_delay)
     return r
+
+
+def get_tns_values(refresh_cache=False):
+    """Return the TNS lists of groups, instruments, filters and object types, keyed by TNS ID."""
+    cached = None if refresh_cache else tns_values_cache["values"]
+    if cached is not None:
+        return json.loads(cached.read_bytes())
+
+    r = requests.post(
+        get_tns_url("values"),
+        headers=get_tns_headers(cfg["app.tns.bot_id"], cfg["app.tns.bot_name"]),
+        data={"api_key": cfg["app.tns.api_key"]},
+        timeout=30,
+    )
+    r.raise_for_status()
+    data = r.json()["data"]
+    values = {
+        key: data.get(key, {})
+        for key in ("groups", "instruments", "filters", "objtypes")
+    }
+    tns_values_cache["values"] = json.dumps(values).encode()
+
+    hardcoded = {
+        "groups": [s["discovery_data_source_id"] for s in SURVEYS.values()],
+        "instruments": [
+            i
+            for ids in TNS_INSTRUMENT_IDS.values()
+            for i in (ids if isinstance(ids, list) else [ids])
+        ],
+        "filters": list(SNCOSMO_TO_TNSFILTER.values()),
+        "objtypes": list(TNS_CLASSIFICATION_IDS.values()),
+    }
+    for key, ids in hardcoded.items():
+        unknown = sorted({i for i in ids if str(i) not in values[key]})
+        if unknown:
+            log(f"TNS no longer lists these {key} IDs used by SkyPortal: {unknown}")
+    return values
 
 
 def get_recent_TNS(api_key, headers, public_timestamp, get_data=True):

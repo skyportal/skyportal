@@ -310,6 +310,7 @@ app:
     api_key:
     look_back_days: 2
     min_request_interval: 3 # Seconds between TNS requests, to stay inside the bot's rate limit
+    values_cache_hours: 24 # How long the TNS lists of groups, instruments and filters are kept before being fetched again
     name_refresh:
       enabled: True # Re-query TNS for classified objects still named AT
       interval_hours: 6

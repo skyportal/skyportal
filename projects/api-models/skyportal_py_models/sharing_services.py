@@ -627,3 +627,25 @@ class TNSClassificationsResponse(BaseModel):
     not_reported: list[TNSClassificationNotReportedResponse] = Field(
         default_factory=list
     )
+
+
+class TNSValuesGetQuery(BaseModel):
+    """Query parameters for the TNS lists of IDs."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    refresh_cache: bool = Field(
+        default=False,
+        description="Fetch the lists from TNS again instead of using the cached copy",
+    )
+
+
+class TNSValuesResponse(BaseModel):
+    """TNS lists of IDs, each mapping a TNS ID to its name."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    groups: dict[str, str] = Field(default_factory=dict)
+    instruments: dict[str, str] = Field(default_factory=dict)
+    filters: dict[str, str] = Field(default_factory=dict)
+    objtypes: dict[str, str] = Field(default_factory=dict)
