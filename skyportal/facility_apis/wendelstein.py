@@ -1,12 +1,10 @@
 """Wendelstein requests: 3KK and SEDM-FTW on the 2m, and the 43cm imager.
 
 The telescopes are operated by hand rather than from a queue, so a request
-produces a script the observer runs at the telescope. ``submit`` validates and
-records the request; the script itself is rendered on demand from the payload
-by ``generate_script``, so editing a request changes its script. With a Redmine
-API key on the allocation, each request is also filed in the observatory's
-Redmine, the queue its observers pick targets from, with one issue per target
-whatever the instruments.
+produces a script the observer runs at the telescope. The script is rendered on
+demand from the payload by ``generate_script``, so editing a request changes its
+script. Each request is filed in the observatory's Redmine, the queue its
+observers pick targets from, with one issue per target whatever the instruments.
 """
 
 import json
@@ -324,10 +322,10 @@ async def _reload(request, session):
 
 
 def _redmine(request):
-    """The Redmine base URL and auth headers, or None without an API key."""
+    """The Redmine base URL and auth headers."""
     altdata = request.allocation.altdata or {}
     if not altdata.get("api_key"):
-        return None
+        raise ValueError("The allocation has no Redmine API key.")
     url = (altdata.get("redmine_url") or REDMINE_URL).rstrip("/")
     return url, {"X-Redmine-API-Key": altdata["api_key"]}
 
@@ -611,7 +609,7 @@ class WENDELSTEINAPI(FollowUpAPI):
 
     @staticmethod
     async def submit(request, session, **kwargs):
-        """Record a request, filing it in Redmine when the allocation has a key.
+        """File a request in Redmine.
 
         The request opens an issue for its target, or joins the one already
         open there. Its script, also served at
@@ -624,23 +622,9 @@ class WENDELSTEINAPI(FollowUpAPI):
         session: sqlalchemy.Session
             Database session for this transaction
         """
-        from ..models import FacilityTransaction
-
         request = await _reload(request, session)
         generate_script(request, request.allocation.instrument)
-
-        if _redmine(request):
-            await _sync_issue(request, session)
-        else:
-            request.status = "submitted"
-            session.add(
-                FacilityTransaction(
-                    request=None,
-                    response=None,
-                    followup_request=request,
-                    initiator_id=request.last_modified_by_id,
-                )
-            )
+        await _sync_issue(request, session)
 
         push_followup_refresh(
             request.obj.internal_key, request.last_modified_by_id, **kwargs
@@ -658,11 +642,10 @@ class WENDELSTEINAPI(FollowUpAPI):
             Database session for this transaction
         """
         request = await _reload(request, session)
-        redmine = _redmine(request)
         issue_id, _ = _issue(request)
-        if redmine is None or issue_id is None:
+        if issue_id is None:
             raise ValueError("This request has no Redmine issue.")
-        url, headers = redmine
+        url, headers = _redmine(request)
 
         async with aiohttp.ClientSession() as http_session:
             state = await _issue_state(http_session, url, headers, issue_id)
@@ -695,10 +678,9 @@ class WENDELSTEINAPI(FollowUpAPI):
         obj_internal_key = request.obj.internal_key
         last_modified_by_id = request.last_modified_by_id
 
-        redmine = _redmine(request)
         issue_id, _ = _issue(request)
-        if redmine is not None and issue_id is not None:
-            url, headers = redmine
+        if issue_id is not None:
+            url, headers = _redmine(request)
             altdata = request.allocation.altdata
             instrument = request.allocation.instrument.name
             async with aiohttp.ClientSession() as http_session:
@@ -752,10 +734,7 @@ class WENDELSTEINAPI(FollowUpAPI):
         """
         request = await _reload(request, session)
         generate_script(request, request.allocation.instrument)
-        if _redmine(request):
-            await _sync_issue(request, session)
-        else:
-            request.status = "submitted"
+        await _sync_issue(request, session)
 
         push_followup_refresh(
             request.obj.internal_key, request.last_modified_by_id, **kwargs
@@ -1021,6 +1000,7 @@ class WENDELSTEINAPI(FollowUpAPI):
                 "default": REDMINE_WITHDRAWN_STATUS_ID,
             },
         },
+        "required": ["api_key"],
     }
 
     ui_json_schema = {
