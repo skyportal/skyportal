@@ -151,13 +151,38 @@ const ClassificationList = ({ obj }: ClassificationListProps) => {
         }}
       >
         <Box sx={{ flex: 1, minWidth: 0 }}>
-          <Typography
-            component="span"
-            variant="body2"
-            sx={{ fontWeight: 600, color: "primary.main" }}
+          <Box
+            sx={{
+              display: "flex",
+              flexWrap: "wrap",
+              alignItems: "center",
+              gap: 0.75,
+            }}
           >
-            {probability < 0.1 ? `${classification}?` : classification}
-          </Typography>
+            <Typography
+              component="span"
+              variant="body2"
+              sx={{
+                fontWeight: 600,
+                color: fromLinkedObj ? "text.secondary" : "primary.main",
+              }}
+            >
+              {probability < 0.1 ? `${classification}?` : classification}
+            </Typography>
+            {fromLinkedObj && (
+              <Chip
+                label={`From ${obj_id}`}
+                size="small"
+                variant="outlined"
+                component="a"
+                href={`/source/${obj_id}`}
+                target="_blank"
+                rel="noopener noreferrer"
+                clickable
+                sx={{ height: 20 }}
+              />
+            )}
+          </Box>
           <Tooltip
             title={`Groups: ${groups?.map((group: any) => group.name)?.join(", ")}`}
             placement="bottom-start"
@@ -200,19 +225,6 @@ const ClassificationList = ({ obj }: ClassificationListProps) => {
               )}
             </Typography>
           </Tooltip>
-          {fromLinkedObj && (
-            <Chip
-              label={`From ${obj_id}`}
-              size="small"
-              variant="outlined"
-              component="a"
-              href={`/source/${obj_id}`}
-              target="_blank"
-              rel="noopener noreferrer"
-              clickable
-              sx={{ mt: 0.5, height: 20 }}
-            />
-          )}
         </Box>
         <Typography
           component="span"
