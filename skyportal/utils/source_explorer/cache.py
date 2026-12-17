@@ -41,11 +41,17 @@ _rebuilds = {}
 async def cache_key(session, user_or_token, group_ids):
     """One entry per user or token, requested groups and group access."""
     access = await accessible_group_ids_async(user_or_token, session)
-    fingerprint = hashlib.md5(
-        json.dumps([sorted(access), sorted(group_ids)]).encode()
+    fingerprint = hashlib.sha256(
+        json.dumps(
+            [
+                type(user_or_token).__name__.lower(),
+                str(user_or_token.id),
+                sorted(access),
+                sorted(group_ids),
+            ]
+        ).encode()
     ).hexdigest()
-    kind = type(user_or_token).__name__.lower()
-    return f"source_explorer:{kind}:{user_or_token.id}:{fingerprint}"
+    return f"source_explorer:{fingerprint}"
 
 
 def _built_at(dataset):
