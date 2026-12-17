@@ -1,6 +1,7 @@
 import { useEffect } from "react";
 import Autocomplete from "@mui/material/Autocomplete";
 import Box from "@mui/material/Box";
+import MenuItem from "@mui/material/MenuItem";
 import TextField from "@mui/material/TextField";
 
 import { useGetFollowupRequestsQuery } from "../../ducks/followup_requests";
@@ -13,6 +14,7 @@ import {
   StatusTiles,
   TimeWindowControl,
 } from "../StatusSummary";
+import { ASSIGNMENT_PURPOSES } from "../observing_run/AssignmentForm";
 import { STATUS_FILTERS } from "./status";
 import useTriggeredAllocations from "./useTriggeredAllocations";
 
@@ -22,6 +24,7 @@ export interface FollowupRequestFiltersState {
   endDate?: string | undefined;
   status?: string | undefined;
   statusReason?: string | undefined;
+  purpose?: string | undefined;
   sourceID?: string | undefined;
   instrumentID?: number | undefined;
   allocationID?: number | undefined;
@@ -179,6 +182,20 @@ const FollowupRequestFilters = ({
           }
           renderInput={(params) => <TextField {...params} label="Requesters" />}
         />
+        <TextField
+          select
+          size="small"
+          label="Purpose"
+          value={filters.purpose ?? ""}
+          onChange={(e) => onChange({ purpose: e.target.value || undefined })}
+        >
+          <MenuItem value="">Any</MenuItem>
+          {ASSIGNMENT_PURPOSES.map(({ value, label }) => (
+            <MenuItem value={value} key={value}>
+              {label}
+            </MenuItem>
+          ))}
+        </TextField>
         <TextField
           size="small"
           type="number"

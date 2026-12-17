@@ -570,7 +570,7 @@ def prepare_tns_classification_report(
             "classification without one."
         )
     if submission_request.auto_submission:
-        blocker = auto_report_blocker(spectrum)
+        blocker = auto_report_blocker(spectrum, obj)
         if blocker is not None:
             raise TNSWarning(f"Not reporting {obj_id} automatically to TNS: {blocker}.")
 

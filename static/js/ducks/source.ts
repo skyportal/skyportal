@@ -597,6 +597,16 @@ export const sourceApi = skyportalApi.injectEndpoints({
       }),
       invalidatesTags: ["Photometry", "Spectra"],
     }),
+    unsharePhotometry: build.mutation<
+      any,
+      { photometryID: number; groupID: number }
+    >({
+      query: ({ photometryID, groupID }) => ({
+        url: `api/photometry/${photometryID}/groups/${groupID}`,
+        method: "DELETE",
+      }),
+      invalidatesTags: ["Photometry"],
+    }),
     uploadPhotometry: build.mutation<any, Record<string, any>>({
       query: (data) => ({
         url: "api/photometry?refresh=true",
@@ -884,6 +894,7 @@ export const {
   useDeleteAssignmentMutation,
   useSendAlertMutation,
   useShareDataMutation,
+  useUnsharePhotometryMutation,
   useUploadPhotometryMutation,
   useCopySourcePhotometryMutation,
   useConfirmSourceDuplicateMutation,

@@ -28,6 +28,7 @@ import {
   allocationColumn,
   groupColumn,
   objectColumn,
+  purposeColumn,
   requestedColumn,
   requesterColumn,
   statusColumn,
@@ -58,6 +59,7 @@ const downloadRequestsCsv = async (onDownload: () => Promise<any[]>) => {
     "requester_name",
     "last_modified_by_id",
     ...keys.map((key) => `payload.${key}`),
+    "purpose",
     "status",
     "allocation_id",
     "allocation_pi",
@@ -75,6 +77,7 @@ const downloadRequestsCsv = async (onDownload: () => Promise<any[]>) => {
       ...keys.map((key) =>
         key in request.payload ? request.payload[key] : "",
       ),
+      request.purpose ?? "",
       request.status,
       request.allocation.id,
       request.allocation.pi,
@@ -166,7 +169,9 @@ const FollowupRequestTableToolbar = ({
           color="warning"
           variant="outlined"
           icon={<WarningAmberIcon />}
-          label={`${Object.keys(objectClashLabels).length} also scheduled by another group`}
+          label={`${
+            Object.keys(objectClashLabels).length
+          } also scheduled by another group`}
           sx={{ mx: 1 }}
         />
       </Tooltip>
@@ -234,6 +239,10 @@ const FollowupRequestTable = ({
             editable={
               !!methodsImplemented.update && requestTypeOf(row) === "triggered"
             }
+            canTagPurpose={
+              requestTypeOf(row) === "triggered" &&
+              instrumentParams.formSchema?.properties?.purpose == null
+            }
             manualStatus={!!instrumentParams.manualStatus}
             refresh
             onEdit={setRequestIdToEdit}
@@ -245,7 +254,7 @@ const FollowupRequestTable = ({
   };
 
   const columns: any[] = [
-    actionsColumn("update", "Edit", 60, (row: any) =>
+    actionsColumn("update", "Edit", 120, (row: any) =>
       renderActions(row, "update"),
     ),
     {
@@ -284,6 +293,7 @@ const FollowupRequestTable = ({
       ),
     },
     statusColumn,
+    purposeColumn,
     requestedColumn,
     { ...requesterColumn, sortable: false },
     { ...groupColumn, sortable: false },

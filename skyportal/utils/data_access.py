@@ -854,7 +854,7 @@ async def auto_classification_publishing_async(session, classification_id):
         )
         .limit(1)
     )
-    blocker = "no spectrum" if spectrum is None else auto_report_blocker(spectrum)
+    blocker = "no spectrum" if spectrum is None else auto_report_blocker(spectrum, obj)
     if blocker is not None:
         log(f"Not queuing a TNS classification report for {obj.id}: {blocker}")
         return

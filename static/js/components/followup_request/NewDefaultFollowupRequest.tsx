@@ -1,6 +1,11 @@
 import { useState } from "react";
 import Box from "@mui/material/Box";
 import CircularProgress from "@mui/material/CircularProgress";
+import FormControl from "@mui/material/FormControl";
+import FormHelperText from "@mui/material/FormHelperText";
+import InputLabel from "@mui/material/InputLabel";
+import MenuItem from "@mui/material/MenuItem";
+import Select from "@mui/material/Select";
 import Form from "@rjsf/mui";
 import validator from "@rjsf/validator-ajv8";
 
@@ -13,6 +18,7 @@ import {
   useGetInstrumentFormsQuery,
 } from "../../ducks/instruments";
 import GroupShareSelect from "../group/GroupShareSelect";
+import { ASSIGNMENT_PURPOSES } from "../observing_run/AssignmentForm";
 import SearchableValueSelect from "../SearchableValueSelect";
 import { localeSafeFields } from "./LocaleSafeNumberField";
 import { allocationLabel } from "../../utils/format";
@@ -30,6 +36,7 @@ const NewDefaultFollowupRequest = () => {
     useSubmitDefaultFollowupRequestMutation();
   const [selectedAllocationId, setSelectedAllocationId] = useState<any>(null);
   const [selectedGroupIds, setSelectedGroupIds] = useState<any[] | null>(null);
+  const [purpose, setPurpose] = useState("");
 
   const allocations = allocationListApiClassname.filter(
     (allocation: any) =>
@@ -47,19 +54,21 @@ const NewDefaultFollowupRequest = () => {
 
   const groupIds = selectedGroupIds ?? [allocations[0]?.group_id];
 
+  const { formSchema, uiSchema } =
+    instrumentFormParams[allocation.instrument_id];
+  const showPurposeSelect = formSchema?.properties?.purpose == null;
+
   const handleSubmit = ({ formData }: { formData?: any }) => {
     const { default_followup_name, source_filter, ...payload } = formData;
     submitDefaultFollowupRequest({
       allocation_id: allocation.id,
       target_group_ids: groupIds,
+      ...(showPurposeSelect && { purpose: purpose || null }),
       payload,
       default_followup_name,
       source_filter,
     });
   };
-
-  const { formSchema, uiSchema } =
-    instrumentFormParams[allocation.instrument_id];
   const schema = structuredClone(formSchema);
   schema.properties.default_followup_name = {
     default: "DEFAULT-PLAN-NAME",
@@ -85,7 +94,10 @@ const NewDefaultFollowupRequest = () => {
             allocationLabel(option, instrumentList, telescopeList, allGroups)
           }
           value={allocation.id}
-          onChange={setSelectedAllocationId}
+          onChange={(value) => {
+            setSelectedAllocationId(value);
+            setPurpose("");
+          }}
           disableClearable
           fullWidth
         />
@@ -95,6 +107,32 @@ const NewDefaultFollowupRequest = () => {
         setGroupIDs={setSelectedGroupIds}
         groupIDs={groupIds}
       />
+      {showPurposeSelect && (
+        <FormControl
+          size="small"
+          sx={{ minWidth: 160, alignSelf: "flex-start" }}
+        >
+          <InputLabel id="defaultFollowupPurposeLabel">Purpose</InputLabel>
+          <Select
+            labelId="defaultFollowupPurposeLabel"
+            label="Purpose"
+            value={purpose}
+            onChange={(e) => setPurpose(e.target.value)}
+          >
+            <MenuItem value="">None</MenuItem>
+            {ASSIGNMENT_PURPOSES.map(({ value, label }) => (
+              <MenuItem value={value} key={value}>
+                {label}
+              </MenuItem>
+            ))}
+          </Select>
+          {purpose === "classification" && (
+            <FormHelperText>
+              Withdrawn once the source is classified
+            </FormHelperText>
+          )}
+        </FormControl>
+      )}
       <Form
         schema={schema}
         validator={validator}

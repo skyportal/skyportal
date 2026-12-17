@@ -17,9 +17,10 @@ class CatalogUploadFile(BaseModel):
 class CatalogUploadManifest(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
-    kind: Literal["galaxy", "simbad"]
+    kind: Literal["galaxy", "simbad", "points"]
     catalog_name: str | None = Field(default=None, min_length=1, max_length=128)
     release: str | None = Field(default=None, min_length=1, max_length=128)
+    url: str | None = Field(default=None, max_length=512, pattern=r"^https?://\S+$")
     group_ids: list[int] | None = Field(default=None, max_length=100)
     files: dict[str, CatalogUploadFile]
 
@@ -34,14 +35,27 @@ class CatalogUploadManifest(BaseModel):
                 raise ValueError(
                     "Galaxy uploads require catalog_name and a galaxies file"
                 )
+        elif self.kind == "simbad":
+            if (
+                not self.release
+                or self.catalog_name is not None
+                or set(self.files) != {"basic", "ident"}
+            ):
+                raise ValueError(
+                    "SIMBAD uploads require release and both basic and ident files"
+                )
         elif (
-            not self.release
-            or self.catalog_name is not None
-            or set(self.files) != {"basic", "ident"}
+            not self.catalog_name
+            or not self.release
+            or set(self.files) != {"points"}
+            or self.catalog_name.casefold() == "simbad"
         ):
             raise ValueError(
-                "SIMBAD uploads require release and both basic and ident files"
+                "Point catalog uploads require catalog_name, release and a points "
+                "file; SIMBAD uses the simbad kind"
             )
+        if self.url is not None and self.kind != "points":
+            raise ValueError("Only point catalog uploads take a url")
         if sum(file.size for file in self.files.values()) > MAX_UPLOAD_BYTES:
             raise ValueError("Upload exceeds the total size limit")
         return self

@@ -33,16 +33,25 @@ def _instrument(name="Wendelstein 3KK", filters=None):
     )
 
 
-def _request(payload, ra=68.051625, dec=-5.377664):
+def _request(payload, ra=68.051625, dec=-5.377664, filed=True):
     obj = types.SimpleNamespace(id="TDE2025aarm", ra=ra, dec=dec)
-    return types.SimpleNamespace(id=1, obj_id="TDE2025aarm", obj=obj, payload=payload)
+    issue = types.SimpleNamespace(
+        request={"url": "https://luna.mpe.mpg.de/redmine/issues.json"},
+        response={"ok": True, "content": '{"issue": {"id": 3823}}'},
+    )
+    return types.SimpleNamespace(
+        id=1,
+        obj_id="TDE2025aarm",
+        obj=obj,
+        payload=payload,
+        transactions=[issue] if filed else [],
+    )
 
 
 def _payload(**overrides):
     payload = {
         "dither_size": 275,
         "autofocus": True,
-        "program_id": "3823",
         "priority": 1,
         "start_date": "2025-10-30T00:00:00",
         "end_date": "2025-10-31T00:00:00",
@@ -66,9 +75,7 @@ def _commands(script):
     return [line for line in script.splitlines() if line and not line.startswith("#")]
 
 
-def test_script_reproduces_the_telescope_example():
-    # The three-sequence script an observer ran on TDE2025aarm, which is the
-    # only worked example of the command language we have.
+def test_3kk_script_follows_the_observatory_template():
     payload = _payload(
         object_name="TDE2025aarm",
         sequences=[
@@ -103,22 +110,65 @@ def test_script_reproduces_the_telescope_example():
     )
     assert _commands(generate_script(_request(payload), _instrument())) == [
         "2mdithersize 275",
-        "2mf bu ri nK",
+        "2mobj TDE2025aarm 3823",
         "2mradec 04:32:12.39 -05:22:39.59",
+        "2mf bu ri nK",
         "2mh calcz",
         "2mautofocus",
         "2mobj TDE2025aarm 3823",
-        "2mt n60 r150 b150",
-        "2mh best",
-        "2mo r4 7",
+        "2mradec 04:32:12.39 -05:22:39.59",
+        "2mt b150 r150 n60",
+        "2mo 7",
+        "2mobj TDE2025aarm 3823",
+        "2mradec 04:32:12.39 -05:22:39.59",
         "2mf bg rz nH",
-        "2mt n75 r180 b180",
-        "2mh best",
-        "2mo r4 5",
+        "2mt b180 r180 n75",
+        "2mo 5",
+        "2mobj TDE2025aarm 3823",
+        "2mradec 04:32:12.39 -05:22:39.59",
         "2mf br rz nJ",
         "2mt 180",
-        "2mh best",
-        "2mo r4 5",
+        "2mo 5",
+    ]
+
+
+def test_sedm_ftw_script_follows_the_observatory_template():
+    payload = _payload(exposure_time=1800, exposure_count=2)
+    assert _commands(
+        generate_script(_request(payload), _instrument(name="SEDM-FTW"))
+    ) == [
+        "2mobj TDE2025aarm 3823",
+        "2mradec 04:32:12.39 -05:22:39.59 acquire",
+        "2mt 1800",
+        "2mo 2",
+    ]
+
+
+def test_43cm_script_follows_the_observatory_template():
+    payload = _payload(
+        dither_size=250,
+        exposures=[
+            {"filter": "sdssi", "exposure_time": 300, "exposure_count": 15},
+            {"filter": "sdssr", "exposure_time": 180, "exposure_count": 30},
+        ],
+    )
+    assert _commands(
+        generate_script(_request(payload), _instrument(name="Wendelstein QHY600"))
+    ) == [
+        "43dithersize 250",
+        "43obj TDE2025aarm 3823",
+        "43radec 04:32:12.39 -05:22:39.59",
+        "43f i",
+        "43autofocus",
+        "43obj TDE2025aarm 3823",
+        "43radec 04:32:12.39 -05:22:39.59",
+        "43t 300",
+        "43o 15",
+        "43obj TDE2025aarm 3823",
+        "43radec 04:32:12.39 -05:22:39.59",
+        "43f r",
+        "43t 180",
+        "43o 30",
     ]
 
 
@@ -158,8 +208,8 @@ def test_one_arm_alone_still_names_its_time():
     assert "2mt 90" in commands
 
 
-def test_object_line_omits_an_absent_program_id():
-    script = generate_script(_request(_payload(program_id=None)), _instrument())
+def test_object_line_omits_an_absent_issue():
+    script = generate_script(_request(_payload(), filed=False), _instrument())
     assert "2mobj TDE2025aarm" in _commands(script)
     assert not any(line.startswith("2mobj TDE2025aarm ") for line in _commands(script))
 
@@ -170,8 +220,11 @@ def test_object_name_defaults_to_the_obj_id():
 
 
 def test_autofocus_can_be_turned_off():
-    script = generate_script(_request(_payload(autofocus=False)), _instrument())
-    assert "2mautofocus" not in _commands(script)
+    commands = _commands(
+        generate_script(_request(_payload(autofocus=False)), _instrument())
+    )
+    assert "2mautofocus" not in commands
+    assert "2mh calcz" not in commands
 
 
 def test_the_note_to_the_observer_rides_as_comments():
@@ -224,7 +277,7 @@ def test_a_filter_without_an_exposure_time_takes_its_default():
         ),
         _instrument(),
     )
-    assert "2mt n90 b180" in _commands(script)
+    assert "2mt b180 n90" in _commands(script)
 
 
 def test_a_sequence_with_no_filter_is_refused():

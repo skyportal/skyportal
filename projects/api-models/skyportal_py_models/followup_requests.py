@@ -44,6 +44,7 @@ class FollowupRequestResponse(BaseModel):
     payload: dict[str, Any] = Field(default_factory=dict)
     status: str | None = None
     comment: str | None = None
+    purpose: str | None = None
     # typed as dict to avoid an import cycle with sources
     obj: dict[str, Any] | None = None
     allocation: AllocationResponse | None = None
@@ -92,6 +93,7 @@ class DefaultFollowupRequestResponse(BaseModel):
     priority_order: str | None = None
     validity_days: int | None = None
     comment: str | None = None
+    purpose: str | None = None
     implements_update: bool | None = None
     active: bool | None = None
     allocation: AllocationResponse | None = None
@@ -140,6 +142,7 @@ class FollowupRequestPost(BaseModel):
     allocation_id: int
     payload: dict[str, Any]
     target_group_ids: list[int] | None = None
+    purpose: AssignmentPurpose | None = None
 
 
 class DefaultFollowupRequestPost(BaseModel):
@@ -152,6 +155,7 @@ class DefaultFollowupRequestPost(BaseModel):
     default_followup_name: str
     source_filter: dict[str, Any]
     target_group_ids: list[int] | None = None
+    purpose: AssignmentPurpose | None = None
     comment: str | None = None
     implements_update: bool | None = None
     active: bool | None = None
@@ -284,6 +288,10 @@ class FollowupRequestGetQuery(BaseModel):
             "deleted or other), or any other string to match the status against."
         ),
     )
+    purpose: AssignmentPurpose | None = Field(
+        default=None,
+        description="Purpose of the follow-up request to filter on (classification or follow-up).",
+    )
     statusReason: str | None = Field(
         default=None,
         description=(
@@ -333,6 +341,10 @@ class FollowupRequestPostBody(BaseModel):
         default=None, description="Content of the followup request."
     )
     status: str | None = Field(default=None, description="The status of the request.")
+    purpose: AssignmentPurpose | None = Field(
+        default=None,
+        description="Purpose of the follow-up request (classification or follow-up).",
+    )
     allocation_id: int = Field(description="Followup request allocation ID.")
     target_group_ids: list[int] | None = Field(
         default=None,
@@ -406,9 +418,10 @@ class FollowupRequestPostResponse(BaseModel):
 class FollowupRequestPutBody(BaseModel):
     """Request body for updating a follow-up request.
 
-    Every field is optional: a body containing ``status`` performs a
-    status-only update, otherwise the request is (re)submitted/updated and the
-    marshmallow ``FollowupRequestPost`` schema enforces the required fields.
+    Every field is optional: a body containing ``status`` or only ``purpose``
+    performs a metadata-only update without calling the facility API, otherwise
+    the request is (re)submitted/updated and the marshmallow
+    ``FollowupRequestPost`` schema enforces the required fields.
     """
 
     model_config = ConfigDict(extra="forbid")
@@ -418,6 +431,10 @@ class FollowupRequestPutBody(BaseModel):
         default=None, description="Content of the followup request."
     )
     status: str | None = Field(default=None, description="The status of the request.")
+    purpose: AssignmentPurpose | None = Field(
+        default=None,
+        description="Purpose of the follow-up request (classification or follow-up).",
+    )
     allocation_id: int | None = Field(
         default=None, description="Followup request allocation ID."
     )
@@ -683,6 +700,10 @@ class DefaultFollowupRequestPostBody(BaseModel):
         description="Optional comment posted to the source when a follow-up request is "
         "auto-submitted from this default request.",
     )
+    purpose: AssignmentPurpose | None = Field(
+        default=None,
+        description="Purpose of the default follow-up request (classification or follow-up).",
+    )
     implements_update: bool | None = Field(
         default=None,
         description="Operator override: if false, never priority-bump an existing "
@@ -739,6 +760,7 @@ class DefaultFollowupRequestPatchBody(BaseModel):
     )
     validity_days: int | None = Field(default=None)
     comment: str | None = Field(default=None)
+    purpose: AssignmentPurpose | None = Field(default=None)
     implements_update: bool | None = Field(default=None)
     active: bool | None = Field(
         default=None, description="Whether this default follow-up request is triggered."
@@ -826,7 +848,7 @@ class ClassificationQueueGetQuery(BaseModel):
     )
     purpose: AssignmentPurpose | None = Field(
         default=None,
-        description="Only keep observing run assignments with this purpose",
+        description="Only keep follow-up requests and observing run assignments with this purpose",
     )
     multipleOnly: bool = Field(
         default=False,

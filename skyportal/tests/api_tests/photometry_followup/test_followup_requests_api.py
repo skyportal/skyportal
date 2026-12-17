@@ -7,7 +7,7 @@ import sqlalchemy as sa
 from astropy.time import Time
 
 from skyportal.models import FollowupRequest
-from skyportal.tests import api
+from skyportal.tests import api, retry_until
 
 from ....utils.naive_datetime import utcnow_naive
 
@@ -804,3 +804,353 @@ def test_followup_status_categories(
         "category": "failed",
         "count": 1,
     } in data["data"]["statusCounts"]
+
+
+def test_infer_followup_purpose():
+    from skyportal.handlers.api.followup_request import infer_followup_purpose
+
+    assert infer_followup_purpose("classification", None) == "classification"
+    assert (
+        infer_followup_purpose("follow-up", {"purpose": "Classification"})
+        == "follow-up"
+    )
+    assert (
+        infer_followup_purpose(None, {"purpose": "Classification"}) == "classification"
+    )
+    assert infer_followup_purpose(None, {"purpose": "Follow-up"}) == "follow-up"
+    assert infer_followup_purpose(None, {"purpose": "something else"}) is None
+    assert infer_followup_purpose(None, {}) is None
+
+
+def test_classification_withdraws_what_was_waiting_for_it(
+    public_group_generic_allocation,
+    red_transients_run,
+    public_group,
+    public_source,
+    public_taxonomy,
+    upload_data_token,
+    classification_token,
+):
+    request_ids = {}
+    for purpose in ("classification", "follow-up"):
+        status, data = api(
+            "POST",
+            "followup_request",
+            data={
+                "allocation_id": public_group_generic_allocation.id,
+                "obj_id": public_source.id,
+                "purpose": purpose,
+                "payload": {
+                    "priority": 5,
+                    "start_date": "3010-09-01",
+                    "end_date": "3012-09-01",
+                    "observation_choices": ["sdssg"],
+                    "exposure_time": 300,
+                    "exposure_counts": 1,
+                    "maximum_airmass": 2,
+                    "minimum_lunar_distance": 30,
+                },
+            },
+            token=upload_data_token,
+        )
+        assert status == 200, data
+        request_ids[purpose] = data["data"]["id"]
+
+    status, data = api(
+        "POST",
+        "assignment",
+        data={
+            "obj_id": public_source.id,
+            "run_id": red_transients_run.id,
+            "priority": "3",
+            "purpose": "classification",
+        },
+        token=upload_data_token,
+    )
+    assert status == 200, data
+    assignment_id = data["data"]["id"]
+
+    def request_status(purpose):
+        status, data = api(
+            "GET", f"followup_request/{request_ids[purpose]}", token=upload_data_token
+        )
+        assert status == 200, data
+        return data["data"]["status"]
+
+    follow_up_status = request_status("follow-up")
+
+    status, data = api(
+        "POST",
+        "classification",
+        data={
+            "obj_id": public_source.id,
+            "taxonomy_id": public_taxonomy.id,
+            "classification": "Algol",
+            "group_ids": [public_group.id],
+        },
+        token=classification_token,
+    )
+    assert status == 200, data
+
+    def check_withdrawn():
+        assert request_status("classification") == "deleted"
+        status, _ = api("GET", f"assignment/{assignment_id}", token=upload_data_token)
+        assert status == 400
+
+    retry_until(check_withdrawn)
+    assert request_status("follow-up") == follow_up_status
+
+
+def test_withdrawal_leaves_what_changed_purpose_meanwhile(
+    public_group_generic_allocation,
+    red_transients_run,
+    user,
+    public_group,
+    public_taxonomy,
+    public_source,
+    monkeypatch,
+):
+    from baselayer.app import models as baselayer_models
+    from skyportal.facility_apis import GENERICAPI
+    from skyportal.handlers.api.followup_request import withdraw_classified_requests
+    from skyportal.models import ClassicalAssignment, DBSession
+    from skyportal.tests.fixtures import (
+        ClassicalAssignmentFactory,
+        ClassificationFactory,
+        FollowupRequestFactory,
+    )
+
+    request_ids = {
+        FollowupRequestFactory(
+            obj=public_source,
+            allocation=public_group_generic_allocation,
+            payload={},
+            purpose="classification",
+            status="submitted",
+            requester=user,
+            last_modified_by=user,
+            target_groups=[public_group],
+        ).id
+        for _ in range(2)
+    }
+    assignment_id = ClassicalAssignmentFactory(
+        obj=public_source,
+        run=red_transients_run,
+        purpose="classification",
+        requester=user,
+        last_modified_by=user,
+    ).id
+    classification_id = ClassificationFactory(
+        obj=public_source,
+        taxonomy=public_taxonomy,
+        classification="Algol",
+        probability=1.0,
+        author=user,
+        groups=[public_group],
+    ).id
+    withdrawn_ids = []
+
+    async def delete(request, session, **kwargs):
+        withdrawn_ids.append(request.id)
+        async with baselayer_models.async_plain_session_factory() as other_session:
+            for model, ids in (
+                (FollowupRequest, request_ids - {request.id}),
+                (ClassicalAssignment, {assignment_id}),
+            ):
+                await other_session.execute(
+                    sa.update(model)
+                    .where(model.id.in_(ids))
+                    .values(purpose="follow-up")
+                )
+            await other_session.commit()
+        request.status = "deleted"
+
+    monkeypatch.setattr(GENERICAPI, "delete", staticmethod(delete))
+
+    asyncio.run(withdraw_classified_requests([classification_id], user.id))
+
+    DBSession().expire_all()
+    assert len(withdrawn_ids) == 1
+    (kept_id,) = request_ids - set(withdrawn_ids)
+    assert DBSession().get(FollowupRequest, kept_id).status == "submitted"
+    assert DBSession().get(ClassicalAssignment, assignment_id) is not None
+
+
+def test_followup_request_purpose_and_classification_queue(
+    public_group_sedm_allocation,
+    public_source,
+    upload_data_token,
+    view_only_token,
+):
+    from skyportal.models import DBSession
+
+    base_payload = {
+        "priority": 5,
+        "start_date": "3010-09-01",
+        "end_date": "3012-09-01",
+        "observation_type": "IFU",
+        "exposure_time": 300,
+        "maximum_airmass": 2,
+        "maximum_fwhm": 1.2,
+    }
+
+    # Invalid purpose rejected
+    status, _ = api(
+        "POST",
+        "followup_request",
+        data={
+            "allocation_id": public_group_sedm_allocation.id,
+            "obj_id": public_source.id,
+            "purpose": "bogus",
+            "payload": base_payload,
+        },
+        token=upload_data_token,
+    )
+    assert status == 400
+
+    # Post one classification request and one follow-up request
+    status, data = api(
+        "POST",
+        "followup_request",
+        data={
+            "allocation_id": public_group_sedm_allocation.id,
+            "obj_id": public_source.id,
+            "purpose": "classification",
+            "payload": base_payload,
+        },
+        token=upload_data_token,
+    )
+    assert status == 200, data
+    cls_id = data["data"]["id"]
+
+    status, data = api(
+        "POST",
+        "followup_request",
+        data={
+            "allocation_id": public_group_sedm_allocation.id,
+            "obj_id": public_source.id,
+            "purpose": "follow-up",
+            "payload": base_payload,
+        },
+        token=upload_data_token,
+    )
+    assert status == 200, data
+    fu_id = data["data"]["id"]
+
+    # Ensure both are active in the classification queue regardless of mock submit status
+    DBSession().execute(
+        sa.update(FollowupRequest)
+        .where(FollowupRequest.id.in_([cls_id, fu_id]))
+        .values(status="submitted")
+    )
+    DBSession().commit()
+
+    # Filter /api/followup_request by purpose
+    status, data = api(
+        "GET",
+        "followup_request",
+        params={"sourceID": public_source.id, "purpose": "classification"},
+        token=view_only_token,
+    )
+    assert status == 200
+    cls_ids = {r["id"] for r in data["data"]["followup_requests"]}
+    assert cls_id in cls_ids
+    assert fu_id not in cls_ids
+
+    # Filter /api/classification_queue by purpose
+    status, data = api(
+        "GET",
+        "classification_queue",
+        params={"sourceID": public_source.id, "purpose": "classification"},
+        token=view_only_token,
+    )
+    assert status == 200, data
+    queue_sources = {s["obj_id"]: s for s in data["data"]["sources"]}
+    assert public_source.id in queue_sources
+    queue_items = {
+        item["id"]: item
+        for item in queue_sources[public_source.id]["items"]
+        if item["type"] == "followup_request"
+    }
+    assert cls_id in queue_items
+    assert queue_items[cls_id]["purpose"] == "classification"
+    assert fu_id not in queue_items
+
+    # Metadata-only PUT updates and clears purpose without facility API calls
+    status, data = api(
+        "PUT",
+        f"followup_request/{cls_id}",
+        data={"purpose": "follow-up"},
+        token=upload_data_token,
+    )
+    assert status == 200, data
+    status, data = api("GET", f"followup_request/{cls_id}", token=view_only_token)
+    assert status == 200
+    assert data["data"]["purpose"] == "follow-up"
+
+    status, data = api(
+        "PUT",
+        f"followup_request/{cls_id}",
+        data={"purpose": None},
+        token=upload_data_token,
+    )
+    assert status == 200, data
+    status, data = api("GET", f"followup_request/{cls_id}", token=view_only_token)
+    assert status == 200
+    assert data["data"]["purpose"] is None
+
+
+def test_default_followup_request_purpose(
+    public_group, public_group_sedm_allocation, super_admin_token
+):
+    name = f"default-purpose-{uuid.uuid4()}"
+    status, data = api(
+        "POST",
+        "default_followup_request",
+        data={
+            "allocation_id": public_group_sedm_allocation.id,
+            "target_group_ids": [public_group.id],
+            "default_followup_name": name,
+            "source_filter": {"group_id": public_group.id},
+            "purpose": "classification",
+            "payload": {
+                "priority": 3,
+                "observation_type": "IFU",
+            },
+        },
+        token=super_admin_token,
+    )
+    assert status == 200, data
+    dfr_id = data["data"]["id"]
+
+    status, data = api(
+        "GET", f"default_followup_request/{dfr_id}", token=super_admin_token
+    )
+    assert status == 200
+    assert data["data"]["purpose"] == "classification"
+
+    status, data = api(
+        "PATCH",
+        f"default_followup_request/{dfr_id}",
+        data={"purpose": "follow-up"},
+        token=super_admin_token,
+    )
+    assert status == 200, data
+    status, data = api(
+        "GET", f"default_followup_request/{dfr_id}", token=super_admin_token
+    )
+    assert status == 200
+    assert data["data"]["purpose"] == "follow-up"
+
+    status, data = api(
+        "PATCH",
+        f"default_followup_request/{dfr_id}",
+        data={"purpose": None},
+        token=super_admin_token,
+    )
+    assert status == 200, data
+    status, data = api(
+        "GET", f"default_followup_request/{dfr_id}", token=super_admin_token
+    )
+    assert status == 200
+    assert data["data"]["purpose"] is None

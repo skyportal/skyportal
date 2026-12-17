@@ -1,4 +1,4 @@
-"""Bulk import a pair of SIMBAD basic and ident CSV exports."""
+"""Bulk import point catalogs: SIMBAD's basic and ident exports, or a points CSV."""
 
 import csv
 import math
@@ -19,8 +19,12 @@ from ..models import (
 from .catalog_groups import groups_for_ids
 from .naive_datetime import utcnow_naive
 
+SIMBAD = "SIMBAD"
 SIMBAD_URL = "https://simbad.cds.unistra.fr/simbad/"
 COPY_BATCH_ROWS = 1_000_000
+COPY_POINTS = """COPY catalog_points
+    (release_id, external_id, name, ra, dec, object_type, redshift,
+     coordinate_bibcode, created_at, modified, healpix) FROM STDIN"""
 
 
 class LeaseLost(Exception):
@@ -47,53 +51,64 @@ def csv_rows(source, required):
             yield {key: value.strip() for key, value in row.items()}
 
 
-def point_rows(path, release_id, now, skip=0):
-    rows = islice(csv_rows(path, ("oid", "main_id", "ra", "dec")), skip, None)
+def position(row, label, required=False):
+    ra, dec = (float(row[key]) if row[key] else None for key in ("ra", "dec"))
+    if ra is None and dec is None and not required:
+        return None, None
+    if not (ra is not None and dec is not None and 0 <= ra < 360 and -90 <= dec <= 90):
+        raise ValueError(f"Invalid coordinates for {label}")
+    return ra, dec
+
+
+def optional_float(row, column):
+    return float(row[column]) if row.get(column) else None
+
+
+def simbad_record(row):
+    """(external_id, name, ra, dec, object_type, redshift, coordinate_bibcode)"""
+    label = f"SIMBAD oid {row['oid']}"
+    ra, dec = position(row, label)
+    redshift = optional_float(row, "rvz_redshift")
+    if not row["main_id"] or (redshift is not None and not math.isfinite(redshift)):
+        raise ValueError(f"Invalid metadata for {label}")
+    object_type = row.get("otype") or None
+    bibcode = row.get("coo_bibcode") or None
+    return str(int(row["oid"])), row["main_id"], ra, dec, object_type, redshift, bibcode
+
+
+def points_record(row):
+    """Each name is its point's external ID, so names must be unique."""
+    if not row["name"]:
+        raise ValueError("Empty point name")
+    label = f"point {row['name']}"
+    ra, dec = position(row, label, required=True)
+    redshift = optional_float(row, "redshift")
+    if redshift is not None and not math.isfinite(redshift):
+        raise ValueError(f"Invalid redshift for {label}")
+    object_type = row.get("object_type") or None
+    return row["name"], row["name"], ra, dec, object_type, redshift, None
+
+
+def point_rows(source, columns, record, release_id, now, skip=0):
+    rows = islice(csv_rows(source, columns), skip, None)
     for batch in batched(rows, 10_000):
-        positions = []
+        records = [record(row) for row in batch]
+        located = [index for index, item in enumerate(records) if item[2] is not None]
         pixels = {}
-        records = []
-        for index, row in enumerate(batch):
-            ra, dec = (float(row[key]) if row[key] else None for key in ("ra", "dec"))
-            if ra is not None or dec is not None:
-                if not (
-                    ra is not None
-                    and dec is not None
-                    and 0 <= ra < 360
-                    and -90 <= dec <= 90
-                ):
-                    raise ValueError(f"Invalid coordinates for SIMBAD oid {row['oid']}")
-                positions.append((index, ra, dec))
-            redshift = float(row["rvz_redshift"]) if row.get("rvz_redshift") else None
-            if not row["main_id"] or (
-                redshift is not None and not math.isfinite(redshift)
-            ):
-                raise ValueError(f"Invalid metadata for SIMBAD oid {row['oid']}")
-            records.append(
-                (
-                    release_id,
-                    str(int(row["oid"])),
-                    row["main_id"],
-                    ra,
-                    dec,
-                    row.get("otype") or None,
-                    redshift,
-                    row.get("coo_bibcode") or None,
-                    now,
-                    now,
-                )
-            )
-        if positions:
-            indices, ras, decs = np.asarray(positions).T
+        if located:
+            ras, decs = np.array([records[index][2:4] for index in located]).T
             pixels = dict(
-                zip(
-                    indices.astype(int),
-                    HPX.lonlat_to_healpix(ras * u.deg, decs * u.deg),
-                )
+                zip(located, HPX.lonlat_to_healpix(ras * u.deg, decs * u.deg))
             )
-        for index, record in enumerate(records):
+        for index, item in enumerate(records):
             pixel = pixels.get(index)
-            yield (*record, int(pixel) if pixel is not None else None)
+            yield (
+                release_id,
+                *item,
+                now,
+                now,
+                int(pixel) if pixel is not None else None,
+            )
 
 
 def identifier_rows(path, release_id, now, skip=0):
@@ -155,14 +170,16 @@ def copy_main_names(session, release_id, now, progress, save_progress):
         session.commit()
 
 
-def lock_simbad(session):
+def lock_catalog(session, catalog_name):
     session.execute(
-        sa.select(sa.func.pg_advisory_xact_lock(sa.func.hashtext("catalog:SIMBAD")))
+        sa.select(
+            sa.func.pg_advisory_xact_lock(sa.func.hashtext(f"catalog:{catalog_name}"))
+        )
     )
 
 
-def activate_release(session, catalog_id, release_id, **values):
-    lock_simbad(session)
+def activate_release(session, catalog_name, catalog_id, release_id, **values):
+    lock_catalog(session, catalog_name)
     session.execute(
         sa.update(CatalogPointRelease)
         .where(
@@ -178,16 +195,17 @@ def activate_release(session, catalog_id, release_id, **values):
         .values(active=True, **values)
     )
     if activated.rowcount != 1:
-        raise ValueError("The SIMBAD release was deleted while loading")
+        raise ValueError(f"The {catalog_name} release was deleted while loading")
     session.commit()
     return session.get(CatalogPointRelease, release_id)
 
 
-def import_simbad(
+def import_release(
     session,
-    basic,
-    ident,
+    catalog_name,
+    url,
     version,
+    load,
     *,
     group_ids=None,
     allow_existing=True,
@@ -197,35 +215,38 @@ def import_simbad(
 ):
     """Load a release in committed batches, then activate it.
 
+    ``load(session, release_id, now, progress, save_progress)`` copies the rows.
     The release stays inactive until fully loaded and is deleted if loading fails.
     Releases are immutable. Reusing a version activates the previously loaded
     release. ``progress`` resumes from what ``save_progress`` recorded with each
     committed batch. The session must not be inside a ``begin()`` block.
     """
     if not version.strip():
-        raise ValueError("A SIMBAD release version is required")
+        raise ValueError(f"A {catalog_name} release version is required")
     progress = dict(progress or {})
     save_progress = save_progress or (lambda progress: None)
-    lock_simbad(session)
+    lock_catalog(session, catalog_name)
     catalog = session.scalar(
-        sa.select(SpatialCatalog).where(SpatialCatalog.catalog_name == "SIMBAD")
+        sa.select(SpatialCatalog).where(SpatialCatalog.catalog_name == catalog_name)
     )
     created = catalog is None
     if created:
         catalog = SpatialCatalog(
-            catalog_name="SIMBAD",
+            catalog_name=catalog_name,
             kind="point",
-            url=SIMBAD_URL,
+            url=url,
             groups=groups_for_ids(session, group_ids),
         )
         session.add(catalog)
         session.flush()
     elif catalog.kind != "point":
-        raise ValueError("The name SIMBAD is already used by a footprint catalog")
+        raise ValueError(
+            f"The name {catalog_name} is already used by a footprint catalog"
+        )
     elif group_ids is not None and set(group_ids) != {
         group.id for group in catalog.groups
     }:
-        raise ValueError("SIMBAD refresh must preserve the catalog's groups")
+        raise ValueError(f"{catalog_name} refresh must preserve the catalog's groups")
     catalog_id = catalog.id
 
     release = session.scalar(
@@ -248,9 +269,9 @@ def import_simbad(
             )
             release = None
         if release is not None and not allow_existing:
-            raise ValueError(f"SIMBAD release {version} already exists")
+            raise ValueError(f"{catalog_name} release {version} already exists")
         if release is not None:
-            return activate_release(session, catalog_id, release.id)
+            return activate_release(session, catalog_name, catalog_id, release.id)
         release = CatalogPointRelease(catalog_id=catalog_id, version=version)
         session.add(release)
         session.flush()
@@ -266,32 +287,16 @@ def import_simbad(
     session.commit()
     try:
         now = utcnow_naive()
-        copy_rows(
-            session,
-            """COPY catalog_points
-            (release_id, external_id, name, ra, dec, object_type, redshift,
-             coordinate_bibcode, created_at, modified, healpix) FROM STDIN""",
-            point_rows(basic, release_id, now, progress["points"]),
-            progress,
-            "points",
-            save_progress,
-        )
-        copy_rows(
-            session,
-            """COPY catalog_identifiers
-            (release_id, external_id, name, created_at, modified) FROM STDIN""",
-            identifier_rows(ident, release_id, now, progress["identifiers"]),
-            progress,
-            "identifiers",
-            save_progress,
-        )
-        if not progress["points"] or not progress["identifiers"]:
-            raise ValueError("Both SIMBAD exports must contain data")
+        load(session, release_id, now, progress, save_progress)
         copy_main_names(session, release_id, now, progress, save_progress)
         if before_activation is not None:
             before_activation()
         return activate_release(
-            session, catalog_id, release_id, entries_count=progress["points"]
+            session,
+            catalog_name,
+            catalog_id,
+            release_id,
+            entries_count=progress["points"],
         )
     except LeaseLost:
         raise
@@ -309,3 +314,52 @@ def import_simbad(
             )
         session.commit()
         raise
+
+
+def import_simbad(session, basic, ident, version, **options):
+    """Load a SIMBAD release from matched ``basic`` and ``ident`` CSV exports."""
+
+    def load(session, release_id, now, progress, save_progress):
+        columns = ("oid", "main_id", "ra", "dec")
+        points = point_rows(
+            basic, columns, simbad_record, release_id, now, progress["points"]
+        )
+        copy_rows(session, COPY_POINTS, points, progress, "points", save_progress)
+        copy_rows(
+            session,
+            """COPY catalog_identifiers
+            (release_id, external_id, name, created_at, modified) FROM STDIN""",
+            identifier_rows(ident, release_id, now, progress["identifiers"]),
+            progress,
+            "identifiers",
+            save_progress,
+        )
+        if not progress["points"] or not progress["identifiers"]:
+            raise ValueError("Both SIMBAD exports must contain data")
+
+    return import_release(session, SIMBAD, SIMBAD_URL, version, load, **options)
+
+
+def import_points(session, points, catalog_name, version, *, url=None, **options):
+    """Load a release of a named point catalog from one CSV.
+
+    The CSV needs ``name``, ``ra`` and ``dec`` and may add ``object_type`` and
+    ``redshift``. Every row needs a unique name and a position.
+    """
+    if catalog_name.casefold() == SIMBAD.casefold():
+        raise ValueError("Load SIMBAD from its basic and ident exports")
+
+    def load(session, release_id, now, progress, save_progress):
+        rows = point_rows(
+            points,
+            ("name", "ra", "dec"),
+            points_record,
+            release_id,
+            now,
+            progress["points"],
+        )
+        copy_rows(session, COPY_POINTS, rows, progress, "points", save_progress)
+        if not progress["points"]:
+            raise ValueError(f"The {catalog_name} points file has no rows")
+
+    return import_release(session, catalog_name, url, version, load, **options)

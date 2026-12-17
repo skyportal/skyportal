@@ -1,6 +1,6 @@
 """Wendelstein requests: 3KK and SEDM-FTW on the 2m, and the 43cm imager.
 
-The telescope is operated by hand rather than from a queue, so a 3KK request
+The telescopes are operated by hand rather than from a queue, so a request
 produces a script the observer runs at the telescope. ``submit`` validates and
 records the request; the script itself is rendered on demand from the payload
 by ``generate_script``, so editing a request changes its script. With a Redmine
@@ -78,18 +78,15 @@ THREEKK_FILTERS = {
     "2massks": ("nir", "nK", 60),
 }
 
-# 2mf names its filters blue to NIR; 2mt gives its times in the opposite order.
 ARMS = ("blue", "red", "nir")
-EXPOSURE_ARMS = ("nir", "red", "blue")
 ARM_EXPOSURE_TOKENS = {"nir": "n", "red": "r", "blue": "b"}
 DEFAULT_ARM_FILTERS = {"blue": "sdssg", "red": "sdssi", "nir": "2massks"}
 ARM_TITLES = {"blue": "Blue", "red": "Red", "nir": "NIR"}
 
-SCRIPT_TOKEN = r"[A-Za-z0-9_.:+-]*"
 OBJECT_NAME = r"[A-Za-z0-9_+-]+"
 CONTROL_CHARACTERS = r"[\x00-\x1f\x7f]"
 
-SCRIPT_INSTRUMENTS = {"Wendelstein 3KK"}
+SEQUENCE_INSTRUMENTS = {"Wendelstein 3KK"}
 IMAGING_INSTRUMENTS = {"Wendelstein QHY600"}
 SPECTROGRAPH_INSTRUMENTS = {"SEDM-FTW"}
 SUPPORTED_INSTRUMENTS = set(REDMINE_INSTRUMENTS)
@@ -114,13 +111,13 @@ def validate_request(request, instrument):
         )
 
     payload = request.payload or {}
-    scripted = instrument_name in SCRIPT_INSTRUMENTS
+    sequenced = instrument_name in SEQUENCE_INSTRUMENTS
     imaged = instrument_name in IMAGING_INSTRUMENTS
     spectrograph = instrument_name in SPECTROGRAPH_INSTRUMENTS
     dated = ["start_date", "end_date", "priority"]
-    listed = ["sequences", "dither_size"] if scripted else []
+    listed = ["sequences", "dither_size"] if sequenced else []
     if imaged:
-        listed = ["exposures"]
+        listed = ["exposures", "dither_size"]
     if spectrograph:
         listed = ["exposure_time", "exposure_count"]
     for param in listed + dated:
@@ -132,16 +129,10 @@ def validate_request(request, instrument):
         raise ValueError(
             f"The object name {object_name!r} may only contain letters, digits and _+-"
         )
-    if scripted:
+    if sequenced:
         sequences = payload["sequences"]
         if not isinstance(sequences, list) or not sequences:
             raise ValueError("At least one sequence is required.")
-        program_id = payload.get("program_id")
-        if program_id is not None and not re.fullmatch(SCRIPT_TOKEN, str(program_id)):
-            raise ValueError(
-                f"The program id {program_id!r} may only contain letters, digits"
-                " and _.:+-"
-            )
     for param in dated:
         if re.search(CONTROL_CHARACTERS, str(payload[param])):
             raise ValueError(f"Parameter {param} cannot contain control characters.")
@@ -151,7 +142,7 @@ def validate_request(request, instrument):
         for key in listed:
             if not isinstance(payload[key], (int, float)) or payload[key] <= 0:
                 raise ValueError(f"Parameter {key} must be positive.")
-    if not scripted:
+    if not sequenced:
         return
 
     known = instrument.to_dict().get("filters") or []
@@ -199,7 +190,7 @@ def _validate_exposures(exposures, instrument):
 
 
 def _sexagesimal(obj):
-    """The object's position in the sexagesimal form 2mradec takes."""
+    """The object's position in the sexagesimal form the radec commands take."""
     coord = SkyCoord(ra=obj.ra, dec=obj.dec, unit="deg")
     return coord.to_string("hmsdms", sep=":", precision=2).split(" ")
 
@@ -222,11 +213,7 @@ def _exposure_line(sequence):
     distinct = set(times.values())
     if len(distinct) == 1:
         return f"2mt {distinct.pop()}"
-    parts = [
-        f"{ARM_EXPOSURE_TOKENS[arm]}{times[arm]}"
-        for arm in EXPOSURE_ARMS
-        if arm in times
-    ]
+    parts = [f"{ARM_EXPOSURE_TOKENS[arm]}{time}" for arm, time in times.items()]
     return "2mt " + " ".join(parts)
 
 
@@ -240,50 +227,82 @@ def _filter_line(sequence):
     return "2mf " + " ".join(parts)
 
 
-def generate_script(request, instrument):
+def generate_script(request, instrument, issue_id=None):
     """The observer's script for one request.
 
     Built from the payload rather than stored, so a request edited after
     submission yields the corrected script.
     """
     validate_request(request, instrument)
-    if instrument.name not in SCRIPT_INSTRUMENTS:
-        raise ValueError(f"No observing script is built for {instrument.name}.")
     payload = request.payload
-    obj = request.obj
-    ra, dec = _sexagesimal(obj)
+    ra, dec = _sexagesimal(request.obj)
+    sequenced = instrument.name in SEQUENCE_INSTRUMENTS
+    telescope = "43" if instrument.name in IMAGING_INSTRUMENTS else "2m"
+    issue_id = issue_id or _issue(request)[0]
+    obj_line = f"{telescope}obj {payload.get('object_name') or request.obj_id}"
+    if issue_id:
+        obj_line += f" {issue_id}"
+    radec_line = f"{telescope}radec {ra} {dec}"
 
     comment = str(payload.get("comment") or "").strip()
     lines = [
         f"# {request.obj_id}, requested through SkyPortal",
         f"# window {payload['start_date']} to {payload['end_date']} UT,"
         f" priority {payload['priority']}",
+        *[f"# {line}" for line in comment.splitlines()],
+        "",
     ]
-    if comment:
-        lines += [f"# {line}" for line in comment.splitlines()]
+
+    if instrument.name in SPECTROGRAPH_INSTRUMENTS:
+        lines += [
+            obj_line,
+            f"{radec_line} acquire",
+            f"2mt {_number(payload['exposure_time'])}",
+            f"2mo {int(payload['exposure_count'])}",
+        ]
+        return "\n".join(lines) + "\n"
+
+    if sequenced:
+        blocks = [
+            (
+                _filter_line(sequence),
+                [
+                    _exposure_line(sequence),
+                    f"2mo {int(sequence.get('exposure_count') or 1)}",
+                ],
+            )
+            for sequence in payload["sequences"]
+        ]
+    else:
+        blocks = [
+            (
+                f"43f {_filter_label(exposure['filter'])}",
+                [
+                    f"43t {_number(exposure['exposure_time'])}",
+                    f"43o {int(exposure['exposure_count'])}",
+                ],
+            )
+            for exposure in payload["exposures"]
+        ]
+
     lines += [
+        f"{telescope}dithersize {int(payload['dither_size'])}",
+        obj_line,
+        radec_line,
         "",
-        f"2mdithersize {int(payload['dither_size'])}",
-        "",
-        _filter_line(payload["sequences"][0]),
-        f"2mradec {ra} {dec}",
-        "2mh calcz",
+        blocks[0][0],
     ]
     if payload.get("autofocus", True):
-        lines.append("2mautofocus")
+        lines.append("")
+        if sequenced:
+            lines.append("2mh calcz")
+        lines.append(f"{telescope}autofocus")
 
-    obj_line = f"2mobj {payload.get('object_name') or request.obj_id}"
-    if payload.get("program_id") not in (None, ""):
-        obj_line += f" {payload['program_id']}"
-    lines.append(obj_line)
-
-    for index, sequence in enumerate(payload["sequences"]):
-        # The first sequence's filters are already set above, beside the slew.
+    for index, (filter_line, exposure_lines) in enumerate(blocks):
+        lines += ["", obj_line, radec_line]
         if index:
-            lines += ["", _filter_line(sequence)]
-        lines.append(_exposure_line(sequence))
-        lines.append("2mh best")
-        lines.append(f"2mo r4 {int(sequence.get('exposure_count') or 1)}")
+            lines.append(filter_line)
+        lines += exposure_lines
 
     return "\n".join(lines) + "\n"
 
@@ -315,7 +334,8 @@ def _redmine(request):
 
 def _issue(request):
     """The request's issue id, and whether the request opened it or joined it."""
-    for transaction in reversed(request.transactions):
+    joined = None
+    for transaction in request.transactions:
         response = transaction.response or {}
         if not response.get("ok"):
             continue
@@ -323,12 +343,12 @@ def _issue(request):
             return json.loads(response.get("content"))["issue"]["id"], True
         except (TypeError, ValueError, KeyError):
             pass
-        joined = re.search(
+        match = re.search(
             r"/issues/(\d+)\.json$", (transaction.request or {}).get("url", "")
         )
-        if joined:
-            return int(joined.group(1)), False
-    return None, False
+        if match:
+            joined = int(match.group(1))
+    return joined, False
 
 
 def _instruments(issue):
@@ -448,10 +468,31 @@ def _issue_fields(request):
     }
 
 
-async def _sync_issue(request, session, script):
-    """Open the target's Redmine issue or join its open one, then note each edit."""
+async def _send_issue(http_session, request, session, method, url, headers, issue):
+    """Create or update an issue, recording the exchange and its outcome."""
     from ..models import FacilityTransaction
 
+    body = {"issue": issue}
+    async with http_session.request(method, url, json=body, headers=headers) as r:
+        content = await r.text()
+    request.status = "submitted" if r.status < 300 else f"rejected: {content}"
+    session.add(
+        FacilityTransaction(
+            request=http.serialize_aiohttp_request(method, url, body=body),
+            response=await http.serialize_aiohttp_response(r, content),
+            followup_request=request,
+            initiator_id=request.last_modified_by_id,
+        )
+    )
+    return r.status, content
+
+
+async def _sync_issue(request, session):
+    """Open the target's Redmine issue or join its open one, then note each edit.
+
+    The script names the issue, so a new issue is opened before its script is
+    attached, and callers check that the script renders first.
+    """
     url, headers = _redmine(request)
     altdata = request.allocation.altdata
     instrument = request.allocation.instrument
@@ -473,35 +514,26 @@ async def _sync_issue(request, session, script):
                     " already open' to submit anyway."
                 )
 
-        uploads = []
-        if script:
-            filename = f"{name}-{tag}-{request.id}.txt"
-            async with http_session.post(
-                f"{url}/uploads.json",
-                params={"filename": filename},
-                data=script.encode(),
-                headers={**headers, "Content-Type": "application/octet-stream"},
-            ) as r:
-                content = await r.text()
-                if r.status >= 300:
-                    raise ValueError(
-                        f"Redmine refused the script: status {r.status}: {content}"
-                    )
-            token = json.loads(content)["upload"]["token"]
-            uploads = [
-                {"token": token, "filename": filename, "content_type": "text/plain"}
-            ]
-
-        if issue_id is None and joined is None:
-            method, issue_url = "POST", f"{url}/issues.json"
-            issue = {
-                **fields,
-                "project_id": project_id,
-                "tracker_id": altdata.get("tracker_id") or REDMINE_TRACKER_ID,
-            }
+        created = issue_id is None and joined is None
+        if created:
+            status, content = await _send_issue(
+                http_session,
+                request,
+                session,
+                "POST",
+                f"{url}/issues.json",
+                headers,
+                {
+                    **fields,
+                    "project_id": project_id,
+                    "tracker_id": altdata.get("tracker_id") or REDMINE_TRACKER_ID,
+                },
+            )
+            if status >= 300:
+                return
+            issue_id = json.loads(content)["issue"]["id"]
+            issue = {}
         else:
-            method = "PUT"
-            issue_url = f"{url}/issues/{issue_id or joined[0]}.json"
             values = {f["id"]: f["value"] for f in fields["custom_fields"]}
             cases = (instrument.configuration_data or {}).get("science_cases") or {}
             note = [
@@ -532,32 +564,44 @@ async def _sync_issue(request, session, script):
                         if f["id"] != REDMINE_FIELDS["instrument"]
                     ],
                 )
-        if uploads:
-            issue["uploads"] = uploads
-        body = {"issue": issue}
+            issue_id = issue_id or joined[0]
 
-        async with http_session.request(
-            method, issue_url, json=body, headers=headers
-        ) as r:
-            content = await r.text()
-
-    request.status = "submitted" if r.status < 300 else f"rejected: {content}"
-    session.add(
-        FacilityTransaction(
-            request=http.serialize_aiohttp_request(method, issue_url, body=body),
-            response=await http.serialize_aiohttp_response(r, content),
-            followup_request=request,
-            initiator_id=request.last_modified_by_id,
-        )
-    )
-
-
-def _validated_script(request):
-    instrument = request.allocation.instrument
-    validate_request(request, instrument)
-    if instrument.name in SCRIPT_INSTRUMENTS:
-        return generate_script(request, instrument)
-    return None
+        try:
+            filename = f"{name}-{tag}-{request.id}.txt"
+            async with http_session.post(
+                f"{url}/uploads.json",
+                params={"filename": filename},
+                data=generate_script(request, instrument, issue_id).encode(),
+                headers={**headers, "Content-Type": "application/octet-stream"},
+            ) as r:
+                content = await r.text()
+                if r.status >= 300:
+                    raise ValueError(
+                        f"Redmine refused the script: status {r.status}: {content}"
+                    )
+            issue["uploads"] = [
+                {
+                    "token": json.loads(content)["upload"]["token"],
+                    "filename": filename,
+                    "content_type": "text/plain",
+                }
+            ]
+            await _send_issue(
+                http_session,
+                request,
+                session,
+                "PUT",
+                f"{url}/issues/{issue_id}.json",
+                headers,
+                issue,
+            )
+        except Exception as e:
+            # Raising would lose the record of the issue just opened.
+            if not created:
+                raise
+            request.status = (
+                f"failed to submit: issue {issue_id} has no script attached: {e}"
+            )
 
 
 class WENDELSTEINAPI(FollowUpAPI):
@@ -570,7 +614,7 @@ class WENDELSTEINAPI(FollowUpAPI):
         """Record a request, filing it in Redmine when the allocation has a key.
 
         The request opens an issue for its target, or joins the one already
-        open there. A 3KK script, also served at
+        open there. Its script, also served at
         ``/api/followup_request/{id}/script``, is attached to the issue.
 
         Parameters
@@ -583,10 +627,10 @@ class WENDELSTEINAPI(FollowUpAPI):
         from ..models import FacilityTransaction
 
         request = await _reload(request, session)
-        script = _validated_script(request)
+        generate_script(request, request.allocation.instrument)
 
         if _redmine(request):
-            await _sync_issue(request, session, script)
+            await _sync_issue(request, session)
         else:
             request.status = "submitted"
             session.add(
@@ -707,9 +751,9 @@ class WENDELSTEINAPI(FollowUpAPI):
             Database session for this transaction
         """
         request = await _reload(request, session)
-        script = _validated_script(request)
+        generate_script(request, request.allocation.instrument)
         if _redmine(request):
-            await _sync_issue(request, session, script)
+            await _sync_issue(request, session)
         else:
             request.status = "submitted"
 
@@ -731,6 +775,8 @@ class WENDELSTEINAPI(FollowUpAPI):
                 "title": "Purpose",
                 "type": "string",
                 "enum": ["Classification", "Follow-up"],
+                "description": "Classification requests are withdrawn once the"
+                " source is classified.",
             },
             "priority": {
                 "type": "number",
@@ -810,6 +856,11 @@ class WENDELSTEINAPI(FollowUpAPI):
                 **properties,
             }
             required.append("science_case")
+        autofocus = {
+            "title": "Autofocus after the slew",
+            "type": "boolean",
+            "default": True,
+        }
         name = getattr(instrument, "name", None)
         if name in IMAGING_INSTRUMENTS:
             filters = instrument.to_dict().get("filters") or []
@@ -854,11 +905,13 @@ class WENDELSTEINAPI(FollowUpAPI):
                     "dither_size": {
                         "title": "Dither size",
                         "type": "number",
+                        "default": 250,
                         "exclusiveMinimum": 0,
                     },
+                    "autofocus": autofocus,
                     **properties,
                 },
-                "required": ["exposures", *required],
+                "required": ["exposures", "dither_size", *required],
             }
         if name in SPECTROGRAPH_INSTRUMENTS:
             return {
@@ -880,7 +933,7 @@ class WENDELSTEINAPI(FollowUpAPI):
                 },
                 "required": ["exposure_time", "exposure_count", *required],
             }
-        if name not in SCRIPT_INSTRUMENTS:
+        if name not in SEQUENCE_INSTRUMENTS:
             return {"type": "object", "properties": properties, "required": required}
 
         sequence = {
@@ -933,18 +986,9 @@ class WENDELSTEINAPI(FollowUpAPI):
                 "dither_size": {
                     "title": "Dither size",
                     "type": "number",
-                    "default": 120,
+                    "default": 175,
                 },
-                "autofocus": {
-                    "title": "Autofocus after the slew",
-                    "type": "boolean",
-                    "default": True,
-                },
-                "program_id": {
-                    "title": "Program id",
-                    "type": ["string", "null"],
-                    "pattern": f"^{SCRIPT_TOKEN}$",
-                },
+                "autofocus": autofocus,
                 **properties,
             },
             "required": ["sequences", "dither_size", *required],
@@ -994,7 +1038,6 @@ class WENDELSTEINAPI(FollowUpAPI):
         "dither_size": "Dither size",
         "exposure_count": "Exposures",
         "exposure_time": "Exposure time",
-        "program_id": "Program id",
         "science_case": "Science case",
         "maximum_airmass": "Max airmass",
         "maximum_seeing": "Max seeing",

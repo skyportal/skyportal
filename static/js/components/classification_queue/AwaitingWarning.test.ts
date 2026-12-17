@@ -59,4 +59,16 @@ describe("awaitingItems", () => {
       ),
     ).toEqual(["request-3", "request-4", "assignment-5"]);
   });
+
+  it("includes request purpose when set", () => {
+    const source = {
+      followup_requests: [
+        { ...request, id: 6, purpose: "classification", payload: {} },
+      ],
+    };
+
+    const items = awaitingItems(source, instrumentList, instrumentFormParams);
+    expect(items).toHaveLength(1);
+    expect(items[0]!.text).toContain("submitted, classification,");
+  });
 });

@@ -73,7 +73,11 @@ export const ExpandableColumnHeader = ({
   );
 };
 
-type ExpandableCellProps = { maxVisible?: number; column?: string } & (
+type ExpandableCellProps = {
+  maxVisible?: number;
+  column?: string;
+  action?: ReactNode;
+} & (
   | { items: ReactNode[]; count?: never; render?: never }
   | {
       items?: never;
@@ -88,6 +92,7 @@ const ExpandableCell = ({
   render = (visible) => items?.slice(0, visible),
   maxVisible = 3,
   column,
+  action,
 }: ExpandableCellProps) => {
   const context = useContext(ExpandAllContext);
   const expandAll =
@@ -138,6 +143,7 @@ const ExpandableCell = ({
           )}
         </IconButton>
       )}
+      {action}
     </Box>
   );
 };

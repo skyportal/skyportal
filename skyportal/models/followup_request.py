@@ -192,6 +192,12 @@ class DefaultFollowupRequest(Base):
         ),
     )
 
+    purpose = sa.Column(
+        sa.String(),
+        nullable=True,
+        doc="Purpose of the default follow-up request [classification, follow-up].",
+    )
+
 
 DefaultFollowupRequestTargetGroup = join_model(
     "default_followup_groups",
@@ -276,6 +282,12 @@ class FollowupRequest(Base):
         sa.String(),
         nullable=True,
         doc="Comment on the follow-up request.",
+    )
+
+    purpose = sa.Column(
+        sa.String(),
+        nullable=True,
+        doc="Purpose of the follow-up request [classification, follow-up].",
     )
 
     allocation = relationship("Allocation", back_populates="requests")

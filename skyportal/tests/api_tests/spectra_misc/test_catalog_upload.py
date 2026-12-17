@@ -155,3 +155,81 @@ def test_publish_simbad_only_after_both_files_validate(
             db.execute(
                 sa.delete(SpatialCatalog).where(SpatialCatalog.catalog_name == "SIMBAD")
             )
+
+
+def test_point_catalog_upload(super_admin_token, view_only_token, public_group):
+    token = super_admin_token
+    name = f"Point Catalog {uuid4()}"
+    rows = (
+        b"name,ra,dec,object_type\n"
+        b"2CXO J004244.3+411608,10.68458,41.26889,X\n"
+        b"2CXO J004245.0+411620,10.68750,41.27222,\n"
+    )
+    manifest = {
+        "kind": "points",
+        "catalog_name": name,
+        "release": "2.1",
+        "url": "https://cxc.cfa.harvard.edu/csc/",
+        "group_ids": [public_group.id],
+        "files": {"points": manifest_file(gzip.compress(rows), "gzip")},
+    }
+    status, _ = api(
+        "POST", UPLOADS, token=token, data={**manifest, "catalog_name": "simbad"}
+    )
+    assert status == 400
+
+    def publish(data, state):
+        body = {**manifest, "files": {"points": manifest_file(data, "gzip")}}
+        upload_id = call("POST", UPLOADS, token, data=body)["id"]
+        assert put(upload_id, "points", 0, data, token).status_code == 200
+        call("POST", f"{UPLOADS}/{upload_id}/finalize", token)
+        return wait_for(upload_id, token, state)
+
+    try:
+        unlocated = gzip.compress(rows + b"Unlocated,,,\n")
+        failed = publish(unlocated, "failed")
+        assert "Invalid coordinates for point Unlocated" in failed["error"]
+        status, _ = api("DELETE", f"{UPLOADS}/{failed['id']}", token=token)
+        assert status == 200
+        listed = call("GET", "catalogs", view_only_token)
+        assert name not in {row["name"] for row in listed}
+
+        assert publish(gzip.compress(rows), "complete")["result"] == {
+            "rows_imported": 2
+        }
+        catalog = next(
+            row
+            for row in call("GET", "catalogs", view_only_token)
+            if row["name"] == name
+        )
+        assert catalog["geometry"] == "point"
+        assert catalog["release"] == "2.1"
+        assert catalog["entries_count"] == 2
+        assert catalog["url"] == manifest["url"]
+
+        resolved = call(
+            "GET",
+            "catalogs/resolve",
+            view_only_token,
+            params={"catalog": catalog["id"], "name": "2cxo j004244.3+411608"},
+        )["matches"]
+        assert [(row["name"], row["object_type"]) for row in resolved] == [
+            ("2CXO J004244.3+411608", "X")
+        ]
+        nearby = call(
+            "GET",
+            "catalogs/crossmatch",
+            view_only_token,
+            params={
+                "catalog": catalog["id"],
+                "ra": 10.68458,
+                "dec": 41.26889,
+                "radius_arcsec": 5,
+            },
+        )["matches"]
+        assert [row["name"] for row in nearby] == ["2CXO J004244.3+411608"]
+    finally:
+        with DBSession.session_factory.begin() as db:
+            db.execute(
+                sa.delete(SpatialCatalog).where(SpatialCatalog.catalog_name == name)
+            )

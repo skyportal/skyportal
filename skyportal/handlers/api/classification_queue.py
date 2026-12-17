@@ -43,6 +43,7 @@ def request_json(request):
             "pi": allocation.pi,
             "group": allocation.group.name if allocation.group else None,
         },
+        "purpose": request.purpose,
         "priority": (request.payload or {}).get("priority"),
     }
 
@@ -143,6 +144,9 @@ class ClassificationQueueHandler(BaseHandler):
                 )
             )
             if query.purpose:
+                request_stmt = request_stmt.where(
+                    FollowupRequest.purpose == query.purpose
+                )
                 assignment_stmt = assignment_stmt.where(
                     ClassicalAssignment.purpose == query.purpose
                 )

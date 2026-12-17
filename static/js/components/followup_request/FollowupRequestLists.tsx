@@ -18,6 +18,7 @@ import {
   actionsColumn,
   allocationColumn,
   groupColumn,
+  purposeColumn,
   requestedColumn,
   requesterColumn,
   statusColumn,
@@ -128,7 +129,9 @@ const FollowupRequestLists = ({
   ];
   const keys = [
     ...new Set<string>(rows.flatMap((row) => Object.keys(row.payload))),
-  ].sort(keyOrder);
+  ]
+    .filter((key) => !(requestType === "triggered" && key === "purpose"))
+    .sort(keyOrder);
   const formParamsList = instrumentIds
     .map((id) => instrumentFormParams[id])
     .filter(Boolean);
@@ -153,6 +156,10 @@ const FollowupRequestLists = ({
           request={row}
           methodsImplemented={methodsImplemented}
           editable={!!methodsImplemented.update && requestType === "triggered"}
+          canTagPurpose={
+            requestType === "triggered" &&
+            instrumentParams?.formSchema?.properties?.purpose == null
+          }
           manualStatus={!!instrumentParams?.manualStatus}
           refresh={false}
           onEdit={setRequestIdToEdit}
@@ -163,7 +170,7 @@ const FollowupRequestLists = ({
   };
 
   const columns: any[] = [
-    actionsColumn("update", "Edit", 100, (row: any) =>
+    actionsColumn("update", "Edit", 120, (row: any) =>
       renderActions(row, "update", false),
     ),
     {
@@ -179,6 +186,7 @@ const FollowupRequestLists = ({
       ),
     },
     statusColumn,
+    ...(requestType === "triggered" ? [purposeColumn] : []),
     requestedColumn,
     requesterColumn,
     groupColumn,

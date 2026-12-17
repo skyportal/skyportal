@@ -67,7 +67,7 @@ from baselayer.app.access import auth_or_token, permissions
 from baselayer.app.flow import Flow
 from baselayer.log import make_log
 
-from ...enum_types import FOLLOWUP_STATUS_CATEGORIES
+from ...enum_types import ASSIGNMENT_PURPOSES, FOLLOWUP_STATUS_CATEGORIES
 from ...models import (
     Allocation,
     ClassicalAssignment,
@@ -85,6 +85,7 @@ from ...models import (
     Source,
     Spectrum,
     User,
+    UserNotification,
     cosmo,
 )
 from ...models.schema import AssignmentSchema, FollowupRequestPost
@@ -111,6 +112,19 @@ FOLLOWUP_CONSTRAINT_KEYS = (
 
 # Recognized priority keys in a follow-up payload, highest-precedence first.
 FOLLOWUP_PRIORITY_ALIASES = ("priority", "urgency", "Urgency")
+
+
+def infer_followup_purpose(purpose, payload):
+    """Return an explicit purpose, or fall back to a valid payload['purpose']."""
+    if purpose is not None:
+        return purpose
+    if isinstance(payload, dict):
+        raw = payload.get("purpose")
+        if isinstance(raw, str):
+            normalized = raw.strip().lower()
+            if normalized in ASSIGNMENT_PURPOSES:
+                return normalized
+    return None
 
 
 def build_constraints_dict(data):
@@ -804,6 +818,7 @@ async def post_followup_request_async(
         payload=data["payload"],
         allocation_id=data["allocation_id"],
         comment=data.get("comment", None),
+        purpose=infer_followup_purpose(data.get("purpose"), data.get("payload")),
     )
     followup_request.obj = obj
     followup_request.requester = requester
@@ -1084,6 +1099,7 @@ async def _post_default_followup_requests_async(
                     "requester_id": user_id,
                     "last_modified_by_id": user_id,
                     "target_group_ids": target_group_ids,
+                    "purpose": followup_request.get("purpose"),
                 }
 
                 await post_followup_request_async(
@@ -1174,6 +1190,140 @@ def followup_status_reason_clause(reason):
     """SQL clause for statuses grouped under reason: the text before ": "."""
     escaped = re.escape(reason.strip())
     return FollowupRequest.status.regexp_match(rf"^\s*{escaped}(\s*$|:\s)")
+
+
+async def withdraw_classified_requests(classification_ids, user_id):
+    """Withdraw the follow-up requests and the observing run assignments that
+    were only waiting for these classifications.
+
+    One stays in place when its requester cannot see the classification, when
+    its instrument already took a spectrum of the source, or when the facility
+    cannot withdraw it.
+    """
+    withdrawable = {}
+    async with baselayer_models.async_plain_session_factory() as session:
+        classifications = await session.scalars(
+            sa.select(Classification).where(
+                Classification.id.in_(classification_ids),
+                Classification.ml.is_(False),
+                sa.or_(
+                    Classification.probability.is_(None),
+                    Classification.probability > 0,
+                ),
+            )
+        )
+        for classification in classifications.all():
+            for model, parent, is_open in (
+                (
+                    FollowupRequest,
+                    Allocation,
+                    sa.or_(
+                        followup_status_category_clause("pending"),
+                        followup_status_category_clause("submitted"),
+                    ),
+                ),
+                (
+                    ClassicalAssignment,
+                    ObservingRun,
+                    sa.and_(
+                        ClassicalAssignment.status == "pending",
+                        ObservingRun.calendar_date
+                        >= (utcnow_naive() - timedelta(days=1)).date(),
+                    ),
+                ),
+            ):
+                waiting = (
+                    sa.select(model)
+                    .join(parent)
+                    .where(
+                        model.obj_id == classification.obj_id,
+                        model.purpose == "classification",
+                        model.created_at < classification.created_at,
+                        is_open,
+                        ~sa.exists().where(
+                            Spectrum.obj_id == model.obj_id,
+                            Spectrum.instrument_id == parent.instrument_id,
+                            Spectrum.created_at >= model.created_at,
+                        ),
+                    )
+                )
+                item_ids = await session.scalars(waiting.with_only_columns(model.id))
+                for item_id in item_ids:
+                    withdrawable.setdefault((model, item_id), (classification, waiting))
+
+    flow = Flow()
+    for (model, item_id), (classification, waiting) in withdrawable.items():
+        is_assignment = model is ClassicalAssignment
+        try:
+            async with baselayer_models.async_plain_session_factory() as session:
+                item = await session.scalar(
+                    waiting.where(model.id == item_id)
+                    .with_for_update(of=model, key_share=True)
+                    .options(
+                        selectinload(model.obj),
+                        selectinload(model.requester),
+                        selectinload(ClassicalAssignment.run).selectinload(
+                            ObservingRun.instrument
+                        )
+                        if is_assignment
+                        else selectinload(FollowupRequest.allocation).selectinload(
+                            Allocation.instrument
+                        ),
+                    )
+                )
+                if item is None or item.requester is None:
+                    continue
+                visible = await session.scalar(
+                    Classification.select(
+                        item.requester, columns=[Classification.id]
+                    ).where(Classification.id == classification.id)
+                )
+                if visible is None:
+                    continue
+
+                if is_assignment:
+                    await session.delete(item)
+                else:
+                    api = item.instrument.api_class
+                    if not api.implements()["delete"]:
+                        continue
+                    item.last_modified_by_id = user_id
+                    await session.flush()
+                    await api.delete(item, session)
+                    await session.commit()
+                    status = await session.scalar(
+                        sa.select(FollowupRequest.status).where(
+                            FollowupRequest.id == item_id
+                        )
+                    )
+                    if status not in (None, "deleted"):
+                        continue
+
+                session.add(
+                    UserNotification(
+                        user_id=item.requester_id,
+                        text=f"Your *{item.instrument.name}* "
+                        f"{'assignment' if is_assignment else 'request'} for "
+                        f"*{item.obj_id}* was withdrawn: it is now classified as "
+                        f"*{classification.classification}*",
+                        url=f"/source/{item.obj_id}",
+                    )
+                )
+                await session.commit()
+                flow.push(item.requester_id, "skyportal/FETCH_NOTIFICATIONS", {})
+                flow.push(
+                    "*",
+                    "skyportal/REFRESH_SOURCE",
+                    payload={"obj_key": item.obj.internal_key},
+                )
+                if is_assignment:
+                    flow.push(
+                        "*",
+                        "skyportal/REFRESH_OBSERVING_RUN",
+                        payload={"run_id": item.run_id},
+                    )
+        except Exception as e:
+            log(f"Could not withdraw {model.__name__} {item_id}: {e}")
 
 
 class FollowupRequestHandler(BaseHandler):
@@ -1368,6 +1518,10 @@ class FollowupRequestHandler(BaseHandler):
             if query.statusReason:
                 followup_requests = followup_requests.where(
                     followup_status_reason_clause(query.statusReason)
+                )
+            if query.purpose:
+                followup_requests = followup_requests.where(
+                    FollowupRequest.purpose == query.purpose
                 )
             if len(requesters) > 0:
                 followup_requests = followup_requests.where(
@@ -1619,11 +1773,26 @@ class FollowupRequestHandler(BaseHandler):
                 exclude_unset=True, exclude={"refreshSource", "refreshRequests"}
             )
 
-            if "status" in data:
-                # updating status does not require instrument API interaction
+            if "status" in data or (data and set(data.keys()) <= {"purpose"}):
+                # updating status or purpose alone does not require instrument API interaction
                 for k in data:
                     setattr(followup_request, k, data[k])
+                followup_request.last_modified_by_id = self.associated_user_object.id
                 await session.commit()
+                if refresh_source or refresh_requests:
+                    flow = Flow()
+                    if refresh_source:
+                        flow.push(
+                            "*",
+                            "skyportal/REFRESH_SOURCE",
+                            payload={"obj_key": followup_request.obj.internal_key},
+                        )
+                    if refresh_requests:
+                        flow.push(
+                            followup_request.last_modified_by_id,
+                            "skyportal/REFRESH_FOLLOWUP_REQUESTS",
+                            payload={"request_id": followup_request.id},
+                        )
             else:
                 try:
                     data = FollowupRequestPost.load(data)
@@ -1631,6 +1800,11 @@ class FollowupRequestHandler(BaseHandler):
                     return self.error(
                         f"Invalid / missing parameters: {e.normalized_messages()}"
                     )
+
+                if "purpose" not in data:
+                    inferred_purpose = infer_followup_purpose(None, data.get("payload"))
+                    if inferred_purpose is not None:
+                        data["purpose"] = inferred_purpose
 
                 data["id"] = request_id
                 data["last_modified_by_id"] = self.associated_user_object.id
@@ -1755,6 +1929,7 @@ class FollowupRequestHandler(BaseHandler):
                 return self.error("Cannot delete requests on this instrument.")
 
             followup_request.last_modified_by_id = self.associated_user_object.id
+            await session.flush()
 
             _req = followup_request
             _api = api
@@ -1854,6 +2029,7 @@ class FollowupRequestScriptHandler(BaseHandler):
                         Allocation.instrument
                     ),
                     selectinload(FollowupRequest.obj),
+                    selectinload(FollowupRequest.transactions),
                 )
             )
             if followup_request is None:
@@ -2847,6 +3023,7 @@ class DefaultFollowupRequestHandler(BaseHandler):
                 priority_order=priority_order,
                 validity_days=validity_days,
                 comment=data.get("comment", None),
+                purpose=infer_followup_purpose(data.get("purpose"), payload),
                 implements_update=data.get("implements_update", True),
                 active=data.get("active", True),
             )
@@ -3028,6 +3205,15 @@ class DefaultFollowupRequestHandler(BaseHandler):
 
             if "comment" in data:
                 default_followup_request.comment = data["comment"]
+
+            if "purpose" in data:
+                default_followup_request.purpose = data["purpose"]
+            elif "payload" in data:
+                inferred_purpose = infer_followup_purpose(
+                    None, default_followup_request.payload
+                )
+                if inferred_purpose is not None:
+                    default_followup_request.purpose = inferred_purpose
 
             if "implements_update" in data:
                 default_followup_request.implements_update = data["implements_update"]

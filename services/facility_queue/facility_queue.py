@@ -304,6 +304,44 @@ def service():
                         else:
                             status = f"error: {response.content}"
                             record_status(session, req, followup_request, status)
+                    elif instrument.name == "SPHEREx":
+                        from skyportal.facility_apis.spherex import (
+                            SPHEREX_URL,
+                            commit_spectra,
+                        )
+
+                        auth = HTTPBasicAuth(altdata["username"], altdata["password"])
+                        response = request_session.get(
+                            req.endpoint, auth=auth, timeout=60
+                        )
+                        job = response.json() if response.ok else {}
+                        if job.get("status") == "completed":
+                            response = request_session.get(
+                                f"{SPHEREX_URL}/retrieve/{job['id']}",
+                                auth=auth,
+                                timeout=60,
+                            )
+
+                        if not response.ok:
+                            status = f"error: {response.text}"
+                        elif job["status"] == "completed":
+                            try:
+                                status = commit_spectra(
+                                    response.content, followup_request, session
+                                )
+                                req.status = "complete"
+                            except Exception as e:
+                                session.rollback()
+                                status = req.status = f"error: {e}"
+                        elif job["status"] == "timeout":
+                            status = req.status = (
+                                "error: SPHEREx took too long, try a shorter date range"
+                            )
+                        elif "fail" in job["status"] or "error" in job["status"]:
+                            status = req.status = f"error: job {job['status']}"
+                        else:
+                            status = "submitted"
+                        record_status(session, req, followup_request, status)
                     else:
                         log(f"Job {req.id}: API for {instrument.name} unknown")
 
