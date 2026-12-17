@@ -176,3 +176,44 @@ def test_spectrum_redshift_slider_does_not_crash(
     # and nothing threw.
     expect(redshift_input).to_be_visible()
     assert not errors, f"Spectrum redshift slider raised an error: {errors}"
+
+
+def test_spectrum_symlog_y_axis(page, user, upload_data_token, public_source, lris):
+    # Spectrum with both negative continuum noise and a booming H-alpha spike.
+    wavelengths = [6400.0 + i * 10.0 for i in range(40)]
+    fluxes = [-0.5 if i % 5 == 0 else 1.0 for i in range(40)]
+    fluxes[16] = 250.0  # H-alpha at 6560 A
+    status, data = api(
+        "POST",
+        "spectrum",
+        data={
+            "obj_id": str(public_source.id),
+            "observed_at": "2021-11-02 12:00:00",
+            "instrument_id": lris.id,
+            "wavelengths": wavelengths,
+            "fluxes": fluxes,
+        },
+        token=upload_data_token,
+    )
+    assert status == 200, data
+
+    errors = []
+    page.on("pageerror", lambda exc: errors.append(str(exc)))
+
+    page.goto(f"/become_user/{user.id}")
+    page.goto(f"/source/{public_source.id}")
+
+    symlog_switch = page.get_by_test_id("symlogFluxSwitch")
+    expect(symlog_switch).to_be_visible()
+    symlog_switch.click()
+
+    # Y-axis title switches to symlog and shows both 0 and a positive decade tick.
+    plot = page.locator("#spectroscopy-plot")
+    expect(plot.locator(".ytitle", has_text="Flux (symlog)")).to_be_visible()
+    expect(plot.locator(".ytick", has_text="0").first).to_be_visible()
+    expect(plot.locator(".ytick", has_text="100").first).to_be_visible()
+
+    # Toggling back off restores the linear y-axis without errors.
+    symlog_switch.click()
+    expect(plot.locator(".ytitle", has_text="Flux (symlog)")).to_be_hidden()
+    assert not errors, f"Spectrum symlog toggle raised an error: {errors}"
