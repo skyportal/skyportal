@@ -241,7 +241,7 @@ def test_bulk_data_share_multiple_targets_and_photometric_series(
     super_admin_user,
     super_admin_token,
     public_group,
-    public_photometric_series,
+    public_group_photometric_series,
     public_source,
     lris,
     ztf_camera,
@@ -284,7 +284,8 @@ def test_bulk_data_share_multiple_targets_and_photometric_series(
     assert status == 200, data
     photometry_id = data["data"]["ids"][0]
 
-    ps_id = public_photometric_series.id
+    ps_id = public_group_photometric_series.photometric_serie_id
+    assert public_group.id in _photometric_series_group_ids(ps_id, super_admin_token)
     assert to_group1 not in _photometric_series_group_ids(ps_id, super_admin_token)
     assert to_group2 not in _photometric_series_group_ids(ps_id, super_admin_token)
 

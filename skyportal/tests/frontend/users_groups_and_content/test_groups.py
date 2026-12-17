@@ -359,7 +359,6 @@ def test_group_share_data_dialog(
     # Select target group
     page.locator("#shareGroupDataTargetGroupsSelect").click()
     page.get_by_role("option", name=to_name).click()
-    page.keyboard.press("Escape")
     # Still disabled until confirmation checkbox is checked
     expect(submit_btn).to_be_disabled()
 
