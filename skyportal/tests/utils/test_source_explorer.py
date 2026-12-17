@@ -4,7 +4,11 @@ from skyportal.utils.source_explorer.common import (
     flatten_annotation_payload,
     infer_column_metadata,
 )
-from skyportal.utils.source_explorer.query import _apply_default_microlensing_columns
+from skyportal.utils.source_explorer.query import (
+    _apply_default_microlensing_columns,
+    default_filters,
+    default_table_columns,
+)
 from skyportal.utils.source_explorer.serialize import (
     build_csv_bytes,
     build_table_payload,
@@ -313,3 +317,28 @@ def test_observation_log_collaboration_is_scoped_to_the_same_active_group():
         ).all()
 
     assert set(result) == {1, 5}
+
+
+def test_default_table_columns_prefer_microlensing_parameters():
+    core = ["obj_id", "ra", "dec", "l", "b"]
+    microlensing = ["default.t0", "default.tE", "Roman.Roman_GBTDS"]
+    fallback = ["default.b_sff1", "default.b_sff1_err1", "BAGLE.Isrc", "BAGLE.t0"]
+
+    assert (
+        default_table_columns(core + microlensing + fallback, fallback)
+        == core + microlensing
+    )
+    assert default_table_columns(core + fallback, fallback) == core + fallback
+
+
+def test_default_filters_open_on_gbtds_and_ogle_when_present():
+    columns = ["obj_id", "origin", "Roman.Roman_GBTDS"]
+    gbtds = {"column": "Roman.Roman_GBTDS", "op": "=", "value": "True"}
+    ogle = {"column": "origin", "op": "=", "value": "OGLE"}
+
+    assert default_filters([{"origin": "OGLE"}, {"origin": "MOA"}], columns) == [
+        gbtds,
+        ogle,
+    ]
+    assert default_filters([{"origin": "MOA"}], columns) == [gbtds]
+    assert default_filters([{"origin": "OGLE"}], ["obj_id", "origin"]) == []

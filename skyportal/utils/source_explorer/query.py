@@ -9,8 +9,10 @@ from .common import (
     CORE_COLUMNS,
     DEFAULT_PLOT,
     DEFAULT_TABLE_COLUMNS,
+    GBTDS_COLUMN,
     MICROLENSING_BASE_DEFAULT_PARAMETERS,
     MICROLENSING_ORIGIN_PRIORITY,
+    MICROLENSING_TABLE_COLUMNS,
     flatten_annotation_payload,
     infer_column_metadata,
 )
@@ -167,6 +169,25 @@ def _apply_default_microlensing_columns(rows, annotation_columns):
     return derived_columns
 
 
+def default_table_columns(columns, fallback_columns):
+    """The core columns plus the microlensing parameters present, else the first few fallbacks."""
+    preferred = [column for column in MICROLENSING_TABLE_COLUMNS if column in columns]
+    extra = preferred or fallback_columns[:4]
+    return DEFAULT_TABLE_COLUMNS + [
+        column for column in extra if column not in DEFAULT_TABLE_COLUMNS
+    ]
+
+
+def default_filters(rows, columns):
+    """Open a microlensing sample on its Roman GBTDS events, and on OGLE when it has OGLE sources."""
+    if GBTDS_COLUMN not in columns:
+        return []
+    filters = [{"column": GBTDS_COLUMN, "op": "=", "value": "True"}]
+    if any(row.get("origin") == "OGLE" for row in rows):
+        filters.append({"column": "origin", "op": "=", "value": "OGLE"})
+    return filters
+
+
 async def build_source_explorer_dataset(session, user, group_ids):
     accessible_source_ids = (
         Source.select(user, columns=[Source.obj_id])
@@ -194,16 +215,14 @@ async def build_source_explorer_dataset(session, user, group_ids):
     )
     column_metadata, numeric_columns = infer_column_metadata(rows, columns)
 
-    default_table_columns = list(DEFAULT_TABLE_COLUMNS)
-    for column in (default_microlensing_columns or annotation_columns)[:4]:
-        if column not in default_table_columns:
-            default_table_columns.append(column)
-
     return {
         "columns": columns,
         "column_metadata": column_metadata,
         "numeric_columns": numeric_columns,
-        "default_table_columns": default_table_columns,
+        "default_table_columns": default_table_columns(
+            columns, default_microlensing_columns or annotation_columns
+        ),
+        "default_filters": default_filters(rows, columns),
         "default_plot": DEFAULT_PLOT,
         "rows": rows,
         "total_rows": len(rows),

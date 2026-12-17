@@ -460,8 +460,8 @@ app:
       anonymous_ok: true
     - path: "/db_stats"
       component: DBStats
-    - path: "/source_statistics"
-      component: SourceStatistics
+    - path: "/source_explorer"
+      component: source/explorer/SourceExplorer
     - path: "/similarity"
       component: similarity/SimilarityPage
     - path: "/gcn_events"
@@ -591,9 +591,9 @@ app:
           icon: CalendarMonth
           url: /shifts
 
-        - name: Source Statistics
+        - name: Source Explorer
           icon: ScatterPlot
-          url: /source_statistics
+          url: /source_explorer
 
         - name: Similarity
           icon: BubbleChart

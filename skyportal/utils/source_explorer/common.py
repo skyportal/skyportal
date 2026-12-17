@@ -42,6 +42,15 @@ DEFAULT_TABLE_COLUMNS = [
     "l",
     "b",
 ]
+# Shown by default when a team's annotations include them.
+MICROLENSING_TABLE_COLUMNS = [
+    "default.t0",
+    "default.tE",
+    "default.piE",
+    "default.rho",
+    "Roman.Roman_GBTDS",
+]
+GBTDS_COLUMN = "Roman.Roman_GBTDS"
 DEFAULT_PLOT = {"x": "l", "y": "b"}
 
 

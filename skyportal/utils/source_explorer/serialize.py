@@ -48,6 +48,7 @@ def build_columns_payload(dataset):
         "columnMetadata": dataset["column_metadata"],
         "numericColumns": dataset["numeric_columns"],
         "defaultTableColumns": dataset["default_table_columns"],
+        "defaultFilters": dataset.get("default_filters", []),
         "defaultPlot": dataset["default_plot"],
         "totalRows": dataset["total_rows"],
         "cachedAt": dataset.get("cached_at"),
