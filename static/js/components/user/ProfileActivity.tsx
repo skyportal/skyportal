@@ -412,11 +412,35 @@ const Post = ({
             )}
             {savedTo.length > 0 && <SavedTo groups={savedTo} />}
           </Typography>
-          <Tooltip title={time.format("YYYY-MM-DD HH:mm")}>
-            <Typography variant="caption" color="textSecondary">
-              {time.fromNow()}
-            </Typography>
-          </Tooltip>
+          <Box
+            sx={{
+              display: "flex",
+              alignItems: "center",
+              flexWrap: "wrap",
+              gap: 0.75,
+            }}
+          >
+            <Tooltip title={time.format("YYYY-MM-DD HH:mm")}>
+              <Typography variant="caption" color="textSecondary">
+                {time.fromNow()}
+              </Typography>
+            </Tooltip>
+            {newest.reason && (
+              <>
+                <Typography variant="caption" color="textSecondary">
+                  ·
+                </Typography>
+                <Typography
+                  variant="caption"
+                  color="primary"
+                  data-testid="activityReason"
+                  sx={{ fontWeight: 500 }}
+                >
+                  {newest.reason}
+                </Typography>
+              </>
+            )}
+          </Box>
         </Box>
       </Box>
       {!collapsed &&
@@ -443,6 +467,7 @@ interface ActivityFeedProps {
   pages: ActivityFeedPage[] | undefined;
   fallbackAuthor?: ActivityAuthor | null;
   linkAuthor?: boolean;
+  ranked?: boolean;
   collapsed: boolean;
   hasNextPage: boolean;
   isFetchingNextPage: boolean;
@@ -455,6 +480,7 @@ export const ActivityFeed = ({
   pages,
   fallbackAuthor = null,
   linkAuthor = false,
+  ranked = false,
   collapsed,
   hasNextPage,
   isFetchingNextPage,
@@ -462,9 +488,13 @@ export const ActivityFeed = ({
   autoLoad = false,
   emptyMessage = null,
 }: ActivityFeedProps) => {
-  const days = useMemo(
-    () => groupByDay((pages ?? []).flatMap((page) => page.items)),
+  const flatItems = useMemo(
+    () => (pages ?? []).flatMap((page) => page.items),
     [pages],
+  );
+  const days = useMemo(
+    () => (ranked ? [] : groupByDay(flatItems)),
+    [flatItems, ranked],
   );
   const sentinelRef = useRef<HTMLDivElement | null>(null);
   const fetchRef = useRef(onFetchNextPage);
@@ -498,7 +528,7 @@ export const ActivityFeed = ({
     );
   }
 
-  if (!days.length) {
+  if (!flatItems.length) {
     return emptyMessage ? (
       <Typography variant="body2" color="textSecondary" sx={{ px: 1 }}>
         {emptyMessage}
@@ -508,39 +538,43 @@ export const ActivityFeed = ({
 
   const objs = Object.assign({}, ...pages.map((page) => page.objs));
   const colors = Object.assign({}, ...pages.map((page) => page.filter_colors));
+  const renderPost = (group: ActivityGroup, index: number) => (
+    <Paper
+      key={`${group.newest.kind}-${group.newest.obj_id}-${group.newest.author?.id ?? ""}-${group.newest.created_at}-${index}`}
+    >
+      <Post
+        author={
+          group.newest.author !== undefined
+            ? group.newest.author
+            : fallbackAuthor
+        }
+        linkAuthor={linkAuthor}
+        group={group}
+        obj={group.newest.obj_id ? objs[group.newest.obj_id] : undefined}
+        colors={colors}
+        collapsed={collapsed}
+      />
+    </Paper>
+  );
+
   return (
     <Box sx={{ display: "flex", flexDirection: "column", gap: 1 }}>
-      {days.map(({ day, groups }) => (
-        <Box key={day}>
-          <Divider sx={{ mb: 1 }}>
-            <Typography variant="caption" color="textSecondary">
-              {dayLabel(day)}
-            </Typography>
-          </Divider>
-          <Box sx={{ display: "flex", flexDirection: "column", gap: 1 }}>
-            {groups.map((group, index) => (
-              <Paper
-                key={`${group.newest.kind}-${group.newest.obj_id}-${group.newest.author?.id ?? ""}-${group.newest.created_at}-${index}`}
-              >
-                <Post
-                  author={
-                    group.newest.author !== undefined
-                      ? group.newest.author
-                      : fallbackAuthor
-                  }
-                  linkAuthor={linkAuthor}
-                  group={group}
-                  obj={
-                    group.newest.obj_id ? objs[group.newest.obj_id] : undefined
-                  }
-                  colors={colors}
-                  collapsed={collapsed}
-                />
-              </Paper>
-            ))}
-          </Box>
-        </Box>
-      ))}
+      {ranked
+        ? flatItems.map((item, index) =>
+            renderPost({ newest: item, items: [item] }, index),
+          )
+        : days.map(({ day, groups }) => (
+            <Box key={day}>
+              <Divider sx={{ mb: 1 }}>
+                <Typography variant="caption" color="textSecondary">
+                  {dayLabel(day)}
+                </Typography>
+              </Divider>
+              <Box sx={{ display: "flex", flexDirection: "column", gap: 1 }}>
+                {groups.map(renderPost)}
+              </Box>
+            </Box>
+          ))}
       {hasNextPage && (
         <Box
           ref={sentinelRef}

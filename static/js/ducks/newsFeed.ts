@@ -22,7 +22,10 @@ export interface NewsFeedActivity {
   filter_colors: Record<string, string>;
 }
 
+export type NewsFeedMode = "latest" | "for_you";
+
 export interface NewsFeedActivityQueryArgs {
+  mode?: NewsFeedMode;
   kind?: ActivityKind | null;
   teamID?: number | null;
   groupIDs?: number[];
@@ -56,6 +59,8 @@ export const newsFeedApi = skyportalApi.injectEndpoints({
       query: ({ queryArg, pageParam }) => {
         const params = new URLSearchParams();
         if (pageParam) params.set("cursor", pageParam);
+        if (queryArg.mode && queryArg.mode !== "latest")
+          params.set("mode", queryArg.mode);
         if (queryArg.kind) params.set("kind", queryArg.kind);
         if (queryArg.teamID != null)
           params.set("teamID", String(queryArg.teamID));

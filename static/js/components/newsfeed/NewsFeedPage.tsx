@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { useSearchParams } from "react-router-dom";
 
 import Box from "@mui/material/Box";
 import ButtonBase from "@mui/material/ButtonBase";
@@ -10,23 +11,46 @@ import Typography from "@mui/material/Typography";
 
 import Paper from "../Paper";
 import SearchableSelect from "../SearchableSelect";
+import SegmentedControl from "../SegmentedControl";
 import { ACTIVITY_LABELS, ActivityFeed } from "../user/ProfileActivity";
 import { TeamBadge } from "../widget/WidgetCard";
 import { useGetGroupsQuery } from "../../ducks/groups";
-import { useGetNewsFeedActivityInfiniteQuery } from "../../ducks/newsFeed";
+import {
+  NewsFeedMode,
+  useGetNewsFeedActivityInfiniteQuery,
+} from "../../ducks/newsFeed";
 import { useActiveTeam } from "../../ducks/teams";
 import type { ActivityKind } from "../../ducks/users";
 
+const MODE_OPTIONS: readonly { value: NewsFeedMode; label: string }[] = [
+  { value: "for_you", label: "For you" },
+  { value: "latest", label: "Latest" },
+];
+
 const NewsFeedPage = () => {
   const { activeTeam } = useActiveTeam();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const mode: NewsFeedMode =
+    searchParams.get("mode") === "for_you" ? "for_you" : "latest";
   const [kind, setKind] = useState<ActivityKind | null>(null);
   const [collapsed, setCollapsed] = useState(false);
   const [includeBots, setIncludeBots] = useState(false);
   const [groupIDs, setGroupIDs] = useState<number[]>([]);
 
+  const handleModeChange = (next: NewsFeedMode) => {
+    const params = new URLSearchParams(searchParams);
+    if (next === "for_you") {
+      params.set("mode", "for_you");
+    } else {
+      params.delete("mode");
+    }
+    setSearchParams(params, { replace: true });
+  };
+
   const groups = useGetGroupsQuery().data?.userAccessible ?? [];
   const { data, hasNextPage, fetchNextPage, isFetchingNextPage } =
     useGetNewsFeedActivityInfiniteQuery({
+      mode,
       kind,
       teamID: activeTeam?.id ?? null,
       groupIDs,
@@ -40,11 +64,27 @@ const NewsFeedPage = () => {
 
   return (
     <Box>
-      <Box sx={{ display: "flex", alignItems: "center", gap: 1, mb: 2 }}>
-        <Typography variant="h5" sx={{ fontWeight: 600 }}>
-          News feed
-        </Typography>
-        <TeamBadge />
+      <Box
+        sx={{
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "space-between",
+          flexWrap: "wrap",
+          gap: 1.5,
+          mb: 2,
+        }}
+      >
+        <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
+          <Typography variant="h5" sx={{ fontWeight: 600 }}>
+            News feed
+          </Typography>
+          <TeamBadge />
+        </Box>
+        <SegmentedControl
+          value={mode}
+          options={MODE_OPTIONS}
+          onChange={handleModeChange}
+        />
       </Box>
       <Box
         sx={{
@@ -151,6 +191,7 @@ const NewsFeedPage = () => {
         <ActivityFeed
           pages={data?.pages}
           linkAuthor
+          ranked={mode === "for_you"}
           autoLoad
           collapsed={collapsed}
           hasNextPage={hasNextPage}

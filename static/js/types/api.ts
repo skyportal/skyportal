@@ -13844,6 +13844,67 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/newsfeed/activity": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get recent activity across all users
+         * @description Cursor-paginated stream of sources saved, comments, classifications, annotations, spectra and follow-up requests across all users that the requester is allowed to see, newest first or ranked for the current user, with cutouts and detections for the sources on the page.
+         */
+        get: {
+            parameters: {
+                query?: {
+                    /** @description Items per page, capped at 100. */
+                    limit?: number;
+                    /** @description Opaque keyset cursor returned as next_cursor by the previous page. */
+                    cursor?: string;
+                    /** @description Feed ordering — latest (chronological) or for_you (ranked by relevance). */
+                    mode?: "latest" | "for_you";
+                    /** @description Only list this kind of activity. */
+                    kind?: string;
+                    /** @description Scope to groups belonging to this team. */
+                    teamID?: number;
+                    /** @description Comma-separated group IDs to filter by. */
+                    groupIDs?: string;
+                    /** @description Include bot, ML, and automated activity (default false). */
+                    includeBots?: boolean;
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Success"];
+                    };
+                };
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/observation": {
         parameters: {
             query?: never;

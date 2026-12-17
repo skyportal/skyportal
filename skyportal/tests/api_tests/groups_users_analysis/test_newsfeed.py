@@ -459,6 +459,91 @@ def test_newsfeed_activity_cursor_preserves_same_timestamp_rows(
     assert len(seen) == len(obj_ids)
 
 
+def test_newsfeed_activity_for_you_ranking(
+    super_admin_token,
+    view_only_token,
+    public_group,
+):
+    """For-you mode boosts favorited sources ahead of newer unranked saves."""
+    fav_obj = str(uuid.uuid4())
+    newer_obj = str(uuid.uuid4())
+    for obj_id in (fav_obj, newer_obj):
+        status, data = api(
+            "POST",
+            "sources",
+            data={
+                "id": obj_id,
+                "ra": 235.22,
+                "dec": -23.33,
+                "group_ids": [public_group.id],
+            },
+            token=super_admin_token,
+        )
+        assert status == 200, data
+
+    status, data = api(
+        "POST",
+        "listing",
+        data={"obj_id": fav_obj, "list_name": "favorites"},
+        token=view_only_token,
+    )
+    assert status == 200, data
+
+    status, data = api(
+        "GET",
+        "newsfeed/activity",
+        token=view_only_token,
+        params={"mode": "for_you", "kind": "sources_saved", "limit": 50},
+    )
+    assert status == 200, data
+    items = data["data"]["items"]
+    by_obj = {item["obj_id"]: (idx, item) for idx, item in enumerate(items)}
+    assert fav_obj in by_obj and newer_obj in by_obj
+    assert by_obj[fav_obj][0] < by_obj[newer_obj][0]
+    assert by_obj[fav_obj][1]["reason"] == "Favorited"
+
+    # Rank cursor pages cleanly and invalid mode/cursor return 400.
+    status, p1 = api(
+        "GET",
+        "newsfeed/activity",
+        token=view_only_token,
+        params={"mode": "for_you", "kind": "sources_saved", "limit": 1},
+    )
+    assert status == 200, p1
+    assert p1["data"]["has_more"] is True
+    assert p1["data"]["next_cursor"] == "rank:1"
+
+    status, p2 = api(
+        "GET",
+        "newsfeed/activity",
+        token=view_only_token,
+        params={
+            "mode": "for_you",
+            "kind": "sources_saved",
+            "limit": 1,
+            "cursor": p1["data"]["next_cursor"],
+        },
+    )
+    assert status == 200, p2
+    assert p2["data"]["items"][0]["obj_id"] != p1["data"]["items"][0]["obj_id"]
+
+    status, data = api(
+        "GET",
+        "newsfeed/activity",
+        token=view_only_token,
+        params={"mode": "bogus"},
+    )
+    assert status == 400, data
+
+    status, data = api(
+        "GET",
+        "newsfeed/activity",
+        token=view_only_token,
+        params={"mode": "for_you", "cursor": "bad"},
+    )
+    assert status == 400, data
+
+
 def test_newsfeed_activity_bot_toggle(
     upload_data_token,
     view_only_token,

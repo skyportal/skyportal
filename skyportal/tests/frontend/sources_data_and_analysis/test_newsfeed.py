@@ -175,3 +175,12 @@ def test_news_feed_page_from_widget(
             f'//div[@data-testid="activityPost"][.//p[contains(text(),"comment_text_0")]]'
         ).first
     ).to_be_visible()
+
+    # Switching to For you updates the URL and keeps posts visible.
+    page.get_by_role("button", name="For you").click()
+    page.wait_for_url("**/newsfeed?mode=for_you")
+    expect(
+        page.locator(
+            f'//div[@data-testid="activityPost"][.//p[contains(text(),"comment_text_0")]]'
+        ).first
+    ).to_be_visible()

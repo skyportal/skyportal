@@ -71,6 +71,7 @@ export interface ActivityItem {
   detail: string | null;
   groups?: ActivitySavedGroup[];
   author?: ActivityAuthor | null;
+  reason?: string | null;
 }
 
 export interface ActivityObj {
