@@ -1,4 +1,10 @@
+import asyncio
+from datetime import timedelta
+from types import SimpleNamespace
+
 from skyportal.handlers.api.observation_log import _clean_observation, _normalize_log
+from skyportal.utils.cache import Cache
+from skyportal.utils.source_explorer import cache as explorer_cache
 from skyportal.utils.source_explorer.common import (
     apply_filters,
     flatten_annotation_payload,
@@ -342,3 +348,83 @@ def test_default_filters_open_on_gbtds_and_ogle_when_present():
     ]
     assert default_filters([{"origin": "MOA"}], columns) == [gbtds]
     assert default_filters([{"origin": "OGLE"}], ["obj_id", "origin"]) == []
+
+
+def _fake_explorer(monkeypatch, tmp_path):
+    """Count builds against a temporary cache, with group access set by the test."""
+    builds = []
+    access = [1, 2]
+
+    async def build(session, user, group_ids):
+        builds.append((user.id, tuple(group_ids)))
+        await asyncio.sleep(0.05)
+        return {"rows": [], "total_rows": len(builds)}
+
+    async def accessible_groups(user, session):
+        return list(access)
+
+    monkeypatch.setattr(explorer_cache, "cache", Cache(tmp_path / "datasets"))
+    monkeypatch.setattr(explorer_cache, "LOCK_DIR", tmp_path / "locks")
+    monkeypatch.setattr(explorer_cache, "EXPLORER_SLOTS", asyncio.Semaphore(2))
+    monkeypatch.setattr(explorer_cache, "build_source_explorer_dataset", build)
+    monkeypatch.setattr(explorer_cache, "accessible_group_ids_async", accessible_groups)
+    return builds, access
+
+
+def test_explorer_cache_reuses_dataset_until_refresh_or_expiry(monkeypatch, tmp_path):
+    builds, _ = _fake_explorer(monkeypatch, tmp_path)
+    user = SimpleNamespace(id=3)
+
+    def get(**kwargs):
+        return asyncio.run(
+            explorer_cache.get_source_explorer_dataset(None, user, [2], **kwargs)
+        )
+
+    first = get()
+    assert get()["cached_at"] == first["cached_at"]
+    assert len(builds) == 1
+
+    refreshed = get(refresh=True)
+    assert refreshed["cached_at"] > first["cached_at"]
+    assert get()["cached_at"] == refreshed["cached_at"]
+    assert len(builds) == 2
+
+    monkeypatch.setattr(explorer_cache, "MAX_AGE", timedelta(0))
+    get()
+    assert len(builds) == 3
+
+
+def test_explorer_cache_builds_once_for_concurrent_requests(monkeypatch, tmp_path):
+    builds, _ = _fake_explorer(monkeypatch, tmp_path)
+    user = SimpleNamespace(id=3)
+
+    async def three_requests():
+        return await asyncio.gather(
+            *(
+                explorer_cache.get_source_explorer_dataset(None, user, [2])
+                for _ in range(3)
+            )
+        )
+
+    datasets = asyncio.run(three_requests())
+    assert len(builds) == 1
+    assert {dataset["cached_at"] for dataset in datasets} == {datasets[0]["cached_at"]}
+
+
+def test_explorer_cache_is_separate_per_user_groups_and_access(monkeypatch, tmp_path):
+    builds, access = _fake_explorer(monkeypatch, tmp_path)
+
+    def get(user_id, group_ids):
+        asyncio.run(
+            explorer_cache.get_source_explorer_dataset(
+                None, SimpleNamespace(id=user_id), group_ids
+            )
+        )
+
+    get(3, [2])
+    get(4, [2])
+    get(3, [1, 2])
+    get(3, [2, 1])
+    access.append(5)
+    get(3, [2])
+    assert builds == [(3, (2,)), (4, (2,)), (3, (1, 2)), (3, (2,))]

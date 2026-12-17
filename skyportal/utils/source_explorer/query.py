@@ -99,15 +99,15 @@ async def _merge_annotations(session, user, accessible_source_ids, rows_by_id):
         )
     )
 
-    annotation_columns = set()
+    # Rows share one string per column name, which keeps the cached pickle small.
+    annotation_columns = {}
     for annotation in (await session.execute(annotation_stmt)).mappings():
         row = rows_by_id.get(annotation["obj_id"])
         if row is None:
             continue
         flattened = flatten_annotation_payload(annotation["data"], annotation["origin"])
         for key, value in flattened.items():
-            row[key] = value
-            annotation_columns.add(key)
+            row[annotation_columns.setdefault(key, key)] = value
     return sorted(annotation_columns)
 
 
