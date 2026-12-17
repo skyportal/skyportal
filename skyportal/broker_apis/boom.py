@@ -149,6 +149,15 @@ def _object_id_clause(object_id):
     return {"$in": [text, int(text)]} if text.isdigit() else text
 
 
+MPC_STATION_SURVEYS = {
+    "F51": "Pan-STARRS",
+    "F52": "Pan-STARRS",
+    "G96": "Catalina",
+    "703": "Catalina",
+    "V00": "Bok",
+}
+
+
 # BOOM rejects a filter test whose window is wider than this ("JD window for
 # filter test cannot exceed 7.0 JD").
 MAX_TEST_WINDOW_DAYS = 7.0
@@ -1311,9 +1320,10 @@ class BOOMBROKER(BrokerAPI):
         members = track.get("members") or []
         member_surveys = track.get("member_surveys") or [survey] * len(members)
         other_surveys = Counter(s for s in member_surveys if s != survey)
-        isolated = (track.get("n_detections") or 0) - len(members)
-        if isolated > 0:
-            other_surveys["MPC isolated tracklets"] = isolated
+        other_surveys.update(
+            MPC_STATION_SURVEYS.get(o["stn"], f"MPC {o['stn']}")
+            for o in track.get("itf") or []
+        )
         scope = _scope_filter(kwargs, survey)
         alerts = (
             _request(

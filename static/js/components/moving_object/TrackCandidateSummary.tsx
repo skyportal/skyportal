@@ -118,7 +118,6 @@ const TrackCandidateSummary = ({
   };
 
   const analysis = vetting ?? geometry;
-  const nOther = Object.values(track.other_surveys).reduce((a, b) => a + b, 0);
 
   const turn =
     geometry && geometry.position_angles.length > 1
@@ -142,14 +141,12 @@ const TrackCandidateSummary = ({
       <Chip
         size="small"
         color={track.detections.length ? "default" : "warning"}
-        label={
-          nOther
-            ? `${track.detections.length} ${survey} + ${nOther} from other surveys`
-            : `${track.n_detections ?? "?"} det`
-        }
-        title={Object.entries(track.other_surveys)
-          .map(([name, n]) => `${name}: ${n}`)
-          .join(", ")}
+        label={`${[
+          [survey, track.detections.length],
+          ...Object.entries(track.other_surveys),
+        ]
+          .map(([name, n]) => `${n} ${name}`)
+          .join(" + ")} det`}
       />
       <Chip
         size="small"
