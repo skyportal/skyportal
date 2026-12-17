@@ -216,7 +216,7 @@ from .moving_object import (
     MovingObjectTrackMPCHandler,
 )
 from .mpc import ObjMPCHandler
-from .news_feed import NewsFeedHandler
+from .news_feed import NewsFeedActivityHandler, NewsFeedHandler
 from .obj import ObjAcknowledgmentHandler, ObjHandler, ObjPositionHandler
 from .observation import (
     ObservationAirmassHandler,

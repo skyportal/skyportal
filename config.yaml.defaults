@@ -372,6 +372,8 @@ app:
       component: discussion/Discussions
     - path: "/topics"
       component: topic/Topics
+    - path: "/newsfeed"
+      component: newsfeed/NewsFeedPage
     - path: "/data_access_requests"
       component: DataAccessRequestsPage
     - path: "/source_interests"
