@@ -236,7 +236,8 @@ const ClassificationList = ({ obj }: ClassificationListProps) => {
             lineHeight: "20px",
             fontWeight: 600,
             fontVariantNumeric: "tabular-nums",
-            color: "primary.dark",
+            color: (theme) =>
+              theme.palette.mode === "dark" ? "text.primary" : "primary.dark",
             bgcolor: (theme) => alpha(theme.palette.primary.main, 0.1),
           }}
         >
