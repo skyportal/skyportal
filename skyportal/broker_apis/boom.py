@@ -1,6 +1,7 @@
 import json
 import math
 import re
+from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 
@@ -1308,6 +1309,11 @@ class BOOMBROKER(BrokerAPI):
             raise
 
         members = track.get("members") or []
+        member_surveys = track.get("member_surveys") or [survey] * len(members)
+        other_surveys = Counter(s for s in member_surveys if s != survey)
+        isolated = (track.get("n_detections") or 0) - len(members)
+        if isolated > 0:
+            other_surveys["MPC isolated tracklets"] = isolated
         scope = _scope_filter(kwargs, survey)
         alerts = (
             _request(
@@ -1341,7 +1347,7 @@ class BOOMBROKER(BrokerAPI):
         residuals = {
             member: residual
             for member, member_survey, residual in zip(
-                members, track.get("member_surveys") or [], track.get("residuals") or []
+                members, member_surveys, track.get("residuals") or []
             )
             if member_survey == survey and residual
         }
@@ -1396,7 +1402,8 @@ class BOOMBROKER(BrokerAPI):
             "detections": detections,
             # Members the requester's streams do not cover are simply absent,
             # so say so rather than let a short arc look like the whole track.
-            "members_withheld": len(members) - len(detections),
+            "members_withheld": member_surveys.count(survey) - len(detections),
+            "other_surveys": dict(other_surveys),
         }
 
     @staticmethod

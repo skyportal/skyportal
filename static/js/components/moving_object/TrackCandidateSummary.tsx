@@ -118,6 +118,7 @@ const TrackCandidateSummary = ({
   };
 
   const analysis = vetting ?? geometry;
+  const nOther = Object.values(track.other_surveys).reduce((a, b) => a + b, 0);
 
   const turn =
     geometry && geometry.position_angles.length > 1
@@ -138,7 +139,17 @@ const TrackCandidateSummary = ({
       }}
     >
       {showId && <Chip size="small" label={track.id} />}
-      <Chip size="small" label={`${track.n_detections ?? "?"} det`} />
+      <Chip
+        size="small"
+        label={
+          nOther
+            ? `${track.detections.length} ${survey} + ${nOther} from other surveys`
+            : `${track.n_detections ?? "?"} det`
+        }
+        title={Object.entries(track.other_surveys)
+          .map(([name, n]) => `${name}: ${n}`)
+          .join(", ")}
+      />
       <Chip
         size="small"
         color={(track.n_nights ?? 0) >= 3 ? "success" : "default"}
