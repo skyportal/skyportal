@@ -530,6 +530,52 @@ def test_two_links_same_peer_both_deliveries_land_on_one_copy(
         GroupFactory.teardown(partner_b.id)
 
 
+def test_one_group_linked_to_two_partner_groups_saves_the_source_in_both(
+    super_admin_token,
+    public_source,
+    public_group,
+    public_stream,
+):
+    """Both links send the same source marker; each partner group gets its own row."""
+    peer_id = _plug_self(super_admin_token)
+    partners = [GroupFactory(streams=[public_stream]) for _ in range(2)]
+    partner_ids = [group.id for group in partners]
+    _, _, *bots = _two_links_same_peer(
+        super_admin_token, peer_id, public_group.id, public_group.id, *partner_ids
+    )
+    marker = _marker_for_bot(bots[0], "source", 88888)
+
+    try:
+        for bot_id, partner_id in zip(bots, partner_ids):
+            status, data = api(
+                "POST",
+                "sources",
+                data={
+                    "id": public_source.id,
+                    "ra": public_source.ra,
+                    "dec": public_source.dec,
+                    "group_ids": [partner_id],
+                    "sync_marker": marker,
+                },
+                token=_bot_token(bot_id),
+            )
+            assert status == 200, data
+            assert data["data"]["active"] is True
+
+        saved = models.DBSession().scalars(
+            sa.select(models.Source.group_id).where(models.Source.sync_marker == marker)
+        )
+        assert sorted(saved) == sorted(partner_ids)
+    finally:
+        models.DBSession().execute(
+            sa.delete(models.Source).where(models.Source.sync_marker == marker)
+        )
+        models.DBSession().commit()
+        for bot_id, partner_id in zip(bots, partner_ids):
+            _cleanup(peer_id, bot_id)
+            GroupFactory.teardown(partner_id)
+
+
 def test_marker_post_body_group_ids_must_equal_bot_link_group(
     super_admin_token,
     super_admin_user,

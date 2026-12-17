@@ -116,6 +116,7 @@ Source.sync_marker = sa.Column(
 sa.Index(
     "ix_sources_sync_marker",
     Source.sync_marker,
+    Source.group_id,
     unique=True,
     postgresql_where=sa.text("sync_marker IS NOT NULL"),
 )

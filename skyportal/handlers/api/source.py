@@ -1302,7 +1302,9 @@ async def post_source_async(data, user_id, session, refresh_source=True):
             # Sync path: find the row by marker first (retries, updates) and
             # leave a pre-existing local row untouched (design: "left as it is").
             marked_source = await session.scalar(
-                sa.select(Source).where(Source.sync_marker == marker)
+                sa.select(Source).where(
+                    Source.sync_marker == marker, Source.group_id == group.id
+                )
             )
             if marked_source is not None:
                 # Retry is a no-op: a local unsave must stick until the sender
