@@ -5,31 +5,17 @@ from baselayer.app.access import auth_or_token
 
 from ....models import GcnEvent, GcnEventExtraction, Localization
 from ...base import BaseHandler
-from ..gcn import apply_gcn_event_filters
+from ..gcn import apply_gcn_event_filters, parse_gcn_filter_list
 
 default_prefs = {"maxNumGcnEvents": 10}
 
 
 def parse_recent_gcn_tag_filters(prefs):
     """Extract and validate ``gcnTagKeep`` and ``gcnTagRemove`` preferences."""
-    parsed = []
-    for key in ("gcnTagKeep", "gcnTagRemove"):
-        raw = prefs.get(key)
-        if raw is None or raw == "":
-            parsed.append([])
-        elif isinstance(raw, str):
-            parsed.append([t.strip() for t in raw.split(",") if t.strip()])
-        elif isinstance(raw, list):
-            if not all(isinstance(t, str) for t in raw):
-                raise ValueError(
-                    f"Invalid recentGcnEvents preference {key}: must be a list of strings"
-                )
-            parsed.append([t.strip() for t in raw if t.strip()])
-        else:
-            raise ValueError(
-                f"Invalid recentGcnEvents preference {key}: must be a list of strings"
-            )
-    return tuple(parsed)
+    return tuple(
+        parse_gcn_filter_list(prefs.get(key), key)
+        for key in ("gcnTagKeep", "gcnTagRemove")
+    )
 
 
 def latest_extraction_per_event():
@@ -126,8 +112,8 @@ class RecentGcnEventsHandler(BaseHandler):
                     ],
                 ),
                 session.user_or_token,
-                gcn_tag_keep=gcn_tag_keep or None,
-                gcn_tag_remove=gcn_tag_remove or None,
+                gcn_tag_keep=gcn_tag_keep,
+                gcn_tag_remove=gcn_tag_remove,
             )
             result = await session.scalars(
                 order_by_recent_activity(stmt, activity).limit(max_num_events)

@@ -58,8 +58,8 @@ class RecentGcnExtractionsHandler(BaseHandler):
             filtered_events = apply_gcn_event_filters(
                 GcnEvent.select(session.user_or_token, columns=[GcnEvent.dateobs]),
                 session.user_or_token,
-                gcn_tag_keep=gcn_tag_keep or None,
-                gcn_tag_remove=gcn_tag_remove or None,
+                gcn_tag_keep=gcn_tag_keep,
+                gcn_tag_remove=gcn_tag_remove,
             )
             recent_events = (
                 order_by_recent_activity(filtered_events, activity)
