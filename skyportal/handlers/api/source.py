@@ -151,6 +151,7 @@ from .candidate.candidate import (
     update_withhold_from_tns_if_relevant,
 )
 from .color_mag import get_color_mag
+from .filter import LIST_FIELDS as FILTER_LIST_FIELDS
 from .photometry import (
     add_external_photometry,
     load_readable_annotations,
@@ -896,7 +897,9 @@ async def get_source(
             [
                 {
                     **c.to_dict(),
-                    "filter": c.filter.to_dict() if c.filter is not None else None,
+                    "filter": {f: getattr(c.filter, f) for f in FILTER_LIST_FIELDS}
+                    if c.filter is not None
+                    else None,
                 }
                 for c in candidates_for_source
             ],
