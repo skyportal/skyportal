@@ -48406,7 +48406,7 @@ export interface components {
              * Kind
              * @enum {string}
              */
-            kind: "galaxy" | "simbad";
+            kind: "galaxy" | "simbad" | "points";
             /**
              * Catalog Name
              * @default null
@@ -48417,6 +48417,11 @@ export interface components {
              * @default null
              */
             release: string | null;
+            /**
+             * Url
+             * @default null
+             */
+            url: string | null;
             /**
              * Group Ids
              * @default null

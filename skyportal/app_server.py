@@ -468,7 +468,7 @@ skyportal_handlers = [
     (r"/api/catalogs/uploads/([0-9a-f-]{36})", CatalogUploadStatusHandler),
     (r"/api/catalogs/uploads/([0-9a-f-]{36})/finalize", CatalogUploadFinalizeHandler),
     (
-        r"/api/catalogs/uploads/([0-9a-f-]{36})/(galaxies|basic|ident)/([0-9]{1,6})",
+        r"/api/catalogs/uploads/([0-9a-f-]{36})/(galaxies|basic|ident|points)/([0-9]{1,6})",
         CatalogUploadChunkHandler,
     ),
     (r"/api/catalog_queries", CatalogQueryHandler),
