@@ -5,7 +5,7 @@ from sqlalchemy.orm import selectinload
 from baselayer.app.access import permissions
 from baselayer.log import make_log
 
-from ...models import Group, Spectrum
+from ...models import Group, GroupPhotometry, GroupUser, Obj, Photometry, Spectrum
 from ...utils.naive_datetime import utcnow_naive
 from ..base import BaseHandler
 
@@ -260,4 +260,110 @@ class SpectrumGroupsHandler(BaseHandler):
             spectrum.groups = [g for g in spectrum.groups if g.id != group_id]
             await session.commit()
 
+        return self.success()
+
+
+class PhotometryGroupsHandler(BaseHandler):
+    @permissions(["Upload data"])
+    async def delete(self, photometry_id, group_id):
+        """
+        ---
+        summary: Remove a group from a photometry point
+        description: |
+            Revoke a single group's access to one photometry point. Mirrors the
+            share path's permission model: the owner, a system admin, or a user
+            with ``can_share_photometry`` in one of the point's current groups
+            may unshare. Refuses to remove the point's only group.
+        tags:
+          - photometry
+        parameters:
+          - in: path
+            name: photometry_id
+            required: true
+            schema:
+              type: integer
+          - in: path
+            name: group_id
+            required: true
+            schema:
+              type: integer
+        responses:
+          200:
+            content:
+              application/json:
+                schema: Success
+          400:
+            content:
+              application/json:
+                schema: Error
+        """
+        try:
+            photometry_id = int(photometry_id)
+            group_id = int(group_id)
+        except (TypeError, ValueError):
+            return self.error("photometry_id and group_id must be integers.")
+
+        async with self.AsyncSession() as session:
+            phot = await session.scalar(
+                Photometry.select(session.user_or_token)
+                .options(selectinload(Photometry.groups))
+                .where(Photometry.id == photometry_id)
+            )
+            if phot is None:
+                return self.error(
+                    f"Cannot find photometry {photometry_id}, or you lack "
+                    f"permission to access it."
+                )
+
+            existing_group_ids = {g.id for g in phot.groups}
+            if group_id not in existing_group_ids:
+                return self.success(
+                    data={"message": f"Group {group_id} is not on this photometry."}
+                )
+            if len(existing_group_ids) <= 1:
+                return self.error("Refusing to remove a photometry point's only group.")
+
+            is_system_admin = "System admin" in self.associated_user_object.permissions
+            if phot.owner_id != self.associated_user_object.id and not is_system_admin:
+                memberships = (
+                    await session.execute(
+                        sa.select(
+                            GroupUser.group_id, GroupUser.can_share_photometry
+                        ).where(GroupUser.user_id == self.associated_user_object.id)
+                    )
+                ).all()
+                member_group_ids = {gid for gid, _ in memberships}
+                shareable_group_ids = {
+                    gid for gid, can_share in memberships if can_share
+                }
+                if not existing_group_ids & shareable_group_ids:
+                    return self.error(
+                        f"Cannot unshare photometry id {phot.id}: you are not the "
+                        f"owner and do not have sharing rights in any of its groups."
+                    )
+                # Mirror POST /api/sharing: a non-owner may only touch groups
+                # they themselves belong to.
+                if group_id not in member_group_ids:
+                    return self.error(
+                        f"Cannot unshare photometry id {phot.id} from group "
+                        f"{group_id}: you are not a member of that group."
+                    )
+
+            # Bypass ORM access rules; the checks above are the permission boundary.
+            await session.execute(
+                sa.delete(GroupPhotometry.__table__).where(
+                    GroupPhotometry.__table__.c.photometr_id == phot.id,
+                    GroupPhotometry.__table__.c.group_id == group_id,
+                )
+            )
+            obj_internal_key = await session.scalar(
+                sa.select(Obj.internal_key).where(Obj.id == phot.obj_id)
+            )
+            await session.commit()
+
+        if obj_internal_key is not None:
+            self.push(
+                action="skyportal/REFRESH_SOURCE_PHOTOMETRY",
+                payload={"obj_key": obj_internal_key},
+            )
         return self.success()

@@ -432,3 +432,26 @@ def delete_photometry_validation(
     """
     response = client.delete(f"/api/photometry/{photometry_id}/validation")
     return PhotometryValidationResponse.model_validate(unwrap(response))
+
+
+def delete_photometry_group(
+    client: httpx.Client,
+    photometry_id: int,
+    group_id: int,
+) -> None:
+    """Revoke a single group's access to one photometry point.
+
+    Mirrors the share path's permission model: the owner, a system admin, or
+    a user with ``can_share_photometry`` in one of the point's current groups
+    may unshare. The server refuses to remove the point's only group.
+
+    Parameters
+    ----------
+    client : httpx.Client
+        Client from :func:`skyportal_py.create_client`.
+    photometry_id : int
+        ID of the photometry point.
+    group_id : int
+        ID of the group to remove.
+    """
+    unwrap(client.delete(f"/api/photometry/{photometry_id}/groups/{group_id}"))
