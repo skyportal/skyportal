@@ -11,8 +11,9 @@ from pydantic import BaseModel, ConfigDict, Field
 class BulkDataShareResponse(BaseModel):
     """Result of bulk-sharing data between groups.
 
-    ``counts`` maps each requested data type (``spectra``/``photometry``) to
-    the number of rows inserted or deleted.
+    ``counts`` maps each requested data type
+    (``spectra``/``photometry``/``photometric_series``) to the number of rows
+    inserted or deleted.
     """
 
     model_config = ConfigDict(extra="forbid")

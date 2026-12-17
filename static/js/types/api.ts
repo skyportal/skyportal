@@ -21696,13 +21696,14 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Bulk-share spectra/photometry with a group
-         * @description <b>Permission(s) required:</b> <em>System admin (or System admin)</em><br><br>Grant (or revoke) a target group's access to every spectrum and/or
-         *     photometry point selected either by a source group (`from_group_id`)
-         *     or by a set of objects (`obj_ids`), in one set-based operation.
-         *     Additive and idempotent: it only inserts or deletes group
-         *     associations and never touches the data itself. The supported way to
-         *     re-expose narrowly-shared legacy/imported data collaboration-wide.
+         * Bulk-share spectra/photometry/photometric series with group(s)
+         * @description <b>Permission(s) required:</b> <em>Upload data (or System admin)</em><br><br>Grant (or revoke) target group(s)' access to every spectrum,
+         *     photometry point, and/or photometric series selected either by a
+         *     source group (`from_group_id`) or by a set of objects (`obj_ids`),
+         *     in one set-based operation. Additive and idempotent: it only inserts
+         *     or deletes group associations and never touches the data itself.
+         *     System admins may run any action or scope; admins of `from_group_id`
+         *     may share (`action: "add"`) to target groups they are members of.
          */
         post: {
             parameters: {
@@ -21718,8 +21719,11 @@ export interface paths {
                         from_group_id?: number;
                         /** @description Source objects; mutually exclusive with from_group_id. */
                         obj_ids?: string[];
-                        to_group_id: number;
-                        data_types?: ("spectra" | "photometry")[];
+                        /** @description Single target group; mutually exclusive with to_group_ids. */
+                        to_group_id?: number;
+                        /** @description Target groups; mutually exclusive with to_group_id. */
+                        to_group_ids?: number[];
+                        data_types?: ("spectra" | "photometry" | "photometric_series")[];
                         /** @enum {string} */
                         action?: "add" | "remove";
                     };
@@ -21735,6 +21739,14 @@ export interface paths {
                     };
                 };
                 400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                403: {
                     headers: {
                         [name: string]: unknown;
                     };
