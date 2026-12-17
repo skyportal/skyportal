@@ -81,12 +81,14 @@ def test_recent_events_and_extractions_filter_by_gcn_tags(user):
                 origin="test",
                 circular_id=900001,
                 data={"subject": "EP trigger"},
+                sent_by_id=user.id,
             ),
             GcnEventExtraction(
                 dateobs=fermi_dateobs,
                 origin="test",
                 circular_id=900002,
                 data={"subject": "Fermi trigger"},
+                sent_by_id=user.id,
             ),
         ]
     )
@@ -159,6 +161,7 @@ def test_recent_events_and_extractions_filter_by_gcn_tags(user):
         assert ext_resp.status_code == 400
         assert "gcnTagKeep" in ext_resp.json()["message"]
     finally:
+        DBSession().rollback()
         DBSession().execute(
             sa.update(User).where(User.id == user.id).values(preferences=orig_prefs)
         )
