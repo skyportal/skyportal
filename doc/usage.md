@@ -125,9 +125,9 @@ the same filters, with a choice of axes, colors, and error bars. When the
 annotations include microlensing fits, the table opens on the Roman GBTDS
 events (and the OGLE events, when there are any) with t0, tE, piE, and rho, and
 **Long tE events (recent)** plots events with tE above 100 days and t0 in the
-last three years. Share the URL to share the settings. The table and plot show
-the sources and annotations as of up to five minutes ago; **Refresh** reloads
-them now.
+last three years. Share the URL to share the settings. The table and plot can lag
+new sources and annotations by a few minutes, or longer on the first view after
+a break; **Refresh** reloads them now.
 
 ## Observation logs
 

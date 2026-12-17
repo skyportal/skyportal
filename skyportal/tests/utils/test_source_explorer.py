@@ -1,4 +1,5 @@
 import asyncio
+from contextlib import asynccontextmanager
 from datetime import timedelta
 from types import SimpleNamespace
 
@@ -363,35 +364,78 @@ def _fake_explorer(monkeypatch, tmp_path):
     async def accessible_groups(user, session):
         return list(access)
 
+    async def merge(user, load=True):
+        return user
+
+    @asynccontextmanager
+    async def background_session(user):
+        yield SimpleNamespace(merge=merge)
+
     monkeypatch.setattr(explorer_cache, "cache", Cache(tmp_path / "datasets"))
     monkeypatch.setattr(explorer_cache, "LOCK_DIR", tmp_path / "locks")
     monkeypatch.setattr(explorer_cache, "EXPLORER_SLOTS", asyncio.Semaphore(2))
     monkeypatch.setattr(explorer_cache, "build_source_explorer_dataset", build)
     monkeypatch.setattr(explorer_cache, "accessible_group_ids_async", accessible_groups)
+    monkeypatch.setattr(explorer_cache, "AsyncVerifiedSession", background_session)
     return builds, access
 
 
-def test_explorer_cache_reuses_dataset_until_refresh_or_expiry(monkeypatch, tmp_path):
+def _get(user, group_ids=(2,), **kwargs):
+    return explorer_cache.get_source_explorer_dataset(
+        None, user, list(group_ids), **kwargs
+    )
+
+
+def test_explorer_cache_reuses_dataset_until_refresh(monkeypatch, tmp_path):
     builds, _ = _fake_explorer(monkeypatch, tmp_path)
     user = SimpleNamespace(id=3)
 
-    def get(**kwargs):
-        return asyncio.run(
-            explorer_cache.get_source_explorer_dataset(None, user, [2], **kwargs)
-        )
-
-    first = get()
-    assert get()["cached_at"] == first["cached_at"]
+    first = asyncio.run(_get(user))
+    assert asyncio.run(_get(user))["cached_at"] == first["cached_at"]
     assert len(builds) == 1
 
-    refreshed = get(refresh=True)
+    refreshed = asyncio.run(_get(user, refresh=True))
     assert refreshed["cached_at"] > first["cached_at"]
-    assert get()["cached_at"] == refreshed["cached_at"]
+    assert asyncio.run(_get(user))["cached_at"] == refreshed["cached_at"]
     assert len(builds) == 2
 
-    monkeypatch.setattr(explorer_cache, "MAX_AGE", timedelta(0))
-    get()
-    assert len(builds) == 3
+
+def test_explorer_cache_serves_stale_dataset_while_rebuilding(monkeypatch, tmp_path):
+    builds, _ = _fake_explorer(monkeypatch, tmp_path)
+    user = SimpleNamespace(id=3)
+    first = asyncio.run(_get(user))
+    monkeypatch.setattr(explorer_cache, "REBUILD_AFTER", timedelta(0))
+
+    async def stale_then_rebuilt():
+        stale = [await _get(user), await _get(user)]
+        assert len(builds) == 1
+        assert len(explorer_cache._rebuilds) == 1
+        await asyncio.gather(*explorer_cache._rebuilds.values())
+        monkeypatch.setattr(explorer_cache, "REBUILD_AFTER", timedelta(minutes=5))
+        return stale, await _get(user)
+
+    stale, rebuilt = asyncio.run(stale_then_rebuilt())
+    assert [dataset["cached_at"] for dataset in stale] == [first["cached_at"]] * 2
+    assert rebuilt["cached_at"] > first["cached_at"]
+    assert len(builds) == 2
+
+
+def test_explorer_cache_skips_rebuild_while_another_process_builds(
+    monkeypatch, tmp_path
+):
+    builds, _ = _fake_explorer(monkeypatch, tmp_path)
+    user = SimpleNamespace(id=3)
+    asyncio.run(_get(user))
+    monkeypatch.setattr(explorer_cache, "REBUILD_AFTER", timedelta(0))
+
+    async def stale_during_other_build():
+        key = await explorer_cache.cache_key(None, user, [2])
+        async with explorer_cache._build_lock(key):
+            await _get(user)
+            await asyncio.gather(*explorer_cache._rebuilds.values())
+
+    asyncio.run(stale_during_other_build())
+    assert len(builds) == 1
 
 
 def test_explorer_cache_builds_once_for_concurrent_requests(monkeypatch, tmp_path):
@@ -399,12 +443,7 @@ def test_explorer_cache_builds_once_for_concurrent_requests(monkeypatch, tmp_pat
     user = SimpleNamespace(id=3)
 
     async def three_requests():
-        return await asyncio.gather(
-            *(
-                explorer_cache.get_source_explorer_dataset(None, user, [2])
-                for _ in range(3)
-            )
-        )
+        return await asyncio.gather(*(_get(user) for _ in range(3)))
 
     datasets = asyncio.run(three_requests())
     assert len(builds) == 1
@@ -415,11 +454,7 @@ def test_explorer_cache_is_separate_per_user_groups_and_access(monkeypatch, tmp_
     builds, access = _fake_explorer(monkeypatch, tmp_path)
 
     def get(user_id, group_ids):
-        asyncio.run(
-            explorer_cache.get_source_explorer_dataset(
-                None, SimpleNamespace(id=user_id), group_ids
-            )
-        )
+        asyncio.run(_get(SimpleNamespace(id=user_id), group_ids))
 
     get(3, [2])
     get(4, [2])
