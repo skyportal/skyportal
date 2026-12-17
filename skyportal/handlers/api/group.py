@@ -199,6 +199,7 @@ class GroupHandler(BaseHandler):
                             "username": gu.user.username,
                             "first_name": gu.user.first_name,
                             "last_name": gu.user.last_name,
+                            "is_bot": gu.user.is_bot,
                             "admin": gu.admin,
                             "can_save": gu.can_save,
                             "can_share_photometry": gu.can_share_photometry,

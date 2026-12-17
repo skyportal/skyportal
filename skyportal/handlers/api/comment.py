@@ -16,6 +16,7 @@ from skyportal_py_models.comments import (
     CommentPostResponse,
     CommentPutBody,
 )
+from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.orm import selectinload, undefer
 
 from baselayer.app.access import auth_or_token, permissions
@@ -33,6 +34,7 @@ from ...models import (
     EarthquakeEvent,
     GcnEvent,
     Group,
+    GroupComment,
     Instrument,
     Obj,
     Shift,
@@ -46,6 +48,7 @@ from ...utils.fits_display import get_fits_preview
 from ...utils.notifications import wants_in_app
 from ...utils.parse import get_page_and_n_per_page, mentioned_usernames
 from ...utils.sizeof import SIZE_WARNING_THRESHOLD, sizeof
+from ...utils.sync_enqueue import enqueue_sync
 from ...utils.sync_marker import (
     SyncMarkerRefused,
     assert_marker_scoped_to_link,
@@ -447,6 +450,17 @@ class CommentHandler(BaseHandler):
                         assert_marker_scoped_to_link(marker, sync_bot_link)
                     except SyncMarkerRefused as exc:
                         return self.error(str(exc))
+                    # Marker POSTs target exactly the bot's link group; a mismatch
+                    # is a sender bug, not something to silently correct.
+                    expected = [sync_bot_link.group_id]
+                    if (
+                        not isinstance(body.group_ids, list)
+                        or body.group_ids != expected
+                    ):
+                        return self.error(
+                            f"sync_marker requires group_ids={expected} "
+                            "(the bot's link group)."
+                        )
 
                 group_ids = body.group_ids
                 if not isinstance(group_ids, list) or len(group_ids) == 0:
@@ -511,13 +525,49 @@ class CommentHandler(BaseHandler):
                             sa.select(Comment).where(Comment.sync_marker == marker)
                         )
                         if existing is not None:
-                            existing.text = comment_text
-                            existing.channel = channel
-                            existing.stream_ids = stream_ids
-                            existing.hidden_stream_ids = hidden_stream_ids
-                            existing.attachment_bytes = attachment_bytes
-                            existing.attachment_name = attachment_name
-                            comment = existing
+                            if existing.author_id == self.associated_user_object.id:
+                                # Owner bot (same user that created the copy):
+                                # content updates travel.
+                                existing.text = comment_text
+                                existing.channel = channel
+                                existing.stream_ids = stream_ids
+                                existing.hidden_stream_ids = hidden_stream_ids
+                                existing.attachment_bytes = attachment_bytes
+                                existing.attachment_name = attachment_name
+                                comment = existing
+                            else:
+                                # Catches a sender bug early: the marker maps
+                                # to one owner-side record, which has one obj.
+                                if existing.obj_id != obj_id:
+                                    return self.error(
+                                        f"sync_marker matches a comment on "
+                                        f"{existing.obj_id}, not {obj_id}."
+                                    )
+                                # Raw INSERT bypasses the ORM author-match check:
+                                # marker scope proved the bot is on this peer,
+                                # and the group attached is its own link's.
+                                await session.execute(
+                                    pg_insert(GroupComment.__table__)
+                                    .values(
+                                        group_id=sync_bot_link.group_id,
+                                        comment_id=existing.id,
+                                    )
+                                    .on_conflict_do_nothing(
+                                        index_elements=["group_id", "comment_id"],
+                                    )
+                                )
+                                await session.commit()
+                                obj_for_refresh = await session.scalar(
+                                    sa.select(Obj).where(Obj.id == existing.obj_id)
+                                )
+                                if obj_for_refresh is not None:
+                                    self.push_all(
+                                        action="skyportal/REFRESH_SOURCE",
+                                        payload={
+                                            "obj_key": obj_for_refresh.internal_key
+                                        },
+                                    )
+                                return self.success(data={"comment_id": existing.id})
                     elif is_bot_request:
                         existing_result = await session.scalars(
                             Comment.select(session.user_or_token)
@@ -856,6 +906,16 @@ class CommentHandler(BaseHandler):
                             origin=body.origin,
                         )
                     )
+                # Queue the comment for any linked partner group (copies skipped internally).
+                if (
+                    isinstance(comment, Comment)
+                    and associated_resource_type.lower() == "sources"
+                ):
+                    if comment.id is None:
+                        await session.flush()
+                    await enqueue_sync(
+                        session, "comment", comment, [g.id for g in groups]
+                    )
                 await session.commit()
                 if data_to_disk is not None:
                     comment.save_data(attachment_name, data_to_disk)
@@ -870,8 +930,6 @@ class CommentHandler(BaseHandler):
                 # Compute push-target keys/IDs via async reads on the freshly
                 # committed comment instead of lazy relationship access.
                 if isinstance(comment, Comment | CommentOnSpectrum):
-                    from ...models import Obj
-
                     target_obj_id = comment.obj_id
                     target_obj = await session.scalar(
                         sa.select(Obj).where(Obj.id == target_obj_id)
@@ -1029,8 +1087,6 @@ class CommentHandler(BaseHandler):
 
                 # Push refreshes using async lookups instead of lazy relationships.
                 if isinstance(c, Comment | CommentOnSpectrum):
-                    from ...models import Obj
-
                     target_obj = await session.scalar(
                         sa.select(Obj).where(Obj.id == c.obj_id)
                     )
@@ -1144,8 +1200,6 @@ class CommentHandler(BaseHandler):
             elif isinstance(c, CommentOnShift):
                 shift_target_id = c.shift_id
             else:
-                from ...models import Obj
-
                 target_obj = await session.scalar(
                     sa.select(Obj).where(Obj.id == c.obj_id)
                 )

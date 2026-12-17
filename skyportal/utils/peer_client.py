@@ -40,12 +40,14 @@ def _unwrap(resp: requests.Response) -> Any:
     return body.get("data")
 
 
-def peer_get(peer, path: str, params: dict | None = None) -> Any:
+def peer_get(
+    peer, path: str, params: dict | None = None, token: str | None = None
+) -> Any:
     url = f"{peer.url.rstrip('/')}{path}"
     try:
         resp = requests.get(
             url,
-            headers=_headers(peer.peer_token),
+            headers=_headers(token if token is not None else peer.peer_token),
             params=params,
             timeout=PEER_REQUEST_TIMEOUT,
         )
@@ -54,12 +56,15 @@ def peer_get(peer, path: str, params: dict | None = None) -> Any:
     return _unwrap(resp)
 
 
-def peer_post(peer, path: str, body: dict | None = None) -> Any:
+def peer_post(
+    peer, path: str, body: dict | None = None, token: str | None = None
+) -> Any:
+    """``token`` overrides the stored peer token; use for sync bot calls."""
     url = f"{peer.url.rstrip('/')}{path}"
     try:
         resp = requests.post(
             url,
-            headers=_headers(peer.peer_token),
+            headers=_headers(token if token is not None else peer.peer_token),
             json=body or {},
             timeout=PEER_REQUEST_TIMEOUT,
         )
@@ -70,13 +75,17 @@ def peer_post(peer, path: str, body: dict | None = None) -> Any:
 
 # Blocking `requests` would stall the Tornado loop for up to the timeout;
 # handlers in async contexts should use these wrappers.
-async def peer_get_async(peer, path: str, params: dict | None = None) -> Any:
+async def peer_get_async(
+    peer, path: str, params: dict | None = None, token: str | None = None
+) -> Any:
     return await IOLoop.current().run_in_executor(
-        None, functools.partial(peer_get, peer, path, params)
+        None, functools.partial(peer_get, peer, path, params, token)
     )
 
 
-async def peer_post_async(peer, path: str, body: dict | None = None) -> Any:
+async def peer_post_async(
+    peer, path: str, body: dict | None = None, token: str | None = None
+) -> Any:
     return await IOLoop.current().run_in_executor(
-        None, functools.partial(peer_post, peer, path, body)
+        None, functools.partial(peer_post, peer, path, body, token)
     )

@@ -1071,6 +1071,7 @@ zygote:
     - health_monitor
     - rspack
     - status_server
+    - group_sync
 
 paper_corner:
   ads_token:

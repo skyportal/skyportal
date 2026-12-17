@@ -45,8 +45,9 @@ DATA_TYPES = ("saved_sources", "comments", "filters", "classifications", "photom
 # DATA_TYPES; values must stay within the "Sync bot" role's ACLs in
 # model_util.py (a token's permissions are capped by its owner's).
 DATA_TYPE_ACLS = {
+    # 'Upload data' here lets a comments-link bot save the source before commenting.
     "saved_sources": ["Upload data"],
-    "comments": ["Comment"],
+    "comments": ["Comment", "Upload data"],
     "classifications": ["Classify"],
     "filters": ["Upload data"],
     "photometry": [

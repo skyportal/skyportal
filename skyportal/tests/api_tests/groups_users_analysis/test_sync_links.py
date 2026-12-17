@@ -285,8 +285,9 @@ def test_sync_link_full_lifecycle(
         )
         assert len(bot_tokens) == 1
         # Token ACLs are narrowed to the link's data_types.
+        # A comments-link bot saves the source before commenting, so it needs 'Upload data'.
         token_acl_ids = {acl.id for acl in bot_tokens[0].acls}
-        assert token_acl_ids == {"Comment"}
+        assert token_acl_ids == {"Comment", "Upload data"}
 
         status, data = api(
             "DELETE",

@@ -74,6 +74,7 @@ from .summary_embedding import *
 from .super_obj import *
 from .survey_efficiency import *
 from .sync_copy import *
+from .sync_queue import *
 from .tag import *
 from .taxonomy import *
 from .team import *

@@ -1,6 +1,9 @@
+import { useState } from "react";
 import { Link } from "react-router-dom";
 import Box from "@mui/material/Box";
 import Checkbox from "@mui/material/Checkbox";
+import FormControlLabel from "@mui/material/FormControlLabel";
+import Switch from "@mui/material/Switch";
 
 import { showNotification } from "baselayer/components/Notifications";
 import { useAppDispatch } from "../../types/hooks";
@@ -9,7 +12,34 @@ import { useUpdateGroupUserMutation } from "../../ducks/groups";
 import StyledDataGrid, { DataGridToolbar } from "../StyledDataGrid";
 import ManageUserButtons from "./GroupPageManageUserButtons";
 
-const MembersToolbar = () => <DataGridToolbar title="Members" />;
+const MembersToolbar = ({
+  showBots,
+  setShowBots,
+  botCount,
+}: {
+  showBots: boolean;
+  setShowBots: (v: boolean) => void;
+  botCount: number;
+}) => (
+  <DataGridToolbar
+    title="Members"
+    leading={
+      botCount > 0 ? (
+        <FormControlLabel
+          sx={{ mr: 1 }}
+          control={
+            <Switch
+              size="small"
+              checked={showBots}
+              onChange={(e) => setShowBots(e.target.checked)}
+            />
+          }
+          label={`Show bots (${botCount})`}
+        />
+      ) : undefined
+    }
+  />
+);
 
 const renderUsername = ({ row }: any) => (
   <Link to={`/user/${row.id}`}>{row.username}</Link>
@@ -26,6 +56,9 @@ const GroupUsers = ({ group, currentUser, isAdmin }: GroupUsersProps) => {
   const [updateGroupUser] = useUpdateGroupUserMutation();
   const canManage = isAdmin(currentUser);
   const numAdmins = (group.users ?? []).filter((u: any) => u.admin).length;
+  // Bots are hidden by default to keep the Members list focused on people.
+  const [showBots, setShowBots] = useState(false);
+  const botCount = (group.users ?? []).filter((u: any) => u.is_bot).length;
 
   const togglePermission = async (row: any, param: string, field: string) => {
     const { error } = await updateGroupUser({
@@ -62,10 +95,12 @@ const GroupUsers = ({ group, currentUser, isAdmin }: GroupUsersProps) => {
     ...extra,
   });
 
-  const rows = (group.users ?? []).map((user: any) => ({
-    ...user,
-    name: [user.first_name, user.last_name].filter(Boolean).join(" "),
-  }));
+  const rows = (group.users ?? [])
+    .filter((u: any) => showBots || !u.is_bot)
+    .map((user: any) => ({
+      ...user,
+      name: [user.first_name, user.last_name].filter(Boolean).join(" "),
+    }));
 
   const columns: any[] = [
     { field: "name", headerName: "Name", flex: 1, minWidth: 120 },
@@ -128,6 +163,9 @@ const GroupUsers = ({ group, currentUser, isAdmin }: GroupUsersProps) => {
         disableVirtualization
         showToolbar
         slots={{ toolbar: MembersToolbar }}
+        slotProps={{
+          toolbar: { showBots, setShowBots, botCount },
+        }}
       />
     </Box>
   );

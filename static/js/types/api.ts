@@ -45583,6 +45583,76 @@ export interface components {
             message?: string;
             data?: components["schemas"]["SurveyEfficiencyForObservationsNoID"][];
         };
+        SyncQueue: {
+            readonly link?: components["schemas"]["GroupSyncLink"];
+            /** @description The outgoing GroupSyncLink this row targets. */
+            link_id: number;
+            /** @description Record kind: one of SYNC_QUEUE_KINDS (aligned with marker kinds). */
+            kind: string;
+            /** @description Owner-side primary key of the record to send. */
+            local_id: number;
+            /** @description 'changed' or 'deleted'. */
+            action: string;
+            /** @description 'pending' (due) or 'sending' (claimed by a worker). */
+            state?: string;
+            /** @description Count of delivery attempts so far. */
+            attempts?: number;
+            /**
+             * Format: date-time
+             * @description Earliest time this row may be picked up; NULL means ASAP.
+             */
+            next_attempt_at?: string | null;
+            /** @description Receiver's message from the latest failed attempt, if any. */
+            last_error?: string | null;
+            /** @description Unique object identifier. */
+            id?: number;
+        };
+        SingleSyncQueue: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["SyncQueue"];
+        };
+        ArrayOfSyncQueues: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["SyncQueue"][];
+        };
+        SyncQueueNoID: {
+            readonly link?: components["schemas"]["GroupSyncLink"];
+            /** @description The outgoing GroupSyncLink this row targets. */
+            link_id: number;
+            /** @description Record kind: one of SYNC_QUEUE_KINDS (aligned with marker kinds). */
+            kind: string;
+            /** @description Owner-side primary key of the record to send. */
+            local_id: number;
+            /** @description 'changed' or 'deleted'. */
+            action: string;
+            /** @description 'pending' (due) or 'sending' (claimed by a worker). */
+            state?: string;
+            /** @description Count of delivery attempts so far. */
+            attempts?: number;
+            /**
+             * Format: date-time
+             * @description Earliest time this row may be picked up; NULL means ASAP.
+             */
+            next_attempt_at?: string | null;
+            /** @description Receiver's message from the latest failed attempt, if any. */
+            last_error?: string | null;
+        };
+        SingleSyncQueueNoID: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["SyncQueueNoID"];
+        };
+        ArrayOfSyncQueueNoIDs: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["SyncQueueNoID"][];
+        };
         TNSRetrievalRequest: {
             /** @description The Obj to look for on TNS. */
             readonly obj?: components["schemas"]["Obj"];

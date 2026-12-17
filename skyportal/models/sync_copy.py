@@ -9,9 +9,7 @@ from sqlalchemy.ext.declarative import declared_attr
 #   - kind:       'comment', 'classification', 'filter', 'source', 'photometry'
 #   - local_id:   integer PK of the record on the sender
 # Example:        http://localhost:5200|alice|comment|5012
-# The URL is PR 1's canonical identity for an instance; the receiver resolves
-# it to a local display label at UI time via PeerInstance.name.
-# Senders validate before emitting; receivers refuse malformed markers.
+# URL identifies the sender; the UI resolves it to PeerInstance.name at display time.
 MARKER_KINDS = ("comment", "classification", "filter", "source", "photometry")
 MARKER_SEP = "|"
 

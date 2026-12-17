@@ -1,12 +1,4 @@
-"""Receiver-side helpers for group sync copy markers.
-
-A sync copy is any record whose ``sync_marker`` column is set. Two
-independent receiver checks:
-- ``refuse_own_marker``: no record may name this instance as its sender (loop
-  guard; design section 5).
-- ``assert_marker_scoped_to_link``: a bot may only receive markers whose URL
-  matches its link's peer URL and whose kind is in its link's data_types.
-"""
+"""Receiver-side helpers for group sync copy markers."""
 
 from __future__ import annotations
 
@@ -23,7 +15,7 @@ class SyncMarkerRefused(Exception):
 
 
 def _this_instance_url() -> str:
-    """Canonical base URL for this instance (PR 1's peer identity)."""
+    """Canonical base URL for this instance."""
     return normalize_peer_url(get_app_base_url())
 
 
@@ -87,12 +79,12 @@ def require_bot_for_marker(marker: str | None, bot_link: GroupSyncLink | None) -
         raise SyncMarkerRefused("Only a sync bot may post a record with a sync_marker.")
 
 
-# Which link.data_types values let a bot push each marker kind.
+# 'source' is allowed from a comments link because each comment brings its source.
 _KIND_TO_DATA_TYPES: dict[str, set[str]] = {
     "comment": {"comments"},
     "classification": {"classifications"},
     "filter": {"filters"},
-    "source": {"saved_sources"},
+    "source": {"saved_sources", "comments"},
     "photometry": {"photometry"},
 }
 

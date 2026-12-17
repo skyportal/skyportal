@@ -141,6 +141,7 @@ export const DataGridToolbar = ({
   showExport = true,
   showExpandAll = false,
   quickFilterTestId,
+  leading,
   trailing,
   onClose,
   closeTestId,
@@ -153,6 +154,8 @@ export const DataGridToolbar = ({
   showExport?: boolean;
   showExpandAll?: boolean;
   quickFilterTestId?: string;
+  // Rendered after the title, before the column/filter/export icons.
+  leading?: any;
   // Rendered after the search box, at the right end of the toolbar.
   trailing?: any;
   onClose?: () => void;
@@ -167,6 +170,7 @@ export const DataGridToolbar = ({
         <Box sx={{ flexGrow: 1 }} />
       </>
     )}
+    {leading}
     {showExpandAll && <ExpandAllButton />}
     {showColumns && (
       <Tooltip title="Columns">
