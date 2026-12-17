@@ -102,8 +102,10 @@ export function buildSymlogTicks(
   const fMin = symlogInverse(lo, L);
   const fMax = symlogInverse(hi, L);
   const minExp = Math.round(Math.log10(L));
-  const maxPosExp = fMax > L ? Math.ceil(Math.log10(fMax)) : minExp;
-  const maxNegExp = fMin < -L ? Math.ceil(Math.log10(-fMin)) : minExp;
+  const maxPosExp =
+    fMax > L ? Math.min(Math.ceil(Math.log10(fMax)), 308) : minExp;
+  const maxNegExp =
+    fMin < -L ? Math.min(Math.ceil(Math.log10(-fMin)), 308) : minExp;
 
   // Priority 0: zero; Priority 1: exact powers of 10 >= L; Priority 2: 2/5 sub-ticks.
   const candidates: Array<{ u: number; val: number; priority: number }> = [];
