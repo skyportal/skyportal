@@ -39695,6 +39695,1734 @@ export interface components {
             message?: string;
             data?: components["schemas"]["LocalizationTile_2027_12NoID"][];
         };
+        LocalizationTile_2028_01: {
+            /** @description Unique object identifier. */
+            id?: number;
+            /** @description localization ID */
+            localization_id: number;
+            /** @description Probability density for the tile */
+            probdensity: number;
+            /**
+             * Format: date-time
+             * @description Date of observation for the Localization to which this tile belongs
+             */
+            dateobs?: string;
+        };
+        SingleLocalizationTile_2028_01: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2028_01"];
+        };
+        ArrayOfLocalizationTile_2028_01s: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2028_01"][];
+        };
+        LocalizationTile_2028_01NoID: {
+            /** @description localization ID */
+            localization_id: number;
+            /** @description Probability density for the tile */
+            probdensity: number;
+            /**
+             * Format: date-time
+             * @description Date of observation for the Localization to which this tile belongs
+             */
+            dateobs?: string;
+        };
+        SingleLocalizationTile_2028_01NoID: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2028_01NoID"];
+        };
+        ArrayOfLocalizationTile_2028_01NoIDs: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2028_01NoID"][];
+        };
+        LocalizationTile_2028_02: {
+            /** @description Unique object identifier. */
+            id?: number;
+            /** @description localization ID */
+            localization_id: number;
+            /** @description Probability density for the tile */
+            probdensity: number;
+            /**
+             * Format: date-time
+             * @description Date of observation for the Localization to which this tile belongs
+             */
+            dateobs?: string;
+        };
+        SingleLocalizationTile_2028_02: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2028_02"];
+        };
+        ArrayOfLocalizationTile_2028_02s: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2028_02"][];
+        };
+        LocalizationTile_2028_02NoID: {
+            /** @description localization ID */
+            localization_id: number;
+            /** @description Probability density for the tile */
+            probdensity: number;
+            /**
+             * Format: date-time
+             * @description Date of observation for the Localization to which this tile belongs
+             */
+            dateobs?: string;
+        };
+        SingleLocalizationTile_2028_02NoID: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2028_02NoID"];
+        };
+        ArrayOfLocalizationTile_2028_02NoIDs: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2028_02NoID"][];
+        };
+        LocalizationTile_2028_03: {
+            /** @description Unique object identifier. */
+            id?: number;
+            /** @description localization ID */
+            localization_id: number;
+            /** @description Probability density for the tile */
+            probdensity: number;
+            /**
+             * Format: date-time
+             * @description Date of observation for the Localization to which this tile belongs
+             */
+            dateobs?: string;
+        };
+        SingleLocalizationTile_2028_03: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2028_03"];
+        };
+        ArrayOfLocalizationTile_2028_03s: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2028_03"][];
+        };
+        LocalizationTile_2028_03NoID: {
+            /** @description localization ID */
+            localization_id: number;
+            /** @description Probability density for the tile */
+            probdensity: number;
+            /**
+             * Format: date-time
+             * @description Date of observation for the Localization to which this tile belongs
+             */
+            dateobs?: string;
+        };
+        SingleLocalizationTile_2028_03NoID: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2028_03NoID"];
+        };
+        ArrayOfLocalizationTile_2028_03NoIDs: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2028_03NoID"][];
+        };
+        LocalizationTile_2028_04: {
+            /** @description Unique object identifier. */
+            id?: number;
+            /** @description localization ID */
+            localization_id: number;
+            /** @description Probability density for the tile */
+            probdensity: number;
+            /**
+             * Format: date-time
+             * @description Date of observation for the Localization to which this tile belongs
+             */
+            dateobs?: string;
+        };
+        SingleLocalizationTile_2028_04: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2028_04"];
+        };
+        ArrayOfLocalizationTile_2028_04s: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2028_04"][];
+        };
+        LocalizationTile_2028_04NoID: {
+            /** @description localization ID */
+            localization_id: number;
+            /** @description Probability density for the tile */
+            probdensity: number;
+            /**
+             * Format: date-time
+             * @description Date of observation for the Localization to which this tile belongs
+             */
+            dateobs?: string;
+        };
+        SingleLocalizationTile_2028_04NoID: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2028_04NoID"];
+        };
+        ArrayOfLocalizationTile_2028_04NoIDs: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2028_04NoID"][];
+        };
+        LocalizationTile_2028_05: {
+            /** @description Unique object identifier. */
+            id?: number;
+            /** @description localization ID */
+            localization_id: number;
+            /** @description Probability density for the tile */
+            probdensity: number;
+            /**
+             * Format: date-time
+             * @description Date of observation for the Localization to which this tile belongs
+             */
+            dateobs?: string;
+        };
+        SingleLocalizationTile_2028_05: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2028_05"];
+        };
+        ArrayOfLocalizationTile_2028_05s: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2028_05"][];
+        };
+        LocalizationTile_2028_05NoID: {
+            /** @description localization ID */
+            localization_id: number;
+            /** @description Probability density for the tile */
+            probdensity: number;
+            /**
+             * Format: date-time
+             * @description Date of observation for the Localization to which this tile belongs
+             */
+            dateobs?: string;
+        };
+        SingleLocalizationTile_2028_05NoID: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2028_05NoID"];
+        };
+        ArrayOfLocalizationTile_2028_05NoIDs: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2028_05NoID"][];
+        };
+        LocalizationTile_2028_06: {
+            /** @description Unique object identifier. */
+            id?: number;
+            /** @description localization ID */
+            localization_id: number;
+            /** @description Probability density for the tile */
+            probdensity: number;
+            /**
+             * Format: date-time
+             * @description Date of observation for the Localization to which this tile belongs
+             */
+            dateobs?: string;
+        };
+        SingleLocalizationTile_2028_06: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2028_06"];
+        };
+        ArrayOfLocalizationTile_2028_06s: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2028_06"][];
+        };
+        LocalizationTile_2028_06NoID: {
+            /** @description localization ID */
+            localization_id: number;
+            /** @description Probability density for the tile */
+            probdensity: number;
+            /**
+             * Format: date-time
+             * @description Date of observation for the Localization to which this tile belongs
+             */
+            dateobs?: string;
+        };
+        SingleLocalizationTile_2028_06NoID: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2028_06NoID"];
+        };
+        ArrayOfLocalizationTile_2028_06NoIDs: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2028_06NoID"][];
+        };
+        LocalizationTile_2028_07: {
+            /** @description Unique object identifier. */
+            id?: number;
+            /** @description localization ID */
+            localization_id: number;
+            /** @description Probability density for the tile */
+            probdensity: number;
+            /**
+             * Format: date-time
+             * @description Date of observation for the Localization to which this tile belongs
+             */
+            dateobs?: string;
+        };
+        SingleLocalizationTile_2028_07: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2028_07"];
+        };
+        ArrayOfLocalizationTile_2028_07s: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2028_07"][];
+        };
+        LocalizationTile_2028_07NoID: {
+            /** @description localization ID */
+            localization_id: number;
+            /** @description Probability density for the tile */
+            probdensity: number;
+            /**
+             * Format: date-time
+             * @description Date of observation for the Localization to which this tile belongs
+             */
+            dateobs?: string;
+        };
+        SingleLocalizationTile_2028_07NoID: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2028_07NoID"];
+        };
+        ArrayOfLocalizationTile_2028_07NoIDs: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2028_07NoID"][];
+        };
+        LocalizationTile_2028_08: {
+            /** @description Unique object identifier. */
+            id?: number;
+            /** @description localization ID */
+            localization_id: number;
+            /** @description Probability density for the tile */
+            probdensity: number;
+            /**
+             * Format: date-time
+             * @description Date of observation for the Localization to which this tile belongs
+             */
+            dateobs?: string;
+        };
+        SingleLocalizationTile_2028_08: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2028_08"];
+        };
+        ArrayOfLocalizationTile_2028_08s: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2028_08"][];
+        };
+        LocalizationTile_2028_08NoID: {
+            /** @description localization ID */
+            localization_id: number;
+            /** @description Probability density for the tile */
+            probdensity: number;
+            /**
+             * Format: date-time
+             * @description Date of observation for the Localization to which this tile belongs
+             */
+            dateobs?: string;
+        };
+        SingleLocalizationTile_2028_08NoID: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2028_08NoID"];
+        };
+        ArrayOfLocalizationTile_2028_08NoIDs: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2028_08NoID"][];
+        };
+        LocalizationTile_2028_09: {
+            /** @description Unique object identifier. */
+            id?: number;
+            /** @description localization ID */
+            localization_id: number;
+            /** @description Probability density for the tile */
+            probdensity: number;
+            /**
+             * Format: date-time
+             * @description Date of observation for the Localization to which this tile belongs
+             */
+            dateobs?: string;
+        };
+        SingleLocalizationTile_2028_09: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2028_09"];
+        };
+        ArrayOfLocalizationTile_2028_09s: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2028_09"][];
+        };
+        LocalizationTile_2028_09NoID: {
+            /** @description localization ID */
+            localization_id: number;
+            /** @description Probability density for the tile */
+            probdensity: number;
+            /**
+             * Format: date-time
+             * @description Date of observation for the Localization to which this tile belongs
+             */
+            dateobs?: string;
+        };
+        SingleLocalizationTile_2028_09NoID: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2028_09NoID"];
+        };
+        ArrayOfLocalizationTile_2028_09NoIDs: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2028_09NoID"][];
+        };
+        LocalizationTile_2028_10: {
+            /** @description Unique object identifier. */
+            id?: number;
+            /** @description localization ID */
+            localization_id: number;
+            /** @description Probability density for the tile */
+            probdensity: number;
+            /**
+             * Format: date-time
+             * @description Date of observation for the Localization to which this tile belongs
+             */
+            dateobs?: string;
+        };
+        SingleLocalizationTile_2028_10: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2028_10"];
+        };
+        ArrayOfLocalizationTile_2028_10s: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2028_10"][];
+        };
+        LocalizationTile_2028_10NoID: {
+            /** @description localization ID */
+            localization_id: number;
+            /** @description Probability density for the tile */
+            probdensity: number;
+            /**
+             * Format: date-time
+             * @description Date of observation for the Localization to which this tile belongs
+             */
+            dateobs?: string;
+        };
+        SingleLocalizationTile_2028_10NoID: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2028_10NoID"];
+        };
+        ArrayOfLocalizationTile_2028_10NoIDs: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2028_10NoID"][];
+        };
+        LocalizationTile_2028_11: {
+            /** @description Unique object identifier. */
+            id?: number;
+            /** @description localization ID */
+            localization_id: number;
+            /** @description Probability density for the tile */
+            probdensity: number;
+            /**
+             * Format: date-time
+             * @description Date of observation for the Localization to which this tile belongs
+             */
+            dateobs?: string;
+        };
+        SingleLocalizationTile_2028_11: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2028_11"];
+        };
+        ArrayOfLocalizationTile_2028_11s: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2028_11"][];
+        };
+        LocalizationTile_2028_11NoID: {
+            /** @description localization ID */
+            localization_id: number;
+            /** @description Probability density for the tile */
+            probdensity: number;
+            /**
+             * Format: date-time
+             * @description Date of observation for the Localization to which this tile belongs
+             */
+            dateobs?: string;
+        };
+        SingleLocalizationTile_2028_11NoID: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2028_11NoID"];
+        };
+        ArrayOfLocalizationTile_2028_11NoIDs: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2028_11NoID"][];
+        };
+        LocalizationTile_2028_12: {
+            /** @description Unique object identifier. */
+            id?: number;
+            /** @description localization ID */
+            localization_id: number;
+            /** @description Probability density for the tile */
+            probdensity: number;
+            /**
+             * Format: date-time
+             * @description Date of observation for the Localization to which this tile belongs
+             */
+            dateobs?: string;
+        };
+        SingleLocalizationTile_2028_12: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2028_12"];
+        };
+        ArrayOfLocalizationTile_2028_12s: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2028_12"][];
+        };
+        LocalizationTile_2028_12NoID: {
+            /** @description localization ID */
+            localization_id: number;
+            /** @description Probability density for the tile */
+            probdensity: number;
+            /**
+             * Format: date-time
+             * @description Date of observation for the Localization to which this tile belongs
+             */
+            dateobs?: string;
+        };
+        SingleLocalizationTile_2028_12NoID: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2028_12NoID"];
+        };
+        ArrayOfLocalizationTile_2028_12NoIDs: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2028_12NoID"][];
+        };
+        LocalizationTile_2029_01: {
+            /** @description Unique object identifier. */
+            id?: number;
+            /** @description localization ID */
+            localization_id: number;
+            /** @description Probability density for the tile */
+            probdensity: number;
+            /**
+             * Format: date-time
+             * @description Date of observation for the Localization to which this tile belongs
+             */
+            dateobs?: string;
+        };
+        SingleLocalizationTile_2029_01: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2029_01"];
+        };
+        ArrayOfLocalizationTile_2029_01s: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2029_01"][];
+        };
+        LocalizationTile_2029_01NoID: {
+            /** @description localization ID */
+            localization_id: number;
+            /** @description Probability density for the tile */
+            probdensity: number;
+            /**
+             * Format: date-time
+             * @description Date of observation for the Localization to which this tile belongs
+             */
+            dateobs?: string;
+        };
+        SingleLocalizationTile_2029_01NoID: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2029_01NoID"];
+        };
+        ArrayOfLocalizationTile_2029_01NoIDs: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2029_01NoID"][];
+        };
+        LocalizationTile_2029_02: {
+            /** @description Unique object identifier. */
+            id?: number;
+            /** @description localization ID */
+            localization_id: number;
+            /** @description Probability density for the tile */
+            probdensity: number;
+            /**
+             * Format: date-time
+             * @description Date of observation for the Localization to which this tile belongs
+             */
+            dateobs?: string;
+        };
+        SingleLocalizationTile_2029_02: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2029_02"];
+        };
+        ArrayOfLocalizationTile_2029_02s: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2029_02"][];
+        };
+        LocalizationTile_2029_02NoID: {
+            /** @description localization ID */
+            localization_id: number;
+            /** @description Probability density for the tile */
+            probdensity: number;
+            /**
+             * Format: date-time
+             * @description Date of observation for the Localization to which this tile belongs
+             */
+            dateobs?: string;
+        };
+        SingleLocalizationTile_2029_02NoID: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2029_02NoID"];
+        };
+        ArrayOfLocalizationTile_2029_02NoIDs: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2029_02NoID"][];
+        };
+        LocalizationTile_2029_03: {
+            /** @description Unique object identifier. */
+            id?: number;
+            /** @description localization ID */
+            localization_id: number;
+            /** @description Probability density for the tile */
+            probdensity: number;
+            /**
+             * Format: date-time
+             * @description Date of observation for the Localization to which this tile belongs
+             */
+            dateobs?: string;
+        };
+        SingleLocalizationTile_2029_03: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2029_03"];
+        };
+        ArrayOfLocalizationTile_2029_03s: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2029_03"][];
+        };
+        LocalizationTile_2029_03NoID: {
+            /** @description localization ID */
+            localization_id: number;
+            /** @description Probability density for the tile */
+            probdensity: number;
+            /**
+             * Format: date-time
+             * @description Date of observation for the Localization to which this tile belongs
+             */
+            dateobs?: string;
+        };
+        SingleLocalizationTile_2029_03NoID: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2029_03NoID"];
+        };
+        ArrayOfLocalizationTile_2029_03NoIDs: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2029_03NoID"][];
+        };
+        LocalizationTile_2029_04: {
+            /** @description Unique object identifier. */
+            id?: number;
+            /** @description localization ID */
+            localization_id: number;
+            /** @description Probability density for the tile */
+            probdensity: number;
+            /**
+             * Format: date-time
+             * @description Date of observation for the Localization to which this tile belongs
+             */
+            dateobs?: string;
+        };
+        SingleLocalizationTile_2029_04: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2029_04"];
+        };
+        ArrayOfLocalizationTile_2029_04s: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2029_04"][];
+        };
+        LocalizationTile_2029_04NoID: {
+            /** @description localization ID */
+            localization_id: number;
+            /** @description Probability density for the tile */
+            probdensity: number;
+            /**
+             * Format: date-time
+             * @description Date of observation for the Localization to which this tile belongs
+             */
+            dateobs?: string;
+        };
+        SingleLocalizationTile_2029_04NoID: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2029_04NoID"];
+        };
+        ArrayOfLocalizationTile_2029_04NoIDs: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2029_04NoID"][];
+        };
+        LocalizationTile_2029_05: {
+            /** @description Unique object identifier. */
+            id?: number;
+            /** @description localization ID */
+            localization_id: number;
+            /** @description Probability density for the tile */
+            probdensity: number;
+            /**
+             * Format: date-time
+             * @description Date of observation for the Localization to which this tile belongs
+             */
+            dateobs?: string;
+        };
+        SingleLocalizationTile_2029_05: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2029_05"];
+        };
+        ArrayOfLocalizationTile_2029_05s: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2029_05"][];
+        };
+        LocalizationTile_2029_05NoID: {
+            /** @description localization ID */
+            localization_id: number;
+            /** @description Probability density for the tile */
+            probdensity: number;
+            /**
+             * Format: date-time
+             * @description Date of observation for the Localization to which this tile belongs
+             */
+            dateobs?: string;
+        };
+        SingleLocalizationTile_2029_05NoID: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2029_05NoID"];
+        };
+        ArrayOfLocalizationTile_2029_05NoIDs: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2029_05NoID"][];
+        };
+        LocalizationTile_2029_06: {
+            /** @description Unique object identifier. */
+            id?: number;
+            /** @description localization ID */
+            localization_id: number;
+            /** @description Probability density for the tile */
+            probdensity: number;
+            /**
+             * Format: date-time
+             * @description Date of observation for the Localization to which this tile belongs
+             */
+            dateobs?: string;
+        };
+        SingleLocalizationTile_2029_06: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2029_06"];
+        };
+        ArrayOfLocalizationTile_2029_06s: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2029_06"][];
+        };
+        LocalizationTile_2029_06NoID: {
+            /** @description localization ID */
+            localization_id: number;
+            /** @description Probability density for the tile */
+            probdensity: number;
+            /**
+             * Format: date-time
+             * @description Date of observation for the Localization to which this tile belongs
+             */
+            dateobs?: string;
+        };
+        SingleLocalizationTile_2029_06NoID: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2029_06NoID"];
+        };
+        ArrayOfLocalizationTile_2029_06NoIDs: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2029_06NoID"][];
+        };
+        LocalizationTile_2029_07: {
+            /** @description Unique object identifier. */
+            id?: number;
+            /** @description localization ID */
+            localization_id: number;
+            /** @description Probability density for the tile */
+            probdensity: number;
+            /**
+             * Format: date-time
+             * @description Date of observation for the Localization to which this tile belongs
+             */
+            dateobs?: string;
+        };
+        SingleLocalizationTile_2029_07: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2029_07"];
+        };
+        ArrayOfLocalizationTile_2029_07s: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2029_07"][];
+        };
+        LocalizationTile_2029_07NoID: {
+            /** @description localization ID */
+            localization_id: number;
+            /** @description Probability density for the tile */
+            probdensity: number;
+            /**
+             * Format: date-time
+             * @description Date of observation for the Localization to which this tile belongs
+             */
+            dateobs?: string;
+        };
+        SingleLocalizationTile_2029_07NoID: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2029_07NoID"];
+        };
+        ArrayOfLocalizationTile_2029_07NoIDs: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2029_07NoID"][];
+        };
+        LocalizationTile_2029_08: {
+            /** @description Unique object identifier. */
+            id?: number;
+            /** @description localization ID */
+            localization_id: number;
+            /** @description Probability density for the tile */
+            probdensity: number;
+            /**
+             * Format: date-time
+             * @description Date of observation for the Localization to which this tile belongs
+             */
+            dateobs?: string;
+        };
+        SingleLocalizationTile_2029_08: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2029_08"];
+        };
+        ArrayOfLocalizationTile_2029_08s: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2029_08"][];
+        };
+        LocalizationTile_2029_08NoID: {
+            /** @description localization ID */
+            localization_id: number;
+            /** @description Probability density for the tile */
+            probdensity: number;
+            /**
+             * Format: date-time
+             * @description Date of observation for the Localization to which this tile belongs
+             */
+            dateobs?: string;
+        };
+        SingleLocalizationTile_2029_08NoID: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2029_08NoID"];
+        };
+        ArrayOfLocalizationTile_2029_08NoIDs: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2029_08NoID"][];
+        };
+        LocalizationTile_2029_09: {
+            /** @description Unique object identifier. */
+            id?: number;
+            /** @description localization ID */
+            localization_id: number;
+            /** @description Probability density for the tile */
+            probdensity: number;
+            /**
+             * Format: date-time
+             * @description Date of observation for the Localization to which this tile belongs
+             */
+            dateobs?: string;
+        };
+        SingleLocalizationTile_2029_09: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2029_09"];
+        };
+        ArrayOfLocalizationTile_2029_09s: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2029_09"][];
+        };
+        LocalizationTile_2029_09NoID: {
+            /** @description localization ID */
+            localization_id: number;
+            /** @description Probability density for the tile */
+            probdensity: number;
+            /**
+             * Format: date-time
+             * @description Date of observation for the Localization to which this tile belongs
+             */
+            dateobs?: string;
+        };
+        SingleLocalizationTile_2029_09NoID: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2029_09NoID"];
+        };
+        ArrayOfLocalizationTile_2029_09NoIDs: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2029_09NoID"][];
+        };
+        LocalizationTile_2029_10: {
+            /** @description Unique object identifier. */
+            id?: number;
+            /** @description localization ID */
+            localization_id: number;
+            /** @description Probability density for the tile */
+            probdensity: number;
+            /**
+             * Format: date-time
+             * @description Date of observation for the Localization to which this tile belongs
+             */
+            dateobs?: string;
+        };
+        SingleLocalizationTile_2029_10: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2029_10"];
+        };
+        ArrayOfLocalizationTile_2029_10s: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2029_10"][];
+        };
+        LocalizationTile_2029_10NoID: {
+            /** @description localization ID */
+            localization_id: number;
+            /** @description Probability density for the tile */
+            probdensity: number;
+            /**
+             * Format: date-time
+             * @description Date of observation for the Localization to which this tile belongs
+             */
+            dateobs?: string;
+        };
+        SingleLocalizationTile_2029_10NoID: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2029_10NoID"];
+        };
+        ArrayOfLocalizationTile_2029_10NoIDs: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2029_10NoID"][];
+        };
+        LocalizationTile_2029_11: {
+            /** @description Unique object identifier. */
+            id?: number;
+            /** @description localization ID */
+            localization_id: number;
+            /** @description Probability density for the tile */
+            probdensity: number;
+            /**
+             * Format: date-time
+             * @description Date of observation for the Localization to which this tile belongs
+             */
+            dateobs?: string;
+        };
+        SingleLocalizationTile_2029_11: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2029_11"];
+        };
+        ArrayOfLocalizationTile_2029_11s: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2029_11"][];
+        };
+        LocalizationTile_2029_11NoID: {
+            /** @description localization ID */
+            localization_id: number;
+            /** @description Probability density for the tile */
+            probdensity: number;
+            /**
+             * Format: date-time
+             * @description Date of observation for the Localization to which this tile belongs
+             */
+            dateobs?: string;
+        };
+        SingleLocalizationTile_2029_11NoID: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2029_11NoID"];
+        };
+        ArrayOfLocalizationTile_2029_11NoIDs: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2029_11NoID"][];
+        };
+        LocalizationTile_2029_12: {
+            /** @description Unique object identifier. */
+            id?: number;
+            /** @description localization ID */
+            localization_id: number;
+            /** @description Probability density for the tile */
+            probdensity: number;
+            /**
+             * Format: date-time
+             * @description Date of observation for the Localization to which this tile belongs
+             */
+            dateobs?: string;
+        };
+        SingleLocalizationTile_2029_12: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2029_12"];
+        };
+        ArrayOfLocalizationTile_2029_12s: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2029_12"][];
+        };
+        LocalizationTile_2029_12NoID: {
+            /** @description localization ID */
+            localization_id: number;
+            /** @description Probability density for the tile */
+            probdensity: number;
+            /**
+             * Format: date-time
+             * @description Date of observation for the Localization to which this tile belongs
+             */
+            dateobs?: string;
+        };
+        SingleLocalizationTile_2029_12NoID: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2029_12NoID"];
+        };
+        ArrayOfLocalizationTile_2029_12NoIDs: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2029_12NoID"][];
+        };
+        LocalizationTile_2030_01: {
+            /** @description Unique object identifier. */
+            id?: number;
+            /** @description localization ID */
+            localization_id: number;
+            /** @description Probability density for the tile */
+            probdensity: number;
+            /**
+             * Format: date-time
+             * @description Date of observation for the Localization to which this tile belongs
+             */
+            dateobs?: string;
+        };
+        SingleLocalizationTile_2030_01: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2030_01"];
+        };
+        ArrayOfLocalizationTile_2030_01s: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2030_01"][];
+        };
+        LocalizationTile_2030_01NoID: {
+            /** @description localization ID */
+            localization_id: number;
+            /** @description Probability density for the tile */
+            probdensity: number;
+            /**
+             * Format: date-time
+             * @description Date of observation for the Localization to which this tile belongs
+             */
+            dateobs?: string;
+        };
+        SingleLocalizationTile_2030_01NoID: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2030_01NoID"];
+        };
+        ArrayOfLocalizationTile_2030_01NoIDs: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2030_01NoID"][];
+        };
+        LocalizationTile_2030_02: {
+            /** @description Unique object identifier. */
+            id?: number;
+            /** @description localization ID */
+            localization_id: number;
+            /** @description Probability density for the tile */
+            probdensity: number;
+            /**
+             * Format: date-time
+             * @description Date of observation for the Localization to which this tile belongs
+             */
+            dateobs?: string;
+        };
+        SingleLocalizationTile_2030_02: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2030_02"];
+        };
+        ArrayOfLocalizationTile_2030_02s: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2030_02"][];
+        };
+        LocalizationTile_2030_02NoID: {
+            /** @description localization ID */
+            localization_id: number;
+            /** @description Probability density for the tile */
+            probdensity: number;
+            /**
+             * Format: date-time
+             * @description Date of observation for the Localization to which this tile belongs
+             */
+            dateobs?: string;
+        };
+        SingleLocalizationTile_2030_02NoID: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2030_02NoID"];
+        };
+        ArrayOfLocalizationTile_2030_02NoIDs: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2030_02NoID"][];
+        };
+        LocalizationTile_2030_03: {
+            /** @description Unique object identifier. */
+            id?: number;
+            /** @description localization ID */
+            localization_id: number;
+            /** @description Probability density for the tile */
+            probdensity: number;
+            /**
+             * Format: date-time
+             * @description Date of observation for the Localization to which this tile belongs
+             */
+            dateobs?: string;
+        };
+        SingleLocalizationTile_2030_03: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2030_03"];
+        };
+        ArrayOfLocalizationTile_2030_03s: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2030_03"][];
+        };
+        LocalizationTile_2030_03NoID: {
+            /** @description localization ID */
+            localization_id: number;
+            /** @description Probability density for the tile */
+            probdensity: number;
+            /**
+             * Format: date-time
+             * @description Date of observation for the Localization to which this tile belongs
+             */
+            dateobs?: string;
+        };
+        SingleLocalizationTile_2030_03NoID: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2030_03NoID"];
+        };
+        ArrayOfLocalizationTile_2030_03NoIDs: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2030_03NoID"][];
+        };
+        LocalizationTile_2030_04: {
+            /** @description Unique object identifier. */
+            id?: number;
+            /** @description localization ID */
+            localization_id: number;
+            /** @description Probability density for the tile */
+            probdensity: number;
+            /**
+             * Format: date-time
+             * @description Date of observation for the Localization to which this tile belongs
+             */
+            dateobs?: string;
+        };
+        SingleLocalizationTile_2030_04: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2030_04"];
+        };
+        ArrayOfLocalizationTile_2030_04s: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2030_04"][];
+        };
+        LocalizationTile_2030_04NoID: {
+            /** @description localization ID */
+            localization_id: number;
+            /** @description Probability density for the tile */
+            probdensity: number;
+            /**
+             * Format: date-time
+             * @description Date of observation for the Localization to which this tile belongs
+             */
+            dateobs?: string;
+        };
+        SingleLocalizationTile_2030_04NoID: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2030_04NoID"];
+        };
+        ArrayOfLocalizationTile_2030_04NoIDs: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2030_04NoID"][];
+        };
+        LocalizationTile_2030_05: {
+            /** @description Unique object identifier. */
+            id?: number;
+            /** @description localization ID */
+            localization_id: number;
+            /** @description Probability density for the tile */
+            probdensity: number;
+            /**
+             * Format: date-time
+             * @description Date of observation for the Localization to which this tile belongs
+             */
+            dateobs?: string;
+        };
+        SingleLocalizationTile_2030_05: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2030_05"];
+        };
+        ArrayOfLocalizationTile_2030_05s: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2030_05"][];
+        };
+        LocalizationTile_2030_05NoID: {
+            /** @description localization ID */
+            localization_id: number;
+            /** @description Probability density for the tile */
+            probdensity: number;
+            /**
+             * Format: date-time
+             * @description Date of observation for the Localization to which this tile belongs
+             */
+            dateobs?: string;
+        };
+        SingleLocalizationTile_2030_05NoID: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2030_05NoID"];
+        };
+        ArrayOfLocalizationTile_2030_05NoIDs: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2030_05NoID"][];
+        };
+        LocalizationTile_2030_06: {
+            /** @description Unique object identifier. */
+            id?: number;
+            /** @description localization ID */
+            localization_id: number;
+            /** @description Probability density for the tile */
+            probdensity: number;
+            /**
+             * Format: date-time
+             * @description Date of observation for the Localization to which this tile belongs
+             */
+            dateobs?: string;
+        };
+        SingleLocalizationTile_2030_06: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2030_06"];
+        };
+        ArrayOfLocalizationTile_2030_06s: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2030_06"][];
+        };
+        LocalizationTile_2030_06NoID: {
+            /** @description localization ID */
+            localization_id: number;
+            /** @description Probability density for the tile */
+            probdensity: number;
+            /**
+             * Format: date-time
+             * @description Date of observation for the Localization to which this tile belongs
+             */
+            dateobs?: string;
+        };
+        SingleLocalizationTile_2030_06NoID: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2030_06NoID"];
+        };
+        ArrayOfLocalizationTile_2030_06NoIDs: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2030_06NoID"][];
+        };
+        LocalizationTile_2030_07: {
+            /** @description Unique object identifier. */
+            id?: number;
+            /** @description localization ID */
+            localization_id: number;
+            /** @description Probability density for the tile */
+            probdensity: number;
+            /**
+             * Format: date-time
+             * @description Date of observation for the Localization to which this tile belongs
+             */
+            dateobs?: string;
+        };
+        SingleLocalizationTile_2030_07: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2030_07"];
+        };
+        ArrayOfLocalizationTile_2030_07s: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2030_07"][];
+        };
+        LocalizationTile_2030_07NoID: {
+            /** @description localization ID */
+            localization_id: number;
+            /** @description Probability density for the tile */
+            probdensity: number;
+            /**
+             * Format: date-time
+             * @description Date of observation for the Localization to which this tile belongs
+             */
+            dateobs?: string;
+        };
+        SingleLocalizationTile_2030_07NoID: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2030_07NoID"];
+        };
+        ArrayOfLocalizationTile_2030_07NoIDs: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2030_07NoID"][];
+        };
+        LocalizationTile_2030_08: {
+            /** @description Unique object identifier. */
+            id?: number;
+            /** @description localization ID */
+            localization_id: number;
+            /** @description Probability density for the tile */
+            probdensity: number;
+            /**
+             * Format: date-time
+             * @description Date of observation for the Localization to which this tile belongs
+             */
+            dateobs?: string;
+        };
+        SingleLocalizationTile_2030_08: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2030_08"];
+        };
+        ArrayOfLocalizationTile_2030_08s: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2030_08"][];
+        };
+        LocalizationTile_2030_08NoID: {
+            /** @description localization ID */
+            localization_id: number;
+            /** @description Probability density for the tile */
+            probdensity: number;
+            /**
+             * Format: date-time
+             * @description Date of observation for the Localization to which this tile belongs
+             */
+            dateobs?: string;
+        };
+        SingleLocalizationTile_2030_08NoID: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2030_08NoID"];
+        };
+        ArrayOfLocalizationTile_2030_08NoIDs: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2030_08NoID"][];
+        };
+        LocalizationTile_2030_09: {
+            /** @description Unique object identifier. */
+            id?: number;
+            /** @description localization ID */
+            localization_id: number;
+            /** @description Probability density for the tile */
+            probdensity: number;
+            /**
+             * Format: date-time
+             * @description Date of observation for the Localization to which this tile belongs
+             */
+            dateobs?: string;
+        };
+        SingleLocalizationTile_2030_09: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2030_09"];
+        };
+        ArrayOfLocalizationTile_2030_09s: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2030_09"][];
+        };
+        LocalizationTile_2030_09NoID: {
+            /** @description localization ID */
+            localization_id: number;
+            /** @description Probability density for the tile */
+            probdensity: number;
+            /**
+             * Format: date-time
+             * @description Date of observation for the Localization to which this tile belongs
+             */
+            dateobs?: string;
+        };
+        SingleLocalizationTile_2030_09NoID: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2030_09NoID"];
+        };
+        ArrayOfLocalizationTile_2030_09NoIDs: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2030_09NoID"][];
+        };
+        LocalizationTile_2030_10: {
+            /** @description Unique object identifier. */
+            id?: number;
+            /** @description localization ID */
+            localization_id: number;
+            /** @description Probability density for the tile */
+            probdensity: number;
+            /**
+             * Format: date-time
+             * @description Date of observation for the Localization to which this tile belongs
+             */
+            dateobs?: string;
+        };
+        SingleLocalizationTile_2030_10: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2030_10"];
+        };
+        ArrayOfLocalizationTile_2030_10s: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2030_10"][];
+        };
+        LocalizationTile_2030_10NoID: {
+            /** @description localization ID */
+            localization_id: number;
+            /** @description Probability density for the tile */
+            probdensity: number;
+            /**
+             * Format: date-time
+             * @description Date of observation for the Localization to which this tile belongs
+             */
+            dateobs?: string;
+        };
+        SingleLocalizationTile_2030_10NoID: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2030_10NoID"];
+        };
+        ArrayOfLocalizationTile_2030_10NoIDs: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2030_10NoID"][];
+        };
+        LocalizationTile_2030_11: {
+            /** @description Unique object identifier. */
+            id?: number;
+            /** @description localization ID */
+            localization_id: number;
+            /** @description Probability density for the tile */
+            probdensity: number;
+            /**
+             * Format: date-time
+             * @description Date of observation for the Localization to which this tile belongs
+             */
+            dateobs?: string;
+        };
+        SingleLocalizationTile_2030_11: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2030_11"];
+        };
+        ArrayOfLocalizationTile_2030_11s: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2030_11"][];
+        };
+        LocalizationTile_2030_11NoID: {
+            /** @description localization ID */
+            localization_id: number;
+            /** @description Probability density for the tile */
+            probdensity: number;
+            /**
+             * Format: date-time
+             * @description Date of observation for the Localization to which this tile belongs
+             */
+            dateobs?: string;
+        };
+        SingleLocalizationTile_2030_11NoID: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2030_11NoID"];
+        };
+        ArrayOfLocalizationTile_2030_11NoIDs: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2030_11NoID"][];
+        };
+        LocalizationTile_2030_12: {
+            /** @description Unique object identifier. */
+            id?: number;
+            /** @description localization ID */
+            localization_id: number;
+            /** @description Probability density for the tile */
+            probdensity: number;
+            /**
+             * Format: date-time
+             * @description Date of observation for the Localization to which this tile belongs
+             */
+            dateobs?: string;
+        };
+        SingleLocalizationTile_2030_12: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2030_12"];
+        };
+        ArrayOfLocalizationTile_2030_12s: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2030_12"][];
+        };
+        LocalizationTile_2030_12NoID: {
+            /** @description localization ID */
+            localization_id: number;
+            /** @description Probability density for the tile */
+            probdensity: number;
+            /**
+             * Format: date-time
+             * @description Date of observation for the Localization to which this tile belongs
+             */
+            dateobs?: string;
+        };
+        SingleLocalizationTile_2030_12NoID: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2030_12NoID"];
+        };
+        ArrayOfLocalizationTile_2030_12NoIDs: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["LocalizationTile_2030_12NoID"][];
+        };
         LocalizationTile_def: {
             /** @description Unique object identifier. */
             id?: number;

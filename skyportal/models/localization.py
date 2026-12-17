@@ -433,7 +433,7 @@ class LocalizationTile(
         cls.partitions[name] = partition_class
 
 
-# create default partition that will contain all data out of range
+# default partition, for tiles before 2023-04; later ones go to the monthly partitions
 LocalizationTile.create_partition(
     "def",
     partition_stmt="DEFAULT",
@@ -466,12 +466,14 @@ LocalizationTile.create_partition(
             "created_at",
             unique=False,
         ),
+        sa.CheckConstraint(
+            "dateobs < '2023-04-01'", name="localizationtiles_def_dateobs_check"
+        ),
     ),
 )
 
-# create partitions from 2023-04-01 to 2025-04-01
-# edit 1 (2025-04-29): added partitions until 2027-12-01 (inclusive)
-for year in range(2023, 2028):
+# monthly partitions from 2023-04 to 2030-12
+for year in range(2023, 2031):
     for month in range(1 if year != 2023 else 4, 13):
         date = datetime.date(year, month, 1)
         table_args = (
