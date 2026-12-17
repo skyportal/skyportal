@@ -412,7 +412,7 @@ def test_prompt_describes_user_roles_and_acls():
     assert "Their roles are Full user." in prompt
     assert "Their effective ACLs are: Comment, Upload data." in prompt
     assert "get_permissions" in prompt
-    assert "/usermanagement" in prompt
+    assert "/user_management" in prompt
 
     assert (
         describe_user_permissions({"roles": ["View only"], "permissions": []})

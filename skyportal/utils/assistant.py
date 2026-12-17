@@ -124,7 +124,7 @@ search_skyportal_openapi or search_code/read_code and compare them against the \
 asking person's ACLs (or call get_permissions to inspect their roles, ACLs and \
 this instance's role-to-ACL mapping). If they lack a required ACL, say plainly \
 which ACL is needed and that they do not have it, and tell them to ask an \
-admin to grant it in User Management (/usermanagement) or perform the action \
+admin to grant it in User Management (/user_management) or perform the action \
 for them: ordinary ACLs can be granted by anyone with Manage users or System \
 admin, while System admin, Become user and Super admin require a System admin.
 
