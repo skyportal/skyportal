@@ -511,7 +511,7 @@ def test_newsfeed_activity_for_you_ranking(
     )
     assert status == 200, p1
     assert p1["data"]["has_more"] is True
-    assert p1["data"]["next_cursor"] == "rank:1"
+    assert p1["data"]["next_cursor"].startswith("rank:1|")
 
     status, p2 = api(
         "GET",

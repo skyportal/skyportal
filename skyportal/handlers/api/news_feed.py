@@ -504,18 +504,18 @@ def _decode_cursor(raw):
 def _decode_rank_cursor(raw):
     if not raw.startswith("rank:"):
         raise ValueError("Invalid rank cursor format.")
-    offset = int(raw[5:])
+    offset_str, _, ts_str = raw[5:].partition("|")
+    offset = int(offset_str)
     if offset < 0:
         raise ValueError("Rank cursor offset must be non-negative.")
-    return offset
+    return offset, datetime.fromisoformat(ts_str).replace(tzinfo=None)
 
 
-async def _rank_for_you(session, viewer, me, ranked_items, max_select):
+async def _rank_for_you(session, viewer, me, ranked_items, max_select, now):
     """Score candidate activity items for `me` and diversity-rerank them."""
     if not ranked_items:
         return []
 
-    now = datetime.now(UTC).replace(tzinfo=None)
     candidate_obj_ids = {item["obj_id"] for _, item in ranked_items if item["obj_id"]}
 
     favorite_objs = set()
@@ -649,6 +649,7 @@ async def _rank_for_you(session, viewer, me, ranked_items, max_select):
                     SourceView.obj_id.in_(candidate_obj_ids),
                     SourceView.is_token.is_(False),
                     SourceView.created_at > week_ago,
+                    SourceView.created_at <= now,
                 )
                 .group_by(SourceView.obj_id)
             )
@@ -662,6 +663,7 @@ async def _rank_for_you(session, viewer, me, ranked_items, max_select):
                     SourceView.obj_id.in_(candidate_obj_ids),
                     SourceView.username_or_token_id == me.username,
                     SourceView.is_token.is_(False),
+                    SourceView.created_at <= now,
                 )
                 .group_by(SourceView.obj_id)
             )
@@ -847,10 +849,11 @@ class NewsFeedActivityHandler(BaseHandler):
         cursor_arg = self.get_query_argument("cursor", None)
         cursor = None
         rank_offset = 0
+        ranked_at = None
         if cursor_arg not in (None, ""):
             try:
                 if mode == "for_you":
-                    rank_offset = _decode_rank_cursor(cursor_arg)
+                    rank_offset, ranked_at = _decode_rank_cursor(cursor_arg)
                 else:
                     cursor = _decode_cursor(cursor_arg)
             except ValueError as e:
@@ -922,15 +925,16 @@ class NewsFeedActivityHandler(BaseHandler):
                 )
 
             kinds = list(ACTIVITY) if kind is None else [kind]
-            fetch_limit = (
-                max(FOR_YOU_CANDIDATES_PER_KIND, rank_offset + limit + 1)
-                if mode == "for_you"
-                else limit + 1
-            )
+            if mode == "latest":
+                fetch_limit = limit + 1
+            elif kind is None:
+                fetch_limit = FOR_YOU_CANDIDATES_PER_KIND
+            else:
+                fetch_limit = FOR_YOU_MAX_RESULTS
             anchor = (
                 cursor[0]
                 if cursor is not None
-                else datetime.now(UTC).replace(tzinfo=None)
+                else ranked_at or datetime.now(UTC).replace(tzinfo=None)
             )
 
             def build_stmt(name, model, column, window_days):
@@ -1012,6 +1016,9 @@ class NewsFeedActivityHandler(BaseHandler):
                     else:
                         stmt = stmt.where(model.created_at <= cursor_time)
 
+                if mode == "for_you":
+                    stmt = stmt.where(model.created_at <= anchor)
+
                 if window_days is not None:
                     since = anchor - timedelta(days=window_days)
                     stmt = stmt.where(model.created_at > since)
@@ -1066,11 +1073,12 @@ class NewsFeedActivityHandler(BaseHandler):
                         self.associated_user_object,
                         ranked_items,
                         rank_offset + limit + 1,
+                        anchor,
                     )
                     has_more = len(ordered) > rank_offset + limit
                     page_items = ordered[rank_offset : rank_offset + limit]
                     next_cursor = (
-                        f"rank:{rank_offset + limit}"
+                        f"rank:{rank_offset + limit}|{anchor.isoformat()}"
                         if has_more and page_items
                         else None
                     )
