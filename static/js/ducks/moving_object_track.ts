@@ -195,7 +195,7 @@ export const movingObjectTrackApi = skyportalApi.injectEndpoints({
       ],
     }),
     submitTrackToMPC: build.mutation<
-      { id: number },
+      { id: number; trk_sub: string | null },
       {
         trackId: string;
         sharing_service_id: number;

@@ -7684,7 +7684,8 @@ export interface paths {
          * Submit a track to the MPC
          * @description Queue a vetted track for the Minor Planet Center, filed under the
          *     requester's name with the sharing service's MPC header. The PSV is
-         *     fixed now, so the MPC receives what the reviewer previewed.
+         *     fixed now, so the MPC receives what the reviewer previewed. A ZTF
+         *     track gets its ZTFxxxx name here, and keeps it if it is filed again.
          *
          *     Refused when the track is a known object, or when JPL has not been
          *     asked about it in the last 24 hours, unless known_object_reviewed is

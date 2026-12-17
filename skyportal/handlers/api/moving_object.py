@@ -21,6 +21,7 @@ from baselayer.app.flow import Flow
 from baselayer.app.models import db_engine
 from baselayer.log import make_log
 
+from ...broker_apis._save import xact_lock
 from ...models import (
     Broker,
     Instrument,
@@ -43,8 +44,10 @@ from ...utils.moving_objects import (
     get_ephemeris,
 )
 from ...utils.mpc_submission import (
+    UNNAMED_TRK_SUB,
     ack_email,
     default_submitter,
+    next_trk_sub,
     service_submitters,
     track_psv,
 )
@@ -682,7 +685,8 @@ class MovingObjectTrackMPCHandler(BaseHandler):
         description: |
           Queue a vetted track for the Minor Planet Center, filed under the
           requester's name with the sharing service's MPC header. The PSV is
-          fixed now, so the MPC receives what the reviewer previewed.
+          fixed now, so the MPC receives what the reviewer previewed. A ZTF
+          track gets its ZTFxxxx name here, and keeps it if it is filed again.
 
           Refused when the track is a known object, or when JPL has not been
           asked about it in the last 24 hours, unless known_object_reviewed is
@@ -767,6 +771,32 @@ class MovingObjectTrackMPCHandler(BaseHandler):
                         f"{track['id']} is known to JPL: {verdict['reason']}."
                     )
 
+            trk_sub = None
+            if UNNAMED_TRK_SUB in psv:
+                await xact_lock(session, "mpc_trk_sub")
+                filed = sa.func.substring(
+                    SharingServiceSubmission.mpc_payload["psv"].astext,
+                    r"\n(ZTF[0-9A-Za-z]{4})\|",
+                )
+                rows = (
+                    await session.execute(
+                        sa.select(
+                            filed,
+                            SharingServiceSubmission.mpc_payload["track_id"].astext,
+                        ).where(
+                            SharingServiceSubmission.publish_to_mpc.is_(True),
+                            filed.is_not(None),
+                        )
+                    )
+                ).all()
+                named = {filed_id: name for name, filed_id in rows}
+                trk_sub = (
+                    named.get(track["id"])
+                    or named.get(track_id)
+                    or next_trk_sub({name for name, _ in rows})
+                )
+                psv = psv.replace(UNNAMED_TRK_SUB, trk_sub)
+
             submission = SharingServiceSubmission(
                 sharing_service_id=sharing_service.id,
                 obj_id=obj.id,
@@ -790,4 +820,4 @@ class MovingObjectTrackMPCHandler(BaseHandler):
                 action="skyportal/REFRESH_SHARING_SERVICE_SUBMISSIONS",
                 payload={"sharing_service_id": sharing_service.id},
             )
-            return self.success(data={"id": submission.id})
+            return self.success(data={"id": submission.id, "trk_sub": trk_sub})

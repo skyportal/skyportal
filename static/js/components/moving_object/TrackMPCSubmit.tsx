@@ -159,7 +159,12 @@ const TrackMPCSubmit = ({
       known_object_reviewed: Boolean(knownDoubt),
     });
     if ("error" in result) return;
-    dispatch(showNotification(`${trackId} queued for the MPC`));
+    const { trk_sub } = result.data;
+    dispatch(
+      showNotification(
+        `${trackId} queued for the MPC${trk_sub ? ` as ${trk_sub}` : ""}`,
+      ),
+    );
     setOpen(false);
   };
 
@@ -294,6 +299,9 @@ const TrackMPCSubmit = ({
                   label={edited ? "PSV (edited)" : "PSV"}
                   value={psv}
                   onChange={(e) => setPsv(e.target.value)}
+                  helperText={
+                    psv.includes("ZTF????") && "Named when you submit"
+                  }
                   slotProps={{
                     htmlInput: {
                       spellCheck: false,
