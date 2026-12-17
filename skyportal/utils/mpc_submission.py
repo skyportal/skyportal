@@ -4,6 +4,7 @@ Written against the submission that became MPC track BOOM01: 19 ZTF detections
 over a 13-day arc, acknowledged 2026-09-24.
 """
 
+import itertools
 import re
 
 import requests
@@ -41,32 +42,24 @@ SUBMISSION_TYPE_FIELDS = {
 
 BASE62 = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
 
+# Not a valid trkSub, so the MPC refuses a preview sent by hand.
+UNNAMED_TRK_SUB = "ZTF????"
+
 
 class NotSubmittable(Exception):
     """The track cannot be written as a submission, with the reason."""
 
 
-def trk_sub(track_id, survey):
-    """The trkSub of a BOOM track: base-62 ZTFxxxx for ZTF, from ZTF2000 on, clear
-    of the ZTF1xxx the ZTF asteroid pipeline has filed."""
-    if survey != "ZTF":
-        return track_id
-    match = re.fullmatch(r"BT(?:~([0-9A-Za-z]{5})|([0-9A-Za-z])(\d{5}))", track_id)
-    if match is None:
-        raise NotSubmittable(f"{track_id} is not a BOOM track id")
-    wide, lead, low = match.groups()
-    if wide:
-        n = 6_200_000 + sum(
-            BASE62.index(c) * 62**i for i, c in enumerate(reversed(wide))
-        )
-    else:
-        n = BASE62.index(lead) * 100_000 + int(low)
-    n += 2 * 62**3
-    digits = ""
-    while n:
-        n, rem = divmod(n, 62)
-        digits = BASE62[rem] + digits
-    return f"ZTF{digits}"
+def next_trk_sub(taken):
+    """The first base-62 ZTFxxxx name not in ``taken``, from ZTF2000 on, clear of
+    the ZTF1xxx the ZTF asteroid pipeline has filed."""
+    for number in itertools.count(2 * 62**3):
+        digits = ""
+        while number:
+            number, rem = divmod(number, 62)
+            digits = BASE62[rem] + digits
+        if f"ZTF{digits}" not in taken:
+            return f"ZTF{digits}"
 
 
 def obs_time(jd):
@@ -180,7 +173,7 @@ def track_psv(track, survey, sharing_service, submitter, exclude_candids=()):
             for d in track["detections"]
             if str(d.get("candid")) not in excluded
         ],
-        trk_sub(track["id"], survey),
+        UNNAMED_TRK_SUB if survey == "ZTF" else track["id"],
         observatory={"mpc_code": header["observatory_code"]},
         telescope={
             "name": header["telescope_name"],
