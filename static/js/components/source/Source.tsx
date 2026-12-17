@@ -840,6 +840,7 @@ const SourceContent = ({ source }: SourceContentProps) => {
               <Box sx={{ mb: 0.5 }}>
                 <ShowClassification
                   classifications={source.classifications}
+                  objId={source.id}
                   taxonomyList={taxonomyList}
                   shortened
                 />

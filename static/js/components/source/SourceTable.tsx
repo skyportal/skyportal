@@ -213,6 +213,7 @@ const RenderShowClassification = React.memo(({ source }: { source: any }) => {
         <div>
           <ShowClassification
             classifications={source.classifications}
+            objId={source.id}
             taxonomyList={taxonomyList}
             shortened
             fontSize="0.95rem"
