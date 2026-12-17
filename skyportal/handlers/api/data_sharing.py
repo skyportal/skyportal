@@ -17,12 +17,18 @@ log = make_log("api/data_sharing")
 DATA_TYPES = {
     "spectra": ("group_spectra", "spectr_id", "spectra"),
     "photometry": ("group_photometry", "photometr_id", "photometry"),
+    "photometric_series": (
+        "group_photometric_series",
+        "photometric_serie_id",
+        "photometric_series",
+    ),
 }
 
 
 class BulkDataShareBody(BaseModel):
-    """Add or remove a target group across data selected by a source group or a
-    set of objects. Provide exactly one of `from_group_id` or `obj_ids`."""
+    """Add or remove target group(s) across data selected by a source group or a
+    set of objects. Provide exactly one of `from_group_id` or `obj_ids`, and
+    exactly one of `to_group_id` or `to_group_ids`."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -36,12 +42,19 @@ class BulkDataShareBody(BaseModel):
         description="Objects whose data (in any group) to act on. Mutually "
         "exclusive with from_group_id.",
     )
-    to_group_id: int = Field(
-        description="Group to grant (or revoke) access for on that data."
+    to_group_id: int | None = Field(
+        default=None,
+        description="Single group to grant (or revoke) access for on that data. "
+        "Mutually exclusive with to_group_ids.",
+    )
+    to_group_ids: list[int] | None = Field(
+        default=None,
+        description="Groups to grant (or revoke) access for on that data. "
+        "Mutually exclusive with to_group_id.",
     )
     data_types: list[str] = Field(
-        default_factory=lambda: ["spectra", "photometry"],
-        description='Data to act on: any of "spectra", "photometry".',
+        default_factory=lambda: ["spectra", "photometry", "photometric_series"],
+        description='Data to act on: any of "spectra", "photometry", "photometric_series".',
     )
     action: str = Field(
         default="add", description='"add" to share, "remove" to unshare.'
@@ -49,18 +62,19 @@ class BulkDataShareBody(BaseModel):
 
 
 class BulkDataShareHandler(BaseHandler):
-    @permissions(["System admin"])
+    @permissions(["Upload data"])
     async def post(self):
         """
         ---
-        summary: Bulk-share spectra/photometry with a group
+        summary: Bulk-share spectra/photometry/photometric series with group(s)
         description: |
-            Grant (or revoke) a target group's access to every spectrum and/or
-            photometry point selected either by a source group (`from_group_id`)
-            or by a set of objects (`obj_ids`), in one set-based operation.
-            Additive and idempotent: it only inserts or deletes group
-            associations and never touches the data itself. The supported way to
-            re-expose narrowly-shared legacy/imported data collaboration-wide.
+            Grant (or revoke) target group(s)' access to every spectrum,
+            photometry point, and/or photometric series selected either by a
+            source group (`from_group_id`) or by a set of objects (`obj_ids`),
+            in one set-based operation. Additive and idempotent: it only inserts
+            or deletes group associations and never touches the data itself.
+            System admins may run any action or scope; admins of `from_group_id`
+            may share (`action: "add"`) to target groups they are members of.
         tags:
           - groups
         requestBody:
@@ -68,8 +82,6 @@ class BulkDataShareHandler(BaseHandler):
             application/json:
               schema:
                 type: object
-                required:
-                  - to_group_id
                 properties:
                   from_group_id:
                     type: integer
@@ -81,11 +93,17 @@ class BulkDataShareHandler(BaseHandler):
                     description: Source objects; mutually exclusive with from_group_id.
                   to_group_id:
                     type: integer
+                    description: Single target group; mutually exclusive with to_group_ids.
+                  to_group_ids:
+                    type: array
+                    items:
+                      type: integer
+                    description: Target groups; mutually exclusive with to_group_id.
                   data_types:
                     type: array
                     items:
                       type: string
-                      enum: [spectra, photometry]
+                      enum: [spectra, photometry, photometric_series]
                   action:
                     type: string
                     enum: [add, remove]
@@ -98,36 +116,108 @@ class BulkDataShareHandler(BaseHandler):
             content:
               application/json:
                 schema: Error
+          403:
+            content:
+              application/json:
+                schema: Error
         """
         body = self.parse_body(BulkDataShareBody)
         if body.action not in ("add", "remove"):
             return self.error('`action` must be "add" or "remove".')
         if not body.data_types:
             return self.error("`data_types` must not be empty.")
-        unknown = set(body.data_types) - set(DATA_TYPES)
+        data_types = list(dict.fromkeys(body.data_types))
+        unknown = set(data_types) - set(DATA_TYPES)
         if unknown:
             return self.error(
                 f"Unknown data_types {sorted(unknown)}; allowed: {sorted(DATA_TYPES)}."
             )
-        scope_by_objs = bool(body.obj_ids)
-        if scope_by_objs == (body.from_group_id is not None):
+        has_objs = body.obj_ids is not None
+        has_from_group = body.from_group_id is not None
+        if has_objs == has_from_group:
             return self.error("Provide exactly one of `from_group_id` or `obj_ids`.")
-        if not scope_by_objs and body.from_group_id == body.to_group_id:
-            return self.error("`from_group_id` and `to_group_id` must differ.")
+        if has_objs and len(body.obj_ids) == 0:
+            return self.error("`obj_ids` must not be empty.")
+        scope_by_objs = has_objs
+
+        has_single_target = body.to_group_id is not None
+        has_multi_target = body.to_group_ids is not None
+        if has_single_target == has_multi_target:
+            return self.error("Provide exactly one of `to_group_id` or `to_group_ids`.")
+        if has_multi_target and len(body.to_group_ids) == 0:
+            return self.error("`to_group_ids` must not be empty.")
+        target_group_ids = (
+            [body.to_group_id]
+            if has_single_target
+            else list(dict.fromkeys(body.to_group_ids))
+        )
+        if not scope_by_objs and body.from_group_id in target_group_ids:
+            return self.error("`from_group_id` and target group(s) must differ.")
+
+        is_system_admin = self.current_user.is_system_admin
+        if not is_system_admin:
+            if body.action != "add":
+                return self.error(
+                    "Only system admins can bulk-unshare data.", status=403
+                )
+            if scope_by_objs:
+                return self.error(
+                    "Only system admins can bulk-share data by obj_ids.", status=403
+                )
 
         async with self.AsyncSession() as session:
-            group_ids = [body.to_group_id]
+            if not is_system_admin:
+                user_id = self.associated_user_object.id
+                is_from_admin = await session.scalar(
+                    sa.select(GroupUser.id).where(
+                        GroupUser.group_id == body.from_group_id,
+                        GroupUser.user_id == user_id,
+                        GroupUser.admin.is_(True),
+                    )
+                )
+                if is_from_admin is None:
+                    return self.error(
+                        "Only system admins or admins of the source group can bulk-share its data.",
+                        status=403,
+                    )
+                member_target_ids = set(
+                    (
+                        await session.scalars(
+                            sa.select(GroupUser.group_id).where(
+                                GroupUser.user_id == user_id,
+                                GroupUser.group_id.in_(target_group_ids),
+                            )
+                        )
+                    ).all()
+                )
+                if any(gid not in member_target_ids for gid in target_group_ids):
+                    return self.error(
+                        "You must be a member of all target groups to bulk-share data to them.",
+                        status=403,
+                    )
+
+            group_ids = list(target_group_ids)
             if not scope_by_objs:
                 group_ids.append(body.from_group_id)
-            for gid in group_ids:
-                group = await session.scalar(
-                    Group.select(session.user_or_token).where(Group.id == gid)
+            accessible_groups = (
+                (
+                    await session.scalars(
+                        Group.select(session.user_or_token).where(
+                            Group.id.in_(group_ids)
+                        )
+                    )
                 )
-                if group is None:
+                .unique()
+                .all()
+            )
+            accessible_ids = {g.id for g in accessible_groups}
+            for gid in group_ids:
+                if gid not in accessible_ids:
                     return self.error(f"Cannot find or access group {gid}.")
 
+            now = utcnow_naive()
             counts = {}
-            for data_type in body.data_types:
+            for data_type in data_types:
                 assoc, col, data_table = DATA_TYPES[data_type]
                 # "add" paths only: a sync copy stays visible solely to the
                 # group it arrived in; never share it to another local group.
@@ -143,53 +233,56 @@ class BulkDataShareHandler(BaseHandler):
                     if data_type == "photometry"
                     else ""
                 )
-                if scope_by_objs and body.action == "add":
-                    # Share every point/spectrum of the given objects, whatever
-                    # group it currently sits in. NOT EXISTS keeps it idempotent.
-                    stmt = sa.text(
-                        f"INSERT INTO {assoc} (group_id, {col}, created_at, modified) "  # noqa: S608
-                        f"SELECT :to, d.id, :now, :now FROM {data_table} d "
-                        f"WHERE d.obj_id = ANY(:obj_ids) {copy_exclusion} AND NOT EXISTS "
-                        f"(SELECT 1 FROM {assoc} x WHERE x.{col} = d.id "
-                        f"AND x.group_id = :to)"
-                    )
-                    params = {
-                        "to": body.to_group_id,
-                        "obj_ids": body.obj_ids,
-                        "now": utcnow_naive(),
-                    }
-                elif scope_by_objs:
-                    stmt = sa.text(
-                        f"DELETE FROM {assoc} x USING {data_table} d "  # noqa: S608
-                        f"WHERE x.{col} = d.id AND x.group_id = :to "
-                        f"AND d.obj_id = ANY(:obj_ids)"
-                    )
-                    params = {"to": body.to_group_id, "obj_ids": body.obj_ids}
-                elif body.action == "add":
-                    # NOT EXISTS keeps it idempotent regardless of the table's
-                    # PK shape (group_spectra has a surrogate id; group_photometry
-                    # a composite key), so a re-run adds nothing.
-                    stmt = sa.text(
-                        f"INSERT INTO {assoc} (group_id, {col}, created_at, modified) "  # noqa: S608
-                        f"SELECT :to, src.{col}, :now, :now FROM {assoc} src "
-                        f"WHERE src.group_id = :from_ {src_copy_exclusion} "
-                        f"AND NOT EXISTS "
-                        f"(SELECT 1 FROM {assoc} x WHERE x.{col} = src.{col} "
-                        f"AND x.group_id = :to)"
-                    )
-                    params = {
-                        "to": body.to_group_id,
-                        "from_": body.from_group_id,
-                        "now": utcnow_naive(),
-                    }
-                else:
-                    stmt = sa.text(
-                        f"DELETE FROM {assoc} WHERE group_id = :to AND {col} IN "  # noqa: S608
-                        f"(SELECT {col} FROM {assoc} WHERE group_id = :from_)"
-                    )
-                    params = {"to": body.to_group_id, "from_": body.from_group_id}
-                result = await session.execute(stmt, params)
-                counts[data_type] = result.rowcount
+                total_rows = 0
+                for to_gid in target_group_ids:
+                    if scope_by_objs and body.action == "add":
+                        # Share every point/spectrum of the given objects, whatever
+                        # group it currently sits in. NOT EXISTS keeps it idempotent.
+                        stmt = sa.text(
+                            f"INSERT INTO {assoc} (group_id, {col}, created_at, modified) "  # noqa: S608
+                            f"SELECT :to, d.id, :now, :now FROM {data_table} d "
+                            f"WHERE d.obj_id = ANY(:obj_ids) {copy_exclusion} AND NOT EXISTS "
+                            f"(SELECT 1 FROM {assoc} x WHERE x.{col} = d.id "
+                            f"AND x.group_id = :to)"
+                        )
+                        params = {
+                            "to": to_gid,
+                            "obj_ids": body.obj_ids,
+                            "now": now,
+                        }
+                    elif scope_by_objs:
+                        stmt = sa.text(
+                            f"DELETE FROM {assoc} x USING {data_table} d "  # noqa: S608
+                            f"WHERE x.{col} = d.id AND x.group_id = :to "
+                            f"AND d.obj_id = ANY(:obj_ids)"
+                        )
+                        params = {"to": to_gid, "obj_ids": body.obj_ids}
+                    elif body.action == "add":
+                        # NOT EXISTS keeps it idempotent regardless of the table's
+                        # PK shape (group_spectra has a surrogate id; group_photometry
+                        # a composite key), so a re-run adds nothing.
+                        stmt = sa.text(
+                            f"INSERT INTO {assoc} (group_id, {col}, created_at, modified) "  # noqa: S608
+                            f"SELECT :to, src.{col}, :now, :now FROM {assoc} src "
+                            f"WHERE src.group_id = :from_ {src_copy_exclusion} "
+                            f"AND NOT EXISTS "
+                            f"(SELECT 1 FROM {assoc} x WHERE x.{col} = src.{col} "
+                            f"AND x.group_id = :to)"
+                        )
+                        params = {
+                            "to": to_gid,
+                            "from_": body.from_group_id,
+                            "now": now,
+                        }
+                    else:
+                        stmt = sa.text(
+                            f"DELETE FROM {assoc} WHERE group_id = :to AND {col} IN "  # noqa: S608
+                            f"(SELECT {col} FROM {assoc} WHERE group_id = :from_)"
+                        )
+                        params = {"to": to_gid, "from_": body.from_group_id}
+                    result = await session.execute(stmt, params)
+                    total_rows += result.rowcount
+                counts[data_type] = total_rows
             await session.commit()
 
         source = (
@@ -197,7 +290,10 @@ class BulkDataShareHandler(BaseHandler):
             if scope_by_objs
             else f"group {body.from_group_id}"
         )
-        log(f"bulk data {body.action}: {source} -> {body.to_group_id}: {counts}")
+        target_desc = (
+            target_group_ids[0] if len(target_group_ids) == 1 else target_group_ids
+        )
+        log(f"bulk data {body.action}: {source} -> {target_desc}: {counts}")
         return self.success(data={"action": body.action, "counts": counts})
 
 

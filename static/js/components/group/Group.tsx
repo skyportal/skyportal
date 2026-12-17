@@ -19,6 +19,7 @@ import { FULL_PAGE_HEIGHT } from "../StyledDataGrid";
 
 import GroupUsers from "./GroupUsers";
 import GroupAddMembers from "./GroupAddMembers";
+import GroupShareData from "./GroupShareData";
 import GroupAdmissionRequestsManagement from "./GroupAdmissionRequestsManagement";
 import GroupFiltersStreams from "./GroupFiltersStreams";
 import GroupSources from "./GroupSources";
@@ -62,6 +63,10 @@ const Group = () => {
     currentUser != null &&
     (group?.["users"]?.some((u: any) => u.id === currentUser.id && u.admin) ||
       currentUser.permissions?.includes("System admin"));
+  const canShareData =
+    canSync &&
+    (currentUser.permissions?.includes("System admin") ||
+      currentUser.permissions?.includes("Upload data"));
   const { data: admissionRequests } = useGetGroupAdmissionRequestsQuery(
     group?.id as number,
     { skip: !canManage || !group?.auto_accept_requests },
@@ -182,6 +187,9 @@ const Group = () => {
                   resourceId={String(groupID)}
                 />
               </>
+            )}
+            {canShareData && (
+              <GroupShareData groupID={groupID} groupName={group["name"]} />
             )}
             {canManage && <GroupAddMembers groupID={groupID} />}
             {canLeave && (

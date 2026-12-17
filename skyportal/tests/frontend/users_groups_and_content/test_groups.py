@@ -263,3 +263,118 @@ def test_edit_group_toggle_auto_accept(
     status, data = api("GET", f"groups/{public_group.id}", token=super_admin_token)
     assert status == 200
     assert data["data"]["auto_accept_requests"] is True
+
+
+def test_group_share_data_dialog(
+    page,
+    super_admin_user,
+    super_admin_token,
+    user,
+    public_source,
+    lris,
+    ztf_camera,
+):
+    from_name = f"ShareFrom-{uuid.uuid4().hex[:8]}"
+    to_name = f"ShareTo-{uuid.uuid4().hex[:8]}"
+
+    status, data = api(
+        "POST",
+        "groups",
+        data={"name": from_name, "group_admins": [super_admin_user.id]},
+        token=super_admin_token,
+    )
+    assert status == 200, data
+    from_group_id = data["data"]["id"]
+
+    status, data = api(
+        "POST",
+        "groups",
+        data={"name": to_name, "group_admins": [super_admin_user.id]},
+        token=super_admin_token,
+    )
+    assert status == 200, data
+    to_group_id = data["data"]["id"]
+
+    # Add regular user as non-admin member of from_group
+    status, data = api(
+        "POST",
+        f"groups/{from_group_id}/users",
+        data={"userID": user.id, "admin": False},
+        token=super_admin_token,
+    )
+    assert status == 200, data
+
+    # Upload one spectrum and one photometry point to from_group
+    status, data = api(
+        "POST",
+        "spectrum",
+        data={
+            "obj_id": public_source.id,
+            "observed_at": "2020-05-01T00:00:00",
+            "instrument_id": lris.id,
+            "wavelengths": [664, 665, 666],
+            "fluxes": [1.0, 2.0, 3.0],
+            "group_ids": [from_group_id],
+        },
+        token=super_admin_token,
+    )
+    assert status == 200, data
+    spectrum_id = data["data"]["id"]
+
+    status, data = api(
+        "POST",
+        "photometry",
+        data={
+            "obj_id": str(public_source.id),
+            "mjd": 59300.0,
+            "instrument_id": ztf_camera.id,
+            "flux": 14.0,
+            "fluxerr": 0.1,
+            "zp": 25.0,
+            "magsys": "ab",
+            "filter": "ztfg",
+            "group_ids": [from_group_id],
+        },
+        token=super_admin_token,
+    )
+    assert status == 200, data
+    photometry_id = data["data"]["ids"][0]
+
+    # Non-admin member does not see Share data button
+    page.goto(f"/become_user/{user.id}")
+    page.goto(f"/group/{from_group_id}")
+    expect(page.get_by_role("heading", name=from_name).first).to_be_visible()
+    expect(page.get_by_test_id("shareGroupDataButton")).to_be_hidden()
+
+    # Admin opens Share data dialog, sees warning, confirms, and shares
+    page.goto(f"/become_user/{super_admin_user.id}")
+    page.goto(f"/group/{from_group_id}")
+    expect(page.get_by_test_id("shareGroupDataButton")).to_be_visible()
+    page.get_by_test_id("shareGroupDataButton").click()
+
+    expect(page.get_by_test_id("shareGroupDataWarning")).to_be_visible()
+    submit_btn = page.get_by_test_id("submitShareGroupDataButton")
+    expect(submit_btn).to_be_disabled()
+
+    # Select target group
+    page.locator("#shareGroupDataTargetGroupsSelect").click()
+    page.get_by_role("option", name=to_name).click()
+    page.keyboard.press("Escape")
+    # Still disabled until confirmation checkbox is checked
+    expect(submit_btn).to_be_disabled()
+
+    page.get_by_test_id("confirmShareGroupDataCheckbox").click()
+    expect(submit_btn).to_be_enabled()
+    submit_btn.click()
+
+    expect(page.get_by_text(f"from {from_name} with {to_name}")).to_be_visible()
+
+    status, spec_data = api("GET", f"spectra/{spectrum_id}", token=super_admin_token)
+    assert status == 200, spec_data
+    assert to_group_id in {g["id"] for g in spec_data["data"]["groups"]}
+
+    status, phot_data = api(
+        "GET", f"photometry/{photometry_id}", token=super_admin_token
+    )
+    assert status == 200, phot_data
+    assert to_group_id in {g["id"] for g in phot_data["data"]["groups"]}
