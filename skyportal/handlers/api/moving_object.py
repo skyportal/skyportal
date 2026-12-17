@@ -412,6 +412,7 @@ class MovingObjectTrackLookupHandler(BaseHandler):
 
           Detections the requester's streams do not cover are omitted and
           counted, so a partially visible track cannot pass for a short one.
+          Those of other surveys are only counted, in other_surveys.
           The last JPL verdict on these same detections comes as known_object,
           unless it is more than 24 hours old.
         tags:
@@ -513,7 +514,11 @@ class MovingObjectTrackKnownHandler(BaseHandler):
             except Exception as e:
                 return self.error(f"Error fetching track from {broker.name}: {e}")
             if not track["detections"]:
-                return self.error(f"No detection of {track_id} is visible to you.")
+                return self.error(
+                    f"Your streams do not cover the {body.survey} detections of {track_id}."
+                    if track["members_withheld"]
+                    else f"{track_id} has no {body.survey} detection."
+                )
             check = await known_object_check(
                 self.current_user, broker, track["detections"], body.survey, session
             )

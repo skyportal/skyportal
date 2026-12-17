@@ -138,7 +138,16 @@ const TrackCandidateSummary = ({
       }}
     >
       {showId && <Chip size="small" label={track.id} />}
-      <Chip size="small" label={`${track.n_detections ?? "?"} det`} />
+      <Chip
+        size="small"
+        color={track.detections.length ? "default" : "warning"}
+        label={`${[
+          [survey, track.detections.length],
+          ...Object.entries(track.other_surveys),
+        ]
+          .map(([name, n]) => `${n} ${name}`)
+          .join(" + ")} det`}
+      />
       <Chip
         size="small"
         color={(track.n_nights ?? 0) >= 3 ? "success" : "default"}
@@ -229,7 +238,11 @@ const TrackCandidateSummary = ({
         />
       )}
       <KnownObjectChip verdict={known} checking={checking} />
-      <Button size="small" onClick={openVetting}>
+      <Button
+        size="small"
+        onClick={openVetting}
+        disabled={!track.detections.length}
+      >
         Vet cutouts
       </Button>
 

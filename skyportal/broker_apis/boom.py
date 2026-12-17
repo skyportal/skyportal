@@ -1,6 +1,7 @@
 import json
 import math
 import re
+from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 
@@ -146,6 +147,15 @@ def _object_id_clause(object_id):
     """Mongo clause matching an objectId stored as text or, for LSST, as an int64."""
     text = str(object_id)
     return {"$in": [text, int(text)]} if text.isdigit() else text
+
+
+MPC_STATION_SURVEYS = {
+    "F51": "Pan-STARRS",
+    "F52": "Pan-STARRS",
+    "G96": "Catalina",
+    "703": "Catalina",
+    "V00": "Bok",
+}
 
 
 # BOOM rejects a filter test whose window is wider than this ("JD window for
@@ -1308,6 +1318,12 @@ class BOOMBROKER(BrokerAPI):
             raise
 
         members = track.get("members") or []
+        member_surveys = track.get("member_surveys") or [survey] * len(members)
+        other_surveys = Counter(s for s in member_surveys if s != survey)
+        other_surveys.update(
+            MPC_STATION_SURVEYS.get(o["stn"], f"MPC {o['stn']}")
+            for o in track.get("itf") or []
+        )
         scope = _scope_filter(kwargs, survey)
         alerts = (
             _request(
@@ -1341,7 +1357,7 @@ class BOOMBROKER(BrokerAPI):
         residuals = {
             member: residual
             for member, member_survey, residual in zip(
-                members, track.get("member_surveys") or [], track.get("residuals") or []
+                members, member_surveys, track.get("residuals") or []
             )
             if member_survey == survey and residual
         }
@@ -1396,7 +1412,8 @@ class BOOMBROKER(BrokerAPI):
             "detections": detections,
             # Members the requester's streams do not cover are simply absent,
             # so say so rather than let a short arc look like the whole track.
-            "members_withheld": len(members) - len(detections),
+            "members_withheld": member_surveys.count(survey) - len(detections),
+            "other_surveys": dict(other_surveys),
         }
 
     @staticmethod

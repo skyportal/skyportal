@@ -57,6 +57,7 @@ export interface TrackLookup {
   } | null;
   detections: TrackEpoch[];
   members_withheld: number;
+  other_surveys: Record<string, number>;
   known_object?: KnownObjectVerdict | null;
 }
 

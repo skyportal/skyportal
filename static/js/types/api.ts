@@ -7800,6 +7800,7 @@ export interface paths {
          *
          *     Detections the requester's streams do not cover are omitted and
          *     counted, so a partially visible track cannot pass for a short one.
+         *     Those of other surveys are only counted, in other_surveys.
          *     The last JPL verdict on these same detections comes as known_object,
          *     unless it is more than 24 hours old.
          */
