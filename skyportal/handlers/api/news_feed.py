@@ -1,3 +1,4 @@
+import math
 from collections import defaultdict
 from datetime import UTC, datetime, timedelta
 
@@ -7,22 +8,38 @@ from skyportal_py_models.news_feed import (
     MAX_NEWSFEED_ITEMS,
     NewsFeedGetQuery,
 )
-from sqlalchemy import desc, or_
+from sqlalchemy import desc, func, or_
 from sqlalchemy.orm import load_only, selectinload
 
 from baselayer.app.access import auth_or_token
 
 from ...models import (
+    Annotation,
     Classification,
     Comment,
+    FollowupRequest,
+    Listing,
+    ObjTag,
     Photometry,
     Source,
+    SourceInterest,
+    SourceView,
     Spectrum,
+    Topic,
+    TopicSource,
+    TopicSubscription,
     User,
     basic_user_display_info,
 )
 from ...utils.data_access import team_scoped_group_ids
+from ...utils.parse import get_list_typed
 from ..base import BaseHandler
+from .user import (
+    ACTIVITY,
+    ACTIVITY_PAGE,
+    ACTIVITY_PAGE_MAX,
+    activity_objs,
+)
 
 # The feed is recent activity, so it is read newest-first within a window the
 # created_at index can answer directly; ordering everything a user can see
@@ -410,3 +427,681 @@ class NewsFeedHandler(BaseHandler):
             news_feed_items.sort(key=lambda x: x["time"], reverse=True)
             news_feed_items = news_feed_items[:n_items]
             return self.success(data=news_feed_items)
+
+
+ACTIVITY_AUTHORS = {
+    Source: "saved_by",
+    Comment: "author",
+    Classification: "author",
+    Annotation: "author",
+    Spectrum: "owner",
+    FollowupRequest: "requester",
+}
+
+ACTIVITY_FEED_LOADERS = {
+    Source: [selectinload(Source.saved_by), selectinload(Source.group)],
+    Comment: [selectinload(Comment.author)],
+    Classification: [selectinload(Classification.author)],
+    Annotation: [
+        load_only(
+            Annotation.obj_id,
+            Annotation.created_at,
+            Annotation.author_id,
+            Annotation.origin,
+        ),
+        selectinload(Annotation.author),
+    ],
+    Spectrum: [
+        load_only(
+            Spectrum.obj_id,
+            Spectrum.created_at,
+            Spectrum.owner_id,
+        ),
+        selectinload(Spectrum.owner),
+    ],
+    FollowupRequest: [
+        load_only(
+            FollowupRequest.obj_id,
+            FollowupRequest.created_at,
+            FollowupRequest.requester_id,
+            FollowupRequest.status,
+        ),
+        selectinload(FollowupRequest.requester),
+    ],
+}
+
+
+FOR_YOU_CANDIDATES_PER_KIND = 60
+FOR_YOU_MAX_RESULTS = 300
+FOR_YOU_HALF_LIFE_HOURS = 24.0
+FOR_YOU_KIND_WEIGHTS = {
+    "spectra": 1.6,
+    "classifications": 1.5,
+    "followup_requests": 1.4,
+    "comments": 1.3,
+    "sources_saved": 1.0,
+    "annotations": 0.9,
+}
+
+
+def _encode_cursor(created_at, kind, row_id):
+    return f"{created_at.isoformat()}|{kind}|{row_id}"
+
+
+def _decode_cursor(raw):
+    parts = raw.split("|")
+    if len(parts) != 3:
+        raise ValueError("Invalid cursor format.")
+    ts_str, kind, id_str = parts
+    if kind not in ACTIVITY:
+        raise ValueError("Invalid cursor kind.")
+    created_at = datetime.fromisoformat(ts_str.replace("Z", "+00:00"))
+    if created_at.tzinfo is not None:
+        created_at = created_at.astimezone(UTC).replace(tzinfo=None)
+    return created_at, kind, int(id_str)
+
+
+def _decode_rank_cursor(raw):
+    if not raw.startswith("rank:"):
+        raise ValueError("Invalid rank cursor format.")
+    offset_str, _, ts_str = raw[5:].partition("|")
+    offset = int(offset_str)
+    if offset < 0:
+        raise ValueError("Rank cursor offset must be non-negative.")
+    return offset, datetime.fromisoformat(ts_str).replace(tzinfo=None)
+
+
+async def _rank_for_you(session, viewer, me, ranked_items, max_select, now):
+    """Score candidate activity items for `me` and diversity-rerank them."""
+    if not ranked_items:
+        return []
+
+    candidate_obj_ids = {item["obj_id"] for _, item in ranked_items if item["obj_id"]}
+
+    favorite_objs = set()
+    interest_objs = set()
+    topic_by_obj = {}
+    classes_by_obj = defaultdict(set)
+    my_recent_objs = set()
+    my_classes = set()
+    viewers_by_obj = {}
+    my_last_view = {}
+
+    if candidate_obj_ids:
+        favorite_objs = set(
+            (
+                await session.scalars(
+                    sa.select(Listing.obj_id).where(
+                        Listing.user_id == me.id,
+                        Listing.list_name == "favorites",
+                        Listing.obj_id.in_(candidate_obj_ids),
+                    )
+                )
+            ).all()
+        )
+        interest_objs = set(
+            (
+                await session.scalars(
+                    sa.select(SourceInterest.obj_id).where(
+                        SourceInterest.user_id == me.id,
+                        SourceInterest.obj_id.in_(candidate_obj_ids),
+                    )
+                )
+            ).all()
+        )
+
+        subscribed_topics = (
+            await session.scalars(
+                sa.select(Topic)
+                .join(TopicSubscription, TopicSubscription.topic_id == Topic.id)
+                .where(TopicSubscription.user_id == me.id)
+            )
+        ).all()
+        topic_by_class = {}
+        topic_by_tag_id = {}
+        topic_by_id = {}
+        for topic in subscribed_topics:
+            topic_by_id[topic.id] = topic.name
+            for cls_name in topic.classifications or ():
+                topic_by_class.setdefault(cls_name, topic.name)
+            for tag_id in topic.tag_ids or ():
+                topic_by_tag_id.setdefault(tag_id, topic.name)
+
+        if topic_by_id:
+            topic_sources = (
+                await session.execute(
+                    sa.select(TopicSource.obj_id, TopicSource.topic_id).where(
+                        TopicSource.topic_id.in_(topic_by_id),
+                        TopicSource.obj_id.in_(candidate_obj_ids),
+                    )
+                )
+            ).all()
+            for obj_id, topic_id in topic_sources:
+                topic_by_obj.setdefault(obj_id, topic_by_id[topic_id])
+
+        if topic_by_tag_id:
+            tag_rows = (
+                await session.execute(
+                    ObjTag.select(
+                        viewer, columns=[ObjTag.obj_id, ObjTag.objtagoption_id]
+                    ).where(
+                        ObjTag.obj_id.in_(candidate_obj_ids),
+                        ObjTag.objtagoption_id.in_(topic_by_tag_id),
+                    )
+                )
+            ).all()
+            for obj_id, tag_id in tag_rows:
+                topic_by_obj.setdefault(obj_id, topic_by_tag_id[tag_id])
+
+        cls_rows = (
+            await session.execute(
+                Classification.select(
+                    viewer,
+                    columns=[Classification.obj_id, Classification.classification],
+                ).where(
+                    Classification.obj_id.in_(candidate_obj_ids),
+                    Classification.ml.is_(False),
+                    sa.or_(
+                        Classification.probability.is_(None),
+                        Classification.probability > 0,
+                    ),
+                )
+            )
+        ).all()
+        for obj_id, cls_name in cls_rows:
+            classes_by_obj[obj_id].add(cls_name)
+            if cls_name in topic_by_class:
+                topic_by_obj.setdefault(obj_id, topic_by_class[cls_name])
+
+        my_comment_objs = (
+            await session.scalars(
+                sa.select(Comment.obj_id)
+                .where(Comment.author_id == me.id, Comment.channel.is_(None))
+                .order_by(desc(Comment.created_at))
+                .limit(50)
+            )
+        ).all()
+        my_recent_objs.update(my_comment_objs)
+
+        my_cls_rows = (
+            await session.execute(
+                sa.select(Classification.obj_id, Classification.classification)
+                .where(
+                    Classification.author_id == me.id,
+                    Classification.ml.is_(False),
+                )
+                .order_by(desc(Classification.created_at))
+                .limit(50)
+            )
+        ).all()
+        for obj_id, cls_name in my_cls_rows:
+            my_recent_objs.add(obj_id)
+            my_classes.add(cls_name)
+
+        week_ago = now - timedelta(days=7)
+        viewer_rows = (
+            await session.execute(
+                sa.select(
+                    SourceView.obj_id,
+                    func.count(func.distinct(SourceView.username_or_token_id)),
+                )
+                .where(
+                    SourceView.obj_id.in_(candidate_obj_ids),
+                    SourceView.is_token.is_(False),
+                    SourceView.created_at > week_ago,
+                    SourceView.created_at <= now,
+                )
+                .group_by(SourceView.obj_id)
+            )
+        ).all()
+        viewers_by_obj = dict(viewer_rows)
+
+        my_view_rows = (
+            await session.execute(
+                sa.select(SourceView.obj_id, func.max(SourceView.created_at))
+                .where(
+                    SourceView.obj_id.in_(candidate_obj_ids),
+                    SourceView.username_or_token_id == me.username,
+                    SourceView.is_token.is_(False),
+                    SourceView.created_at <= now,
+                )
+                .group_by(SourceView.obj_id)
+            )
+        ).all()
+        my_last_view = dict(my_view_rows)
+
+    actors_by_obj = defaultdict(set)
+    for _, item in ranked_items:
+        obj_id = item["obj_id"]
+        author = item["author"]
+        if obj_id and author:
+            actors_by_obj[obj_id].add(author["id"])
+            if author["id"] == me.id:
+                my_recent_objs.add(obj_id)
+
+    scored = []
+    for key, item in ranked_items:
+        created_at, kind, _row_id = key
+        obj_id = item["obj_id"]
+        author_id = item["author"]["id"] if item["author"] else None
+        reasons = []
+        bonus = 0.0
+
+        if obj_id in interest_objs:
+            bonus += 3.0
+            reasons.append((3.0, "Your interest"))
+        if obj_id in favorite_objs:
+            bonus += 2.5
+            reasons.append((2.5, "Favorited"))
+        if obj_id in topic_by_obj:
+            bonus += 2.5
+            reasons.append((2.5, f"Topic: {topic_by_obj[obj_id]}"))
+        if obj_id in my_recent_objs and author_id != me.id:
+            bonus += 2.0
+            reasons.append((2.0, "Source you worked on"))
+
+        last_view = my_last_view.get(obj_id)
+        seen_factor = 1.0
+        if last_view is not None:
+            if created_at > last_view:
+                bonus += 1.2
+                reasons.append((1.2, "New since you viewed"))
+            else:
+                seen_factor = 0.55
+
+        matched_classes = classes_by_obj.get(obj_id, set()) & my_classes
+        if matched_classes:
+            cls_name = sorted(matched_classes)[0]
+            bonus += 1.0
+            reasons.append((1.0, f"Matches {cls_name}"))
+
+        distinct_actors = len(actors_by_obj.get(obj_id, ()))
+        if distinct_actors >= 2:
+            actor_boost = 0.8 * math.log1p(distinct_actors - 1)
+            bonus += actor_boost
+            reasons.append((actor_boost, f"{distinct_actors} people active"))
+
+        recent_viewers = viewers_by_obj.get(obj_id, 0)
+        if recent_viewers >= 3:
+            view_boost = 0.5 * math.log1p(recent_viewers)
+            bonus += view_boost
+            reasons.append((view_boost, f"{recent_viewers} views this week"))
+
+        age_hours = max((now - created_at).total_seconds() / 3600.0, 0.0)
+        decay = max(2.0 ** (-age_hours / FOR_YOU_HALF_LIFE_HOURS), 0.05)
+        self_factor = 0.6 if author_id == me.id else 1.0
+        base_score = (
+            (FOR_YOU_KIND_WEIGHTS.get(kind, 1.0) + bonus)
+            * decay
+            * seen_factor
+            * self_factor
+        )
+        top_reason = max(reasons, key=lambda r: r[0])[1] if reasons else None
+        scored.append((base_score, key, {**item, "reason": top_reason}))
+
+    # Greedy diversity rerank so one busy source or user doesn't crowd the top.
+    remaining = list(scored)
+    selected = []
+    obj_counts = defaultdict(int)
+    recent_authors = []
+    target = min(len(remaining), max_select, FOR_YOU_MAX_RESULTS)
+    while len(selected) < target:
+        best_idx = 0
+        best_rank = None
+        for idx, (base_score, key, item) in enumerate(remaining):
+            obj_id = item["obj_id"]
+            author_id = item["author"]["id"] if item["author"] else None
+            obj_penalty = 0.35 ** obj_counts[obj_id] if obj_id else 1.0
+            author_penalty = (
+                0.75 ** recent_authors.count(author_id)
+                if author_id is not None
+                else 1.0
+            )
+            rank = (base_score * obj_penalty * author_penalty, key)
+            if best_rank is None or rank > best_rank:
+                best_rank = rank
+                best_idx = idx
+        _, _, chosen = remaining.pop(best_idx)
+        selected.append(chosen)
+        if chosen["obj_id"]:
+            obj_counts[chosen["obj_id"]] += 1
+        if chosen["author"]:
+            recent_authors.append(chosen["author"]["id"])
+            if len(recent_authors) > 5:
+                recent_authors.pop(0)
+
+    return selected
+
+
+class NewsFeedActivityHandler(BaseHandler):
+    @auth_or_token
+    async def get(self):
+        """
+        ---
+        summary: Get recent activity across all users
+        description: >
+            Cursor-paginated stream of sources saved, comments,
+            classifications, annotations, spectra and follow-up requests across
+            all users that the requester is allowed to see, newest first or
+            ranked for the current user, with cutouts and detections for the
+            sources on the page.
+        tags:
+          - news_feed
+        parameters:
+          - in: query
+            name: limit
+            schema:
+              type: integer
+            description: Items per page, capped at 100.
+          - in: query
+            name: cursor
+            schema:
+              type: string
+            description: Opaque keyset cursor returned as next_cursor by the previous page.
+          - in: query
+            name: mode
+            schema:
+              type: string
+              enum: [latest, for_you]
+            description: Feed ordering — latest (chronological) or for_you (ranked by relevance).
+          - in: query
+            name: kind
+            schema:
+              type: string
+            description: Only list this kind of activity.
+          - in: query
+            name: teamID
+            schema:
+              type: integer
+            description: Scope to groups belonging to this team.
+          - in: query
+            name: groupIDs
+            schema:
+              type: string
+            description: Comma-separated group IDs to filter by.
+          - in: query
+            name: includeBots
+            schema:
+              type: boolean
+            description: Include bot, ML, and automated activity (default false).
+        responses:
+          200:
+            content:
+              application/json:
+                schema: Success
+          400:
+            content:
+              application/json:
+                schema: Error
+        """
+        try:
+            limit = min(
+                max(int(self.get_query_argument("limit", ACTIVITY_PAGE)), 1),
+                ACTIVITY_PAGE_MAX,
+            )
+        except ValueError:
+            return self.error("limit must be a number.")
+
+        mode = self.get_query_argument("mode", "latest")
+        if mode not in ("latest", "for_you"):
+            return self.error("mode must be 'latest' or 'for_you'.")
+
+        cursor_arg = self.get_query_argument("cursor", None)
+        cursor = None
+        rank_offset = 0
+        ranked_at = None
+        if cursor_arg not in (None, ""):
+            try:
+                if mode == "for_you":
+                    rank_offset, ranked_at = _decode_rank_cursor(cursor_arg)
+                else:
+                    cursor = _decode_cursor(cursor_arg)
+            except ValueError as e:
+                return self.error(f"Invalid cursor: {e}")
+
+        kind = self.get_query_argument("kind", None)
+        if kind is not None and kind not in ACTIVITY:
+            return self.error(f"kind must be one of {', '.join(ACTIVITY)}.")
+
+        team_id_arg = self.get_query_argument("teamID", None)
+        team_id = None
+        if team_id_arg not in (None, ""):
+            try:
+                team_id = int(team_id_arg)
+            except ValueError:
+                return self.error("teamID must be an integer.")
+
+        group_ids_arg = self.get_query_argument("groupIDs", None)
+        requested_group_ids = None
+        if group_ids_arg not in (None, ""):
+            try:
+                requested_group_ids = get_list_typed(
+                    group_ids_arg,
+                    int,
+                    "groupIDs must be a comma-separated list of integers.",
+                )
+            except ValueError as e:
+                return self.error(str(e))
+
+        include_bots = self.get_query_argument("includeBots", "false").lower() in (
+            "true",
+            "1",
+        )
+
+        async with self.AsyncSession() as session:
+            viewer = session.user_or_token
+            user_accessible_group_ids = [
+                g.id for g in self.associated_user_object.accessible_groups
+            ]
+            try:
+                scoped_group_ids = await team_scoped_group_ids(
+                    session,
+                    self.current_user,
+                    team_id,
+                    user_accessible_group_ids,
+                )
+            except ValueError as e:
+                return self.error(str(e))
+
+            if requested_group_ids is not None:
+                allowed = (
+                    set(scoped_group_ids)
+                    if scoped_group_ids is not None
+                    else set(user_accessible_group_ids)
+                )
+                scoped_group_ids = [
+                    gid for gid in requested_group_ids if gid in allowed
+                ]
+
+            if scoped_group_ids is not None and not scoped_group_ids:
+                return self.success(
+                    data={
+                        "items": [],
+                        "has_more": False,
+                        "next_cursor": None,
+                        "objs": {},
+                        "filter_colors": {},
+                    }
+                )
+
+            kinds = list(ACTIVITY) if kind is None else [kind]
+            if mode == "latest":
+                fetch_limit = limit + 1
+            elif kind is None:
+                fetch_limit = FOR_YOU_CANDIDATES_PER_KIND
+            else:
+                fetch_limit = FOR_YOU_MAX_RESULTS
+            anchor = (
+                cursor[0]
+                if cursor is not None
+                else ranked_at or datetime.now(UTC).replace(tzinfo=None)
+            )
+
+            def build_stmt(name, model, column, window_days):
+                stmt = model.select(viewer).options(*ACTIVITY_FEED_LOADERS[model])
+                if model is Source:
+                    stmt = stmt.where(
+                        sa.or_(
+                            Source.active.is_(True),
+                            Source.unsaved_by_id.isnot(None),
+                        )
+                    )
+                elif model is Comment:
+                    stmt = stmt.where(Comment.channel.is_(None))
+                    if not self.associated_user_object.is_admin:
+                        stmt = stmt.where(
+                            Comment.obj_id.in_(
+                                sa.select(Source.obj_id).where(
+                                    Source.group_id.in_(user_accessible_group_ids),
+                                    Source.active.is_(True),
+                                )
+                            )
+                        )
+                elif model is Classification:
+                    if not self.associated_user_object.is_admin:
+                        stmt = stmt.where(
+                            Classification.obj_id.in_(
+                                sa.select(Source.obj_id).where(
+                                    Source.group_id.in_(user_accessible_group_ids),
+                                    Source.active.is_(True),
+                                )
+                            )
+                        )
+
+                if not include_bots:
+                    col = getattr(model, column)
+                    if model is Comment:
+                        stmt = stmt.where(
+                            Comment.bot.is_(False),
+                            Comment.author_id.not_in(AUTOMATIC_USER_IDS),
+                        )
+                    elif model is Classification:
+                        stmt = stmt.where(
+                            Classification.ml.is_(False),
+                            Classification.author_id.not_in(AUTOMATIC_USER_IDS),
+                        )
+                    else:
+                        stmt = stmt.where(
+                            col.isnot(None),
+                            col.not_in(AUTOMATIC_USER_IDS),
+                        )
+
+                if scoped_group_ids is not None:
+                    if model is Source:
+                        stmt = stmt.where(Source.group_id.in_(scoped_group_ids))
+                    else:
+                        stmt = stmt.where(
+                            model.obj_id.in_(
+                                sa.select(Source.obj_id).where(
+                                    Source.group_id.in_(scoped_group_ids),
+                                    Source.active.is_(True),
+                                )
+                            )
+                        )
+
+                # Keyset bound matching the (created_at, kind, id) DESC order so
+                # simultaneous bulk writes are never skipped or repeated.
+                if cursor is not None:
+                    cursor_time, cursor_kind, cursor_id = cursor
+                    if name > cursor_kind:
+                        stmt = stmt.where(model.created_at < cursor_time)
+                    elif name == cursor_kind:
+                        stmt = stmt.where(
+                            model.created_at <= cursor_time,
+                            sa.or_(
+                                model.created_at < cursor_time,
+                                model.id < cursor_id,
+                            ),
+                        )
+                    else:
+                        stmt = stmt.where(model.created_at <= cursor_time)
+
+                if mode == "for_you":
+                    stmt = stmt.where(model.created_at <= anchor)
+
+                if window_days is not None:
+                    since = anchor - timedelta(days=window_days)
+                    stmt = stmt.where(model.created_at > since)
+
+                return (
+                    stmt.order_by(desc(model.created_at), desc(model.id))
+                    .distinct(model.created_at, model.id)
+                    .limit(fetch_limit)
+                )
+
+            ranked_items = []
+            for name in kinds:
+                model, column, detail = ACTIVITY[name]
+                rows = []
+                windows = list(FEED_WINDOWS_DAYS)
+                while windows:
+                    window_days = windows.pop(0)
+                    result = await session.scalars(
+                        build_stmt(name, model, column, window_days)
+                    )
+                    rows = result.unique().all()
+                    if len(rows) >= fetch_limit:
+                        break
+                    if not rows:
+                        windows = windows[-1:]
+
+                author_attr = ACTIVITY_AUTHORS[model]
+                for row in rows:
+                    author = getattr(row, author_attr, None)
+                    item = {
+                        "kind": name,
+                        "created_at": row.created_at,
+                        "obj_id": getattr(row, "obj_id", None),
+                        "detail": detail(row),
+                        "author": basic_user_display_info(author)
+                        if author is not None
+                        else None,
+                    }
+                    if model is Source:
+                        item["groups"] = [{"id": row.group.id, "name": row.group.name}]
+                    ranked_items.append(((row.created_at, name, row.id), item))
+
+            if mode == "for_you":
+                if rank_offset >= FOR_YOU_MAX_RESULTS:
+                    page_items = []
+                    has_more = False
+                    next_cursor = None
+                else:
+                    ordered = await _rank_for_you(
+                        session,
+                        viewer,
+                        self.associated_user_object,
+                        ranked_items,
+                        rank_offset + limit + 1,
+                        anchor,
+                    )
+                    has_more = len(ordered) > rank_offset + limit
+                    page_items = ordered[rank_offset : rank_offset + limit]
+                    next_cursor = (
+                        f"rank:{rank_offset + limit}|{anchor.isoformat()}"
+                        if has_more and page_items
+                        else None
+                    )
+            else:
+                ranked_items.sort(key=lambda pair: pair[0], reverse=True)
+                has_more = len(ranked_items) > limit
+                page = ranked_items[:limit]
+                page_items = [item for _, item in page]
+                next_cursor = (
+                    _encode_cursor(*page[-1][0]) if has_more and page else None
+                )
+
+            objs, filter_colors = await activity_objs(
+                session,
+                viewer,
+                {item["obj_id"] for item in page_items if item["obj_id"]},
+            )
+            return self.success(
+                data={
+                    "items": page_items,
+                    "has_more": has_more,
+                    "next_cursor": next_cursor,
+                    "objs": objs,
+                    "filter_colors": filter_colors,
+                }
+            )

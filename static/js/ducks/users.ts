@@ -55,12 +55,23 @@ export interface ActivitySavedGroup {
   name: string;
 }
 
+export interface ActivityAuthor {
+  id: number;
+  username: string;
+  first_name: string | null;
+  last_name: string | null;
+  gravatar_url: string;
+  is_bot: boolean;
+}
+
 export interface ActivityItem {
   kind: ActivityKind;
   created_at: string;
   obj_id: string | null;
   detail: string | null;
   groups?: ActivitySavedGroup[];
+  author?: ActivityAuthor | null;
+  reason?: string | null;
 }
 
 export interface ActivityObj {

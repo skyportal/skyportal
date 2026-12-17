@@ -1,10 +1,11 @@
-import { Fragment, useMemo, useState } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { Link as RouterLink } from "react-router-dom";
 
 import dayjs from "dayjs";
 import relativeTime from "dayjs/plugin/relativeTime";
 import utc from "dayjs/plugin/utc";
 
+import Avatar from "@mui/material/Avatar";
 import Box from "@mui/material/Box";
 import ButtonBase from "@mui/material/ButtonBase";
 import Chip from "@mui/material/Chip";
@@ -27,6 +28,7 @@ import {
 } from "../../ducks/profile";
 import { useGetUserActivityInfiniteQuery } from "../../ducks/users";
 import type {
+  ActivityAuthor,
   ActivityItem,
   ActivityKind,
   ActivityObj,
@@ -37,7 +39,7 @@ import type {
 dayjs.extend(relativeTime);
 dayjs.extend(utc);
 
-const ACTIVITY_LABELS: [ActivityKind, string][] = [
+export const ACTIVITY_LABELS: [ActivityKind, string][] = [
   ["sources_saved", "Sources saved"],
   ["classifications", "Classifications"],
   ["comments", "Comments"],
@@ -77,6 +79,9 @@ interface ActivityDay {
 
 const localTime = (createdAt: string) => dayjs.utc(`${createdAt}Z`).local();
 
+const authorKey = (item: ActivityItem) =>
+  item.author ? String(item.author.id) : "";
+
 const groupByDay = (items: ActivityItem[]) =>
   items.reduce<ActivityDay[]>((days, item) => {
     const day = localTime(item.created_at).format("YYYY-MM-DD");
@@ -86,7 +91,12 @@ const groupByDay = (items: ActivityItem[]) =>
       days.push(current);
     }
     const group = current.groups[current.groups.length - 1];
-    if (group && item.obj_id && group.newest.obj_id === item.obj_id) {
+    if (
+      group &&
+      item.obj_id &&
+      group.newest.obj_id === item.obj_id &&
+      authorKey(group.newest) === authorKey(item)
+    ) {
       group.items.push(item);
     } else {
       current.groups.push({ newest: item, items: [item] });
@@ -279,9 +289,9 @@ const Comments = ({ items }: { items: ActivityItem[] }) => (
       mt: 1,
     }}
   >
-    {items.map((item) => (
+    {items.map((item, index) => (
       <Box
-        key={item.created_at}
+        key={`${item.created_at}-${index}`}
         sx={{
           bgcolor: "action.hover",
           borderRadius: 3,
@@ -303,9 +313,9 @@ const Tags = ({ items }: { items: ActivityItem[] }) => {
   if (!tags.length) return null;
   return (
     <Box sx={{ display: "flex", flexWrap: "wrap", gap: 0.5, mt: 1 }}>
-      {tags.map((item) => (
+      {tags.map((item, index) => (
         <Chip
-          key={`${item.kind}-${item.created_at}`}
+          key={`${item.kind}-${item.created_at}-${index}`}
           size="small"
           variant="outlined"
           label={item.detail}
@@ -316,38 +326,80 @@ const Tags = ({ items }: { items: ActivityItem[] }) => {
 };
 
 interface PostProps {
-  user: PublicProfile;
+  author: ActivityAuthor | null;
+  linkAuthor?: boolean;
   group: ActivityGroup;
   obj: ActivityObj | undefined;
   colors: Record<string, string>;
   collapsed: boolean;
 }
 
-const Post = ({ user, group, obj, colors, collapsed }: PostProps) => {
+const Post = ({
+  author,
+  linkAuthor = false,
+  group,
+  obj,
+  colors,
+  collapsed,
+}: PostProps) => {
   const { newest } = group;
   const objId = newest.obj_id;
   const time = localTime(newest.created_at);
   const comments = group.items.filter((item) => item.kind === "comments");
-  const savedTo = group.items.flatMap((item) => item.groups ?? []);
+  const savedTo = [
+    ...new Map(
+      group.items
+        .flatMap((item) => item.groups ?? [])
+        .map((g) => [g.id, g] as const),
+    ).values(),
+  ];
+  const authorName = author
+    ? getUserRealName(author.first_name, author.last_name) || author.username
+    : "System";
 
   return (
-    <Box>
+    <Box data-testid="activityPost">
       <Box sx={{ display: "flex", alignItems: "center", gap: 1.5 }}>
-        <UserAvatar
-          size={40}
-          firstName={user.first_name}
-          lastName={user.last_name}
-          username={user.username}
-          gravatarUrl={user.gravatar_url}
-          isBot={user.is_bot}
-          noTooltip
-        />
+        {author ? (
+          <UserAvatar
+            size={40}
+            userId={linkAuthor ? author.id : null}
+            firstName={author.first_name}
+            lastName={author.last_name}
+            username={author.username}
+            gravatarUrl={author.gravatar_url}
+            isBot={author.is_bot}
+            noTooltip={!linkAuthor}
+          />
+        ) : (
+          <Avatar
+            sx={{
+              width: 40,
+              height: 40,
+              bgcolor: "primary.main",
+              color: "primary.contrastText",
+              fontSize: "0.9rem",
+              fontWeight: 600,
+            }}
+          >
+            S
+          </Avatar>
+        )}
         <Box sx={{ minWidth: 0 }}>
           <Typography variant="body2">
-            <Box component="span" sx={{ fontWeight: 600 }}>
-              {getUserRealName(user.first_name, user.last_name) ||
-                user.username}
-            </Box>{" "}
+            {author && linkAuthor ? (
+              <Link
+                component={RouterLink}
+                to={`/user/${author.id}`}
+                sx={{ fontWeight: 600 }}
+              >
+                {authorName}
+              </Link>
+            ) : (
+              <Box component="span" sx={{ fontWeight: 600 }}>
+                {authorName}
+              </Box>
+            )}{" "}
             {joinVerbs(group.items)}{" "}
             {objId && (
               <Link
@@ -360,11 +412,35 @@ const Post = ({ user, group, obj, colors, collapsed }: PostProps) => {
             )}
             {savedTo.length > 0 && <SavedTo groups={savedTo} />}
           </Typography>
-          <Tooltip title={time.format("YYYY-MM-DD HH:mm")}>
-            <Typography variant="caption" color="textSecondary">
-              {time.fromNow()}
-            </Typography>
-          </Tooltip>
+          <Box
+            sx={{
+              display: "flex",
+              alignItems: "center",
+              flexWrap: "wrap",
+              gap: 0.75,
+            }}
+          >
+            <Tooltip title={time.format("YYYY-MM-DD HH:mm")}>
+              <Typography variant="caption" color="textSecondary">
+                {time.fromNow()}
+              </Typography>
+            </Tooltip>
+            {newest.reason && (
+              <>
+                <Typography variant="caption" color="textSecondary">
+                  ·
+                </Typography>
+                <Typography
+                  variant="caption"
+                  color="primary"
+                  data-testid="activityReason"
+                  sx={{ fontWeight: 500 }}
+                >
+                  {newest.reason}
+                </Typography>
+              </>
+            )}
+          </Box>
         </Box>
       </Box>
       {!collapsed &&
@@ -380,6 +456,144 @@ const Post = ({ user, group, obj, colors, collapsed }: PostProps) => {
   );
 };
 
+export interface ActivityFeedPage {
+  items: ActivityItem[];
+  has_more: boolean;
+  objs: Record<string, ActivityObj>;
+  filter_colors: Record<string, string>;
+}
+
+interface ActivityFeedProps {
+  pages: ActivityFeedPage[] | undefined;
+  fallbackAuthor?: ActivityAuthor | null;
+  linkAuthor?: boolean;
+  ranked?: boolean;
+  collapsed: boolean;
+  hasNextPage: boolean;
+  isFetchingNextPage: boolean;
+  onFetchNextPage: () => void;
+  autoLoad?: boolean;
+  emptyMessage?: string | null;
+}
+
+export const ActivityFeed = ({
+  pages,
+  fallbackAuthor = null,
+  linkAuthor = false,
+  ranked = false,
+  collapsed,
+  hasNextPage,
+  isFetchingNextPage,
+  onFetchNextPage,
+  autoLoad = false,
+  emptyMessage = null,
+}: ActivityFeedProps) => {
+  const flatItems = useMemo(
+    () => (pages ?? []).flatMap((page) => page.items),
+    [pages],
+  );
+  const days = useMemo(
+    () => (ranked ? [] : groupByDay(flatItems)),
+    [flatItems, ranked],
+  );
+  const sentinelRef = useRef<HTMLDivElement | null>(null);
+  const fetchRef = useRef(onFetchNextPage);
+  const pageCount = pages?.length ?? 0;
+
+  useEffect(() => {
+    fetchRef.current = onFetchNextPage;
+  }, [onFetchNextPage]);
+
+  useEffect(() => {
+    if (!autoLoad || !hasNextPage || isFetchingNextPage) return undefined;
+    const node = sentinelRef.current;
+    if (!node || typeof IntersectionObserver === "undefined") return undefined;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries[0]?.isIntersecting) {
+          fetchRef.current();
+        }
+      },
+      { rootMargin: "600px" },
+    );
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [autoLoad, hasNextPage, isFetchingNextPage, pageCount]);
+
+  if (!pages) {
+    return (
+      <Button secondary size="small" disabled sx={{ alignSelf: "center" }}>
+        Loading...
+      </Button>
+    );
+  }
+
+  if (!flatItems.length) {
+    return emptyMessage ? (
+      <Typography variant="body2" color="textSecondary" sx={{ px: 1 }}>
+        {emptyMessage}
+      </Typography>
+    ) : null;
+  }
+
+  const objs = Object.assign({}, ...pages.map((page) => page.objs));
+  const colors = Object.assign({}, ...pages.map((page) => page.filter_colors));
+  const renderPost = (group: ActivityGroup, index: number) => (
+    <Paper
+      key={`${group.newest.kind}-${group.newest.obj_id}-${group.newest.author?.id ?? ""}-${group.newest.created_at}-${index}`}
+    >
+      <Post
+        author={
+          group.newest.author !== undefined
+            ? group.newest.author
+            : fallbackAuthor
+        }
+        linkAuthor={linkAuthor}
+        group={group}
+        obj={group.newest.obj_id ? objs[group.newest.obj_id] : undefined}
+        colors={colors}
+        collapsed={collapsed}
+      />
+    </Paper>
+  );
+
+  return (
+    <Box sx={{ display: "flex", flexDirection: "column", gap: 1 }}>
+      {ranked
+        ? flatItems.map((item, index) =>
+            renderPost({ newest: item, items: [item] }, index),
+          )
+        : days.map(({ day, groups }) => (
+            <Box key={day}>
+              <Divider sx={{ mb: 1 }}>
+                <Typography variant="caption" color="textSecondary">
+                  {dayLabel(day)}
+                </Typography>
+              </Divider>
+              <Box sx={{ display: "flex", flexDirection: "column", gap: 1 }}>
+                {groups.map(renderPost)}
+              </Box>
+            </Box>
+          ))}
+      {hasNextPage && (
+        <Box
+          ref={sentinelRef}
+          sx={{ display: "flex", justifyContent: "center", py: 1 }}
+        >
+          <Button
+            secondary
+            size="small"
+            disabled={isFetchingNextPage}
+            onClick={onFetchNextPage}
+          >
+            {isFetchingNextPage ? "Loading..." : "Show more"}
+          </Button>
+        </Box>
+      )}
+    </Box>
+  );
+};
+
 interface FeedProps {
   user: PublicProfile;
   kind: ActivityKind | null;
@@ -390,71 +604,16 @@ interface FeedProps {
 const Feed = ({ user, kind, collapsed, owner }: FeedProps) => {
   const { data, hasNextPage, fetchNextPage, isFetchingNextPage } =
     useGetUserActivityInfiniteQuery({ id: user.id, kind });
-  const days = useMemo(
-    () => groupByDay((data?.pages ?? []).flatMap((page) => page.items)),
-    [data],
-  );
-  if (!data) {
-    return (
-      <Button secondary size="small" disabled sx={{ alignSelf: "center" }}>
-        Loading...
-      </Button>
-    );
-  }
-
-  if (!days.length) {
-    return owner ? (
-      <Typography variant="body2" color="textSecondary" sx={{ px: 1 }}>
-        Hidden from your public profile.
-      </Typography>
-    ) : null;
-  }
-
-  const objs = Object.assign({}, ...data.pages.map((page) => page.objs));
-  const colors = Object.assign(
-    {},
-    ...data.pages.map((page) => page.filter_colors),
-  );
   return (
-    <Box sx={{ display: "flex", flexDirection: "column", gap: 1 }}>
-      {days.map(({ day, groups }) => (
-        <Box key={day}>
-          <Divider sx={{ mb: 1 }}>
-            <Typography variant="caption" color="textSecondary">
-              {dayLabel(day)}
-            </Typography>
-          </Divider>
-          <Box sx={{ display: "flex", flexDirection: "column", gap: 1 }}>
-            {groups.map((group) => (
-              <Paper
-                key={`${group.newest.kind}-${group.newest.obj_id}-${group.newest.created_at}`}
-              >
-                <Post
-                  user={user}
-                  group={group}
-                  obj={
-                    group.newest.obj_id ? objs[group.newest.obj_id] : undefined
-                  }
-                  colors={colors}
-                  collapsed={collapsed}
-                />
-              </Paper>
-            ))}
-          </Box>
-        </Box>
-      ))}
-      {hasNextPage && (
-        <Button
-          secondary
-          size="small"
-          disabled={isFetchingNextPage}
-          onClick={() => fetchNextPage()}
-          sx={{ alignSelf: "center" }}
-        >
-          {isFetchingNextPage ? "Loading..." : "Show more"}
-        </Button>
-      )}
-    </Box>
+    <ActivityFeed
+      pages={data?.pages}
+      fallbackAuthor={user}
+      collapsed={collapsed}
+      hasNextPage={hasNextPage}
+      isFetchingNextPage={isFetchingNextPage}
+      onFetchNextPage={() => fetchNextPage()}
+      emptyMessage={owner ? "Hidden from your public profile." : null}
+    />
   );
 };
 

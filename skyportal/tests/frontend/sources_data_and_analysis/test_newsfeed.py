@@ -48,7 +48,7 @@ def test_news_feed_refreshes_on_logo_click(
     # Load the dashboard first so the news feed is fetched and cached.
     page.goto(f"/become_user/{user.id}")
     page.goto("/")
-    expect(page.locator('//h6[text()="News feed"]').first).to_be_visible()
+    expect(page.locator('//h6[.="News feed"]').first).to_be_visible()
 
     # Create activity *after* the feed has loaded. With nothing forcing a
     # refetch, the cached feed shouldn't show it yet.
@@ -139,3 +139,48 @@ def test_news_feed_prefs_widget(
         expect(
             page.locator(f'//p[contains(text(),"comment_text_{i}")]').first
         ).to_be_visible()
+
+
+def test_news_feed_page_from_widget(
+    page, user, public_group, upload_data_token, comment_token
+):
+    obj_id_base = _seed_sources_and_comments(
+        api, public_group, upload_data_token, comment_token
+    )
+
+    page.goto(f"/become_user/{user.id}")
+    page.goto("/")
+
+    # Clicking the News feed widget header opens the full all-users feed.
+    page.locator('//h6//a[@href="/newsfeed"]').first.click()
+    page.wait_for_url("**/newsfeed")
+
+    expect(
+        page.locator(
+            f'//div[@data-testid="activityPost"][.//a[@href="/source/{obj_id_base}_0"]]'
+        ).first
+    ).to_be_visible()
+
+    # Filtering to comments hides saves; bot comments show once bots are included.
+    page.locator('//*[@data-testid="activityKind_comments"]').click()
+    expect(
+        page.locator(
+            f'//div[@data-testid="activityPost"][.//a[@href="/source/{obj_id_base}_0"]]'
+        ).first
+    ).to_be_hidden()
+
+    page.locator('//*[@data-testid="includeBotsCheckbox"]').click()
+    expect(
+        page.locator(
+            f'//div[@data-testid="activityPost"][.//p[contains(text(),"comment_text_0")]]'
+        ).first
+    ).to_be_visible()
+
+    # Switching to For you updates the URL and keeps posts visible.
+    page.get_by_role("button", name="For you").click()
+    page.wait_for_url("**/newsfeed?mode=for_you")
+    expect(
+        page.locator(
+            f'//div[@data-testid="activityPost"][.//p[contains(text(),"comment_text_0")]]'
+        ).first
+    ).to_be_visible()

@@ -277,3 +277,336 @@ def test_fail_newsfeed_request_too_many(
     status, data = api("GET", "newsfeed", token=view_only_token, params=params)
     assert status == 400
     assert "numItems should be between 0 and 1000." in data["message"]
+
+
+def test_newsfeed_activity_multi_user_and_filters(
+    user,
+    super_admin_user,
+    upload_data_token,
+    super_admin_token,
+    view_only_token,
+    view_only_token_group2,
+    public_group,
+    public_group2,
+):
+    """All-users activity returns items across users with author, media, and filters."""
+    obj_id = str(uuid.uuid4())
+    status, data = api(
+        "POST",
+        "sources",
+        data={
+            "id": obj_id,
+            "ra": 235.22,
+            "dec": -23.33,
+            "group_ids": [public_group.id],
+        },
+        token=upload_data_token,
+    )
+    assert status == 200, data
+
+    comment_text = f"activity_comment_{uuid.uuid4()}"
+    status, data = api(
+        "POST",
+        f"sources/{obj_id}/comments",
+        data={"text": comment_text, "group_ids": [public_group.id]},
+        token=super_admin_token,
+    )
+    assert status == 200, data
+    # Mark comment as human so it appears without includeBots.
+    DBSession().execute(
+        sa.update(Comment).where(Comment.obj_id == obj_id).values(bot=False)
+    )
+    DBSession().commit()
+
+    status, data = api(
+        "GET",
+        "newsfeed/activity",
+        token=view_only_token,
+        params={"limit": 50},
+    )
+    assert status == 200, data
+    payload = data["data"]
+    assert obj_id in payload["objs"]
+    assert "thumbnails" in payload["objs"][obj_id]
+    assert "photometry" in payload["objs"][obj_id]
+
+    for_obj = [i for i in payload["items"] if i["obj_id"] == obj_id]
+    kinds_and_authors = {(i["kind"], i["author"]["id"]) for i in for_obj}
+    assert ("sources_saved", user.id) in kinds_and_authors
+    assert ("comments", super_admin_user.id) in kinds_and_authors
+
+    # Kind filter isolates comments only.
+    status, data = api(
+        "GET",
+        "newsfeed/activity",
+        token=view_only_token,
+        params={"kind": "comments", "limit": 50},
+    )
+    assert status == 200, data
+    assert all(i["kind"] == "comments" for i in data["data"]["items"])
+    assert any(i["detail"] == comment_text for i in data["data"]["items"])
+
+    # Group filter excludes items outside the requested group.
+    status, data = api(
+        "GET",
+        "newsfeed/activity",
+        token=super_admin_token,
+        params={"groupIDs": str(public_group2.id), "limit": 50},
+    )
+    assert status == 200, data
+    assert not any(i["obj_id"] == obj_id for i in data["data"]["items"])
+
+    # Access scoping hides public_group activity from a group2-only viewer.
+    status, data = api(
+        "GET",
+        "newsfeed/activity",
+        token=view_only_token_group2,
+        params={"limit": 50},
+    )
+    assert status == 200, data
+    assert not any(i["obj_id"] == obj_id for i in data["data"]["items"])
+
+    # Cursor pagination walks items without repeats and rejects bad cursors.
+    status, p1 = api(
+        "GET",
+        "newsfeed/activity",
+        token=view_only_token,
+        params={"limit": 1},
+    )
+    assert status == 200, p1
+    assert len(p1["data"]["items"]) == 1
+    assert p1["data"]["has_more"] is True
+    assert p1["data"]["next_cursor"]
+
+    status, p2 = api(
+        "GET",
+        "newsfeed/activity",
+        token=view_only_token,
+        params={"limit": 1, "cursor": p1["data"]["next_cursor"]},
+    )
+    assert status == 200, p2
+    assert len(p2["data"]["items"]) == 1
+    i1, i2 = p1["data"]["items"][0], p2["data"]["items"][0]
+    assert (i1["kind"], i1["obj_id"], i1["created_at"], i1["detail"]) != (
+        i2["kind"],
+        i2["obj_id"],
+        i2["created_at"],
+        i2["detail"],
+    )
+
+    status, data = api(
+        "GET",
+        "newsfeed/activity",
+        token=view_only_token,
+        params={"cursor": "not-a-valid-cursor"},
+    )
+    assert status == 400, data
+
+
+def test_newsfeed_activity_cursor_preserves_same_timestamp_rows(
+    upload_data_token,
+    view_only_token,
+    public_group,
+):
+    """Rows sharing an exact created_at timestamp are all visited without skips."""
+    obj_ids = [str(uuid.uuid4()) for _ in range(3)]
+    for obj_id in obj_ids:
+        status, data = api(
+            "POST",
+            "sources",
+            data={
+                "id": obj_id,
+                "ra": 235.22,
+                "dec": -23.33,
+                "group_ids": [public_group.id],
+            },
+            token=upload_data_token,
+        )
+        assert status == 200, data
+
+    # Stamp all three saves with the same timestamp to exercise (created_at, kind, id) tie-breaking.
+    shared_ts = DBSession().scalar(
+        sa.select(Source.created_at).where(Source.obj_id == obj_ids[0]).limit(1)
+    )
+    DBSession().execute(
+        sa.update(Source).where(Source.obj_id.in_(obj_ids)).values(created_at=shared_ts)
+    )
+    DBSession().commit()
+
+    seen = []
+    cursor = None
+    for _ in range(10):
+        params = {"kind": "sources_saved", "limit": 1}
+        if cursor:
+            params["cursor"] = cursor
+        status, data = api(
+            "GET",
+            "newsfeed/activity",
+            token=view_only_token,
+            params=params,
+        )
+        assert status == 200, data
+        items = data["data"]["items"]
+        if not items:
+            break
+        if items[0]["obj_id"] in obj_ids:
+            seen.append(items[0]["obj_id"])
+        if len(seen) == len(obj_ids) or not data["data"]["has_more"]:
+            break
+        cursor = data["data"]["next_cursor"]
+
+    assert set(seen) == set(obj_ids)
+    assert len(seen) == len(obj_ids)
+
+
+def test_newsfeed_activity_for_you_ranking(
+    super_admin_token,
+    view_only_token,
+    public_group,
+):
+    """For-you mode boosts favorited sources ahead of newer unranked saves."""
+    fav_obj = str(uuid.uuid4())
+    newer_obj = str(uuid.uuid4())
+    for obj_id in (fav_obj, newer_obj):
+        status, data = api(
+            "POST",
+            "sources",
+            data={
+                "id": obj_id,
+                "ra": 235.22,
+                "dec": -23.33,
+                "group_ids": [public_group.id],
+            },
+            token=super_admin_token,
+        )
+        assert status == 200, data
+
+    status, data = api(
+        "POST",
+        "listing",
+        data={"obj_id": fav_obj, "list_name": "favorites"},
+        token=view_only_token,
+    )
+    assert status == 200, data
+
+    status, data = api(
+        "GET",
+        "newsfeed/activity",
+        token=view_only_token,
+        params={"mode": "for_you", "kind": "sources_saved", "limit": 50},
+    )
+    assert status == 200, data
+    items = data["data"]["items"]
+    by_obj = {item["obj_id"]: (idx, item) for idx, item in enumerate(items)}
+    assert fav_obj in by_obj and newer_obj in by_obj
+    assert by_obj[fav_obj][0] < by_obj[newer_obj][0]
+    assert by_obj[fav_obj][1]["reason"] == "Favorited"
+
+    # Rank cursor pages cleanly and invalid mode/cursor return 400.
+    status, p1 = api(
+        "GET",
+        "newsfeed/activity",
+        token=view_only_token,
+        params={"mode": "for_you", "kind": "sources_saved", "limit": 1},
+    )
+    assert status == 200, p1
+    assert p1["data"]["has_more"] is True
+    assert p1["data"]["next_cursor"].startswith("rank:1|")
+
+    status, p2 = api(
+        "GET",
+        "newsfeed/activity",
+        token=view_only_token,
+        params={
+            "mode": "for_you",
+            "kind": "sources_saved",
+            "limit": 1,
+            "cursor": p1["data"]["next_cursor"],
+        },
+    )
+    assert status == 200, p2
+    assert p2["data"]["items"][0]["obj_id"] != p1["data"]["items"][0]["obj_id"]
+
+    status, data = api(
+        "GET",
+        "newsfeed/activity",
+        token=view_only_token,
+        params={"mode": "bogus"},
+    )
+    assert status == 400, data
+
+    status, data = api(
+        "GET",
+        "newsfeed/activity",
+        token=view_only_token,
+        params={"mode": "for_you", "cursor": "bad"},
+    )
+    assert status == 400, data
+
+
+def test_newsfeed_activity_bot_toggle(
+    upload_data_token,
+    view_only_token,
+    public_group,
+):
+    """Bot saves and bot comments are hidden unless includeBots=true."""
+    bot = UserFactory(
+        groups=[public_group],
+        roles=[
+            DBSession()
+            .execute(sa.select(Role).filter(Role.id == "Full user"))
+            .scalars()
+            .first()
+        ],
+        is_bot=True,
+    )
+    bot_id = bot.id
+    bot_token = create_token(
+        ACLs=["Upload data", "Comment"], user_id=bot_id, name=str(uuid.uuid4())
+    )
+    bot_obj_id = str(uuid.uuid4())
+    human_obj_id = str(uuid.uuid4())
+    try:
+        for obj_id, token in (
+            (bot_obj_id, bot_token),
+            (human_obj_id, upload_data_token),
+        ):
+            status, data = api(
+                "POST",
+                "sources",
+                data={
+                    "id": obj_id,
+                    "ra": 235.22,
+                    "dec": -23.33,
+                    "group_ids": [public_group.id],
+                },
+                token=token,
+            )
+            assert status == 200, data
+
+        status, data = api(
+            "GET",
+            "newsfeed/activity",
+            token=view_only_token,
+            params={"kind": "sources_saved", "limit": 50},
+        )
+        assert status == 200, data
+        default_objs = {i["obj_id"] for i in data["data"]["items"]}
+        assert human_obj_id in default_objs
+        assert bot_obj_id not in default_objs
+
+        status, data = api(
+            "GET",
+            "newsfeed/activity",
+            token=view_only_token,
+            params={"kind": "sources_saved", "limit": 50, "includeBots": "true"},
+        )
+        assert status == 200, data
+        with_bots_objs = {i["obj_id"] for i in data["data"]["items"]}
+        assert human_obj_id in with_bots_objs
+        assert bot_obj_id in with_bots_objs
+    finally:
+        DBSession().execute(sa.delete(Source).where(Source.saved_by_id == bot_id))
+        DBSession().commit()
+        delete_token(bot_token)
+        UserFactory.teardown(bot_id)

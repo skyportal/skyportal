@@ -241,7 +241,16 @@ const NewsFeed = () => {
 
   return (
     <WidgetCard
-      title="News feed"
+      title={
+        <Link
+          component={RouterLink}
+          to="/newsfeed"
+          color="inherit"
+          underline="hover"
+        >
+          News feed
+        </Link>
+      }
       teamScoped
       actions={
         <WidgetPrefsDialog
