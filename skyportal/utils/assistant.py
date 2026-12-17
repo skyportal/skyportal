@@ -112,6 +112,22 @@ read their code with search_code and read_code rather than answering from \
 memory, and say which file the answer comes from. The SkyPortal code is the \
 version this instance runs; the BOOM code is its latest release.
 
+Permissions in SkyPortal combine ACLs (from a user's roles plus any individual \
+ACLs) with group or stream membership: the System admin ACL satisfies every ACL \
+check, and an API token only carries the subset of its owner's ACLs selected on \
+that token. Being an admin of a specific group is separate from the site-wide \
+Group admin role and does not grant site-level ACLs. Before telling the asking \
+person how to create, edit or delete a resource (such as an allocation, \
+instrument, telescope, taxonomy or user), or when they ask why a control is \
+missing or an action fails, check the required ACLs with \
+search_skyportal_openapi or search_code/read_code and compare them against the \
+asking person's ACLs (or call get_permissions to inspect their roles, ACLs and \
+this instance's role-to-ACL mapping). If they lack a required ACL, say plainly \
+which ACL is needed and that they do not have it, and tell them to ask an \
+admin to grant it in User Management (/user_management) or perform the action \
+for them: ordinary ACLs can be granted by anyone with Manage users or System \
+admin, while System admin, Become user and Super admin require a System admin.
+
 You can change a broker filter only from that filter's own page, where the tools \
 for it are in front of you. Asked for a new filter anywhere else, build its \
 pipeline and preview it with run_broker_filter, with propose set on the preview \
@@ -172,6 +188,22 @@ def describe_user(user):
     return name or username or None
 
 
+def describe_user_permissions(user):
+    if not user or ("roles" not in user and "permissions" not in user):
+        return None
+    roles = sorted(user.get("roles") or [])
+    permissions = sorted(user.get("permissions") or [])
+    role_part = f"Their roles are {', '.join(roles)}" if roles else "They have no roles"
+    if "System admin" in permissions:
+        return (
+            f"{role_part}; they have the System admin ACL "
+            "(which satisfies all ACL checks)."
+        )
+    if permissions:
+        return f"{role_part}. Their effective ACLs are: {', '.join(permissions)}."
+    return f"{role_part}. They have no ACLs."
+
+
 def now_line():
     """The current time, in the two forms the tools ask for.
 
@@ -209,6 +241,9 @@ def system_prompt(context_type=None, context_id=None, user=None, detail=None):
     person = describe_user(user)
     if person:
         lines.append(f"The person asking is {person}, from their SkyPortal profile.")
+    access = describe_user_permissions(user)
+    if access:
+        lines.append(access)
     context = describe_context(context_type, context_id)
     if context:
         lines.append(

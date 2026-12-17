@@ -50,6 +50,7 @@ from ..utils.gcn_circulars import compute_localization_offset
 from ..utils.paper_corner import valency_search_enabled
 from ..utils.photometry import is_forced_photometry
 from ..utils.publication_review import filter_records_as_of, parse_as_of_cutoff
+from .api.roles import ADMIN_ACL_IDS
 from .base import BaseHandler
 
 log = make_log("mcp")
@@ -94,6 +95,12 @@ field you do not see there may still be in the packet, so pass full=true \
 before concluding the survey did not record it.
 - An empty result is usually a wrong field name rather than an empty sky. \
 Check the shape of one record before concluding that nothing matched.
+- Actions in SkyPortal are gated by ACLs (the union of a user's role ACLs and \
+individual ACLs, restricted to the subset selected on an API token) as well as \
+group or stream membership; System admin satisfies every ACL check. Call \
+get_permissions to inspect the caller's roles, effective ACLs, token ACLs, and \
+this instance's role-to-ACL mapping, and check endpoint requirements with \
+search_skyportal_openapi.
 
 Creating a broker filter, in order:
 
@@ -403,6 +410,39 @@ async def prepare_source_group_save(handler, args):
         if group_id is not None
         else "No save button yet: call again with the chosen group_id",
     }
+
+
+@tool(
+    "get_permissions",
+    "Inspect the asking user's SkyPortal roles, direct ACLs, effective "
+    "permissions, and token permissions, along with all roles (and their ACLs) "
+    "and ACL IDs defined on this instance. Never returns API token secrets.",
+    {},
+)
+async def get_permissions(handler, args):
+    profile, roles, acls = await asyncio.gather(
+        handler.api("GET", "/api/internal/profile"),
+        handler.api("GET", "/api/roles"),
+        handler.api("GET", "/api/acls"),
+    )
+    effective = sorted(profile.get("permissions") or [])
+    result = {
+        "username": profile.get("username"),
+        "roles": sorted(profile.get("roles") or []),
+        "direct_acls": sorted(profile.get("acls") or []),
+        "effective_permissions": effective,
+        "is_system_admin": "System admin" in effective,
+        "is_group_admin": bool(profile.get("isGroupAdmin")),
+        "admin_only_acls": list(ADMIN_ACL_IDS),
+        "all_roles": {
+            role["id"]: sorted(role.get("acls") or []) for role in (roles or [])
+        },
+        "all_acls": sorted(acls or []),
+    }
+    current = getattr(handler, "current_user", None)
+    if isinstance(current, Token):
+        result["token_permissions"] = sorted(current.permissions)
+    return result
 
 
 @tool(

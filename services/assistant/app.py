@@ -963,6 +963,8 @@ def answer_message(message_id):
                 "username": user.username,
                 "first_name": user.first_name,
                 "last_name": user.last_name,
+                "roles": sorted(role.id for role in user.roles),
+                "permissions": sorted(user.permissions),
             }
             requester_id = requester_of(session, message, user)
             if requester_id is None:

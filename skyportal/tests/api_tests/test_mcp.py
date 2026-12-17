@@ -193,6 +193,7 @@ def test_mcp_tools_list(view_only_token):
         "find_objects_at_position",
         "get_workflow_help",
         "prepare_source_group_save",
+        "get_permissions",
         "get_groups",
         "list_forced_photometry_allocations",
         "get_forced_photometry_request",
@@ -2008,3 +2009,24 @@ def test_mcp_names_the_richer_record_and_checks_drafts_against_it(
         f["claim"] for f in check["findings"]
     ]
     assert "(forced photometry, not an alert)" in check["facts_text"]
+
+
+def test_mcp_get_permissions(view_only_token, super_admin_token):
+    is_err, text, res = call_tool("get_permissions", {}, view_only_token)
+    assert not is_err, text
+    data = res["structuredContent"]
+    assert data["is_system_admin"] is False
+    assert data["token_permissions"] == []
+    assert "Manage allocations" not in data["effective_permissions"]
+    assert "Manage allocations" in data["all_acls"]
+    assert "Super admin" in data["all_roles"]
+    assert "Manage allocations" in data["all_roles"]["Super admin"]
+    assert view_only_token not in text
+
+    is_err, text, res = call_tool("get_permissions", {}, super_admin_token)
+    assert not is_err, text
+    admin_data = res["structuredContent"]
+    assert admin_data["is_system_admin"] is True
+    assert "System admin" in admin_data["effective_permissions"]
+    assert "System admin" in admin_data["token_permissions"]
+    assert super_admin_token not in text

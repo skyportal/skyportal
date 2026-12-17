@@ -401,6 +401,65 @@ def test_checking_a_draft_posts_it_to_the_source_check():
 
 def test_the_chat_is_offered_the_draft_check_and_circular_reader():
     # The chat sees only read-only tools; these must be among them.
-    for name in ("check_publication_draft", "get_gcn_circular"):
+    for name in ("check_publication_draft", "get_gcn_circular", "get_permissions"):
         assert TOOLS[name]["annotations"]["readOnlyHint"] is True, name
         assert names([TOOLS[name]]) == {name}
+
+
+def test_get_permissions_returns_acls_without_leaking_profile_secrets():
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock, Mock, call
+
+    from baselayer.app.models import Token
+    from skyportal.handlers.mcp import get_permissions
+
+    handler = SimpleNamespace(
+        current_user=Mock(spec=Token, permissions=["Upload data", "Comment"]),
+        api=AsyncMock(
+            side_effect=[
+                {
+                    "username": "ann",
+                    "roles": ["Full user"],
+                    "acls": ["Manage shifts"],
+                    "permissions": ["Upload data", "Comment", "Manage shifts"],
+                    "isGroupAdmin": True,
+                    "tokens": [{"id": "secret-token-id", "name": "cli"}],
+                    "contact_email": "ann@example.edu",
+                    "contact_phone": "+15551234567",
+                    "preferences": {"theme": "dark"},
+                },
+                [
+                    {"id": "Full user", "acls": ["Upload data", "Comment"]},
+                    {
+                        "id": "Super admin",
+                        "acls": ["System admin", "Manage allocations"],
+                    },
+                ],
+                ["Upload data", "Comment", "Manage allocations", "System admin"],
+            ]
+        ),
+    )
+
+    result = _run(get_permissions, handler, {})
+    assert handler.api.await_args_list == [
+        call("GET", "/api/internal/profile"),
+        call("GET", "/api/roles"),
+        call("GET", "/api/acls"),
+    ]
+    assert result == {
+        "username": "ann",
+        "roles": ["Full user"],
+        "direct_acls": ["Manage shifts"],
+        "effective_permissions": ["Comment", "Manage shifts", "Upload data"],
+        "is_system_admin": False,
+        "is_group_admin": True,
+        "token_permissions": ["Comment", "Upload data"],
+        "admin_only_acls": ["System admin", "Become user"],
+        "all_roles": {
+            "Full user": ["Comment", "Upload data"],
+            "Super admin": ["Manage allocations", "System admin"],
+        },
+        "all_acls": ["Comment", "Manage allocations", "System admin", "Upload data"],
+    }
+    assert "secret-token-id" not in str(result)
+    assert "ann@example.edu" not in str(result)
