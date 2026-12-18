@@ -105,9 +105,11 @@ const TrackMPCSubmit = ({
   );
   const [submit, { isLoading: submitting }] = useSubmitTrackToMPCMutation();
 
+  const defaultServiceId = preview?.sharing_service_id ?? onlyServiceId;
   useEffect(() => {
-    if (serviceId === "" && onlyServiceId != null) setServiceId(onlyServiceId);
-  }, [serviceId, onlyServiceId]);
+    if (serviceId === "" && defaultServiceId != null)
+      setServiceId(defaultServiceId);
+  }, [serviceId, defaultServiceId]);
 
   useEffect(() => {
     if (draft === null && preview?.submitter) setDraft(preview.submitter);

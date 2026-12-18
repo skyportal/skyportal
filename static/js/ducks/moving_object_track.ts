@@ -73,6 +73,7 @@ export interface TrackMPCSubmission {
 
 export interface TrackMPCPreview {
   submissions: TrackMPCSubmission[];
+  sharing_service_id?: number;
   psv?: string;
   submitter?: string;
   submitters?: string[];

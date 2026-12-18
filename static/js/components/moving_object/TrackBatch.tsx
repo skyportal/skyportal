@@ -165,12 +165,14 @@ const TrackBatch = ({ selected, onRemove, onClear }: TrackBatchProps) => {
       survey: first?.survey ?? "",
       sharingServiceId: serviceId === "" ? undefined : serviceId,
     },
-    { skip: !open || !first || serviceId === "" },
+    { skip: !open || !first },
   );
 
+  const defaultServiceId = preview?.sharing_service_id ?? onlyServiceId;
   useEffect(() => {
-    if (serviceId === "" && onlyServiceId != null) setServiceId(onlyServiceId);
-  }, [serviceId, onlyServiceId]);
+    if (serviceId === "" && defaultServiceId != null)
+      setServiceId(defaultServiceId);
+  }, [serviceId, defaultServiceId]);
 
   useEffect(() => {
     if (submitter === null && preview?.submitter)
