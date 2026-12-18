@@ -799,7 +799,7 @@ def catalog_cone_details(data, broker_id, ra, dec, radius_arcsec):
 
 class BrokerConeSearchHandler(BaseHandler):
     @auth_or_token
-    def get(self, broker_id: int, *, query: BrokerConeSearchGetQuery = None):
+    async def get(self, broker_id: int, *, query: BrokerConeSearchGetQuery = None):
         """
         ---
         summary: Cross-match a position against a broker's archival catalogs
@@ -828,43 +828,52 @@ class BrokerConeSearchHandler(BaseHandler):
                 "Detailed catalog searches require a positive radius of at most one degree."
             )
 
-        with self.Session() as session:
-            broker = session.scalars(
-                Broker.select(self.current_user).where(Broker.id == int(broker_id))
-            ).first()
+        async with self.AsyncSession() as session:
+            broker = await _get_broker_async(self, session, broker_id)
             if broker is None:
                 return self.error(f"No broker with id {broker_id}")
             if not broker.active:
                 return self.error(f"Broker {broker.name} is not active")
             if not broker.broker_class.implements()["cone_search"]:
                 return self.error(f"Broker {broker.name} does not support cone_search.")
-            status_options = {}
+            options = {}
             if query.include_catalog_status:
                 if not broker.broker_class.cross_match_catalogs:
                     return self.error(
                         "Broker does not support reference-catalog searches."
                     )
-                status_options["include_catalog_status"] = True
+                options["include_catalog_status"] = True
+            user_id = self.associated_user_object.id
             try:
-                data = broker.broker_class.cone_search(
+                options |= await session.run_sync(
+                    lambda sync_session: own_upstream_token(
+                        sync_session, broker, user_id
+                    )
+                )
+            except ValueError as e:
+                return self.error(f"Error cross-matching with {broker.name}: {e}")
+            session.expunge(broker)
+
+        try:
+            data = await IOLoop.current().run_in_executor(
+                None,
+                lambda: broker.broker_class.cone_search(
                     broker,
                     query.ra,
                     query.dec,
                     query.radius,
-                    session,
+                    None,
                     radius_units=query.radius_units,
-                    **status_options,
-                    **own_upstream_token(
-                        session, broker, self.associated_user_object.id
-                    ),
-                )
-            except Exception as e:
-                return self.error(f"Error cross-matching with {broker.name}: {e}")
-            if query.include_catalog_status:
-                data = catalog_cone_details(
-                    data, broker_id, query.ra, query.dec, radius_arcsec
-                )
-            return self.success(data=data)
+                    **options,
+                ),
+            )
+        except Exception as e:
+            return self.error(f"Error cross-matching with {broker.name}: {e}")
+        if query.include_catalog_status:
+            data = catalog_cone_details(
+                data, broker_id, query.ra, query.dec, radius_arcsec
+            )
+        return self.success(data=data)
 
 
 class BrokerSaveHandler(BaseHandler):
