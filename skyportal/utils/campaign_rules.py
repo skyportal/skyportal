@@ -1,9 +1,35 @@
+import re
+from datetime import datetime
 from math import isfinite
 from typing import Annotated, Literal
+from urllib.parse import urlparse
 
 from pydantic import AliasChoices, BaseModel, ConfigDict, Field, model_validator
 
 GW_PHASES = {"prompt": (0, 60), "search": (60, 1440), "characterization": (1440, 20160)}
+DOI_PATTERN = re.compile(r"^10\.\d{4,9}/\S+$")
+MAX_QUICKLOOK_BYTES = 10 * 1024 * 1024
+
+
+def normalize_doi(value):
+    if value is None:
+        return None
+    cleaned = value.strip()
+    if not cleaned:
+        return None
+    for prefix in (
+        "https://doi.org/",
+        "http://doi.org/",
+        "https://dx.doi.org/",
+        "http://dx.doi.org/",
+        "doi:",
+    ):
+        if cleaned.lower().startswith(prefix):
+            cleaned = cleaned[len(prefix) :].strip()
+            break
+    if not DOI_PATTERN.match(cleaned):
+        raise ValueError("Invalid DOI format (expected 10.xxxx/...)")
+    return cleaned
 
 
 class CampaignInput(BaseModel):
@@ -87,6 +113,7 @@ class CampaignPlanInput(CampaignInput):
     trigger_type: Literal["gw"] = "gw"
     mode: Literal["production", "rehearsal"] = "production"
     dry_run: bool | None = None
+    auto_publish: bool = False
     criteria: GwTriggerCriteria = Field(default_factory=GwTriggerCriteria)
     broker_filter_ids: list[Annotated[int, Field(gt=0)]] = Field(
         default_factory=list,
@@ -101,8 +128,11 @@ class CampaignPlanInput(CampaignInput):
             if self.dry_run is True:
                 raise ValueError("Production plans cannot enable dry_run")
             self.dry_run = False
-        elif self.dry_run is None:
-            self.dry_run = True
+        else:
+            if self.dry_run is None:
+                self.dry_run = True
+            if self.auto_publish:
+                raise ValueError("Rehearsal plans cannot enable auto_publish")
         if self.enabled and not self.steps:
             raise ValueError("An enabled plan requires at least one step")
         if (
@@ -146,6 +176,8 @@ class CampaignDecision(CampaignInput):
         "approve_step",
         "reject_step",
         "record_quality",
+        "publish",
+        "unpublish",
     ]
     step: str | None = None
     observation_ids: list[Annotated[int, Field(gt=0)]] = Field(
@@ -154,6 +186,44 @@ class CampaignDecision(CampaignInput):
     outcome: Literal["observed", "failed"] = "observed"
     quality_status: QualityStatus | None = None
     quality_flags: dict | None = None
+
+
+class CampaignDataProductInput(CampaignInput):
+    title: str = Field(min_length=1, max_length=200)
+    product_type: Literal["archive_link", "quicklook_hosted"] = "archive_link"
+    step_key: str | None = None
+    instrument_id: int | None = Field(default=None, gt=0)
+    url: str | None = None
+    doi: str | None = None
+    archive_name: str | None = Field(default=None, max_length=120)
+    facility_credit: str | None = Field(default=None, max_length=300)
+    released_at: datetime | None = None
+    attachment_name: str | None = Field(default=None, max_length=200)
+    attachment_base64: str | None = None
+    meta: dict | None = None
+
+    @model_validator(mode="after")
+    def validate_product(self):
+        self.doi = normalize_doi(self.doi)
+        if self.url is not None:
+            self.url = self.url.strip() or None
+        if self.url is not None:
+            parsed = urlparse(self.url)
+            if parsed.scheme not in {"http", "https"} or not parsed.netloc:
+                raise ValueError("url must use http or https with a valid host")
+        if self.product_type == "archive_link":
+            if not self.url and not self.doi:
+                raise ValueError("archive_link products require a url or doi")
+        else:
+            if bool(self.attachment_name) != bool(self.attachment_base64):
+                raise ValueError(
+                    "quicklook_hosted attachments require both attachment_name and attachment_base64"
+                )
+            if not self.attachment_base64 and not self.url:
+                raise ValueError(
+                    "quicklook_hosted products require an attachment or url"
+                )
+        return self
 
 
 def finite_number(value):

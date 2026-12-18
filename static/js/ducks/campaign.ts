@@ -2,12 +2,36 @@ import { skyportalApi } from "../api/skyportalApi";
 
 export type QualityStatus = "pass" | "warn" | "fail";
 
+export interface CampaignDataProduct {
+  id: number;
+  campaign_id: number;
+  step_id: number | null;
+  step_key: string | null;
+  instrument_id: number | null;
+  instrument_name: string | null;
+  product_type: "archive_link" | "quicklook_hosted";
+  title: string;
+  url: string | null;
+  doi: string | null;
+  doi_url: string | null;
+  archive_name: string | null;
+  facility_credit: string | null;
+  released_at: string | null;
+  attachment_name: string | null;
+  download_url: string | null;
+  meta: Record<string, unknown> | null;
+}
+
 export interface Campaign {
   id: number;
   group_id: number;
   plan_version: number;
   mode: "production" | "rehearsal";
   dry_run: boolean;
+  is_public: boolean;
+  public_url: string | null;
+  public_event_url: string | null;
+  data_products: CampaignDataProduct[];
   state: string;
   stopped_at: string | null;
   stop_reason: string | null;
@@ -47,7 +71,9 @@ export type CampaignDecisionAction =
   | "simulate_execution"
   | "approve_step"
   | "reject_step"
-  | "record_quality";
+  | "record_quality"
+  | "publish"
+  | "unpublish";
 
 export const { useGetCampaignsQuery, useDecideCampaignMutation } =
   skyportalApi.injectEndpoints({

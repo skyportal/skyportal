@@ -120,3 +120,18 @@ def test_origin_matching_cited_broker_is_not_duplicated():
 
 def test_blank_origin_is_ignored():
     assert assemble_text(SITE, [], [], [], origin="   ") == SITE
+
+
+def test_broker_acknowledgment_sentence_is_included_once():
+    broker_ack = "Alert filtering used Fink (Moller et al. 2021)."
+    text = assemble_text(
+        SITE,
+        [
+            {"filter": "GW-A", "broker": "Fink", "broker_acknowledgment": broker_ack},
+            {"filter": "GW-B", "broker": "Fink", "broker_acknowledgment": broker_ack},
+        ],
+        [],
+        [],
+    )
+    assert text.count(broker_ack) == 1
+    assert 'selected by the "GW-A", "GW-B" filters on the Fink broker.' in text

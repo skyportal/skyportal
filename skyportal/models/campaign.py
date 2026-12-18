@@ -1,11 +1,12 @@
-__all__ = ["Campaign", "CampaignPlan", "CampaignStep"]
+__all__ = ["Campaign", "CampaignDataProduct", "CampaignPlan", "CampaignStep"]
 
 import sqlalchemy as sa
 from sqlalchemy.dialects.postgresql import JSONB
-from sqlalchemy.orm import relationship
+from sqlalchemy.orm import deferred, relationship
 
 from baselayer.app.models import AccessibleIfRelatedRowsAreAccessible, Base, restricted
 
+from ..utils.naive_datetime import utcnow_naive
 from .group import accessible_by_group_admins, accessible_by_group_members
 
 
@@ -64,8 +65,20 @@ class Campaign(Base):
     )
     stopped_at = sa.Column(sa.DateTime)
     stop_reason = sa.Column(sa.String)
+    is_public = sa.Column(
+        sa.Boolean,
+        nullable=False,
+        default=False,
+        server_default="false",
+        index=True,
+    )
     steps = relationship(
         "CampaignStep", order_by="CampaignStep.id", passive_deletes=True
+    )
+    data_products = relationship(
+        "CampaignDataProduct",
+        order_by="CampaignDataProduct.released_at.desc()",
+        passive_deletes=True,
     )
 
     __table_args__ = (
@@ -104,3 +117,42 @@ class CampaignStep(Base):
     context = sa.Column(JSONB)
 
     __table_args__ = (sa.UniqueConstraint("campaign_id", "key"),)
+
+
+class CampaignDataProduct(Base):
+    read = AccessibleIfRelatedRowsAreAccessible(campaign="read")
+    create = update = delete = AccessibleIfRelatedRowsAreAccessible(campaign="update")
+
+    campaign_id = sa.Column(
+        sa.ForeignKey("campaigns.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    campaign = relationship("Campaign", overlaps="data_products")
+    step_id = sa.Column(
+        sa.ForeignKey("campaignsteps.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
+    step = relationship("CampaignStep")
+    instrument_id = sa.Column(
+        sa.ForeignKey("instruments.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
+    instrument = relationship("Instrument")
+    product_type = sa.Column(sa.String, nullable=False, default="archive_link")
+    title = sa.Column(sa.String, nullable=False)
+    url = sa.Column(sa.String)
+    doi = sa.Column(sa.String, index=True)
+    archive_name = sa.Column(sa.String)
+    facility_credit = sa.Column(sa.String)
+    released_at = sa.Column(sa.DateTime, nullable=False, default=utcnow_naive)
+    attachment_name = sa.Column(sa.String)
+    attachment_bytes = deferred(sa.Column(sa.LargeBinary))
+    meta = sa.Column(JSONB)
+    created_by_id = sa.Column(
+        sa.ForeignKey("users.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )

@@ -1,0 +1,218 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>{{ title }} — Coordinated Observing Campaign</title>
+    <link rel="stylesheet" type="text/css" href="/static/public_pages/style.css" />
+    <script src="/static/public_pages/utils/download.js"></script>
+    <style>
+      body { font-family: system-ui, -apple-system, sans-serif; max-width: 1180px; margin: 24px auto; padding: 0 16px; color: #1f2937; }
+      h1, h2, h3 { margin-bottom: 6px; }
+      .meta { color: #6b7280; font-size: 13px; }
+      .banner-rehearsal { background: #fef3c7; border: 1px solid #f59e0b; color: #92400e; padding: 10px 14px; border-radius: 6px; margin: 12px 0; font-weight: 600; }
+      .cards { display: flex; flex-wrap: wrap; gap: 12px; margin: 14px 0; }
+      .card { border: 1px solid #e5e7eb; border-radius: 6px; padding: 10px 14px; min-width: 150px; background: #f9fafb; }
+      .card .label { font-size: 12px; color: #6b7280; }
+      .card .value { font-size: 18px; font-weight: 600; }
+      .tag { display: inline-block; background: #e5e7eb; color: #374151; padding: 2px 8px; border-radius: 10px; font-size: 12px; margin-right: 4px; }
+      .badge { display: inline-block; padding: 2px 8px; border-radius: 10px; font-size: 12px; font-weight: 600; }
+      .badge-pass { background: #dcfce7; color: #166534; }
+      .badge-warn { background: #fef3c7; color: #92400e; }
+      .badge-fail { background: #fee2e2; color: #991b1b; }
+      .badge-pending { background: #e5e7eb; color: #374151; }
+      .badge-state { background: #e0f2fe; color: #075985; }
+      table { width: 100%; border-collapse: collapse; margin: 10px 0 22px 0; font-size: 14px; }
+      th, td { border: 1px solid #d1d5db; padding: 7px 9px; text-align: left; vertical-align: top; }
+      th { background: #f3f4f6; }
+      .ack-box { background: #f9fafb; border: 1px solid #d1d5db; border-radius: 6px; padding: 12px 14px; margin: 10px 0; }
+      button { padding: 4px 10px; border: 1px solid #9ca3af; border-radius: 4px; background: #fff; cursor: pointer; font-size: 13px; }
+      button:hover { background: #f3f4f6; }
+      section { margin-top: 26px; }
+    </style>
+  </head>
+  <body>
+    <p class="meta"><a href="/public/campaigns">&larr; All Public Campaigns</a> · Live view generated {{ generated_at }} · <a href="?format=json">JSON API</a></p>
+
+    <h1>{{ title }}</h1>
+    {% if event %}
+    <div>
+      {% if event.aliases %}<span class="meta">Aliases: {{ event.aliases | join(", ") }}</span>{% endif %}
+      {% if event.retracted %}<span class="badge badge-fail">RETRACTED</span>{% endif %}
+    </div>
+    <div style="margin-top: 6px">
+      {% for tag in event.tags %}<span class="tag">{{ tag }}</span>{% endfor %}
+    </div>
+    {% endif %}
+
+    {% for c in campaigns %}
+    <section>
+      <h2>
+        Campaign #{{ c.id }} (Plan v{{ c.plan_version }})
+        <span class="badge badge-state">{{ c.state }}</span>
+        {% if c.mode == "rehearsal" %}
+        <span class="badge badge-warn">REHEARSAL{% if c.dry_run %} · DRY RUN{% endif %}</span>
+        {% endif %}
+      </h2>
+      {% if c.mode == "rehearsal" %}
+      <div class="banner-rehearsal">Rehearsal campaign — mock/test alert drill data.</div>
+      {% endif %}
+      <p class="meta">
+        {% if c.group_name %}Group: {{ c.group_name }} · {% endif %}
+        <a href="{{ c.public_url }}">Direct campaign link</a>
+        {% if c.public_event_url %} · <a href="{{ c.public_event_url }}">Event summary link</a>{% endif %}
+      </p>
+
+      <div class="cards">
+        {% if c.activation.area_90_deg2 is not none %}
+        <div class="card"><div class="label">90% Area</div><div class="value">{{ "%.1f"|format(c.activation.area_90_deg2) }} deg²</div></div>
+        {% endif %}
+        {% if c.activation.distance_mpc is not none %}
+        <div class="card"><div class="label">Distance</div><div class="value">{{ "%.0f"|format(c.activation.distance_mpc) }} Mpc</div></div>
+        {% endif %}
+        {% if c.activation.has_ns is not none %}
+        <div class="card"><div class="label">HasNS</div><div class="value">{{ "%.2f"|format(c.activation.has_ns) }}</div></div>
+        {% endif %}
+        <div class="card"><div class="label">Observed / Total Steps</div><div class="value">{{ c.coverage_summary.observed_steps }} / {{ c.coverage_summary.total_steps }}</div></div>
+        <div class="card"><div class="label">Remaining Phases</div><div class="value">{{ c.coverage_summary.remaining_phases | join(", ") if c.coverage_summary.remaining_phases else "None" }}</div></div>
+      </div>
+
+      <h3>Observing Plan Steps &amp; Execution Status</h3>
+      <button type="button" onclick="downloadTableToCSV('steps_{{ c.id }}')">Download CSV</button>
+      <table id="steps_{{ c.id }}">
+        <thead>
+          <tr>
+            <th>Step</th>
+            <th>Phase</th>
+            <th>Window (min)</th>
+            <th>Facility</th>
+            <th>Type</th>
+            <th>Execution Status</th>
+            <th>Quick-Look Quality</th>
+            <th>Target / Notes</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for s in c.steps %}
+          <tr>
+            <td><strong>{{ s.key }}</strong></td>
+            <td>{{ s.phase }}</td>
+            <td>T0 + {{ s.start_minute }}–{{ s.end_minute }}</td>
+            <td>{{ s.instrument or ("Allocation " ~ s.allocation_id) }}{% if s.telescope %} ({{ s.telescope }}){% endif %}</td>
+            <td>{{ "Follow-up" if s.request_kind == "followup" else "Obs plan" }}</td>
+            <td>
+              <span class="badge badge-state">{{ s.state.replace("_", " ") }}</span>
+              {% if s.n_executed_observations %}<div class="meta">{{ s.n_executed_observations }} exposure(s)</div>{% endif %}
+            </td>
+            <td>
+              {% if s.quality_state %}
+              <span class="badge badge-{{ s.quality_state }}">{{ s.quality_state }}</span>
+              {% elif s.require_quality_check %}
+              <span class="badge badge-pending">required</span>
+              {% else %}
+              —
+              {% endif %}
+            </td>
+            <td>
+              {% if s.counterpart_obj_id %}Target: {{ s.counterpart_obj_id }}{% endif %}
+              {% if s.message %}<div class="meta">{{ s.message }}</div>{% endif %}
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+
+      <h3>Released Data Products &amp; DOIs</h3>
+      {% if not c.data_products %}
+      <p class="meta">No released data products registered yet.</p>
+      {% else %}
+      <button type="button" onclick="downloadTableToCSV('products_{{ c.id }}')">Download CSV</button>
+      <table id="products_{{ c.id }}">
+        <thead>
+          <tr>
+            <th>Title</th>
+            <th>Type</th>
+            <th>Facility / Archive</th>
+            <th>Step</th>
+            <th>Links &amp; DOI</th>
+            <th>Released (UTC)</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for p in c.data_products %}
+          <tr>
+            <td><strong>{{ p.title }}</strong></td>
+            <td>{{ "Quick-look" if p.product_type == "quicklook_hosted" else "Archive" }}</td>
+            <td>
+              {{ p.instrument_name or "" }}
+              {% if p.archive_name %}<div>{{ p.archive_name }}</div>{% endif %}
+              {% if p.facility_credit %}<div class="meta">{{ p.facility_credit }}</div>{% endif %}
+            </td>
+            <td>{{ p.step_key or "—" }}</td>
+            <td>
+              {% if p.url %}<div><a href="{{ p.url }}" rel="noopener noreferrer">Archive link</a></div>{% endif %}
+              {% if p.doi_url %}<div>DOI: <a href="{{ p.doi_url }}" rel="noopener noreferrer">{{ p.doi }}</a></div>{% endif %}
+              {% if p.download_url %}<div><a href="{{ p.download_url }}">Download {{ p.attachment_name }}</a></div>{% endif %}
+            </td>
+            <td>{{ p.released_at or "—" }}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+      {% endif %}
+
+      <h3>Credits &amp; Acknowledgments</h3>
+      <div class="ack-box">
+        <p id="ack_text_{{ c.id }}">{{ c.acknowledgment.text or "No acknowledgment text configured yet." }}</p>
+        {% if c.acknowledgment.text %}
+        <button type="button" onclick="navigator.clipboard.writeText(document.getElementById('ack_text_{{ c.id }}').innerText)">Copy acknowledgment</button>
+        {% endif %}
+        {% if c.acknowledgment.components.brokers %}
+        <p class="meta" style="margin-top: 8px">
+          Brokers:
+          {% for b in c.acknowledgment.components.brokers %}
+          {% if b.url %}<a href="{{ b.url }}" rel="noopener noreferrer">{{ b.broker }} ({{ b.filter }})</a>{% else %}{{ b.broker }} ({{ b.filter }}){% endif %}{% if not loop.last %}, {% endif %}
+          {% endfor %}
+        </p>
+        {% endif %}
+      </div>
+    </section>
+    {% endfor %}
+
+    {% if extractions %}
+    <section>
+      <h2>Live Circular Extractions</h2>
+      <table id="extractions">
+        <thead>
+          <tr>
+            <th>Circular</th>
+            <th>Producer</th>
+            <th>Subject</th>
+            <th>Photometry (Detections)</th>
+            <th>Bands</th>
+            <th>Classification / Redshift</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for ex in extractions %}
+          <tr>
+            <td>
+              {% if ex.circular_url %}<a href="{{ ex.circular_url }}" rel="noopener noreferrer">GCN {{ ex.circular_id }}</a>{% else %}—{% endif %}
+              {% if ex.circular_created_at %}<div class="meta">{{ ex.circular_created_at }}</div>{% endif %}
+            </td>
+            <td>{{ ex.origin }}</td>
+            <td>{{ ex.summary.subject or "—" }}</td>
+            <td>{{ ex.summary.n_photometry }} ({{ ex.summary.n_detections }} det.)</td>
+            <td>{{ ex.summary.bandpasses | join(", ") if ex.summary.bandpasses else "—" }}</td>
+            <td>
+              {{ ex.summary.classification or "—" }}
+              {% if ex.summary.redshift is not none %} (z = {{ ex.summary.redshift }}){% endif %}
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </section>
+    {% endif %}
+  </body>
+</html>

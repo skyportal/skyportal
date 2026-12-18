@@ -8434,6 +8434,95 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/campaigns/{campaign_id}/products/{product_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List released data products linked to a campaign */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    campaign_id: number;
+                    product_id: number;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Campaign data products and DOI links */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        put?: never;
+        /**
+         * Register a released archive link, DOI, or quick-look product for a campaign
+         * @description <b>Permission(s) required:</b> <em>Manage observation plans (or System admin)</em><br><br>
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    campaign_id: number;
+                    product_id: number;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["CampaignDataProductInput"];
+                };
+            };
+            responses: {
+                /** @description Saved campaign data product */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        /**
+         * Remove a data product link from a campaign
+         * @description <b>Permission(s) required:</b> <em>Manage observation plans (or System admin)</em><br><br>
+         */
+        delete: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    campaign_id: number;
+                    product_id: number;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Deleted product ID */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/gcn_association_rules/{rule_id}": {
         parameters: {
             query?: never;
@@ -28972,6 +29061,170 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/public/campaigns/{campaign_id}/products/{product_id}/download": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Download a hosted quick-look product from a published public campaign */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    campaign_id: string;
+                    product_id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Quick-look file download */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Product not found or campaign is not public */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/public/campaigns/{campaign_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Live public page (HTML or JSON) for a published observing campaign */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    campaign_id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Live public campaign page */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Campaign not found or not public */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/public/campaigns": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List all published public observing campaigns */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Live index of public observing campaigns */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/public/gcn/{dateobs}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Live public GCN event page aggregating published campaigns and circular extractions */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    dateobs: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Live public GCN event page (HTML or JSON via ?format=json) */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description No published public campaigns found for this GCN event */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/public/finding_charts/{cache_key}": {
         parameters: {
             query?: never;
@@ -29888,6 +30141,8 @@ export interface components {
             readonly filters?: components["schemas"]["Filter"][];
             /** @description Unique name of the broker. */
             name: string;
+            /** @description Acknowledgment sentence for papers citing this broker. */
+            acknowledgment?: string | null;
             /**
              * @description Name of the registered BrokerAPI provider class.
              * @enum {string}
@@ -29998,6 +30253,8 @@ export interface components {
             readonly filters?: components["schemas"]["Filter"][];
             /** @description Unique name of the broker. */
             name: string;
+            /** @description Acknowledgment sentence for papers citing this broker. */
+            acknowledgment?: string | null;
             /**
              * @description Name of the registered BrokerAPI provider class.
              * @enum {string}
@@ -30033,6 +30290,7 @@ export interface components {
             readonly group?: components["schemas"]["Group"];
             readonly event?: components["schemas"]["GcnEvent"];
             readonly steps?: components["schemas"]["CampaignStep"][];
+            readonly data_products?: components["schemas"]["CampaignDataProduct"][];
             plan_id: number;
             group_id: number;
             event_id: number;
@@ -30050,6 +30308,7 @@ export interface components {
             /** Format: date-time */
             stopped_at?: string | null;
             stop_reason?: string | null;
+            is_public?: boolean;
             /** @description Unique object identifier. */
             id?: number;
         };
@@ -30065,11 +30324,82 @@ export interface components {
             message?: string;
             data?: components["schemas"]["Campaign"][];
         };
+        CampaignDataProduct: {
+            readonly campaign?: components["schemas"]["Campaign"];
+            readonly step?: components["schemas"]["CampaignStep"];
+            readonly instrument?: components["schemas"]["Instrument"];
+            campaign_id: number;
+            step_id?: number | null;
+            instrument_id?: number | null;
+            product_type?: string;
+            title: string;
+            url?: string | null;
+            doi?: string | null;
+            archive_name?: string | null;
+            facility_credit?: string | null;
+            /** Format: date-time */
+            released_at?: string;
+            attachment_name?: string | null;
+            attachment_bytes?: string | null;
+            meta?: {
+                [key: string]: unknown;
+            } | null;
+            created_by_id?: number | null;
+            /** @description Unique object identifier. */
+            id?: number;
+        };
+        SingleCampaignDataProduct: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["CampaignDataProduct"];
+        };
+        ArrayOfCampaignDataProducts: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["CampaignDataProduct"][];
+        };
+        CampaignDataProductNoID: {
+            readonly campaign?: components["schemas"]["Campaign"];
+            readonly step?: components["schemas"]["CampaignStep"];
+            readonly instrument?: components["schemas"]["Instrument"];
+            campaign_id: number;
+            step_id?: number | null;
+            instrument_id?: number | null;
+            product_type?: string;
+            title: string;
+            url?: string | null;
+            doi?: string | null;
+            archive_name?: string | null;
+            facility_credit?: string | null;
+            /** Format: date-time */
+            released_at?: string;
+            attachment_name?: string | null;
+            attachment_bytes?: string | null;
+            meta?: {
+                [key: string]: unknown;
+            } | null;
+            created_by_id?: number | null;
+        };
+        SingleCampaignDataProductNoID: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["CampaignDataProductNoID"];
+        };
+        ArrayOfCampaignDataProductNoIDs: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["CampaignDataProductNoID"][];
+        };
         CampaignNoID: {
             readonly plan?: components["schemas"]["CampaignPlan"];
             readonly group?: components["schemas"]["Group"];
             readonly event?: components["schemas"]["GcnEvent"];
             readonly steps?: components["schemas"]["CampaignStep"][];
+            readonly data_products?: components["schemas"]["CampaignDataProduct"][];
             plan_id: number;
             group_id: number;
             event_id: number;
@@ -30087,6 +30417,7 @@ export interface components {
             /** Format: date-time */
             stopped_at?: string | null;
             stop_reason?: string | null;
+            is_public?: boolean;
         };
         SingleCampaignNoID: {
             /** @enum {string} */
@@ -50106,6 +50437,12 @@ export interface components {
              * @default false
              */
             default_photometry: boolean;
+            /**
+             * Acknowledgment
+             * @description Acknowledgment sentence for papers citing this broker.
+             * @default null
+             */
+            acknowledgment: string | null;
         };
         /**
          * BrokerPatchBody
@@ -50118,6 +50455,12 @@ export interface components {
              * @default null
              */
             name: string | null;
+            /**
+             * Acknowledgment
+             * @description Acknowledgment sentence for papers citing this broker.
+             * @default null
+             */
+            acknowledgment: string | null;
             /**
              * Active
              * @description Whether the broker connection is active.
@@ -52595,6 +52938,11 @@ export interface components {
              * @default null
              */
             dry_run: boolean | null;
+            /**
+             * Auto Publish
+             * @default false
+             */
+            auto_publish: boolean;
             criteria?: components["schemas"]["GwTriggerCriteria"];
             /** Broker Filter Ids */
             broker_filter_ids?: number[];
@@ -52607,7 +52955,7 @@ export interface components {
              * Action
              * @enum {string}
              */
-            action: "approve" | "stop" | "confirm_execution" | "simulate_execution" | "approve_step" | "reject_step" | "record_quality";
+            action: "approve" | "stop" | "confirm_execution" | "simulate_execution" | "approve_step" | "reject_step" | "record_quality" | "publish" | "unpublish";
             /**
              * Step
              * @default null
@@ -52632,6 +52980,70 @@ export interface components {
              * @default null
              */
             quality_flags: {
+                [key: string]: unknown;
+            } | null;
+        };
+        /** CampaignDataProductInput */
+        CampaignDataProductInput: {
+            /** Title */
+            title: string;
+            /**
+             * Product Type
+             * @default archive_link
+             * @enum {string}
+             */
+            product_type: "archive_link" | "quicklook_hosted";
+            /**
+             * Step Key
+             * @default null
+             */
+            step_key: string | null;
+            /**
+             * Instrument Id
+             * @default null
+             */
+            instrument_id: number | null;
+            /**
+             * Url
+             * @default null
+             */
+            url: string | null;
+            /**
+             * Doi
+             * @default null
+             */
+            doi: string | null;
+            /**
+             * Archive Name
+             * @default null
+             */
+            archive_name: string | null;
+            /**
+             * Facility Credit
+             * @default null
+             */
+            facility_credit: string | null;
+            /**
+             * Released At
+             * Format: date-time
+             * @default null
+             */
+            released_at: string | null;
+            /**
+             * Attachment Name
+             * @default null
+             */
+            attachment_name: string | null;
+            /**
+             * Attachment Base64
+             * @default null
+             */
+            attachment_base64: string | null;
+            /**
+             * Meta
+             * @default null
+             */
+            meta: {
                 [key: string]: unknown;
             } | null;
         };

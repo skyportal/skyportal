@@ -247,6 +247,21 @@ def public_campaign_step(public_campaign):
     models.DBSession.commit()
 
 
+@pytest.fixture
+def public_campaign_data_product(public_campaign):
+    product = models.CampaignDataProduct(
+        campaign=public_campaign,
+        product_type="archive_link",
+        title="Fixture public product",
+        url="https://archive.example.org/fixture",
+    )
+    models.DBSession.add(product)
+    models.DBSession.commit()
+    yield product
+    models.DBSession.delete(product)
+    models.DBSession.commit()
+
+
 # Object fixture -> the model class it instantiates, verified at runtime rather
 # than guessed (e.g. ``public_source_object`` is a GroupObj and
 # ``public_candidate_object`` is a Candidate). Drives the coverage ratchet.
@@ -332,6 +347,7 @@ FIXTURE_MODEL = {
     "public_campaign_plan": "CampaignPlan",
     "public_campaign": "Campaign",
     "public_campaign_step": "CampaignStep",
+    "public_campaign_data_product": "CampaignDataProduct",
     "site_announcement": "SiteAnnouncement",
     "site_announcement_email": "SiteAnnouncementEmail",
     "track_known_object_check": "TrackKnownObjectCheck",
@@ -3872,6 +3888,23 @@ CASES = [
     ("super_admin_user", "public_campaign_step", "read", True),
     ("super_admin_user", "public_campaign_step", "update", True),
     ("super_admin_user", "public_campaign_step", "delete", True),
+    # --- CampaignDataProduct  (public_campaign_data_product) ---
+    ("user", "public_campaign_data_product", "create", False),
+    ("user", "public_campaign_data_product", "read", True),
+    ("user", "public_campaign_data_product", "update", False),
+    ("user", "public_campaign_data_product", "delete", False),
+    ("user_group2", "public_campaign_data_product", "create", False),
+    ("user_group2", "public_campaign_data_product", "read", False),
+    ("user_group2", "public_campaign_data_product", "update", False),
+    ("user_group2", "public_campaign_data_product", "delete", False),
+    ("group_admin_user", "public_campaign_data_product", "create", True),
+    ("group_admin_user", "public_campaign_data_product", "read", True),
+    ("group_admin_user", "public_campaign_data_product", "update", True),
+    ("group_admin_user", "public_campaign_data_product", "delete", True),
+    ("super_admin_user", "public_campaign_data_product", "create", True),
+    ("super_admin_user", "public_campaign_data_product", "read", True),
+    ("super_admin_user", "public_campaign_data_product", "update", True),
+    ("super_admin_user", "public_campaign_data_product", "delete", True),
 ]
 
 
