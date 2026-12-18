@@ -53,6 +53,7 @@ from .broker import (
 )
 from .broker_apis import BrokerAPIsHandler
 from .campaign import (
+    CampaignDataProductHandler,
     CampaignDecisionHandler,
     CampaignHandler,
     CampaignPlanHandler,
@@ -227,6 +228,7 @@ from .observation import (
     ObservationASCIIFileHandler,
     ObservationExternalAPIHandler,
     ObservationHandler,
+    ObservationQualityHandler,
     ObservationSimSurveyHandler,
     ObservationSimSurveyPlotHandler,
     ObservationTreasureMapHandler,

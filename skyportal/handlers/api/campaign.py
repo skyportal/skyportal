@@ -1,3 +1,6 @@
+import base64
+import binascii
+import os
 from datetime import timedelta
 
 import jsonschema
@@ -12,6 +15,7 @@ from ...models import (
     Allocation,
     Broker,
     Campaign,
+    CampaignDataProduct,
     CampaignPlan,
     CampaignStep,
     Filter,
@@ -19,10 +23,19 @@ from ...models import (
     Group,
     Instrument,
 )
-from ...utils.campaign import MANAGE, SUBMITTED, observation_evidence, plan_payload
+from ...utils.campaign import (
+    MANAGE,
+    SUBMITTED,
+    followup_payload,
+    is_dry_run,
+    observation_evidence,
+    plan_payload,
+)
 from ...utils.campaign_counterpart import broker_counterpart
 from ...utils.campaign_rules import (
+    MAX_QUICKLOOK_BYTES,
     TERMINAL_STEPS,
+    CampaignDataProductInput,
     CampaignDecision,
     CampaignPlanInput,
     CampaignStepInput,
@@ -50,7 +63,11 @@ class CampaignPlanHandler(BaseHandler):
             plans = await session.scalars(
                 CampaignPlan.select(session.user_or_token)
                 .where(CampaignPlan.group_id == int(group_id))
-                .order_by(CampaignPlan.trigger_type, CampaignPlan.version.desc())
+                .order_by(
+                    CampaignPlan.trigger_type,
+                    CampaignPlan.mode,
+                    CampaignPlan.version.desc(),
+                )
             )
             return self.success(data=plans.unique().all())
 
@@ -93,6 +110,7 @@ class CampaignPlanHandler(BaseHandler):
                         "Filters must belong to an active broker and be accessible in the campaign group"
                     )
 
+            is_rehearsal_dry_run = body.mode == "rehearsal" and body.dry_run
             for step in body.steps:
                 allocation = await session.scalar(
                     Allocation.select(actor)
@@ -112,55 +130,96 @@ class CampaignPlanHandler(BaseHandler):
                     )
                 instrument = allocation.instrument
                 if (
-                    step.counterpart
-                    and not cfg["app.observation_plan.use_skyportal_fields"]
-                ):
-                    return self.error(f"{step.key} needs SkyPortal instrument fields")
-                if (
                     step.check_observability
                     and observability_inputs(instrument) is None
                 ):
                     return self.error(
                         f"{step.key} needs an ACROSS mapping or a fixed ground site"
                     )
-                api = (
-                    instrument.api_class_obsplan
-                    if instrument.api_classname_obsplan
-                    else None
-                )
-                if api is None or not api.implements().get("submit"):
-                    return self.error(
-                        f"{step.key} needs a facility that generates observation plans"
-                    )
-                if step.auto_send and not (
-                    api.implements().get("send") and api.implements().get("remove")
-                ):
-                    return self.error(
-                        f"{step.key} needs a facility that supports sending and removing plans"
-                    )
-                try:
-                    schema = await session.run_sync(
-                        lambda _, api=api, instrument=instrument: (
-                            api.custom_json_schema(
-                                instrument, self.associated_user_object
+                now = utcnow_naive()
+                if step.request_kind == "followup":
+                    api = instrument.api_class if instrument.api_classname else None
+                    if api is None or not api.implements().get("submit"):
+                        return self.error(
+                            f"{step.key} needs a facility that supports follow-up requests"
+                        )
+                    if (
+                        step.auto_send
+                        and not is_rehearsal_dry_run
+                        and not api.implements().get("delete")
+                    ):
+                        return self.error(
+                            f"{step.key} needs a facility that supports canceling follow-up requests"
+                        )
+                    try:
+                        schema = await session.run_sync(
+                            lambda _, api=api, instrument=instrument: (
+                                api.custom_json_schema(
+                                    instrument, self.associated_user_object
+                                )
                             )
                         )
+                    except AttributeError:
+                        schema = api.form_json_schema
+                    try:
+                        jsonschema.validate(
+                            followup_payload(
+                                step, now, now + timedelta(hours=1), schema=schema
+                            ),
+                            schema,
+                        )
+                    except jsonschema.ValidationError as exc:
+                        return self.error(f"{step.key}: {exc.message}")
+                else:
+                    if (
+                        step.counterpart
+                        and not cfg["app.observation_plan.use_skyportal_fields"]
+                    ):
+                        return self.error(
+                            f"{step.key} needs SkyPortal instrument fields"
+                        )
+                    api = (
+                        instrument.api_class_obsplan
+                        if instrument.api_classname_obsplan
+                        else None
                     )
-                except AttributeError:
-                    schema = api.form_json_schema
-                now = utcnow_naive()
-                try:
-                    jsonschema.validate(
-                        plan_payload(
-                            step,
-                            now,
-                            now + timedelta(hours=1),
-                            f"campaign-1-{step.key}",
-                        ),
-                        schema,
-                    )
-                except jsonschema.ValidationError as exc:
-                    return self.error(f"{step.key}: {exc.message}")
+                    if api is None or not api.implements().get("submit"):
+                        return self.error(
+                            f"{step.key} needs a facility that generates observation plans"
+                        )
+                    if (
+                        step.auto_send
+                        and not is_rehearsal_dry_run
+                        and not (
+                            api.implements().get("send")
+                            and api.implements().get("remove")
+                        )
+                    ):
+                        return self.error(
+                            f"{step.key} needs a facility that supports sending and removing plans"
+                        )
+                    try:
+                        schema = await session.run_sync(
+                            lambda _, api=api, instrument=instrument: (
+                                api.custom_json_schema(
+                                    instrument, self.associated_user_object
+                                )
+                            )
+                        )
+                    except AttributeError:
+                        schema = api.form_json_schema
+                    try:
+                        jsonschema.validate(
+                            plan_payload(
+                                step,
+                                now,
+                                now + timedelta(hours=1),
+                                f"campaign-1-{step.key}",
+                            ),
+                            schema,
+                        )
+                    except jsonschema.ValidationError as exc:
+                        return self.error(f"{step.key}: {exc.message}")
 
             await session.scalar(
                 sa.select(Group.id).where(Group.id == group.id).with_for_update()
@@ -169,18 +228,46 @@ class CampaignPlanHandler(BaseHandler):
                 sa.select(sa.func.max(CampaignPlan.version)).where(
                     CampaignPlan.group_id == group.id,
                     CampaignPlan.trigger_type == body.trigger_type,
+                    CampaignPlan.mode == body.mode,
                 )
             )
             plan = CampaignPlan(
                 group_id=group.id,
                 enabled=body.enabled,
                 trigger_type=body.trigger_type,
+                mode=body.mode,
                 version=(latest_version or 0) + 1,
                 definition=body.model_dump(mode="json"),
             )
             session.add(plan)
             await session.commit()
             return self.success(data=plan)
+
+
+def serialize_data_product(product, is_public=False):
+    return {
+        "id": product.id,
+        "campaign_id": product.campaign_id,
+        "step_id": product.step_id,
+        "step_key": product.step.key if product.step else None,
+        "instrument_id": product.instrument_id,
+        "instrument_name": product.instrument.name if product.instrument else None,
+        "product_type": product.product_type,
+        "title": product.title,
+        "url": product.url,
+        "doi": product.doi,
+        "doi_url": f"https://doi.org/{product.doi}" if product.doi else None,
+        "archive_name": product.archive_name,
+        "facility_credit": product.facility_credit,
+        "released_at": product.released_at.isoformat() if product.released_at else None,
+        "attachment_name": product.attachment_name,
+        "download_url": (
+            f"/public/campaigns/{product.campaign_id}/products/{product.id}/download"
+            if is_public and product.attachment_name
+            else None
+        ),
+        "meta": product.meta,
+    }
 
 
 class CampaignHandler(BaseHandler):
@@ -200,8 +287,18 @@ class CampaignHandler(BaseHandler):
                 Campaign.select(session.user_or_token)
                 .where(Campaign.event_id == int(event_id))
                 .options(
+                    selectinload(Campaign.event),
                     selectinload(Campaign.plan),
                     selectinload(Campaign.steps).selectinload(CampaignStep.request),
+                    selectinload(Campaign.steps).selectinload(
+                        CampaignStep.followup_request
+                    ),
+                    selectinload(Campaign.data_products).selectinload(
+                        CampaignDataProduct.instrument
+                    ),
+                    selectinload(Campaign.data_products).selectinload(
+                        CampaignDataProduct.step
+                    ),
                 )
             )
             campaigns = result.unique().all()
@@ -222,7 +319,24 @@ class CampaignHandler(BaseHandler):
                     {
                         **campaign.to_dict(),
                         "plan_version": campaign.plan.version,
+                        "dry_run": is_dry_run(campaign),
                         "can_manage": campaign.group_id in admin_groups,
+                        "public_url": (
+                            f"/public/campaigns/{campaign.id}"
+                            if campaign.is_public
+                            else None
+                        ),
+                        "public_event_url": (
+                            f"/public/gcn/{campaign.event.dateobs.isoformat()}"
+                            if campaign.is_public and campaign.event
+                            else None
+                        ),
+                        "data_products": [
+                            serialize_data_product(
+                                product, is_public=campaign.is_public
+                            )
+                            for product in campaign.data_products
+                        ],
                         "steps": [
                             {
                                 **step.to_dict(),
@@ -230,6 +344,7 @@ class CampaignHandler(BaseHandler):
                                     key: settings.get(key)
                                     for key in (
                                         "phase",
+                                        "request_kind",
                                         "start_minute",
                                         "end_minute",
                                         "allocation_id",
@@ -237,13 +352,23 @@ class CampaignHandler(BaseHandler):
                                         "fallback_for",
                                         "cancel_if_observed",
                                         "auto_send",
+                                        "require_approval",
+                                        "approval_timeout_minutes",
                                         "counterpart",
                                         "check_observability",
+                                        "min_observed_fraction",
+                                        "require_quality_check",
+                                        "accepted_quality",
                                     )
                                 },
-                                "request_status": step.request.status
-                                if step.request
-                                else None,
+                                "request_status": (
+                                    step.request.status if step.request else None
+                                ),
+                                "followup_request_status": (
+                                    step.followup_request.status
+                                    if step.followup_request
+                                    else None
+                                ),
                             }
                             for step, settings in zip(
                                 campaign.steps,
@@ -265,7 +390,7 @@ class CampaignDecisionHandler(BaseHandler):
     async def post(self, campaign_id: int, *, body: CampaignDecision = None):
         """
         ---
-        summary: Approve or stop a coordinated campaign, or confirm a facility execution
+        summary: Approve or stop a campaign, approve/reject a step, record quality, or confirm execution
         tags:
           - gcn events
         responses:
@@ -300,10 +425,13 @@ class CampaignDecisionHandler(BaseHandler):
                 return self.error("Campaign not found", status=404)
             now = utcnow_naive()
             user_id = UserAccessControl.user_id_from_user_or_token(actor)
+            step_defs = {
+                item["key"]: CampaignStepInput.model_validate(item)
+                for item in campaign.plan.definition["steps"]
+            }
+
             if body.action == "approve":
-                end = max(
-                    step["end_minute"] for step in campaign.plan.definition["steps"]
-                )
+                end = max(s.end_minute for s in step_defs.values())
                 if (
                     campaign.state != "pending"
                     or campaign.stopped_at
@@ -338,6 +466,112 @@ class CampaignDecisionHandler(BaseHandler):
                 campaign.stopped_by_id = user_id
                 campaign.stopped_at = now
                 campaign.stop_reason = "Stopped by an operator"
+            elif body.action == "publish":
+                campaign.is_public = True
+            elif body.action == "unpublish":
+                campaign.is_public = False
+            elif body.action in {"approve_step", "reject_step"}:
+                if campaign.state != "active" or campaign.stopped_at:
+                    return self.error(
+                        "Campaign must be active to decide a step", status=409
+                    )
+                step = await session.scalar(
+                    sa.select(CampaignStep).where(
+                        CampaignStep.campaign_id == campaign.id,
+                        CampaignStep.key == body.step,
+                    )
+                )
+                if step is None or step.key not in step_defs:
+                    return self.error("Campaign step not found", status=404)
+                if body.action == "approve_step":
+                    if step.state != "awaiting_approval":
+                        return self.error(
+                            "Step is not awaiting trigger advocate approval",
+                            status=409,
+                        )
+                    step.approved_by_id = user_id
+                    step.approved_at = now
+                    step.state = "waiting"
+                    step.message = None
+                else:
+                    if step.state not in {"waiting", "awaiting_approval"}:
+                        return self.error(
+                            "Only waiting or awaiting-approval steps can be rejected",
+                            status=409,
+                        )
+                    step.state = "canceled"
+                    step.message = "Rejected by trigger advocate"
+            elif body.action == "record_quality":
+                if body.quality_status is None:
+                    return self.error("quality_status is required")
+                step = await session.scalar(
+                    sa.select(CampaignStep).where(
+                        CampaignStep.campaign_id == campaign.id,
+                        CampaignStep.key == body.step,
+                    )
+                )
+                if step is None or step.state != "observed":
+                    return self.error(
+                        "Quality flags can only be recorded on an observed step",
+                        status=409,
+                    )
+                step.quality_state = body.quality_status
+                step.quality_report = {
+                    "status": body.quality_status,
+                    "flags": body.quality_flags or {},
+                    "source": "operator",
+                    "recorded_by_id": user_id,
+                    "recorded_at": now.isoformat(),
+                }
+            elif body.action == "simulate_execution":
+                if campaign.mode != "rehearsal":
+                    return self.error(
+                        "Execution simulation is only permitted for rehearsal campaigns",
+                        status=400,
+                    )
+                if campaign.state != "active" or campaign.stopped_at:
+                    return self.error(
+                        "Campaign must be active to simulate execution", status=409
+                    )
+                step = await session.scalar(
+                    sa.select(CampaignStep).where(
+                        CampaignStep.campaign_id == campaign.id,
+                        CampaignStep.key == body.step,
+                    )
+                )
+                if step is None or step.state not in {"planned", "queued"}:
+                    return self.error("A planned or queued rehearsal step is required")
+                step_def = step_defs[step.key]
+                if body.outcome == "observed":
+                    step.state = "observed"
+                    step.message = "Simulated execution recorded during rehearsal"
+                    step.evidence = {
+                        "observations": [],
+                        "source": "rehearsal",
+                        "simulated_by_id": user_id,
+                        "simulated_at": now.isoformat(),
+                    }
+                    if body.quality_status is not None:
+                        step.quality_state = body.quality_status
+                        step.quality_report = {
+                            "status": body.quality_status,
+                            "flags": body.quality_flags or {},
+                            "source": "rehearsal",
+                            "recorded_by_id": user_id,
+                            "recorded_at": now.isoformat(),
+                        }
+                    elif step_def.require_quality_check:
+                        step.quality_state = "pending"
+                else:
+                    step.state = "failed"
+                    step.message = "Simulated failure recorded during rehearsal"
+                    step.evidence = {
+                        "observations": [],
+                        "source": "rehearsal",
+                        "outcome": "failed",
+                        "simulated_by_id": user_id,
+                        "simulated_at": now.isoformat(),
+                    }
             else:
                 step = await session.scalar(
                     sa.select(CampaignStep)
@@ -345,39 +579,251 @@ class CampaignDecisionHandler(BaseHandler):
                         CampaignStep.campaign_id == campaign.id,
                         CampaignStep.key == body.step,
                     )
-                    .options(selectinload(CampaignStep.request))
-                )
-                if (
-                    step is None
-                    or step.request is None
-                    or not body.observation_ids
-                    or step.state
-                    in (TERMINAL_STEPS - {"expired", "observed"})
-                    | {"sending", "canceling"}
-                    or step.request.status not in SUBMITTED
-                ):
-                    return self.error(
-                        "A submitted step and executed observation IDs are required"
-                    )
-                evidence = await session.run_sync(
-                    lambda sync: observation_evidence(
-                        sync, step.request, body.observation_ids
+                    .options(
+                        selectinload(CampaignStep.request),
+                        selectinload(CampaignStep.followup_request),
                     )
                 )
-                if {item["observation_id"] for item in evidence} != set(
-                    body.observation_ids
-                ):
-                    return self.error(
-                        "Execution must match the instrument, planned fields, filters, and window"
+                if step is None or step.key not in step_defs:
+                    return self.error("Campaign step not found", status=404)
+                step_def = step_defs[step.key]
+                if step_def.request_kind == "followup":
+                    if step.followup_request is None or step.state in (
+                        TERMINAL_STEPS - {"expired", "observed"}
+                    ) | {"sending", "canceling"}:
+                        return self.error("A submitted follow-up step is required")
+                    if step.state != "observed":
+                        step.state = "observed"
+                        step.evidence = {
+                            "followup_request_id": step.followup_request.id,
+                            "source": "operator",
+                            "confirmed_by_id": user_id,
+                            "confirmed_at": now.isoformat(),
+                        }
+                        if (
+                            step_def.require_quality_check
+                            and step.quality_state is None
+                        ):
+                            step.quality_state = "pending"
+                else:
+                    if (
+                        step.request is None
+                        or not body.observation_ids
+                        or step.state
+                        in (TERMINAL_STEPS - {"expired", "observed"})
+                        | {"sending", "canceling"}
+                        or step.request.status not in SUBMITTED
+                    ):
+                        return self.error(
+                            "A submitted step and executed observation IDs are required"
+                        )
+                    evidence = await session.run_sync(
+                        lambda sync: observation_evidence(
+                            sync,
+                            step.request,
+                            body.observation_ids,
+                            min_observed_fraction=step_def.min_observed_fraction,
+                        )
                     )
-                if step.state != "observed":
-                    step.state = "observed"
-                    step.evidence = {
-                        "observations": evidence,
-                        "source": "operator",
-                        "confirmed_by_id": user_id,
-                        "confirmed_at": now.isoformat(),
-                    }
+                    if {item["observation_id"] for item in evidence} != set(
+                        body.observation_ids
+                    ):
+                        return self.error(
+                            "Execution must match the instrument, planned fields, filters, and window"
+                        )
+                    if step.state != "observed":
+                        step.state = "observed"
+                        step.evidence = {
+                            "observations": evidence,
+                            "source": "operator",
+                            "confirmed_by_id": user_id,
+                            "confirmed_at": now.isoformat(),
+                        }
+                        if (
+                            step_def.require_quality_check
+                            and step.quality_state is None
+                        ):
+                            step.quality_state = "pending"
 
             await session.commit()
-            return self.success(data={"id": campaign.id, "state": campaign.state})
+            return self.success(
+                data={
+                    "id": campaign.id,
+                    "state": campaign.state,
+                    "is_public": campaign.is_public,
+                }
+            )
+
+
+class CampaignDataProductHandler(BaseHandler):
+    @auth_or_token
+    async def get(self, campaign_id: int, product_id: int = None):
+        """
+        ---
+        summary: List released data products linked to a campaign
+        tags:
+          - gcn events
+        responses:
+          200:
+            description: Campaign data products and DOI links
+        """
+        async with self.AsyncSession() as session:
+            campaign = await session.scalar(
+                Campaign.select(session.user_or_token)
+                .where(Campaign.id == int(campaign_id))
+                .options(
+                    selectinload(Campaign.data_products).selectinload(
+                        CampaignDataProduct.instrument
+                    ),
+                    selectinload(Campaign.data_products).selectinload(
+                        CampaignDataProduct.step
+                    ),
+                )
+            )
+            if campaign is None:
+                return self.error("Campaign not found", status=404)
+            products = campaign.data_products
+            if product_id is not None:
+                pid = int(str(product_id).lstrip("/"))
+                product = next((p for p in products if p.id == pid), None)
+                if product is None:
+                    return self.error("Data product not found", status=404)
+                return self.success(
+                    data=serialize_data_product(product, is_public=campaign.is_public)
+                )
+            return self.success(
+                data=[
+                    serialize_data_product(product, is_public=campaign.is_public)
+                    for product in products
+                ]
+            )
+
+    @permissions([MANAGE])
+    async def post(
+        self,
+        campaign_id: int,
+        product_id: int = None,
+        *,
+        body: CampaignDataProductInput = None,
+    ):
+        """
+        ---
+        summary: Register a released archive link, DOI, or quick-look product for a campaign
+        tags:
+          - gcn events
+        responses:
+          200:
+            description: Saved campaign data product
+        """
+        body = self.parse_body(CampaignDataProductInput)
+        async with self.AsyncSession() as session:
+            actor = session.user_or_token
+            campaign = await session.scalar(
+                Campaign.select(actor)
+                .where(Campaign.id == int(campaign_id))
+                .options(selectinload(Campaign.steps))
+            )
+            if campaign is None:
+                return self.error("Campaign not found", status=404)
+            group_id = await session.scalar(
+                Group.select(actor, mode="update").where(Group.id == campaign.group_id)
+            )
+            if group_id is None:
+                return self.error("Group admin access required", status=403)
+
+            step_obj = None
+            if body.step_key is not None:
+                step_obj = next(
+                    (s for s in campaign.steps if s.key == body.step_key), None
+                )
+                if step_obj is None:
+                    return self.error(f"Unknown campaign step {body.step_key}")
+
+            instrument_obj = None
+            if body.instrument_id is not None:
+                instrument_obj = await session.scalar(
+                    Instrument.select(actor).where(Instrument.id == body.instrument_id)
+                )
+                if instrument_obj is None:
+                    return self.error("Instrument not found", status=404)
+
+            attachment_bytes = None
+            attachment_name = None
+            if body.attachment_base64 is not None:
+                try:
+                    attachment_bytes = base64.b64decode(
+                        body.attachment_base64, validate=True
+                    )
+                except (binascii.Error, ValueError):
+                    return self.error("Invalid base64 attachment payload")
+                if len(attachment_bytes) > MAX_QUICKLOOK_BYTES:
+                    return self.error("Quick-look attachment exceeds 10 MB limit")
+                attachment_name = os.path.basename(body.attachment_name or "quicklook")
+
+            user_id = UserAccessControl.user_id_from_user_or_token(actor)
+            released_at = (
+                body.released_at.replace(tzinfo=None)
+                if body.released_at is not None
+                else utcnow_naive()
+            )
+            product = CampaignDataProduct(
+                campaign_id=campaign.id,
+                step_id=step_obj.id if step_obj else None,
+                instrument_id=instrument_obj.id if instrument_obj else None,
+                product_type=body.product_type,
+                title=body.title,
+                url=body.url,
+                doi=body.doi,
+                archive_name=body.archive_name,
+                facility_credit=body.facility_credit,
+                released_at=released_at,
+                attachment_name=attachment_name,
+                attachment_bytes=attachment_bytes,
+                meta=body.meta,
+                created_by_id=user_id,
+            )
+            session.add(product)
+            await session.commit()
+            product.step = step_obj
+            product.instrument = instrument_obj
+            return self.success(
+                data=serialize_data_product(product, is_public=campaign.is_public)
+            )
+
+    @permissions([MANAGE])
+    async def delete(self, campaign_id: int, product_id: int = None):
+        """
+        ---
+        summary: Remove a data product link from a campaign
+        tags:
+          - gcn events
+        responses:
+          200:
+            description: Deleted product ID
+        """
+        if product_id is None:
+            return self.error("product_id is required")
+        pid = int(str(product_id).lstrip("/"))
+        async with self.AsyncSession() as session:
+            actor = session.user_or_token
+            campaign = await session.scalar(
+                Campaign.select(actor).where(Campaign.id == int(campaign_id))
+            )
+            if campaign is None:
+                return self.error("Campaign not found", status=404)
+            group_id = await session.scalar(
+                Group.select(actor, mode="update").where(Group.id == campaign.group_id)
+            )
+            if group_id is None:
+                return self.error("Group admin access required", status=403)
+            product = await session.scalar(
+                sa.select(CampaignDataProduct).where(
+                    CampaignDataProduct.id == pid,
+                    CampaignDataProduct.campaign_id == campaign.id,
+                )
+            )
+            if product is None:
+                return self.error("Data product not found", status=404)
+            await session.delete(product)
+            await session.commit()
+            return self.success(data={"id": pid})
