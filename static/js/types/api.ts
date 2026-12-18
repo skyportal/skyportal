@@ -7648,7 +7648,9 @@ export interface paths {
         /**
          * Preview a track's MPC submission
          * @description The MPC submissions already made for a track and, given a sharing
-         *     service, the ADES PSV it would be filed with now.
+         *     service, the ADES PSV it would be filed with now. Without one, the
+         *     only MPC sharing service that files from the survey's observatory,
+         *     if there is one.
          */
         get: {
             parameters: {
