@@ -4,6 +4,8 @@ export interface Campaign {
   id: number;
   group_id: number;
   plan_version: number;
+  mode: "production" | "rehearsal";
+  dry_run: boolean;
   state: string;
   stopped_at: string | null;
   stop_reason: string | null;
@@ -35,12 +37,21 @@ export const { useGetCampaignsQuery, useDecideCampaignMutation } =
       }),
       decideCampaign: build.mutation<
         unknown,
-        { campaignId: number; action: "approve" | "stop" }
+        {
+          campaignId: number;
+          action: "approve" | "stop" | "simulate_execution";
+          step?: string;
+          outcome?: "observed" | "failed";
+        }
       >({
-        query: ({ campaignId, action }) => ({
+        query: ({ campaignId, action, step, outcome }) => ({
           url: `api/campaigns/${campaignId}/decision`,
           method: "POST",
-          body: { action },
+          body: {
+            action,
+            ...(step ? { step } : {}),
+            ...(outcome ? { outcome } : {}),
+          },
         }),
       }),
     }),
