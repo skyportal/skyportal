@@ -48,6 +48,7 @@ import KeyboardArrowRightIcon from "@mui/icons-material/KeyboardArrowRight";
 import withRouter from "../withRouter";
 
 import CopyPhotometryDialog from "./CopyPhotometryDialog";
+import SourceNotebookDialog from "./notebook/SourceNotebookDialog";
 import ClassificationList from "../classification/ClassificationList";
 import ClassificationForm from "../classification/ClassificationForm";
 import EmptyText from "../EmptyText";
@@ -407,6 +408,7 @@ const SourceContent = ({ source }: SourceContentProps) => {
 
   const [showStarList, setShowStarList] = useState(false);
   const [showPhotometry, setShowPhotometry] = useState(false);
+  const [showNotebook, setShowNotebook] = useState(false);
   const [followupExpanded, setFollowupExpanded] = useState(true);
   const epochAstrometry = useMemo(
     () => astrometryFromAnnotations(source.id, source.annotations ?? []),
@@ -1517,7 +1519,19 @@ const SourceContent = ({ source }: SourceContentProps) => {
                       <Button secondary>Periodogram Analysis</Button>
                     </Link>
                   )}
+                  <Button
+                    secondary
+                    onClick={() => setShowNotebook(true)}
+                    data-testid="open-notebook-dialog"
+                  >
+                    Notebook
+                  </Button>
                 </Box>
+                <SourceNotebookDialog
+                  objId={source.id}
+                  open={showNotebook}
+                  onClose={() => setShowNotebook(false)}
+                />
               </Grid>
             </AccordionDetails>
           </Accordion>
