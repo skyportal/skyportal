@@ -168,8 +168,14 @@ class CampaignPlanHandler(BaseHandler):
                             ),
                             schema,
                         )
-                    except jsonschema.ValidationError as exc:
-                        return self.error(f"{step.key}: {exc.message}")
+                    except (
+                        jsonschema.ValidationError,
+                        ValueError,
+                        KeyError,
+                        TypeError,
+                    ) as exc:
+                        detail = getattr(exc, "message", str(exc))
+                        return self.error(f"{step.key}: {detail}")
                 else:
                     if (
                         step.counterpart
