@@ -1251,7 +1251,6 @@ READ_ONLY_POSTS = {
     # previews Lasair conditions through the same /filter/test endpoint
     "preview_lasair_filter",
     # drafts Valency manuscripts via POST action="draft" without saving or submitting
-    "prepare_gcn_valency_draft",
     "prepare_group_valency_draft",
     # cone-searches many positions in one body through /brokers/{id}/alerts
     "get_broker_alerts_at_positions",

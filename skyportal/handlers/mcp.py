@@ -4077,9 +4077,10 @@ async def prepare_valency_draft(handler, args):
 
 @tool(
     "prepare_gcn_valency_draft",
-    "Prepare a read-only Valency Hub multi-messenger follow-up report draft for "
+    "Prepare and save a Valency Hub multi-messenger follow-up report draft for "
     "a SkyPortal GCN event, summarizing localization areas/distance, follow-up "
-    "observation plans, and vetted optical counterpart candidates. Does not submit.",
+    "observation plans, and vetted optical counterpart candidates. Replaces the "
+    "event's saved draft; does not submit.",
     {
         "dateobs": _prop(
             "string",
@@ -4103,6 +4104,7 @@ async def prepare_valency_draft(handler, args):
         ),
     },
     required=("dateobs",),
+    writes=True,
 )
 async def prepare_gcn_valency_draft(handler, args):
     dateobs = quote(args["dateobs"], safe=":")
