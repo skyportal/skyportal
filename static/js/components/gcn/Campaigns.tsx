@@ -1,8 +1,11 @@
 import Alert from "@mui/material/Alert";
+import Chip from "@mui/material/Chip";
 import Stack from "@mui/material/Stack";
 import Typography from "@mui/material/Typography";
 
 import {
+  type CampaignDecisionAction,
+  type QualityStatus,
   useDecideCampaignMutation,
   useGetCampaignsQuery,
 } from "../../ducks/campaign";
@@ -10,6 +13,15 @@ import Button from "../Button";
 import Paper from "../Paper";
 
 const showState = (state: string) => state.replaceAll("_", " ");
+
+const qualityChipColor = (
+  qualityState: string,
+): "success" | "warning" | "error" | "default" => {
+  if (qualityState === "pass") return "success";
+  if (qualityState === "warn") return "warning";
+  if (qualityState === "fail") return "error";
+  return "default";
+};
 
 const Campaigns = ({ eventId }: { eventId: number }) => {
   const { data, isError, refetch } = useGetCampaignsQuery(eventId, {
@@ -30,17 +42,33 @@ const Campaigns = ({ eventId }: { eventId: number }) => {
 
   const submitDecision = async (
     campaignId: number,
-    action: "approve" | "stop",
+    action: CampaignDecisionAction,
+    options?: {
+      dryRun?: boolean;
+      step?: string;
+      outcome?: "observed" | "failed";
+      qualityStatus?: QualityStatus;
+    },
   ) => {
     if (
       action === "approve" &&
       !window.confirm(
-        "Approve follow-up for this campaign, including automatic facility submissions shown below?",
+        options?.dryRun
+          ? "Approve this rehearsal campaign? Dry-run steps will simulate dispatch without contacting facilities."
+          : "Approve follow-up for this campaign, including automatic facility submissions shown below?",
       )
     ) {
       return;
     }
-    const result = await decide({ campaignId, action });
+    const result = await decide({
+      campaignId,
+      action,
+      ...(options?.step ? { step: options.step } : {}),
+      ...(options?.outcome ? { outcome: options.outcome } : {}),
+      ...(options?.qualityStatus
+        ? { quality_status: options.qualityStatus }
+        : {}),
+    });
     if ("data" in result) {
       refetch();
     }
@@ -52,28 +80,59 @@ const Campaigns = ({ eventId }: { eventId: number }) => {
         <Typography variant="h6">Coordinated observing campaigns</Typography>
         {data.map((campaign) => (
           <Stack key={campaign.id} spacing={1}>
-            <Typography variant="subtitle1">
-              Group {campaign.group_id} · Plan version {campaign.plan_version} ·{" "}
-              {showState(campaign.state)}
-            </Typography>
+            <Stack direction="row" spacing={1} sx={{ alignItems: "center" }}>
+              <Typography variant="subtitle1">
+                Group {campaign.group_id} · Plan version {campaign.plan_version}{" "}
+                · {showState(campaign.state)}
+              </Typography>
+              {campaign.mode === "rehearsal" && (
+                <Chip
+                  size="small"
+                  color="warning"
+                  label={campaign.dry_run ? "Rehearsal (dry run)" : "Rehearsal"}
+                />
+              )}
+            </Stack>
             {campaign.stop_reason && (
               <Typography variant="body2">{campaign.stop_reason}</Typography>
             )}
             {campaign.steps.map((step) => (
               <Stack key={step.key} spacing={0.25}>
-                <Typography variant="body2">
-                  <strong>{step.key}</strong> · {step.phase} · Allocation{" "}
-                  {step.allocation_id} · {showState(step.state)}
-                  {step.request_id && ` · Request ${step.request_id}`}
-                </Typography>
+                <Stack
+                  direction="row"
+                  spacing={1}
+                  sx={{ alignItems: "center", flexWrap: "wrap" }}
+                >
+                  <Typography variant="body2">
+                    <strong>{step.key}</strong> · {step.phase} ·{" "}
+                    {step.request_kind === "followup"
+                      ? "Follow-up"
+                      : "Obs plan"}{" "}
+                    · Allocation {step.allocation_id} · {showState(step.state)}
+                    {step.request_id && ` · Plan ${step.request_id}`}
+                    {step.followup_request_id &&
+                      ` · Request ${step.followup_request_id}`}
+                  </Typography>
+                  {step.quality_state && (
+                    <Chip
+                      size="small"
+                      color={qualityChipColor(step.quality_state)}
+                      label={`Quality: ${step.quality_state}`}
+                    />
+                  )}
+                </Stack>
                 <Typography variant="caption" color="text.secondary">
                   T0 + {step.start_minute}–{step.end_minute} min
                   {step.auto_send && " · Automatic facility submission"}
+                  {step.require_approval && " · Trigger advocate approval"}
+                  {step.approval_timeout_minutes &&
+                    ` (${step.approval_timeout_minutes}m timeout)`}
                   {step.counterpart &&
                     ` · ${step.counterpart === "confirmed" ? "Confirmed counterpart" : "Broker candidate"} required`}
                   {step.context?.counterpart &&
                     ` · Target ${step.context.counterpart.obj_id}`}
                   {step.check_observability && " · Observability check"}
+                  {step.require_quality_check && " · Quality gate"}
                   {step.start_after && ` · After ${step.start_after} observes`}
                   {step.fallback_for && ` · Fallback for ${step.fallback_for}`}
                   {step.cancel_if_observed &&
@@ -82,6 +141,89 @@ const Campaigns = ({ eventId }: { eventId: number }) => {
                 {step.message && (
                   <Typography variant="caption">{step.message}</Typography>
                 )}
+                {campaign.can_manage &&
+                  campaign.state === "active" &&
+                  !campaign.stopped_at &&
+                  step.state === "awaiting_approval" && (
+                    <Stack direction="row" spacing={1}>
+                      <Button
+                        size="small"
+                        disabled={isLoading}
+                        onClick={() =>
+                          submitDecision(campaign.id, "approve_step", {
+                            step: step.key,
+                          })
+                        }
+                      >
+                        Approve step
+                      </Button>
+                      <Button
+                        size="small"
+                        disabled={isLoading}
+                        onClick={() =>
+                          submitDecision(campaign.id, "reject_step", {
+                            step: step.key,
+                          })
+                        }
+                      >
+                        Reject step
+                      </Button>
+                    </Stack>
+                  )}
+                {campaign.can_manage &&
+                  campaign.mode === "rehearsal" &&
+                  campaign.state === "active" &&
+                  !campaign.stopped_at &&
+                  ["planned", "queued"].includes(step.state) && (
+                    <Stack direction="row" spacing={1}>
+                      <Button
+                        size="small"
+                        disabled={isLoading}
+                        onClick={() =>
+                          submitDecision(campaign.id, "simulate_execution", {
+                            step: step.key,
+                            outcome: "observed",
+                          })
+                        }
+                      >
+                        Simulate observed
+                      </Button>
+                      <Button
+                        size="small"
+                        disabled={isLoading}
+                        onClick={() =>
+                          submitDecision(campaign.id, "simulate_execution", {
+                            step: step.key,
+                            outcome: "failed",
+                          })
+                        }
+                      >
+                        Simulate failed
+                      </Button>
+                    </Stack>
+                  )}
+                {campaign.can_manage &&
+                  step.state === "observed" &&
+                  (step.require_quality_check ||
+                    step.quality_state === "pending") && (
+                    <Stack direction="row" spacing={1}>
+                      {(["pass", "warn", "fail"] as const).map((status) => (
+                        <Button
+                          key={status}
+                          size="small"
+                          disabled={isLoading}
+                          onClick={() =>
+                            submitDecision(campaign.id, "record_quality", {
+                              step: step.key,
+                              qualityStatus: status,
+                            })
+                          }
+                        >
+                          Quality: {status}
+                        </Button>
+                      ))}
+                    </Stack>
+                  )}
               </Stack>
             ))}
             {campaign.can_manage && !campaign.stopped_at && (
@@ -90,7 +232,11 @@ const Campaigns = ({ eventId }: { eventId: number }) => {
                   <Button
                     size="small"
                     disabled={isLoading}
-                    onClick={() => submitDecision(campaign.id, "approve")}
+                    onClick={() =>
+                      submitDecision(campaign.id, "approve", {
+                        dryRun: campaign.dry_run,
+                      })
+                    }
                   >
                     Approve campaign
                   </Button>

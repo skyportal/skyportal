@@ -17,11 +17,16 @@ class CampaignPlan(Base):
     group_id = sa.Column(sa.ForeignKey("groups.id", ondelete="CASCADE"), nullable=False)
     group = relationship("Group")
     trigger_type = sa.Column(sa.String, nullable=False)
+    mode = sa.Column(
+        sa.String, nullable=False, default="production", server_default="production"
+    )
     version = sa.Column(sa.Integer, nullable=False)
     enabled = sa.Column(sa.Boolean, nullable=False)
     definition = sa.Column(JSONB, nullable=False)
 
-    __table_args__ = (sa.UniqueConstraint("group_id", "trigger_type", "version"),)
+    __table_args__ = (
+        sa.UniqueConstraint("group_id", "trigger_type", "mode", "version"),
+    )
 
 
 class Campaign(Base):
@@ -45,6 +50,9 @@ class Campaign(Base):
         sa.ForeignKey("localizations.id", ondelete="SET NULL"), index=True
     )
     trigger_type = sa.Column(sa.String, nullable=False)
+    mode = sa.Column(
+        sa.String, nullable=False, default="production", server_default="production"
+    )
     activation = sa.Column(JSONB, nullable=False)
     state = sa.Column(sa.String, nullable=False, index=True, default="pending")
     approved_by_id = sa.Column(
@@ -60,7 +68,9 @@ class Campaign(Base):
         "CampaignStep", order_by="CampaignStep.id", passive_deletes=True
     )
 
-    __table_args__ = (sa.UniqueConstraint("event_id", "group_id", "trigger_type"),)
+    __table_args__ = (
+        sa.UniqueConstraint("event_id", "group_id", "trigger_type", "mode"),
+    )
 
 
 class CampaignStep(Base):
@@ -79,6 +89,17 @@ class CampaignStep(Base):
         sa.ForeignKey("observationplanrequests.id", ondelete="SET NULL"), unique=True
     )
     request = relationship("ObservationPlanRequest")
+    followup_request_id = sa.Column(
+        sa.ForeignKey("followuprequests.id", ondelete="SET NULL"), unique=True
+    )
+    followup_request = relationship("FollowupRequest")
+    quality_state = sa.Column(sa.String)
+    quality_report = sa.Column(JSONB)
+    approved_by_id = sa.Column(
+        sa.ForeignKey("users.id", ondelete="SET NULL"), index=True
+    )
+    approved_at = sa.Column(sa.DateTime)
+    approval_requested_at = sa.Column(sa.DateTime)
     evidence = sa.Column(JSONB)
     context = sa.Column(JSONB)
 
