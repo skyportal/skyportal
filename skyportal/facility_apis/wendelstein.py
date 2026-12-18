@@ -317,8 +317,29 @@ async def _reload(request, session):
             ),
             selectinload(FollowupRequest.obj),
             selectinload(FollowupRequest.transactions),
+            selectinload(FollowupRequest.requester),
         )
     )
+
+
+async def _latest_photometry(request, session):
+    """The latest detection in each filter the requester can see, newest first."""
+    from ..models import Photometry
+    from ..models.photometry import PHOT_DETECTION_THRESHOLD
+
+    if request.requester is None:
+        return []
+    points = await session.scalars(
+        Photometry.select(request.requester)
+        .where(
+            Photometry.obj_id == request.obj_id,
+            Photometry.flux > 0,
+            Photometry.snr > PHOT_DETECTION_THRESHOLD,
+        )
+        .distinct(Photometry.filter)
+        .order_by(Photometry.filter, Photometry.mjd.desc())
+    )
+    return sorted(points, key=lambda point: point.mjd, reverse=True)
 
 
 def _redmine(request):
@@ -400,11 +421,17 @@ def _filter_label(filt):
     return filt.removeprefix("sdss")
 
 
-def _issue_fields(request):
+def _issue_fields(request, photometry):
     """The issue as the observers write theirs."""
     payload = request.payload
     obj = request.obj
     name = payload.get("object_name") or request.obj_id
+    requester = request.requester
+    who = requester and (
+        f"{requester.first_name or ''} {requester.last_name or ''}".strip()
+        or requester.username
+    )
+    ra, dec = _sexagesimal(obj)
     comment = str(payload.get("comment") or "").strip()
     exposures = payload.get("exposures") or []
     lines = []
@@ -419,10 +446,21 @@ def _issue_fields(request):
         lines.append("")
     lines += [
         "Notes:",
-        f"* Requested through SkyPortal for {payload['start_date']} to"
-        f" {payload['end_date']} UT, priority {payload['priority']}",
+        f"* Requested{f' by {who}' if who else ''} through SkyPortal for"
+        f" {payload['start_date']} to {payload['end_date']} UT,"
+        f" priority {payload['priority']}",
         *[f"* {line}" for line in comment.splitlines() if line.strip()],
+        "",
+        "Coordinates:",
+        f"{ra} {dec}",
     ]
+    if photometry:
+        lines += ["", "Latest photometry:"]
+        lines += [
+            f"* {point.filter} {point.mag:.2f} ± {point.e_mag:.2f} mag,"
+            f" {Time(point.mjd, format='mjd').strftime('%Y-%m-%d %H:%M')} UT"
+            for point in photometry
+        ]
     exposure_lines = [
         f"* {_filter_label(e['filter'])}: {int(e['exposure_count'])}"
         f" x {_number(e['exposure_time'])} s"
@@ -499,7 +537,7 @@ async def _sync_issue(request, session):
     science_case = request.payload.get("science_case")
     project_id = science_case or altdata.get("project_id")
     issue_id, opened = _issue(request)
-    fields = _issue_fields(request)
+    fields = _issue_fields(request, await _latest_photometry(request, session))
 
     async with aiohttp.ClientSession() as http_session:
         joined = None
