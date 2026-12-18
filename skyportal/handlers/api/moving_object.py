@@ -615,7 +615,9 @@ class MovingObjectTrackMPCHandler(BaseHandler):
         summary: Preview a track's MPC submission
         description: |
           The MPC submissions already made for a track and, given a sharing
-          service, the ADES PSV it would be filed with now.
+          service, the ADES PSV it would be filed with now. Without one, the
+          only MPC sharing service that files from the survey's observatory,
+          if there is one.
         tags:
           - moving objects
         responses:
@@ -653,6 +655,21 @@ class MovingObjectTrackMPCHandler(BaseHandler):
                 ]
             }
             if query.sharing_service_id is None:
+                from ...utils.jpl_sbident import obscode_for_survey
+
+                observed_from = await obscode_for_survey(session, query.survey)
+                services = await session.scalars(
+                    SharingService.select(session.user_or_token).where(
+                        SharingService.enable_sharing_with_mpc.is_(True)
+                    )
+                )
+                matching = [
+                    s.id
+                    for s in services.unique().all()
+                    if (s.mpc_altdata or {}).get("observatory_code") == observed_from
+                ]
+                if len(matching) == 1:
+                    data["sharing_service_id"] = matching[0]
                 return self.success(data=data)
 
             sharing_service = await session.scalar(
