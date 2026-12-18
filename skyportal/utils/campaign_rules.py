@@ -60,6 +60,8 @@ class CampaignPlanInput(CampaignInput):
     group_id: int = Field(gt=0)
     enabled: bool = True
     trigger_type: Literal["gw"] = "gw"
+    mode: Literal["production", "rehearsal"] = "production"
+    dry_run: bool | None = None
     criteria: GwTriggerCriteria = Field(default_factory=GwTriggerCriteria)
     broker_filter_ids: list[Annotated[int, Field(gt=0)]] = Field(
         default_factory=list,
@@ -70,6 +72,12 @@ class CampaignPlanInput(CampaignInput):
 
     @model_validator(mode="after")
     def validate_steps(self):
+        if self.mode == "production":
+            if self.dry_run is True:
+                raise ValueError("Production plans cannot enable dry_run")
+            self.dry_run = False
+        elif self.dry_run is None:
+            self.dry_run = True
         if self.enabled and not self.steps:
             raise ValueError("An enabled plan requires at least one step")
         if (
@@ -105,11 +113,12 @@ class CampaignPlanInput(CampaignInput):
 
 
 class CampaignDecision(CampaignInput):
-    action: Literal["approve", "stop", "confirm_execution"]
+    action: Literal["approve", "stop", "confirm_execution", "simulate_execution"]
     step: str | None = None
     observation_ids: list[Annotated[int, Field(gt=0)]] = Field(
         default_factory=list, max_length=100
     )
+    outcome: Literal["observed", "failed"] = "observed"
 
 
 def finite_number(value):
