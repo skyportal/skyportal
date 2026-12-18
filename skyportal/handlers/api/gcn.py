@@ -3289,6 +3289,25 @@ def add_tiles_and_properties_and_contour(
         if parent_session is None:
             session.add(localization)
 
+        month = localization.dateobs.date().replace(day=1)
+        partition = f"localizationtiles_{month:%Y_%m}"
+        if (
+            month >= datetime.date(2023, 4, 1)
+            and session.scalar(sa.select(sa.func.to_regclass(partition))) is None
+        ):
+            session.execute(
+                sa.select(sa.func.pg_advisory_xact_lock(sa.func.hashtext(partition)))
+            )
+            next_month = (month + timedelta(days=32)).replace(day=1)
+            session.execute(
+                sa.text(
+                    f"CREATE TABLE IF NOT EXISTS {partition} PARTITION OF localizationtiles "
+                    f"FOR VALUES FROM ('{month}') TO ('{next_month}')"
+                )
+            )
+            # Releases the lock on localizationtiles before the COPY.
+            session.commit()
+
         # uniq/probdensity are deferred: a lazy load inside the COPY would hang the connection.
         tiles = zip(localization.uniq, localization.probdensity)
         now = utcnow_naive().isoformat()
