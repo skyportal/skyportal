@@ -1,5 +1,6 @@
 import Alert from "@mui/material/Alert";
 import Chip from "@mui/material/Chip";
+import Link from "@mui/material/Link";
 import Stack from "@mui/material/Stack";
 import Typography from "@mui/material/Typography";
 
@@ -60,6 +61,16 @@ const Campaigns = ({ eventId }: { eventId: number }) => {
     ) {
       return;
     }
+    if (
+      action === "publish" &&
+      !window.confirm(
+        options?.dryRun
+          ? "Publish this rehearsal campaign to the unauthenticated public pages? It will carry a rehearsal banner."
+          : "Publish this campaign to the unauthenticated public campaign and GCN event pages?",
+      )
+    ) {
+      return;
+    }
     const result = await decide({
       campaignId,
       action,
@@ -80,7 +91,11 @@ const Campaigns = ({ eventId }: { eventId: number }) => {
         <Typography variant="h6">Coordinated observing campaigns</Typography>
         {data.map((campaign) => (
           <Stack key={campaign.id} spacing={1}>
-            <Stack direction="row" spacing={1} sx={{ alignItems: "center" }}>
+            <Stack
+              direction="row"
+              spacing={1}
+              sx={{ alignItems: "center", flexWrap: "wrap" }}
+            >
               <Typography variant="subtitle1">
                 Group {campaign.group_id} · Plan version {campaign.plan_version}{" "}
                 · {showState(campaign.state)}
@@ -91,6 +106,29 @@ const Campaigns = ({ eventId }: { eventId: number }) => {
                   color="warning"
                   label={campaign.dry_run ? "Rehearsal (dry run)" : "Rehearsal"}
                 />
+              )}
+              {campaign.is_public && (
+                <Chip size="small" color="info" label="Public" />
+              )}
+              {campaign.public_url && (
+                <Link
+                  href={campaign.public_url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  variant="body2"
+                >
+                  Public campaign page
+                </Link>
+              )}
+              {campaign.public_event_url && (
+                <Link
+                  href={campaign.public_event_url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  variant="body2"
+                >
+                  Public event page
+                </Link>
               )}
             </Stack>
             {campaign.stop_reason && (
@@ -226,9 +264,61 @@ const Campaigns = ({ eventId }: { eventId: number }) => {
                   )}
               </Stack>
             ))}
-            {campaign.can_manage && !campaign.stopped_at && (
-              <Stack direction="row" spacing={1}>
-                {campaign.state === "pending" && (
+            {campaign.data_products.length > 0 && (
+              <Stack spacing={0.5}>
+                <Typography variant="subtitle2">
+                  Released data products
+                </Typography>
+                {campaign.data_products.map((product) => (
+                  <Stack
+                    key={product.id}
+                    direction="row"
+                    spacing={1}
+                    sx={{ alignItems: "center", flexWrap: "wrap" }}
+                  >
+                    <Typography variant="body2">
+                      <strong>{product.title}</strong>
+                      {product.archive_name && ` · ${product.archive_name}`}
+                      {product.instrument_name &&
+                        ` · ${product.instrument_name}`}
+                    </Typography>
+                    {product.url && (
+                      <Link
+                        href={product.url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        variant="body2"
+                      >
+                        Archive link
+                      </Link>
+                    )}
+                    {product.doi && product.doi_url && (
+                      <Link
+                        href={product.doi_url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        variant="body2"
+                      >
+                        DOI: {product.doi}
+                      </Link>
+                    )}
+                    {product.download_url && (
+                      <Link
+                        href={product.download_url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        variant="body2"
+                      >
+                        Quick-look ({product.attachment_name})
+                      </Link>
+                    )}
+                  </Stack>
+                ))}
+              </Stack>
+            )}
+            {campaign.can_manage && (
+              <Stack direction="row" spacing={1} sx={{ flexWrap: "wrap" }}>
+                {!campaign.stopped_at && campaign.state === "pending" && (
                   <Button
                     size="small"
                     disabled={isLoading}
@@ -241,15 +331,29 @@ const Campaigns = ({ eventId }: { eventId: number }) => {
                     Approve campaign
                   </Button>
                 )}
-                {["pending", "active"].includes(campaign.state) && (
-                  <Button
-                    size="small"
-                    disabled={isLoading}
-                    onClick={() => submitDecision(campaign.id, "stop")}
-                  >
-                    Stop campaign
-                  </Button>
-                )}
+                {!campaign.stopped_at &&
+                  ["pending", "active"].includes(campaign.state) && (
+                    <Button
+                      size="small"
+                      disabled={isLoading}
+                      onClick={() => submitDecision(campaign.id, "stop")}
+                    >
+                      Stop campaign
+                    </Button>
+                  )}
+                <Button
+                  size="small"
+                  disabled={isLoading}
+                  onClick={() =>
+                    submitDecision(
+                      campaign.id,
+                      campaign.is_public ? "unpublish" : "publish",
+                      { dryRun: campaign.dry_run },
+                    )
+                  }
+                >
+                  {campaign.is_public ? "Unpublish" : "Publish public page"}
+                </Button>
               </Stack>
             )}
           </Stack>

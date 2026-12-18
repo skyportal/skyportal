@@ -60,6 +60,7 @@ class BrokerResponse(BaseModel):
 
     id: int
     name: str | None = None
+    acknowledgment: str | None = None
     broker_classname: (
         Literal[
             "GENERICBROKER",
@@ -322,6 +323,10 @@ class BrokerPostBody(BaseModel):
         default=False,
         description="Make this the broker serving the source page's photometry.",
     )
+    acknowledgment: str | None = Field(
+        default=None,
+        description="Acknowledgment sentence for papers citing this broker.",
+    )
 
 
 class BrokerPatchBody(BaseModel):
@@ -330,6 +335,10 @@ class BrokerPatchBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     name: str | None = Field(default=None, description="Name of the broker connection.")
+    acknowledgment: str | None = Field(
+        default=None,
+        description="Acknowledgment sentence for papers citing this broker.",
+    )
     active: bool | None = Field(
         default=None, description="Whether the broker connection is active."
     )

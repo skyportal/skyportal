@@ -1,3 +1,6 @@
+import base64
+import binascii
+import os
 from datetime import timedelta
 
 import jsonschema
@@ -12,6 +15,7 @@ from ...models import (
     Allocation,
     Broker,
     Campaign,
+    CampaignDataProduct,
     CampaignPlan,
     CampaignStep,
     Filter,
@@ -29,7 +33,9 @@ from ...utils.campaign import (
 )
 from ...utils.campaign_counterpart import broker_counterpart
 from ...utils.campaign_rules import (
+    MAX_QUICKLOOK_BYTES,
     TERMINAL_STEPS,
+    CampaignDataProductInput,
     CampaignDecision,
     CampaignPlanInput,
     CampaignStepInput,
@@ -238,6 +244,32 @@ class CampaignPlanHandler(BaseHandler):
             return self.success(data=plan)
 
 
+def serialize_data_product(product, is_public=False):
+    return {
+        "id": product.id,
+        "campaign_id": product.campaign_id,
+        "step_id": product.step_id,
+        "step_key": product.step.key if product.step else None,
+        "instrument_id": product.instrument_id,
+        "instrument_name": product.instrument.name if product.instrument else None,
+        "product_type": product.product_type,
+        "title": product.title,
+        "url": product.url,
+        "doi": product.doi,
+        "doi_url": f"https://doi.org/{product.doi}" if product.doi else None,
+        "archive_name": product.archive_name,
+        "facility_credit": product.facility_credit,
+        "released_at": product.released_at.isoformat() if product.released_at else None,
+        "attachment_name": product.attachment_name,
+        "download_url": (
+            f"/public/campaigns/{product.campaign_id}/products/{product.id}/download"
+            if is_public and product.attachment_name
+            else None
+        ),
+        "meta": product.meta,
+    }
+
+
 class CampaignHandler(BaseHandler):
     @auth_or_token
     async def get(self, event_id: int):
@@ -255,10 +287,17 @@ class CampaignHandler(BaseHandler):
                 Campaign.select(session.user_or_token)
                 .where(Campaign.event_id == int(event_id))
                 .options(
+                    selectinload(Campaign.event),
                     selectinload(Campaign.plan),
                     selectinload(Campaign.steps).selectinload(CampaignStep.request),
                     selectinload(Campaign.steps).selectinload(
                         CampaignStep.followup_request
+                    ),
+                    selectinload(Campaign.data_products).selectinload(
+                        CampaignDataProduct.instrument
+                    ),
+                    selectinload(Campaign.data_products).selectinload(
+                        CampaignDataProduct.step
                     ),
                 )
             )
@@ -282,6 +321,22 @@ class CampaignHandler(BaseHandler):
                         "plan_version": campaign.plan.version,
                         "dry_run": is_dry_run(campaign),
                         "can_manage": campaign.group_id in admin_groups,
+                        "public_url": (
+                            f"/public/campaigns/{campaign.id}"
+                            if campaign.is_public
+                            else None
+                        ),
+                        "public_event_url": (
+                            f"/public/gcn/{campaign.event.dateobs.isoformat()}"
+                            if campaign.is_public and campaign.event
+                            else None
+                        ),
+                        "data_products": [
+                            serialize_data_product(
+                                product, is_public=campaign.is_public
+                            )
+                            for product in campaign.data_products
+                        ],
                         "steps": [
                             {
                                 **step.to_dict(),
@@ -411,6 +466,10 @@ class CampaignDecisionHandler(BaseHandler):
                 campaign.stopped_by_id = user_id
                 campaign.stopped_at = now
                 campaign.stop_reason = "Stopped by an operator"
+            elif body.action == "publish":
+                campaign.is_public = True
+            elif body.action == "unpublish":
+                campaign.is_public = False
             elif body.action in {"approve_step", "reject_step"}:
                 if campaign.state != "active" or campaign.stopped_at:
                     return self.error(
@@ -587,4 +646,184 @@ class CampaignDecisionHandler(BaseHandler):
                             step.quality_state = "pending"
 
             await session.commit()
-            return self.success(data={"id": campaign.id, "state": campaign.state})
+            return self.success(
+                data={
+                    "id": campaign.id,
+                    "state": campaign.state,
+                    "is_public": campaign.is_public,
+                }
+            )
+
+
+class CampaignDataProductHandler(BaseHandler):
+    @auth_or_token
+    async def get(self, campaign_id: int, product_id: int = None):
+        """
+        ---
+        summary: List released data products linked to a campaign
+        tags:
+          - gcn events
+        responses:
+          200:
+            description: Campaign data products and DOI links
+        """
+        async with self.AsyncSession() as session:
+            campaign = await session.scalar(
+                Campaign.select(session.user_or_token)
+                .where(Campaign.id == int(campaign_id))
+                .options(
+                    selectinload(Campaign.data_products).selectinload(
+                        CampaignDataProduct.instrument
+                    ),
+                    selectinload(Campaign.data_products).selectinload(
+                        CampaignDataProduct.step
+                    ),
+                )
+            )
+            if campaign is None:
+                return self.error("Campaign not found", status=404)
+            products = campaign.data_products
+            if product_id is not None:
+                pid = int(str(product_id).lstrip("/"))
+                product = next((p for p in products if p.id == pid), None)
+                if product is None:
+                    return self.error("Data product not found", status=404)
+                return self.success(
+                    data=serialize_data_product(product, is_public=campaign.is_public)
+                )
+            return self.success(
+                data=[
+                    serialize_data_product(product, is_public=campaign.is_public)
+                    for product in products
+                ]
+            )
+
+    @permissions([MANAGE])
+    async def post(
+        self,
+        campaign_id: int,
+        product_id: int = None,
+        *,
+        body: CampaignDataProductInput = None,
+    ):
+        """
+        ---
+        summary: Register a released archive link, DOI, or quick-look product for a campaign
+        tags:
+          - gcn events
+        responses:
+          200:
+            description: Saved campaign data product
+        """
+        body = self.parse_body(CampaignDataProductInput)
+        async with self.AsyncSession() as session:
+            actor = session.user_or_token
+            campaign = await session.scalar(
+                Campaign.select(actor)
+                .where(Campaign.id == int(campaign_id))
+                .options(selectinload(Campaign.steps))
+            )
+            if campaign is None:
+                return self.error("Campaign not found", status=404)
+            group_id = await session.scalar(
+                Group.select(actor, mode="update").where(Group.id == campaign.group_id)
+            )
+            if group_id is None:
+                return self.error("Group admin access required", status=403)
+
+            step_obj = None
+            if body.step_key is not None:
+                step_obj = next(
+                    (s for s in campaign.steps if s.key == body.step_key), None
+                )
+                if step_obj is None:
+                    return self.error(f"Unknown campaign step {body.step_key}")
+
+            instrument_obj = None
+            if body.instrument_id is not None:
+                instrument_obj = await session.scalar(
+                    Instrument.select(actor).where(Instrument.id == body.instrument_id)
+                )
+                if instrument_obj is None:
+                    return self.error("Instrument not found", status=404)
+
+            attachment_bytes = None
+            attachment_name = None
+            if body.attachment_base64 is not None:
+                try:
+                    attachment_bytes = base64.b64decode(
+                        body.attachment_base64, validate=True
+                    )
+                except (binascii.Error, ValueError):
+                    return self.error("Invalid base64 attachment payload")
+                if len(attachment_bytes) > MAX_QUICKLOOK_BYTES:
+                    return self.error("Quick-look attachment exceeds 10 MB limit")
+                attachment_name = os.path.basename(body.attachment_name or "quicklook")
+
+            user_id = UserAccessControl.user_id_from_user_or_token(actor)
+            released_at = (
+                body.released_at.replace(tzinfo=None)
+                if body.released_at is not None
+                else utcnow_naive()
+            )
+            product = CampaignDataProduct(
+                campaign_id=campaign.id,
+                step_id=step_obj.id if step_obj else None,
+                instrument_id=instrument_obj.id if instrument_obj else None,
+                product_type=body.product_type,
+                title=body.title,
+                url=body.url,
+                doi=body.doi,
+                archive_name=body.archive_name,
+                facility_credit=body.facility_credit,
+                released_at=released_at,
+                attachment_name=attachment_name,
+                attachment_bytes=attachment_bytes,
+                meta=body.meta,
+                created_by_id=user_id,
+            )
+            session.add(product)
+            await session.commit()
+            product.step = step_obj
+            product.instrument = instrument_obj
+            return self.success(
+                data=serialize_data_product(product, is_public=campaign.is_public)
+            )
+
+    @permissions([MANAGE])
+    async def delete(self, campaign_id: int, product_id: int = None):
+        """
+        ---
+        summary: Remove a data product link from a campaign
+        tags:
+          - gcn events
+        responses:
+          200:
+            description: Deleted product ID
+        """
+        if product_id is None:
+            return self.error("product_id is required")
+        pid = int(str(product_id).lstrip("/"))
+        async with self.AsyncSession() as session:
+            actor = session.user_or_token
+            campaign = await session.scalar(
+                Campaign.select(actor).where(Campaign.id == int(campaign_id))
+            )
+            if campaign is None:
+                return self.error("Campaign not found", status=404)
+            group_id = await session.scalar(
+                Group.select(actor, mode="update").where(Group.id == campaign.group_id)
+            )
+            if group_id is None:
+                return self.error("Group admin access required", status=403)
+            product = await session.scalar(
+                sa.select(CampaignDataProduct).where(
+                    CampaignDataProduct.id == pid,
+                    CampaignDataProduct.campaign_id == campaign.id,
+                )
+            )
+            if product is None:
+                return self.error("Data product not found", status=404)
+            await session.delete(product)
+            await session.commit()
+            return self.success(data={"id": pid})

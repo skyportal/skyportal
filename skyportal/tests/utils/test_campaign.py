@@ -7,10 +7,12 @@ from pydantic import ValidationError
 
 from skyportal.utils import campaign as campaign_workflow
 from skyportal.utils.campaign_rules import (
+    CampaignDataProductInput,
     CampaignDecision,
     CampaignPlanInput,
     GwTriggerCriteria,
     matches_trigger,
+    normalize_doi,
 )
 from skyportal.utils.gw_campaign_trigger import (
     gw_notice_properties,
@@ -673,3 +675,67 @@ def test_followup_step_lifecycle_and_cancellation(monkeypatch):
     run2.steps[0].quality_report = {"source": "operator", "status": "pass"}
     campaign_workflow.advance_campaign(None, run2, now)
     assert run2.state == "closed"
+
+
+def test_auto_publish_and_publish_decisions():
+    with pytest.raises(ValidationError, match="auto_publish"):
+        CampaignPlanInput(
+            group_id=1,
+            mode="rehearsal",
+            auto_publish=True,
+            steps=[step("search")],
+        )
+
+    plan = CampaignPlanInput(
+        group_id=1,
+        mode="production",
+        auto_publish=True,
+        steps=[step("search")],
+    )
+    assert plan.auto_publish is True
+    assert CampaignDecision(action="publish").action == "publish"
+    assert CampaignDecision(action="unpublish").action == "unpublish"
+
+
+def test_campaign_data_product_validation_and_doi_normalization():
+    assert (
+        normalize_doi("https://doi.org/10.5281/zenodo.123456")
+        == "10.5281/zenodo.123456"
+    )
+    assert (
+        normalize_doi("http://dx.doi.org/10.17909/T9-ABCD-EF12")
+        == "10.17909/T9-ABCD-EF12"
+    )
+    assert normalize_doi("doi:10.26131/IRSA539") == "10.26131/IRSA539"
+    assert normalize_doi("   ") is None
+    with pytest.raises(ValueError, match="DOI"):
+        normalize_doi("not-a-doi")
+
+    prod = CampaignDataProductInput(
+        title="MAST HLSP cutout mosaic",
+        product_type="archive_link",
+        url="https://archive.stsci.edu/hlsp/example",
+        doi="https://doi.org/10.17909/example-1",
+        archive_name="MAST",
+    )
+    assert prod.doi == "10.17909/example-1"
+
+    with pytest.raises(ValidationError, match="http"):
+        CampaignDataProductInput(
+            title="Bad URL",
+            url="ftp://archive.example.org/file.fits",
+        )
+    with pytest.raises(ValidationError, match="url or doi"):
+        CampaignDataProductInput(title="Empty link", product_type="archive_link")
+    with pytest.raises(ValidationError, match="attachment"):
+        CampaignDataProductInput(
+            title="Missing quicklook bytes",
+            product_type="quicklook_hosted",
+        )
+    ql = CampaignDataProductInput(
+        title="Quick-look spectrum PNG",
+        product_type="quicklook_hosted",
+        attachment_name="spec.png",
+        attachment_base64="iVBORw0KGgo=",
+    )
+    assert ql.attachment_name == "spec.png"
