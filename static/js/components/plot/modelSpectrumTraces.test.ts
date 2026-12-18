@@ -226,6 +226,18 @@ describe("buildModelSpectrumTraces raw flux", () => {
     });
     expect(seen).toEqual([7]);
   });
+
+  it("transforms plotted y while preserving true model flux in customdata hover", () => {
+    const [t] = buildModelSpectrumTraces(
+      [fit()],
+      colorOf,
+      undefined,
+      (y) => y * 2,
+    );
+    expect(t.y).toEqual([1, 2, 3, null]);
+    expect(t.customdata).toEqual([0.5, 1.0, 1.5, null]);
+    expect(t.hovertemplate).toContain("%{customdata:.3f}");
+  });
 });
 
 describe("fluxAxisTitle", () => {
@@ -247,5 +259,17 @@ describe("fluxAxisTitle", () => {
     expect(fluxAxisTitle(spectra("Jy", "AB"), true)).toBe("Flux");
     expect(fluxAxisTitle(spectra(undefined), true)).toBe("Flux");
     expect(fluxAxisTitle([], true)).toBe("Flux");
+  });
+
+  it("labels symlog axes with or without shared units", () => {
+    expect(fluxAxisTitle(spectra("Jy", "Jy"), false, true)).toBe(
+      "Flux (symlog)",
+    );
+    expect(fluxAxisTitle(spectra("Jy", "Jy"), true, true)).toBe(
+      "Flux (Jy, symlog)",
+    );
+    expect(fluxAxisTitle(spectra("Jy", "AB"), true, true)).toBe(
+      "Flux (symlog)",
+    );
   });
 });

@@ -99,11 +99,16 @@ export const medianAbs = (ys: number[]): number => {
 
 // Y-axis title of the spectrum plot: raw fluxes carry their units when all the
 // plotted spectra share them.
-export const fluxAxisTitle = (spectra: any[], raw: boolean): string => {
-  if (!raw) return "Flux";
-  const units = new Set(spectra.map((s) => s.units || ""));
-  const [only] = units;
-  return units.size === 1 && only ? `Flux (${only})` : "Flux";
+export const fluxAxisTitle = (
+  spectra: any[],
+  raw: boolean,
+  symlog = false,
+): string => {
+  const units = raw ? new Set(spectra.map((s) => s.units || "")) : null;
+  const only = units && units.size === 1 ? [...units][0] : "";
+  if (only && symlog) return `Flux (${only}, symlog)`;
+  if (only) return `Flux (${only})`;
+  return symlog ? "Flux (symlog)" : "Flux";
 };
 
 // Build a Plotly line trace per model fit to overlay a best-fit template spectrum
@@ -116,6 +121,8 @@ export function buildModelSpectrumTraces(
   // Raw-flux mode: the flux that the model's normalized median is scaled back
   // to, so it sits on the spectrum it was fitted against.
   scaleOf?: (fit: ModelSpectrumFit) => number,
+  // Symlog mode: maps flux into display coordinates while hover keeps true flux.
+  yTransform?: (y: number) => number,
 ): any[] {
   if (!Array.isArray(fits)) return [];
   const traces: any[] = [];
@@ -129,16 +136,21 @@ export function buildModelSpectrumTraces(
     const ys = ysRaw.map((y) =>
       Number.isFinite(y) ? (y / norm) * scale : null,
     );
+    const plottedY = yTransform
+      ? ys.map((y) => (y === null ? null : yTransform(y)))
+      : ys;
     const title = fit.label ? `Fit: ${fit.label}` : "Model spectrum";
     // Classification headline is constant across the trace, so bake it into the hover.
     const summaryLine = fit.summary ? `${fit.summary}<br>` : "";
+    const fluxFormat = scaleOf ? ".4g" : ".3f";
     traces.push({
       mode: "lines",
       type: "scatter",
       dataType: "ModelSpectrum",
       modelId: fit.id ?? fi,
       x: xs,
-      y: ys,
+      y: plottedY,
+      ...(yTransform ? { customdata: ys } : {}),
       name: title,
       legendgroup: `modelspectrum-${fit.id ?? fi}`,
       // The fit picker below the plot is the legend; a long fit name here
@@ -150,7 +162,7 @@ export function buildModelSpectrumTraces(
         dash: fit.dash || "solid",
       },
       hoverlabel: { align: "left" },
-      hovertemplate: `<b>${title}</b><br>${summaryLine}%{x:.1f} &#8491;<br>model flux %{y:${scaleOf ? ".4g" : ".3f"}}<extra></extra>`,
+      hovertemplate: `<b>${title}</b><br>${summaryLine}%{x:.1f} &#8491;<br>model flux %{${yTransform ? "customdata" : "y"}:${fluxFormat}}<extra></extra>`,
       visible: true,
     });
   });
