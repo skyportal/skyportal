@@ -89,6 +89,17 @@ class CampaignStep(Base):
         sa.ForeignKey("observationplanrequests.id", ondelete="SET NULL"), unique=True
     )
     request = relationship("ObservationPlanRequest")
+    followup_request_id = sa.Column(
+        sa.ForeignKey("followuprequests.id", ondelete="SET NULL"), unique=True
+    )
+    followup_request = relationship("FollowupRequest")
+    quality_state = sa.Column(sa.String)
+    quality_report = sa.Column(JSONB)
+    approved_by_id = sa.Column(
+        sa.ForeignKey("users.id", ondelete="SET NULL"), index=True
+    )
+    approved_at = sa.Column(sa.DateTime)
+    approval_requested_at = sa.Column(sa.DateTime)
     evidence = sa.Column(JSONB)
     context = sa.Column(JSONB)
 

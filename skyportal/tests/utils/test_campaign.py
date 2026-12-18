@@ -110,9 +110,30 @@ def campaign(
     )
 
 
-def row(key, request=None, state="waiting"):
+def row(
+    key,
+    request=None,
+    state="waiting",
+    *,
+    followup_request=None,
+    quality_state=None,
+    quality_report=None,
+    approved_at=None,
+    approval_requested_at=None,
+):
     return SimpleNamespace(
-        id=1, key=key, state=state, request=request, evidence=None, context=None
+        id=1,
+        key=key,
+        state=state,
+        message=None,
+        request=request,
+        followup_request=followup_request,
+        quality_state=quality_state,
+        quality_report=quality_report,
+        approved_at=approved_at,
+        approval_requested_at=approval_requested_at,
+        evidence=None,
+        context=None,
     )
 
 
@@ -389,3 +410,266 @@ def test_live_rehearsal_still_dispatches_to_facility(monkeypatch):
 
     assert campaign_workflow.advance_campaign(None, run, now) == ("send", 1, 11)
     assert run.steps[0].state == "sending"
+
+
+def test_followup_step_and_approval_rule_validation():
+    with pytest.raises(ValidationError, match="counterpart"):
+        CampaignPlanInput(
+            group_id=1,
+            broker_filter_ids=[7],
+            steps=[step("swift", request_kind="followup")],
+        )
+    with pytest.raises(ValidationError, match="min_observed_fraction"):
+        CampaignPlanInput(
+            group_id=1,
+            broker_filter_ids=[7],
+            steps=[
+                step(
+                    "swift",
+                    request_kind="followup",
+                    counterpart="confirmed",
+                    min_observed_fraction=0.5,
+                )
+            ],
+        )
+    with pytest.raises(ValidationError, match="require_approval"):
+        CampaignPlanInput(
+            group_id=1,
+            steps=[
+                step(
+                    "prompt",
+                    phase="prompt",
+                    start=0,
+                    end=60,
+                    approval_timeout_minutes=15,
+                )
+            ],
+        )
+    with pytest.raises(ValidationError, match="accepted_quality"):
+        CampaignPlanInput(
+            group_id=1,
+            steps=[
+                step(
+                    "search",
+                    require_quality_check=True,
+                    accepted_quality=[],
+                )
+            ],
+        )
+
+    # Point-target follow-up steps do not require gwemopt tiling.
+    plan = CampaignPlanInput(
+        group_id=1,
+        broker_filter_ids=[7],
+        steps=[
+            step(
+                "swift",
+                request_kind="followup",
+                counterpart="confirmed",
+                check_observability=True,
+                require_approval=True,
+                approval_timeout_minutes=20,
+                require_quality_check=True,
+            )
+        ],
+    )
+    assert plan.steps[0].request_kind == "followup"
+    assert plan.steps[0].require_approval
+    assert plan.steps[0].require_quality_check
+
+
+def test_quality_gate_holds_dependent_and_cancel_until_quality_passes(monkeypatch):
+    primary_req = queued_request()
+    backup_req = queued_request()
+    run = campaign(
+        [
+            row("primary", primary_req, "queued"),
+            row("redundant", backup_req, "queued"),
+            row("followup"),
+        ],
+        [
+            step("primary", require_quality_check=True),
+            step("redundant", cancel_if_observed="primary"),
+            step("followup", start=60, end=180, start_after="primary"),
+        ],
+    )
+    monkeypatch.setattr(campaign_workflow, "approved_operator", lambda *_: object())
+    monkeypatch.setattr(
+        campaign_workflow,
+        "observation_evidence",
+        lambda _, req: (
+            [{"observation_id": 5, "field_id": 2}] if req is primary_req else []
+        ),
+    )
+    from contextlib import nullcontext
+
+    session = SimpleNamespace(begin_nested=nullcontext)
+    monkeypatch.setattr(
+        campaign_workflow,
+        "create_step_request",
+        lambda _, camp, step_row, *args: setattr(step_row, "state", "planning"),
+    )
+    now = run.event.dateobs + timedelta(minutes=90)
+
+    # Execution confirmed, but quality is still pending -> do not cancel or start dependent.
+    assert campaign_workflow.advance_campaign(None, run, now) is None
+    assert run.steps[0].state == "observed"
+    assert run.steps[0].quality_state == "pending"
+    assert run.steps[1].state == "queued"
+    assert run.steps[2].state == "waiting"
+
+    # Once quick-look quality passes, cancel redundant and start dependent step.
+    run.steps[0].quality_state = "pass"
+    run.steps[0].quality_report = {"source": "operator", "status": "pass"}
+    assert campaign_workflow.advance_campaign(session, run, now) == ("cancel", 1, 3)
+    assert run.steps[1].state == "canceling"
+    assert run.steps[2].state == "planning"
+
+
+def test_quality_failure_releases_fallback_and_skips_dependent(monkeypatch):
+    run = campaign(
+        [
+            row(
+                "primary",
+                queued_request(),
+                "observed",
+                quality_state="fail",
+                quality_report={"source": "operator", "status": "fail"},
+            ),
+            row("dependent"),
+            row("backup"),
+        ],
+        [
+            step("primary", require_quality_check=True),
+            step("dependent", start_after="primary"),
+            step("backup", fallback_for="primary"),
+        ],
+    )
+    monkeypatch.setattr(campaign_workflow, "approved_operator", lambda *_: object())
+    monkeypatch.setattr(
+        campaign_workflow,
+        "create_step_request",
+        lambda _, camp, step_row, *args: setattr(step_row, "state", "planning"),
+    )
+    from contextlib import nullcontext
+
+    session = SimpleNamespace(begin_nested=nullcontext)
+    now = run.event.dateobs + timedelta(minutes=90)
+
+    campaign_workflow.advance_campaign(session, run, now)
+    assert run.steps[1].state == "skipped"
+    assert run.steps[2].state == "planning"
+
+
+def test_per_step_approval_pauses_and_times_out_to_fallback(monkeypatch):
+    run = campaign(
+        [row("interrupt"), row("backup")],
+        [
+            step(
+                "interrupt",
+                phase="prompt",
+                start=0,
+                end=60,
+                require_approval=True,
+                approval_timeout_minutes=10,
+            ),
+            step("backup", phase="prompt", start=0, end=60, fallback_for="interrupt"),
+        ],
+    )
+    monkeypatch.setattr(campaign_workflow, "approved_operator", lambda *_: object())
+    monkeypatch.setattr(
+        campaign_workflow,
+        "create_step_request",
+        lambda _, camp, step_row, *args: setattr(step_row, "state", "planning"),
+    )
+    from contextlib import nullcontext
+
+    session = SimpleNamespace(begin_nested=nullcontext)
+    t0 = run.event.dateobs + timedelta(minutes=5)
+
+    # First tick moves interruptive step to awaiting_approval; backup waits.
+    campaign_workflow.advance_campaign(session, run, t0)
+    assert run.steps[0].state == "awaiting_approval"
+    assert run.steps[0].approval_requested_at == t0
+    assert run.steps[1].state == "waiting"
+
+    # Before timeout, still awaiting approval.
+    campaign_workflow.advance_campaign(session, run, t0 + timedelta(minutes=9))
+    assert run.steps[0].state == "awaiting_approval"
+    assert run.steps[1].state == "waiting"
+
+    # At timeout, interrupt expires and backup releases on the same pass.
+    campaign_workflow.advance_campaign(session, run, t0 + timedelta(minutes=10))
+    assert run.steps[0].state == "expired"
+    assert "timed out" in run.steps[0].message.lower()
+    assert run.steps[1].state == "planning"
+
+
+def test_followup_step_lifecycle_and_cancellation(monkeypatch):
+    api = SimpleNamespace(implements=lambda: {"submit": True, "delete": True})
+    inst = SimpleNamespace(api_class=api, api_classname="SWIFTAPI")
+    followup_req = SimpleNamespace(
+        id=42,
+        status="submitted",
+        allocation=SimpleNamespace(instrument=inst),
+    )
+    run = campaign(
+        [
+            row("primary", queued_request(), "queued"),
+            row("swift", followup_request=followup_req, state="queued"),
+        ],
+        [
+            step("primary"),
+            step(
+                "swift",
+                request_kind="followup",
+                counterpart="confirmed",
+                cancel_if_observed="primary",
+            ),
+        ],
+    )
+    run.plan.definition["broker_filter_ids"] = [7]
+    monkeypatch.setattr(campaign_workflow, "approved_operator", lambda *_: object())
+    monkeypatch.setattr(
+        campaign_workflow,
+        "observation_evidence",
+        lambda _, req: [{"observation_id": 9, "field_id": 1}],
+    )
+    now = run.event.dateobs + timedelta(minutes=90)
+
+    assert campaign_workflow.advance_campaign(None, run, now) == (
+        "cancel_followup",
+        1,
+        42,
+    )
+    assert run.steps[1].state == "canceling"
+
+    # When a follow-up request completes, it marks the step observed and awaits quality.
+    followup_req2 = SimpleNamespace(
+        id=43,
+        status="Result posted as comment",
+        allocation=SimpleNamespace(instrument=inst),
+    )
+    run2 = campaign(
+        [row("swift", followup_request=followup_req2, state="queued")],
+        [
+            step(
+                "swift",
+                request_kind="followup",
+                counterpart="confirmed",
+                require_quality_check=True,
+            )
+        ],
+    )
+    run2.plan.definition["broker_filter_ids"] = [7]
+    campaign_workflow.advance_campaign(None, run2, now)
+    assert run2.steps[0].state == "observed"
+    assert run2.steps[0].quality_state == "pending"
+    assert run2.steps[0].evidence["followup_request_id"] == 43
+    assert run2.state == "active"
+
+    # Once quality passes, campaign closes.
+    run2.steps[0].quality_state = "pass"
+    run2.steps[0].quality_report = {"source": "operator", "status": "pass"}
+    campaign_workflow.advance_campaign(None, run2, now)
+    assert run2.state == "closed"
