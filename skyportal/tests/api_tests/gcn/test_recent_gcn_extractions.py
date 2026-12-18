@@ -57,19 +57,21 @@ def test_recent_events_still_load_with_the_activity_join(
     ), f"event with an extraction missing from {sorted(dateobs)[:3]}"
 
 
-def test_recent_events_and_extractions_filter_by_gcn_tags(user):
+def test_recent_events_and_extractions_filter_by_gcn_tags(user, public_group):
     """recentGcnEvents tag keep/remove preferences filter both events and extractions."""
     now = datetime.now(UTC).replace(tzinfo=None, microsecond=0)
-    ep_dateobs = now + timedelta(days=1)
-    fermi_dateobs = now + timedelta(days=1, seconds=-10)
+    ep_dateobs = now + timedelta(days=30)
+    fermi_dateobs = now + timedelta(days=30, seconds=-10)
     suffix = uuid.uuid4().hex[:8]
     ep_tag = f"Einstein Probe {suffix}"
     fermi_tag = f"Fermi {suffix}"
 
     session = DBSession()
     orig_prefs = session.scalar(sa.select(User.preferences).where(User.id == user.id))
-    ep_event = GcnEvent(dateobs=ep_dateobs, sent_by_id=user.id)
-    fermi_event = GcnEvent(dateobs=fermi_dateobs, sent_by_id=user.id)
+    ep_event = GcnEvent(dateobs=ep_dateobs, sent_by_id=user.id, groups=[public_group])
+    fermi_event = GcnEvent(
+        dateobs=fermi_dateobs, sent_by_id=user.id, groups=[public_group]
+    )
     session.add_all([ep_event, fermi_event])
     session.flush()
     session.add_all(
