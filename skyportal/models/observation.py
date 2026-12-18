@@ -2,6 +2,7 @@ __all__ = ["ExecutedObservation", "QueuedObservation"]
 
 
 import sqlalchemy as sa
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import relationship
 
 from baselayer.app.models import Base
@@ -63,6 +64,18 @@ class ExecutedObservation(Base):
         sa.ARRAY(sa.Integer),
         nullable=True,
         comment="ZTF readout quadrants (rcid 0-63) processed successfully",
+    )
+
+    quality_status = sa.Column(
+        sa.String,
+        nullable=True,
+        doc="Quick-look pipeline quality status (pass, warn, fail)",
+    )
+
+    quality_flags = sa.Column(
+        JSONB,
+        nullable=True,
+        doc="Structured quick-look quality flags and pipeline metadata",
     )
 
 

@@ -5,7 +5,7 @@ import time
 import urllib
 from collections import defaultdict
 from io import StringIO
-from typing import Annotated
+from typing import Annotated, Literal
 
 import arrow
 import astropy.units as u
@@ -17,7 +17,7 @@ import sqlalchemy as sa
 from astropy.coordinates import SkyCoord
 from astropy.time import Time, TimeDelta
 from marshmallow.exceptions import ValidationError
-from pydantic import Field
+from pydantic import BaseModel, ConfigDict, Field
 from regions import Regions
 from skyportal_py_models.observations import (
     MAX_OBSERVATIONS,
@@ -301,13 +301,17 @@ def add_observations(instrument_id, obstable, *, atomic=False):
                             observation_id=int(row["observation_id"]),
                             instrument_field_id=int(id_mapper[row["field_id"]]),
                             obstime=obstime.datetime,
-                            airmass=float(row["airmass"])
-                            if np.isfinite(row["airmass"])
-                            else None,
+                            airmass=(
+                                float(row["airmass"])
+                                if np.isfinite(row["airmass"])
+                                else None
+                            ),
                             seeing=row.get("seeing", None),
-                            limmag=float(row["limmag"])
-                            if pd.notna(row.get("limmag"))
-                            else None,
+                            limmag=(
+                                float(row["limmag"])
+                                if pd.notna(row.get("limmag"))
+                                else None
+                            ),
                             exposure_time=int(row["exposure_time"]),
                             filt=row["filter"],
                             processed_fraction=float(row["processed_fraction"]),
@@ -1010,9 +1014,11 @@ async def get_observations(
                 **data,
                 "probability": intprob,
                 "area": intarea * (180.0 / np.pi) ** 2,  # sq. degrees
-                "min_observations_per_field": min_observations_per_field
-                if min_observations_per_field is not None
-                else 1,
+                "min_observations_per_field": (
+                    min_observations_per_field
+                    if min_observations_per_field is not None
+                    else 1
+                ),
             }
     return data
 
@@ -2386,3 +2392,53 @@ class ObservationSimSurveyPlotHandler(BaseHandler):
             data = io.BytesIO(rez["data"])
 
             await self.send_file(data, filename, output_type=output_format)
+
+
+class ObservationQualityInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    instrument_id: int = Field(gt=0)
+    observation_ids: list[Annotated[int, Field(gt=0)]] = Field(
+        min_length=1, max_length=500
+    )
+    quality_status: Literal["pass", "warn", "fail"]
+    quality_flags: dict | None = None
+
+
+class ObservationQualityHandler(BaseHandler):
+    @permissions(["Upload data"])
+    async def post(self, *, body: ObservationQualityInput = None):
+        """
+        ---
+        summary: Record quick-look quality flags for executed observations
+        tags:
+          - observations
+        responses:
+          200:
+            description: Updated observation count
+        """
+        body = self.parse_body(ObservationQualityInput)
+        async with self.AsyncSession() as session:
+            rows = (
+                await session.scalars(
+                    ExecutedObservation.select(
+                        session.user_or_token, mode="update"
+                    ).where(
+                        ExecutedObservation.instrument_id == body.instrument_id,
+                        ExecutedObservation.observation_id.in_(body.observation_ids),
+                    )
+                )
+            ).all()
+            if not rows:
+                return self.error("No matching executed observations found", status=404)
+            for obs in rows:
+                obs.quality_status = body.quality_status
+                if body.quality_flags is not None:
+                    obs.quality_flags = body.quality_flags
+            await session.commit()
+            return self.success(
+                data={
+                    "updated": len(rows),
+                    "quality_status": body.quality_status,
+                }
+            )
