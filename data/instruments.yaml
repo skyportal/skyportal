@@ -1138,6 +1138,7 @@
   telescope_id: =Fraunhofer
   filters: ["sdssg", "sdssr", "sdssi", "sdssz"]
   api_classname: WENDELSTEINAPI
+  tns_id: 314
 - name: Wendelstein QHY600
   type: imager
   band: Optical
