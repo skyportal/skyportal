@@ -377,6 +377,7 @@ def _fake_explorer(monkeypatch, tmp_path):
     monkeypatch.setattr(explorer_cache, "build_source_explorer_dataset", build)
     monkeypatch.setattr(explorer_cache, "accessible_group_ids_async", accessible_groups)
     monkeypatch.setattr(explorer_cache, "AsyncVerifiedSession", background_session)
+    monkeypatch.setattr(explorer_cache, "_rebuilds", {})
     return builds, access
 
 
@@ -406,10 +407,20 @@ def test_explorer_cache_serves_stale_dataset_while_rebuilding(monkeypatch, tmp_p
     first = asyncio.run(_get(user))
     monkeypatch.setattr(explorer_cache, "REBUILD_AFTER", timedelta(0))
 
+    # Holds the background rebuild until both stale requests have returned.
+    release = asyncio.Event()
+    build = explorer_cache.build_source_explorer_dataset
+
+    async def held_build(*args):
+        await release.wait()
+        return await build(*args)
+
+    monkeypatch.setattr(explorer_cache, "build_source_explorer_dataset", held_build)
+
     async def stale_then_rebuilt():
         stale = [await _get(user), await _get(user)]
-        assert len(builds) == 1
         assert len(explorer_cache._rebuilds) == 1
+        release.set()
         await asyncio.gather(*explorer_cache._rebuilds.values())
         monkeypatch.setattr(explorer_cache, "REBUILD_AFTER", timedelta(minutes=5))
         return stale, await _get(user)
