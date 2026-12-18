@@ -145,6 +145,7 @@ const TrackMPCSubmit = ({
   const active = preview?.submissions.find((s) =>
     ACTIVE_STATUSES.includes(s.mpc_status ?? ""),
   );
+  const submitLabel = active ? "Already submitted" : `Submit as ${draft ?? ""}`;
 
   const onSubmit = async () => {
     if (serviceId === "") return;
@@ -343,11 +344,7 @@ const TrackMPCSubmit = ({
                 (doubts.length > 0 && !submitAnyway)
               }
             >
-              {submitting ? (
-                <CircularProgress size="0.9rem" />
-              ) : (
-                `Submit as ${draft ?? ""}`
-              )}
+              {submitting ? <CircularProgress size="0.9rem" /> : submitLabel}
             </Button>
           )}
         </DialogActions>
