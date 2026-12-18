@@ -307,6 +307,7 @@ from skyportal.handlers.api import (
     ThumbnailHandler,
     ThumbnailPathHandler,
     TNSClassificationsHandler,
+    TNSValuesHandler,
     TopicFeedHandler,
     TopicHandler,
     TopicSourceHandler,
@@ -892,6 +893,7 @@ skyportal_handlers = [
         SharingServiceSubmissionHandler,
     ),
     (r"/api/sharing_service/tns_classifications", TNSClassificationsHandler),
+    (r"/api/sharing_service/tns_values", TNSValuesHandler),
     (r"/api/sharing_service/publication_reports", PublicationReportsHandler),
     (
         r"/api/sharing_service(/[0-9]+)/coauthor(/[0-9]+)?",

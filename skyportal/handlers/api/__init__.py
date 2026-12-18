@@ -298,6 +298,7 @@ from .sharing_service.sharing_service_submission import (
     SharingServiceSubmissionHandler,
 )
 from .sharing_service.tns_classifications import TNSClassificationsHandler
+from .sharing_service.tns_values import TNSValuesHandler
 from .shift import ShiftHandler, ShiftSummary, ShiftUserHandler
 from .similarity import (
     MoreLikeThisHandler,

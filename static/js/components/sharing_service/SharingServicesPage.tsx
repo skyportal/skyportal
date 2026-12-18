@@ -43,6 +43,7 @@ import ExpandableCell from "../ExpandableCell";
 import { matchingTableSx } from "../source/AssociatedObjs";
 import {
   useGetSharingServicesQuery,
+  useGetTNSValuesQuery,
   useAddSharingServiceMutation,
   useEditSharingServiceMutation,
   useDeleteSharingServiceMutation,
@@ -787,6 +788,24 @@ const SharingServicesPage = () => {
   const { data: sharingServicesList = [] } = useGetSharingServicesQuery();
   const { data: instrumentList = [] } = useGetInstrumentsQuery();
   const { data: streams = [] } = useGetStreamsQuery();
+  const { data: tnsValues } = useGetTNSValuesQuery(undefined, {
+    skip: !manageDialogOpen || !enablePublishToTNS,
+  });
+  const tnsGroups = Object.entries(tnsValues?.groups ?? {})
+    .filter(([id]) => id !== "0")
+    .sort(([, a], [, b]) =>
+      a.localeCompare(b, undefined, { sensitivity: "base" }),
+    );
+  const currentTNSGroupId = String(
+    sharingServiceToManage?.tns_source_group_id ?? "",
+  );
+  if (
+    tnsGroups.length > 0 &&
+    currentTNSGroupId &&
+    !tnsValues?.groups?.[currentTNSGroupId]
+  ) {
+    tnsGroups.unshift([currentTNSGroupId, currentTNSGroupId]);
+  }
   const allowedInstrumentsForSharing = useGetConfigQuery().data?.[
     "allowedInstrumentsForSharing"
   ] as string[] | undefined;
@@ -976,7 +995,13 @@ const SharingServicesPage = () => {
           tns_bot_id: { type: "number", title: "TNS Bot ID" },
           tns_source_group_id: {
             type: "integer",
-            title: "TNS Reporting Group ID",
+            title:
+              tnsGroups.length > 0
+                ? "TNS Reporting Group"
+                : "TNS Reporting Group ID",
+            ...(tnsGroups.length > 0 && {
+              enum: tnsGroups.map(([id]) => Number(id)),
+            }),
           },
           tns_api_key: { type: "string", title: "TNS API Key" },
           publish_existing_tns_objects: {
@@ -1413,6 +1438,14 @@ const SharingServicesPage = () => {
                 "ui:widget": SearchableSelectWidget,
                 "ui:enumNames": streams.map((stream: any) => stream.name),
               },
+              ...(tnsGroups.length > 0 && {
+                tns_source_group_id: {
+                  "ui:widget": SearchableSelectWidget,
+                  "ui:enumNames": tnsGroups.map(
+                    ([id, name]) => `${name} (${id})`,
+                  ),
+                },
+              }),
               trove_password: { "ui:widget": "password" },
               tns_api_key: { "ui:widget": "password" },
             }}

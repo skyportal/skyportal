@@ -26507,6 +26507,50 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/sharing_service/tns_values": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get the TNS lists of groups, instruments, filters and object types
+         * @description The lists TNS accepts in reports, each mapping a TNS ID to its name.
+         *     They are cached on the server for app.tns.values_cache_hours.
+         */
+        get: {
+            parameters: {
+                query?: {
+                    /** @description Fetch the lists from TNS again instead of using the cached copy */
+                    refresh_cache?: boolean;
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Success"] & {
+                            data?: components["schemas"]["TNSValuesResponse"];
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/sharing_service/publication_reports": {
         parameters: {
             query?: never;
@@ -58176,6 +58220,28 @@ export interface components {
             reported?: components["schemas"]["TNSClassificationReportResponse"][];
             /** Not Reported */
             not_reported?: components["schemas"]["TNSClassificationNotReportedResponse"][];
+        };
+        /**
+         * TNSValuesResponse
+         * @description TNS lists of IDs, each mapping a TNS ID to its name.
+         */
+        TNSValuesResponse: {
+            /** Groups */
+            groups?: {
+                [key: string]: string;
+            };
+            /** Instruments */
+            instruments?: {
+                [key: string]: string;
+            };
+            /** Filters */
+            filters?: {
+                [key: string]: string;
+            };
+            /** Objtypes */
+            objtypes?: {
+                [key: string]: string;
+            };
         };
         /**
          * SharingServiceCoauthorPostBody
