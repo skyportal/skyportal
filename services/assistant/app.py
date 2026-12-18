@@ -1028,6 +1028,7 @@ def answer_message(message_id):
         # A query run ends with a NOTIFY: yes/no marker deciding whether it is
         # worth a notification; the comment is posted either way unless it failed.
         is_urgent, text = _parse_urgency(text)
+        text = text.replace("![", "[")
 
         with DBSession() as session:
             if token_id is not None:
