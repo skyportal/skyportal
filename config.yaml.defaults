@@ -461,8 +461,8 @@ app:
       anonymous_ok: true
     - path: "/db_stats"
       component: DBStats
-    - path: "/source_statistics"
-      component: SourceStatistics
+    - path: "/source_explorer"
+      component: source/explorer/SourceExplorer
     - path: "/similarity"
       component: similarity/SimilarityPage
     - path: "/gcn_events"
@@ -592,9 +592,9 @@ app:
           icon: CalendarMonth
           url: /shifts
 
-        - name: Source Statistics
+        - name: Source Explorer
           icon: ScatterPlot
-          url: /source_statistics
+          url: /source_explorer
 
         - name: Similarity
           icon: BubbleChart
@@ -1131,6 +1131,7 @@ misc:
   minutes_to_keep_candidate_query_cache: 60
   minutes_to_keep_source_query_cache: 360 # 6 hours
   minutes_to_keep_annotations_info_query_cache: 360 # 6 hours
+  minutes_to_keep_source_explorer_cache: 1440 # 1 day
   minutes_to_keep_offset_stars_cache: 60
   minutes_to_keep_localization_instrument_query_cache: 1440 # 1 day
   max_items_in_localization_instrument_query_cache: 100

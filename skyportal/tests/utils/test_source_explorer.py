@@ -1,10 +1,21 @@
+import asyncio
+from contextlib import asynccontextmanager
+from datetime import timedelta
+from types import SimpleNamespace
+
 from skyportal.handlers.api.observation_log import _clean_observation, _normalize_log
+from skyportal.utils.cache import Cache
+from skyportal.utils.source_explorer import cache as explorer_cache
 from skyportal.utils.source_explorer.common import (
     apply_filters,
     flatten_annotation_payload,
     infer_column_metadata,
 )
-from skyportal.utils.source_explorer.query import _apply_default_microlensing_columns
+from skyportal.utils.source_explorer.query import (
+    _apply_default_microlensing_columns,
+    default_filters,
+    default_table_columns,
+)
 from skyportal.utils.source_explorer.serialize import (
     build_csv_bytes,
     build_table_payload,
@@ -313,3 +324,153 @@ def test_observation_log_collaboration_is_scoped_to_the_same_active_group():
         ).all()
 
     assert set(result) == {1, 5}
+
+
+def test_default_table_columns_prefer_microlensing_parameters():
+    core = ["obj_id", "ra", "dec", "l", "b"]
+    microlensing = ["default.t0", "default.tE", "Roman.Roman_GBTDS"]
+    fallback = ["default.b_sff1", "default.b_sff1_err1", "BAGLE.Isrc", "BAGLE.t0"]
+
+    assert (
+        default_table_columns(core + microlensing + fallback, fallback)
+        == core + microlensing
+    )
+    assert default_table_columns(core + fallback, fallback) == core + fallback
+
+
+def test_default_filters_open_on_gbtds_and_ogle_when_present():
+    columns = ["obj_id", "origin", "Roman.Roman_GBTDS"]
+    gbtds = {"column": "Roman.Roman_GBTDS", "op": "=", "value": "True"}
+    ogle = {"column": "origin", "op": "=", "value": "OGLE"}
+
+    assert default_filters([{"origin": "OGLE"}, {"origin": "MOA"}], columns) == [
+        gbtds,
+        ogle,
+    ]
+    assert default_filters([{"origin": "MOA"}], columns) == [gbtds]
+    assert default_filters([{"origin": "OGLE"}], ["obj_id", "origin"]) == []
+
+
+def _fake_explorer(monkeypatch, tmp_path):
+    """Count builds against a temporary cache, with group access set by the test."""
+    builds = []
+    access = [1, 2]
+
+    async def build(session, user, group_ids):
+        builds.append((user.id, tuple(group_ids)))
+        await asyncio.sleep(0.05)
+        return {"rows": [], "total_rows": len(builds)}
+
+    async def accessible_groups(user, session):
+        return list(access)
+
+    async def merge(user, load=True):
+        return user
+
+    @asynccontextmanager
+    async def background_session(user):
+        yield SimpleNamespace(merge=merge)
+
+    monkeypatch.setattr(explorer_cache, "cache", Cache(tmp_path / "datasets"))
+    monkeypatch.setattr(explorer_cache, "LOCK_DIR", tmp_path / "locks")
+    monkeypatch.setattr(explorer_cache, "EXPLORER_SLOTS", asyncio.Semaphore(2))
+    monkeypatch.setattr(explorer_cache, "build_source_explorer_dataset", build)
+    monkeypatch.setattr(explorer_cache, "accessible_group_ids_async", accessible_groups)
+    monkeypatch.setattr(explorer_cache, "AsyncVerifiedSession", background_session)
+    monkeypatch.setattr(explorer_cache, "_rebuilds", {})
+    return builds, access
+
+
+def _get(user, group_ids=(2,), **kwargs):
+    return explorer_cache.get_source_explorer_dataset(
+        None, user, list(group_ids), **kwargs
+    )
+
+
+def test_explorer_cache_reuses_dataset_until_refresh(monkeypatch, tmp_path):
+    builds, _ = _fake_explorer(monkeypatch, tmp_path)
+    user = SimpleNamespace(id=3)
+
+    first = asyncio.run(_get(user))
+    assert asyncio.run(_get(user))["cached_at"] == first["cached_at"]
+    assert len(builds) == 1
+
+    refreshed = asyncio.run(_get(user, refresh=True))
+    assert refreshed["cached_at"] > first["cached_at"]
+    assert asyncio.run(_get(user))["cached_at"] == refreshed["cached_at"]
+    assert len(builds) == 2
+
+
+def test_explorer_cache_serves_stale_dataset_while_rebuilding(monkeypatch, tmp_path):
+    builds, _ = _fake_explorer(monkeypatch, tmp_path)
+    user = SimpleNamespace(id=3)
+    first = asyncio.run(_get(user))
+    monkeypatch.setattr(explorer_cache, "REBUILD_AFTER", timedelta(0))
+
+    # Holds the background rebuild until both stale requests have returned.
+    release = asyncio.Event()
+    build = explorer_cache.build_source_explorer_dataset
+
+    async def held_build(*args):
+        await release.wait()
+        return await build(*args)
+
+    monkeypatch.setattr(explorer_cache, "build_source_explorer_dataset", held_build)
+
+    async def stale_then_rebuilt():
+        stale = [await _get(user), await _get(user)]
+        assert len(explorer_cache._rebuilds) == 1
+        release.set()
+        await asyncio.gather(*explorer_cache._rebuilds.values())
+        monkeypatch.setattr(explorer_cache, "REBUILD_AFTER", timedelta(minutes=5))
+        return stale, await _get(user)
+
+    stale, rebuilt = asyncio.run(stale_then_rebuilt())
+    assert [dataset["cached_at"] for dataset in stale] == [first["cached_at"]] * 2
+    assert rebuilt["cached_at"] > first["cached_at"]
+    assert len(builds) == 2
+
+
+def test_explorer_cache_skips_rebuild_while_another_process_builds(
+    monkeypatch, tmp_path
+):
+    builds, _ = _fake_explorer(monkeypatch, tmp_path)
+    user = SimpleNamespace(id=3)
+    asyncio.run(_get(user))
+    monkeypatch.setattr(explorer_cache, "REBUILD_AFTER", timedelta(0))
+
+    async def stale_during_other_build():
+        key = await explorer_cache.cache_key(None, user, [2])
+        async with explorer_cache._build_lock(key):
+            await _get(user)
+            await asyncio.gather(*explorer_cache._rebuilds.values())
+
+    asyncio.run(stale_during_other_build())
+    assert len(builds) == 1
+
+
+def test_explorer_cache_builds_once_for_concurrent_requests(monkeypatch, tmp_path):
+    builds, _ = _fake_explorer(monkeypatch, tmp_path)
+    user = SimpleNamespace(id=3)
+
+    async def three_requests():
+        return await asyncio.gather(*(_get(user) for _ in range(3)))
+
+    datasets = asyncio.run(three_requests())
+    assert len(builds) == 1
+    assert {dataset["cached_at"] for dataset in datasets} == {datasets[0]["cached_at"]}
+
+
+def test_explorer_cache_is_separate_per_user_groups_and_access(monkeypatch, tmp_path):
+    builds, access = _fake_explorer(monkeypatch, tmp_path)
+
+    def get(user_id, group_ids):
+        asyncio.run(_get(SimpleNamespace(id=user_id), group_ids))
+
+    get(3, [2])
+    get(4, [2])
+    get(3, [1, 2])
+    get(3, [2, 1])
+    access.append(5)
+    get(3, [2])
+    assert builds == [(3, (2,)), (4, (2,)), (3, (1, 2)), (3, (2,))]

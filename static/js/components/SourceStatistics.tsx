@@ -1,15 +1,6 @@
-import {
-  Activity,
-  lazy,
-  Suspense,
-  useCallback,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-} from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { makeStyles } from "tss-react/mui";
-import { Link, useNavigate, useSearchParams } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 import Paper from "@mui/material/Paper";
 import Typography from "@mui/material/Typography";
 import Select from "@mui/material/Select";
@@ -36,7 +27,6 @@ import ClassificationSelect from "./classification/ClassificationSelect";
 import VegaPhotometry from "./plot/VegaPhotometry";
 import SpectraAggregation from "./SpectraAggregation";
 import { useGetGroupsQuery } from "../ducks/groups";
-import { useActiveTeam } from "../ducks/teams";
 import { useGetSourcePhotometryOverlayQuery } from "../ducks/photometry_minimal";
 import { smoothing_func } from "../utils";
 import { GET } from "../API";
@@ -989,46 +979,4 @@ const PhotometryStatistics = () => {
   );
 };
 
-const SourceAnnotationPanel = lazy(
-  () => import("./source/explorer/SourceAnnotationPanel"),
-);
-
-const SourceStatistics = () => {
-  const [searchParams, setSearchParams] = useSearchParams();
-  const explorer = (useActiveTeam().activeTeam?.features ?? []).includes(
-    "annotation_explorer",
-  );
-  const annotations = explorer && searchParams.get("view") === "annotations";
-  return (
-    <Box sx={{ p: 1 }}>
-      <Typography variant="h4" sx={{ px: 1 }}>
-        Source Statistics
-      </Typography>
-      {explorer && (
-        <Tabs
-          aria-label="Source Statistics views"
-          value={annotations ? "annotations" : "photometry"}
-          onChange={(_, view) => {
-            const next = new URLSearchParams(searchParams);
-            if (view === "annotations") next.set("view", view);
-            else next.delete("view");
-            setSearchParams(next);
-          }}
-        >
-          <Tab value="photometry" label="Photometry" />
-          <Tab value="annotations" label="Annotation plots" />
-        </Tabs>
-      )}
-      <Activity mode={annotations ? "hidden" : "visible"}>
-        <PhotometryStatistics />
-      </Activity>
-      {annotations && (
-        <Suspense fallback={<CircularProgress />}>
-          <SourceAnnotationPanel mode="plot" />
-        </Suspense>
-      )}
-    </Box>
-  );
-};
-
-export default SourceStatistics;
+export default PhotometryStatistics;

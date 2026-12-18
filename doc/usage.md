@@ -111,14 +111,23 @@ Teams page. The annotation explorer, observation log, and 2MASS cutout
 are available while that team is active. Sources with an existing observation
 log show it whenever the viewer has access.
 
-## Exploring source annotations
+## Source Explorer
 
-With the annotation explorer turned on for the active team, open
-**Sources → Annotation columns** to filter the sources saved to the team's
-groups by their fields and group-visible annotations. Choose which columns to display, save column
-presets, or export the matching rows as CSV. **Plot filtered sources** opens
-the same filter set under **Source Statistics → Annotation plots**, where you
-can choose axes, colors, and error bars. Share either URL to share its settings.
+**Source Explorer** in the sidebar plots photometric statistics, such as rise
+rate and peak magnitude, for sources chosen by classification, group, or
+object list, and shows their light curves, overlays, colors, and spectra.
+
+For members of a team with the annotation explorer turned on, the **Table** and
+**Scatter plot** tabs filter the sources saved to the active team's groups by
+their fields and group-visible annotations. Choose which columns to display,
+save column presets, or export the matching rows as CSV; the scatter plot uses
+the same filters, with a choice of axes, colors, and error bars. When the
+annotations include microlensing fits, the table opens on the Roman GBTDS
+events (and the OGLE events, when there are any) with t0, tE, piE, and rho, and
+**Long tE events (recent)** plots events with tE above 100 days and t0 in the
+last three years. Share the URL to share the settings. The table and plot can lag
+new sources and annotations by a few minutes, or longer on the first view after
+a break; **Refresh** reloads them now.
 
 ## Observation logs
 
