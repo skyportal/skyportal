@@ -790,6 +790,87 @@ def upsert_tns_astronotes(notes: list[dict[str, Any]], session: Any) -> int:
     return len(rows)
 
 
+def astronote_payload(
+    note: Any,
+    matched_objs: list[dict[str, Any]] | None = None,
+    *,
+    max_abstract_len: int = 360,
+) -> dict[str, Any]:
+    """Serialize a ``TNSAstroNote`` row with its cross-linked SkyPortal objects."""
+    abstract = getattr(note, "abstract", None)
+    if abstract:
+        clean = " ".join(abstract.split())
+        abstract = (
+            clean[: max_abstract_len - 3] + "..."
+            if len(clean) > max_abstract_len
+            else clean
+        )
+    return {
+        "astronote_id": note.astronote_id,
+        "url": note.url,
+        "title": note.title,
+        "note_type": note.note_type,
+        "authors": note.authors,
+        "abstract": abstract,
+        "keywords": list(note.keywords or []),
+        "related_tns_names": list(note.related_tns_names or []),
+        "released_at": note.released_at or note.created_at,
+        "matched_objs": list(matched_objs or []),
+    }
+
+
+async def match_astronote_objs(
+    session: Any,
+    viewer: Any,
+    notes: list[Any],
+    scoped_group_ids: list[int] | None = None,
+) -> dict[str, list[dict[str, Any]]]:
+    """Cross-link AstroNote ``related_tns_names`` against accessible ``Obj.tns_name`` rows."""
+    import sqlalchemy as sa
+
+    from ..models import Obj, Source
+
+    if not notes:
+        return {}
+    raw_names = [
+        name for note in notes for name in (note.related_tns_names or ()) if name
+    ]
+    variants = expand_tns_name_variants(raw_names)
+    if not variants:
+        return {}
+    stmt = Obj.select(viewer, columns=[Obj.id, Obj.tns_name]).where(
+        Obj.tns_name.in_(variants)
+    )
+    if scoped_group_ids is not None:
+        stmt = stmt.where(
+            Obj.id.in_(
+                sa.select(Source.obj_id).where(
+                    Source.group_id.in_(scoped_group_ids),
+                    Source.active.is_(True),
+                )
+            )
+        )
+    rows = (await session.execute(stmt)).all()
+    by_bare: dict[str, dict[str, Any]] = {}
+    for obj_id, tns_name in rows:
+        bare = _strip_tns_prefix(tns_name).lower()
+        if bare and bare not in by_bare:
+            by_bare[bare] = {"obj_id": obj_id, "tns_name": tns_name}
+
+    matched: dict[str, list[dict[str, Any]]] = {}
+    for note in notes:
+        seen_objs: set[str] = set()
+        hits: list[dict[str, Any]] = []
+        for raw in note.related_tns_names or ():
+            hit = by_bare.get(_strip_tns_prefix(raw).lower())
+            if hit and hit["obj_id"] not in seen_objs:
+                seen_objs.add(hit["obj_id"])
+                hits.append(hit)
+        if hits:
+            matched[note.astronote_id] = hits
+    return matched
+
+
 def infer_astronote_archetype(facts: dict[str, Any], requested: str = "auto") -> str:
     """Select an authentic TNS AstroNote archetype: fast_transient, classification, or followup."""
     req = (requested or "auto").strip().lower()

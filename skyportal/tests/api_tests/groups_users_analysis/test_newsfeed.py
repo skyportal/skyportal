@@ -1162,21 +1162,24 @@ def test_newsfeed_tns_astronotes_crosslink(
 
 
 def test_ml_disagreement_and_observability_helpers():
-    from skyportal.handlers.api.news_feed import (
-        _is_observable_tonight,
-        _normalize_class_key,
-    )
+    from skyportal.utils.calculations import downsample_spectrum, is_observable_tonight
+    from skyportal.utils.embedding_store import parse_vector
+    from skyportal.utils.similarity import normalize_class_key
 
-    assert _normalize_class_key("SN Ia-91T") == "ia 91t"
-    assert _normalize_class_key("Type Ia_91T") == "ia 91t"
-    assert _normalize_class_key("Ia-02cx like") == "ia 02cx"
-    assert _normalize_class_key("Nova-like") == "nova like"
+    assert normalize_class_key("SN Ia-91T") == "ia 91t"
+    assert normalize_class_key("Type Ia_91T") == "ia 91t"
+    assert normalize_class_key("Ia-02cx like") == "ia 02cx"
+    assert normalize_class_key("Nova-like") == "nova like"
 
     # Around vernal equinox (day 80, March 21), Sun is at RA ~ 0°, midnight is RA ~ 180°.
     equinox = datetime(2026, 3, 21, 0, 0, 0)
-    assert _is_observable_tonight(180.0, 20.0, equinox) is True
-    assert _is_observable_tonight(0.0, 20.0, equinox) is False
-    assert _is_observable_tonight(180.0, -50.0, equinox) is False
+    assert is_observable_tonight(180.0, 20.0, equinox) is True
+    assert is_observable_tonight(0.0, 20.0, equinox) is False
+    assert is_observable_tonight(180.0, -50.0, equinox) is False
+
+    pts = downsample_spectrum([4000, 5000, 6000], [10.0, 20.0, 15.0])
+    assert pts == [[4000.0, 0.0], [5000.0, 1.0], [6000.0, 0.5]]
+    assert parse_vector("[0.1, 0.2, 0.3]") == [0.1, 0.2, 0.3]
 
 
 def test_newsfeed_ml_disagreement_and_early_spotter_payoff(

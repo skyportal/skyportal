@@ -1,5 +1,4 @@
 import math
-import re
 from collections import defaultdict
 from datetime import UTC, datetime, timedelta
 
@@ -37,8 +36,6 @@ from ...models import (
     SourceReaction,
     SourceView,
     Spectrum,
-    SummaryEmbedding,
-    Taxonomy,
     Thumbnail,
     TNSAstroNote,
     Topic,
@@ -47,12 +44,12 @@ from ...models import (
     User,
     basic_user_display_info,
 )
-from ...models.summary_embedding import Vector
-from ...utils.astronotes import _strip_tns_prefix, expand_tns_name_variants
+from ...utils.astronotes import astronote_payload, match_astronote_objs
+from ...utils.calculations import downsample_spectrum, is_observable_tonight
 from ...utils.data_access import team_scoped_group_ids
-from ...utils.embedding_store import vector_literal
+from ...utils.embedding_store import centroid_similarity
 from ...utils.parse import get_list_typed
-from ...utils.similarity import class_lineages, same_branch
+from ...utils.similarity import detect_ml_disagreements
 from ..base import BaseHandler
 from .internal.recent_gcn_extractions import _summarize as summarize_gcn_extraction
 from .source_highlight import (
@@ -131,148 +128,6 @@ HIGH_PRIORITY_GCN_TAGS = {
     "xrfcandidate",
     "tde",
 }
-
-
-_CLASS_PREFIX_RE = re.compile(r"^(?:sn|sne|type)\s+", re.IGNORECASE)
-_CLASS_SEP_RE = re.compile(r"[\s_\-]+")
-
-
-def _normalize_class_key(name):
-    """Canonicalize classification spelling variants (e.g. 'SN Ia-91T' -> 'ia 91t')."""
-    text = _CLASS_PREFIX_RE.sub("", (name or "").strip())
-    text = _CLASS_SEP_RE.sub(" ", text).strip().lower()
-    if text.endswith(" like") and text != "nova like":
-        text = text[:-5].strip()
-    return text
-
-
-def _is_observable_tonight(ra_deg, dec_deg, now=None):
-    """Return True when (ra, dec) transits within ±6h of local midnight and dec >= -30°."""
-    if ra_deg is None or dec_deg is None:
-        return False
-    try:
-        ra = float(ra_deg)
-        dec = float(dec_deg)
-    except (TypeError, ValueError):
-        return False
-    if not (math.isfinite(ra) and math.isfinite(dec)) or dec < -30.0:
-        return False
-    ref = now or datetime.now(UTC).replace(tzinfo=None)
-    doy = ref.timetuple().tm_yday
-    sun_ra = ((doy - 80) * 360.0 / 365.2422) % 360.0
-    midnight_ra = (sun_ra + 180.0) % 360.0
-    dra = abs(((ra - midnight_ra + 180.0) % 360.0) - 180.0)
-    return dra <= 90.0
-
-
-async def _detect_ml_disagreements(session, viewer, obj_ids):
-    """Find objects with >=2 high-confidence ML classifications on incompatible taxonomy branches."""
-    if not obj_ids:
-        return {}
-    rows = (
-        await session.execute(
-            Classification.select(
-                viewer,
-                columns=[
-                    Classification.obj_id,
-                    Classification.classification,
-                    Classification.probability,
-                    Classification.ml,
-                    Classification.taxonomy_id,
-                ],
-            ).where(
-                Classification.obj_id.in_(obj_ids),
-                sa.or_(
-                    sa.and_(
-                        Classification.ml.is_(True),
-                        Classification.probability >= 0.5,
-                    ),
-                    sa.and_(
-                        Classification.ml.is_(False),
-                        sa.or_(
-                            Classification.probability.is_(None),
-                            Classification.probability > 0,
-                        ),
-                    ),
-                ),
-            )
-        )
-    ).all()
-    if not rows:
-        return {}
-
-    has_human = set()
-    ml_by_obj = defaultdict(dict)
-    taxonomy_ids = set()
-    for oid, cls_name, prob, is_ml, tax_id in rows:
-        if not cls_name:
-            continue
-        if not is_ml:
-            has_human.add(oid)
-            continue
-        if prob is None or prob < 0.5:
-            continue
-        if tax_id is not None:
-            taxonomy_ids.add(tax_id)
-        norm = _normalize_class_key(cls_name)
-        if not norm:
-            continue
-        prev = ml_by_obj[oid].get(norm)
-        if prev is None or float(prob) > prev[1]:
-            ml_by_obj[oid][norm] = (cls_name, float(prob))
-
-    candidate_oids = [oid for oid, calls in ml_by_obj.items() if len(calls) >= 2]
-    if not candidate_oids:
-        return {}
-
-    norm_lineages = defaultdict(set)
-    if taxonomy_ids:
-        taxonomies = (
-            await session.scalars(
-                Taxonomy.select(viewer).where(Taxonomy.id.in_(taxonomy_ids))
-            )
-        ).all()
-        raw_lineages = class_lineages(
-            [t.hierarchy for t in taxonomies if getattr(t, "hierarchy", None)]
-        )
-        for cls_name, ancestors in raw_lineages.items():
-            norm_cls = _normalize_class_key(cls_name)
-            if norm_cls:
-                norm_lineages[norm_cls].update(
-                    _normalize_class_key(a) for a in ancestors if a
-                )
-
-    disagreements = {}
-    for oid in candidate_oids:
-        ranked = sorted(
-            ml_by_obj[oid].items(),
-            key=lambda kv: kv[1][1],
-            reverse=True,
-        )
-        best_pair = None
-        for i in range(len(ranked)):
-            norm_a, (name_a, prob_a) = ranked[i]
-            for j in range(i + 1, len(ranked)):
-                norm_b, (name_b, prob_b) = ranked[j]
-                if not same_branch(norm_a, norm_b, norm_lineages):
-                    best_pair = ((name_a, prob_a), (name_b, prob_b))
-                    break
-            if best_pair is not None:
-                break
-        if best_pair is None:
-            continue
-        (name_a, prob_a), (name_b, prob_b) = best_pair
-        tier = "wild_1" if prob_a >= 0.7 and prob_b >= 0.7 else "wild_2"
-        disagreements[oid] = {
-            "classes": [name_a, name_b],
-            "scores": [
-                {"classification": name_a, "probability": round(prob_a, 2)},
-                {"classification": name_b, "probability": round(prob_b, 2)},
-            ],
-            "needs_human": oid not in has_human,
-            "tier": tier,
-        }
-    return disagreements
 
 
 def _trim_summary(text, max_len=240):
@@ -362,64 +217,6 @@ def _gcn_extraction_payload(ext):
         "origin": ext.origin,
         "extraction": summary,
     }
-
-
-def _astronote_payload(note, matched_objs=None):
-    return {
-        "astronote_id": note.astronote_id,
-        "url": note.url,
-        "title": note.title,
-        "note_type": note.note_type,
-        "authors": note.authors,
-        "abstract": _trim_summary(note.abstract, max_len=360),
-        "keywords": list(note.keywords or []),
-        "related_tns_names": list(note.related_tns_names or []),
-        "released_at": note.released_at or note.created_at,
-        "matched_objs": list(matched_objs or []),
-    }
-
-
-async def _match_astronote_objs(session, viewer, notes, scoped_group_ids=None):
-    """Cross-link AstroNote ``related_tns_names`` against accessible ``Obj.tns_name`` rows."""
-    if not notes:
-        return {}
-    raw_names = [
-        name for note in notes for name in (note.related_tns_names or ()) if name
-    ]
-    variants = expand_tns_name_variants(raw_names)
-    if not variants:
-        return {}
-    stmt = Obj.select(viewer, columns=[Obj.id, Obj.tns_name]).where(
-        Obj.tns_name.in_(variants)
-    )
-    if scoped_group_ids is not None:
-        stmt = stmt.where(
-            Obj.id.in_(
-                sa.select(Source.obj_id).where(
-                    Source.group_id.in_(scoped_group_ids),
-                    Source.active.is_(True),
-                )
-            )
-        )
-    rows = (await session.execute(stmt)).all()
-    by_bare = {}
-    for obj_id, tns_name in rows:
-        bare = _strip_tns_prefix(tns_name).lower()
-        if bare and bare not in by_bare:
-            by_bare[bare] = {"obj_id": obj_id, "tns_name": tns_name}
-
-    matched = {}
-    for note in notes:
-        seen_objs = set()
-        hits = []
-        for raw in note.related_tns_names or ():
-            hit = by_bare.get(_strip_tns_prefix(raw).lower())
-            if hit and hit["obj_id"] not in seen_objs:
-                seen_objs.add(hit["obj_id"])
-                hits.append(hit)
-        if hits:
-            matched[note.astronote_id] = hits
-    return matched
 
 
 _NEWSFEED_TYPE_TO_KIND = {
@@ -850,7 +647,7 @@ class NewsFeedHandler(BaseHandler):
                     )
             if "tnsAstroNotes" in selection:
                 astronotes = await fetch_newest(TNSAstroNote)
-                matched_map = await _match_astronote_objs(
+                matched_map = await match_astronote_objs(
                     session,
                     session.user_or_token,
                     astronotes,
@@ -871,7 +668,7 @@ class NewsFeedHandler(BaseHandler):
                             "classification": latest_classification(primary_obj_id)
                             if primary_obj_id
                             else None,
-                            "astronote": _astronote_payload(note, matched),
+                            "astronote": astronote_payload(note, matched),
                         }
                     )
 
@@ -965,7 +762,7 @@ class NewsFeedHandler(BaseHandler):
                         )
                     ).all()
                 )
-                ml_disagreements = await _detect_ml_disagreements(
+                ml_disagreements = await detect_ml_disagreements(
                     session, viewer, page_obj_ids
                 )
                 for item in news_feed_items:
@@ -1073,41 +870,6 @@ def _activity_detail(name, row, fallback):
     return fallback(row)
 
 
-def _parse_vector(raw):
-    if raw is None:
-        return None
-    if isinstance(raw, str):
-        text = raw.strip().strip("[]")
-        return [float(x) for x in text.split(",")] if text else None
-    return [float(x) for x in raw]
-
-
-def _downsample_spectrum(wavelengths, fluxes, max_points=120):
-    """Return finite, [0, 1]-normalized [wavelength, flux] pairs for sparkline display."""
-    if wavelengths is None or fluxes is None:
-        return []
-    pairs = []
-    for w, f in zip(wavelengths, fluxes):
-        try:
-            wf, ff = float(w), float(f)
-        except (TypeError, ValueError):
-            continue
-        if math.isfinite(wf) and math.isfinite(ff):
-            pairs.append((wf, ff))
-    if len(pairs) < 2:
-        return []
-    pairs.sort(key=lambda p: p[0])
-    if len(pairs) > max_points:
-        step = len(pairs) / max_points
-        pairs = [pairs[int(i * step)] for i in range(max_points)]
-    f_vals = [p[1] for p in pairs]
-    f_min, f_max = min(f_vals), max(f_vals)
-    span = f_max - f_min
-    if span <= 0:
-        return [[round(w, 1), 0.5] for w, _ in pairs]
-    return [[round(w, 1), round((f - f_min) / span, 4)] for w, f in pairs]
-
-
 FOR_YOU_CANDIDATES_PER_KIND = 60
 FOR_YOU_MAX_RESULTS = 300
 FOR_YOU_HALF_LIFE_HOURS = 24.0
@@ -1150,54 +912,6 @@ def _decode_rank_cursor(raw):
     if offset < 0:
         raise ValueError("Rank cursor offset must be non-negative.")
     return offset, datetime.fromisoformat(ts_str).replace(tzinfo=None)
-
-
-async def _embedding_similarity_for_user(session, taste_obj_ids, candidate_obj_ids):
-    """Cosine similarity between candidates and the centroid of ``taste_obj_ids``."""
-    if not taste_obj_ids or not candidate_obj_ids:
-        return {}
-    emb = SummaryEmbedding.c
-    try:
-        async with session.begin_nested():
-            rows = (
-                await session.execute(
-                    sa.select(emb.model, emb.embedding)
-                    .where(emb.obj_id.in_(list(taste_obj_ids)[:25]))
-                    .limit(25)
-                )
-            ).all()
-            if not rows:
-                return {}
-            by_model = defaultdict(list)
-            for model_name, raw_vec in rows:
-                vec = _parse_vector(raw_vec)
-                if vec:
-                    by_model[model_name].append(vec)
-            if not by_model:
-                return {}
-            best_model, vecs = max(by_model.items(), key=lambda pair: len(pair[1]))
-            dim = len(vecs[0])
-            vecs = [v for v in vecs if len(v) == dim]
-            if not vecs:
-                return {}
-            centroid = [sum(col) / len(vecs) for col in zip(*vecs)]
-            target = sa.cast(vector_literal(centroid), Vector())
-            distance = emb.embedding.op("<=>", return_type=sa.Float)(target)
-            sim_rows = (
-                await session.execute(
-                    sa.select(emb.obj_id, (1 - distance).label("sim")).where(
-                        emb.model == best_model,
-                        emb.obj_id.in_(candidate_obj_ids),
-                    )
-                )
-            ).all()
-            return {
-                obj_id: float(sim)
-                for obj_id, sim in sim_rows
-                if sim is not None and math.isfinite(sim)
-            }
-    except Exception:
-        return {}
 
 
 async def _load_stories(session, viewer, me, scoped_group_ids):
@@ -1246,14 +960,14 @@ async def _load_stories(session, viewer, me, scoped_group_ids):
     )
     recent_notes = (await session.scalars(an_stmt)).unique().all()
     if recent_notes:
-        an_matches = await _match_astronote_objs(
+        an_matches = await match_astronote_objs(
             session, viewer, recent_notes, scoped_group_ids
         )
         for note in recent_notes:
             matched = an_matches.get(note.astronote_id, [])
             if scoped_group_ids is not None and not matched:
                 continue
-            payload = _astronote_payload(note, matched)
+            payload = astronote_payload(note, matched)
             primary_obj = matched[0]["obj_id"] if matched else None
             stories.append(
                 {
@@ -1683,10 +1397,10 @@ async def _rank_for_you(session, viewer, me, ranked_items, max_select, now):
         taste_objs = (
             favorite_objs | interest_objs | my_highlighted_objs | my_recent_objs
         )
-        embedding_sim = await _embedding_similarity_for_user(
+        embedding_sim = await centroid_similarity(
             session, taste_objs, candidate_obj_ids
         )
-        ml_disagreements = await _detect_ml_disagreements(
+        ml_disagreements = await detect_ml_disagreements(
             session, viewer, candidate_obj_ids
         )
 
@@ -2398,7 +2112,7 @@ class NewsFeedActivityHandler(BaseHandler):
                         windows = windows[-1:]
 
                 astronote_matches = (
-                    await _match_astronote_objs(session, viewer, rows, scoped_group_ids)
+                    await match_astronote_objs(session, viewer, rows, scoped_group_ids)
                     if model is TNSAstroNote
                     else {}
                 )
@@ -2433,7 +2147,7 @@ class NewsFeedActivityHandler(BaseHandler):
                         if primary_obj and primary_obj in hidden_objs:
                             continue
                         item["obj_id"] = primary_obj
-                        item["astronote"] = _astronote_payload(row, matched)
+                        item["astronote"] = astronote_payload(row, matched)
                         item["detail"] = row.title
                     ranked_items.append(((row.created_at, name, row.id), item))
 
@@ -2441,7 +2155,7 @@ class NewsFeedActivityHandler(BaseHandler):
                 cand_ids = {
                     item["obj_id"] for _, item in ranked_items if item.get("obj_id")
                 }
-                clashing = await _detect_ml_disagreements(session, viewer, cand_ids)
+                clashing = await detect_ml_disagreements(session, viewer, cand_ids)
                 ranked_items = [
                     pair for pair in ranked_items if pair[1].get("obj_id") in clashing
                 ]
@@ -2528,9 +2242,9 @@ class NewsFeedActivityHandler(BaseHandler):
                             objs[obj_id]["summary"] = (
                                 clean[:237] + "..." if len(clean) > 240 else clean
                             )
-                        if _is_observable_tonight(ra, dec, now_obs):
+                        if is_observable_tonight(ra, dec, now_obs):
                             objs[obj_id]["observable_tonight"] = True
-                page_disagreements = await _detect_ml_disagreements(
+                page_disagreements = await detect_ml_disagreements(
                     session, viewer, page_obj_ids
                 )
                 for obj_id, dis in page_disagreements.items():
@@ -2595,7 +2309,7 @@ class NewsFeedActivityHandler(BaseHandler):
                     ).all()
                     for obj_id, wavelengths, fluxes, inst_name in spec_rows:
                         if obj_id in objs and "spectrum" not in objs[obj_id]:
-                            pts = _downsample_spectrum(wavelengths, fluxes)
+                            pts = downsample_spectrum(wavelengths, fluxes)
                             if pts:
                                 objs[obj_id]["spectrum"] = {
                                     "points": pts,
