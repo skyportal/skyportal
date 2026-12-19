@@ -534,10 +534,14 @@ const NewsFeedItem = ({
 const NewsFeed = () => {
   const { activeTeam } = useActiveTeam();
   const [mode, setMode] = useState<NewsFeedMode>("latest");
-  const { data: items, isLoading } = useGetNewsFeedQuery({
-    teamID: activeTeam?.id ?? null,
-    mode,
-  });
+  const { data: items, isLoading } = useGetNewsFeedQuery(
+    activeTeam || mode !== "latest"
+      ? {
+          ...(activeTeam ? { teamID: activeTeam.id } : {}),
+          ...(mode !== "latest" ? { mode } : {}),
+        }
+      : undefined,
+  );
   const { data: profile } = useGetProfileQuery();
   const [updateUserPreferences] = useUpdateUserPreferencesMutation();
   const [hypeSource] = useHypeSourceMutation();

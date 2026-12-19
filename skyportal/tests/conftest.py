@@ -149,8 +149,10 @@ from skyportal.models import (
     Shift,
     ShiftUser,
     Source,
+    SourceHype,
     SourceInterest,
     SourceLabel,
+    SourceReaction,
     SourceView,
     SpatialCatalog,
     Spectrum,
@@ -7429,6 +7431,41 @@ def public_source_label(public_source, public_group, user):
         .execute(sa.select(SourceLabel).filter(SourceLabel.id == label_id))
         .scalars()
         .first()
+    )
+    if obj is not None:
+        DBSession().delete(obj)
+        DBSession().commit()
+
+
+@pytest.fixture()
+def public_source_hype(public_source, user_no_groups):
+    hype = SourceHype(
+        obj_id=public_source.id,
+        user_id=user_no_groups.id,
+    )
+    DBSession.add(hype)
+    DBSession.commit()
+    hype_id = hype.id
+    yield hype
+    obj = DBSession().scalar(sa.select(SourceHype).where(SourceHype.id == hype_id))
+    if obj is not None:
+        DBSession().delete(obj)
+        DBSession().commit()
+
+
+@pytest.fixture()
+def public_source_reaction(public_source, user_no_groups):
+    reaction = SourceReaction(
+        obj_id=public_source.id,
+        user_id=user_no_groups.id,
+        reaction="telescope",
+    )
+    DBSession.add(reaction)
+    DBSession.commit()
+    reaction_id = reaction.id
+    yield reaction
+    obj = DBSession().scalar(
+        sa.select(SourceReaction).where(SourceReaction.id == reaction_id)
     )
     if obj is not None:
         DBSession().delete(obj)
