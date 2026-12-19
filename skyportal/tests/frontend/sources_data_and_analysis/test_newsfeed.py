@@ -45,10 +45,13 @@ def _set_num_items(page, value):
 def test_news_feed_refreshes_on_logo_click(
     page, user, public_group, upload_data_token, comment_token
 ):
-    # Load the dashboard first so the news feed is fetched and cached.
+    # Load the dashboard first and wait past Main's 1500ms post-render hydrate()
+    # timer so the initial news feed is fully fetched and cached before seeding.
     page.goto(f"/become_user/{user.id}")
     page.goto("/")
     expect(page.locator('//h6[.="News feed"]').first).to_be_visible()
+    page.wait_for_timeout(1700)
+    page.wait_for_load_state("networkidle")
 
     # Create activity *after* the feed has loaded. With nothing forcing a
     # refetch, the cached feed shouldn't show it yet.
