@@ -9,7 +9,9 @@ import Divider from "@mui/material/Divider";
 import FormControlLabel from "@mui/material/FormControlLabel";
 import IconButton from "@mui/material/IconButton";
 import Link from "@mui/material/Link";
+import MenuItem from "@mui/material/MenuItem";
 import Popover from "@mui/material/Popover";
+import TextField from "@mui/material/TextField";
 import Tooltip from "@mui/material/Tooltip";
 import Typography from "@mui/material/Typography";
 import FlareIcon from "@mui/icons-material/Flare";
@@ -59,7 +61,11 @@ import {
   MorningBriefingPlayer,
   StoriesBar,
 } from "./FeedExtras";
-import { buildNarrationText, classificationAccent } from "./RichFeedMedia";
+import {
+  buildNarrationText,
+  classificationAccent,
+  getEnglishVoices,
+} from "./RichFeedMedia";
 
 const MODE_OPTIONS: readonly { value: NewsFeedMode; label: string }[] = [
   { value: "for_you", label: "For you" },
@@ -104,6 +110,15 @@ type AutoKey = (typeof AUTO_OPTIONS)[number]["key"];
 
 const MUTED_ORIGINS_KEY = "skyportal.newsFeed.mutedOrigins";
 const LAST_VISITED_KEY = "skyportal.newsFeed.lastVisitedAt";
+const VOICE_NAME_KEY = "skyportal.newsFeed.voiceName";
+
+const loadVoiceName = (): string => {
+  try {
+    return window.localStorage.getItem(VOICE_NAME_KEY) || "";
+  } catch {
+    return "";
+  }
+};
 
 const loadMutedOrigins = (): string[] => {
   try {
@@ -275,6 +290,9 @@ const NewsFeedPage = () => {
   const [highlightedOnly, setHighlightedOnly] = useState(false);
   const [collapsed, setCollapsed] = useState(false);
   const [voiceEnabled, setVoiceEnabled] = useState(false);
+  const [voiceName, setVoiceName] = useState<string>(loadVoiceName);
+  const [availableVoices, setAvailableVoices] =
+    useState<SpeechSynthesisVoice[]>(getEnglishVoices);
   const [sonifyEnabled, setSonifyEnabled] = useState(false);
   const [reelsMode, setReelsMode] = useState(false);
   const [briefingActive, setBriefingActive] = useState(false);
@@ -329,6 +347,20 @@ const NewsFeedPage = () => {
     () => new Set(signals.watched_gcns ?? []),
     [signals.watched_gcns],
   );
+
+  // Populate voice list once the browser finishes loading system voices.
+  useEffect(() => {
+    if (
+      typeof window === "undefined" ||
+      typeof window.speechSynthesis === "undefined"
+    ) {
+      return undefined;
+    }
+    const refresh = () => setAvailableVoices(getEnglishVoices());
+    window.speechSynthesis.addEventListener("voiceschanged", refresh);
+    return () =>
+      window.speechSynthesis.removeEventListener("voiceschanged", refresh);
+  }, []);
 
   // `v` keyboard shortcut toggles auto-narration when not typing in an input.
   useEffect(() => {
@@ -858,6 +890,7 @@ const NewsFeedPage = () => {
           <MorningBriefingPlayer
             slides={briefingSlides}
             active={briefingActive}
+            voiceName={voiceName || null}
             onStop={() => {
               setBriefingActive(false);
               setBriefingFocusKey(null);
@@ -979,6 +1012,30 @@ const NewsFeedPage = () => {
                 }
                 filterSelectedOptions
               />
+              {availableVoices.length > 0 && (
+                <TextField
+                  select
+                  size="small"
+                  label="Briefing voice"
+                  value={voiceName}
+                  onChange={(event) => {
+                    const next = event.target.value;
+                    setVoiceName(next);
+                    try {
+                      window.localStorage.setItem(VOICE_NAME_KEY, next);
+                    } catch {
+                      // Ignore storage errors in private browsing modes.
+                    }
+                  }}
+                >
+                  <MenuItem value="">Auto (best available)</MenuItem>
+                  {availableVoices.slice(0, 20).map((v) => (
+                    <MenuItem key={v.name} value={v.name}>
+                      {v.name}
+                    </MenuItem>
+                  ))}
+                </TextField>
+              )}
               {mutedOrigins.length > 0 && (
                 <Box>
                   <Typography
@@ -1051,6 +1108,7 @@ const NewsFeedPage = () => {
             linkAuthor
             richMode
             voiceEnabled={voiceEnabled && !briefingActive}
+            voiceName={voiceName || null}
             sonifyEnabled={sonifyEnabled}
             reelsMode={reelsMode}
             showMediaWithComments

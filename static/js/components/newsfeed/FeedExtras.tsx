@@ -30,6 +30,7 @@ import {
   GcnCardBody,
   PhotometryStats,
   classificationAccent,
+  speakBriefing,
 } from "./RichFeedMedia";
 
 const SEEN_STORIES_KEY = "skyportal.newsFeed.seenStories";
@@ -397,6 +398,7 @@ interface BriefingSlide {
 interface MorningBriefingPlayerProps {
   slides: BriefingSlide[];
   active: boolean;
+  voiceName?: string | null | undefined;
   onStop: () => void;
   onFocusSlide: (cardKey: string) => void;
 }
@@ -404,6 +406,7 @@ interface MorningBriefingPlayerProps {
 export const MorningBriefingPlayer = ({
   slides,
   active,
+  voiceName,
   onStop,
   onFocusSlide,
 }: MorningBriefingPlayerProps) => {
@@ -432,12 +435,10 @@ export const MorningBriefingPlayer = ({
       typeof window.speechSynthesis !== "undefined" &&
       current.narration
     ) {
-      window.speechSynthesis.cancel();
-      const utterance = new SpeechSynthesisUtterance(current.narration);
-      utterance.rate = 1.08;
-      utterance.onend = advance;
-      utterance.onerror = advance;
-      window.speechSynthesis.speak(utterance);
+      speakBriefing(current.narration, {
+        voiceName,
+        onEnd: advance,
+      });
       return () => {
         window.speechSynthesis.cancel();
       };
@@ -445,7 +446,7 @@ export const MorningBriefingPlayer = ({
 
     const timer = window.setTimeout(advance, 4500);
     return () => window.clearTimeout(timer);
-  }, [active, paused, current, slides.length, onFocusSlide, onStop]);
+  }, [active, paused, current, slides.length, voiceName, onFocusSlide, onStop]);
 
   if (!active || !current) return null;
 

@@ -233,6 +233,161 @@ export const gcnTagAccent = (tag: string): ClassAccent => {
   };
 };
 
+const ASTRO_PRONUNCIATIONS: readonly [RegExp, string][] = [
+  [/\bSLSN\b/g, "superluminous supernova"],
+  [/\bSN\s*Ia\b/gi, "Type 1 A supernova"],
+  [/\bSN\s*Ib\b/gi, "Type 1 B supernova"],
+  [/\bSN\s*Ic\b/gi, "Type 1 C supernova"],
+  [/\bSN\s*IIP\b/gi, "Type 2 P supernova"],
+  [/\bSN\s*IIn\b/gi, "Type 2 N supernova"],
+  [/\bSN\s*II\b/gi, "Type 2 supernova"],
+  [/\bTDE\b/g, "tidal disruption event"],
+  [/\bCV\b/g, "cataclysmic variable"],
+  [/\bAGN\b/g, "active galactic nucleus"],
+  [/\bQSO\b/g, "quasar"],
+  [/\bGRB\b/g, "gamma ray burst"],
+  [/\bXRF\b/g, "X ray flash"],
+  [/\bGW\b/g, "gravitational wave"],
+  [/\bBNS\b/g, "binary neutron star"],
+  [/\bNSBH\b/g, "neutron star black hole"],
+  [/\bBBH\b/g, "binary black hole"],
+  [/\bSEDM\b/g, "S E D Machine"],
+  [/\bLRIS\b/g, "L R I S"],
+  [/\bDBSP\b/g, "D B S P"],
+  [/\bGCN\b/g, "G C N"],
+];
+
+const formatSourceIdForSpeech = (id: string): string => {
+  // Long survey IDs like ZTF26aaqrstu read much better as "Z T F 26, ending in r s t u".
+  const ztf = /^ZTF(\d{2})([a-z]{5,})$/i.exec(id);
+  if (ztf) {
+    const tail = ztf[2]!.slice(-4).split("").join(" ");
+    return `Z T F ${ztf[1]}, ending in ${tail}`;
+  }
+  return id
+    .replace(/^ZTF/i, "Z T F ")
+    .replace(/^AT(\d{4})/i, "A T $1 ")
+    .replace(/^SN(\d{4})/i, "supernova $1 ");
+};
+
+export const formatForSpeech = (text: string): string => {
+  let out = text;
+  for (const [pattern, replacement] of ASTRO_PRONUNCIATIONS) {
+    out = out.replace(pattern, replacement);
+  }
+  return out.replace(/\s+/g, " ").trim();
+};
+
+const NOVELTY_VOICES = new Set([
+  "albert",
+  "bad news",
+  "bahh",
+  "bells",
+  "boing",
+  "bubbles",
+  "cellos",
+  "fred",
+  "good news",
+  "jester",
+  "organ",
+  "ralph",
+  "superstar",
+  "trinoids",
+  "whisper",
+  "wobble",
+  "zarvox",
+]);
+
+const PREFERRED_VOICE_NAMES = [
+  "google us english",
+  "google uk english female",
+  "google uk english male",
+  "ava",
+  "zoe",
+  "samantha",
+  "allison",
+  "daniel",
+  "karen",
+  "moira",
+  "siri",
+];
+
+const scoreVoice = (voice: SpeechSynthesisVoice): number => {
+  const name = voice.name.toLowerCase();
+  const lang = (voice.lang || "").toLowerCase();
+  if (!lang.startsWith("en")) return -100;
+  let score = lang.startsWith("en-us") ? 15 : 10;
+  if (NOVELTY_VOICES.has(name)) score -= 50;
+  if (name.includes("natural")) score += 100;
+  if (name.includes("neural") || name.includes("online")) score += 85;
+  if (name.includes("premium") || name.includes("enhanced")) score += 80;
+  if (name.includes("google us english")) score += 90;
+  else if (name.includes("google uk english")) score += 82;
+  const prefIdx = PREFERRED_VOICE_NAMES.findIndex((p) => name.includes(p));
+  if (prefIdx !== -1) score += 70 - prefIdx * 3;
+  if (voice.default) score += 5;
+  return score;
+};
+
+export const getEnglishVoices = (): SpeechSynthesisVoice[] => {
+  if (
+    typeof window === "undefined" ||
+    typeof window.speechSynthesis === "undefined"
+  ) {
+    return [];
+  }
+  return window.speechSynthesis
+    .getVoices()
+    .filter((v) => (v.lang || "").toLowerCase().startsWith("en"))
+    .sort((a, b) => scoreVoice(b) - scoreVoice(a));
+};
+
+export const pickBestVoice = (
+  preferredName?: string | null,
+): SpeechSynthesisVoice | null => {
+  const voices = getEnglishVoices();
+  if (!voices.length) return null;
+  if (preferredName) {
+    const exact = voices.find((v) => v.name === preferredName);
+    if (exact) return exact;
+  }
+  return voices[0] ?? null;
+};
+
+export const speakBriefing = (
+  text: string,
+  options: {
+    voiceName?: string | null | undefined;
+    rate?: number;
+    onStart?: () => void;
+    onEnd?: () => void;
+  } = {},
+) => {
+  if (
+    typeof window === "undefined" ||
+    typeof window.speechSynthesis === "undefined" ||
+    !text.trim()
+  ) {
+    return;
+  }
+  window.speechSynthesis.cancel();
+  const utterance = new SpeechSynthesisUtterance(formatForSpeech(text));
+  const voice = pickBestVoice(options.voiceName);
+  if (voice) {
+    utterance.voice = voice;
+    utterance.lang = voice.lang;
+  } else {
+    utterance.lang = "en-US";
+  }
+  utterance.rate = options.rate ?? 1.05;
+  if (options.onStart) utterance.onstart = options.onStart;
+  if (options.onEnd) {
+    utterance.onend = options.onEnd;
+    utterance.onerror = options.onEnd;
+  }
+  window.speechSynthesis.speak(utterance);
+};
+
 export const buildNarrationText = (
   items: ActivityItem[],
   obj: ActivityObj | undefined,
@@ -250,25 +405,22 @@ export const buildNarrationText = (
     if (newest.kind === "gcn_extractions") {
       const circ = gcn.circular_id ? `circular ${gcn.circular_id}` : "note";
       const note = summarizeGcnExtraction(gcn.extraction);
-      return [`Circex ${circ} for ${label}`, tags, note]
-        .filter(Boolean)
-        .join(". ");
+      return formatForSpeech(
+        [`Circex ${circ} for ${label}`, tags, note].filter(Boolean).join(". "),
+      );
     }
     const firstNote = gcn.extractions?.[0]
       ? `Latest Circex note: ${summarizeGcnExtraction(gcn.extractions[0].summary)}`
       : "";
-    return [
-      label,
-      tags,
-      gcn.summary ? stripMarkdown(gcn.summary) : "",
-      firstNote,
-    ]
-      .filter(Boolean)
-      .join(". ");
+    return formatForSpeech(
+      [label, tags, gcn.summary ? stripMarkdown(gcn.summary) : "", firstNote]
+        .filter(Boolean)
+        .join(". "),
+    );
   }
   const parts: string[] = [];
   if (newest.obj_id) {
-    parts.push(newest.obj_id);
+    parts.push(formatSourceIdForSpeech(newest.obj_id));
   }
   if (obj?.classification?.name) {
     parts.push(`classified ${obj.classification.name}`);
@@ -310,7 +462,9 @@ export const buildNarrationText = (
     if (firstSentence) tailParts.push(firstSentence.slice(0, 160));
   }
 
-  return [lead ? `${lead}.` : "", ...tailParts].filter(Boolean).join(" ");
+  return formatForSpeech(
+    [lead ? `${lead}.` : "", ...tailParts].filter(Boolean).join(" "),
+  );
 };
 
 const THUMB_LABELS: Record<string, string> = {

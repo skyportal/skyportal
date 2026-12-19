@@ -54,6 +54,7 @@ import {
   RichMedia,
   buildNarrationText,
   photometrySummary,
+  speakBriefing,
 } from "../newsfeed/RichFeedMedia";
 import UserAvatar, { getUserRealName } from "./UserAvatar";
 import CutoutImage from "../thumbnail/CutoutImage";
@@ -1326,6 +1327,7 @@ interface ActivityFeedProps {
   showMediaWithComments?: boolean;
   richMode?: boolean;
   voiceEnabled?: boolean;
+  voiceName?: string | null | undefined;
   sonifyEnabled?: boolean;
   reelsMode?: boolean;
   collapseBurstRuns?: boolean;
@@ -1371,6 +1373,7 @@ export const ActivityFeed = ({
   showMediaWithComments = false,
   richMode = false,
   voiceEnabled = false,
+  voiceName = null,
   sonifyEnabled = false,
   reelsMode = false,
   collapseBurstRuns = false,
@@ -1602,15 +1605,12 @@ export const ActivityFeed = ({
     if (!text) return undefined;
 
     const timer = window.setTimeout(() => {
-      window.speechSynthesis.cancel();
-      const utterance = new SpeechSynthesisUtterance(text);
-      utterance.rate = 1.08;
-      utterance.onstart = () => setSpeakingKey(focusedKey);
-      utterance.onend = () =>
-        setSpeakingKey((prev) => (prev === focusedKey ? null : prev));
-      utterance.onerror = () =>
-        setSpeakingKey((prev) => (prev === focusedKey ? null : prev));
-      window.speechSynthesis.speak(utterance);
+      speakBriefing(text, {
+        voiceName,
+        onStart: () => setSpeakingKey(focusedKey),
+        onEnd: () =>
+          setSpeakingKey((prev) => (prev === focusedKey ? null : prev)),
+      });
     }, 300);
 
     return () => {
@@ -1618,7 +1618,7 @@ export const ActivityFeed = ({
       window.speechSynthesis.cancel();
       setSpeakingKey((prev) => (prev === focusedKey ? null : prev));
     };
-  }, [richMode, voiceEnabled, focusedKey, objs, cardMap]);
+  }, [richMode, voiceEnabled, voiceName, focusedKey, objs, cardMap]);
 
   // Keyboard shortcuts for effortless doom-scrolling: j/k step cards, h highlights, f favorites.
   useEffect(() => {
