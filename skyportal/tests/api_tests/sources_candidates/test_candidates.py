@@ -2049,7 +2049,7 @@ def test_top_classifiers_leaderboard(
 ):
     status, before_data = api(
         "GET",
-        "internal/source_savers",
+        "internal/top_contributors",
         params={"mode": "classifiers"},
         token=view_only_token,
     )
@@ -2137,7 +2137,7 @@ def test_top_classifiers_leaderboard(
 
     status, data = api(
         "GET",
-        "internal/source_savers",
+        "internal/top_contributors",
         params={"mode": "classifiers"},
         token=view_only_token,
     )
@@ -2152,7 +2152,7 @@ def test_top_classifiers_leaderboard(
 
     status, data = api(
         "GET",
-        "internal/source_savers",
+        "internal/top_contributors",
         params={"mode": "invalid"},
         token=view_only_token,
     )

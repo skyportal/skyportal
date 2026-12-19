@@ -192,6 +192,7 @@ export const TAG_TYPES = [
   "QueuedObservation",
   "Role",
   "SourceCounts",
+  "TopContributors",
   "TopSaver",
   "PublicSourcePage",
   "PublicProfile",

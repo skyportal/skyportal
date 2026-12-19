@@ -349,11 +349,11 @@ from skyportal.handlers.api.internal import (
     RecentSourcesHandler,
     RoboticInstrumentsHandler,
     SourceCountHandler,
-    SourceSaverHandler,
     SourceViewsHandler,
     StandardsHandler,
     TelegramLinkHandler,
     TokenHandler,
+    TopContributorsHandler,
 )
 from skyportal.handlers.api.observation_log import SourceObservationLogHandler
 from skyportal.handlers.api.site_announcement import SiteAnnouncementHandler
@@ -949,7 +949,8 @@ skyportal_handlers = [
     (r"/api/internal/memory", MemoryHandler),
     (r"/api/internal/source_views(/.*)?", SourceViewsHandler),
     (r"/api/internal/source_counts(/.*)?", SourceCountHandler),
-    (r"/api/internal/source_savers(/.*)?", SourceSaverHandler),
+    (r"/api/internal/top_contributors(/.*)?", TopContributorsHandler),
+    (r"/api/internal/source_savers(/.*)?", TopContributorsHandler),
     (r"/api/internal/instrument_forms", RoboticInstrumentsHandler),
     (r"/api/internal/broker_apis", BrokerAPIsHandler),
     (r"/api/internal/followup_apis", FollowupAPIsHandler),

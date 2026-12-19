@@ -22,6 +22,7 @@ const LABELS: Record<string, string> = {
   numItems: "Number of items",
   maxNumSources: "Number of sources",
   maxNumSavers: "Number of users",
+  maxNumUsers: "Number of users",
   maxNumEvents: "Number of events",
   sinceDaysAgo: "Number of days",
   includeSitewideSources: "Include sitewide sources",
