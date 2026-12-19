@@ -1,11 +1,25 @@
 import uuid
+from datetime import UTC, datetime
 
 import requests
 import sqlalchemy as sa
 from tdtax import __version__, taxonomy
 
 from skyportal.model_util import create_token, delete_token
-from skyportal.models import Comment, DBSession, Role, Source, Spectrum, User
+from skyportal.models import (
+    WEEKLY_HIGHLIGHT_BUDGET,
+    Comment,
+    DBSession,
+    GcnEvent,
+    GcnEventExtraction,
+    GcnTag,
+    Role,
+    Source,
+    SourceHighlight,
+    SourceReaction,
+    Spectrum,
+    User,
+)
 from skyportal.tests import api, cfg
 from skyportal.tests.fixtures import UserFactory
 
@@ -610,3 +624,538 @@ def test_newsfeed_activity_bot_toggle(
         DBSession().commit()
         delete_token(bot_token)
         UserFactory.teardown(bot_id)
+
+
+def test_source_highlight_budget_and_for_you_boost(
+    user,
+    super_admin_token,
+    view_only_token,
+    public_group,
+):
+    """Highlight enforces a weekly budget, filters highlightedOnly, and boosts For-you ranking."""
+    obj_ids = [str(uuid.uuid4()) for _ in range(WEEKLY_HIGHLIGHT_BUDGET + 2)]
+    for obj_id in obj_ids:
+        status, data = api(
+            "POST",
+            "sources",
+            data={
+                "id": obj_id,
+                "ra": 235.22,
+                "dec": -23.33,
+                "group_ids": [public_group.id],
+            },
+            token=super_admin_token,
+        )
+        assert status == 200, data
+
+    # obj_ids[0] is older than obj_ids[-1]; highlighting it should lift it ahead in For you.
+    highlighted_obj = obj_ids[0]
+    unhighlighted_newer_obj = obj_ids[-1]
+    extra_obj = obj_ids[-2]
+
+    try:
+        status, data = api(
+            "GET", f"sources/{highlighted_obj}/highlight", token=view_only_token
+        )
+        assert status == 200, data
+        assert data["data"]["count"] == 0
+        assert data["data"]["highlighted_by_me"] is False
+        assert data["data"]["remaining"] == WEEKLY_HIGHLIGHT_BUDGET
+
+        # Post is idempotent on the same source and spends one weekly slot.
+        for _ in range(2):
+            status, data = api(
+                "POST", f"sources/{highlighted_obj}/highlight", token=view_only_token
+            )
+            assert status == 200, data
+            assert data["data"]["count"] == 1
+            assert data["data"]["highlighted_by_me"] is True
+            assert data["data"]["remaining"] == WEEKLY_HIGHLIGHT_BUDGET - 1
+
+        # Spend the remaining weekly slots; the next distinct source must be rejected.
+        for obj_id in obj_ids[1:WEEKLY_HIGHLIGHT_BUDGET]:
+            status, data = api(
+                "POST", f"sources/{obj_id}/highlight", token=view_only_token
+            )
+            assert status == 200, data
+        assert data["data"]["remaining"] == 0
+
+        status, data = api(
+            "POST", f"sources/{extra_obj}/highlight", token=view_only_token
+        )
+        assert status == 400, data
+        assert "Weekly highlight limit reached" in data["message"]
+
+        # Removing a highlight frees a slot so extra_obj can be highlighted.
+        status, data = api(
+            "DELETE", f"sources/{obj_ids[1]}/highlight", token=view_only_token
+        )
+        assert status == 200, data
+        assert data["data"]["highlighted_by_me"] is False
+        assert data["data"]["remaining"] == 1
+
+        status, data = api(
+            "POST", f"sources/{extra_obj}/highlight", token=view_only_token
+        )
+        assert status == 200, data
+        assert data["data"]["remaining"] == 0
+
+        # highlightedOnly includes highlighted sources and excludes unhighlighted ones, with highlight metadata.
+        status, data = api(
+            "GET",
+            "newsfeed/activity",
+            token=view_only_token,
+            params={"kind": "sources_saved", "highlightedOnly": "true", "limit": 50},
+        )
+        assert status == 200, data
+        payload = data["data"]
+        returned_objs = {i["obj_id"] for i in payload["items"]}
+        assert highlighted_obj in returned_objs
+        assert unhighlighted_newer_obj not in returned_objs
+        assert payload["objs"][highlighted_obj]["highlight"]["count"] == 1
+        assert (
+            payload["objs"][highlighted_obj]["highlight"]["highlighted_by_me"] is True
+        )
+        assert payload["highlight_budget"]["remaining"] == 0
+        assert payload["highlight_budget"]["limit"] == WEEKLY_HIGHLIGHT_BUDGET
+        assert any(
+            entry["obj_id"] == highlighted_obj for entry in payload["top_highlighted"]
+        )
+
+        # For-you boosts the older highlighted source ahead of the newer unhighlighted save.
+        status, data = api(
+            "GET",
+            "newsfeed/activity",
+            token=view_only_token,
+            params={"mode": "for_you", "kind": "sources_saved", "limit": 50},
+        )
+        assert status == 200, data
+        by_obj = {
+            item["obj_id"]: (idx, item)
+            for idx, item in enumerate(data["data"]["items"])
+        }
+        assert highlighted_obj in by_obj and unhighlighted_newer_obj in by_obj
+        assert by_obj[highlighted_obj][0] < by_obj[unhighlighted_newer_obj][0]
+        assert by_obj[highlighted_obj][1]["reason"] == "Highlighted by 1 person"
+    finally:
+        DBSession().rollback()
+        DBSession().execute(
+            sa.delete(SourceHighlight).where(SourceHighlight.user_id == user.id)
+        )
+        DBSession().commit()
+
+
+def test_newsfeed_activity_kinds_auto_and_muted_origins(
+    upload_data_token,
+    annotation_token,
+    comment_token,
+    view_only_token,
+    public_group,
+):
+    """Multi-kind selection, standalone bot checkboxes, and mutedOrigins work together."""
+    obj_id = str(uuid.uuid4())
+    status, data = api(
+        "POST",
+        "sources",
+        data={
+            "id": obj_id,
+            "ra": 235.22,
+            "dec": -23.33,
+            "group_ids": [public_group.id],
+        },
+        token=upload_data_token,
+    )
+    assert status == 200, data
+
+    human_comment = f"human_comment_{uuid.uuid4()}"
+    bot_comment = f"bot_comment_{uuid.uuid4()}"
+    for text in (human_comment, bot_comment):
+        status, data = api(
+            "POST",
+            f"sources/{obj_id}/comments",
+            data={"text": text, "group_ids": [public_group.id]},
+            token=comment_token,
+        )
+        assert status == 200, data
+    DBSession().execute(
+        sa.update(Comment).where(Comment.text == human_comment).values(bot=False)
+    )
+    DBSession().commit()
+
+    noisy_origin = f"noisy_origin_{uuid.uuid4().hex[:8]}"
+    keep_origin = f"keep_origin_{uuid.uuid4().hex[:8]}"
+    for origin in (noisy_origin, keep_origin):
+        status, data = api(
+            "POST",
+            f"sources/{obj_id}/annotations",
+            data={
+                "origin": origin,
+                "data": {"score": 0.9},
+                "group_ids": [public_group.id],
+            },
+            token=annotation_token,
+        )
+        assert status == 200, data
+
+    # Multi-kind filter returns saves and annotations, excluding comments.
+    status, data = api(
+        "GET",
+        "newsfeed/activity",
+        token=view_only_token,
+        params={"kinds": "sources_saved,annotations", "limit": 50},
+    )
+    assert status == 200, data
+    for_obj = [i for i in data["data"]["items"] if i["obj_id"] == obj_id]
+    assert {i["kind"] for i in for_obj} == {"sources_saved", "annotations"}
+
+    # Empty kinds with no auto checkboxes returns an empty stream.
+    status, data = api(
+        "GET",
+        "newsfeed/activity",
+        token=view_only_token,
+        params={"kinds": "", "limit": 50},
+    )
+    assert status == 200, data
+    assert data["data"]["items"] == []
+
+    # mutedOrigins hides annotations from the muted origin while keeping others.
+    status, data = api(
+        "GET",
+        "newsfeed/activity",
+        token=view_only_token,
+        params={
+            "kinds": "annotations",
+            "mutedOrigins": noisy_origin,
+            "limit": 50,
+        },
+    )
+    assert status == 200, data
+    origins = {i["detail"] for i in data["data"]["items"] if i["obj_id"] == obj_id}
+    assert keep_origin in origins
+    assert noisy_origin not in origins
+
+    # includeCommentsFromBots without comments checked shows bot comments only.
+    status, data = api(
+        "GET",
+        "newsfeed/activity",
+        token=view_only_token,
+        params={
+            "kinds": "sources_saved",
+            "includeCommentsFromBots": "true",
+            "limit": 50,
+        },
+    )
+    assert status == 200, data
+    comments_seen = {
+        i["detail"]
+        for i in data["data"]["items"]
+        if i["obj_id"] == obj_id and i["kind"] == "comments"
+    }
+    assert bot_comment in comments_seen
+    assert human_comment not in comments_seen
+
+
+def test_newsfeed_gcn_events_circex_and_widget_for_you(
+    user,
+    super_admin_user,
+    super_admin_token,
+    view_only_token,
+    public_group,
+):
+    """GCN events & Circex notes surface in both /api/newsfeed and /api/newsfeed/activity,
+    and /api/newsfeed?mode=for_you ranks highlighted sources and enriches them with highlight metadata."""
+    dateobs = datetime.now(UTC).replace(tzinfo=None)
+    alias = f"GRB_{uuid.uuid4().hex[:6]}"
+    circular_id = int(uuid.uuid4().int % 900_000) + 100_000
+    highlighted_obj = str(uuid.uuid4())
+    newer_obj = str(uuid.uuid4())
+
+    for obj_id in (highlighted_obj, newer_obj):
+        status, data = api(
+            "POST",
+            "sources",
+            data={
+                "id": obj_id,
+                "ra": 235.22,
+                "dec": -23.33,
+                "redshift": 0.042,
+                "group_ids": [public_group.id],
+            },
+            token=super_admin_token,
+        )
+        assert status == 200, data
+
+    event = GcnEvent(
+        dateobs=dateobs,
+        sent_by_id=super_admin_user.id,
+        aliases=[alias],
+        groups=[public_group],
+    )
+    DBSession().add(event)
+    DBSession().flush()
+    DBSession().add(GcnTag(dateobs=dateobs, text="GW", sent_by_id=super_admin_user.id))
+    extraction = GcnEventExtraction(
+        dateobs=dateobs,
+        sent_by_id=super_admin_user.id,
+        circular_id=circular_id,
+        origin="circex",
+        data={
+            "classification": {"classification": "Kilonova"},
+            "redshift": {"redshift": 0.031},
+            "photometry": [{"bandpass": "r", "is_detection": True}],
+        },
+    )
+    DBSession().add(extraction)
+    DBSession().commit()
+
+    try:
+        # Full-page activity stream includes both GCN events and Circex notes.
+        status, data = api(
+            "GET",
+            "newsfeed/activity",
+            token=view_only_token,
+            params={"kinds": "gcn_events,gcn_extractions", "limit": 50},
+        )
+        assert status == 200, data
+        items = data["data"]["items"]
+        event_items = [
+            i
+            for i in items
+            if i["kind"] == "gcn_events" and i.get("gcn", {}).get("aliases") == [alias]
+        ]
+        ext_items = [
+            i
+            for i in items
+            if i["kind"] == "gcn_extractions"
+            and i.get("gcn", {}).get("circular_id") == circular_id
+        ]
+        assert event_items, items
+        assert "GW" in event_items[0]["gcn"]["tags"]
+        assert any(
+            note["circular_id"] == circular_id
+            for note in event_items[0]["gcn"]["extractions"]
+        )
+        assert ext_items, items
+        assert ext_items[0]["gcn"]["extraction"]["classification"] == "Kilonova"
+
+        # Highlight the older source and check front-page /api/newsfeed?mode=for_you.
+        status, data = api(
+            "POST", f"sources/{highlighted_obj}/highlight", token=view_only_token
+        )
+        assert status == 200, data
+
+        status, data = api(
+            "GET",
+            "newsfeed",
+            token=view_only_token,
+            params={"numItems": 50, "mode": "for_you"},
+        )
+        assert status == 200, data
+        wf_items = data["data"]
+        assert any(
+            i["type"] == "gcn_event" and i.get("gcn", {}).get("aliases") == [alias]
+            for i in wf_items
+        )
+        assert any(
+            i["type"] == "gcn_extraction"
+            and i.get("gcn", {}).get("circular_id") == circular_id
+            for i in wf_items
+        )
+        by_obj = {
+            i["source_id"]: (idx, i)
+            for idx, i in enumerate(wf_items)
+            if i.get("source_id") in (highlighted_obj, newer_obj)
+        }
+        assert highlighted_obj in by_obj and newer_obj in by_obj
+        assert by_obj[highlighted_obj][0] < by_obj[newer_obj][0]
+        assert by_obj[highlighted_obj][1]["highlight"]["count"] == 1
+        assert by_obj[highlighted_obj][1]["highlight"]["highlighted_by_me"] is True
+        assert by_obj[highlighted_obj][1]["redshift"] == 0.042
+        assert by_obj[highlighted_obj][1]["reason"] == "Highlighted by 1 person"
+
+        # Reactions CRUD + feed enrichment + stories presence.
+        status, data = api(
+            "POST",
+            f"sources/{highlighted_obj}/reactions",
+            data={"reaction": "telescope"},
+            token=view_only_token,
+        )
+        assert status == 200, data
+        assert data["data"]["reactions"]["telescope"] == {
+            "count": 1,
+            "reacted_by_me": True,
+        }
+
+        status, data = api(
+            "GET",
+            "newsfeed/activity",
+            token=view_only_token,
+            params={"kind": "sources_saved", "limit": 50},
+        )
+        assert status == 200, data
+        assert data["data"]["objs"][highlighted_obj]["reactions"]["telescope"] == {
+            "count": 1,
+            "reacted_by_me": True,
+        }
+        assert any(
+            story["kind"] == "gcn" and story["title"] == alias
+            for story in data["data"]["stories"]
+        )
+
+        status, data = api(
+            "DELETE",
+            f"sources/{highlighted_obj}/reactions",
+            params={"reaction": "telescope"},
+            token=view_only_token,
+        )
+        assert status == 200, data
+        assert "telescope" not in data["data"]["reactions"]
+    finally:
+        DBSession().rollback()
+        DBSession().execute(
+            sa.delete(SourceReaction).where(SourceReaction.user_id == user.id)
+        )
+        DBSession().execute(
+            sa.delete(SourceHighlight).where(SourceHighlight.user_id == user.id)
+        )
+        DBSession().execute(
+            sa.delete(GcnEventExtraction).where(GcnEventExtraction.dateobs == dateobs)
+        )
+        DBSession().execute(sa.delete(GcnTag).where(GcnTag.dateobs == dateobs))
+        DBSession().execute(sa.delete(GcnEvent).where(GcnEvent.dateobs == dateobs))
+        DBSession().commit()
+
+
+def test_parse_tns_astronotes_index_html():
+    from skyportal.utils.astronotes import parse_tns_astronotes_index_html
+
+    sample_html = """
+    <div id="note-2026-396" class="note note-public" note-id="2026-396">
+      <div class="note-header">
+        <a class="note-link" href="/astronotes/astronote/2026-396">2026-396</a>
+        <a class="note-type-link">Object/s-Discovery/Classification</a>
+        <span class="note-lastmodified">2026-12-19 13:47:07</span>
+      </div>
+      <div class="note-title">AT 2026aoeh: a candidate fading infrared transient</div>
+      <div class="note-coauthors">Chulmin Pyo (AI3 Discovery)</div>
+      <div class="note-keywords">
+        <a class="link-keyword">Time-domain</a>
+        <a class="link-keyword">Infra-Red</a>
+      </div>
+      <div class="note-objects">
+        <a class="link-object" href="/object/2026aoeh">
+          <span class="object-tooltip-link">2026aoeh</span>
+        </a>
+      </div>
+      <div class="note-abstract">We report a fading infrared transient associated with AT 2026aoeh.</div>
+    </div>
+    """
+    notes = parse_tns_astronotes_index_html(sample_html)
+    assert len(notes) == 1
+    note = notes[0]
+    assert note["astronote_id"] == "2026-396"
+    assert note["url"] == "https://www.wis-tns.org/astronotes/astronote/2026-396"
+    assert note["title"] == "AT 2026aoeh: a candidate fading infrared transient"
+    assert note["note_type"] == "Object/s-Discovery/Classification"
+    assert note["authors"] == "Chulmin Pyo (AI3 Discovery)"
+    assert note["keywords"] == ["Time-domain", "Infra-Red"]
+    assert note["related_tns_names"] == ["2026aoeh"]
+    assert note["released_at"] == datetime(2026, 12, 19, 13, 47, 7)
+    assert "fading infrared transient" in note["abstract"]
+
+
+def test_newsfeed_tns_astronotes_crosslink(
+    public_group, upload_data_token, view_only_token
+):
+    from skyportal.models import Obj, TNSAstroNote
+    from skyportal.utils.astronotes import upsert_tns_astronotes
+
+    obj_id = str(uuid.uuid4())
+    tns_bare = f"2026{uuid.uuid4().hex[:4]}"
+    an_id = f"2026-{uuid.uuid4().int % 80000 + 1000}"
+
+    status, data = api(
+        "POST",
+        "sources",
+        data={
+            "id": obj_id,
+            "ra": 215.2,
+            "dec": 32.4,
+            "group_ids": [public_group.id],
+        },
+        token=upload_data_token,
+    )
+    assert status == 200, data
+
+    try:
+        DBSession().execute(
+            sa.update(Obj).where(Obj.id == obj_id).values(tns_name=f"AT {tns_bare}")
+        )
+        DBSession().commit()
+
+        now = datetime.now(UTC).replace(tzinfo=None)
+        count = upsert_tns_astronotes(
+            [
+                {
+                    "astronote_id": an_id,
+                    "url": f"https://www.wis-tns.org/astronotes/astronote/{an_id}",
+                    "title": f"AT {tns_bare}: rapid blue transient",
+                    "note_type": "Object/s-Discovery/Classification",
+                    "authors": "Test Team",
+                    "abstract": "Fast optical rise detected.",
+                    "keywords": ["Transient", "Optical"],
+                    "related_tns_names": [tns_bare],
+                    "released_at": now,
+                }
+            ],
+            session=DBSession(),
+        )
+        assert count == 1
+
+        # Full-page activity feed cross-links to Obj.tns_name and populates Stories.
+        status, data = api(
+            "GET",
+            "newsfeed/activity",
+            token=view_only_token,
+            params={"kind": "tns_astronotes", "limit": 20},
+        )
+        assert status == 200, data
+        items = data["data"]["items"]
+        matched_items = [
+            i for i in items if i.get("astronote", {}).get("astronote_id") == an_id
+        ]
+        assert len(matched_items) == 1
+        item = matched_items[0]
+        assert item["obj_id"] == obj_id
+        assert item["astronote"]["matched_objs"] == [
+            {"obj_id": obj_id, "tns_name": f"AT {tns_bare}"}
+        ]
+        assert obj_id in data["data"]["objs"]
+        assert any(
+            s["kind"] == "astronote" and s["id"] == f"astronote:{an_id}"
+            for s in data["data"]["stories"]
+        )
+
+        # Front-page NewsFeed widget includes TNS AstroNotes in both latest and for_you.
+        status, data = api(
+            "GET",
+            "newsfeed",
+            token=view_only_token,
+            params={"numItems": 50, "mode": "for_you"},
+        )
+        assert status == 200, data
+        widget_matches = [
+            i
+            for i in data["data"]
+            if i["type"] == "tns_astronote"
+            and i.get("astronote", {}).get("astronote_id") == an_id
+        ]
+        assert len(widget_matches) == 1
+        assert widget_matches[0]["source_id"] == obj_id
+        assert widget_matches[0]["reason"] == "TNS AstroNote for a tracked source"
+    finally:
+        DBSession().rollback()
+        DBSession().execute(
+            sa.delete(TNSAstroNote).where(TNSAstroNote.astronote_id == an_id)
+        )
+        DBSession().commit()

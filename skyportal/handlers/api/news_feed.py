@@ -14,26 +14,52 @@ from sqlalchemy.orm import load_only, selectinload
 from baselayer.app.access import auth_or_token
 
 from ...models import (
+    HIGHLIGHT_WINDOW_DAYS,
+    Allocation,
     Annotation,
     Classification,
     Comment,
     FollowupRequest,
+    GcnEvent,
+    GcnEventExtraction,
+    Group,
+    GroupUser,
+    Instrument,
     Listing,
+    Obj,
     ObjTag,
+    ObservingRun,
     Photometry,
     Source,
+    SourceHighlight,
     SourceInterest,
+    SourceReaction,
     SourceView,
     Spectrum,
+    SummaryEmbedding,
+    Thumbnail,
+    TNSAstroNote,
     Topic,
     TopicSource,
     TopicSubscription,
     User,
     basic_user_display_info,
 )
+from ...models.summary_embedding import Vector
+from ...utils.astronotes import _strip_tns_prefix, expand_tns_name_variants
 from ...utils.data_access import team_scoped_group_ids
+from ...utils.embedding_store import vector_literal
 from ...utils.parse import get_list_typed
 from ..base import BaseHandler
+from .internal.recent_gcn_extractions import _summarize as summarize_gcn_extraction
+from .source_highlight import (
+    THUMB_PREFERENCE,
+    early_spotter_highlights,
+    highlight_summary_for_objs,
+    reaction_summary_for_objs,
+    top_highlighted_this_week,
+    user_highlight_budget,
+)
 from .user import (
     ACTIVITY,
     ACTIVITY_PAGE,
@@ -80,7 +106,187 @@ def feed_selection(categories):
                 selection[kind] = "automatic"
     if categories.get("classifications", True):
         selection["classifications"] = "all"
+    if categories.get("gcnEvents", True):
+        selection["gcnEvents"] = "all"
+    if categories.get("gcnExtractions", True):
+        selection["gcnExtractions"] = "all"
+    if categories.get("tnsAstroNotes", True):
+        selection["tnsAstroNotes"] = "all"
     return selection
+
+
+HIGH_PRIORITY_GCN_TAGS = {
+    "gw",
+    "lvc",
+    "bns",
+    "nsbh",
+    "bbh",
+    "kilonova",
+    "neutrino",
+    "icecube",
+    "xrf",
+    "xrfcandidate",
+    "tde",
+}
+
+
+def _trim_summary(text, max_len=240):
+    if not text:
+        return None
+    clean = " ".join(text.split())
+    return clean[: max_len - 3] + "..." if len(clean) > max_len else clean
+
+
+def _gcn_event_label(event):
+    if event is None:
+        return "GCN event"
+    aliases = list(event.aliases or [])
+    if aliases:
+        return aliases[0]
+    return event.dateobs.strftime("%y%m%d %H:%M UTC")
+
+
+def _format_extraction_summary(summary):
+    parts = []
+    n_phot = summary.get("n_photometry") or 0
+    n_det = summary.get("n_detections") or 0
+    if n_phot > 0:
+        n_lim = n_phot - n_det
+        counts = []
+        if n_det > 0:
+            counts.append(f"{n_det} det")
+        if n_lim > 0:
+            counts.append(f"{n_lim} lim")
+        if counts:
+            parts.append(", ".join(counts))
+        bandpasses = summary.get("bandpasses") or []
+        if bandpasses:
+            shown = (
+                f"{', '.join(bandpasses[:3])} +{len(bandpasses) - 3}"
+                if len(bandpasses) > 3
+                else ", ".join(bandpasses)
+            )
+            parts.append(shown)
+    if summary.get("classification"):
+        parts.append(summary["classification"])
+    if summary.get("redshift") is not None:
+        parts.append(f"z = {summary['redshift']}")
+    if not parts and summary.get("subject"):
+        return summary["subject"]
+    if not parts and summary.get("ra") is not None and summary.get("dec") is not None:
+        parts.append(f"position {summary['ra']:.3f}, {summary['dec']:.3f}")
+    if not parts and (summary.get("n_references") or 0) > 0:
+        n_ref = summary["n_references"]
+        parts.append(f"follows up {n_ref} circular{'s' if n_ref > 1 else ''}")
+    return " · ".join(parts) if parts else "Circex note"
+
+
+def _gcn_event_payload(event):
+    extractions = sorted(
+        event.extractions or (),
+        key=lambda e: e.circular_created_at or e.created_at,
+        reverse=True,
+    )[:3]
+    return {
+        "dateobs": event.dateobs,
+        "aliases": list(event.aliases or []),
+        "tags": list(dict.fromkeys(event.tags)),
+        "summary": _trim_summary(event.summary),
+        "extractions": [
+            {
+                "id": ext.id,
+                "origin": ext.origin,
+                "circular_id": ext.circular_id,
+                "created_at": ext.circular_created_at or ext.created_at,
+                "summary": summarize_gcn_extraction(ext.data or {}),
+            }
+            for ext in extractions
+        ],
+    }
+
+
+def _gcn_extraction_payload(ext):
+    event = ext.gcnevent
+    summary = summarize_gcn_extraction(ext.data or {})
+    return {
+        "dateobs": ext.dateobs,
+        "aliases": list(event.aliases or []) if event else [],
+        "tags": list(dict.fromkeys(event.tags)) if event else [],
+        "summary": _trim_summary(event.summary) if event else None,
+        "circular_id": ext.circular_id,
+        "origin": ext.origin,
+        "extraction": summary,
+    }
+
+
+def _astronote_payload(note, matched_objs=None):
+    return {
+        "astronote_id": note.astronote_id,
+        "url": note.url,
+        "title": note.title,
+        "note_type": note.note_type,
+        "authors": note.authors,
+        "abstract": _trim_summary(note.abstract, max_len=360),
+        "keywords": list(note.keywords or []),
+        "related_tns_names": list(note.related_tns_names or []),
+        "released_at": note.released_at or note.created_at,
+        "matched_objs": list(matched_objs or []),
+    }
+
+
+async def _match_astronote_objs(session, viewer, notes, scoped_group_ids=None):
+    """Cross-link AstroNote ``related_tns_names`` against accessible ``Obj.tns_name`` rows."""
+    if not notes:
+        return {}
+    raw_names = [
+        name for note in notes for name in (note.related_tns_names or ()) if name
+    ]
+    variants = expand_tns_name_variants(raw_names)
+    if not variants:
+        return {}
+    stmt = Obj.select(viewer, columns=[Obj.id, Obj.tns_name]).where(
+        Obj.tns_name.in_(variants)
+    )
+    if scoped_group_ids is not None:
+        stmt = stmt.where(
+            Obj.id.in_(
+                sa.select(Source.obj_id).where(
+                    Source.group_id.in_(scoped_group_ids),
+                    Source.active.is_(True),
+                )
+            )
+        )
+    rows = (await session.execute(stmt)).all()
+    by_bare = {}
+    for obj_id, tns_name in rows:
+        bare = _strip_tns_prefix(tns_name).lower()
+        if bare and bare not in by_bare:
+            by_bare[bare] = {"obj_id": obj_id, "tns_name": tns_name}
+
+    matched = {}
+    for note in notes:
+        seen_objs = set()
+        hits = []
+        for raw in note.related_tns_names or ():
+            hit = by_bare.get(_strip_tns_prefix(raw).lower())
+            if hit and hit["obj_id"] not in seen_objs:
+                seen_objs.add(hit["obj_id"])
+                hits.append(hit)
+        if hits:
+            matched[note.astronote_id] = hits
+    return matched
+
+
+_NEWSFEED_TYPE_TO_KIND = {
+    "source": "sources_saved",
+    "comment": "comments",
+    "classification": "classifications",
+    "spectrum": "spectra",
+    "photometry": "followup_requests",
+    "gcn_event": "gcn_events",
+    "gcn_extraction": "gcn_extractions",
+    "tns_astronote": "tns_astronotes",
+}
 
 
 class NewsFeedHandler(BaseHandler):
@@ -160,7 +366,23 @@ class NewsFeedHandler(BaseHandler):
                 selectinload(Photometry.owner),
                 selectinload(Photometry.instrument),
             ],
+            GcnEvent: [
+                selectinload(GcnEvent.sent_by),
+                selectinload(GcnEvent._tags),
+                selectinload(GcnEvent.extractions),
+            ],
+            GcnEventExtraction: [
+                selectinload(GcnEventExtraction.sent_by),
+                selectinload(GcnEventExtraction.gcnevent).selectinload(GcnEvent._tags),
+            ],
         }
+
+        feed_mode = query.mode or "latest"
+        fetch_n = (
+            min(max(n_items * 3, 40), MAX_NEWSFEED_ITEMS)
+            if feed_mode == "for_you"
+            else n_items
+        )
 
         async with self.AsyncSession() as session:
             user_accessible_group_ids = [
@@ -233,23 +455,42 @@ class NewsFeedHandler(BaseHandler):
                             )
                         )
                 if scoped_group_ids is not None:
-                    stmt = stmt.where(
-                        model.obj_id.in_(
-                            sa.select(Source.obj_id).where(
-                                Source.group_id.in_(scoped_group_ids),
-                                Source.active.is_(True),
+                    if model is GcnEvent:
+                        stmt = stmt.where(
+                            GcnEvent.groups.any(Group.id.in_(scoped_group_ids))
+                        )
+                    elif model is GcnEventExtraction:
+                        stmt = stmt.where(
+                            GcnEventExtraction.gcnevent.has(
+                                GcnEvent.groups.any(Group.id.in_(scoped_group_ids))
                             )
                         )
-                    )
+                    elif model is TNSAstroNote:
+                        pass
+                    else:
+                        stmt = stmt.where(
+                            model.obj_id.in_(
+                                sa.select(Source.obj_id).where(
+                                    Source.group_id.in_(scoped_group_ids),
+                                    Source.active.is_(True),
+                                )
+                            )
+                        )
                 if window_days is not None:
                     since = datetime.now(UTC).replace(tzinfo=None) - timedelta(
                         days=window_days
                     )
                     stmt = stmt.where(model.created_at > since)
+                if model in (GcnEvent, GcnEventExtraction, TNSAstroNote):
+                    return (
+                        stmt.order_by(desc(model.created_at), desc(model.id))
+                        .distinct(model.created_at, model.id)
+                        .limit(fetch_n)
+                    )
                 return (
                     stmt.order_by(desc(model.created_at))
                     .distinct(model.obj_id, model.created_at)
-                    .limit(n_items)
+                    .limit(fetch_n)
                 )
 
             classifications_by_obj = defaultdict(list)
@@ -285,7 +526,7 @@ class NewsFeedHandler(BaseHandler):
                     )
                     fetch_result = await session.scalars(stmt)
                     newest = fetch_result.unique().all()
-                    if len(newest) >= n_items:
+                    if len(newest) >= fetch_n:
                         break
                     if not newest:
                         # Nothing at all in this window, so widening by one
@@ -296,7 +537,8 @@ class NewsFeedHandler(BaseHandler):
                     for comment in newest:
                         comment.author_info = comment.construct_author_info_dict()
 
-                await load_classifications(newest)
+                if model not in (GcnEvent, GcnEventExtraction, TNSAstroNote):
+                    await load_classifications(newest)
                 return newest
 
             def latest_classification(obj_id):
@@ -423,11 +665,189 @@ class NewsFeedHandler(BaseHandler):
                         for p in photometry
                     ]
                 )
+            if "gcnEvents" in selection:
+                gcn_events = await fetch_newest(GcnEvent)
+                for ev in gcn_events:
+                    payload = _gcn_event_payload(ev)
+                    label = _gcn_event_label(ev)
+                    news_feed_items.append(
+                        {
+                            "type": "gcn_event",
+                            "time": ev.created_at,
+                            "message": f"GCN event {label}",
+                            "source_id": None,
+                            "author_info": basic_user_display_info(ev.sent_by)
+                            if ev.sent_by
+                            else None,
+                            "classification": None,
+                            "gcn": payload,
+                        }
+                    )
+            if "gcnExtractions" in selection:
+                gcn_extractions = await fetch_newest(GcnEventExtraction)
+                for ext in gcn_extractions:
+                    payload = _gcn_extraction_payload(ext)
+                    summary_text = _format_extraction_summary(payload["extraction"])
+                    news_feed_items.append(
+                        {
+                            "type": "gcn_extraction",
+                            "time": ext.created_at,
+                            "message": summary_text,
+                            "source_id": None,
+                            "author_info": basic_user_display_info(ext.sent_by)
+                            if ext.sent_by
+                            else None,
+                            "classification": payload["extraction"].get(
+                                "classification"
+                            ),
+                            "gcn": payload,
+                        }
+                    )
+            if "tnsAstroNotes" in selection:
+                astronotes = await fetch_newest(TNSAstroNote)
+                matched_map = await _match_astronote_objs(
+                    session,
+                    session.user_or_token,
+                    astronotes,
+                    scoped_group_ids,
+                )
+                for note in astronotes:
+                    matched = matched_map.get(note.astronote_id, [])
+                    if scoped_group_ids is not None and not matched:
+                        continue
+                    primary_obj_id = matched[0]["obj_id"] if matched else None
+                    news_feed_items.append(
+                        {
+                            "type": "tns_astronote",
+                            "time": note.released_at or note.created_at,
+                            "message": note.title,
+                            "source_id": primary_obj_id,
+                            "author_info": None,
+                            "classification": latest_classification(primary_obj_id)
+                            if primary_obj_id
+                            else None,
+                            "astronote": _astronote_payload(note, matched),
+                        }
+                    )
 
-            news_feed_items.sort(key=lambda x: x["time"], reverse=True)
-            news_feed_items = news_feed_items[:n_items]
+            hidden_objs = set(
+                (preferences.get("newsFeedSignals") or {}).get("hidden_objs") or ()
+            )
+            if hidden_objs:
+                news_feed_items = [
+                    item
+                    for item in news_feed_items
+                    if not item.get("source_id") or item["source_id"] not in hidden_objs
+                ]
+
+            if feed_mode == "for_you" and news_feed_items:
+                now = datetime.now(UTC).replace(tzinfo=None)
+                ranked_input = [
+                    (
+                        (
+                            item["time"],
+                            _NEWSFEED_TYPE_TO_KIND.get(item["type"], "sources_saved"),
+                            idx,
+                        ),
+                        {
+                            "kind": _NEWSFEED_TYPE_TO_KIND.get(
+                                item["type"], "sources_saved"
+                            ),
+                            "created_at": item["time"],
+                            "obj_id": item.get("source_id"),
+                            "detail": item.get("message"),
+                            "author": item.get("author_info"),
+                            "gcn": item.get("gcn"),
+                            "astronote": item.get("astronote"),
+                            "_orig_idx": idx,
+                        },
+                    )
+                    for idx, item in enumerate(news_feed_items)
+                ]
+                ordered = await _rank_for_you(
+                    session,
+                    session.user_or_token,
+                    self.associated_user_object,
+                    ranked_input,
+                    n_items,
+                    now,
+                )
+                news_feed_items = [
+                    {
+                        **news_feed_items[ranked["_orig_idx"]],
+                        "reason": ranked.get("reason"),
+                    }
+                    for ranked in ordered
+                ]
+            else:
+                news_feed_items.sort(key=lambda x: x["time"], reverse=True)
+                news_feed_items = news_feed_items[:n_items]
+
+            page_obj_ids = {
+                item["source_id"] for item in news_feed_items if item.get("source_id")
+            }
+            if page_obj_ids:
+                viewer = session.user_or_token
+                me_id = self.associated_user_object.id
+                highlights = await highlight_summary_for_objs(
+                    session, viewer, me_id, page_obj_ids
+                )
+                reactions = await reaction_summary_for_objs(
+                    session, viewer, me_id, page_obj_ids
+                )
+                thumbs = (
+                    (
+                        await session.scalars(
+                            Thumbnail.select(viewer).where(
+                                Thumbnail.obj_id.in_(page_obj_ids)
+                            )
+                        )
+                    )
+                    .unique()
+                    .all()
+                )
+                thumbs_by_obj = defaultdict(dict)
+                best_thumb = {}
+                for t in sorted(thumbs, key=lambda t: THUMB_PREFERENCE.get(t.type, 99)):
+                    thumbs_by_obj[t.obj_id].setdefault(t.type, t.public_url)
+                    best_thumb.setdefault(t.obj_id, t.public_url)
+                redshifts = dict(
+                    (
+                        await session.execute(
+                            sa.select(Obj.id, Obj.redshift).where(
+                                Obj.id.in_(page_obj_ids), Obj.redshift.isnot(None)
+                            )
+                        )
+                    ).all()
+                )
+                for item in news_feed_items:
+                    oid = item.get("source_id")
+                    if not oid:
+                        continue
+                    item["highlight"] = highlights.get(
+                        oid, {"count": 0, "highlighted_by_me": False, "users": []}
+                    )
+                    item["reactions"] = reactions.get(oid, {})
+                    if oid in best_thumb:
+                        item["thumbnail_url"] = best_thumb[oid]
+                    by_type = thumbs_by_obj.get(oid, {})
+                    if "new" in by_type and "ref" in by_type:
+                        item["blink_urls"] = [by_type["new"], by_type["ref"]]
+                    if oid in redshifts:
+                        item["redshift"] = redshifts[oid]
+
             return self.success(data=news_feed_items)
 
+
+NEWSFEED_ACTIVITY = {
+    **ACTIVITY,
+    "gcn_events": (GcnEvent, "sent_by_id", lambda r: None),
+    "gcn_extractions": (GcnEventExtraction, "sent_by_id", lambda r: None),
+    "tns_astronotes": (TNSAstroNote, None, lambda r: r.title),
+}
+
+GCN_KINDS = {"gcn_events", "gcn_extractions"}
+EXTERNAL_KINDS = GCN_KINDS | {"tns_astronotes"}
 
 ACTIVITY_AUTHORS = {
     Source: "saved_by",
@@ -436,6 +856,9 @@ ACTIVITY_AUTHORS = {
     Annotation: "author",
     Spectrum: "owner",
     FollowupRequest: "requester",
+    GcnEvent: "sent_by",
+    GcnEventExtraction: "sent_by",
+    TNSAstroNote: None,
 }
 
 ACTIVITY_FEED_LOADERS = {
@@ -456,28 +879,96 @@ ACTIVITY_FEED_LOADERS = {
             Spectrum.obj_id,
             Spectrum.created_at,
             Spectrum.owner_id,
+            Spectrum.instrument_id,
         ),
         selectinload(Spectrum.owner),
+        selectinload(Spectrum.instrument),
     ],
     FollowupRequest: [
         load_only(
             FollowupRequest.obj_id,
             FollowupRequest.created_at,
             FollowupRequest.requester_id,
+            FollowupRequest.allocation_id,
             FollowupRequest.status,
         ),
         selectinload(FollowupRequest.requester),
+        selectinload(FollowupRequest.allocation).selectinload(Allocation.instrument),
     ],
+    GcnEvent: [
+        selectinload(GcnEvent.sent_by),
+        selectinload(GcnEvent._tags),
+        selectinload(GcnEvent.extractions),
+    ],
+    GcnEventExtraction: [
+        selectinload(GcnEventExtraction.sent_by),
+        selectinload(GcnEventExtraction.gcnevent).selectinload(GcnEvent._tags),
+    ],
+    TNSAstroNote: [],
 }
+
+
+def _activity_detail(name, row, fallback):
+    if name == "spectra":
+        return row.instrument.name if row.instrument else None
+    if name == "followup_requests":
+        inst = (
+            row.allocation.instrument.name
+            if row.allocation and row.allocation.instrument
+            else None
+        )
+        if inst and row.status:
+            return f"{inst} · {row.status}"
+        return inst or row.status
+    return fallback(row)
+
+
+def _parse_vector(raw):
+    if raw is None:
+        return None
+    if isinstance(raw, str):
+        text = raw.strip().strip("[]")
+        return [float(x) for x in text.split(",")] if text else None
+    return [float(x) for x in raw]
+
+
+def _downsample_spectrum(wavelengths, fluxes, max_points=120):
+    """Return finite, [0, 1]-normalized [wavelength, flux] pairs for sparkline display."""
+    if wavelengths is None or fluxes is None:
+        return []
+    pairs = []
+    for w, f in zip(wavelengths, fluxes):
+        try:
+            wf, ff = float(w), float(f)
+        except (TypeError, ValueError):
+            continue
+        if math.isfinite(wf) and math.isfinite(ff):
+            pairs.append((wf, ff))
+    if len(pairs) < 2:
+        return []
+    pairs.sort(key=lambda p: p[0])
+    if len(pairs) > max_points:
+        step = len(pairs) / max_points
+        pairs = [pairs[int(i * step)] for i in range(max_points)]
+    f_vals = [p[1] for p in pairs]
+    f_min, f_max = min(f_vals), max(f_vals)
+    span = f_max - f_min
+    if span <= 0:
+        return [[round(w, 1), 0.5] for w, _ in pairs]
+    return [[round(w, 1), round((f - f_min) / span, 4)] for w, f in pairs]
 
 
 FOR_YOU_CANDIDATES_PER_KIND = 60
 FOR_YOU_MAX_RESULTS = 300
 FOR_YOU_HALF_LIFE_HOURS = 24.0
+FOR_YOU_BURST_THRESHOLD = 8
 FOR_YOU_KIND_WEIGHTS = {
     "spectra": 1.6,
     "classifications": 1.5,
+    "tns_astronotes": 1.5,
+    "gcn_events": 1.45,
     "followup_requests": 1.4,
+    "gcn_extractions": 1.35,
     "comments": 1.3,
     "sources_saved": 1.0,
     "annotations": 0.9,
@@ -493,7 +984,7 @@ def _decode_cursor(raw):
     if len(parts) != 3:
         raise ValueError("Invalid cursor format.")
     ts_str, kind, id_str = parts
-    if kind not in ACTIVITY:
+    if kind not in NEWSFEED_ACTIVITY:
         raise ValueError("Invalid cursor kind.")
     created_at = datetime.fromisoformat(ts_str.replace("Z", "+00:00"))
     if created_at.tzinfo is not None:
@@ -511,6 +1002,232 @@ def _decode_rank_cursor(raw):
     return offset, datetime.fromisoformat(ts_str).replace(tzinfo=None)
 
 
+async def _embedding_similarity_for_user(session, taste_obj_ids, candidate_obj_ids):
+    """Cosine similarity between candidates and the centroid of ``taste_obj_ids``."""
+    if not taste_obj_ids or not candidate_obj_ids:
+        return {}
+    emb = SummaryEmbedding.c
+    try:
+        async with session.begin_nested():
+            rows = (
+                await session.execute(
+                    sa.select(emb.model, emb.embedding)
+                    .where(emb.obj_id.in_(list(taste_obj_ids)[:25]))
+                    .limit(25)
+                )
+            ).all()
+            if not rows:
+                return {}
+            by_model = defaultdict(list)
+            for model_name, raw_vec in rows:
+                vec = _parse_vector(raw_vec)
+                if vec:
+                    by_model[model_name].append(vec)
+            if not by_model:
+                return {}
+            best_model, vecs = max(by_model.items(), key=lambda pair: len(pair[1]))
+            dim = len(vecs[0])
+            vecs = [v for v in vecs if len(v) == dim]
+            if not vecs:
+                return {}
+            centroid = [sum(col) / len(vecs) for col in zip(*vecs)]
+            target = sa.cast(vector_literal(centroid), Vector())
+            distance = emb.embedding.op("<=>", return_type=sa.Float)(target)
+            sim_rows = (
+                await session.execute(
+                    sa.select(emb.obj_id, (1 - distance).label("sim")).where(
+                        emb.model == best_model,
+                        emb.obj_id.in_(candidate_obj_ids),
+                    )
+                )
+            ).all()
+            return {
+                obj_id: float(sim)
+                for obj_id, sim in sim_rows
+                if sim is not None and math.isfinite(sim)
+            }
+    except Exception:
+        return {}
+
+
+async def _load_stories(session, viewer, me, scoped_group_ids):
+    """Build live Stories rings: recent GCNs, tonight's observing runs, and active working groups."""
+    now = datetime.now(UTC).replace(tzinfo=None)
+    stories = []
+
+    # 1. Recent GCN alerts (last 72h, up to 4).
+    gcn_since = now - timedelta(hours=72)
+    gcn_stmt = (
+        GcnEvent.select(
+            viewer,
+            options=[
+                selectinload(GcnEvent._tags),
+                selectinload(GcnEvent.extractions),
+            ],
+        )
+        .where(GcnEvent.created_at > gcn_since)
+        .order_by(desc(GcnEvent.created_at))
+        .limit(4)
+    )
+    if scoped_group_ids is not None:
+        gcn_stmt = gcn_stmt.where(GcnEvent.groups.any(Group.id.in_(scoped_group_ids)))
+    gcn_events = (await session.scalars(gcn_stmt)).unique().all()
+    for ev in gcn_events:
+        payload = _gcn_event_payload(ev)
+        stories.append(
+            {
+                "id": f"gcn:{ev.dateobs.isoformat()}",
+                "kind": "gcn",
+                "title": _gcn_event_label(ev),
+                "subtitle": ", ".join(payload["tags"][:2]) or "GCN alert",
+                "created_at": ev.created_at,
+                "link": f"/gcn_events/{ev.dateobs.isoformat()}",
+                "gcn": payload,
+            }
+        )
+
+    # 1b. Recent TNS AstroNotes (last 72h, up to 3).
+    an_since = now - timedelta(hours=72)
+    an_stmt = (
+        TNSAstroNote.select(viewer)
+        .where(TNSAstroNote.created_at > an_since)
+        .order_by(desc(TNSAstroNote.created_at))
+        .limit(3)
+    )
+    recent_notes = (await session.scalars(an_stmt)).unique().all()
+    if recent_notes:
+        an_matches = await _match_astronote_objs(
+            session, viewer, recent_notes, scoped_group_ids
+        )
+        for note in recent_notes:
+            matched = an_matches.get(note.astronote_id, [])
+            if scoped_group_ids is not None and not matched:
+                continue
+            payload = _astronote_payload(note, matched)
+            primary_obj = matched[0]["obj_id"] if matched else None
+            stories.append(
+                {
+                    "id": f"astronote:{note.astronote_id}",
+                    "kind": "astronote",
+                    "title": f"AN {note.astronote_id}",
+                    "subtitle": (
+                        f"Matches {primary_obj}"
+                        if primary_obj
+                        else (
+                            ", ".join(payload["related_tns_names"][:2])
+                            or payload["note_type"]
+                            or "TNS AstroNote"
+                        )
+                    ),
+                    "created_at": note.released_at or note.created_at,
+                    "link": f"/source/{primary_obj}" if primary_obj else note.url,
+                    "astronote": payload,
+                }
+            )
+
+    # 2. Tonight's observing runs (+/- 1 day, up to 3).
+    today = now.date()
+    run_stmt = (
+        ObservingRun.select(
+            viewer,
+            options=[
+                selectinload(ObservingRun.instrument),
+                selectinload(ObservingRun.assignments),
+            ],
+        )
+        .where(
+            ObservingRun.calendar_date >= today - timedelta(days=1),
+            ObservingRun.calendar_date <= today + timedelta(days=1),
+        )
+        .order_by(ObservingRun.calendar_date.asc())
+        .limit(3)
+    )
+    runs = (await session.scalars(run_stmt)).unique().all()
+    for run in runs:
+        inst_name = run.instrument.name if run.instrument else f"Run #{run.id}"
+        targets = [a.obj_id for a in (run.assignments or ()) if a.obj_id]
+        stories.append(
+            {
+                "id": f"run:{run.id}",
+                "kind": "observing_run",
+                "title": inst_name,
+                "subtitle": f"{len(targets)} target{'s' if len(targets) != 1 else ''} · {run.calendar_date.isoformat()}",
+                "created_at": run.created_at,
+                "link": f"/run/{run.id}",
+                "run": {
+                    "id": run.id,
+                    "instrument": inst_name,
+                    "calendar_date": run.calendar_date.isoformat(),
+                    "pi": run.pi,
+                    "observers": run.observers,
+                    "n_targets": len(targets),
+                    "sample_targets": targets[:5],
+                },
+            }
+        )
+
+    # 3. Active working groups with saves in the last 48h (excluding single-user/huge sitewide).
+    my_groups = [
+        g for g in me.accessible_groups if not getattr(g, "single_user_group", False)
+    ]
+    if scoped_group_ids is not None:
+        allowed_gids = set(scoped_group_ids)
+        my_groups = [g for g in my_groups if g.id in allowed_gids]
+    if my_groups:
+        group_names = {g.id: g.name for g in my_groups}
+        since_48h = now - timedelta(hours=48)
+        grp_rows = (
+            await session.execute(
+                sa.select(
+                    Source.group_id,
+                    func.count(func.distinct(Source.obj_id)).label("cnt"),
+                    func.max(Source.created_at).label("latest"),
+                )
+                .where(
+                    Source.group_id.in_(group_names),
+                    Source.active.is_(True),
+                    Source.created_at > since_48h,
+                    Source.saved_by_id.isnot(None),
+                    Source.saved_by_id.not_in(AUTOMATIC_USER_IDS),
+                )
+                .group_by(Source.group_id)
+                .order_by(desc("latest"))
+                .limit(4)
+            )
+        ).all()
+        for gid, cnt, latest_ts in grp_rows:
+            sample_objs = (
+                await session.scalars(
+                    sa.select(Source.obj_id)
+                    .where(
+                        Source.group_id == gid,
+                        Source.active.is_(True),
+                        Source.created_at > since_48h,
+                    )
+                    .order_by(desc(Source.created_at))
+                    .limit(4)
+                )
+            ).all()
+            stories.append(
+                {
+                    "id": f"group:{gid}:{latest_ts.isoformat() if latest_ts else ''}",
+                    "kind": "group",
+                    "title": group_names[gid],
+                    "subtitle": f"{int(cnt)} new in 48h",
+                    "created_at": latest_ts or now,
+                    "link": f"/group/{gid}",
+                    "group": {
+                        "id": gid,
+                        "name": group_names[gid],
+                        "recent_count": int(cnt),
+                        "sample_objs": list(dict.fromkeys(sample_objs)),
+                    },
+                }
+            )
+
+    return stories
+
+
 async def _rank_for_you(session, viewer, me, ranked_items, max_select, now):
     """Score candidate activity items for `me` and diversity-rerank them."""
     if not ranked_items:
@@ -524,8 +1241,31 @@ async def _rank_for_you(session, viewer, me, ranked_items, max_select, now):
     classes_by_obj = defaultdict(set)
     my_recent_objs = set()
     my_classes = set()
+    my_highlighted_objs = set()
+    highlight_counts = {}
+    reaction_pos_counts = defaultdict(int)
+    reaction_bogus_counts = defaultdict(int)
     viewers_by_obj = {}
     my_last_view = {}
+    small_group_by_obj = {}
+    collaborator_counts = defaultdict(int)
+    embedding_sim = {}
+
+    signals = (getattr(me, "preferences", None) or {}).get("newsFeedSignals") or {}
+    muted_classes = {str(c).lower() for c in (signals.get("muted_classes") or ())}
+    muted_authors = {
+        int(u) for u in (signals.get("muted_authors") or ()) if str(u).isdigit()
+    }
+    followed_users = {
+        int(u) for u in (signals.get("followed_users") or ()) if str(u).isdigit()
+    }
+    watched_objs = set(signals.get("watched_objs") or ())
+    watched_gcns = set(signals.get("watched_gcns") or ())
+    dwell_classes = {
+        str(k).lower(): int(v)
+        for k, v in (signals.get("dwell_classes") or {}).items()
+        if isinstance(v, (int, float)) and v > 0
+    }
 
     if candidate_obj_ids:
         favorite_objs = set(
@@ -546,6 +1286,49 @@ async def _rank_for_you(session, viewer, me, ranked_items, max_select, now):
                         SourceInterest.user_id == me.id,
                         SourceInterest.obj_id.in_(candidate_obj_ids),
                     )
+                )
+            ).all()
+        )
+
+        # Recent highlights on candidates + caller's own highlighted sources for taste profile.
+        highlight_since = now - timedelta(days=HIGHLIGHT_WINDOW_DAYS)
+        highlight_rows = (
+            await session.execute(
+                sa.select(SourceHighlight.obj_id, func.count(SourceHighlight.id))
+                .where(
+                    SourceHighlight.obj_id.in_(candidate_obj_ids),
+                    SourceHighlight.created_at > highlight_since,
+                    SourceHighlight.created_at <= now,
+                )
+                .group_by(SourceHighlight.obj_id)
+            )
+        ).all()
+        highlight_counts = dict(highlight_rows)
+
+        react_rows = (
+            await session.execute(
+                sa.select(
+                    SourceReaction.obj_id,
+                    SourceReaction.reaction,
+                    func.count(SourceReaction.id),
+                )
+                .where(SourceReaction.obj_id.in_(candidate_obj_ids))
+                .group_by(SourceReaction.obj_id, SourceReaction.reaction)
+            )
+        ).all()
+        for oid, r_kind, cnt in react_rows:
+            if r_kind == "bogus":
+                reaction_bogus_counts[oid] += int(cnt)
+            else:
+                reaction_pos_counts[oid] += int(cnt)
+
+        my_highlighted_objs = set(
+            (
+                await session.scalars(
+                    sa.select(SourceHighlight.obj_id)
+                    .where(SourceHighlight.user_id == me.id)
+                    .order_by(desc(SourceHighlight.created_at))
+                    .limit(20)
                 )
             ).all()
         )
@@ -670,14 +1453,103 @@ async def _rank_for_you(session, viewer, me, ranked_items, max_select, now):
         ).all()
         my_last_view = dict(my_view_rows)
 
+        # Group-size-weighted affinity (IDF-style): smaller working groups carry
+        # stronger signal than huge sitewide groups.
+        my_groups = [
+            g
+            for g in me.accessible_groups
+            if not getattr(g, "single_user_group", False)
+        ]
+        if my_groups:
+            my_group_names = {g.id: g.name for g in my_groups}
+            member_counts = dict(
+                (
+                    await session.execute(
+                        sa.select(GroupUser.group_id, func.count(GroupUser.user_id))
+                        .where(GroupUser.group_id.in_(my_group_names))
+                        .group_by(GroupUser.group_id)
+                    )
+                ).all()
+            )
+            # Exclude sitewide-scale groups (>100 members) from group-affinity boost.
+            focused_groups = {
+                gid: count for gid, count in member_counts.items() if count <= 100
+            }
+            if focused_groups:
+                src_group_rows = (
+                    await session.execute(
+                        sa.select(Source.obj_id, Source.group_id).where(
+                            Source.obj_id.in_(candidate_obj_ids),
+                            Source.group_id.in_(focused_groups),
+                            Source.active.is_(True),
+                        )
+                    )
+                ).all()
+                for obj_id, gid in src_group_rows:
+                    size = focused_groups[gid]
+                    weight = 1.5 / math.log2(max(size, 2) + 1)
+                    prev = small_group_by_obj.get(obj_id)
+                    if prev is None or weight > prev[0]:
+                        small_group_by_obj[obj_id] = (
+                            weight,
+                            size,
+                            my_group_names[gid],
+                        )
+
+        # Collaborator affinity: authors whose sources `me` recently viewed/worked on.
+        month_ago = now - timedelta(days=30)
+        my_viewed_recently = set(
+            (
+                await session.scalars(
+                    sa.select(SourceView.obj_id)
+                    .where(
+                        SourceView.username_or_token_id == me.username,
+                        SourceView.is_token.is_(False),
+                        SourceView.created_at > month_ago,
+                        SourceView.created_at <= now,
+                    )
+                    .order_by(desc(SourceView.created_at))
+                    .limit(100)
+                )
+            ).all()
+        )
+        engaged_objs = my_recent_objs | my_viewed_recently | my_highlighted_objs
+        if engaged_objs:
+            co_authors = (
+                await session.scalars(
+                    sa.select(Comment.author_id).where(
+                        Comment.obj_id.in_(engaged_objs),
+                        Comment.author_id != me.id,
+                        Comment.bot.is_(False),
+                        Comment.channel.is_(None),
+                    )
+                )
+            ).all()
+            for uid in co_authors:
+                collaborator_counts[uid] += 1
+
+        # Optional semantic taste similarity via pgvector SummaryEmbedding.
+        taste_objs = (
+            favorite_objs | interest_objs | my_highlighted_objs | my_recent_objs
+        )
+        embedding_sim = await _embedding_similarity_for_user(
+            session, taste_objs, candidate_obj_ids
+        )
+
     actors_by_obj = defaultdict(set)
+    kinds_by_obj = defaultdict(set)
+    burst_counts = defaultdict(int)
     for _, item in ranked_items:
         obj_id = item["obj_id"]
         author = item["author"]
+        if obj_id:
+            kinds_by_obj[obj_id].add(item["kind"])
         if obj_id and author:
             actors_by_obj[obj_id].add(author["id"])
             if author["id"] == me.id:
                 my_recent_objs.add(obj_id)
+        if author:
+            burst_counts[(author["id"], item["kind"])] += 1
 
     scored = []
     for key, item in ranked_items:
@@ -687,12 +1559,49 @@ async def _rank_for_you(session, viewer, me, ranked_items, max_select, now):
         reasons = []
         bonus = 0.0
 
+        recent_viewers = viewers_by_obj.get(obj_id, 0)
+        highlight_count = highlight_counts.get(obj_id, 0)
+        if highlight_count > 0:
+            # Underdog multiplier: overlooked sources with few views get an
+            # extra lift when someone spends a weekly highlight on them.
+            underdog = 1.5 if recent_viewers <= 3 else 1.0
+            highlight_boost = 3.5 * math.log1p(highlight_count) * underdog
+            bonus += highlight_boost
+            noun = "person" if highlight_count == 1 else "people"
+            reasons.append(
+                (highlight_boost, f"Highlighted by {highlight_count} {noun}")
+            )
+
         if obj_id in interest_objs:
             bonus += 3.0
             reasons.append((3.0, "Your interest"))
+        if obj_id in watched_objs:
+            bonus += 2.6
+            reasons.append((2.6, "Update on watched source"))
         if obj_id in favorite_objs:
             bonus += 2.5
             reasons.append((2.5, "Favorited"))
+        if author_id is not None and author_id in followed_users:
+            author_label = (
+                (item["author"].get("first_name") or item["author"].get("username"))
+                if item.get("author")
+                else "teammate"
+            )
+            bonus += 1.8
+            reasons.append((1.8, f"Following {author_label}"))
+        pos_reacts = reaction_pos_counts.get(obj_id, 0)
+        if pos_reacts > 0:
+            r_boost = 0.9 * math.log1p(pos_reacts)
+            bonus += r_boost
+            reasons.append(
+                (
+                    r_boost,
+                    f"{pos_reacts} teammate reaction{'s' if pos_reacts != 1 else ''}",
+                )
+            )
+        bogus_reacts = reaction_bogus_counts.get(obj_id, 0)
+        if bogus_reacts > 0:
+            bonus -= min(1.5 * bogus_reacts, 3.0)
         if obj_id in topic_by_obj:
             bonus += 2.5
             reasons.append((2.5, f"Topic: {topic_by_obj[obj_id]}"))
@@ -715,58 +1624,175 @@ async def _rank_for_you(session, viewer, me, ranked_items, max_select, now):
             bonus += 1.0
             reasons.append((1.0, f"Matches {cls_name}"))
 
+        obj_classes_lower = {c.lower(): c for c in classes_by_obj.get(obj_id, ())}
+        if muted_classes and (set(obj_classes_lower) & muted_classes):
+            bonus -= 2.5
+        if dwell_classes:
+            best_dwell = max(
+                (
+                    (dwell_classes[cl], orig)
+                    for cl, orig in obj_classes_lower.items()
+                    if cl in dwell_classes
+                ),
+                default=None,
+            )
+            if best_dwell is not None:
+                dwell_boost = min(0.6 * math.log1p(best_dwell[0]), 1.6)
+                bonus += dwell_boost
+                reasons.append((dwell_boost, f"Because you viewed {best_dwell[1]}"))
+
+        sim = embedding_sim.get(obj_id)
+        if sim is not None and sim >= 0.55 and obj_id not in favorite_objs:
+            sim_boost = 2.0 * (sim - 0.4)
+            bonus += sim_boost
+            reasons.append((sim_boost, "Similar to your recent sources"))
+
+        group_affinity = small_group_by_obj.get(obj_id)
+        if group_affinity is not None:
+            g_weight, g_size, g_name = group_affinity
+            bonus += g_weight
+            if g_size <= 25:
+                reasons.append((g_weight, f"In {g_name}"))
+
+        if author_id is not None and collaborator_counts.get(author_id, 0) > 0:
+            collab_boost = min(0.4 * math.log1p(collaborator_counts[author_id]), 1.2)
+            bonus += collab_boost
+
         distinct_actors = len(actors_by_obj.get(obj_id, ()))
         if distinct_actors >= 2:
             actor_boost = 0.8 * math.log1p(distinct_actors - 1)
             bonus += actor_boost
             reasons.append((actor_boost, f"{distinct_actors} people active"))
 
-        recent_viewers = viewers_by_obj.get(obj_id, 0)
         if recent_viewers >= 3:
             view_boost = 0.5 * math.log1p(recent_viewers)
             bonus += view_boost
             reasons.append((view_boost, f"{recent_viewers} views this week"))
 
+        gcn = item.get("gcn")
+        if gcn:
+            dateobs_str = (
+                gcn["dateobs"].isoformat()
+                if hasattr(gcn.get("dateobs"), "isoformat")
+                else str(gcn.get("dateobs") or "")
+            )
+            if dateobs_str and dateobs_str in watched_gcns:
+                bonus += 2.6
+                reasons.append((2.6, "Update on watched GCN"))
+            tag_set = {t.lower() for t in (gcn.get("tags") or ())}
+            if tag_set & HIGH_PRIORITY_GCN_TAGS:
+                gcn_boost = 2.2
+                bonus += gcn_boost
+                label = (
+                    "GW alert" if tag_set & {"gw", "lvc"} else "Multi-messenger alert"
+                )
+                reasons.append((gcn_boost, label))
+            ext = gcn.get("extraction") or {}
+            if ext.get("classification"):
+                ext_boost = 1.6
+                bonus += ext_boost
+                reasons.append((ext_boost, f"Circex: {ext['classification']}"))
+            elif ext.get("redshift") is not None:
+                ext_boost = 1.3
+                bonus += ext_boost
+                reasons.append((ext_boost, f"Circex z = {ext['redshift']}"))
+
+        astronote = item.get("astronote")
+        if astronote:
+            if obj_id:
+                an_boost = 2.2
+                bonus += an_boost
+                reasons.append((an_boost, "TNS AstroNote for a tracked source"))
+            elif "discovery" in (astronote.get("note_type") or "").lower() or (
+                "classification" in (astronote.get("note_type") or "").lower()
+            ):
+                an_boost = 0.8
+                bonus += an_boost
+                reasons.append((an_boost, "TNS AstroNote"))
+
         age_hours = max((now - created_at).total_seconds() / 3600.0, 0.0)
         decay = max(2.0 ** (-age_hours / FOR_YOU_HALF_LIFE_HOURS), 0.05)
-        self_factor = 0.6 if author_id == me.id else 1.0
+        self_factor = 0.6 if (author_id == me.id and not gcn) else 1.0
+        muted_author_factor = (
+            0.35 if (author_id is not None and author_id in muted_authors) else 1.0
+        )
+        burst = burst_counts.get((author_id, kind), 1) if author_id is not None else 1
+        burst_factor = (
+            1.0 / math.log2(burst) if burst >= FOR_YOU_BURST_THRESHOLD else 1.0
+        )
         base_score = (
-            (FOR_YOU_KIND_WEIGHTS.get(kind, 1.0) + bonus)
+            max(FOR_YOU_KIND_WEIGHTS.get(kind, 1.0) + bonus, 0.05)
             * decay
             * seen_factor
             * self_factor
+            * muted_author_factor
+            * burst_factor
         )
         top_reason = max(reasons, key=lambda r: r[0])[1] if reasons else None
         scored.append((base_score, key, {**item, "reason": top_reason}))
 
-    # Greedy diversity rerank so one busy source or user doesn't crowd the top.
+    # Greedy diversity rerank: penalize repeated sources/GCN events strongly and cap
+    # per-author dominance both globally and within the recent 5-card window.
     remaining = list(scored)
     selected = []
-    obj_counts = defaultdict(int)
+    entity_counts = defaultdict(int)
+    author_counts = defaultdict(int)
     recent_authors = []
     target = min(len(remaining), max_select, FOR_YOU_MAX_RESULTS)
     while len(selected) < target:
         best_idx = 0
         best_rank = None
         for idx, (base_score, key, item) in enumerate(remaining):
-            obj_id = item["obj_id"]
-            author_id = item["author"]["id"] if item["author"] else None
-            obj_penalty = 0.35 ** obj_counts[obj_id] if obj_id else 1.0
+            gcn = item.get("gcn")
+            astronote = item.get("astronote")
+            entity_key = (
+                item["obj_id"]
+                or (f"gcn:{gcn['dateobs']}" if gcn and gcn.get("dateobs") else None)
+                or (
+                    f"astronote:{astronote['astronote_id']}"
+                    if astronote and astronote.get("astronote_id")
+                    else None
+                )
+            )
+            author_id = (
+                item["author"]["id"]
+                if item["author"] and not gcn and not astronote
+                else None
+            )
+            entity_penalty = 0.2 ** entity_counts[entity_key] if entity_key else 1.0
             author_penalty = (
-                0.75 ** recent_authors.count(author_id)
+                (0.65 ** author_counts[author_id])
+                * (0.6 ** recent_authors.count(author_id))
                 if author_id is not None
                 else 1.0
             )
-            rank = (base_score * obj_penalty * author_penalty, key)
+            rank = (base_score * entity_penalty * author_penalty, key)
             if best_rank is None or rank > best_rank:
                 best_rank = rank
                 best_idx = idx
         _, _, chosen = remaining.pop(best_idx)
         selected.append(chosen)
-        if chosen["obj_id"]:
-            obj_counts[chosen["obj_id"]] += 1
-        if chosen["author"]:
-            recent_authors.append(chosen["author"]["id"])
+        chosen_gcn = chosen.get("gcn")
+        chosen_an = chosen.get("astronote")
+        chosen_entity = (
+            chosen["obj_id"]
+            or (
+                f"gcn:{chosen_gcn['dateobs']}"
+                if chosen_gcn and chosen_gcn.get("dateobs")
+                else None
+            )
+            or (
+                f"astronote:{chosen_an['astronote_id']}"
+                if chosen_an and chosen_an.get("astronote_id")
+                else None
+            )
+        )
+        if chosen_entity:
+            entity_counts[chosen_entity] += 1
+        if chosen["author"] and not chosen_gcn and not chosen_an:
+            uid = chosen["author"]["id"]
+            author_counts[uid] += 1
+            recent_authors.append(uid)
             if len(recent_authors) > 5:
                 recent_authors.pop(0)
 
@@ -810,6 +1836,11 @@ class NewsFeedActivityHandler(BaseHandler):
               type: string
             description: Only list this kind of activity.
           - in: query
+            name: kinds
+            schema:
+              type: string
+            description: Comma-separated activity kinds to include.
+          - in: query
             name: teamID
             schema:
               type: integer
@@ -824,6 +1855,31 @@ class NewsFeedActivityHandler(BaseHandler):
             schema:
               type: boolean
             description: Include bot, ML, and automated activity (default false).
+          - in: query
+            name: includeCommentsFromBots
+            schema:
+              type: boolean
+            description: Include bot comments posted via API tokens or bot accounts.
+          - in: query
+            name: includeAutomaticSaves
+            schema:
+              type: boolean
+            description: Include sources saved by TNS, filter auto-save or bots.
+          - in: query
+            name: includeAutomaticUploads
+            schema:
+              type: boolean
+            description: Include spectra uploaded by TNS or bots.
+          - in: query
+            name: highlightedOnly
+            schema:
+              type: boolean
+            description: Only include activity on sources highlighted within the last 30 days.
+          - in: query
+            name: mutedOrigins
+            schema:
+              type: string
+            description: Comma-separated annotation origins to hide.
         responses:
           200:
             content:
@@ -860,8 +1916,21 @@ class NewsFeedActivityHandler(BaseHandler):
                 return self.error(f"Invalid cursor: {e}")
 
         kind = self.get_query_argument("kind", None)
-        if kind is not None and kind not in ACTIVITY:
-            return self.error(f"kind must be one of {', '.join(ACTIVITY)}.")
+        if kind is not None and kind not in NEWSFEED_ACTIVITY:
+            return self.error(f"kind must be one of {', '.join(NEWSFEED_ACTIVITY)}.")
+
+        kinds_arg = self.get_query_argument("kinds", None)
+        if kinds_arg is not None:
+            requested_kinds = [k.strip() for k in kinds_arg.split(",") if k.strip()]
+            invalid = [k for k in requested_kinds if k not in NEWSFEED_ACTIVITY]
+            if invalid:
+                return self.error(
+                    f"kinds must be drawn from {', '.join(NEWSFEED_ACTIVITY)}."
+                )
+        elif kind is not None:
+            requested_kinds = [kind]
+        else:
+            requested_kinds = list(NEWSFEED_ACTIVITY)
 
         team_id_arg = self.get_query_argument("teamID", None)
         team_id = None
@@ -883,13 +1952,62 @@ class NewsFeedActivityHandler(BaseHandler):
             except ValueError as e:
                 return self.error(str(e))
 
-        include_bots = self.get_query_argument("includeBots", "false").lower() in (
-            "true",
-            "1",
+        def _bool_arg(name):
+            return self.get_query_argument(name, "false").lower() in ("true", "1")
+
+        include_bots = _bool_arg("includeBots")
+        include_bot_comments = _bool_arg("includeCommentsFromBots")
+        include_auto_saves = _bool_arg("includeAutomaticSaves")
+        include_auto_uploads = _bool_arg("includeAutomaticUploads")
+        highlighted_only = _bool_arg("highlightedOnly")
+
+        muted_origins_arg = self.get_query_argument("mutedOrigins", None)
+        muted_origins = (
+            [o.strip() for o in muted_origins_arg.split(",") if o.strip()]
+            if muted_origins_arg
+            else []
         )
+
+        # Build per-kind author filter ("all" | "human" | "automatic"), mirroring
+        # the front-page NewsFeed widget: ticking an automatic checkbox on its own
+        # shows automatic items for that kind even if the main kind is unchecked.
+        kind_author_mode = {}
+        for k in requested_kinds:
+            if k in EXTERNAL_KINDS:
+                # GCN notices, Circex extractions, and TNS AstroNotes are system-ingested.
+                kind_author_mode[k] = "all"
+            else:
+                kind_author_mode[k] = "all" if include_bots else "human"
+        for k, flag in (
+            ("comments", include_bot_comments),
+            ("sources_saved", include_auto_saves),
+            ("spectra", include_auto_uploads),
+        ):
+            if flag:
+                if k in kind_author_mode:
+                    kind_author_mode[k] = "all"
+                else:
+                    kind_author_mode[k] = "automatic"
 
         async with self.AsyncSession() as session:
             viewer = session.user_or_token
+            me_id = self.associated_user_object.id
+            signals = (
+                getattr(self.associated_user_object, "preferences", None) or {}
+            ).get("newsFeedSignals") or {}
+            hidden_objs = set(signals.get("hidden_objs") or ())
+            highlight_budget = await user_highlight_budget(session, me_id)
+            is_first_page = cursor_arg in (None, "")
+            top_highlighted = (
+                await top_highlighted_this_week(session, viewer, me_id)
+                if is_first_page
+                else None
+            )
+            early_spotter = (
+                await early_spotter_highlights(session, viewer, me_id)
+                if is_first_page
+                else None
+            )
             user_accessible_group_ids = [
                 g.id for g in self.associated_user_object.accessible_groups
             ]
@@ -913,7 +2031,17 @@ class NewsFeedActivityHandler(BaseHandler):
                     gid for gid in requested_group_ids if gid in allowed
                 ]
 
-            if scoped_group_ids is not None and not scoped_group_ids:
+            stories = (
+                await _load_stories(
+                    session, viewer, self.associated_user_object, scoped_group_ids
+                )
+                if is_first_page
+                else None
+            )
+
+            if (
+                scoped_group_ids is not None and not scoped_group_ids
+            ) or not kind_author_mode:
                 return self.success(
                     data={
                         "items": [],
@@ -921,13 +2049,25 @@ class NewsFeedActivityHandler(BaseHandler):
                         "next_cursor": None,
                         "objs": {},
                         "filter_colors": {},
+                        "highlight_budget": highlight_budget,
+                        **(
+                            {"top_highlighted": top_highlighted}
+                            if top_highlighted is not None
+                            else {}
+                        ),
+                        **({"stories": stories} if stories is not None else {}),
+                        **(
+                            {"early_spotter": early_spotter}
+                            if early_spotter is not None
+                            else {}
+                        ),
                     }
                 )
 
-            kinds = list(ACTIVITY) if kind is None else [kind]
+            kinds = list(kind_author_mode)
             if mode == "latest":
                 fetch_limit = limit + 1
-            elif kind is None:
+            elif len(kinds) > 1:
                 fetch_limit = FOR_YOU_CANDIDATES_PER_KIND
             else:
                 fetch_limit = FOR_YOU_MAX_RESULTS
@@ -936,6 +2076,7 @@ class NewsFeedActivityHandler(BaseHandler):
                 if cursor is not None
                 else ranked_at or datetime.now(UTC).replace(tzinfo=None)
             )
+            highlight_filter_since = anchor - timedelta(days=30)
 
             def build_stmt(name, model, column, window_days):
                 stmt = model.select(viewer).options(*ACTIVITY_FEED_LOADERS[model])
@@ -967,28 +2108,55 @@ class NewsFeedActivityHandler(BaseHandler):
                                 )
                             )
                         )
+                elif model is Annotation and muted_origins:
+                    stmt = stmt.where(Annotation.origin.notin_(muted_origins))
 
-                if not include_bots:
+                author_mode = kind_author_mode[name]
+                if author_mode != "all":
                     col = getattr(model, column)
                     if model is Comment:
-                        stmt = stmt.where(
-                            Comment.bot.is_(False),
-                            Comment.author_id.not_in(AUTOMATIC_USER_IDS),
-                        )
+                        if author_mode == "human":
+                            stmt = stmt.where(
+                                Comment.bot.is_(False),
+                                Comment.author_id.not_in(AUTOMATIC_USER_IDS),
+                            )
+                        else:
+                            stmt = stmt.where(
+                                sa.or_(
+                                    Comment.bot.is_(True),
+                                    Comment.author_id.in_(AUTOMATIC_USER_IDS),
+                                )
+                            )
                     elif model is Classification:
                         stmt = stmt.where(
                             Classification.ml.is_(False),
                             Classification.author_id.not_in(AUTOMATIC_USER_IDS),
                         )
-                    else:
+                    elif author_mode == "human":
                         stmt = stmt.where(
                             col.isnot(None),
                             col.not_in(AUTOMATIC_USER_IDS),
+                        )
+                    else:
+                        stmt = stmt.where(
+                            sa.or_(col.is_(None), col.in_(AUTOMATIC_USER_IDS))
                         )
 
                 if scoped_group_ids is not None:
                     if model is Source:
                         stmt = stmt.where(Source.group_id.in_(scoped_group_ids))
+                    elif model is GcnEvent:
+                        stmt = stmt.where(
+                            GcnEvent.groups.any(Group.id.in_(scoped_group_ids))
+                        )
+                    elif model is GcnEventExtraction:
+                        stmt = stmt.where(
+                            GcnEventExtraction.gcnevent.has(
+                                GcnEvent.groups.any(Group.id.in_(scoped_group_ids))
+                            )
+                        )
+                    elif model is TNSAstroNote:
+                        pass
                     else:
                         stmt = stmt.where(
                             model.obj_id.in_(
@@ -998,6 +2166,17 @@ class NewsFeedActivityHandler(BaseHandler):
                                 )
                             )
                         )
+
+                if highlighted_only:
+                    stmt = stmt.where(
+                        model.obj_id.in_(
+                            sa.select(SourceHighlight.obj_id).where(
+                                SourceHighlight.created_at > highlight_filter_since
+                            )
+                        )
+                    )
+                if hidden_objs and name not in EXTERNAL_KINDS:
+                    stmt = stmt.where(model.obj_id.notin_(hidden_objs))
 
                 # Keyset bound matching the (created_at, kind, id) DESC order so
                 # simultaneous bulk writes are never skipped or repeated.
@@ -1031,7 +2210,9 @@ class NewsFeedActivityHandler(BaseHandler):
 
             ranked_items = []
             for name in kinds:
-                model, column, detail = ACTIVITY[name]
+                if highlighted_only and name in EXTERNAL_KINDS:
+                    continue
+                model, column, detail = NEWSFEED_ACTIVITY[name]
                 rows = []
                 windows = list(FEED_WINDOWS_DAYS)
                 while windows:
@@ -1045,20 +2226,44 @@ class NewsFeedActivityHandler(BaseHandler):
                     if not rows:
                         windows = windows[-1:]
 
+                astronote_matches = (
+                    await _match_astronote_objs(session, viewer, rows, scoped_group_ids)
+                    if model is TNSAstroNote
+                    else {}
+                )
                 author_attr = ACTIVITY_AUTHORS[model]
                 for row in rows:
-                    author = getattr(row, author_attr, None)
+                    author = getattr(row, author_attr, None) if author_attr else None
                     item = {
                         "kind": name,
                         "created_at": row.created_at,
                         "obj_id": getattr(row, "obj_id", None),
-                        "detail": detail(row),
+                        "detail": _activity_detail(name, row, detail),
                         "author": basic_user_display_info(author)
                         if author is not None
                         else None,
                     }
                     if model is Source:
                         item["groups"] = [{"id": row.group.id, "name": row.group.name}]
+                    elif model is GcnEvent:
+                        item["gcn"] = _gcn_event_payload(row)
+                        item["detail"] = _gcn_event_label(row)
+                    elif model is GcnEventExtraction:
+                        gcn_payload = _gcn_extraction_payload(row)
+                        item["gcn"] = gcn_payload
+                        item["detail"] = _format_extraction_summary(
+                            gcn_payload["extraction"]
+                        )
+                    elif model is TNSAstroNote:
+                        matched = astronote_matches.get(row.astronote_id, [])
+                        if scoped_group_ids is not None and not matched:
+                            continue
+                        primary_obj = matched[0]["obj_id"] if matched else None
+                        if primary_obj and primary_obj in hidden_objs:
+                            continue
+                        item["obj_id"] = primary_obj
+                        item["astronote"] = _astronote_payload(row, matched)
+                        item["detail"] = row.title
                     ranked_items.append(((row.created_at, name, row.id), item))
 
             if mode == "for_you":
@@ -1091,11 +2296,122 @@ class NewsFeedActivityHandler(BaseHandler):
                     _encode_cursor(*page[-1][0]) if has_more and page else None
                 )
 
-            objs, filter_colors = await activity_objs(
-                session,
-                viewer,
-                {item["obj_id"] for item in page_items if item["obj_id"]},
+            page_obj_ids = {item["obj_id"] for item in page_items if item["obj_id"]}
+            objs, filter_colors = await activity_objs(session, viewer, page_obj_ids)
+            highlights = await highlight_summary_for_objs(
+                session, viewer, me_id, page_obj_ids
             )
+            reactions = await reaction_summary_for_objs(
+                session, viewer, me_id, page_obj_ids
+            )
+            for obj_id, highlight in highlights.items():
+                if obj_id in objs:
+                    objs[obj_id]["highlight"] = highlight
+            for obj_id, react_map in reactions.items():
+                if obj_id in objs:
+                    objs[obj_id]["reactions"] = react_map
+            if page_obj_ids:
+                recent_view_since = datetime.now(UTC).replace(tzinfo=None) - timedelta(
+                    hours=24
+                )
+                recent_view_rows = (
+                    await session.execute(
+                        sa.select(
+                            SourceView.obj_id,
+                            func.count(func.distinct(SourceView.username_or_token_id)),
+                        )
+                        .where(
+                            SourceView.obj_id.in_(page_obj_ids),
+                            SourceView.is_token.is_(False),
+                            SourceView.created_at > recent_view_since,
+                        )
+                        .group_by(SourceView.obj_id)
+                    )
+                ).all()
+                for obj_id, viewer_cnt in recent_view_rows:
+                    if obj_id in objs and viewer_cnt:
+                        objs[obj_id]["recent_viewers"] = int(viewer_cnt)
+                obj_meta = (
+                    await session.execute(
+                        sa.select(Obj.id, Obj.redshift, Obj.summary).where(
+                            Obj.id.in_(page_obj_ids)
+                        )
+                    )
+                ).all()
+                for obj_id, redshift, summary in obj_meta:
+                    if obj_id in objs:
+                        if redshift is not None:
+                            objs[obj_id]["redshift"] = redshift
+                        if summary:
+                            clean = " ".join(summary.split())
+                            objs[obj_id]["summary"] = (
+                                clean[:237] + "..." if len(clean) > 240 else clean
+                            )
+                cls_rows = (
+                    await session.execute(
+                        Classification.select(
+                            viewer,
+                            columns=[
+                                Classification.obj_id,
+                                Classification.classification,
+                                Classification.probability,
+                                Classification.ml,
+                            ],
+                        )
+                        .where(
+                            Classification.obj_id.in_(page_obj_ids),
+                            sa.or_(
+                                Classification.probability.is_(None),
+                                Classification.probability > 0,
+                            ),
+                        )
+                        .order_by(
+                            Classification.ml.asc(),
+                            desc(Classification.probability),
+                            desc(Classification.created_at),
+                        )
+                    )
+                ).all()
+                for obj_id, cls_name, prob, _ml in cls_rows:
+                    if obj_id in objs and "classification" not in objs[obj_id]:
+                        objs[obj_id]["classification"] = {
+                            "name": cls_name,
+                            "probability": round(float(prob), 2)
+                            if prob is not None
+                            else None,
+                        }
+                spec_obj_ids = {
+                    item["obj_id"]
+                    for item in page_items
+                    if item["kind"] == "spectra" and item["obj_id"]
+                }
+                if spec_obj_ids:
+                    readable_specs = Spectrum.select(
+                        viewer, columns=[Spectrum.id]
+                    ).where(Spectrum.obj_id.in_(spec_obj_ids))
+                    spec_rows = (
+                        await session.execute(
+                            sa.select(
+                                Spectrum.obj_id,
+                                Spectrum.wavelengths,
+                                Spectrum.fluxes,
+                                Instrument.name,
+                            )
+                            .outerjoin(
+                                Instrument, Instrument.id == Spectrum.instrument_id
+                            )
+                            .where(Spectrum.id.in_(readable_specs))
+                            .order_by(desc(Spectrum.created_at))
+                        )
+                    ).all()
+                    for obj_id, wavelengths, fluxes, inst_name in spec_rows:
+                        if obj_id in objs and "spectrum" not in objs[obj_id]:
+                            pts = _downsample_spectrum(wavelengths, fluxes)
+                            if pts:
+                                objs[obj_id]["spectrum"] = {
+                                    "points": pts,
+                                    "instrument": inst_name,
+                                }
             return self.success(
                 data={
                     "items": page_items,
@@ -1103,5 +2419,17 @@ class NewsFeedActivityHandler(BaseHandler):
                     "next_cursor": next_cursor,
                     "objs": objs,
                     "filter_colors": filter_colors,
+                    "highlight_budget": highlight_budget,
+                    **(
+                        {"top_highlighted": top_highlighted}
+                        if top_highlighted is not None
+                        else {}
+                    ),
+                    **({"stories": stories} if stories is not None else {}),
+                    **(
+                        {"early_spotter": early_spotter}
+                        if early_spotter is not None
+                        else {}
+                    ),
                 }
             )
