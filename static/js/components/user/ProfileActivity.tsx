@@ -24,6 +24,7 @@ import Tooltip from "@mui/material/Tooltip";
 import Typography from "@mui/material/Typography";
 import LocalFireDepartmentIcon from "@mui/icons-material/LocalFireDepartment";
 import LocalFireDepartmentOutlinedIcon from "@mui/icons-material/LocalFireDepartmentOutlined";
+import PublicIcon from "@mui/icons-material/Public";
 import StarIcon from "@mui/icons-material/Star";
 import StarBorderIcon from "@mui/icons-material/StarBorder";
 import VisibilityIcon from "@mui/icons-material/Visibility";
@@ -34,6 +35,7 @@ import VolumeUpIcon from "@mui/icons-material/VolumeUp";
 import Button from "../Button";
 import Paper from "../Paper";
 import {
+  GcnCardBody,
   QuickStatsRibbon,
   RichMedia,
   buildNarrationText,
@@ -74,6 +76,8 @@ const ACTIVITY_VERBS: Record<ActivityKind, string> = {
   annotations: "annotated",
   spectra: "uploaded a spectrum of",
   followup_requests: "requested follow-up of",
+  gcn_events: "logged GCN event",
+  gcn_extractions: "extracted Circex note for",
 };
 
 const TILE = {
@@ -414,7 +418,18 @@ const Post = ({
   return (
     <Box data-testid="activityPost">
       <Box sx={{ display: "flex", alignItems: "center", gap: 1.5 }}>
-        {author ? (
+        {newest.gcn ? (
+          <Avatar
+            sx={{
+              width: 40,
+              height: 40,
+              bgcolor: "rgba(139, 92, 246, 0.16)",
+              color: "#8b5cf6",
+            }}
+          >
+            <PublicIcon fontSize="small" />
+          </Avatar>
+        ) : author ? (
           <UserAvatar
             size={40}
             userId={linkAuthor ? author.id : null}
@@ -441,30 +456,56 @@ const Post = ({
         )}
         <Box sx={{ minWidth: 0, flexGrow: 1 }}>
           <Typography variant="body2">
-            {author && linkAuthor ? (
-              <Link
-                component={RouterLink}
-                to={`/user/${author.id}`}
-                sx={{ fontWeight: 600 }}
-              >
-                {authorName}
-              </Link>
+            {newest.gcn ? (
+              <>
+                <Box component="span" sx={{ fontWeight: 600 }}>
+                  {newest.kind === "gcn_extractions"
+                    ? newest.gcn.origin
+                      ? newest.gcn.origin.charAt(0).toUpperCase() +
+                        newest.gcn.origin.slice(1)
+                      : "Circex"
+                    : "GCN"}
+                </Box>{" "}
+                {newest.kind === "gcn_extractions"
+                  ? "extracted a note for"
+                  : "alert for"}{" "}
+                <Link
+                  component={RouterLink}
+                  to={`/gcn_events/${newest.gcn.dateobs}`}
+                  sx={{ fontWeight: 600 }}
+                >
+                  {newest.gcn.aliases[0] ||
+                    dayjs.utc(newest.gcn.dateobs).format("YYMMDD HH:mm UTC")}
+                </Link>
+              </>
             ) : (
-              <Box component="span" sx={{ fontWeight: 600 }}>
-                {authorName}
-              </Box>
-            )}{" "}
-            {joinVerbs(group.items)}{" "}
-            {objId && (
-              <Link
-                component={RouterLink}
-                to={`/source/${objId}`}
-                sx={{ fontWeight: 600 }}
-              >
-                {objId}
-              </Link>
+              <>
+                {author && linkAuthor ? (
+                  <Link
+                    component={RouterLink}
+                    to={`/user/${author.id}`}
+                    sx={{ fontWeight: 600 }}
+                  >
+                    {authorName}
+                  </Link>
+                ) : (
+                  <Box component="span" sx={{ fontWeight: 600 }}>
+                    {authorName}
+                  </Box>
+                )}{" "}
+                {joinVerbs(group.items)}{" "}
+                {objId && (
+                  <Link
+                    component={RouterLink}
+                    to={`/source/${objId}`}
+                    sx={{ fontWeight: 600 }}
+                  >
+                    {objId}
+                  </Link>
+                )}
+                {savedTo.length > 0 && <SavedTo groups={savedTo} />}
+              </>
             )}
-            {savedTo.length > 0 && <SavedTo groups={savedTo} />}
           </Typography>
           <Box
             sx={{
@@ -609,7 +650,10 @@ const Post = ({
           )}
         </Box>
       </Box>
-      {!collapsed && richMode && obj && (
+      {!collapsed && newest.gcn && (
+        <GcnCardBody kind={newest.kind} gcn={newest.gcn} />
+      )}
+      {!collapsed && !newest.gcn && richMode && obj && (
         <QuickStatsRibbon
           obj={obj}
           highlightClass={
@@ -618,6 +662,7 @@ const Post = ({
         />
       )}
       {!collapsed &&
+        !newest.gcn &&
         (comments.length ? (
           <>
             {richMode ? (
@@ -1226,6 +1271,7 @@ export const ActivityFeed = ({
     const objId = group.newest.obj_id;
     const obj = objId ? objs[objId] : undefined;
     const isHypedCard = Boolean(richMode && (obj?.hype?.count ?? 0) > 0);
+    const isGcnCard = Boolean(richMode && group.newest.gcn);
     const isFocused = richMode && focusedKey === key;
 
     const card = (
@@ -1235,6 +1281,10 @@ export const ActivityFeed = ({
           ...(isHypedCard && {
             borderColor: "warning.main",
             boxShadow: "0 0 0 1px rgba(245, 158, 11, 0.25)",
+          }),
+          ...(isGcnCard && {
+            borderLeft: 3,
+            borderLeftColor: "#8b5cf6",
           }),
           ...(isFocused &&
             !isHypedCard && {

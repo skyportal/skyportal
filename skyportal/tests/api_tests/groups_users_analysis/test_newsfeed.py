@@ -1,4 +1,5 @@
 import uuid
+from datetime import UTC, datetime
 
 import requests
 import sqlalchemy as sa
@@ -9,6 +10,9 @@ from skyportal.models import (
     WEEKLY_HYPE_BUDGET,
     Comment,
     DBSession,
+    GcnEvent,
+    GcnEventExtraction,
+    GcnTag,
     Role,
     Source,
     SourceHype,
@@ -833,3 +837,128 @@ def test_newsfeed_activity_kinds_auto_and_muted_origins(
     }
     assert bot_comment in comments_seen
     assert human_comment not in comments_seen
+
+
+def test_newsfeed_gcn_events_circex_and_widget_for_you(
+    user,
+    super_admin_user,
+    super_admin_token,
+    view_only_token,
+    public_group,
+):
+    """GCN events & Circex notes surface in both /api/newsfeed and /api/newsfeed/activity,
+    and /api/newsfeed?mode=for_you ranks hyped sources and enriches them with hype metadata."""
+    dateobs = datetime.now(UTC).replace(tzinfo=None)
+    alias = f"GRB_{uuid.uuid4().hex[:6]}"
+    circular_id = int(uuid.uuid4().int % 900_000) + 100_000
+    hyped_obj = str(uuid.uuid4())
+    newer_obj = str(uuid.uuid4())
+
+    for obj_id in (hyped_obj, newer_obj):
+        status, data = api(
+            "POST",
+            "sources",
+            data={
+                "id": obj_id,
+                "ra": 235.22,
+                "dec": -23.33,
+                "redshift": 0.042,
+                "group_ids": [public_group.id],
+            },
+            token=super_admin_token,
+        )
+        assert status == 200, data
+
+    event = GcnEvent(
+        dateobs=dateobs,
+        sent_by_id=super_admin_user.id,
+        aliases=[alias],
+        groups=[public_group],
+    )
+    DBSession().add(event)
+    DBSession().flush()
+    DBSession().add(GcnTag(dateobs=dateobs, text="GW", sent_by_id=super_admin_user.id))
+    extraction = GcnEventExtraction(
+        dateobs=dateobs,
+        sent_by_id=super_admin_user.id,
+        circular_id=circular_id,
+        origin="circex",
+        data={
+            "classification": {"classification": "Kilonova"},
+            "redshift": {"redshift": 0.031},
+            "photometry": [{"bandpass": "r", "is_detection": True}],
+        },
+    )
+    DBSession().add(extraction)
+    DBSession().commit()
+
+    try:
+        # Full-page activity stream includes both GCN events and Circex notes.
+        status, data = api(
+            "GET",
+            "newsfeed/activity",
+            token=view_only_token,
+            params={"kinds": "gcn_events,gcn_extractions", "limit": 50},
+        )
+        assert status == 200, data
+        items = data["data"]["items"]
+        event_items = [
+            i
+            for i in items
+            if i["kind"] == "gcn_events" and i.get("gcn", {}).get("aliases") == [alias]
+        ]
+        ext_items = [
+            i
+            for i in items
+            if i["kind"] == "gcn_extractions"
+            and i.get("gcn", {}).get("circular_id") == circular_id
+        ]
+        assert event_items, items
+        assert "GW" in event_items[0]["gcn"]["tags"]
+        assert any(
+            note["circular_id"] == circular_id
+            for note in event_items[0]["gcn"]["extractions"]
+        )
+        assert ext_items, items
+        assert ext_items[0]["gcn"]["extraction"]["classification"] == "Kilonova"
+
+        # Hype the older source and check front-page /api/newsfeed?mode=for_you.
+        status, data = api("POST", f"sources/{hyped_obj}/hype", token=view_only_token)
+        assert status == 200, data
+
+        status, data = api(
+            "GET",
+            "newsfeed",
+            token=view_only_token,
+            params={"numItems": 50, "mode": "for_you"},
+        )
+        assert status == 200, data
+        wf_items = data["data"]
+        assert any(
+            i["type"] == "gcn_event" and i.get("gcn", {}).get("aliases") == [alias]
+            for i in wf_items
+        )
+        assert any(
+            i["type"] == "gcn_extraction"
+            and i.get("gcn", {}).get("circular_id") == circular_id
+            for i in wf_items
+        )
+        by_obj = {
+            i["source_id"]: (idx, i)
+            for idx, i in enumerate(wf_items)
+            if i.get("source_id") in (hyped_obj, newer_obj)
+        }
+        assert hyped_obj in by_obj and newer_obj in by_obj
+        assert by_obj[hyped_obj][0] < by_obj[newer_obj][0]
+        assert by_obj[hyped_obj][1]["hype"] == {"count": 1, "hyped_by_me": True}
+        assert by_obj[hyped_obj][1]["redshift"] == 0.042
+        assert by_obj[hyped_obj][1]["reason"] == "Hyped by 1 person"
+    finally:
+        DBSession().rollback()
+        DBSession().execute(sa.delete(SourceHype).where(SourceHype.user_id == user.id))
+        DBSession().execute(
+            sa.delete(GcnEventExtraction).where(GcnEventExtraction.dateobs == dateobs)
+        )
+        DBSession().execute(sa.delete(GcnTag).where(GcnTag.dateobs == dateobs))
+        DBSession().execute(sa.delete(GcnEvent).where(GcnEvent.dateobs == dateobs))
+        DBSession().commit()

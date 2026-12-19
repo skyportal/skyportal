@@ -13813,6 +13813,8 @@ export interface paths {
                     numItems?: number | null;
                     /** @description Scope the feed to the groups of this team, intersected with the user's accessible groups. */
                     teamID?: number | null;
+                    /** @description Feed ordering — latest (chronological) or for_you (ranked by relevance). */
+                    mode?: "latest" | "for_you" | null;
                 };
                 header?: never;
                 path?: never;

@@ -3,19 +3,27 @@ import { Link as RouterLink } from "react-router-dom";
 
 import Box from "@mui/material/Box";
 import Chip from "@mui/material/Chip";
+import Link from "@mui/material/Link";
 import Tooltip from "@mui/material/Tooltip";
 import Typography from "@mui/material/Typography";
 import AutoAwesomeIcon from "@mui/icons-material/AutoAwesome";
+import PublicIcon from "@mui/icons-material/Public";
 import TrendingDownIcon from "@mui/icons-material/TrendingDown";
 import TrendingUpIcon from "@mui/icons-material/TrendingUp";
+import dayjs from "dayjs";
+import utc from "dayjs/plugin/utc";
 
 import type {
+  ActivityGcn,
+  ActivityGcnExtractionSummary,
   ActivityItem,
   ActivityKind,
   ActivityObj,
   ActivitySpectrum,
   ActivityThumbnail,
 } from "../../ducks/users";
+
+dayjs.extend(utc);
 
 export interface ClassAccent {
   fg: string;
@@ -136,12 +144,127 @@ const stripMarkdown = (text: string): string =>
     .replace(/\s+/g, " ")
     .trim();
 
+export const summarizeGcnExtraction = (
+  summary: ActivityGcnExtractionSummary | null | undefined,
+): string => {
+  if (!summary) return "Circex note";
+  const {
+    n_photometry,
+    n_detections,
+    redshift,
+    classification,
+    bandpasses,
+    ra,
+    dec,
+    n_references,
+    subject,
+  } = summary;
+  const parts: string[] = [];
+
+  if (n_photometry > 0) {
+    const limits = n_photometry - n_detections;
+    const counts = [
+      n_detections > 0 ? `${n_detections} det` : null,
+      limits > 0 ? `${limits} lim` : null,
+    ].filter(Boolean);
+    if (counts.length) parts.push(counts.join(", "));
+    if (bandpasses?.length) {
+      parts.push(
+        bandpasses.length > 3
+          ? `${bandpasses.slice(0, 3).join(", ")} +${bandpasses.length - 3}`
+          : bandpasses.join(", "),
+      );
+    }
+  }
+  if (classification) parts.push(classification);
+  if (redshift !== null && redshift !== undefined)
+    parts.push(`z = ${redshift}`);
+  if (parts.length === 0 && subject) return subject;
+  if (parts.length === 0 && ra !== null && dec !== null) {
+    parts.push(`position ${ra.toFixed(3)}, ${dec.toFixed(3)}`);
+  }
+  if (parts.length === 0 && n_references > 0) {
+    parts.push(
+      `follows up ${n_references} circular${n_references > 1 ? "s" : ""}`,
+    );
+  }
+  return parts.length > 0 ? parts.join(" · ") : "Circex note";
+};
+
+export const gcnTagAccent = (tag: string): ClassAccent => {
+  const t = tag.toLowerCase();
+  if (
+    t.includes("gw") ||
+    t.includes("lvc") ||
+    t.includes("bns") ||
+    t.includes("nsbh") ||
+    t.includes("bbh")
+  ) {
+    return {
+      fg: "#a855f7",
+      bg: "rgba(168, 85, 247, 0.14)",
+      border: "rgba(168, 85, 247, 0.45)",
+    };
+  }
+  if (
+    t.includes("kilonova") ||
+    t.includes("xrf") ||
+    t.includes("neutrino") ||
+    t.includes("icecube")
+  ) {
+    return {
+      fg: "#f59e0b",
+      bg: "rgba(245, 158, 11, 0.14)",
+      border: "rgba(245, 158, 11, 0.45)",
+    };
+  }
+  if (t.includes("grb") || t.includes("swift") || t.includes("fermi")) {
+    return {
+      fg: "#0ea5e9",
+      bg: "rgba(14, 165, 233, 0.14)",
+      border: "rgba(14, 165, 233, 0.42)",
+    };
+  }
+  return {
+    fg: "#6366f1",
+    bg: "rgba(99, 102, 241, 0.12)",
+    border: "rgba(99, 102, 241, 0.38)",
+  };
+};
+
 export const buildNarrationText = (
   items: ActivityItem[],
   obj: ActivityObj | undefined,
 ): string => {
   const newest = items[0];
   if (!newest) return "";
+  if (newest.gcn) {
+    const gcn = newest.gcn;
+    const label =
+      gcn.aliases[0] ||
+      `GCN event ${dayjs.utc(gcn.dateobs).format("YYMMDD HH:mm")} UTC`;
+    const tags = gcn.tags.length
+      ? `tagged ${gcn.tags.slice(0, 3).join(", ")}`
+      : "";
+    if (newest.kind === "gcn_extractions") {
+      const circ = gcn.circular_id ? `circular ${gcn.circular_id}` : "note";
+      const note = summarizeGcnExtraction(gcn.extraction);
+      return [`Circex ${circ} for ${label}`, tags, note]
+        .filter(Boolean)
+        .join(". ");
+    }
+    const firstNote = gcn.extractions?.[0]
+      ? `Latest Circex note: ${summarizeGcnExtraction(gcn.extractions[0].summary)}`
+      : "";
+    return [
+      label,
+      tags,
+      gcn.summary ? stripMarkdown(gcn.summary) : "",
+      firstNote,
+    ]
+      .filter(Boolean)
+      .join(". ");
+  }
   const parts: string[] = [];
   if (newest.obj_id) {
     parts.push(newest.obj_id);
@@ -865,6 +988,189 @@ export const RichMedia = ({
           </Box>
         )}
       </Box>
+    </Box>
+  );
+};
+
+interface GcnCardBodyProps {
+  kind: ActivityKind;
+  gcn: ActivityGcn;
+  compact?: boolean;
+}
+
+export const GcnCardBody = ({
+  kind,
+  gcn,
+  compact = false,
+}: GcnCardBodyProps) => {
+  const dateobs = dayjs.utc(gcn.dateobs);
+  const label = gcn.aliases[0] || dateobs.format("YYMMDD HH:mm:ss UTC");
+  const isExtraction = kind === "gcn_extractions";
+
+  return (
+    <Box
+      data-testid="gcnCardBody"
+      sx={{
+        mt: compact ? 0.5 : 1,
+        p: compact ? 1 : 1.25,
+        borderRadius: 1.5,
+        bgcolor: "rgba(99, 102, 241, 0.06)",
+        border: 1,
+        borderColor: "rgba(99, 102, 241, 0.22)",
+        display: "flex",
+        flexDirection: "column",
+        gap: 0.75,
+      }}
+    >
+      <Box
+        sx={{
+          display: "flex",
+          alignItems: "center",
+          flexWrap: "wrap",
+          gap: 0.75,
+        }}
+      >
+        <Chip
+          size="small"
+          icon={<PublicIcon sx={{ fontSize: 14, color: "#8b5cf6" }} />}
+          label={
+            isExtraction
+              ? `${gcn.origin ? gcn.origin.toUpperCase() : "CIRCEX"}${gcn.circular_id ? ` · GCN ${gcn.circular_id}` : ""}`
+              : "GCN EVENT"
+          }
+          sx={{
+            height: 22,
+            fontSize: "0.68rem",
+            fontWeight: 700,
+            color: "#8b5cf6",
+            bgcolor: "rgba(139, 92, 246, 0.14)",
+            border: 1,
+            borderColor: "rgba(139, 92, 246, 0.4)",
+          }}
+        />
+        <Link
+          component={RouterLink}
+          to={`/gcn_events/${gcn.dateobs}`}
+          sx={{ fontWeight: 700, fontSize: compact ? "0.82rem" : "0.9rem" }}
+        >
+          {label}
+        </Link>
+        {gcn.aliases.length > 1 && (
+          <Typography variant="caption" color="textSecondary">
+            ({gcn.aliases.slice(1, 3).join(", ")})
+          </Typography>
+        )}
+        <Typography
+          variant="caption"
+          color="textSecondary"
+          sx={{ ml: "auto", fontVariantNumeric: "tabular-nums" }}
+        >
+          {dateobs.format("YYYY-MM-DD HH:mm:ss")} UTC
+        </Typography>
+      </Box>
+
+      {gcn.tags.length > 0 && (
+        <Box sx={{ display: "flex", flexWrap: "wrap", gap: 0.5 }}>
+          {gcn.tags.slice(0, 6).map((tag) => {
+            const accent = gcnTagAccent(tag);
+            return (
+              <Chip
+                key={tag}
+                size="small"
+                label={tag}
+                sx={{
+                  height: 20,
+                  fontSize: "0.68rem",
+                  fontWeight: 600,
+                  color: accent.fg,
+                  bgcolor: accent.bg,
+                  border: 1,
+                  borderColor: accent.border,
+                }}
+              />
+            );
+          })}
+        </Box>
+      )}
+
+      {isExtraction && gcn.extraction && (
+        <Box
+          sx={{
+            display: "flex",
+            alignItems: "baseline",
+            flexWrap: "wrap",
+            gap: 0.75,
+          }}
+        >
+          {gcn.circular_id && (
+            <Link
+              href={`https://gcn.nasa.gov/circulars/${gcn.circular_id}`}
+              target="_blank"
+              rel="noreferrer"
+              sx={{ fontSize: "0.8rem", fontWeight: 700, whiteSpace: "nowrap" }}
+            >
+              GCN {gcn.circular_id}
+            </Link>
+          )}
+          <Typography variant="body2" sx={{ fontWeight: 500 }}>
+            {summarizeGcnExtraction(gcn.extraction)}
+          </Typography>
+        </Box>
+      )}
+
+      {gcn.summary && !compact && (
+        <Typography
+          variant="caption"
+          color="textSecondary"
+          sx={{
+            display: "-webkit-box",
+            WebkitLineClamp: 2,
+            WebkitBoxOrient: "vertical",
+            overflow: "hidden",
+            lineHeight: 1.45,
+          }}
+        >
+          {gcn.summary}
+        </Typography>
+      )}
+
+      {!isExtraction && gcn.extractions && gcn.extractions.length > 0 && (
+        <Box
+          component="ul"
+          sx={{
+            listStyle: "none",
+            m: 0,
+            pl: 1.25,
+            borderLeft: 2,
+            borderColor: "rgba(139, 92, 246, 0.35)",
+            display: "flex",
+            flexDirection: "column",
+            gap: 0.35,
+          }}
+        >
+          {gcn.extractions.slice(0, compact ? 2 : 3).map((note) => (
+            <Typography
+              key={note.id}
+              component="li"
+              variant="caption"
+              color="textSecondary"
+              sx={{ display: "flex", gap: 0.75, alignItems: "baseline" }}
+            >
+              {note.circular_id && (
+                <Link
+                  href={`https://gcn.nasa.gov/circulars/${note.circular_id}`}
+                  target="_blank"
+                  rel="noreferrer"
+                  sx={{ fontWeight: 700, whiteSpace: "nowrap" }}
+                >
+                  GCN {note.circular_id}
+                </Link>
+              )}
+              <span>{summarizeGcnExtraction(note.summary)}</span>
+            </Typography>
+          ))}
+        </Box>
+      )}
     </Box>
   );
 };

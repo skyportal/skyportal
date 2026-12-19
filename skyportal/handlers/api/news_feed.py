@@ -20,8 +20,11 @@ from ...models import (
     Classification,
     Comment,
     FollowupRequest,
+    GcnEvent,
+    GcnEventExtraction,
     Group,
     GroupUser,
+    Instrument,
     Listing,
     Obj,
     ObjTag,
@@ -32,6 +35,7 @@ from ...models import (
     SourceView,
     Spectrum,
     SummaryEmbedding,
+    Thumbnail,
     Topic,
     TopicSource,
     TopicSubscription,
@@ -43,7 +47,9 @@ from ...utils.data_access import team_scoped_group_ids
 from ...utils.embedding_store import vector_literal
 from ...utils.parse import get_list_typed
 from ..base import BaseHandler
+from .internal.recent_gcn_extractions import _summarize as summarize_gcn_extraction
 from .source_hype import (
+    THUMB_PREFERENCE,
     hype_summary_for_objs,
     top_hyped_this_week,
     user_hype_budget,
@@ -94,7 +100,126 @@ def feed_selection(categories):
                 selection[kind] = "automatic"
     if categories.get("classifications", True):
         selection["classifications"] = "all"
+    if categories.get("gcnEvents", True):
+        selection["gcnEvents"] = "all"
+    if categories.get("gcnExtractions", True):
+        selection["gcnExtractions"] = "all"
     return selection
+
+
+HIGH_PRIORITY_GCN_TAGS = {
+    "gw",
+    "lvc",
+    "bns",
+    "nsbh",
+    "bbh",
+    "kilonova",
+    "neutrino",
+    "icecube",
+    "xrf",
+    "xrfcandidate",
+    "tde",
+}
+
+
+def _trim_summary(text, max_len=240):
+    if not text:
+        return None
+    clean = " ".join(text.split())
+    return clean[: max_len - 3] + "..." if len(clean) > max_len else clean
+
+
+def _gcn_event_label(event):
+    if event is None:
+        return "GCN event"
+    aliases = list(event.aliases or [])
+    if aliases:
+        return aliases[0]
+    return event.dateobs.strftime("%y%m%d %H:%M UTC")
+
+
+def _format_extraction_summary(summary):
+    parts = []
+    n_phot = summary.get("n_photometry") or 0
+    n_det = summary.get("n_detections") or 0
+    if n_phot > 0:
+        n_lim = n_phot - n_det
+        counts = []
+        if n_det > 0:
+            counts.append(f"{n_det} det")
+        if n_lim > 0:
+            counts.append(f"{n_lim} lim")
+        if counts:
+            parts.append(", ".join(counts))
+        bandpasses = summary.get("bandpasses") or []
+        if bandpasses:
+            shown = (
+                f"{', '.join(bandpasses[:3])} +{len(bandpasses) - 3}"
+                if len(bandpasses) > 3
+                else ", ".join(bandpasses)
+            )
+            parts.append(shown)
+    if summary.get("classification"):
+        parts.append(summary["classification"])
+    if summary.get("redshift") is not None:
+        parts.append(f"z = {summary['redshift']}")
+    if not parts and summary.get("subject"):
+        return summary["subject"]
+    if not parts and summary.get("ra") is not None and summary.get("dec") is not None:
+        parts.append(f"position {summary['ra']:.3f}, {summary['dec']:.3f}")
+    if not parts and (summary.get("n_references") or 0) > 0:
+        n_ref = summary["n_references"]
+        parts.append(f"follows up {n_ref} circular{'s' if n_ref > 1 else ''}")
+    return " · ".join(parts) if parts else "Circex note"
+
+
+def _gcn_event_payload(event):
+    extractions = sorted(
+        event.extractions or (),
+        key=lambda e: e.circular_created_at or e.created_at,
+        reverse=True,
+    )[:3]
+    return {
+        "dateobs": event.dateobs,
+        "aliases": list(event.aliases or []),
+        "tags": list(dict.fromkeys(event.tags)),
+        "summary": _trim_summary(event.summary),
+        "extractions": [
+            {
+                "id": ext.id,
+                "origin": ext.origin,
+                "circular_id": ext.circular_id,
+                "created_at": ext.circular_created_at or ext.created_at,
+                "summary": summarize_gcn_extraction(ext.data or {}),
+            }
+            for ext in extractions
+        ],
+    }
+
+
+def _gcn_extraction_payload(ext):
+    event = ext.gcnevent
+    summary = summarize_gcn_extraction(ext.data or {})
+    return {
+        "dateobs": ext.dateobs,
+        "aliases": list(event.aliases or []) if event else [],
+        "tags": list(dict.fromkeys(event.tags)) if event else [],
+        "summary": _trim_summary(event.summary) if event else None,
+        "circular_id": ext.circular_id,
+        "origin": ext.origin,
+        "extraction": summary,
+    }
+
+
+_NEWSFEED_TYPE_TO_KIND = {
+    "source": "sources_saved",
+    "comment": "comments",
+    "classification": "classifications",
+    "spectrum": "spectra",
+    "photometry": "followup_requests",
+    "gcn_event": "gcn_events",
+    "gcn_extraction": "gcn_extractions",
+}
 
 
 class NewsFeedHandler(BaseHandler):
@@ -174,7 +299,23 @@ class NewsFeedHandler(BaseHandler):
                 selectinload(Photometry.owner),
                 selectinload(Photometry.instrument),
             ],
+            GcnEvent: [
+                selectinload(GcnEvent.sent_by),
+                selectinload(GcnEvent._tags),
+                selectinload(GcnEvent.extractions),
+            ],
+            GcnEventExtraction: [
+                selectinload(GcnEventExtraction.sent_by),
+                selectinload(GcnEventExtraction.gcnevent).selectinload(GcnEvent._tags),
+            ],
         }
+
+        feed_mode = query.mode or "latest"
+        fetch_n = (
+            min(max(n_items * 3, 40), MAX_NEWSFEED_ITEMS)
+            if feed_mode == "for_you"
+            else n_items
+        )
 
         async with self.AsyncSession() as session:
             user_accessible_group_ids = [
@@ -247,23 +388,40 @@ class NewsFeedHandler(BaseHandler):
                             )
                         )
                 if scoped_group_ids is not None:
-                    stmt = stmt.where(
-                        model.obj_id.in_(
-                            sa.select(Source.obj_id).where(
-                                Source.group_id.in_(scoped_group_ids),
-                                Source.active.is_(True),
+                    if model is GcnEvent:
+                        stmt = stmt.where(
+                            GcnEvent.groups.any(Group.id.in_(scoped_group_ids))
+                        )
+                    elif model is GcnEventExtraction:
+                        stmt = stmt.where(
+                            GcnEventExtraction.gcnevent.has(
+                                GcnEvent.groups.any(Group.id.in_(scoped_group_ids))
                             )
                         )
-                    )
+                    else:
+                        stmt = stmt.where(
+                            model.obj_id.in_(
+                                sa.select(Source.obj_id).where(
+                                    Source.group_id.in_(scoped_group_ids),
+                                    Source.active.is_(True),
+                                )
+                            )
+                        )
                 if window_days is not None:
                     since = datetime.now(UTC).replace(tzinfo=None) - timedelta(
                         days=window_days
                     )
                     stmt = stmt.where(model.created_at > since)
+                if model in (GcnEvent, GcnEventExtraction):
+                    return (
+                        stmt.order_by(desc(model.created_at), desc(model.id))
+                        .distinct(model.created_at, model.id)
+                        .limit(fetch_n)
+                    )
                 return (
                     stmt.order_by(desc(model.created_at))
                     .distinct(model.obj_id, model.created_at)
-                    .limit(n_items)
+                    .limit(fetch_n)
                 )
 
             classifications_by_obj = defaultdict(list)
@@ -299,7 +457,7 @@ class NewsFeedHandler(BaseHandler):
                     )
                     fetch_result = await session.scalars(stmt)
                     newest = fetch_result.unique().all()
-                    if len(newest) >= n_items:
+                    if len(newest) >= fetch_n:
                         break
                     if not newest:
                         # Nothing at all in this window, so widening by one
@@ -310,7 +468,8 @@ class NewsFeedHandler(BaseHandler):
                     for comment in newest:
                         comment.author_info = comment.construct_author_info_dict()
 
-                await load_classifications(newest)
+                if model not in (GcnEvent, GcnEventExtraction):
+                    await load_classifications(newest)
                 return newest
 
             def latest_classification(obj_id):
@@ -437,11 +596,144 @@ class NewsFeedHandler(BaseHandler):
                         for p in photometry
                     ]
                 )
+            if "gcnEvents" in selection:
+                gcn_events = await fetch_newest(GcnEvent)
+                for ev in gcn_events:
+                    payload = _gcn_event_payload(ev)
+                    label = _gcn_event_label(ev)
+                    news_feed_items.append(
+                        {
+                            "type": "gcn_event",
+                            "time": ev.created_at,
+                            "message": f"GCN event {label}",
+                            "source_id": None,
+                            "author_info": basic_user_display_info(ev.sent_by)
+                            if ev.sent_by
+                            else None,
+                            "classification": None,
+                            "gcn": payload,
+                        }
+                    )
+            if "gcnExtractions" in selection:
+                gcn_extractions = await fetch_newest(GcnEventExtraction)
+                for ext in gcn_extractions:
+                    payload = _gcn_extraction_payload(ext)
+                    summary_text = _format_extraction_summary(payload["extraction"])
+                    news_feed_items.append(
+                        {
+                            "type": "gcn_extraction",
+                            "time": ext.created_at,
+                            "message": summary_text,
+                            "source_id": None,
+                            "author_info": basic_user_display_info(ext.sent_by)
+                            if ext.sent_by
+                            else None,
+                            "classification": payload["extraction"].get(
+                                "classification"
+                            ),
+                            "gcn": payload,
+                        }
+                    )
 
-            news_feed_items.sort(key=lambda x: x["time"], reverse=True)
-            news_feed_items = news_feed_items[:n_items]
+            if feed_mode == "for_you" and news_feed_items:
+                now = datetime.now(UTC).replace(tzinfo=None)
+                ranked_input = [
+                    (
+                        (
+                            item["time"],
+                            _NEWSFEED_TYPE_TO_KIND.get(item["type"], "sources_saved"),
+                            idx,
+                        ),
+                        {
+                            "kind": _NEWSFEED_TYPE_TO_KIND.get(
+                                item["type"], "sources_saved"
+                            ),
+                            "created_at": item["time"],
+                            "obj_id": item.get("source_id"),
+                            "detail": item.get("message"),
+                            "author": item.get("author_info"),
+                            "gcn": item.get("gcn"),
+                            "_orig_idx": idx,
+                        },
+                    )
+                    for idx, item in enumerate(news_feed_items)
+                ]
+                ordered = await _rank_for_you(
+                    session,
+                    session.user_or_token,
+                    self.associated_user_object,
+                    ranked_input,
+                    n_items,
+                    now,
+                )
+                news_feed_items = [
+                    {
+                        **news_feed_items[ranked["_orig_idx"]],
+                        "reason": ranked.get("reason"),
+                    }
+                    for ranked in ordered
+                ]
+            else:
+                news_feed_items.sort(key=lambda x: x["time"], reverse=True)
+                news_feed_items = news_feed_items[:n_items]
+
+            page_obj_ids = {
+                item["source_id"] for item in news_feed_items if item.get("source_id")
+            }
+            if page_obj_ids:
+                viewer = session.user_or_token
+                me_id = self.associated_user_object.id
+                hypes = await hype_summary_for_objs(
+                    session, viewer, me_id, page_obj_ids
+                )
+                thumbs = (
+                    (
+                        await session.scalars(
+                            Thumbnail.select(viewer).where(
+                                Thumbnail.obj_id.in_(page_obj_ids)
+                            )
+                        )
+                    )
+                    .unique()
+                    .all()
+                )
+                thumbs_by_obj = defaultdict(dict)
+                best_thumb = {}
+                for t in sorted(thumbs, key=lambda t: THUMB_PREFERENCE.get(t.type, 99)):
+                    thumbs_by_obj[t.obj_id].setdefault(t.type, t.public_url)
+                    best_thumb.setdefault(t.obj_id, t.public_url)
+                redshifts = dict(
+                    (
+                        await session.execute(
+                            sa.select(Obj.id, Obj.redshift).where(
+                                Obj.id.in_(page_obj_ids), Obj.redshift.isnot(None)
+                            )
+                        )
+                    ).all()
+                )
+                for item in news_feed_items:
+                    oid = item.get("source_id")
+                    if not oid:
+                        continue
+                    item["hype"] = hypes.get(oid, {"count": 0, "hyped_by_me": False})
+                    if oid in best_thumb:
+                        item["thumbnail_url"] = best_thumb[oid]
+                    by_type = thumbs_by_obj.get(oid, {})
+                    if "new" in by_type and "ref" in by_type:
+                        item["blink_urls"] = [by_type["new"], by_type["ref"]]
+                    if oid in redshifts:
+                        item["redshift"] = redshifts[oid]
+
             return self.success(data=news_feed_items)
 
+
+NEWSFEED_ACTIVITY = {
+    **ACTIVITY,
+    "gcn_events": (GcnEvent, "sent_by_id", lambda r: None),
+    "gcn_extractions": (GcnEventExtraction, "sent_by_id", lambda r: None),
+}
+
+GCN_KINDS = {"gcn_events", "gcn_extractions"}
 
 ACTIVITY_AUTHORS = {
     Source: "saved_by",
@@ -450,6 +742,8 @@ ACTIVITY_AUTHORS = {
     Annotation: "author",
     Spectrum: "owner",
     FollowupRequest: "requester",
+    GcnEvent: "sent_by",
+    GcnEventExtraction: "sent_by",
 }
 
 ACTIVITY_FEED_LOADERS = {
@@ -485,6 +779,15 @@ ACTIVITY_FEED_LOADERS = {
         ),
         selectinload(FollowupRequest.requester),
         selectinload(FollowupRequest.allocation).selectinload(Allocation.instrument),
+    ],
+    GcnEvent: [
+        selectinload(GcnEvent.sent_by),
+        selectinload(GcnEvent._tags),
+        selectinload(GcnEvent.extractions),
+    ],
+    GcnEventExtraction: [
+        selectinload(GcnEventExtraction.sent_by),
+        selectinload(GcnEventExtraction.gcnevent).selectinload(GcnEvent._tags),
     ],
 }
 
@@ -546,7 +849,9 @@ FOR_YOU_BURST_THRESHOLD = 8
 FOR_YOU_KIND_WEIGHTS = {
     "spectra": 1.6,
     "classifications": 1.5,
+    "gcn_events": 1.45,
     "followup_requests": 1.4,
+    "gcn_extractions": 1.35,
     "comments": 1.3,
     "sources_saved": 1.0,
     "annotations": 0.9,
@@ -562,7 +867,7 @@ def _decode_cursor(raw):
     if len(parts) != 3:
         raise ValueError("Invalid cursor format.")
     ts_str, kind, id_str = parts
-    if kind not in ACTIVITY:
+    if kind not in NEWSFEED_ACTIVITY:
         raise ValueError("Invalid cursor kind.")
     created_at = datetime.fromisoformat(ts_str.replace("Z", "+00:00"))
     if created_at.tzinfo is not None:
@@ -989,9 +1294,29 @@ async def _rank_for_you(session, viewer, me, ranked_items, max_select, now):
             bonus += view_boost
             reasons.append((view_boost, f"{recent_viewers} views this week"))
 
+        gcn = item.get("gcn")
+        if gcn:
+            tag_set = {t.lower() for t in (gcn.get("tags") or ())}
+            if tag_set & HIGH_PRIORITY_GCN_TAGS:
+                gcn_boost = 2.2
+                bonus += gcn_boost
+                label = (
+                    "GW alert" if tag_set & {"gw", "lvc"} else "Multi-messenger alert"
+                )
+                reasons.append((gcn_boost, label))
+            ext = gcn.get("extraction") or {}
+            if ext.get("classification"):
+                ext_boost = 1.6
+                bonus += ext_boost
+                reasons.append((ext_boost, f"Circex: {ext['classification']}"))
+            elif ext.get("redshift") is not None:
+                ext_boost = 1.3
+                bonus += ext_boost
+                reasons.append((ext_boost, f"Circex z = {ext['redshift']}"))
+
         age_hours = max((now - created_at).total_seconds() / 3600.0, 0.0)
         decay = max(2.0 ** (-age_hours / FOR_YOU_HALF_LIFE_HOURS), 0.05)
-        self_factor = 0.6 if author_id == me.id else 1.0
+        self_factor = 0.6 if (author_id == me.id and not gcn) else 1.0
         burst = burst_counts.get((author_id, kind), 1) if author_id is not None else 1
         burst_factor = (
             1.0 / math.log2(burst) if burst >= FOR_YOU_BURST_THRESHOLD else 1.0
@@ -1006,11 +1331,11 @@ async def _rank_for_you(session, viewer, me, ranked_items, max_select, now):
         top_reason = max(reasons, key=lambda r: r[0])[1] if reasons else None
         scored.append((base_score, key, {**item, "reason": top_reason}))
 
-    # Greedy diversity rerank: penalize repeated sources strongly and cap
+    # Greedy diversity rerank: penalize repeated sources/GCN events strongly and cap
     # per-author dominance both globally and within the recent 5-card window.
     remaining = list(scored)
     selected = []
-    obj_counts = defaultdict(int)
+    entity_counts = defaultdict(int)
     author_counts = defaultdict(int)
     recent_authors = []
     target = min(len(remaining), max_select, FOR_YOU_MAX_RESULTS)
@@ -1018,24 +1343,33 @@ async def _rank_for_you(session, viewer, me, ranked_items, max_select, now):
         best_idx = 0
         best_rank = None
         for idx, (base_score, key, item) in enumerate(remaining):
-            obj_id = item["obj_id"]
-            author_id = item["author"]["id"] if item["author"] else None
-            obj_penalty = 0.2 ** obj_counts[obj_id] if obj_id else 1.0
+            gcn = item.get("gcn")
+            entity_key = item["obj_id"] or (
+                f"gcn:{gcn['dateobs']}" if gcn and gcn.get("dateobs") else None
+            )
+            author_id = item["author"]["id"] if item["author"] and not gcn else None
+            entity_penalty = 0.2 ** entity_counts[entity_key] if entity_key else 1.0
             author_penalty = (
                 (0.65 ** author_counts[author_id])
                 * (0.6 ** recent_authors.count(author_id))
                 if author_id is not None
                 else 1.0
             )
-            rank = (base_score * obj_penalty * author_penalty, key)
+            rank = (base_score * entity_penalty * author_penalty, key)
             if best_rank is None or rank > best_rank:
                 best_rank = rank
                 best_idx = idx
         _, _, chosen = remaining.pop(best_idx)
         selected.append(chosen)
-        if chosen["obj_id"]:
-            obj_counts[chosen["obj_id"]] += 1
-        if chosen["author"]:
+        chosen_gcn = chosen.get("gcn")
+        chosen_entity = chosen["obj_id"] or (
+            f"gcn:{chosen_gcn['dateobs']}"
+            if chosen_gcn and chosen_gcn.get("dateobs")
+            else None
+        )
+        if chosen_entity:
+            entity_counts[chosen_entity] += 1
+        if chosen["author"] and not chosen_gcn:
             uid = chosen["author"]["id"]
             author_counts[uid] += 1
             recent_authors.append(uid)
@@ -1162,19 +1496,21 @@ class NewsFeedActivityHandler(BaseHandler):
                 return self.error(f"Invalid cursor: {e}")
 
         kind = self.get_query_argument("kind", None)
-        if kind is not None and kind not in ACTIVITY:
-            return self.error(f"kind must be one of {', '.join(ACTIVITY)}.")
+        if kind is not None and kind not in NEWSFEED_ACTIVITY:
+            return self.error(f"kind must be one of {', '.join(NEWSFEED_ACTIVITY)}.")
 
         kinds_arg = self.get_query_argument("kinds", None)
         if kinds_arg is not None:
             requested_kinds = [k.strip() for k in kinds_arg.split(",") if k.strip()]
-            invalid = [k for k in requested_kinds if k not in ACTIVITY]
+            invalid = [k for k in requested_kinds if k not in NEWSFEED_ACTIVITY]
             if invalid:
-                return self.error(f"kinds must be drawn from {', '.join(ACTIVITY)}.")
+                return self.error(
+                    f"kinds must be drawn from {', '.join(NEWSFEED_ACTIVITY)}."
+                )
         elif kind is not None:
             requested_kinds = [kind]
         else:
-            requested_kinds = list(ACTIVITY)
+            requested_kinds = list(NEWSFEED_ACTIVITY)
 
         team_id_arg = self.get_query_argument("teamID", None)
         team_id = None
@@ -1217,7 +1553,11 @@ class NewsFeedActivityHandler(BaseHandler):
         # shows automatic items for that kind even if the main kind is unchecked.
         kind_author_mode = {}
         for k in requested_kinds:
-            kind_author_mode[k] = "all" if include_bots else "human"
+            if k in GCN_KINDS:
+                # GCN notices and Circex extractions are system/bot-ingested.
+                kind_author_mode[k] = "all"
+            else:
+                kind_author_mode[k] = "all" if include_bots else "human"
         for k, flag in (
             ("comments", include_bot_comments),
             ("sources_saved", include_auto_saves),
@@ -1357,6 +1697,16 @@ class NewsFeedActivityHandler(BaseHandler):
                 if scoped_group_ids is not None:
                     if model is Source:
                         stmt = stmt.where(Source.group_id.in_(scoped_group_ids))
+                    elif model is GcnEvent:
+                        stmt = stmt.where(
+                            GcnEvent.groups.any(Group.id.in_(scoped_group_ids))
+                        )
+                    elif model is GcnEventExtraction:
+                        stmt = stmt.where(
+                            GcnEventExtraction.gcnevent.has(
+                                GcnEvent.groups.any(Group.id.in_(scoped_group_ids))
+                            )
+                        )
                     else:
                         stmt = stmt.where(
                             model.obj_id.in_(
@@ -1407,9 +1757,10 @@ class NewsFeedActivityHandler(BaseHandler):
                 )
 
             ranked_items = []
-            spectra_by_obj = {}
             for name in kinds:
-                model, column, detail = ACTIVITY[name]
+                if hyped_only and name in GCN_KINDS:
+                    continue
+                model, column, detail = NEWSFEED_ACTIVITY[name]
                 rows = []
                 windows = list(FEED_WINDOWS_DAYS)
                 while windows:
@@ -1437,15 +1788,15 @@ class NewsFeedActivityHandler(BaseHandler):
                     }
                     if model is Source:
                         item["groups"] = [{"id": row.group.id, "name": row.group.name}]
-                    elif model is Spectrum and row.obj_id not in spectra_by_obj:
-                        pts = _downsample_spectrum(row.wavelengths, row.fluxes)
-                        if pts:
-                            spectra_by_obj[row.obj_id] = {
-                                "points": pts,
-                                "instrument": row.instrument.name
-                                if row.instrument
-                                else None,
-                            }
+                    elif model is GcnEvent:
+                        item["gcn"] = _gcn_event_payload(row)
+                        item["detail"] = _gcn_event_label(row)
+                    elif model is GcnEventExtraction:
+                        gcn_payload = _gcn_extraction_payload(row)
+                        item["gcn"] = gcn_payload
+                        item["detail"] = _format_extraction_summary(
+                            gcn_payload["extraction"]
+                        )
                     ranked_items.append(((row.created_at, name, row.id), item))
 
             if mode == "for_you":
@@ -1534,9 +1885,38 @@ class NewsFeedActivityHandler(BaseHandler):
                             if prob is not None
                             else None,
                         }
-                for obj_id, spec in spectra_by_obj.items():
-                    if obj_id in objs:
-                        objs[obj_id]["spectrum"] = spec
+                spec_obj_ids = {
+                    item["obj_id"]
+                    for item in page_items
+                    if item["kind"] == "spectra" and item["obj_id"]
+                }
+                if spec_obj_ids:
+                    readable_specs = Spectrum.select(
+                        viewer, columns=[Spectrum.id]
+                    ).where(Spectrum.obj_id.in_(spec_obj_ids))
+                    spec_rows = (
+                        await session.execute(
+                            sa.select(
+                                Spectrum.obj_id,
+                                Spectrum.wavelengths,
+                                Spectrum.fluxes,
+                                Instrument.name,
+                            )
+                            .outerjoin(
+                                Instrument, Instrument.id == Spectrum.instrument_id
+                            )
+                            .where(Spectrum.id.in_(readable_specs))
+                            .order_by(desc(Spectrum.created_at))
+                        )
+                    ).all()
+                    for obj_id, wavelengths, fluxes, inst_name in spec_rows:
+                        if obj_id in objs and "spectrum" not in objs[obj_id]:
+                            pts = _downsample_spectrum(wavelengths, fluxes)
+                            if pts:
+                                objs[obj_id]["spectrum"] = {
+                                    "points": pts,
+                                    "instrument": inst_name,
+                                }
             return self.success(
                 data={
                     "items": page_items,

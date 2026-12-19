@@ -46,7 +46,15 @@ const MODE_OPTIONS: readonly { value: NewsFeedMode; label: string }[] = [
   { value: "latest", label: "Latest" },
 ];
 
-const ALL_KINDS: ActivityKind[] = ACTIVITY_LABELS.map(([key]) => key);
+const NEWSFEED_ACTIVITY_LABELS: [ActivityKind, string][] = [
+  ...ACTIVITY_LABELS,
+  ["gcn_events", "GCN events"],
+  ["gcn_extractions", "GCN Circex notes"],
+];
+
+const ALL_KINDS: ActivityKind[] = NEWSFEED_ACTIVITY_LABELS.map(([key]) => key);
+
+const GCN_KINDS: ActivityKind[] = ["gcn_events", "gcn_extractions"];
 
 const QUICK_KIND_PILLS: readonly [ActivityKind, string][] = [
   ["spectra", "Spectra"],
@@ -507,6 +515,29 @@ const NewsFeedPage = () => {
                 color={hypedOnly ? "warning" : "default"}
                 onClick={() => setHypedOnly((prev) => !prev)}
               />
+              <Chip
+                size="small"
+                label="GCN"
+                data-testid="gcnQuickChip"
+                variant={
+                  selectedKinds.length === GCN_KINDS.length &&
+                  GCN_KINDS.every((k) => selectedKinds.includes(k))
+                    ? "filled"
+                    : "outlined"
+                }
+                color={
+                  selectedKinds.length === GCN_KINDS.length &&
+                  GCN_KINDS.every((k) => selectedKinds.includes(k))
+                    ? "secondary"
+                    : "default"
+                }
+                onClick={() => {
+                  const isGcnOnly =
+                    selectedKinds.length === GCN_KINDS.length &&
+                    GCN_KINDS.every((k) => selectedKinds.includes(k));
+                  setSelectedKinds(isGcnOnly ? ALL_KINDS : GCN_KINDS);
+                }}
+              />
               {QUICK_KIND_PILLS.map(([key, label]) => {
                 const active =
                   selectedKinds.length === 1 && selectedKinds[0] === key;
@@ -577,7 +608,7 @@ const NewsFeedPage = () => {
               </Link>
             </Box>
             <Box sx={{ display: "flex", flexDirection: "column" }}>
-              {ACTIVITY_LABELS.map(([key, label]) => (
+              {NEWSFEED_ACTIVITY_LABELS.map(([key, label]) => (
                 <FormControlLabel
                   key={key}
                   sx={{ ml: -0.75, my: -0.25 }}

@@ -56,16 +56,20 @@ export interface NewsFeedActivityQueryArgs {
 
 export const newsFeedApi = skyportalApi.injectEndpoints({
   endpoints: (build) => ({
-    // Optional `teamID` scopes the feed to a single team's groups.
-    getNewsFeed: build.query<NewsFeedItem[], { teamID?: number | null } | void>(
-      {
-        query: (arg) =>
-          arg && arg.teamID != null
-            ? `api/newsfeed?teamID=${arg.teamID}`
-            : "api/newsfeed",
-        providesTags: ["NewsFeed"],
+    // Optional `teamID` scopes the feed to a single team's groups; `mode` selects latest vs for_you.
+    getNewsFeed: build.query<
+      NewsFeedItem[],
+      { teamID?: number | null; mode?: NewsFeedMode } | void
+    >({
+      query: (arg) => {
+        const params = new URLSearchParams();
+        if (arg?.teamID != null) params.set("teamID", String(arg.teamID));
+        if (arg?.mode && arg.mode !== "latest") params.set("mode", arg.mode);
+        const qs = params.toString();
+        return qs ? `api/newsfeed?${qs}` : "api/newsfeed";
       },
-    ),
+      providesTags: ["NewsFeed"],
+    }),
     getNewsFeedActivity: build.infiniteQuery<
       NewsFeedActivity,
       NewsFeedActivityQueryArgs,

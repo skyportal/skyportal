@@ -151,6 +151,11 @@ def test_news_feed_page_from_widget(
     page.goto(f"/become_user/{user.id}")
     page.goto("/")
 
+    # Front-page widget exposes the For you / Latest toggle before clicking through.
+    expect(
+        page.locator('//*[@data-testid="widgetNewsFeedMode_for_you"]')
+    ).to_be_visible()
+
     # Clicking the News feed widget header opens the full all-users feed.
     page.locator('//h6//a[@href="/newsfeed"]').first.click()
     page.wait_for_url("**/newsfeed")

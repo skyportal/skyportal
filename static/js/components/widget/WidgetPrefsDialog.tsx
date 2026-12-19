@@ -28,6 +28,8 @@ const LABELS: Record<string, string> = {
   displayTNS: "Show TNS names",
   candidatesOnly: "Only if source has candidate(s)",
   categories: "Show",
+  gcnEvents: "GCN events",
+  gcnExtractions: "GCN Circex notes",
   includeCommentsFromBots: "Comments from bots",
   includeAutomaticSaves: "Automatic saves",
   includeAutomaticUploads: "Automatic uploads",

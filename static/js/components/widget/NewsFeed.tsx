@@ -1,25 +1,43 @@
-import { ReactNode } from "react";
+import { ReactNode, useEffect, useMemo, useState } from "react";
 import ReactMarkdown from "react-markdown";
 import { Link as RouterLink } from "react-router-dom";
 
 import Avatar from "@mui/material/Avatar";
 import Box from "@mui/material/Box";
+import ButtonBase from "@mui/material/ButtonBase";
+import Chip from "@mui/material/Chip";
+import IconButton from "@mui/material/IconButton";
 import Link from "@mui/material/Link";
 import Tooltip from "@mui/material/Tooltip";
 import Typography from "@mui/material/Typography";
+import LocalFireDepartmentIcon from "@mui/icons-material/LocalFireDepartment";
+import LocalFireDepartmentOutlinedIcon from "@mui/icons-material/LocalFireDepartmentOutlined";
+import PublicIcon from "@mui/icons-material/Public";
+import StarIcon from "@mui/icons-material/Star";
+import StarBorderIcon from "@mui/icons-material/StarBorder";
 import dayjs from "dayjs";
 import utc from "dayjs/plugin/utc";
 import relativeTime from "dayjs/plugin/relativeTime";
 
 import UserAvatar, { getUserRealName } from "../user/UserAvatar";
 import { rehypeEmoji } from "../comment/rehypeEmoji";
+import { GcnCardBody, classificationAccent } from "../newsfeed/RichFeedMedia";
+import {
+  useAddToFavoritesMutation,
+  useGetFavoritesQuery,
+  useRemoveFromFavoritesMutation,
+} from "../../ducks/favorites";
 import {
   useGetProfileQuery,
   useUpdateUserPreferencesMutation,
 } from "../../ducks/profile";
-import { useGetNewsFeedQuery } from "../../ducks/newsFeed";
+import {
+  NewsFeedMode,
+  useGetNewsFeedQuery,
+  useHypeSourceMutation,
+  useUnhypeSourceMutation,
+} from "../../ducks/newsFeed";
 import { useActiveTeam } from "../../ducks/teams";
-import { ClassificationPill } from "./SourceList";
 import WidgetCard, { WidgetEmpty, muted } from "./WidgetCard";
 import WidgetPrefsDialog from "./WidgetPrefsDialog";
 import WidgetLoading from "./WidgetLoading";
@@ -35,6 +53,8 @@ const defaultPrefs = {
     photometry: true,
     sources: true,
     spectra: true,
+    gcnEvents: true,
+    gcnExtractions: true,
     includeCommentsFromBots: false,
     includeAutomaticSaves: false,
     includeAutomaticUploads: false,
@@ -56,6 +76,26 @@ const EntityLink = ({ to, children }: { to: string; children: ReactNode }) => (
     {children}
   </Link>
 );
+
+const ColoredClassChip = ({ name }: { name: string }) => {
+  const accent = classificationAccent(name);
+  return (
+    <Chip
+      size="small"
+      label={name}
+      sx={{
+        height: 18,
+        fontSize: "0.68rem",
+        fontWeight: 700,
+        color: accent.fg,
+        bgcolor: accent.bg,
+        border: 1,
+        borderColor: accent.border,
+        "& .MuiChip-label": { px: 0.75 },
+      }}
+    />
+  );
+};
 
 const ItemSentence = ({ item }: { item: any }) => {
   const author = item.author_info;
@@ -83,8 +123,7 @@ const ItemSentence = ({ item }: { item: any }) => {
     case "classification":
       return (
         <>
-          {actor} classified as{" "}
-          <ClassificationPill>{item.classified_as}</ClassificationPill>
+          {actor} classified as <ColoredClassChip name={item.classified_as} />
         </>
       );
     case "spectrum":
@@ -101,52 +140,164 @@ const ItemSentence = ({ item }: { item: any }) => {
       );
     case "comment":
       return <>{actor} commented</>;
+    case "gcn_event":
+      return (
+        <>
+          <Box component="span" sx={{ fontWeight: 600, color: "text.primary" }}>
+            GCN
+          </Box>{" "}
+          alert
+        </>
+      );
+    case "gcn_extraction":
+      return (
+        <>
+          <Box component="span" sx={{ fontWeight: 600, color: "text.primary" }}>
+            {item.gcn?.origin
+              ? item.gcn.origin.charAt(0).toUpperCase() +
+                item.gcn.origin.slice(1)
+              : "Circex"}
+          </Box>{" "}
+          extracted a GCN note
+        </>
+      );
     default:
       return item.message;
   }
 };
 
-const NewsFeedItem = ({ item }: { item: any }) => {
-  const time = dayjs.utc(`${item.time}Z`);
-  const avatar =
-    item.type === "source" && !item.author_info ? (
-      <Tooltip title="New source" arrow placement="top-start">
-        <Avatar
-          sx={{
-            width: 32,
-            height: 32,
-            bgcolor: "primary.main",
-            color: "primary.contrastText",
-            fontSize: "0.8rem",
-            fontWeight: 600,
-          }}
-        >
-          S
-        </Avatar>
-      </Tooltip>
-    ) : (
-      <UserAvatar
-        size={32}
-        userId={item.author_info.id}
-        firstName={item.author_info.first_name}
-        lastName={item.author_info.last_name}
-        username={item.author_info.username}
-        gravatarUrl={item.author_info.gravatar_url}
-        isBot={item.author_info?.is_bot || false}
+interface MiniThumbProps {
+  sourceId: string;
+  thumbnailUrl: string;
+  blinkUrls?: [string, string] | undefined;
+  hovered: boolean;
+}
+
+const MiniThumb = ({
+  sourceId,
+  thumbnailUrl,
+  blinkUrls,
+  hovered,
+}: MiniThumbProps) => {
+  const [frame, setFrame] = useState(0);
+
+  useEffect(() => {
+    if (!hovered || !blinkUrls) return undefined;
+    const timer = window.setInterval(() => {
+      setFrame((prev) => (prev + 1) % 2);
+    }, 550);
+    return () => window.clearInterval(timer);
+  }, [hovered, blinkUrls]);
+
+  const src = hovered && blinkUrls ? blinkUrls[frame % 2]! : thumbnailUrl;
+
+  return (
+    <Box
+      component={RouterLink}
+      to={`/source/${sourceId}`}
+      sx={{
+        position: "relative",
+        width: 44,
+        height: 44,
+        borderRadius: 1.5,
+        overflow: "hidden",
+        bgcolor: "#090b10",
+        flexShrink: 0,
+        border: 1,
+        borderColor: hovered && blinkUrls ? "primary.main" : "divider",
+      }}
+    >
+      <img
+        src={src}
+        alt={sourceId}
+        loading="lazy"
+        style={{
+          width: "100%",
+          height: "100%",
+          objectFit: "cover",
+          display: "block",
+        }}
       />
-    );
+    </Box>
+  );
+};
+
+interface NewsFeedItemProps {
+  item: any;
+  isFavorite: boolean;
+  onToggleFavorite: (objId: string, isFavorite: boolean) => void;
+  onToggleHype: (objId: string, hyped: boolean) => void;
+}
+
+const NewsFeedItem = ({
+  item,
+  isFavorite,
+  onToggleFavorite,
+  onToggleHype,
+}: NewsFeedItemProps) => {
+  const [hovered, setHovered] = useState(false);
+  const time = dayjs.utc(`${item.time}Z`);
+  const isGcn = item.type === "gcn_event" || item.type === "gcn_extraction";
+  const hyped = Boolean(item.hype?.hyped_by_me);
+  const hypeCount = item.hype?.count ?? 0;
+
+  const avatar = isGcn ? (
+    <Avatar
+      sx={{
+        width: 32,
+        height: 32,
+        bgcolor: "rgba(139, 92, 246, 0.16)",
+        color: "#8b5cf6",
+      }}
+    >
+      <PublicIcon sx={{ fontSize: 18 }} />
+    </Avatar>
+  ) : item.type === "source" && !item.author_info ? (
+    <Tooltip title="New source" arrow placement="top-start">
+      <Avatar
+        sx={{
+          width: 32,
+          height: 32,
+          bgcolor: "primary.main",
+          color: "primary.contrastText",
+          fontSize: "0.8rem",
+          fontWeight: 600,
+        }}
+      >
+        S
+      </Avatar>
+    </Tooltip>
+  ) : (
+    <UserAvatar
+      size={32}
+      userId={item.author_info.id}
+      firstName={item.author_info.first_name}
+      lastName={item.author_info.last_name}
+      username={item.author_info.username}
+      gravatarUrl={item.author_info.gravatar_url}
+      isBot={item.author_info?.is_bot || false}
+    />
+  );
 
   return (
     <Box
       data-testid="newsFeedItem"
+      onMouseEnter={() => setHovered(true)}
+      onMouseLeave={() => setHovered(false)}
       sx={{
         display: "flex",
         alignItems: "flex-start",
-        gap: 1.5,
+        gap: 1.25,
         py: 1,
         px: 1,
         mx: -1,
         borderRadius: 2,
+        borderLeft: 2,
+        borderLeftColor: isGcn
+          ? "#8b5cf6"
+          : hypeCount > 0
+            ? "warning.main"
+            : "transparent",
         transition: "background-color 0.15s",
         "&:hover": { bgcolor: muted(0.05) },
       }}
@@ -159,6 +310,15 @@ const NewsFeedItem = ({ item }: { item: any }) => {
         >
           <ItemSentence item={item} />
         </Typography>
+        {isGcn && item.gcn && (
+          <GcnCardBody
+            kind={
+              item.type === "gcn_extraction" ? "gcn_extractions" : "gcn_events"
+            }
+            gcn={item.gcn}
+            compact
+          />
+        )}
         {item.type === "comment" && (
           <Box
             sx={{
@@ -166,7 +326,9 @@ const NewsFeedItem = ({ item }: { item: any }) => {
               mt: 0.5,
               px: 1.25,
               py: 0.75,
-              borderRadius: 1.5,
+              borderRadius: "0 6px 6px 0",
+              borderLeft: 2,
+              borderColor: "primary.main",
               bgcolor: muted(0.05),
               overflowWrap: "anywhere",
               display: "-webkit-box",
@@ -197,39 +359,154 @@ const NewsFeedItem = ({ item }: { item: any }) => {
             color: "text.secondary",
           }}
         >
-          <Link
-            component={RouterLink}
-            to={`/source/${item.source_id}`}
-            sx={{ fontWeight: 600 }}
-          >
-            {item.source_id}
-          </Link>
+          {item.source_id && (
+            <Link
+              component={RouterLink}
+              to={`/source/${item.source_id}`}
+              sx={{ fontWeight: 600 }}
+            >
+              {item.source_id}
+            </Link>
+          )}
           {item.classification &&
-            item.classification !== item.classified_as && (
-              <ClassificationPill>{item.classification}</ClassificationPill>
-            )}
-          <Box component="span" sx={{ color: muted(0.3) }}>
-            ·
-          </Box>
+            item.classification !== item.classified_as &&
+            !isGcn && <ColoredClassChip name={item.classification} />}
+          {item.redshift != null && (
+            <Typography variant="caption" color="textSecondary">
+              z = {Number(item.redshift).toFixed(3)}
+            </Typography>
+          )}
+          {item.reason && (
+            <Typography
+              variant="caption"
+              color="primary"
+              sx={{ fontWeight: 600 }}
+            >
+              · {item.reason}
+            </Typography>
+          )}
+          {item.source_id && (
+            <Box component="span" sx={{ color: muted(0.3) }}>
+              ·
+            </Box>
+          )}
           <Tooltip
             title={`${time.format("YYYY-MM-DD HH:mm:ss")} UTC`}
             placement="top"
           >
             <span>{dayjs().to(time)}</span>
           </Tooltip>
+          {item.source_id && (
+            <Box
+              sx={{
+                ml: "auto",
+                display: "inline-flex",
+                alignItems: "center",
+                gap: 0.25,
+              }}
+            >
+              <Tooltip
+                title={
+                  isFavorite ? "Remove from favorites" : "Add to favorites"
+                }
+              >
+                <IconButton
+                  size="small"
+                  aria-label={
+                    isFavorite
+                      ? `Remove ${item.source_id} from favorites`
+                      : `Add ${item.source_id} to favorites`
+                  }
+                  onClick={() => onToggleFavorite(item.source_id, isFavorite)}
+                  sx={{
+                    p: 0.25,
+                    color: isFavorite ? "warning.main" : "text.secondary",
+                    opacity: isFavorite || hovered ? 1 : 0.45,
+                  }}
+                >
+                  {isFavorite ? (
+                    <StarIcon sx={{ fontSize: 15 }} />
+                  ) : (
+                    <StarBorderIcon sx={{ fontSize: 15 }} />
+                  )}
+                </IconButton>
+              </Tooltip>
+              <Tooltip title={hyped ? "Remove hype" : "Hype this source"}>
+                <ButtonBase
+                  data-testid={`widgetHypeButton_${item.source_id}`}
+                  aria-label={
+                    hyped
+                      ? `Remove hype on ${item.source_id}`
+                      : `Hype ${item.source_id}`
+                  }
+                  onClick={() => onToggleHype(item.source_id, hyped)}
+                  sx={{
+                    display: "inline-flex",
+                    alignItems: "center",
+                    gap: 0.25,
+                    px: 0.6,
+                    py: 0.15,
+                    borderRadius: 999,
+                    border: 1,
+                    borderColor:
+                      hyped || hypeCount > 0 ? "warning.main" : "transparent",
+                    color:
+                      hyped || hypeCount > 0
+                        ? "warning.main"
+                        : "text.secondary",
+                    fontSize: "0.68rem",
+                    fontWeight: 700,
+                    opacity: hyped || hypeCount > 0 || hovered ? 1 : 0.45,
+                    "&:hover": {
+                      borderColor: "warning.main",
+                      color: "warning.main",
+                      opacity: 1,
+                    },
+                  }}
+                >
+                  {hyped ? (
+                    <LocalFireDepartmentIcon sx={{ fontSize: 14 }} />
+                  ) : (
+                    <LocalFireDepartmentOutlinedIcon sx={{ fontSize: 14 }} />
+                  )}
+                  {hypeCount > 0 && <span>{hypeCount}</span>}
+                </ButtonBase>
+              </Tooltip>
+            </Box>
+          )}
         </Box>
       </Box>
+      {item.source_id && item.thumbnail_url && (
+        <MiniThumb
+          sourceId={item.source_id}
+          thumbnailUrl={item.thumbnail_url}
+          blinkUrls={item.blink_urls}
+          hovered={hovered}
+        />
+      )}
     </Box>
   );
 };
 
 const NewsFeed = () => {
   const { activeTeam } = useActiveTeam();
-  const { data: items, isLoading } = useGetNewsFeedQuery(
-    activeTeam ? { teamID: activeTeam.id } : undefined,
-  );
+  const [mode, setMode] = useState<NewsFeedMode>("latest");
+  const { data: items, isLoading } = useGetNewsFeedQuery({
+    teamID: activeTeam?.id ?? null,
+    mode,
+  });
   const { data: profile } = useGetProfileQuery();
   const [updateUserPreferences] = useUpdateUserPreferencesMutation();
+  const [hypeSource] = useHypeSourceMutation();
+  const [unhypeSource] = useUnhypeSourceMutation();
+  const { data: favoritesList } = useGetFavoritesQuery();
+  const [addToFavorites] = useAddToFavoritesMutation();
+  const [removeFromFavorites] = useRemoveFromFavoritesMutation();
+  const favorites = useMemo(
+    () => new Set(favoritesList ?? []),
+    [favoritesList],
+  );
+
   const storedPrefs: any = profile?.preferences?.["newsFeed"] || defaultPrefs;
   const newsFeedPrefs = {
     ...storedPrefs,
@@ -239,12 +516,28 @@ const NewsFeed = () => {
     },
   };
 
+  const handleToggleHype = (objId: string, currentlyHyped: boolean) => {
+    if (currentlyHyped) {
+      unhypeSource(objId);
+    } else {
+      hypeSource(objId);
+    }
+  };
+
+  const handleToggleFavorite = (objId: string, isFavorite: boolean) => {
+    if (isFavorite) {
+      removeFromFavorites(objId);
+    } else {
+      addToFavorites(objId);
+    }
+  };
+
   return (
     <WidgetCard
       title={
         <Link
           component={RouterLink}
-          to="/newsfeed"
+          to={mode === "for_you" ? "/newsfeed?mode=for_you" : "/newsfeed"}
           color="inherit"
           underline="hover"
         >
@@ -253,12 +546,46 @@ const NewsFeed = () => {
       }
       teamScoped
       actions={
-        <WidgetPrefsDialog
-          initialValues={newsFeedPrefs}
-          stateBranchName="newsFeed"
-          title="News feed"
-          onSubmit={updateUserPreferences}
-        />
+        <Box sx={{ display: "flex", alignItems: "center", gap: 0.5 }}>
+          <Box
+            sx={{
+              display: "inline-flex",
+              p: 0.25,
+              borderRadius: 999,
+              bgcolor: "action.hover",
+            }}
+          >
+            {(
+              [
+                ["for_you", "For you"],
+                ["latest", "Latest"],
+              ] as const
+            ).map(([value, label]) => (
+              <ButtonBase
+                key={value}
+                data-testid={`widgetNewsFeedMode_${value}`}
+                onClick={() => setMode(value)}
+                sx={{
+                  px: 1,
+                  py: 0.25,
+                  borderRadius: 999,
+                  fontSize: "0.7rem",
+                  fontWeight: mode === value ? 700 : 500,
+                  color: mode === value ? "text.primary" : "text.secondary",
+                  bgcolor: mode === value ? "background.paper" : "transparent",
+                }}
+              >
+                {label}
+              </ButtonBase>
+            ))}
+          </Box>
+          <WidgetPrefsDialog
+            initialValues={newsFeedPrefs}
+            stateBranchName="newsFeed"
+            title="News feed"
+            onSubmit={updateUserPreferences}
+          />
+        </Box>
       }
     >
       {isLoading ? (
@@ -266,10 +593,15 @@ const NewsFeed = () => {
       ) : !items?.length ? (
         <WidgetEmpty>Nothing new.</WidgetEmpty>
       ) : (
-        items.map((item: any) => (
+        items.map((item: any, idx: number) => (
           <NewsFeedItem
-            key={`${item.author}-${item.source_id}-${item.time}`}
+            key={`${item.type}-${item.author ?? ""}-${item.source_id ?? item.gcn?.dateobs ?? ""}-${item.gcn?.circular_id ?? ""}-${item.time}-${idx}`}
             item={item}
+            isFavorite={Boolean(
+              item.source_id && favorites.has(item.source_id),
+            )}
+            onToggleFavorite={handleToggleFavorite}
+            onToggleHype={handleToggleHype}
           />
         ))
       )}
