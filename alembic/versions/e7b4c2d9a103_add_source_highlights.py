@@ -1,4 +1,4 @@
-"""Add source_hypes table
+"""Add source_highlights table
 
 Revision ID: e7b4c2d9a103
 Revises: d5a2008c9117
@@ -19,7 +19,7 @@ depends_on = None
 
 def upgrade():
     op.create_table(
-        "source_hypes",
+        "source_highlights",
         sa.Column("id", sa.Integer(), autoincrement=True, nullable=False),
         sa.Column("created_at", sa.DateTime(), nullable=False),
         sa.Column("modified", sa.DateTime(), nullable=False),
@@ -28,12 +28,14 @@ def upgrade():
         sa.ForeignKeyConstraint(["obj_id"], ["objs.id"], ondelete="CASCADE"),
         sa.ForeignKeyConstraint(["user_id"], ["users.id"], ondelete="CASCADE"),
         sa.PrimaryKeyConstraint("id"),
-        sa.UniqueConstraint("obj_id", "user_id", name="source_hypes_obj_user_uniq"),
+        sa.UniqueConstraint(
+            "obj_id", "user_id", name="source_highlights_obj_user_uniq"
+        ),
     )
     for column in ("created_at", "obj_id", "user_id"):
         op.create_index(
-            op.f(f"ix_source_hypes_{column}"),
-            "source_hypes",
+            op.f(f"ix_source_highlights_{column}"),
+            "source_highlights",
             [column],
             unique=False,
         )
@@ -67,4 +69,4 @@ def upgrade():
 
 def downgrade():
     op.drop_table("source_reactions")
-    op.drop_table("source_hypes")
+    op.drop_table("source_highlights")

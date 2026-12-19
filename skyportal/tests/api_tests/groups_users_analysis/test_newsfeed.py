@@ -7,7 +7,7 @@ from tdtax import __version__, taxonomy
 
 from skyportal.model_util import create_token, delete_token
 from skyportal.models import (
-    WEEKLY_HYPE_BUDGET,
+    WEEKLY_HIGHLIGHT_BUDGET,
     Comment,
     DBSession,
     GcnEvent,
@@ -15,7 +15,7 @@ from skyportal.models import (
     GcnTag,
     Role,
     Source,
-    SourceHype,
+    SourceHighlight,
     SourceReaction,
     Spectrum,
     User,
@@ -626,14 +626,14 @@ def test_newsfeed_activity_bot_toggle(
         UserFactory.teardown(bot_id)
 
 
-def test_source_hype_budget_and_for_you_boost(
+def test_source_highlight_budget_and_for_you_boost(
     user,
     super_admin_token,
     view_only_token,
     public_group,
 ):
-    """Hype enforces a weekly budget, filters hypedOnly, and boosts For-you ranking."""
-    obj_ids = [str(uuid.uuid4()) for _ in range(WEEKLY_HYPE_BUDGET + 2)]
+    """Highlight enforces a weekly budget, filters highlightedOnly, and boosts For-you ranking."""
+    obj_ids = [str(uuid.uuid4()) for _ in range(WEEKLY_HIGHLIGHT_BUDGET + 2)]
     for obj_id in obj_ids:
         status, data = api(
             "POST",
@@ -648,69 +648,81 @@ def test_source_hype_budget_and_for_you_boost(
         )
         assert status == 200, data
 
-    # obj_ids[0] is older than obj_ids[-1]; hyping it should lift it ahead in For you.
-    hyped_obj = obj_ids[0]
-    unhyped_newer_obj = obj_ids[-1]
+    # obj_ids[0] is older than obj_ids[-1]; highlighting it should lift it ahead in For you.
+    highlighted_obj = obj_ids[0]
+    unhighlighted_newer_obj = obj_ids[-1]
     extra_obj = obj_ids[-2]
 
     try:
-        status, data = api("GET", f"sources/{hyped_obj}/hype", token=view_only_token)
+        status, data = api(
+            "GET", f"sources/{highlighted_obj}/highlight", token=view_only_token
+        )
         assert status == 200, data
         assert data["data"]["count"] == 0
-        assert data["data"]["hyped_by_me"] is False
-        assert data["data"]["remaining"] == WEEKLY_HYPE_BUDGET
+        assert data["data"]["highlighted_by_me"] is False
+        assert data["data"]["remaining"] == WEEKLY_HIGHLIGHT_BUDGET
 
         # Post is idempotent on the same source and spends one weekly slot.
         for _ in range(2):
             status, data = api(
-                "POST", f"sources/{hyped_obj}/hype", token=view_only_token
+                "POST", f"sources/{highlighted_obj}/highlight", token=view_only_token
             )
             assert status == 200, data
             assert data["data"]["count"] == 1
-            assert data["data"]["hyped_by_me"] is True
-            assert data["data"]["remaining"] == WEEKLY_HYPE_BUDGET - 1
+            assert data["data"]["highlighted_by_me"] is True
+            assert data["data"]["remaining"] == WEEKLY_HIGHLIGHT_BUDGET - 1
 
         # Spend the remaining weekly slots; the next distinct source must be rejected.
-        for obj_id in obj_ids[1:WEEKLY_HYPE_BUDGET]:
-            status, data = api("POST", f"sources/{obj_id}/hype", token=view_only_token)
+        for obj_id in obj_ids[1:WEEKLY_HIGHLIGHT_BUDGET]:
+            status, data = api(
+                "POST", f"sources/{obj_id}/highlight", token=view_only_token
+            )
             assert status == 200, data
         assert data["data"]["remaining"] == 0
 
-        status, data = api("POST", f"sources/{extra_obj}/hype", token=view_only_token)
-        assert status == 400, data
-        assert "Weekly hype limit reached" in data["message"]
-
-        # Un-hyping frees a slot so extra_obj can be hyped.
         status, data = api(
-            "DELETE", f"sources/{obj_ids[1]}/hype", token=view_only_token
+            "POST", f"sources/{extra_obj}/highlight", token=view_only_token
+        )
+        assert status == 400, data
+        assert "Weekly highlight limit reached" in data["message"]
+
+        # Removing a highlight frees a slot so extra_obj can be highlighted.
+        status, data = api(
+            "DELETE", f"sources/{obj_ids[1]}/highlight", token=view_only_token
         )
         assert status == 200, data
-        assert data["data"]["hyped_by_me"] is False
+        assert data["data"]["highlighted_by_me"] is False
         assert data["data"]["remaining"] == 1
 
-        status, data = api("POST", f"sources/{extra_obj}/hype", token=view_only_token)
+        status, data = api(
+            "POST", f"sources/{extra_obj}/highlight", token=view_only_token
+        )
         assert status == 200, data
         assert data["data"]["remaining"] == 0
 
-        # hypedOnly includes hyped sources and excludes unhyped ones, with hype metadata.
+        # highlightedOnly includes highlighted sources and excludes unhighlighted ones, with highlight metadata.
         status, data = api(
             "GET",
             "newsfeed/activity",
             token=view_only_token,
-            params={"kind": "sources_saved", "hypedOnly": "true", "limit": 50},
+            params={"kind": "sources_saved", "highlightedOnly": "true", "limit": 50},
         )
         assert status == 200, data
         payload = data["data"]
         returned_objs = {i["obj_id"] for i in payload["items"]}
-        assert hyped_obj in returned_objs
-        assert unhyped_newer_obj not in returned_objs
-        assert payload["objs"][hyped_obj]["hype"]["count"] == 1
-        assert payload["objs"][hyped_obj]["hype"]["hyped_by_me"] is True
-        assert payload["hype_budget"]["remaining"] == 0
-        assert payload["hype_budget"]["limit"] == WEEKLY_HYPE_BUDGET
-        assert any(entry["obj_id"] == hyped_obj for entry in payload["top_hyped"])
+        assert highlighted_obj in returned_objs
+        assert unhighlighted_newer_obj not in returned_objs
+        assert payload["objs"][highlighted_obj]["highlight"]["count"] == 1
+        assert (
+            payload["objs"][highlighted_obj]["highlight"]["highlighted_by_me"] is True
+        )
+        assert payload["highlight_budget"]["remaining"] == 0
+        assert payload["highlight_budget"]["limit"] == WEEKLY_HIGHLIGHT_BUDGET
+        assert any(
+            entry["obj_id"] == highlighted_obj for entry in payload["top_highlighted"]
+        )
 
-        # For-you boosts the older hyped source ahead of the newer unhyped save.
+        # For-you boosts the older highlighted source ahead of the newer unhighlighted save.
         status, data = api(
             "GET",
             "newsfeed/activity",
@@ -722,12 +734,14 @@ def test_source_hype_budget_and_for_you_boost(
             item["obj_id"]: (idx, item)
             for idx, item in enumerate(data["data"]["items"])
         }
-        assert hyped_obj in by_obj and unhyped_newer_obj in by_obj
-        assert by_obj[hyped_obj][0] < by_obj[unhyped_newer_obj][0]
-        assert by_obj[hyped_obj][1]["reason"] == "Hyped by 1 person"
+        assert highlighted_obj in by_obj and unhighlighted_newer_obj in by_obj
+        assert by_obj[highlighted_obj][0] < by_obj[unhighlighted_newer_obj][0]
+        assert by_obj[highlighted_obj][1]["reason"] == "Highlighted by 1 person"
     finally:
         DBSession().rollback()
-        DBSession().execute(sa.delete(SourceHype).where(SourceHype.user_id == user.id))
+        DBSession().execute(
+            sa.delete(SourceHighlight).where(SourceHighlight.user_id == user.id)
+        )
         DBSession().commit()
 
 
@@ -849,14 +863,14 @@ def test_newsfeed_gcn_events_circex_and_widget_for_you(
     public_group,
 ):
     """GCN events & Circex notes surface in both /api/newsfeed and /api/newsfeed/activity,
-    and /api/newsfeed?mode=for_you ranks hyped sources and enriches them with hype metadata."""
+    and /api/newsfeed?mode=for_you ranks highlighted sources and enriches them with highlight metadata."""
     dateobs = datetime.now(UTC).replace(tzinfo=None)
     alias = f"GRB_{uuid.uuid4().hex[:6]}"
     circular_id = int(uuid.uuid4().int % 900_000) + 100_000
-    hyped_obj = str(uuid.uuid4())
+    highlighted_obj = str(uuid.uuid4())
     newer_obj = str(uuid.uuid4())
 
-    for obj_id in (hyped_obj, newer_obj):
+    for obj_id in (highlighted_obj, newer_obj):
         status, data = api(
             "POST",
             "sources",
@@ -924,8 +938,10 @@ def test_newsfeed_gcn_events_circex_and_widget_for_you(
         assert ext_items, items
         assert ext_items[0]["gcn"]["extraction"]["classification"] == "Kilonova"
 
-        # Hype the older source and check front-page /api/newsfeed?mode=for_you.
-        status, data = api("POST", f"sources/{hyped_obj}/hype", token=view_only_token)
+        # Highlight the older source and check front-page /api/newsfeed?mode=for_you.
+        status, data = api(
+            "POST", f"sources/{highlighted_obj}/highlight", token=view_only_token
+        )
         assert status == 200, data
 
         status, data = api(
@@ -948,19 +964,19 @@ def test_newsfeed_gcn_events_circex_and_widget_for_you(
         by_obj = {
             i["source_id"]: (idx, i)
             for idx, i in enumerate(wf_items)
-            if i.get("source_id") in (hyped_obj, newer_obj)
+            if i.get("source_id") in (highlighted_obj, newer_obj)
         }
-        assert hyped_obj in by_obj and newer_obj in by_obj
-        assert by_obj[hyped_obj][0] < by_obj[newer_obj][0]
-        assert by_obj[hyped_obj][1]["hype"]["count"] == 1
-        assert by_obj[hyped_obj][1]["hype"]["hyped_by_me"] is True
-        assert by_obj[hyped_obj][1]["redshift"] == 0.042
-        assert by_obj[hyped_obj][1]["reason"] == "Hyped by 1 person"
+        assert highlighted_obj in by_obj and newer_obj in by_obj
+        assert by_obj[highlighted_obj][0] < by_obj[newer_obj][0]
+        assert by_obj[highlighted_obj][1]["highlight"]["count"] == 1
+        assert by_obj[highlighted_obj][1]["highlight"]["highlighted_by_me"] is True
+        assert by_obj[highlighted_obj][1]["redshift"] == 0.042
+        assert by_obj[highlighted_obj][1]["reason"] == "Highlighted by 1 person"
 
         # Reactions CRUD + feed enrichment + stories presence.
         status, data = api(
             "POST",
-            f"sources/{hyped_obj}/reactions",
+            f"sources/{highlighted_obj}/reactions",
             data={"reaction": "telescope"},
             token=view_only_token,
         )
@@ -977,7 +993,7 @@ def test_newsfeed_gcn_events_circex_and_widget_for_you(
             params={"kind": "sources_saved", "limit": 50},
         )
         assert status == 200, data
-        assert data["data"]["objs"][hyped_obj]["reactions"]["telescope"] == {
+        assert data["data"]["objs"][highlighted_obj]["reactions"]["telescope"] == {
             "count": 1,
             "reacted_by_me": True,
         }
@@ -988,7 +1004,7 @@ def test_newsfeed_gcn_events_circex_and_widget_for_you(
 
         status, data = api(
             "DELETE",
-            f"sources/{hyped_obj}/reactions",
+            f"sources/{highlighted_obj}/reactions",
             params={"reaction": "telescope"},
             token=view_only_token,
         )
@@ -999,7 +1015,9 @@ def test_newsfeed_gcn_events_circex_and_widget_for_you(
         DBSession().execute(
             sa.delete(SourceReaction).where(SourceReaction.user_id == user.id)
         )
-        DBSession().execute(sa.delete(SourceHype).where(SourceHype.user_id == user.id))
+        DBSession().execute(
+            sa.delete(SourceHighlight).where(SourceHighlight.user_id == user.id)
+        )
         DBSession().execute(
             sa.delete(GcnEventExtraction).where(GcnEventExtraction.dateobs == dateobs)
         )

@@ -10,11 +10,11 @@ from baselayer.app.access import auth_or_token
 
 from ...models import (
     ALLOWED_SOURCE_REACTIONS,
-    HYPE_WINDOW_DAYS,
-    WEEKLY_HYPE_BUDGET,
+    HIGHLIGHT_WINDOW_DAYS,
+    WEEKLY_HIGHLIGHT_BUDGET,
     Classification,
     Obj,
-    SourceHype,
+    SourceHighlight,
     SourceReaction,
     SourceView,
     Spectrum,
@@ -24,35 +24,39 @@ from ...models import (
 from ..base import BaseHandler
 
 
-async def user_hype_budget(session, user_id):
-    """Return remaining and total weekly hype slots for ``user_id``."""
-    since = datetime.now(UTC).replace(tzinfo=None) - timedelta(days=HYPE_WINDOW_DAYS)
+async def user_highlight_budget(session, user_id):
+    """Return remaining and total weekly highlight slots for ``user_id``."""
+    since = datetime.now(UTC).replace(tzinfo=None) - timedelta(
+        days=HIGHLIGHT_WINDOW_DAYS
+    )
     used = (
         await session.scalar(
-            sa.select(func.count(SourceHype.id)).where(
-                SourceHype.user_id == user_id,
-                SourceHype.created_at > since,
+            sa.select(func.count(SourceHighlight.id)).where(
+                SourceHighlight.user_id == user_id,
+                SourceHighlight.created_at > since,
             )
         )
         or 0
     )
     return {
-        "remaining": max(WEEKLY_HYPE_BUDGET - used, 0),
-        "limit": WEEKLY_HYPE_BUDGET,
-        "window_days": HYPE_WINDOW_DAYS,
+        "remaining": max(WEEKLY_HIGHLIGHT_BUDGET - used, 0),
+        "limit": WEEKLY_HIGHLIGHT_BUDGET,
+        "window_days": HIGHLIGHT_WINDOW_DAYS,
     }
 
 
-async def hype_summary_for_objs(session, viewer, user_id, obj_ids):
-    """Per-object hype count, caller state, and up to 3 recent hyper avatars."""
+async def highlight_summary_for_objs(session, viewer, user_id, obj_ids):
+    """Per-object highlight count, caller state, and up to 3 recent highlighter avatars."""
     if not obj_ids:
         return {}
     rows = (
         (
             await session.scalars(
-                SourceHype.select(viewer, options=[selectinload(SourceHype.user)])
-                .where(SourceHype.obj_id.in_(obj_ids))
-                .order_by(SourceHype.created_at.desc())
+                SourceHighlight.select(
+                    viewer, options=[selectinload(SourceHighlight.user)]
+                )
+                .where(SourceHighlight.obj_id.in_(obj_ids))
+                .order_by(SourceHighlight.created_at.desc())
             )
         )
         .unique()
@@ -70,7 +74,7 @@ async def hype_summary_for_objs(session, viewer, user_id, obj_ids):
     return {
         obj_id: {
             "count": counts[obj_id],
-            "hyped_by_me": obj_id in mine,
+            "highlighted_by_me": obj_id in mine,
             "users": users_by_obj[obj_id],
         }
         for obj_id in obj_ids
@@ -105,22 +109,24 @@ async def reaction_summary_for_objs(session, viewer, user_id, obj_ids):
 
 
 async def early_spotter_highlights(session, viewer, user_id, limit=3):
-    """Sources the user hyped recently that went on to gain traction or a spectrum."""
+    """Sources the user highlighted recently that went on to gain traction or a spectrum."""
     since = datetime.now(UTC).replace(tzinfo=None) - timedelta(days=14)
-    my_hypes = (
+    my_highlights = (
         await session.execute(
-            SourceHype.select(
-                viewer, columns=[SourceHype.obj_id, SourceHype.created_at]
+            SourceHighlight.select(
+                viewer, columns=[SourceHighlight.obj_id, SourceHighlight.created_at]
             )
-            .where(SourceHype.user_id == user_id, SourceHype.created_at > since)
-            .order_by(SourceHype.created_at.desc())
+            .where(
+                SourceHighlight.user_id == user_id, SourceHighlight.created_at > since
+            )
+            .order_by(SourceHighlight.created_at.desc())
             .limit(15)
         )
     ).all()
-    if not my_hypes:
+    if not my_highlights:
         return []
-    hype_time_by_obj = dict(my_hypes)
-    obj_ids = list(hype_time_by_obj)
+    highlight_time_by_obj = dict(my_highlights)
+    obj_ids = list(highlight_time_by_obj)
 
     viewer_rows = (
         await session.execute(
@@ -147,7 +153,7 @@ async def early_spotter_highlights(session, viewer, user_id, limit=3):
     ).all()
     new_spec_objs = set()
     for obj_id, spec_ts in spec_rows:
-        if spec_ts > hype_time_by_obj[obj_id]:
+        if spec_ts > highlight_time_by_obj[obj_id]:
             new_spec_objs.add(obj_id)
 
     highlights = []
@@ -170,21 +176,23 @@ async def early_spotter_highlights(session, viewer, user_id, limit=3):
 THUMB_PREFERENCE = {"ps1": 0, "ls": 1, "sdss": 2, "new": 3, "ref": 4, "sub": 5}
 
 
-async def top_hyped_this_week(session, viewer, user_id, limit=5):
-    """Top accessible sources hyped within the rolling weekly hype window."""
-    since = datetime.now(UTC).replace(tzinfo=None) - timedelta(days=HYPE_WINDOW_DAYS)
-    readable_ids = SourceHype.select(viewer, columns=[SourceHype.id]).where(
-        SourceHype.created_at > since
+async def top_highlighted_this_week(session, viewer, user_id, limit=5):
+    """Top accessible sources highlighted within the rolling weekly highlight window."""
+    since = datetime.now(UTC).replace(tzinfo=None) - timedelta(
+        days=HIGHLIGHT_WINDOW_DAYS
+    )
+    readable_ids = SourceHighlight.select(viewer, columns=[SourceHighlight.id]).where(
+        SourceHighlight.created_at > since
     )
     rows = (
         await session.execute(
             sa.select(
-                SourceHype.obj_id,
-                func.count(SourceHype.id).label("cnt"),
-                func.max(SourceHype.created_at).label("latest"),
+                SourceHighlight.obj_id,
+                func.count(SourceHighlight.id).label("cnt"),
+                func.max(SourceHighlight.created_at).label("latest"),
             )
-            .where(SourceHype.id.in_(readable_ids))
-            .group_by(SourceHype.obj_id)
+            .where(SourceHighlight.id.in_(readable_ids))
+            .group_by(SourceHighlight.obj_id)
             .order_by(sa.desc("cnt"), sa.desc("latest"))
             .limit(limit)
         )
@@ -193,12 +201,12 @@ async def top_hyped_this_week(session, viewer, user_id, limit=5):
         return []
 
     obj_ids = [r[0] for r in rows]
-    my_hyped = set(
+    my_highlighted = set(
         (
             await session.scalars(
-                sa.select(SourceHype.obj_id).where(
-                    SourceHype.obj_id.in_(obj_ids),
-                    SourceHype.user_id == user_id,
+                sa.select(SourceHighlight.obj_id).where(
+                    SourceHighlight.obj_id.in_(obj_ids),
+                    SourceHighlight.user_id == user_id,
                 )
             )
         ).all()
@@ -249,7 +257,7 @@ async def top_hyped_this_week(session, viewer, user_id, limit=5):
         {
             "obj_id": obj_id,
             "count": int(cnt),
-            "hyped_by_me": obj_id in my_hyped,
+            "highlighted_by_me": obj_id in my_highlighted,
             "classification": cls_by_obj.get(obj_id),
             "thumbnail_url": thumb_by_obj.get(obj_id),
         }
@@ -257,13 +265,13 @@ async def top_hyped_this_week(session, viewer, user_id, limit=5):
     ]
 
 
-class SourceHypeHandler(BaseHandler):
+class SourceHighlightHandler(BaseHandler):
     @auth_or_token
     async def get(self, obj_id: str):
         """
         ---
-        summary: Retrieve hype status for a source
-        description: Retrieve hype count, users who hyped a source, and caller's remaining weekly budget.
+        summary: Retrieve highlight status for a source
+        description: Retrieve highlight count, users who highlighted a source, and caller's remaining weekly budget.
         tags:
           - sources
         parameters:
@@ -288,24 +296,26 @@ class SourceHypeHandler(BaseHandler):
             )
             if obj is None:
                 return self.error("Invalid objId")
-            hypes = (
+            highlights = (
                 await session.scalars(
-                    SourceHype.select(
+                    SourceHighlight.select(
                         session.user_or_token,
-                        options=[selectinload(SourceHype.user)],
+                        options=[selectinload(SourceHighlight.user)],
                     )
-                    .where(SourceHype.obj_id == obj_id)
-                    .order_by(SourceHype.created_at.desc())
+                    .where(SourceHighlight.obj_id == obj_id)
+                    .order_by(SourceHighlight.created_at.desc())
                 )
             ).all()
             me_id = self.associated_user_object.id
-            budget = await user_hype_budget(session, me_id)
+            budget = await user_highlight_budget(session, me_id)
             return self.success(
                 data={
                     "obj_id": obj_id,
-                    "count": len(hypes),
-                    "hyped_by_me": any(h.user_id == me_id for h in hypes),
-                    "users": [basic_user_display_info(h.user) for h in hypes if h.user],
+                    "count": len(highlights),
+                    "highlighted_by_me": any(h.user_id == me_id for h in highlights),
+                    "users": [
+                        basic_user_display_info(h.user) for h in highlights if h.user
+                    ],
                     **budget,
                 }
             )
@@ -314,10 +324,10 @@ class SourceHypeHandler(BaseHandler):
     async def post(self, obj_id: str):
         """
         ---
-        summary: Hype a source
+        summary: Highlight a source
         description: >
-            Spend one of the caller's weekly hype slots to boost a source in
-            the news feed. Limited to 5 hypes per rolling 7-day window.
+            Spend one of the caller's weekly highlight slots to boost a source in
+            the news feed. Limited to 5 highlights per rolling 7-day window.
         tags:
           - sources
         parameters:
@@ -345,18 +355,18 @@ class SourceHypeHandler(BaseHandler):
 
             me_id = self.associated_user_object.id
             existing = await session.scalar(
-                sa.select(SourceHype).where(
-                    SourceHype.obj_id == obj_id, SourceHype.user_id == me_id
+                sa.select(SourceHighlight).where(
+                    SourceHighlight.obj_id == obj_id, SourceHighlight.user_id == me_id
                 )
             )
             if existing is None:
-                budget = await user_hype_budget(session, me_id)
+                budget = await user_highlight_budget(session, me_id)
                 if budget["remaining"] <= 0:
                     return self.error(
-                        f"Weekly hype limit reached ({WEEKLY_HYPE_BUDGET} per "
-                        f"{HYPE_WINDOW_DAYS} days). Un-hype a source or wait for a slot to free up."
+                        f"Weekly highlight limit reached ({WEEKLY_HIGHLIGHT_BUDGET} per "
+                        f"{HIGHLIGHT_WINDOW_DAYS} days). Remove a highlight or wait for a slot to free up."
                     )
-                session.add(SourceHype(obj_id=obj_id, user_id=me_id))
+                session.add(SourceHighlight(obj_id=obj_id, user_id=me_id))
                 try:
                     await session.commit()
                 except IntegrityError:
@@ -364,18 +374,18 @@ class SourceHypeHandler(BaseHandler):
 
             count = (
                 await session.scalar(
-                    sa.select(func.count(SourceHype.id)).where(
-                        SourceHype.obj_id == obj_id
+                    sa.select(func.count(SourceHighlight.id)).where(
+                        SourceHighlight.obj_id == obj_id
                     )
                 )
                 or 0
             )
-            budget = await user_hype_budget(session, me_id)
+            budget = await user_highlight_budget(session, me_id)
             return self.success(
                 data={
                     "obj_id": obj_id,
                     "count": count,
-                    "hyped_by_me": True,
+                    "highlighted_by_me": True,
                     **budget,
                 }
             )
@@ -384,8 +394,8 @@ class SourceHypeHandler(BaseHandler):
     async def delete(self, obj_id: str):
         """
         ---
-        summary: Remove your hype from a source
-        description: Remove the caller's hype on a source, freeing the weekly slot if within 7 days.
+        summary: Remove your highlight from a source
+        description: Remove the caller's highlight on a source, freeing the weekly slot if within 7 days.
         tags:
           - sources
         parameters:
@@ -412,29 +422,29 @@ class SourceHypeHandler(BaseHandler):
                 return self.error("Invalid objId")
 
             me_id = self.associated_user_object.id
-            hype = await session.scalar(
-                SourceHype.select(session.user_or_token, mode="delete").where(
-                    SourceHype.obj_id == obj_id, SourceHype.user_id == me_id
+            highlight = await session.scalar(
+                SourceHighlight.select(session.user_or_token, mode="delete").where(
+                    SourceHighlight.obj_id == obj_id, SourceHighlight.user_id == me_id
                 )
             )
-            if hype is not None:
-                await session.delete(hype)
+            if highlight is not None:
+                await session.delete(highlight)
                 await session.commit()
 
             count = (
                 await session.scalar(
-                    sa.select(func.count(SourceHype.id)).where(
-                        SourceHype.obj_id == obj_id
+                    sa.select(func.count(SourceHighlight.id)).where(
+                        SourceHighlight.obj_id == obj_id
                     )
                 )
                 or 0
             )
-            budget = await user_hype_budget(session, me_id)
+            budget = await user_highlight_budget(session, me_id)
             return self.success(
                 data={
                     "obj_id": obj_id,
                     "count": count,
-                    "hyped_by_me": False,
+                    "highlighted_by_me": False,
                     **budget,
                 }
             )

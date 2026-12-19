@@ -13890,8 +13890,8 @@ export interface paths {
                     includeAutomaticSaves?: boolean;
                     /** @description Include spectra uploaded by TNS or bots. */
                     includeAutomaticUploads?: boolean;
-                    /** @description Only include activity on sources hyped within the last 30 days. */
-                    hypedOnly?: boolean;
+                    /** @description Only include activity on sources highlighted within the last 30 days. */
+                    highlightedOnly?: boolean;
                     /** @description Comma-separated annotation origins to hide. */
                     mutedOrigins?: string;
                 };
@@ -19094,7 +19094,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/sources/{obj_id}/hype": {
+    "/api/sources/{obj_id}/highlight": {
         parameters: {
             query?: never;
             header?: never;
@@ -19102,8 +19102,8 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Retrieve hype status for a source
-         * @description Retrieve hype count, users who hyped a source, and caller's remaining weekly budget.
+         * Retrieve highlight status for a source
+         * @description Retrieve highlight count, users who highlighted a source, and caller's remaining weekly budget.
          */
         get: {
             parameters: {
@@ -19136,8 +19136,8 @@ export interface paths {
         };
         put?: never;
         /**
-         * Hype a source
-         * @description Spend one of the caller's weekly hype slots to boost a source in the news feed. Limited to 5 hypes per rolling 7-day window.
+         * Highlight a source
+         * @description Spend one of the caller's weekly highlight slots to boost a source in the news feed. Limited to 5 highlights per rolling 7-day window.
          */
         post: {
             parameters: {
@@ -19169,8 +19169,8 @@ export interface paths {
             };
         };
         /**
-         * Remove your hype from a source
-         * @description Remove the caller's hype on a source, freeing the weekly slot if within 7 days.
+         * Remove your highlight from a source
+         * @description Remove the caller's highlight on a source, freeing the weekly slot if within 7 days.
          */
         delete: {
             parameters: {
@@ -46089,7 +46089,7 @@ export interface components {
             message?: string;
             data?: components["schemas"]["SourceAllocationTriggerNoID"][];
         };
-        SourceHype: {
+        SourceHighlight: {
             /** @description The Obj the record relates to. */
             readonly obj?: components["schemas"]["Obj"];
             /** @description The User the record belongs to. */
@@ -46101,19 +46101,19 @@ export interface components {
             /** @description Unique object identifier. */
             id?: number;
         };
-        SingleSourceHype: {
+        SingleSourceHighlight: {
             /** @enum {string} */
             status: "success";
             message?: string;
-            data?: components["schemas"]["SourceHype"];
+            data?: components["schemas"]["SourceHighlight"];
         };
-        ArrayOfSourceHypes: {
+        ArrayOfSourceHighlights: {
             /** @enum {string} */
             status: "success";
             message?: string;
-            data?: components["schemas"]["SourceHype"][];
+            data?: components["schemas"]["SourceHighlight"][];
         };
-        SourceHypeNoID: {
+        SourceHighlightNoID: {
             /** @description The Obj the record relates to. */
             readonly obj?: components["schemas"]["Obj"];
             /** @description The User the record belongs to. */
@@ -46123,17 +46123,17 @@ export interface components {
             /** @description ID of the User the record belongs to. */
             user_id: number;
         };
-        SingleSourceHypeNoID: {
+        SingleSourceHighlightNoID: {
             /** @enum {string} */
             status: "success";
             message?: string;
-            data?: components["schemas"]["SourceHypeNoID"];
+            data?: components["schemas"]["SourceHighlightNoID"];
         };
-        ArrayOfSourceHypeNoIDs: {
+        ArrayOfSourceHighlightNoIDs: {
             /** @enum {string} */
             status: "success";
             message?: string;
-            data?: components["schemas"]["SourceHypeNoID"][];
+            data?: components["schemas"]["SourceHighlightNoID"][];
         };
         SourceInterest: {
             /** @description The Obj the record relates to. */

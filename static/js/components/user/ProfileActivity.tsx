@@ -28,8 +28,8 @@ import Tooltip from "@mui/material/Tooltip";
 import Typography from "@mui/material/Typography";
 import AutoAwesomeIcon from "@mui/icons-material/AutoAwesome";
 import CommentIcon from "@mui/icons-material/Comment";
-import LocalFireDepartmentIcon from "@mui/icons-material/LocalFireDepartment";
-import LocalFireDepartmentOutlinedIcon from "@mui/icons-material/LocalFireDepartmentOutlined";
+import FlareIcon from "@mui/icons-material/Flare";
+import FlareOutlinedIcon from "@mui/icons-material/FlareOutlined";
 import NotificationsActiveIcon from "@mui/icons-material/NotificationsActive";
 import NotificationsNoneIcon from "@mui/icons-material/NotificationsNone";
 import PublicIcon from "@mui/icons-material/Public";
@@ -391,7 +391,8 @@ interface PostProps {
   isFollowedAuthor?: boolean;
   isWatched?: boolean;
   onToggleFavorite?: ((objId: string, isFavorite: boolean) => void) | undefined;
-  onToggleHype?: ((objId: string, currentlyHyped: boolean) => void) | undefined;
+  onToggleHighlight?:
+    ((objId: string, currentlyHighlighted: boolean) => void) | undefined;
   onToggleReaction?:
     | ((objId: string, reaction: SourceReactionKind, reacted: boolean) => void)
     | undefined;
@@ -402,8 +403,8 @@ interface PostProps {
   onMuteClass?: ((clsName: string) => void) | undefined;
   onMuteAuthor?: ((authorId: number) => void) | undefined;
   onHideObj?: ((objId: string) => void) | undefined;
-  hypeRemaining?: number | undefined;
-  hypeLimit?: number | undefined;
+  highlightRemaining?: number | undefined;
+  highlightLimit?: number | undefined;
   onMuteOrigin?: ((origin: string) => void) | undefined;
 }
 
@@ -423,7 +424,7 @@ const Post = ({
   isFollowedAuthor = false,
   isWatched = false,
   onToggleFavorite,
-  onToggleHype,
+  onToggleHighlight,
   onToggleReaction,
   onQuickComment,
   onToggleFollowAuthor,
@@ -432,8 +433,8 @@ const Post = ({
   onMuteClass,
   onMuteAuthor,
   onHideObj,
-  hypeRemaining,
-  hypeLimit,
+  highlightRemaining,
+  highlightLimit,
   onMuteOrigin,
 }: PostProps) => {
   const [replyOpen, setReplyOpen] = useState(false);
@@ -459,18 +460,18 @@ const Post = ({
   const authorName = author
     ? getUserRealName(author.first_name, author.last_name) || author.username
     : "System";
-  const hype = obj?.hype;
-  const hyped = Boolean(hype?.hyped_by_me);
-  const hypeCount = hype?.count ?? 0;
+  const highlight = obj?.highlight;
+  const highlighted = Boolean(highlight?.highlighted_by_me);
+  const highlightCount = highlight?.count ?? 0;
   const annotationOrigin =
     newest.kind === "annotations" && newest.detail ? newest.detail : null;
-  const hypeTooltip = hyped
-    ? "Remove hype to reclaim your weekly slot"
-    : hypeRemaining !== undefined && hypeLimit !== undefined
-      ? hypeRemaining > 0
-        ? `Hype this source (${hypeRemaining}/${hypeLimit} left this week)`
-        : `Weekly hype limit reached (0/${hypeLimit} left)`
-      : "Hype this source";
+  const highlightTooltip = highlighted
+    ? "Remove highlight to reclaim your weekly slot"
+    : highlightRemaining !== undefined && highlightLimit !== undefined
+      ? highlightRemaining > 0
+        ? `Highlight this source (${highlightRemaining}/${highlightLimit} left this week)`
+        : `Weekly highlight limit reached (0/${highlightLimit} left)`
+      : "Highlight this source";
 
   return (
     <Box data-testid="activityPost">
@@ -726,18 +727,20 @@ const Post = ({
               </IconButton>
             </Tooltip>
           )}
-          {onToggleHype && objId && (
-            <Tooltip title={hypeTooltip}>
+          {onToggleHighlight && objId && (
+            <Tooltip title={highlightTooltip}>
               <span>
                 <ButtonBase
-                  data-testid={`hypeButton_${objId}`}
+                  data-testid={`highlightButton_${objId}`}
                   aria-label={
-                    hyped ? `Remove hype on ${objId}` : `Hype ${objId}`
+                    highlighted
+                      ? `Remove highlight on ${objId}`
+                      : `Highlight ${objId}`
                   }
-                  disabled={!hyped && hypeRemaining === 0}
+                  disabled={!highlighted && highlightRemaining === 0}
                   onClick={() => {
-                    onToggleHype(objId, hyped);
-                    if (!hyped && richMode) setShowSimilar(true);
+                    onToggleHighlight(objId, highlighted);
+                    if (!highlighted && richMode) setShowSimilar(true);
                   }}
                   sx={{
                     display: "inline-flex",
@@ -747,12 +750,13 @@ const Post = ({
                     py: 0.375,
                     borderRadius: 999,
                     border: 1,
-                    borderColor: hyped ? "warning.main" : "divider",
-                    color: hyped ? "warning.main" : "text.secondary",
-                    bgcolor: hyped ? "action.selected" : "transparent",
+                    borderColor: highlighted ? "warning.main" : "divider",
+                    color: highlighted ? "warning.main" : "text.secondary",
+                    bgcolor: highlighted ? "action.selected" : "transparent",
                     fontSize: "0.75rem",
                     fontWeight: 600,
-                    opacity: !hyped && hypeRemaining === 0 ? 0.45 : 1,
+                    opacity:
+                      !highlighted && highlightRemaining === 0 ? 0.45 : 1,
                     transition: "transform 0.12s ease, border-color 0.15s ease",
                     "&:active": { transform: "scale(1.12)" },
                     "&:hover": {
@@ -761,12 +765,14 @@ const Post = ({
                     },
                   }}
                 >
-                  {hyped ? (
-                    <LocalFireDepartmentIcon sx={{ fontSize: 16 }} />
+                  {highlighted ? (
+                    <FlareIcon sx={{ fontSize: 16 }} />
                   ) : (
-                    <LocalFireDepartmentOutlinedIcon sx={{ fontSize: 16 }} />
+                    <FlareOutlinedIcon sx={{ fontSize: 16 }} />
                   )}
-                  <span>{hypeCount > 0 ? hypeCount : "Hype"}</span>
+                  <span>
+                    {highlightCount > 0 ? highlightCount : "Highlight"}
+                  </span>
                 </ButtonBase>
               </span>
             </Tooltip>
@@ -875,10 +881,12 @@ const Post = ({
                       primaryKind={newest.kind}
                       focused={focused}
                       reelsMode={reelsMode}
-                      onDoubleTapHype={
-                        onToggleHype && !hyped && hypeRemaining !== 0
+                      onDoubleTapHighlight={
+                        onToggleHighlight &&
+                        !highlighted &&
+                        highlightRemaining !== 0
                           ? () => {
-                              onToggleHype(objId, false);
+                              onToggleHighlight(objId, false);
                               setShowSimilar(true);
                             }
                           : undefined
@@ -909,10 +917,12 @@ const Post = ({
                   primaryKind={newest.kind}
                   focused={focused}
                   reelsMode={reelsMode}
-                  onDoubleTapHype={
-                    onToggleHype && !hyped && hypeRemaining !== 0
+                  onDoubleTapHighlight={
+                    onToggleHighlight &&
+                    !highlighted &&
+                    highlightRemaining !== 0
                       ? () => {
-                          onToggleHype(objId, false);
+                          onToggleHighlight(objId, false);
                           setShowSimilar(true);
                         }
                       : undefined
@@ -1022,9 +1032,9 @@ const Post = ({
                 gap: 0.75,
               }}
             >
-              {obj?.hype?.users && obj.hype.users.length > 0 && (
+              {obj?.highlight?.users && obj.highlight.users.length > 0 && (
                 <Tooltip
-                  title={`Hyped by ${obj.hype.users.map((u) => getUserRealName(u.first_name, u.last_name) || u.username).join(", ")}`}
+                  title={`Highlighted by ${obj.highlight.users.map((u) => getUserRealName(u.first_name, u.last_name) || u.username).join(", ")}`}
                 >
                   <AvatarGroup
                     max={3}
@@ -1036,7 +1046,7 @@ const Post = ({
                       },
                     }}
                   >
-                    {obj.hype.users.map((u) => (
+                    {obj.highlight.users.map((u) => (
                       <Avatar key={u.id} src={u.gravatar_url} alt={u.username}>
                         {(u.first_name || u.username).charAt(0).toUpperCase()}
                       </Avatar>
@@ -1333,7 +1343,8 @@ interface ActivityFeedProps {
   watchedObjs?: Set<string> | undefined;
   watchedGcns?: Set<string> | undefined;
   onToggleFavorite?: ((objId: string, isFavorite: boolean) => void) | undefined;
-  onToggleHype?: ((objId: string, currentlyHyped: boolean) => void) | undefined;
+  onToggleHighlight?:
+    ((objId: string, currentlyHighlighted: boolean) => void) | undefined;
   onToggleReaction?:
     | ((objId: string, reaction: SourceReactionKind, reacted: boolean) => void)
     | undefined;
@@ -1345,8 +1356,8 @@ interface ActivityFeedProps {
   onMuteAuthor?: ((authorId: number) => void) | undefined;
   onHideObj?: ((objId: string) => void) | undefined;
   onDwellClass?: ((clsName: string) => void) | undefined;
-  hypeRemaining?: number | undefined;
-  hypeLimit?: number | undefined;
+  highlightRemaining?: number | undefined;
+  highlightLimit?: number | undefined;
   onMuteOrigin?: ((origin: string) => void) | undefined;
 }
 
@@ -1377,7 +1388,7 @@ export const ActivityFeed = ({
   watchedObjs,
   watchedGcns,
   onToggleFavorite,
-  onToggleHype,
+  onToggleHighlight,
   onToggleReaction,
   onQuickComment,
   onToggleFollowAuthor,
@@ -1387,8 +1398,8 @@ export const ActivityFeed = ({
   onMuteAuthor,
   onHideObj,
   onDwellClass,
-  hypeRemaining,
-  hypeLimit,
+  highlightRemaining,
+  highlightLimit,
   onMuteOrigin,
 }: ActivityFeedProps) => {
   const flatItems = useMemo(
@@ -1609,7 +1620,7 @@ export const ActivityFeed = ({
     };
   }, [richMode, voiceEnabled, focusedKey, objs, cardMap]);
 
-  // Keyboard shortcuts for effortless doom-scrolling: j/k step cards, h hypes, f favorites.
+  // Keyboard shortcuts for effortless doom-scrolling: j/k step cards, h highlights, f favorites.
   useEffect(() => {
     if (!richMode) return undefined;
     const onKeyDown = (event: KeyboardEvent) => {
@@ -1646,11 +1657,14 @@ export const ActivityFeed = ({
             .get(prevKey)
             ?.scrollIntoView({ behavior: "smooth", block: "center" });
         }
-      } else if (event.key === "h" && focusedKey && onToggleHype) {
+      } else if (event.key === "h" && focusedKey && onToggleHighlight) {
         const group = cardMap.get(focusedKey);
         const oid = group?.newest.obj_id;
         if (oid) {
-          onToggleHype(oid, Boolean(objs[oid]?.hype?.hyped_by_me));
+          onToggleHighlight(
+            oid,
+            Boolean(objs[oid]?.highlight?.highlighted_by_me),
+          );
         }
       } else if (event.key === "f" && focusedKey && onToggleFavorite) {
         const group = cardMap.get(focusedKey);
@@ -1666,7 +1680,7 @@ export const ActivityFeed = ({
     richMode,
     reelsMode,
     focusedKey,
-    onToggleHype,
+    onToggleHighlight,
     onToggleFavorite,
     favorites,
     objs,
@@ -1709,7 +1723,9 @@ export const ActivityFeed = ({
     const key = groupKey(group, index);
     const objId = group.newest.obj_id;
     const obj = objId ? objs[objId] : undefined;
-    const isHypedCard = Boolean(richMode && (obj?.hype?.count ?? 0) > 0);
+    const isHighlightedCard = Boolean(
+      richMode && (obj?.highlight?.count ?? 0) > 0,
+    );
     const isGcnCard = Boolean(richMode && group.newest.gcn);
     const isFocused = richMode && effectiveFocusedKey === key;
     const cardAuthor =
@@ -1723,7 +1739,7 @@ export const ActivityFeed = ({
       <Paper
         key={key}
         sx={{
-          ...(isHypedCard && {
+          ...(isHighlightedCard && {
             borderColor: "warning.main",
             boxShadow: "0 0 0 1px rgba(245, 158, 11, 0.25)",
           }),
@@ -1732,7 +1748,7 @@ export const ActivityFeed = ({
             borderLeftColor: "#8b5cf6",
           }),
           ...(isFocused &&
-            !isHypedCard && {
+            !isHighlightedCard && {
               borderColor: "primary.main",
             }),
           ...(reelsMode && {
@@ -1760,7 +1776,7 @@ export const ActivityFeed = ({
           )}
           isWatched={cardWatched}
           onToggleFavorite={onToggleFavorite}
-          onToggleHype={onToggleHype}
+          onToggleHighlight={onToggleHighlight}
           onToggleReaction={onToggleReaction}
           onQuickComment={onQuickComment}
           onToggleFollowAuthor={onToggleFollowAuthor}
@@ -1769,8 +1785,8 @@ export const ActivityFeed = ({
           onMuteClass={onMuteClass}
           onMuteAuthor={onMuteAuthor}
           onHideObj={onHideObj}
-          hypeRemaining={hypeRemaining}
-          hypeLimit={hypeLimit}
+          highlightRemaining={highlightRemaining}
+          highlightLimit={highlightLimit}
           onMuteOrigin={onMuteOrigin}
         />
       </Paper>

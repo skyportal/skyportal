@@ -7,7 +7,7 @@ import Link from "@mui/material/Link";
 import Tooltip from "@mui/material/Tooltip";
 import Typography from "@mui/material/Typography";
 import AutoAwesomeIcon from "@mui/icons-material/AutoAwesome";
-import LocalFireDepartmentIcon from "@mui/icons-material/LocalFireDepartment";
+import FlareIcon from "@mui/icons-material/Flare";
 import PublicIcon from "@mui/icons-material/Public";
 import TrendingDownIcon from "@mui/icons-material/TrendingDown";
 import TrendingUpIcon from "@mui/icons-material/TrendingUp";
@@ -836,7 +836,7 @@ interface RichMediaProps {
   primaryKind: ActivityKind;
   focused: boolean;
   reelsMode?: boolean;
-  onDoubleTapHype?: (() => void) | undefined;
+  onDoubleTapHighlight?: (() => void) | undefined;
 }
 
 export const RichMedia = ({
@@ -846,7 +846,7 @@ export const RichMedia = ({
   primaryKind,
   focused,
   reelsMode = false,
-  onDoubleTapHype,
+  onDoubleTapHighlight,
 }: RichMediaProps) => {
   const [burst, setBurst] = useState(false);
   const newThumb = obj.thumbnails.find((t) => t.type === "new");
@@ -864,9 +864,9 @@ export const RichMedia = ({
   const specHeight = reelsMode ? 175 : 132;
 
   const handleDoubleClick = (event: React.MouseEvent) => {
-    if (!onDoubleTapHype) return;
+    if (!onDoubleTapHighlight) return;
     event.preventDefault();
-    onDoubleTapHype();
+    onDoubleTapHighlight();
     setBurst(true);
     window.setTimeout(() => setBurst(false), 650);
   };
@@ -892,15 +892,15 @@ export const RichMedia = ({
             justifyContent: "center",
             pointerEvents: "none",
             zIndex: 5,
-            "@keyframes hypePop": {
+            "@keyframes highlightPop": {
               "0%": { transform: "scale(0.4)", opacity: 0 },
               "35%": { transform: "scale(1.25)", opacity: 1 },
               "100%": { transform: "scale(1.6)", opacity: 0 },
             },
-            animation: "hypePop 0.65s ease-out forwards",
+            animation: "highlightPop 0.65s ease-out forwards",
           }}
         >
-          <LocalFireDepartmentIcon
+          <FlareIcon
             sx={{
               fontSize: 64,
               color: "#f59e0b",

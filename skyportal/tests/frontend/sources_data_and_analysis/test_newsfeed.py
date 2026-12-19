@@ -184,10 +184,10 @@ def test_news_feed_page_from_widget(
         ).first
     ).to_be_visible()
 
-    # Hyping a source updates the weekly budget and filters via the Hyped chip.
-    page.locator(f'//*[@data-testid="hypeButton_{obj_id_base}_0"]').first.click()
-    expect(page.locator('//*[@data-testid="hypeBudgetLabel"]')).to_contain_text(
-        "4 of 5 weekly hypes left"
+    # Highlighting a source updates the weekly budget and filters via the Highlighted chip.
+    page.locator(f'//*[@data-testid="highlightButton_{obj_id_base}_0"]').first.click()
+    expect(page.locator('//*[@data-testid="highlightBudgetLabel"]')).to_contain_text(
+        "4 of 5 weekly highlights left"
     )
     # 1-click astronomer reaction toggles count inline on the card.
     reaction_btn = page.locator(
@@ -196,7 +196,7 @@ def test_news_feed_page_from_widget(
     reaction_btn.click()
     expect(reaction_btn).to_contain_text("1")
     reaction_btn.click()
-    page.locator('//*[@data-testid="hypedQuickChip"]').click()
+    page.locator('//*[@data-testid="highlightedQuickChip"]').click()
     expect(
         page.locator(
             f'//div[@data-testid="activityPost"][.//p[contains(text(),"comment_text_0")]]'
@@ -222,8 +222,8 @@ def test_news_feed_page_from_widget(
         ).first
     ).to_be_visible()
 
-    # Un-hype to leave the shared test user's weekly budget clean.
-    page.locator(f'//*[@data-testid="hypeButton_{obj_id_base}_0"]').first.click()
-    expect(page.locator('//*[@data-testid="hypeBudgetLabel"]')).to_contain_text(
-        "5 of 5 weekly hypes left"
+    # Remove highlight to leave the shared test user's weekly budget clean.
+    page.locator(f'//*[@data-testid="highlightButton_{obj_id_base}_0"]').first.click()
+    expect(page.locator('//*[@data-testid="highlightBudgetLabel"]')).to_contain_text(
+        "5 of 5 weekly highlights left"
     )

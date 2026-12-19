@@ -10,8 +10,8 @@ import IconButton from "@mui/material/IconButton";
 import Link from "@mui/material/Link";
 import Tooltip from "@mui/material/Tooltip";
 import Typography from "@mui/material/Typography";
-import LocalFireDepartmentIcon from "@mui/icons-material/LocalFireDepartment";
-import LocalFireDepartmentOutlinedIcon from "@mui/icons-material/LocalFireDepartmentOutlined";
+import FlareIcon from "@mui/icons-material/Flare";
+import FlareOutlinedIcon from "@mui/icons-material/FlareOutlined";
 import PublicIcon from "@mui/icons-material/Public";
 import StarIcon from "@mui/icons-material/Star";
 import StarBorderIcon from "@mui/icons-material/StarBorder";
@@ -36,9 +36,9 @@ import {
   NewsFeedMode,
   useAddSourceReactionMutation,
   useGetNewsFeedQuery,
-  useHypeSourceMutation,
+  useHighlightSourceMutation,
   useRemoveSourceReactionMutation,
-  useUnhypeSourceMutation,
+  useUnhighlightSourceMutation,
 } from "../../ducks/newsFeed";
 import type { SourceReactionKind } from "../../ducks/users";
 import { useActiveTeam } from "../../ducks/teams";
@@ -230,7 +230,7 @@ interface NewsFeedItemProps {
   item: any;
   isFavorite: boolean;
   onToggleFavorite: (objId: string, isFavorite: boolean) => void;
-  onToggleHype: (objId: string, hyped: boolean) => void;
+  onToggleHighlight: (objId: string, highlighted: boolean) => void;
   onToggleReaction: (
     objId: string,
     reaction: SourceReactionKind,
@@ -242,14 +242,14 @@ const NewsFeedItem = ({
   item,
   isFavorite,
   onToggleFavorite,
-  onToggleHype,
+  onToggleHighlight,
   onToggleReaction,
 }: NewsFeedItemProps) => {
   const [hovered, setHovered] = useState(false);
   const time = dayjs.utc(`${item.time}Z`);
   const isGcn = item.type === "gcn_event" || item.type === "gcn_extraction";
-  const hyped = Boolean(item.hype?.hyped_by_me);
-  const hypeCount = item.hype?.count ?? 0;
+  const highlighted = Boolean(item.highlight?.highlighted_by_me);
+  const highlightCount = item.highlight?.count ?? 0;
 
   const avatar = isGcn ? (
     <Avatar
@@ -305,7 +305,7 @@ const NewsFeedItem = ({
         borderLeft: 2,
         borderLeftColor: isGcn
           ? "#8b5cf6"
-          : hypeCount > 0
+          : highlightCount > 0
             ? "warning.main"
             : "transparent",
         transition: "background-color 0.15s",
@@ -474,15 +474,19 @@ const NewsFeedItem = ({
                   )}
                 </IconButton>
               </Tooltip>
-              <Tooltip title={hyped ? "Remove hype" : "Hype this source"}>
+              <Tooltip
+                title={
+                  highlighted ? "Remove highlight" : "Highlight this source"
+                }
+              >
                 <ButtonBase
-                  data-testid={`widgetHypeButton_${item.source_id}`}
+                  data-testid={`widgetHighlightButton_${item.source_id}`}
                   aria-label={
-                    hyped
-                      ? `Remove hype on ${item.source_id}`
-                      : `Hype ${item.source_id}`
+                    highlighted
+                      ? `Remove highlight on ${item.source_id}`
+                      : `Highlight ${item.source_id}`
                   }
-                  onClick={() => onToggleHype(item.source_id, hyped)}
+                  onClick={() => onToggleHighlight(item.source_id, highlighted)}
                   sx={{
                     display: "inline-flex",
                     alignItems: "center",
@@ -492,14 +496,17 @@ const NewsFeedItem = ({
                     borderRadius: 999,
                     border: 1,
                     borderColor:
-                      hyped || hypeCount > 0 ? "warning.main" : "transparent",
+                      highlighted || highlightCount > 0
+                        ? "warning.main"
+                        : "transparent",
                     color:
-                      hyped || hypeCount > 0
+                      highlighted || highlightCount > 0
                         ? "warning.main"
                         : "text.secondary",
                     fontSize: "0.68rem",
                     fontWeight: 700,
-                    opacity: hyped || hypeCount > 0 || hovered ? 1 : 0.45,
+                    opacity:
+                      highlighted || highlightCount > 0 || hovered ? 1 : 0.45,
                     "&:hover": {
                       borderColor: "warning.main",
                       color: "warning.main",
@@ -507,12 +514,12 @@ const NewsFeedItem = ({
                     },
                   }}
                 >
-                  {hyped ? (
-                    <LocalFireDepartmentIcon sx={{ fontSize: 14 }} />
+                  {highlighted ? (
+                    <FlareIcon sx={{ fontSize: 14 }} />
                   ) : (
-                    <LocalFireDepartmentOutlinedIcon sx={{ fontSize: 14 }} />
+                    <FlareOutlinedIcon sx={{ fontSize: 14 }} />
                   )}
-                  {hypeCount > 0 && <span>{hypeCount}</span>}
+                  {highlightCount > 0 && <span>{highlightCount}</span>}
                 </ButtonBase>
               </Tooltip>
             </Box>
@@ -544,8 +551,8 @@ const NewsFeed = () => {
   );
   const { data: profile } = useGetProfileQuery();
   const [updateUserPreferences] = useUpdateUserPreferencesMutation();
-  const [hypeSource] = useHypeSourceMutation();
-  const [unhypeSource] = useUnhypeSourceMutation();
+  const [highlightSource] = useHighlightSourceMutation();
+  const [unhighlightSource] = useUnhighlightSourceMutation();
   const [addReaction] = useAddSourceReactionMutation();
   const [removeReaction] = useRemoveSourceReactionMutation();
   const { data: favoritesList } = useGetFavoritesQuery();
@@ -565,11 +572,14 @@ const NewsFeed = () => {
     },
   };
 
-  const handleToggleHype = (objId: string, currentlyHyped: boolean) => {
-    if (currentlyHyped) {
-      unhypeSource(objId);
+  const handleToggleHighlight = (
+    objId: string,
+    currentlyHighlighted: boolean,
+  ) => {
+    if (currentlyHighlighted) {
+      unhighlightSource(objId);
     } else {
-      hypeSource(objId);
+      highlightSource(objId);
     }
   };
 
@@ -662,7 +672,7 @@ const NewsFeed = () => {
               item.source_id && favorites.has(item.source_id),
             )}
             onToggleFavorite={handleToggleFavorite}
-            onToggleHype={handleToggleHype}
+            onToggleHighlight={handleToggleHighlight}
             onToggleReaction={handleToggleReaction}
           />
         ))

@@ -12,7 +12,7 @@ import Link from "@mui/material/Link";
 import Popover from "@mui/material/Popover";
 import Tooltip from "@mui/material/Tooltip";
 import Typography from "@mui/material/Typography";
-import LocalFireDepartmentIcon from "@mui/icons-material/LocalFireDepartment";
+import FlareIcon from "@mui/icons-material/Flare";
 import MusicNoteIcon from "@mui/icons-material/MusicNote";
 import MusicOffIcon from "@mui/icons-material/MusicOff";
 import PlayArrowIcon from "@mui/icons-material/PlayArrow";
@@ -40,13 +40,13 @@ import { useGetGroupsQuery } from "../../ducks/groups";
 import {
   NewsFeedMode,
   NewsFeedSignals,
-  TopHypedSource,
+  TopHighlightedSource,
   useAddSourceReactionMutation,
   useGetNewsFeedActivityInfiniteQuery,
-  useHypeSourceMutation,
+  useHighlightSourceMutation,
   useQuickCommentOnSourceMutation,
   useRemoveSourceReactionMutation,
-  useUnhypeSourceMutation,
+  useUnhighlightSourceMutation,
 } from "../../ducks/newsFeed";
 import {
   useGetProfileQuery,
@@ -128,18 +128,18 @@ const checkLongAbsence = (): boolean => {
   }
 };
 
-interface TopHypedRailProps {
-  items: TopHypedSource[];
-  onFilterHyped: () => void;
-  hypedOnly: boolean;
+interface TopHighlightedRailProps {
+  items: TopHighlightedSource[];
+  onFilterHighlighted: () => void;
+  highlightedOnly: boolean;
 }
 
-const TopHypedRail = ({
+const TopHighlightedRail = ({
   items,
-  onFilterHyped,
-  hypedOnly,
-}: TopHypedRailProps) => (
-  <Paper sx={{ p: 1.5 }} data-testid="topHypedRail">
+  onFilterHighlighted,
+  highlightedOnly,
+}: TopHighlightedRailProps) => (
+  <Paper sx={{ p: 1.5 }} data-testid="topHighlightedRail">
     <Box
       sx={{
         display: "flex",
@@ -149,24 +149,24 @@ const TopHypedRail = ({
       }}
     >
       <Box sx={{ display: "flex", alignItems: "center", gap: 0.5 }}>
-        <LocalFireDepartmentIcon sx={{ fontSize: 18, color: "warning.main" }} />
+        <FlareIcon sx={{ fontSize: 18, color: "warning.main" }} />
         <Typography variant="subtitle2" sx={{ fontWeight: 700 }}>
-          Top Hyped this week
+          Top Highlighted this week
         </Typography>
       </Box>
       <Link
         component="button"
         variant="caption"
         underline="hover"
-        onClick={onFilterHyped}
+        onClick={onFilterHighlighted}
       >
-        {hypedOnly ? "Show all" : "See all"}
+        {highlightedOnly ? "Show all" : "See all"}
       </Link>
     </Box>
     {items.length === 0 ? (
       <Typography variant="caption" color="textSecondary">
-        No hyped sources yet this week. Spend one of your weekly hypes to boost
-        a standout transient!
+        No highlighted sources yet this week. Spend one of your weekly
+        highlights to boost a standout transient!
       </Typography>
     ) : (
       <Box sx={{ display: "flex", flexDirection: "column", gap: 1 }}>
@@ -250,7 +250,7 @@ const TopHypedRail = ({
                   flexShrink: 0,
                 }}
               >
-                <LocalFireDepartmentIcon sx={{ fontSize: 14 }} />
+                <FlareIcon sx={{ fontSize: 14 }} />
                 <span>{item.count}</span>
               </Box>
             </Box>
@@ -272,7 +272,7 @@ const NewsFeedPage = () => {
     includeAutomaticSaves: false,
     includeAutomaticUploads: false,
   });
-  const [hypedOnly, setHypedOnly] = useState(false);
+  const [highlightedOnly, setHighlightedOnly] = useState(false);
   const [collapsed, setCollapsed] = useState(false);
   const [voiceEnabled, setVoiceEnabled] = useState(false);
   const [sonifyEnabled, setSonifyEnabled] = useState(false);
@@ -305,8 +305,8 @@ const NewsFeedPage = () => {
     [signals, updatePreferences],
   );
 
-  const [hypeSource] = useHypeSourceMutation();
-  const [unhypeSource] = useUnhypeSourceMutation();
+  const [highlightSource] = useHighlightSourceMutation();
+  const [unhighlightSource] = useUnhighlightSourceMutation();
   const [addReaction] = useAddSourceReactionMutation();
   const [removeReaction] = useRemoveSourceReactionMutation();
   const [quickComment] = useQuickCommentOnSourceMutation();
@@ -392,11 +392,14 @@ const NewsFeedPage = () => {
     updateMutedOrigins(mutedOrigins.filter((o) => o !== origin));
   };
 
-  const handleToggleHype = (objId: string, currentlyHyped: boolean) => {
-    if (currentlyHyped) {
-      unhypeSource(objId);
+  const handleToggleHighlight = (
+    objId: string,
+    currentlyHighlighted: boolean,
+  ) => {
+    if (currentlyHighlighted) {
+      unhighlightSource(objId);
     } else {
-      hypeSource(objId);
+      highlightSource(objId);
     }
   };
 
@@ -513,13 +516,13 @@ const NewsFeedPage = () => {
       includeCommentsFromBots: autoOptions.includeCommentsFromBots,
       includeAutomaticSaves: autoOptions.includeAutomaticSaves,
       includeAutomaticUploads: autoOptions.includeAutomaticUploads,
-      hypedOnly,
+      highlightedOnly,
       mutedOrigins,
     });
 
   const firstPage = data?.pages[0];
-  const hypeBudget = firstPage?.hype_budget;
-  const topHyped = firstPage?.top_hyped ?? [];
+  const highlightBudget = firstPage?.highlight_budget;
+  const topHighlighted = firstPage?.top_highlighted ?? [];
   const stories = firstPage?.stories ?? [];
   const earlySpotter = firstPage?.early_spotter ?? [];
 
@@ -540,7 +543,7 @@ const NewsFeedPage = () => {
   const activeFilterCount =
     (selectedKinds.length < ALL_KINDS.length ? 1 : 0) +
     Object.values(autoOptions).filter(Boolean).length +
-    (hypedOnly ? 1 : 0) +
+    (highlightedOnly ? 1 : 0) +
     (groupIDs.length > 0 ? 1 : 0) +
     (mutedOrigins.length > 0 ? 1 : 0) +
     ((signals.muted_classes?.length ?? 0) > 0 ? 1 : 0) +
@@ -769,28 +772,28 @@ const NewsFeedPage = () => {
                 size="small"
                 label="All"
                 variant={
-                  selectedKinds.length === ALL_KINDS.length && !hypedOnly
+                  selectedKinds.length === ALL_KINDS.length && !highlightedOnly
                     ? "filled"
                     : "outlined"
                 }
                 color={
-                  selectedKinds.length === ALL_KINDS.length && !hypedOnly
+                  selectedKinds.length === ALL_KINDS.length && !highlightedOnly
                     ? "primary"
                     : "default"
                 }
                 onClick={() => {
                   setSelectedKinds(ALL_KINDS);
-                  setHypedOnly(false);
+                  setHighlightedOnly(false);
                 }}
               />
               <Chip
                 size="small"
-                icon={<LocalFireDepartmentIcon sx={{ fontSize: 15 }} />}
-                label="Hyped"
-                data-testid="hypedQuickChip"
-                variant={hypedOnly ? "filled" : "outlined"}
-                color={hypedOnly ? "warning" : "default"}
-                onClick={() => setHypedOnly((prev) => !prev)}
+                icon={<FlareIcon sx={{ fontSize: 15 }} />}
+                label="Highlighted"
+                data-testid="highlightedQuickChip"
+                variant={highlightedOnly ? "filled" : "outlined"}
+                color={highlightedOnly ? "warning" : "default"}
+                onClick={() => setHighlightedOnly((prev) => !prev)}
               />
               <Chip
                 size="small"
@@ -830,13 +833,14 @@ const NewsFeedPage = () => {
                 );
               })}
               <Box sx={{ flexGrow: 1 }} />
-              {hypeBudget && (
+              {highlightBudget && (
                 <Typography
                   variant="caption"
                   color="textSecondary"
-                  data-testid="hypeBudgetLabel"
+                  data-testid="highlightBudgetLabel"
                 >
-                  {hypeBudget.remaining} of {hypeBudget.limit} weekly hypes left
+                  {highlightBudget.remaining} of {highlightBudget.limit} weekly
+                  highlights left
                 </Typography>
               )}
               <Link
@@ -946,17 +950,17 @@ const NewsFeedPage = () => {
                 control={
                   <Checkbox
                     size="small"
-                    checked={hypedOnly}
-                    onChange={(event) => setHypedOnly(event.target.checked)}
-                    data-testid="hypedOnlyCheckbox"
+                    checked={highlightedOnly}
+                    onChange={(event) =>
+                      setHighlightedOnly(event.target.checked)
+                    }
+                    data-testid="highlightedOnlyCheckbox"
                   />
                 }
                 label={
                   <Box sx={{ display: "flex", alignItems: "center", gap: 0.5 }}>
-                    <LocalFireDepartmentIcon
-                      sx={{ fontSize: 16, color: "warning.main" }}
-                    />
-                    <Typography variant="body2">Hyped only</Typography>
+                    <FlareIcon sx={{ fontSize: 16, color: "warning.main" }} />
+                    <Typography variant="body2">Highlighted only</Typography>
                   </Box>
                 }
               />
@@ -1064,7 +1068,7 @@ const NewsFeedPage = () => {
             watchedObjs={watchedObjs}
             watchedGcns={watchedGcns}
             onToggleFavorite={handleToggleFavorite}
-            onToggleHype={handleToggleHype}
+            onToggleHighlight={handleToggleHighlight}
             onToggleReaction={handleToggleReaction}
             onQuickComment={handleQuickComment}
             onToggleFollowAuthor={handleToggleFollowAuthor}
@@ -1074,8 +1078,8 @@ const NewsFeedPage = () => {
             onMuteAuthor={handleMuteAuthor}
             onHideObj={handleHideObj}
             onDwellClass={handleDwellClass}
-            hypeRemaining={hypeBudget?.remaining}
-            hypeLimit={hypeBudget?.limit}
+            highlightRemaining={highlightBudget?.remaining}
+            highlightLimit={highlightBudget?.limit}
             onMuteOrigin={handleMuteOrigin}
             emptyMessage="No recent activity matches these filters."
           />
@@ -1092,10 +1096,10 @@ const NewsFeedPage = () => {
             }}
           >
             <EarlySpotterCard highlights={earlySpotter} />
-            <TopHypedRail
-              items={topHyped}
-              hypedOnly={hypedOnly}
-              onFilterHyped={() => setHypedOnly((prev) => !prev)}
+            <TopHighlightedRail
+              items={topHighlighted}
+              highlightedOnly={highlightedOnly}
+              onFilterHighlighted={() => setHighlightedOnly((prev) => !prev)}
             />
             <Paper sx={{ px: 1.5, py: 1 }}>
               <Typography
@@ -1104,8 +1108,8 @@ const NewsFeedPage = () => {
                 sx={{ display: "block", lineHeight: 1.6 }}
               >
                 Shortcuts: <strong>j / k</strong> next/prev · <strong>h</strong>{" "}
-                hype · <strong>f</strong> favorite · <strong>v</strong> voice ·
-                double-tap cutout to hype
+                highlight · <strong>f</strong> favorite · <strong>v</strong>{" "}
+                voice · double-tap cutout to highlight
               </Typography>
             </Paper>
           </Box>

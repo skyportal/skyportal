@@ -703,7 +703,7 @@ export const EarlySpotterCard = ({
       <Box sx={{ display: "flex", flexDirection: "column", gap: 0.75 }}>
         {highlights.map((h) => (
           <Typography key={h.obj_id} variant="caption" color="textSecondary">
-            You hyped{" "}
+            You highlighted{" "}
             <Link
               component={RouterLink}
               to={`/source/${h.obj_id}`}

@@ -116,9 +116,9 @@ export interface SourceReactionEntry {
   reacted_by_me: boolean;
 }
 
-export interface ActivityHype {
+export interface ActivityHighlight {
   count: number;
-  hyped_by_me: boolean;
+  highlighted_by_me: boolean;
   users?: ActivityAuthor[];
 }
 
@@ -135,7 +135,7 @@ export interface ActivityClassification {
 export interface ActivityObj {
   thumbnails: ActivityThumbnail[];
   photometry: [number, number, string][];
-  hype?: ActivityHype;
+  highlight?: ActivityHighlight;
   reactions?: Partial<Record<SourceReactionKind, SourceReactionEntry>>;
   recent_viewers?: number;
   redshift?: number | null;

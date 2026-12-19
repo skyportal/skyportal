@@ -20,16 +20,16 @@ import type {
 
 export type NewsFeedItem = Record<string, any>;
 
-export interface HypeBudget {
+export interface HighlightBudget {
   remaining: number;
   limit: number;
   window_days: number;
 }
 
-export interface TopHypedSource {
+export interface TopHighlightedSource {
   obj_id: string;
   count: number;
-  hyped_by_me: boolean;
+  highlighted_by_me: boolean;
   classification: string | null;
   thumbnail_url: string | null;
 }
@@ -81,8 +81,8 @@ export interface NewsFeedActivity {
   next_cursor: string | null;
   objs: Record<string, ActivityObj>;
   filter_colors: Record<string, string>;
-  hype_budget?: HypeBudget;
-  top_hyped?: TopHypedSource[];
+  highlight_budget?: HighlightBudget;
+  top_highlighted?: TopHighlightedSource[];
   stories?: StoryItem[];
   early_spotter?: EarlySpotterHighlight[];
 }
@@ -99,7 +99,7 @@ export interface NewsFeedActivityQueryArgs {
   includeCommentsFromBots?: boolean;
   includeAutomaticSaves?: boolean;
   includeAutomaticUploads?: boolean;
-  hypedOnly?: boolean;
+  highlightedOnly?: boolean;
   mutedOrigins?: string[];
 }
 
@@ -152,7 +152,7 @@ export const newsFeedApi = skyportalApi.injectEndpoints({
           params.set("includeAutomaticSaves", "true");
         if (queryArg.includeAutomaticUploads)
           params.set("includeAutomaticUploads", "true");
-        if (queryArg.hypedOnly) params.set("hypedOnly", "true");
+        if (queryArg.highlightedOnly) params.set("highlightedOnly", "true");
         if (queryArg.mutedOrigins?.length)
           params.set("mutedOrigins", queryArg.mutedOrigins.join(","));
         const qs = params.toString();
@@ -160,34 +160,34 @@ export const newsFeedApi = skyportalApi.injectEndpoints({
       },
       providesTags: ["NewsFeed"],
     }),
-    hypeSource: build.mutation<
+    highlightSource: build.mutation<
       {
         obj_id: string;
         count: number;
-        hyped_by_me: boolean;
+        highlighted_by_me: boolean;
         remaining: number;
         limit: number;
       },
       string
     >({
       query: (objId) => ({
-        url: `api/sources/${objId}/hype`,
+        url: `api/sources/${objId}/highlight`,
         method: "POST",
       }),
       invalidatesTags: ["NewsFeed"],
     }),
-    unhypeSource: build.mutation<
+    unhighlightSource: build.mutation<
       {
         obj_id: string;
         count: number;
-        hyped_by_me: boolean;
+        highlighted_by_me: boolean;
         remaining: number;
         limit: number;
       },
       string
     >({
       query: (objId) => ({
-        url: `api/sources/${objId}/hype`,
+        url: `api/sources/${objId}/highlight`,
         method: "DELETE",
       }),
       invalidatesTags: ["NewsFeed"],
@@ -233,8 +233,8 @@ invalidateOnMessage("skyportal/FETCH_NEWSFEED", () => ["NewsFeed"]);
 export const {
   useGetNewsFeedQuery,
   useGetNewsFeedActivityInfiniteQuery,
-  useHypeSourceMutation,
-  useUnhypeSourceMutation,
+  useHighlightSourceMutation,
+  useUnhighlightSourceMutation,
   useAddSourceReactionMutation,
   useRemoveSourceReactionMutation,
   useQuickCommentOnSourceMutation,

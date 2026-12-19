@@ -149,7 +149,7 @@ from skyportal.models import (
     Shift,
     ShiftUser,
     Source,
-    SourceHype,
+    SourceHighlight,
     SourceInterest,
     SourceLabel,
     SourceReaction,
@@ -7438,16 +7438,18 @@ def public_source_label(public_source, public_group, user):
 
 
 @pytest.fixture()
-def public_source_hype(public_source, user_no_groups):
-    hype = SourceHype(
+def public_source_highlight(public_source, user_no_groups):
+    highlight = SourceHighlight(
         obj_id=public_source.id,
         user_id=user_no_groups.id,
     )
-    DBSession.add(hype)
+    DBSession.add(highlight)
     DBSession.commit()
-    hype_id = hype.id
-    yield hype
-    obj = DBSession().scalar(sa.select(SourceHype).where(SourceHype.id == hype_id))
+    highlight_id = highlight.id
+    yield highlight
+    obj = DBSession().scalar(
+        sa.select(SourceHighlight).where(SourceHighlight.id == highlight_id)
+    )
     if obj is not None:
         DBSession().delete(obj)
         DBSession().commit()

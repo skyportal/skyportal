@@ -62,7 +62,7 @@ from .sharing_service import *
 from .shift import *
 from .site_announcement import *
 from .source import *
-from .source_hype import *
+from .source_highlight import *
 from .source_interest import *
 from .source_label import *
 from .source_notification import *

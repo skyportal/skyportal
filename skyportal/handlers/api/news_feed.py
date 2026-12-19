@@ -14,7 +14,7 @@ from sqlalchemy.orm import load_only, selectinload
 from baselayer.app.access import auth_or_token
 
 from ...models import (
-    HYPE_WINDOW_DAYS,
+    HIGHLIGHT_WINDOW_DAYS,
     Allocation,
     Annotation,
     Classification,
@@ -31,7 +31,7 @@ from ...models import (
     ObservingRun,
     Photometry,
     Source,
-    SourceHype,
+    SourceHighlight,
     SourceInterest,
     SourceReaction,
     SourceView,
@@ -50,13 +50,13 @@ from ...utils.embedding_store import vector_literal
 from ...utils.parse import get_list_typed
 from ..base import BaseHandler
 from .internal.recent_gcn_extractions import _summarize as summarize_gcn_extraction
-from .source_hype import (
+from .source_highlight import (
     THUMB_PREFERENCE,
     early_spotter_highlights,
-    hype_summary_for_objs,
+    highlight_summary_for_objs,
     reaction_summary_for_objs,
-    top_hyped_this_week,
-    user_hype_budget,
+    top_highlighted_this_week,
+    user_highlight_budget,
 )
 from .user import (
     ACTIVITY,
@@ -697,7 +697,7 @@ class NewsFeedHandler(BaseHandler):
             if page_obj_ids:
                 viewer = session.user_or_token
                 me_id = self.associated_user_object.id
-                hypes = await hype_summary_for_objs(
+                highlights = await highlight_summary_for_objs(
                     session, viewer, me_id, page_obj_ids
                 )
                 reactions = await reaction_summary_for_objs(
@@ -732,8 +732,8 @@ class NewsFeedHandler(BaseHandler):
                     oid = item.get("source_id")
                     if not oid:
                         continue
-                    item["hype"] = hypes.get(
-                        oid, {"count": 0, "hyped_by_me": False, "users": []}
+                    item["highlight"] = highlights.get(
+                        oid, {"count": 0, "highlighted_by_me": False, "users": []}
                     )
                     item["reactions"] = reactions.get(oid, {})
                     if oid in best_thumb:
@@ -1105,8 +1105,8 @@ async def _rank_for_you(session, viewer, me, ranked_items, max_select, now):
     classes_by_obj = defaultdict(set)
     my_recent_objs = set()
     my_classes = set()
-    my_hyped_objs = set()
-    hype_counts = {}
+    my_highlighted_objs = set()
+    highlight_counts = {}
     reaction_pos_counts = defaultdict(int)
     reaction_bogus_counts = defaultdict(int)
     viewers_by_obj = {}
@@ -1154,20 +1154,20 @@ async def _rank_for_you(session, viewer, me, ranked_items, max_select, now):
             ).all()
         )
 
-        # Recent hypes on candidates + caller's own hyped sources for taste profile.
-        hype_since = now - timedelta(days=HYPE_WINDOW_DAYS)
-        hype_rows = (
+        # Recent highlights on candidates + caller's own highlighted sources for taste profile.
+        highlight_since = now - timedelta(days=HIGHLIGHT_WINDOW_DAYS)
+        highlight_rows = (
             await session.execute(
-                sa.select(SourceHype.obj_id, func.count(SourceHype.id))
+                sa.select(SourceHighlight.obj_id, func.count(SourceHighlight.id))
                 .where(
-                    SourceHype.obj_id.in_(candidate_obj_ids),
-                    SourceHype.created_at > hype_since,
-                    SourceHype.created_at <= now,
+                    SourceHighlight.obj_id.in_(candidate_obj_ids),
+                    SourceHighlight.created_at > highlight_since,
+                    SourceHighlight.created_at <= now,
                 )
-                .group_by(SourceHype.obj_id)
+                .group_by(SourceHighlight.obj_id)
             )
         ).all()
-        hype_counts = dict(hype_rows)
+        highlight_counts = dict(highlight_rows)
 
         react_rows = (
             await session.execute(
@@ -1186,12 +1186,12 @@ async def _rank_for_you(session, viewer, me, ranked_items, max_select, now):
             else:
                 reaction_pos_counts[oid] += int(cnt)
 
-        my_hyped_objs = set(
+        my_highlighted_objs = set(
             (
                 await session.scalars(
-                    sa.select(SourceHype.obj_id)
-                    .where(SourceHype.user_id == me.id)
-                    .order_by(desc(SourceHype.created_at))
+                    sa.select(SourceHighlight.obj_id)
+                    .where(SourceHighlight.user_id == me.id)
+                    .order_by(desc(SourceHighlight.created_at))
                     .limit(20)
                 )
             ).all()
@@ -1377,7 +1377,7 @@ async def _rank_for_you(session, viewer, me, ranked_items, max_select, now):
                 )
             ).all()
         )
-        engaged_objs = my_recent_objs | my_viewed_recently | my_hyped_objs
+        engaged_objs = my_recent_objs | my_viewed_recently | my_highlighted_objs
         if engaged_objs:
             co_authors = (
                 await session.scalars(
@@ -1393,7 +1393,9 @@ async def _rank_for_you(session, viewer, me, ranked_items, max_select, now):
                 collaborator_counts[uid] += 1
 
         # Optional semantic taste similarity via pgvector SummaryEmbedding.
-        taste_objs = favorite_objs | interest_objs | my_hyped_objs | my_recent_objs
+        taste_objs = (
+            favorite_objs | interest_objs | my_highlighted_objs | my_recent_objs
+        )
         embedding_sim = await _embedding_similarity_for_user(
             session, taste_objs, candidate_obj_ids
         )
@@ -1422,15 +1424,17 @@ async def _rank_for_you(session, viewer, me, ranked_items, max_select, now):
         bonus = 0.0
 
         recent_viewers = viewers_by_obj.get(obj_id, 0)
-        hype_count = hype_counts.get(obj_id, 0)
-        if hype_count > 0:
-            # Underdog multiplier (YouTube Hype style): overlooked sources with
-            # few views get an extra lift when someone spends a weekly hype.
+        highlight_count = highlight_counts.get(obj_id, 0)
+        if highlight_count > 0:
+            # Underdog multiplier: overlooked sources with few views get an
+            # extra lift when someone spends a weekly highlight on them.
             underdog = 1.5 if recent_viewers <= 3 else 1.0
-            hype_boost = 3.5 * math.log1p(hype_count) * underdog
-            bonus += hype_boost
-            noun = "person" if hype_count == 1 else "people"
-            reasons.append((hype_boost, f"Hyped by {hype_count} {noun}"))
+            highlight_boost = 3.5 * math.log1p(highlight_count) * underdog
+            bonus += highlight_boost
+            noun = "person" if highlight_count == 1 else "people"
+            reasons.append(
+                (highlight_boost, f"Highlighted by {highlight_count} {noun}")
+            )
 
         if obj_id in interest_objs:
             bonus += 3.0
@@ -1698,10 +1702,10 @@ class NewsFeedActivityHandler(BaseHandler):
               type: boolean
             description: Include spectra uploaded by TNS or bots.
           - in: query
-            name: hypedOnly
+            name: highlightedOnly
             schema:
               type: boolean
-            description: Only include activity on sources hyped within the last 30 days.
+            description: Only include activity on sources highlighted within the last 30 days.
           - in: query
             name: mutedOrigins
             schema:
@@ -1786,7 +1790,7 @@ class NewsFeedActivityHandler(BaseHandler):
         include_bot_comments = _bool_arg("includeCommentsFromBots")
         include_auto_saves = _bool_arg("includeAutomaticSaves")
         include_auto_uploads = _bool_arg("includeAutomaticUploads")
-        hyped_only = _bool_arg("hypedOnly")
+        highlighted_only = _bool_arg("highlightedOnly")
 
         muted_origins_arg = self.get_query_argument("mutedOrigins", None)
         muted_origins = (
@@ -1823,10 +1827,10 @@ class NewsFeedActivityHandler(BaseHandler):
                 getattr(self.associated_user_object, "preferences", None) or {}
             ).get("newsFeedSignals") or {}
             hidden_objs = set(signals.get("hidden_objs") or ())
-            hype_budget = await user_hype_budget(session, me_id)
+            highlight_budget = await user_highlight_budget(session, me_id)
             is_first_page = cursor_arg in (None, "")
-            top_hyped = (
-                await top_hyped_this_week(session, viewer, me_id)
+            top_highlighted = (
+                await top_highlighted_this_week(session, viewer, me_id)
                 if is_first_page
                 else None
             )
@@ -1876,8 +1880,12 @@ class NewsFeedActivityHandler(BaseHandler):
                         "next_cursor": None,
                         "objs": {},
                         "filter_colors": {},
-                        "hype_budget": hype_budget,
-                        **({"top_hyped": top_hyped} if top_hyped is not None else {}),
+                        "highlight_budget": highlight_budget,
+                        **(
+                            {"top_highlighted": top_highlighted}
+                            if top_highlighted is not None
+                            else {}
+                        ),
                         **({"stories": stories} if stories is not None else {}),
                         **(
                             {"early_spotter": early_spotter}
@@ -1899,7 +1907,7 @@ class NewsFeedActivityHandler(BaseHandler):
                 if cursor is not None
                 else ranked_at or datetime.now(UTC).replace(tzinfo=None)
             )
-            hype_filter_since = anchor - timedelta(days=30)
+            highlight_filter_since = anchor - timedelta(days=30)
 
             def build_stmt(name, model, column, window_days):
                 stmt = model.select(viewer).options(*ACTIVITY_FEED_LOADERS[model])
@@ -1988,11 +1996,11 @@ class NewsFeedActivityHandler(BaseHandler):
                             )
                         )
 
-                if hyped_only:
+                if highlighted_only:
                     stmt = stmt.where(
                         model.obj_id.in_(
-                            sa.select(SourceHype.obj_id).where(
-                                SourceHype.created_at > hype_filter_since
+                            sa.select(SourceHighlight.obj_id).where(
+                                SourceHighlight.created_at > highlight_filter_since
                             )
                         )
                     )
@@ -2031,7 +2039,7 @@ class NewsFeedActivityHandler(BaseHandler):
 
             ranked_items = []
             for name in kinds:
-                if hyped_only and name in GCN_KINDS:
+                if highlighted_only and name in GCN_KINDS:
                     continue
                 model, column, detail = NEWSFEED_ACTIVITY[name]
                 rows = []
@@ -2104,13 +2112,15 @@ class NewsFeedActivityHandler(BaseHandler):
 
             page_obj_ids = {item["obj_id"] for item in page_items if item["obj_id"]}
             objs, filter_colors = await activity_objs(session, viewer, page_obj_ids)
-            hypes = await hype_summary_for_objs(session, viewer, me_id, page_obj_ids)
+            highlights = await highlight_summary_for_objs(
+                session, viewer, me_id, page_obj_ids
+            )
             reactions = await reaction_summary_for_objs(
                 session, viewer, me_id, page_obj_ids
             )
-            for obj_id, hype in hypes.items():
+            for obj_id, highlight in highlights.items():
                 if obj_id in objs:
-                    objs[obj_id]["hype"] = hype
+                    objs[obj_id]["highlight"] = highlight
             for obj_id, react_map in reactions.items():
                 if obj_id in objs:
                     objs[obj_id]["reactions"] = react_map
@@ -2223,8 +2233,12 @@ class NewsFeedActivityHandler(BaseHandler):
                     "next_cursor": next_cursor,
                     "objs": objs,
                     "filter_colors": filter_colors,
-                    "hype_budget": hype_budget,
-                    **({"top_hyped": top_hyped} if top_hyped is not None else {}),
+                    "highlight_budget": highlight_budget,
+                    **(
+                        {"top_highlighted": top_highlighted}
+                        if top_highlighted is not None
+                        else {}
+                    ),
                     **({"stories": stories} if stories is not None else {}),
                     **(
                         {"early_spotter": early_spotter}
