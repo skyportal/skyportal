@@ -189,6 +189,13 @@ def test_news_feed_page_from_widget(
     expect(page.locator('//*[@data-testid="hypeBudgetLabel"]')).to_contain_text(
         "4 of 5 weekly hypes left"
     )
+    # 1-click astronomer reaction toggles count inline on the card.
+    reaction_btn = page.locator(
+        f'//*[@data-testid="reaction_telescope_{obj_id_base}_0"]'
+    ).first
+    reaction_btn.click()
+    expect(reaction_btn).to_contain_text("1")
+    reaction_btn.click()
     page.locator('//*[@data-testid="hypedQuickChip"]').click()
     expect(
         page.locator(

@@ -16,6 +16,7 @@ from skyportal.models import (
     Role,
     Source,
     SourceHype,
+    SourceReaction,
     Spectrum,
     User,
 )
@@ -703,7 +704,8 @@ def test_source_hype_budget_and_for_you_boost(
         returned_objs = {i["obj_id"] for i in payload["items"]}
         assert hyped_obj in returned_objs
         assert unhyped_newer_obj not in returned_objs
-        assert payload["objs"][hyped_obj]["hype"] == {"count": 1, "hyped_by_me": True}
+        assert payload["objs"][hyped_obj]["hype"]["count"] == 1
+        assert payload["objs"][hyped_obj]["hype"]["hyped_by_me"] is True
         assert payload["hype_budget"]["remaining"] == 0
         assert payload["hype_budget"]["limit"] == WEEKLY_HYPE_BUDGET
         assert any(entry["obj_id"] == hyped_obj for entry in payload["top_hyped"])
@@ -950,11 +952,53 @@ def test_newsfeed_gcn_events_circex_and_widget_for_you(
         }
         assert hyped_obj in by_obj and newer_obj in by_obj
         assert by_obj[hyped_obj][0] < by_obj[newer_obj][0]
-        assert by_obj[hyped_obj][1]["hype"] == {"count": 1, "hyped_by_me": True}
+        assert by_obj[hyped_obj][1]["hype"]["count"] == 1
+        assert by_obj[hyped_obj][1]["hype"]["hyped_by_me"] is True
         assert by_obj[hyped_obj][1]["redshift"] == 0.042
         assert by_obj[hyped_obj][1]["reason"] == "Hyped by 1 person"
+
+        # Reactions CRUD + feed enrichment + stories presence.
+        status, data = api(
+            "POST",
+            f"sources/{hyped_obj}/reactions",
+            data={"reaction": "telescope"},
+            token=view_only_token,
+        )
+        assert status == 200, data
+        assert data["data"]["reactions"]["telescope"] == {
+            "count": 1,
+            "reacted_by_me": True,
+        }
+
+        status, data = api(
+            "GET",
+            "newsfeed/activity",
+            token=view_only_token,
+            params={"kind": "sources_saved", "limit": 50},
+        )
+        assert status == 200, data
+        assert data["data"]["objs"][hyped_obj]["reactions"]["telescope"] == {
+            "count": 1,
+            "reacted_by_me": True,
+        }
+        assert any(
+            story["kind"] == "gcn" and story["title"] == alias
+            for story in data["data"]["stories"]
+        )
+
+        status, data = api(
+            "DELETE",
+            f"sources/{hyped_obj}/reactions",
+            params={"reaction": "telescope"},
+            token=view_only_token,
+        )
+        assert status == 200, data
+        assert "telescope" not in data["data"]["reactions"]
     finally:
         DBSession().rollback()
+        DBSession().execute(
+            sa.delete(SourceReaction).where(SourceReaction.user_id == user.id)
+        )
         DBSession().execute(sa.delete(SourceHype).where(SourceHype.user_id == user.id))
         DBSession().execute(
             sa.delete(GcnEventExtraction).where(GcnEventExtraction.dateobs == dateobs)

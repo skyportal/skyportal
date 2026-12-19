@@ -318,7 +318,7 @@ from .source import (
 )
 from .source_exists import SourceExistsHandler
 from .source_groups import SourceGroupsHandler
-from .source_hype import SourceHypeHandler
+from .source_hype import SourceHypeHandler, SourceReactionHandler
 from .source_interest import SourceInterestHandler, SourceInterestListHandler
 from .source_labels import SourceLabelsHandler
 from .source_position_search import SourcePositionSearchHandler

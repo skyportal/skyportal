@@ -7,6 +7,7 @@ import Link from "@mui/material/Link";
 import Tooltip from "@mui/material/Tooltip";
 import Typography from "@mui/material/Typography";
 import AutoAwesomeIcon from "@mui/icons-material/AutoAwesome";
+import LocalFireDepartmentIcon from "@mui/icons-material/LocalFireDepartment";
 import PublicIcon from "@mui/icons-material/Public";
 import TrendingDownIcon from "@mui/icons-material/TrendingDown";
 import TrendingUpIcon from "@mui/icons-material/TrendingUp";
@@ -835,6 +836,7 @@ interface RichMediaProps {
   primaryKind: ActivityKind;
   focused: boolean;
   reelsMode?: boolean;
+  onDoubleTapHype?: (() => void) | undefined;
 }
 
 export const RichMedia = ({
@@ -844,7 +846,9 @@ export const RichMedia = ({
   primaryKind,
   focused,
   reelsMode = false,
+  onDoubleTapHype,
 }: RichMediaProps) => {
+  const [burst, setBurst] = useState(false);
   const newThumb = obj.thumbnails.find((t) => t.type === "new");
   const refThumb = obj.thumbnails.find((t) => t.type === "ref");
   const subThumb = obj.thumbnails.find((t) => t.type === "sub");
@@ -859,8 +863,52 @@ export const RichMedia = ({
   const tileHeight = reelsMode ? 210 : 148;
   const specHeight = reelsMode ? 175 : 132;
 
+  const handleDoubleClick = (event: React.MouseEvent) => {
+    if (!onDoubleTapHype) return;
+    event.preventDefault();
+    onDoubleTapHype();
+    setBurst(true);
+    window.setTimeout(() => setBurst(false), 650);
+  };
+
   return (
-    <Box sx={{ display: "flex", flexDirection: "column", gap: 1, mt: 1 }}>
+    <Box
+      onDoubleClick={handleDoubleClick}
+      sx={{
+        position: "relative",
+        display: "flex",
+        flexDirection: "column",
+        gap: 1,
+        mt: 1,
+      }}
+    >
+      {burst && (
+        <Box
+          sx={{
+            position: "absolute",
+            inset: 0,
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "center",
+            pointerEvents: "none",
+            zIndex: 5,
+            "@keyframes hypePop": {
+              "0%": { transform: "scale(0.4)", opacity: 0 },
+              "35%": { transform: "scale(1.25)", opacity: 1 },
+              "100%": { transform: "scale(1.6)", opacity: 0 },
+            },
+            animation: "hypePop 0.65s ease-out forwards",
+          }}
+        >
+          <LocalFireDepartmentIcon
+            sx={{
+              fontSize: 64,
+              color: "#f59e0b",
+              filter: "drop-shadow(0 4px 16px rgba(245, 158, 11, 0.7))",
+            }}
+          />
+        </Box>
+      )}
       {hasSpectrum && obj.spectrum && (
         <SpectrumSparkline
           spectrum={obj.spectrum}

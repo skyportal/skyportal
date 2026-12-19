@@ -28,10 +28,12 @@ from ...models import (
     Listing,
     Obj,
     ObjTag,
+    ObservingRun,
     Photometry,
     Source,
     SourceHype,
     SourceInterest,
+    SourceReaction,
     SourceView,
     Spectrum,
     SummaryEmbedding,
@@ -50,7 +52,9 @@ from ..base import BaseHandler
 from .internal.recent_gcn_extractions import _summarize as summarize_gcn_extraction
 from .source_hype import (
     THUMB_PREFERENCE,
+    early_spotter_highlights,
     hype_summary_for_objs,
+    reaction_summary_for_objs,
     top_hyped_this_week,
     user_hype_budget,
 )
@@ -635,6 +639,16 @@ class NewsFeedHandler(BaseHandler):
                         }
                     )
 
+            hidden_objs = set(
+                (preferences.get("newsFeedSignals") or {}).get("hidden_objs") or ()
+            )
+            if hidden_objs:
+                news_feed_items = [
+                    item
+                    for item in news_feed_items
+                    if not item.get("source_id") or item["source_id"] not in hidden_objs
+                ]
+
             if feed_mode == "for_you" and news_feed_items:
                 now = datetime.now(UTC).replace(tzinfo=None)
                 ranked_input = [
@@ -686,6 +700,9 @@ class NewsFeedHandler(BaseHandler):
                 hypes = await hype_summary_for_objs(
                     session, viewer, me_id, page_obj_ids
                 )
+                reactions = await reaction_summary_for_objs(
+                    session, viewer, me_id, page_obj_ids
+                )
                 thumbs = (
                     (
                         await session.scalars(
@@ -715,7 +732,10 @@ class NewsFeedHandler(BaseHandler):
                     oid = item.get("source_id")
                     if not oid:
                         continue
-                    item["hype"] = hypes.get(oid, {"count": 0, "hyped_by_me": False})
+                    item["hype"] = hypes.get(
+                        oid, {"count": 0, "hyped_by_me": False, "users": []}
+                    )
+                    item["reactions"] = reactions.get(oid, {})
                     if oid in best_thumb:
                         item["thumbnail_url"] = best_thumb[oid]
                     by_type = thumbs_by_obj.get(oid, {})
@@ -933,6 +953,145 @@ async def _embedding_similarity_for_user(session, taste_obj_ids, candidate_obj_i
         return {}
 
 
+async def _load_stories(session, viewer, me, scoped_group_ids):
+    """Build live Stories rings: recent GCNs, tonight's observing runs, and active working groups."""
+    now = datetime.now(UTC).replace(tzinfo=None)
+    stories = []
+
+    # 1. Recent GCN alerts (last 72h, up to 4).
+    gcn_since = now - timedelta(hours=72)
+    gcn_stmt = (
+        GcnEvent.select(
+            viewer,
+            options=[
+                selectinload(GcnEvent._tags),
+                selectinload(GcnEvent.extractions),
+            ],
+        )
+        .where(GcnEvent.created_at > gcn_since)
+        .order_by(desc(GcnEvent.created_at))
+        .limit(4)
+    )
+    if scoped_group_ids is not None:
+        gcn_stmt = gcn_stmt.where(GcnEvent.groups.any(Group.id.in_(scoped_group_ids)))
+    gcn_events = (await session.scalars(gcn_stmt)).unique().all()
+    for ev in gcn_events:
+        payload = _gcn_event_payload(ev)
+        stories.append(
+            {
+                "id": f"gcn:{ev.dateobs.isoformat()}",
+                "kind": "gcn",
+                "title": _gcn_event_label(ev),
+                "subtitle": ", ".join(payload["tags"][:2]) or "GCN alert",
+                "created_at": ev.created_at,
+                "link": f"/gcn_events/{ev.dateobs.isoformat()}",
+                "gcn": payload,
+            }
+        )
+
+    # 2. Tonight's observing runs (+/- 1 day, up to 3).
+    today = now.date()
+    run_stmt = (
+        ObservingRun.select(
+            viewer,
+            options=[
+                selectinload(ObservingRun.instrument),
+                selectinload(ObservingRun.assignments),
+            ],
+        )
+        .where(
+            ObservingRun.calendar_date >= today - timedelta(days=1),
+            ObservingRun.calendar_date <= today + timedelta(days=1),
+        )
+        .order_by(ObservingRun.calendar_date.asc())
+        .limit(3)
+    )
+    runs = (await session.scalars(run_stmt)).unique().all()
+    for run in runs:
+        inst_name = run.instrument.name if run.instrument else f"Run #{run.id}"
+        targets = [a.obj_id for a in (run.assignments or ()) if a.obj_id]
+        stories.append(
+            {
+                "id": f"run:{run.id}",
+                "kind": "observing_run",
+                "title": inst_name,
+                "subtitle": f"{len(targets)} target{'s' if len(targets) != 1 else ''} · {run.calendar_date.isoformat()}",
+                "created_at": run.created_at,
+                "link": f"/run/{run.id}",
+                "run": {
+                    "id": run.id,
+                    "instrument": inst_name,
+                    "calendar_date": run.calendar_date.isoformat(),
+                    "pi": run.pi,
+                    "observers": run.observers,
+                    "n_targets": len(targets),
+                    "sample_targets": targets[:5],
+                },
+            }
+        )
+
+    # 3. Active working groups with saves in the last 48h (excluding single-user/huge sitewide).
+    my_groups = [
+        g for g in me.accessible_groups if not getattr(g, "single_user_group", False)
+    ]
+    if scoped_group_ids is not None:
+        allowed_gids = set(scoped_group_ids)
+        my_groups = [g for g in my_groups if g.id in allowed_gids]
+    if my_groups:
+        group_names = {g.id: g.name for g in my_groups}
+        since_48h = now - timedelta(hours=48)
+        grp_rows = (
+            await session.execute(
+                sa.select(
+                    Source.group_id,
+                    func.count(func.distinct(Source.obj_id)).label("cnt"),
+                    func.max(Source.created_at).label("latest"),
+                )
+                .where(
+                    Source.group_id.in_(group_names),
+                    Source.active.is_(True),
+                    Source.created_at > since_48h,
+                    Source.saved_by_id.isnot(None),
+                    Source.saved_by_id.not_in(AUTOMATIC_USER_IDS),
+                )
+                .group_by(Source.group_id)
+                .order_by(desc("latest"))
+                .limit(4)
+            )
+        ).all()
+        for gid, cnt, latest_ts in grp_rows:
+            sample_objs = (
+                await session.scalars(
+                    sa.select(Source.obj_id)
+                    .where(
+                        Source.group_id == gid,
+                        Source.active.is_(True),
+                        Source.created_at > since_48h,
+                    )
+                    .order_by(desc(Source.created_at))
+                    .limit(4)
+                )
+            ).all()
+            stories.append(
+                {
+                    "id": f"group:{gid}:{latest_ts.isoformat() if latest_ts else ''}",
+                    "kind": "group",
+                    "title": group_names[gid],
+                    "subtitle": f"{int(cnt)} new in 48h",
+                    "created_at": latest_ts or now,
+                    "link": f"/group/{gid}",
+                    "group": {
+                        "id": gid,
+                        "name": group_names[gid],
+                        "recent_count": int(cnt),
+                        "sample_objs": list(dict.fromkeys(sample_objs)),
+                    },
+                }
+            )
+
+    return stories
+
+
 async def _rank_for_you(session, viewer, me, ranked_items, max_select, now):
     """Score candidate activity items for `me` and diversity-rerank them."""
     if not ranked_items:
@@ -948,11 +1107,29 @@ async def _rank_for_you(session, viewer, me, ranked_items, max_select, now):
     my_classes = set()
     my_hyped_objs = set()
     hype_counts = {}
+    reaction_pos_counts = defaultdict(int)
+    reaction_bogus_counts = defaultdict(int)
     viewers_by_obj = {}
     my_last_view = {}
     small_group_by_obj = {}
     collaborator_counts = defaultdict(int)
     embedding_sim = {}
+
+    signals = (getattr(me, "preferences", None) or {}).get("newsFeedSignals") or {}
+    muted_classes = {str(c).lower() for c in (signals.get("muted_classes") or ())}
+    muted_authors = {
+        int(u) for u in (signals.get("muted_authors") or ()) if str(u).isdigit()
+    }
+    followed_users = {
+        int(u) for u in (signals.get("followed_users") or ()) if str(u).isdigit()
+    }
+    watched_objs = set(signals.get("watched_objs") or ())
+    watched_gcns = set(signals.get("watched_gcns") or ())
+    dwell_classes = {
+        str(k).lower(): int(v)
+        for k, v in (signals.get("dwell_classes") or {}).items()
+        if isinstance(v, (int, float)) and v > 0
+    }
 
     if candidate_obj_ids:
         favorite_objs = set(
@@ -991,6 +1168,23 @@ async def _rank_for_you(session, viewer, me, ranked_items, max_select, now):
             )
         ).all()
         hype_counts = dict(hype_rows)
+
+        react_rows = (
+            await session.execute(
+                sa.select(
+                    SourceReaction.obj_id,
+                    SourceReaction.reaction,
+                    func.count(SourceReaction.id),
+                )
+                .where(SourceReaction.obj_id.in_(candidate_obj_ids))
+                .group_by(SourceReaction.obj_id, SourceReaction.reaction)
+            )
+        ).all()
+        for oid, r_kind, cnt in react_rows:
+            if r_kind == "bogus":
+                reaction_bogus_counts[oid] += int(cnt)
+            else:
+                reaction_pos_counts[oid] += int(cnt)
 
         my_hyped_objs = set(
             (
@@ -1241,9 +1435,33 @@ async def _rank_for_you(session, viewer, me, ranked_items, max_select, now):
         if obj_id in interest_objs:
             bonus += 3.0
             reasons.append((3.0, "Your interest"))
+        if obj_id in watched_objs:
+            bonus += 2.6
+            reasons.append((2.6, "Update on watched source"))
         if obj_id in favorite_objs:
             bonus += 2.5
             reasons.append((2.5, "Favorited"))
+        if author_id is not None and author_id in followed_users:
+            author_label = (
+                (item["author"].get("first_name") or item["author"].get("username"))
+                if item.get("author")
+                else "teammate"
+            )
+            bonus += 1.8
+            reasons.append((1.8, f"Following {author_label}"))
+        pos_reacts = reaction_pos_counts.get(obj_id, 0)
+        if pos_reacts > 0:
+            r_boost = 0.9 * math.log1p(pos_reacts)
+            bonus += r_boost
+            reasons.append(
+                (
+                    r_boost,
+                    f"{pos_reacts} teammate reaction{'s' if pos_reacts != 1 else ''}",
+                )
+            )
+        bogus_reacts = reaction_bogus_counts.get(obj_id, 0)
+        if bogus_reacts > 0:
+            bonus -= min(1.5 * bogus_reacts, 3.0)
         if obj_id in topic_by_obj:
             bonus += 2.5
             reasons.append((2.5, f"Topic: {topic_by_obj[obj_id]}"))
@@ -1265,6 +1483,23 @@ async def _rank_for_you(session, viewer, me, ranked_items, max_select, now):
             cls_name = sorted(matched_classes)[0]
             bonus += 1.0
             reasons.append((1.0, f"Matches {cls_name}"))
+
+        obj_classes_lower = {c.lower(): c for c in classes_by_obj.get(obj_id, ())}
+        if muted_classes and (set(obj_classes_lower) & muted_classes):
+            bonus -= 2.5
+        if dwell_classes:
+            best_dwell = max(
+                (
+                    (dwell_classes[cl], orig)
+                    for cl, orig in obj_classes_lower.items()
+                    if cl in dwell_classes
+                ),
+                default=None,
+            )
+            if best_dwell is not None:
+                dwell_boost = min(0.6 * math.log1p(best_dwell[0]), 1.6)
+                bonus += dwell_boost
+                reasons.append((dwell_boost, f"Because you viewed {best_dwell[1]}"))
 
         sim = embedding_sim.get(obj_id)
         if sim is not None and sim >= 0.55 and obj_id not in favorite_objs:
@@ -1296,6 +1531,14 @@ async def _rank_for_you(session, viewer, me, ranked_items, max_select, now):
 
         gcn = item.get("gcn")
         if gcn:
+            dateobs_str = (
+                gcn["dateobs"].isoformat()
+                if hasattr(gcn.get("dateobs"), "isoformat")
+                else str(gcn.get("dateobs") or "")
+            )
+            if dateobs_str and dateobs_str in watched_gcns:
+                bonus += 2.6
+                reasons.append((2.6, "Update on watched GCN"))
             tag_set = {t.lower() for t in (gcn.get("tags") or ())}
             if tag_set & HIGH_PRIORITY_GCN_TAGS:
                 gcn_boost = 2.2
@@ -1317,15 +1560,19 @@ async def _rank_for_you(session, viewer, me, ranked_items, max_select, now):
         age_hours = max((now - created_at).total_seconds() / 3600.0, 0.0)
         decay = max(2.0 ** (-age_hours / FOR_YOU_HALF_LIFE_HOURS), 0.05)
         self_factor = 0.6 if (author_id == me.id and not gcn) else 1.0
+        muted_author_factor = (
+            0.35 if (author_id is not None and author_id in muted_authors) else 1.0
+        )
         burst = burst_counts.get((author_id, kind), 1) if author_id is not None else 1
         burst_factor = (
             1.0 / math.log2(burst) if burst >= FOR_YOU_BURST_THRESHOLD else 1.0
         )
         base_score = (
-            (FOR_YOU_KIND_WEIGHTS.get(kind, 1.0) + bonus)
+            max(FOR_YOU_KIND_WEIGHTS.get(kind, 1.0) + bonus, 0.05)
             * decay
             * seen_factor
             * self_factor
+            * muted_author_factor
             * burst_factor
         )
         top_reason = max(reasons, key=lambda r: r[0])[1] if reasons else None
@@ -1572,10 +1819,20 @@ class NewsFeedActivityHandler(BaseHandler):
         async with self.AsyncSession() as session:
             viewer = session.user_or_token
             me_id = self.associated_user_object.id
+            signals = (
+                getattr(self.associated_user_object, "preferences", None) or {}
+            ).get("newsFeedSignals") or {}
+            hidden_objs = set(signals.get("hidden_objs") or ())
             hype_budget = await user_hype_budget(session, me_id)
+            is_first_page = cursor_arg in (None, "")
             top_hyped = (
                 await top_hyped_this_week(session, viewer, me_id)
-                if cursor_arg in (None, "")
+                if is_first_page
+                else None
+            )
+            early_spotter = (
+                await early_spotter_highlights(session, viewer, me_id)
+                if is_first_page
                 else None
             )
             user_accessible_group_ids = [
@@ -1601,6 +1858,14 @@ class NewsFeedActivityHandler(BaseHandler):
                     gid for gid in requested_group_ids if gid in allowed
                 ]
 
+            stories = (
+                await _load_stories(
+                    session, viewer, self.associated_user_object, scoped_group_ids
+                )
+                if is_first_page
+                else None
+            )
+
             if (
                 scoped_group_ids is not None and not scoped_group_ids
             ) or not kind_author_mode:
@@ -1613,6 +1878,12 @@ class NewsFeedActivityHandler(BaseHandler):
                         "filter_colors": {},
                         "hype_budget": hype_budget,
                         **({"top_hyped": top_hyped} if top_hyped is not None else {}),
+                        **({"stories": stories} if stories is not None else {}),
+                        **(
+                            {"early_spotter": early_spotter}
+                            if early_spotter is not None
+                            else {}
+                        ),
                     }
                 )
 
@@ -1725,6 +1996,8 @@ class NewsFeedActivityHandler(BaseHandler):
                             )
                         )
                     )
+                if hidden_objs and name not in GCN_KINDS:
+                    stmt = stmt.where(model.obj_id.notin_(hidden_objs))
 
                 # Keyset bound matching the (created_at, kind, id) DESC order so
                 # simultaneous bulk writes are never skipped or repeated.
@@ -1832,10 +2105,36 @@ class NewsFeedActivityHandler(BaseHandler):
             page_obj_ids = {item["obj_id"] for item in page_items if item["obj_id"]}
             objs, filter_colors = await activity_objs(session, viewer, page_obj_ids)
             hypes = await hype_summary_for_objs(session, viewer, me_id, page_obj_ids)
+            reactions = await reaction_summary_for_objs(
+                session, viewer, me_id, page_obj_ids
+            )
             for obj_id, hype in hypes.items():
                 if obj_id in objs:
                     objs[obj_id]["hype"] = hype
+            for obj_id, react_map in reactions.items():
+                if obj_id in objs:
+                    objs[obj_id]["reactions"] = react_map
             if page_obj_ids:
+                recent_view_since = datetime.now(UTC).replace(tzinfo=None) - timedelta(
+                    hours=24
+                )
+                recent_view_rows = (
+                    await session.execute(
+                        sa.select(
+                            SourceView.obj_id,
+                            func.count(func.distinct(SourceView.username_or_token_id)),
+                        )
+                        .where(
+                            SourceView.obj_id.in_(page_obj_ids),
+                            SourceView.is_token.is_(False),
+                            SourceView.created_at > recent_view_since,
+                        )
+                        .group_by(SourceView.obj_id)
+                    )
+                ).all()
+                for obj_id, viewer_cnt in recent_view_rows:
+                    if obj_id in objs and viewer_cnt:
+                        objs[obj_id]["recent_viewers"] = int(viewer_cnt)
                 obj_meta = (
                     await session.execute(
                         sa.select(Obj.id, Obj.redshift, Obj.summary).where(
@@ -1926,5 +2225,11 @@ class NewsFeedActivityHandler(BaseHandler):
                     "filter_colors": filter_colors,
                     "hype_budget": hype_budget,
                     **({"top_hyped": top_hyped} if top_hyped is not None else {}),
+                    **({"stories": stories} if stories is not None else {}),
+                    **(
+                        {"early_spotter": early_spotter}
+                        if early_spotter is not None
+                        else {}
+                    ),
                 }
             )

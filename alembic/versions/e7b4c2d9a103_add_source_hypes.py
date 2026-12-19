@@ -38,6 +38,33 @@ def upgrade():
             unique=False,
         )
 
+    op.create_table(
+        "source_reactions",
+        sa.Column("id", sa.Integer(), autoincrement=True, nullable=False),
+        sa.Column("created_at", sa.DateTime(), nullable=False),
+        sa.Column("modified", sa.DateTime(), nullable=False),
+        sa.Column("reaction", sa.String(length=16), nullable=False),
+        sa.Column("obj_id", sa.String(), nullable=False),
+        sa.Column("user_id", sa.Integer(), nullable=False),
+        sa.ForeignKeyConstraint(["obj_id"], ["objs.id"], ondelete="CASCADE"),
+        sa.ForeignKeyConstraint(["user_id"], ["users.id"], ondelete="CASCADE"),
+        sa.PrimaryKeyConstraint("id"),
+        sa.UniqueConstraint(
+            "obj_id",
+            "user_id",
+            "reaction",
+            name="source_reactions_obj_user_reaction_uniq",
+        ),
+    )
+    for column in ("created_at", "obj_id", "reaction", "user_id"):
+        op.create_index(
+            op.f(f"ix_source_reactions_{column}"),
+            "source_reactions",
+            [column],
+            unique=False,
+        )
+
 
 def downgrade():
+    op.drop_table("source_reactions")
     op.drop_table("source_hypes")

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link as RouterLink, useSearchParams } from "react-router-dom";
 
 import Badge from "@mui/material/Badge";
@@ -13,6 +13,9 @@ import Popover from "@mui/material/Popover";
 import Tooltip from "@mui/material/Tooltip";
 import Typography from "@mui/material/Typography";
 import LocalFireDepartmentIcon from "@mui/icons-material/LocalFireDepartment";
+import MusicNoteIcon from "@mui/icons-material/MusicNote";
+import MusicOffIcon from "@mui/icons-material/MusicOff";
+import PlayArrowIcon from "@mui/icons-material/PlayArrow";
 import TuneIcon from "@mui/icons-material/Tune";
 import ViewAgendaOutlinedIcon from "@mui/icons-material/ViewAgendaOutlined";
 import ViewCarouselIcon from "@mui/icons-material/ViewCarousel";
@@ -22,7 +25,11 @@ import VolumeUpIcon from "@mui/icons-material/VolumeUp";
 import Paper from "../Paper";
 import SearchableSelect from "../SearchableSelect";
 import SegmentedControl from "../SegmentedControl";
-import { ACTIVITY_LABELS, ActivityFeed } from "../user/ProfileActivity";
+import {
+  ACTIVITY_LABELS,
+  ActivityFeed,
+  groupKey,
+} from "../user/ProfileActivity";
 import { TeamBadge } from "../widget/WidgetCard";
 import {
   useAddToFavoritesMutation,
@@ -32,14 +39,27 @@ import {
 import { useGetGroupsQuery } from "../../ducks/groups";
 import {
   NewsFeedMode,
+  NewsFeedSignals,
   TopHypedSource,
+  useAddSourceReactionMutation,
   useGetNewsFeedActivityInfiniteQuery,
   useHypeSourceMutation,
+  useQuickCommentOnSourceMutation,
+  useRemoveSourceReactionMutation,
   useUnhypeSourceMutation,
 } from "../../ducks/newsFeed";
+import {
+  useGetProfileQuery,
+  useUpdateUserPreferencesMutation,
+} from "../../ducks/profile";
 import { useActiveTeam } from "../../ducks/teams";
-import type { ActivityKind } from "../../ducks/users";
-import { classificationAccent } from "./RichFeedMedia";
+import type { ActivityKind, SourceReactionKind } from "../../ducks/users";
+import {
+  EarlySpotterCard,
+  MorningBriefingPlayer,
+  StoriesBar,
+} from "./FeedExtras";
+import { buildNarrationText, classificationAccent } from "./RichFeedMedia";
 
 const MODE_OPTIONS: readonly { value: NewsFeedMode; label: string }[] = [
   { value: "for_you", label: "For you" },
@@ -53,7 +73,6 @@ const NEWSFEED_ACTIVITY_LABELS: [ActivityKind, string][] = [
 ];
 
 const ALL_KINDS: ActivityKind[] = NEWSFEED_ACTIVITY_LABELS.map(([key]) => key);
-
 const GCN_KINDS: ActivityKind[] = ["gcn_events", "gcn_extractions"];
 
 const QUICK_KIND_PILLS: readonly [ActivityKind, string][] = [
@@ -84,6 +103,7 @@ const AUTO_OPTIONS = [
 type AutoKey = (typeof AUTO_OPTIONS)[number]["key"];
 
 const MUTED_ORIGINS_KEY = "skyportal.newsFeed.mutedOrigins";
+const LAST_VISITED_KEY = "skyportal.newsFeed.lastVisitedAt";
 
 const loadMutedOrigins = (): string[] => {
   try {
@@ -94,6 +114,17 @@ const loadMutedOrigins = (): string[] => {
       : [];
   } catch {
     return [];
+  }
+};
+
+const checkLongAbsence = (): boolean => {
+  try {
+    const prev = Number(window.localStorage.getItem(LAST_VISITED_KEY) || "0");
+    const now = Date.now();
+    window.localStorage.setItem(LAST_VISITED_KEY, String(now));
+    return prev > 0 && now - prev > 6 * 3600 * 1000;
+  } catch {
+    return false;
   }
 };
 
@@ -244,19 +275,59 @@ const NewsFeedPage = () => {
   const [hypedOnly, setHypedOnly] = useState(false);
   const [collapsed, setCollapsed] = useState(false);
   const [voiceEnabled, setVoiceEnabled] = useState(false);
+  const [sonifyEnabled, setSonifyEnabled] = useState(false);
   const [reelsMode, setReelsMode] = useState(false);
+  const [briefingActive, setBriefingActive] = useState(false);
+  const [briefingFocusKey, setBriefingFocusKey] = useState<string | null>(null);
+  const [showWelcomeBack, setShowWelcomeBack] = useState(checkLongAbsence);
   const [groupIDs, setGroupIDs] = useState<number[]>([]);
   const [mutedOrigins, setMutedOrigins] = useState<string[]>(loadMutedOrigins);
   const [filterAnchor, setFilterAnchor] = useState<HTMLElement | null>(null);
 
+  const { data: profile } = useGetProfileQuery();
+  const [updatePreferences] = useUpdateUserPreferencesMutation();
+  const [localSignals, setLocalSignals] = useState<NewsFeedSignals | null>(
+    null,
+  );
+  const signals: NewsFeedSignals = useMemo(
+    () =>
+      localSignals ??
+      ((profile?.preferences?.["newsFeedSignals"] as NewsFeedSignals) || {}),
+    [localSignals, profile],
+  );
+
+  const patchSignals = useCallback(
+    (updater: (prev: NewsFeedSignals) => NewsFeedSignals) => {
+      const next = updater(signals);
+      setLocalSignals(next);
+      void updatePreferences({ newsFeedSignals: next });
+    },
+    [signals, updatePreferences],
+  );
+
   const [hypeSource] = useHypeSourceMutation();
   const [unhypeSource] = useUnhypeSourceMutation();
+  const [addReaction] = useAddSourceReactionMutation();
+  const [removeReaction] = useRemoveSourceReactionMutation();
+  const [quickComment] = useQuickCommentOnSourceMutation();
   const { data: favoritesList } = useGetFavoritesQuery();
   const [addToFavorites] = useAddToFavoritesMutation();
   const [removeFromFavorites] = useRemoveFromFavoritesMutation();
   const favorites = useMemo(
     () => new Set(favoritesList ?? []),
     [favoritesList],
+  );
+  const followedAuthors = useMemo(
+    () => new Set(signals.followed_users ?? []),
+    [signals.followed_users],
+  );
+  const watchedObjs = useMemo(
+    () => new Set(signals.watched_objs ?? []),
+    [signals.watched_objs],
+  );
+  const watchedGcns = useMemo(
+    () => new Set(signals.watched_gcns ?? []),
+    [signals.watched_gcns],
   );
 
   // `v` keyboard shortcut toggles auto-narration when not typing in an input.
@@ -329,6 +400,22 @@ const NewsFeedPage = () => {
     }
   };
 
+  const handleToggleReaction = (
+    objId: string,
+    reaction: SourceReactionKind,
+    reacted: boolean,
+  ) => {
+    if (reacted) {
+      removeReaction({ objId, reaction });
+    } else {
+      addReaction({ objId, reaction });
+    }
+  };
+
+  const handleQuickComment = async (objId: string, text: string) => {
+    await quickComment({ objId, text }).unwrap();
+  };
+
   const handleToggleFavorite = (objId: string, isFavorite: boolean) => {
     if (isFavorite) {
       removeFromFavorites(objId);
@@ -336,6 +423,85 @@ const NewsFeedPage = () => {
       addToFavorites(objId);
     }
   };
+
+  const handleToggleFollowAuthor = (authorId: number) => {
+    patchSignals((prev) => {
+      const cur = prev.followed_users ?? [];
+      const next = cur.includes(authorId)
+        ? cur.filter((id) => id !== authorId)
+        : [...cur, authorId];
+      return { ...prev, followed_users: next };
+    });
+  };
+
+  const handleToggleWatchObj = (objId: string) => {
+    patchSignals((prev) => {
+      const cur = prev.watched_objs ?? [];
+      const next = cur.includes(objId)
+        ? cur.filter((id) => id !== objId)
+        : [...cur, objId];
+      return { ...prev, watched_objs: next };
+    });
+  };
+
+  const handleToggleWatchGcn = (dateobs: string) => {
+    patchSignals((prev) => {
+      const cur = prev.watched_gcns ?? [];
+      const next = cur.includes(dateobs)
+        ? cur.filter((d) => d !== dateobs)
+        : [...cur, dateobs];
+      return { ...prev, watched_gcns: next };
+    });
+  };
+
+  const handleMuteClass = (clsName: string) => {
+    patchSignals((prev) => {
+      const cur = prev.muted_classes ?? [];
+      if (cur.includes(clsName)) return prev;
+      return { ...prev, muted_classes: [...cur, clsName] };
+    });
+  };
+
+  const handleUnmuteClass = (clsName: string) => {
+    patchSignals((prev) => ({
+      ...prev,
+      muted_classes: (prev.muted_classes ?? []).filter((c) => c !== clsName),
+    }));
+  };
+
+  const handleMuteAuthor = (authorId: number) => {
+    patchSignals((prev) => {
+      const cur = prev.muted_authors ?? [];
+      if (cur.includes(authorId)) return prev;
+      return { ...prev, muted_authors: [...cur, authorId] };
+    });
+  };
+
+  const handleHideObj = (objId: string) => {
+    patchSignals((prev) => {
+      const cur = prev.hidden_objs ?? [];
+      if (cur.includes(objId)) return prev;
+      return { ...prev, hidden_objs: [...cur, objId] };
+    });
+  };
+
+  const handleUnhideObj = (objId: string) => {
+    patchSignals((prev) => ({
+      ...prev,
+      hidden_objs: (prev.hidden_objs ?? []).filter((id) => id !== objId),
+    }));
+  };
+
+  const handleDwellClass = useCallback(
+    (clsName: string) => {
+      patchSignals((prev) => {
+        const counts = { ...(prev.dwell_classes ?? {}) };
+        counts[clsName] = (counts[clsName] ?? 0) + 1;
+        return { ...prev, dwell_classes: counts };
+      });
+    },
+    [patchSignals],
+  );
 
   const groups = useGetGroupsQuery().data?.userAccessible ?? [];
   const { data, isFetching, hasNextPage, fetchNextPage, isFetchingNextPage } =
@@ -351,15 +517,34 @@ const NewsFeedPage = () => {
       mutedOrigins,
     });
 
-  const hypeBudget = data?.pages[0]?.hype_budget;
-  const topHyped = data?.pages[0]?.top_hyped ?? [];
+  const firstPage = data?.pages[0];
+  const hypeBudget = firstPage?.hype_budget;
+  const topHyped = firstPage?.top_hyped ?? [];
+  const stories = firstPage?.stories ?? [];
+  const earlySpotter = firstPage?.early_spotter ?? [];
+
+  const briefingSlides = useMemo(() => {
+    const items = firstPage?.items ?? [];
+    const objs = firstPage?.objs ?? {};
+    return items.slice(0, 5).map((item, idx) => ({
+      key: groupKey({ newest: item, items: [item] }, idx),
+      label:
+        item.obj_id || item.gcn?.aliases[0] || item.detail || "Activity update",
+      narration: buildNarrationText(
+        [item],
+        item.obj_id ? objs[item.obj_id] : undefined,
+      ),
+    }));
+  }, [firstPage]);
 
   const activeFilterCount =
     (selectedKinds.length < ALL_KINDS.length ? 1 : 0) +
     Object.values(autoOptions).filter(Boolean).length +
     (hypedOnly ? 1 : 0) +
     (groupIDs.length > 0 ? 1 : 0) +
-    (mutedOrigins.length > 0 ? 1 : 0);
+    (mutedOrigins.length > 0 ? 1 : 0) +
+    ((signals.muted_classes?.length ?? 0) > 0 ? 1 : 0) +
+    ((signals.hidden_objs?.length ?? 0) > 0 ? 1 : 0);
 
   return (
     <Box sx={{ maxWidth: 1080, mx: "auto" }}>
@@ -378,6 +563,55 @@ const NewsFeedPage = () => {
         }}
       >
         <Box sx={{ minWidth: 0 }}>
+          {!reelsMode && (
+            <StoriesBar
+              stories={stories}
+              onFilterGroup={(gid) => setGroupIDs([gid])}
+            />
+          )}
+
+          {showWelcomeBack && briefingSlides.length > 0 && !briefingActive && (
+            <Paper
+              sx={{
+                mb: 1.5,
+                px: 1.5,
+                py: 1,
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "space-between",
+                gap: 1,
+                borderColor: "primary.main",
+                bgcolor: "rgba(59, 130, 246, 0.06)",
+              }}
+            >
+              <Typography variant="body2">
+                Welcome back — catch up on the top {briefingSlides.length} items
+                in 60 seconds.
+              </Typography>
+              <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
+                <Link
+                  component="button"
+                  variant="body2"
+                  sx={{ fontWeight: 700 }}
+                  onClick={() => {
+                    setShowWelcomeBack(false);
+                    setBriefingActive(true);
+                  }}
+                >
+                  Play briefing
+                </Link>
+                <Link
+                  component="button"
+                  variant="caption"
+                  color="textSecondary"
+                  onClick={() => setShowWelcomeBack(false)}
+                >
+                  Dismiss
+                </Link>
+              </Box>
+            </Paper>
+          )}
+
           <Paper
             sx={{
               position: "sticky",
@@ -410,6 +644,24 @@ const NewsFeedPage = () => {
                 onChange={handleModeChange}
               />
               <Box sx={{ display: "flex", alignItems: "center", gap: 0.25 }}>
+                {briefingSlides.length > 0 && (
+                  <Tooltip title="Play 60-second audio briefing of top items">
+                    <IconButton
+                      size="small"
+                      data-testid="playBriefingButton"
+                      aria-label="Play briefing"
+                      color={briefingActive ? "primary" : "default"}
+                      onClick={() => {
+                        setBriefingActive((prev) => {
+                          if (prev) setBriefingFocusKey(null);
+                          return !prev;
+                        });
+                      }}
+                    >
+                      <PlayArrowIcon fontSize="small" />
+                    </IconButton>
+                  </Tooltip>
+                )}
                 <Tooltip
                   title={
                     voiceEnabled
@@ -432,6 +684,31 @@ const NewsFeedPage = () => {
                       <VolumeUpIcon fontSize="small" />
                     ) : (
                       <VolumeOffOutlinedIcon fontSize="small" />
+                    )}
+                  </IconButton>
+                </Tooltip>
+                <Tooltip
+                  title={
+                    sonifyEnabled
+                      ? "Light-curve chime on"
+                      : "Enable subtle light-curve sonification chime on focus"
+                  }
+                >
+                  <IconButton
+                    size="small"
+                    data-testid="sonifyToggleButton"
+                    aria-label={
+                      sonifyEnabled
+                        ? "Disable light-curve chime"
+                        : "Enable light-curve chime"
+                    }
+                    color={sonifyEnabled ? "primary" : "default"}
+                    onClick={() => setSonifyEnabled((prev) => !prev)}
+                  >
+                    {sonifyEnabled ? (
+                      <MusicNoteIcon fontSize="small" />
+                    ) : (
+                      <MusicOffIcon fontSize="small" />
                     )}
                   </IconButton>
                 </Tooltip>
@@ -574,6 +851,16 @@ const NewsFeedPage = () => {
             </Box>
           </Paper>
 
+          <MorningBriefingPlayer
+            slides={briefingSlides}
+            active={briefingActive}
+            onStop={() => {
+              setBriefingActive(false);
+              setBriefingFocusKey(null);
+            }}
+            onFocusSlide={setBriefingFocusKey}
+          />
+
           <Popover
             open={Boolean(filterAnchor)}
             anchorEl={filterAnchor}
@@ -581,7 +868,7 @@ const NewsFeedPage = () => {
             anchorOrigin={{ vertical: "bottom", horizontal: "right" }}
             transformOrigin={{ vertical: "top", horizontal: "right" }}
             slotProps={{
-              paper: { sx: { width: 310, p: 2, maxHeight: "80vh" } },
+              paper: { sx: { width: 320, p: 2, maxHeight: "80vh" } },
             }}
           >
             <Box
@@ -710,6 +997,48 @@ const NewsFeedPage = () => {
                   </Box>
                 </Box>
               )}
+              {(signals.muted_classes?.length ?? 0) > 0 && (
+                <Box>
+                  <Typography
+                    variant="caption"
+                    color="textSecondary"
+                    sx={{ display: "block", mb: 0.5 }}
+                  >
+                    Demoted classes
+                  </Typography>
+                  <Box sx={{ display: "flex", flexWrap: "wrap", gap: 0.5 }}>
+                    {signals.muted_classes!.map((cls) => (
+                      <Chip
+                        key={cls}
+                        size="small"
+                        label={cls}
+                        onDelete={() => handleUnmuteClass(cls)}
+                      />
+                    ))}
+                  </Box>
+                </Box>
+              )}
+              {(signals.hidden_objs?.length ?? 0) > 0 && (
+                <Box>
+                  <Typography
+                    variant="caption"
+                    color="textSecondary"
+                    sx={{ display: "block", mb: 0.5 }}
+                  >
+                    Hidden sources
+                  </Typography>
+                  <Box sx={{ display: "flex", flexWrap: "wrap", gap: 0.5 }}>
+                    {signals.hidden_objs!.map((oid) => (
+                      <Chip
+                        key={oid}
+                        size="small"
+                        label={oid}
+                        onDelete={() => handleUnhideObj(oid)}
+                      />
+                    ))}
+                  </Box>
+                </Box>
+              )}
             </Box>
           </Popover>
 
@@ -717,7 +1046,8 @@ const NewsFeedPage = () => {
             pages={data?.pages}
             linkAuthor
             richMode
-            voiceEnabled={voiceEnabled}
+            voiceEnabled={voiceEnabled && !briefingActive}
+            sonifyEnabled={sonifyEnabled}
             reelsMode={reelsMode}
             showMediaWithComments
             collapseBurstRuns={mode === "latest" && !reelsMode}
@@ -728,9 +1058,22 @@ const NewsFeedPage = () => {
             isFetchingNextPage={isFetchingNextPage}
             onFetchNextPage={fetchNextPage}
             autoLoad
+            focusCardKey={briefingFocusKey}
             favorites={favorites}
+            followedAuthors={followedAuthors}
+            watchedObjs={watchedObjs}
+            watchedGcns={watchedGcns}
             onToggleFavorite={handleToggleFavorite}
             onToggleHype={handleToggleHype}
+            onToggleReaction={handleToggleReaction}
+            onQuickComment={handleQuickComment}
+            onToggleFollowAuthor={handleToggleFollowAuthor}
+            onToggleWatchObj={handleToggleWatchObj}
+            onToggleWatchGcn={handleToggleWatchGcn}
+            onMuteClass={handleMuteClass}
+            onMuteAuthor={handleMuteAuthor}
+            onHideObj={handleHideObj}
+            onDwellClass={handleDwellClass}
             hypeRemaining={hypeBudget?.remaining}
             hypeLimit={hypeBudget?.limit}
             onMuteOrigin={handleMuteOrigin}
@@ -748,6 +1091,7 @@ const NewsFeedPage = () => {
               top: 80,
             }}
           >
+            <EarlySpotterCard highlights={earlySpotter} />
             <TopHypedRail
               items={topHyped}
               hypedOnly={hypedOnly}
@@ -760,7 +1104,8 @@ const NewsFeedPage = () => {
                 sx={{ display: "block", lineHeight: 1.6 }}
               >
                 Shortcuts: <strong>j / k</strong> next/prev · <strong>h</strong>{" "}
-                hype · <strong>f</strong> favorite · <strong>v</strong> voice
+                hype · <strong>f</strong> favorite · <strong>v</strong> voice ·
+                double-tap cutout to hype
               </Typography>
             </Paper>
           </Box>

@@ -20,6 +20,7 @@ import utc from "dayjs/plugin/utc";
 import relativeTime from "dayjs/plugin/relativeTime";
 
 import UserAvatar, { getUserRealName } from "../user/UserAvatar";
+import { ACTIVITY_REACTION_OPTIONS } from "../user/ProfileActivity";
 import { rehypeEmoji } from "../comment/rehypeEmoji";
 import { GcnCardBody, classificationAccent } from "../newsfeed/RichFeedMedia";
 import {
@@ -33,10 +34,13 @@ import {
 } from "../../ducks/profile";
 import {
   NewsFeedMode,
+  useAddSourceReactionMutation,
   useGetNewsFeedQuery,
   useHypeSourceMutation,
+  useRemoveSourceReactionMutation,
   useUnhypeSourceMutation,
 } from "../../ducks/newsFeed";
+import type { SourceReactionKind } from "../../ducks/users";
 import { useActiveTeam } from "../../ducks/teams";
 import WidgetCard, { WidgetEmpty, muted } from "./WidgetCard";
 import WidgetPrefsDialog from "./WidgetPrefsDialog";
@@ -227,6 +231,11 @@ interface NewsFeedItemProps {
   isFavorite: boolean;
   onToggleFavorite: (objId: string, isFavorite: boolean) => void;
   onToggleHype: (objId: string, hyped: boolean) => void;
+  onToggleReaction: (
+    objId: string,
+    reaction: SourceReactionKind,
+    reacted: boolean,
+  ) => void;
 }
 
 const NewsFeedItem = ({
@@ -234,6 +243,7 @@ const NewsFeedItem = ({
   isFavorite,
   onToggleFavorite,
   onToggleHype,
+  onToggleReaction,
 }: NewsFeedItemProps) => {
   const [hovered, setHovered] = useState(false);
   const time = dayjs.utc(`${item.time}Z`);
@@ -405,6 +415,39 @@ const NewsFeedItem = ({
                 gap: 0.25,
               }}
             >
+              {ACTIVITY_REACTION_OPTIONS.map(({ key, emoji, label }) => {
+                const entry = item.reactions?.[key];
+                const count = entry?.count ?? 0;
+                const reacted = Boolean(entry?.reacted_by_me);
+                if (!count && !hovered) return null;
+                return (
+                  <Tooltip key={key} title={label}>
+                    <ButtonBase
+                      aria-label={`${label} on ${item.source_id}`}
+                      onClick={() =>
+                        onToggleReaction(item.source_id, key, reacted)
+                      }
+                      sx={{
+                        display: "inline-flex",
+                        alignItems: "center",
+                        gap: 0.2,
+                        px: 0.45,
+                        py: 0.1,
+                        borderRadius: 999,
+                        border: 1,
+                        borderColor: reacted ? "primary.main" : "transparent",
+                        fontSize: "0.66rem",
+                        fontWeight: 600,
+                        color: reacted ? "primary.main" : "text.secondary",
+                        "&:hover": { borderColor: "primary.main" },
+                      }}
+                    >
+                      <span>{emoji}</span>
+                      {count > 0 && <span>{count}</span>}
+                    </ButtonBase>
+                  </Tooltip>
+                );
+              })}
               <Tooltip
                 title={
                   isFavorite ? "Remove from favorites" : "Add to favorites"
@@ -499,6 +542,8 @@ const NewsFeed = () => {
   const [updateUserPreferences] = useUpdateUserPreferencesMutation();
   const [hypeSource] = useHypeSourceMutation();
   const [unhypeSource] = useUnhypeSourceMutation();
+  const [addReaction] = useAddSourceReactionMutation();
+  const [removeReaction] = useRemoveSourceReactionMutation();
   const { data: favoritesList } = useGetFavoritesQuery();
   const [addToFavorites] = useAddToFavoritesMutation();
   const [removeFromFavorites] = useRemoveFromFavoritesMutation();
@@ -529,6 +574,18 @@ const NewsFeed = () => {
       removeFromFavorites(objId);
     } else {
       addToFavorites(objId);
+    }
+  };
+
+  const handleToggleReaction = (
+    objId: string,
+    reaction: SourceReactionKind,
+    reacted: boolean,
+  ) => {
+    if (reacted) {
+      removeReaction({ objId, reaction });
+    } else {
+      addReaction({ objId, reaction });
     }
   };
 
@@ -602,6 +659,7 @@ const NewsFeed = () => {
             )}
             onToggleFavorite={handleToggleFavorite}
             onToggleHype={handleToggleHype}
+            onToggleReaction={handleToggleReaction}
           />
         ))
       )}

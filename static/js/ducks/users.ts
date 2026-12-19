@@ -109,9 +109,17 @@ export interface ActivityItem {
   gcn?: ActivityGcn | null;
 }
 
+export type SourceReactionKind = "telescope" | "eyes" | "rocket" | "bogus";
+
+export interface SourceReactionEntry {
+  count: number;
+  reacted_by_me: boolean;
+}
+
 export interface ActivityHype {
   count: number;
   hyped_by_me: boolean;
+  users?: ActivityAuthor[];
 }
 
 export interface ActivitySpectrum {
@@ -128,6 +136,8 @@ export interface ActivityObj {
   thumbnails: ActivityThumbnail[];
   photometry: [number, number, string][];
   hype?: ActivityHype;
+  reactions?: Partial<Record<SourceReactionKind, SourceReactionEntry>>;
+  recent_viewers?: number;
   redshift?: number | null;
   summary?: string | null;
   classification?: ActivityClassification | null;

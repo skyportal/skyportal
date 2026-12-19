@@ -10,7 +10,13 @@
  */
 import { skyportalApi } from "../api/skyportalApi";
 import { invalidateOnMessage } from "../api/wsInvalidation";
-import type { ActivityItem, ActivityKind, ActivityObj } from "./users";
+import type {
+  ActivityGcn,
+  ActivityItem,
+  ActivityKind,
+  ActivityObj,
+  SourceReactionKind,
+} from "./users";
 
 export type NewsFeedItem = Record<string, any>;
 
@@ -28,6 +34,47 @@ export interface TopHypedSource {
   thumbnail_url: string | null;
 }
 
+export interface StoryItem {
+  id: string;
+  kind: "gcn" | "observing_run" | "group";
+  title: string;
+  subtitle: string;
+  created_at: string;
+  link: string;
+  gcn?: ActivityGcn;
+  run?: {
+    id: number;
+    instrument: string;
+    calendar_date: string;
+    pi: string | null;
+    observers: string | null;
+    n_targets: number;
+    sample_targets: string[];
+  };
+  group?: {
+    id: number;
+    name: string;
+    recent_count: number;
+    sample_objs: string[];
+  };
+}
+
+export interface EarlySpotterHighlight {
+  obj_id: string;
+  viewers: number;
+  has_new_spectrum: boolean;
+}
+
+export interface NewsFeedSignals {
+  muted_classes?: string[];
+  muted_authors?: number[];
+  hidden_objs?: string[];
+  followed_users?: number[];
+  watched_objs?: string[];
+  watched_gcns?: string[];
+  dwell_classes?: Record<string, number>;
+}
+
 export interface NewsFeedActivity {
   items: ActivityItem[];
   has_more: boolean;
@@ -36,6 +83,8 @@ export interface NewsFeedActivity {
   filter_colors: Record<string, string>;
   hype_budget?: HypeBudget;
   top_hyped?: TopHypedSource[];
+  stories?: StoryItem[];
+  early_spotter?: EarlySpotterHighlight[];
 }
 
 export type NewsFeedMode = "latest" | "for_you";
@@ -143,6 +192,38 @@ export const newsFeedApi = skyportalApi.injectEndpoints({
       }),
       invalidatesTags: ["NewsFeed"],
     }),
+    addSourceReaction: build.mutation<
+      unknown,
+      { objId: string; reaction: SourceReactionKind }
+    >({
+      query: ({ objId, reaction }) => ({
+        url: `api/sources/${objId}/reactions`,
+        method: "POST",
+        body: { reaction },
+      }),
+      invalidatesTags: ["NewsFeed"],
+    }),
+    removeSourceReaction: build.mutation<
+      unknown,
+      { objId: string; reaction: SourceReactionKind }
+    >({
+      query: ({ objId, reaction }) => ({
+        url: `api/sources/${objId}/reactions?reaction=${reaction}`,
+        method: "DELETE",
+      }),
+      invalidatesTags: ["NewsFeed"],
+    }),
+    quickCommentOnSource: build.mutation<
+      unknown,
+      { objId: string; text: string }
+    >({
+      query: ({ objId, text }) => ({
+        url: `api/sources/${objId}/comments`,
+        method: "POST",
+        body: { text },
+      }),
+      invalidatesTags: ["NewsFeed"],
+    }),
   }),
 });
 
@@ -154,4 +235,7 @@ export const {
   useGetNewsFeedActivityInfiniteQuery,
   useHypeSourceMutation,
   useUnhypeSourceMutation,
+  useAddSourceReactionMutation,
+  useRemoveSourceReactionMutation,
+  useQuickCommentOnSourceMutation,
 } = newsFeedApi;

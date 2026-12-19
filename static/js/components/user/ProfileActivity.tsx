@@ -13,6 +13,7 @@ import relativeTime from "dayjs/plugin/relativeTime";
 import utc from "dayjs/plugin/utc";
 
 import Avatar from "@mui/material/Avatar";
+import AvatarGroup from "@mui/material/AvatarGroup";
 import Box from "@mui/material/Box";
 import ButtonBase from "@mui/material/ButtonBase";
 import Chip from "@mui/material/Chip";
@@ -20,13 +21,22 @@ import Divider from "@mui/material/Divider";
 import IconButton from "@mui/material/IconButton";
 import LinearProgress from "@mui/material/LinearProgress";
 import Link from "@mui/material/Link";
+import Menu from "@mui/material/Menu";
+import MenuItem from "@mui/material/MenuItem";
+import TextField from "@mui/material/TextField";
 import Tooltip from "@mui/material/Tooltip";
 import Typography from "@mui/material/Typography";
+import AutoAwesomeIcon from "@mui/icons-material/AutoAwesome";
+import CommentIcon from "@mui/icons-material/Comment";
 import LocalFireDepartmentIcon from "@mui/icons-material/LocalFireDepartment";
 import LocalFireDepartmentOutlinedIcon from "@mui/icons-material/LocalFireDepartmentOutlined";
+import NotificationsActiveIcon from "@mui/icons-material/NotificationsActive";
+import NotificationsNoneIcon from "@mui/icons-material/NotificationsNone";
 import PublicIcon from "@mui/icons-material/Public";
+import SendIcon from "@mui/icons-material/Send";
 import StarIcon from "@mui/icons-material/Star";
 import StarBorderIcon from "@mui/icons-material/StarBorder";
+import ThumbDownOffAltIcon from "@mui/icons-material/ThumbDownOffAlt";
 import VisibilityIcon from "@mui/icons-material/Visibility";
 import VisibilityOffIcon from "@mui/icons-material/VisibilityOff";
 import VisibilityOffOutlinedIcon from "@mui/icons-material/VisibilityOffOutlined";
@@ -35,10 +45,15 @@ import VolumeUpIcon from "@mui/icons-material/VolumeUp";
 import Button from "../Button";
 import Paper from "../Paper";
 import {
+  SimilarSourcesStrip,
+  playLightCurveChime,
+} from "../newsfeed/FeedExtras";
+import {
   GcnCardBody,
   QuickStatsRibbon,
   RichMedia,
   buildNarrationText,
+  photometrySummary,
 } from "../newsfeed/RichFeedMedia";
 import UserAvatar, { getUserRealName } from "./UserAvatar";
 import CutoutImage from "../thumbnail/CutoutImage";
@@ -55,7 +70,19 @@ import type {
   ActivityObj,
   ActivitySavedGroup,
   PublicProfile,
+  SourceReactionKind,
 } from "../../ducks/users";
+
+export const ACTIVITY_REACTION_OPTIONS: readonly {
+  key: SourceReactionKind;
+  emoji: string;
+  label: string;
+}[] = [
+  { key: "telescope", emoji: "🔭", label: "Needs spectrum" },
+  { key: "eyes", emoji: "👀", label: "Watching" },
+  { key: "rocket", emoji: "🚀", label: "Follow-up!" },
+  { key: "bogus", emoji: "❌", label: "Likely bogus" },
+];
 
 dayjs.extend(relativeTime);
 dayjs.extend(utc);
@@ -361,8 +388,20 @@ interface PostProps {
   colors: Record<string, string>;
   collapsed: boolean;
   isFavorite?: boolean;
+  isFollowedAuthor?: boolean;
+  isWatched?: boolean;
   onToggleFavorite?: ((objId: string, isFavorite: boolean) => void) | undefined;
   onToggleHype?: ((objId: string, currentlyHyped: boolean) => void) | undefined;
+  onToggleReaction?:
+    | ((objId: string, reaction: SourceReactionKind, reacted: boolean) => void)
+    | undefined;
+  onQuickComment?: ((objId: string, text: string) => Promise<void>) | undefined;
+  onToggleFollowAuthor?: ((authorId: number) => void) | undefined;
+  onToggleWatchObj?: ((objId: string) => void) | undefined;
+  onToggleWatchGcn?: ((dateobs: string) => void) | undefined;
+  onMuteClass?: ((clsName: string) => void) | undefined;
+  onMuteAuthor?: ((authorId: number) => void) | undefined;
+  onHideObj?: ((objId: string) => void) | undefined;
   hypeRemaining?: number | undefined;
   hypeLimit?: number | undefined;
   onMuteOrigin?: ((origin: string) => void) | undefined;
@@ -381,14 +420,32 @@ const Post = ({
   colors,
   collapsed,
   isFavorite = false,
+  isFollowedAuthor = false,
+  isWatched = false,
   onToggleFavorite,
   onToggleHype,
+  onToggleReaction,
+  onQuickComment,
+  onToggleFollowAuthor,
+  onToggleWatchObj,
+  onToggleWatchGcn,
+  onMuteClass,
+  onMuteAuthor,
+  onHideObj,
   hypeRemaining,
   hypeLimit,
   onMuteOrigin,
 }: PostProps) => {
+  const [replyOpen, setReplyOpen] = useState(false);
+  const [replyText, setReplyText] = useState("");
+  const [replySending, setReplySending] = useState(false);
+  const [showSimilar, setShowSimilar] = useState(false);
+  const [lessAnchor, setLessAnchor] = useState<HTMLElement | null>(null);
+
   const { newest } = group;
   const objId = newest.obj_id;
+  const gcnDateobs = newest.gcn?.dateobs ?? null;
+  const clsName = obj?.classification?.name ?? null;
   const time = localTime(newest.created_at);
   const comments = group.items.filter((item) => item.kind === "comments");
   const nonComments = group.items.filter((item) => item.kind !== "comments");
@@ -492,7 +549,34 @@ const Post = ({
                   <Box component="span" sx={{ fontWeight: 600 }}>
                     {authorName}
                   </Box>
-                )}{" "}
+                )}
+                {richMode &&
+                  onToggleFollowAuthor &&
+                  author &&
+                  !author.is_bot && (
+                    <ButtonBase
+                      data-testid={`followAuthor_${author.id}`}
+                      onClick={() => onToggleFollowAuthor(author.id)}
+                      sx={{
+                        ml: 0.75,
+                        px: 0.75,
+                        py: 0.1,
+                        borderRadius: 999,
+                        border: 1,
+                        borderColor: isFollowedAuthor
+                          ? "primary.main"
+                          : "divider",
+                        color: isFollowedAuthor
+                          ? "primary.main"
+                          : "text.secondary",
+                        fontSize: "0.66rem",
+                        fontWeight: 600,
+                        verticalAlign: "middle",
+                      }}
+                    >
+                      {isFollowedAuthor ? "Following" : "+ Follow"}
+                    </ButtonBase>
+                  )}{" "}
                 {joinVerbs(group.items)}{" "}
                 {objId && (
                   <Link
@@ -580,6 +664,42 @@ const Post = ({
               </IconButton>
             </Tooltip>
           )}
+          {richMode &&
+            ((objId && onToggleWatchObj) ||
+              (gcnDateobs && onToggleWatchGcn)) && (
+              <Tooltip
+                title={
+                  isWatched
+                    ? "Stop watching for updates"
+                    : "Bell this item for priority updates"
+                }
+              >
+                <IconButton
+                  size="small"
+                  data-testid={
+                    objId
+                      ? `watchButton_${objId}`
+                      : `watchGcnButton_${gcnDateobs}`
+                  }
+                  aria-label={isWatched ? "Unwatch item" : "Watch item"}
+                  onClick={() => {
+                    if (objId && onToggleWatchObj) onToggleWatchObj(objId);
+                    else if (gcnDateobs && onToggleWatchGcn)
+                      onToggleWatchGcn(gcnDateobs);
+                  }}
+                  sx={{
+                    color: isWatched ? "primary.main" : "text.secondary",
+                    "&:hover": { color: "primary.main" },
+                  }}
+                >
+                  {isWatched ? (
+                    <NotificationsActiveIcon fontSize="small" />
+                  ) : (
+                    <NotificationsNoneIcon fontSize="small" />
+                  )}
+                </IconButton>
+              </Tooltip>
+            )}
           {onToggleFavorite && objId && (
             <Tooltip
               title={isFavorite ? "Remove from favorites" : "Add to favorites"}
@@ -615,7 +735,10 @@ const Post = ({
                     hyped ? `Remove hype on ${objId}` : `Hype ${objId}`
                   }
                   disabled={!hyped && hypeRemaining === 0}
-                  onClick={() => onToggleHype(objId, hyped)}
+                  onClick={() => {
+                    onToggleHype(objId, hyped);
+                    if (!hyped && richMode) setShowSimilar(true);
+                  }}
                   sx={{
                     display: "inline-flex",
                     alignItems: "center",
@@ -648,6 +771,63 @@ const Post = ({
               </span>
             </Tooltip>
           )}
+          {richMode &&
+            (onHideObj || onMuteClass || onMuteAuthor) &&
+            (objId || author) && (
+              <>
+                <Tooltip title="Less like this">
+                  <IconButton
+                    size="small"
+                    data-testid={
+                      objId
+                        ? `lessLikeThis_${objId}`
+                        : `lessLikeThis_author_${author?.id}`
+                    }
+                    aria-label="Less like this"
+                    onClick={(event) => setLessAnchor(event.currentTarget)}
+                    sx={{ color: "text.secondary" }}
+                  >
+                    <ThumbDownOffAltIcon fontSize="small" />
+                  </IconButton>
+                </Tooltip>
+                <Menu
+                  anchorEl={lessAnchor}
+                  open={Boolean(lessAnchor)}
+                  onClose={() => setLessAnchor(null)}
+                >
+                  {clsName && onMuteClass && (
+                    <MenuItem
+                      onClick={() => {
+                        onMuteClass(clsName);
+                        setLessAnchor(null);
+                      }}
+                    >
+                      Show less {clsName}
+                    </MenuItem>
+                  )}
+                  {author && onMuteAuthor && (
+                    <MenuItem
+                      onClick={() => {
+                        onMuteAuthor(author.id);
+                        setLessAnchor(null);
+                      }}
+                    >
+                      Less from {authorName}
+                    </MenuItem>
+                  )}
+                  {objId && onHideObj && (
+                    <MenuItem
+                      onClick={() => {
+                        onHideObj(objId);
+                        setLessAnchor(null);
+                      }}
+                    >
+                      Hide {objId} from feed
+                    </MenuItem>
+                  )}
+                </Menu>
+              </>
+            )}
         </Box>
       </Box>
       {!collapsed && newest.gcn && (
@@ -695,6 +875,14 @@ const Post = ({
                       primaryKind={newest.kind}
                       focused={focused}
                       reelsMode={reelsMode}
+                      onDoubleTapHype={
+                        onToggleHype && !hyped && hypeRemaining !== 0
+                          ? () => {
+                              onToggleHype(objId, false);
+                              setShowSimilar(true);
+                            }
+                          : undefined
+                      }
                     />
                   ) : (
                     <Media objId={objId} obj={obj} colors={colors} />
@@ -721,12 +909,197 @@ const Post = ({
                   primaryKind={newest.kind}
                   focused={focused}
                   reelsMode={reelsMode}
+                  onDoubleTapHype={
+                    onToggleHype && !hyped && hypeRemaining !== 0
+                      ? () => {
+                          onToggleHype(objId, false);
+                          setShowSimilar(true);
+                        }
+                      : undefined
+                  }
                 />
               ) : (
                 <Media objId={objId} obj={obj} colors={colors} />
               ))}
           </>
         ))}
+      {!collapsed && richMode && objId && (
+        <Box sx={{ mt: 1 }}>
+          <Box
+            sx={{
+              display: "flex",
+              alignItems: "center",
+              flexWrap: "wrap",
+              gap: 0.5,
+            }}
+          >
+            {onToggleReaction &&
+              ACTIVITY_REACTION_OPTIONS.map(({ key, emoji, label }) => {
+                const entry = obj?.reactions?.[key];
+                const count = entry?.count ?? 0;
+                const reacted = Boolean(entry?.reacted_by_me);
+                return (
+                  <Tooltip key={key} title={label}>
+                    <ButtonBase
+                      data-testid={`reaction_${key}_${objId}`}
+                      aria-label={`${label} on ${objId}`}
+                      onClick={() => onToggleReaction(objId, key, reacted)}
+                      sx={{
+                        display: "inline-flex",
+                        alignItems: "center",
+                        gap: 0.35,
+                        px: 0.75,
+                        py: 0.25,
+                        borderRadius: 999,
+                        border: 1,
+                        borderColor: reacted ? "primary.main" : "divider",
+                        bgcolor: reacted ? "action.selected" : "transparent",
+                        fontSize: "0.72rem",
+                        fontWeight: 600,
+                        color: reacted ? "primary.main" : "text.secondary",
+                        "&:hover": { borderColor: "primary.main" },
+                      }}
+                    >
+                      <span>{emoji}</span>
+                      {count > 0 && <span>{count}</span>}
+                    </ButtonBase>
+                  </Tooltip>
+                );
+              })}
+            {onQuickComment && (
+              <Tooltip title="Quick reply without leaving the feed">
+                <ButtonBase
+                  data-testid={`quickReplyButton_${objId}`}
+                  onClick={() => setReplyOpen((prev) => !prev)}
+                  sx={{
+                    display: "inline-flex",
+                    alignItems: "center",
+                    gap: 0.35,
+                    px: 0.75,
+                    py: 0.25,
+                    borderRadius: 999,
+                    border: 1,
+                    borderColor: replyOpen ? "primary.main" : "divider",
+                    color: replyOpen ? "primary.main" : "text.secondary",
+                    fontSize: "0.72rem",
+                    fontWeight: 600,
+                    "&:hover": { borderColor: "primary.main" },
+                  }}
+                >
+                  <CommentIcon sx={{ fontSize: 13 }} />
+                  <span>Reply</span>
+                </ButtonBase>
+              </Tooltip>
+            )}
+            <Tooltip title="Show similar sources">
+              <ButtonBase
+                data-testid={`similarButton_${objId}`}
+                onClick={() => setShowSimilar((prev) => !prev)}
+                sx={{
+                  display: "inline-flex",
+                  alignItems: "center",
+                  gap: 0.35,
+                  px: 0.75,
+                  py: 0.25,
+                  borderRadius: 999,
+                  border: 1,
+                  borderColor: showSimilar ? "primary.main" : "divider",
+                  color: showSimilar ? "primary.main" : "text.secondary",
+                  fontSize: "0.72rem",
+                  fontWeight: 600,
+                  "&:hover": { borderColor: "primary.main" },
+                }}
+              >
+                <AutoAwesomeIcon sx={{ fontSize: 13 }} />
+                <span>Similar</span>
+              </ButtonBase>
+            </Tooltip>
+            <Box
+              sx={{
+                ml: "auto",
+                display: "flex",
+                alignItems: "center",
+                gap: 0.75,
+              }}
+            >
+              {obj?.hype?.users && obj.hype.users.length > 0 && (
+                <Tooltip
+                  title={`Hyped by ${obj.hype.users.map((u) => getUserRealName(u.first_name, u.last_name) || u.username).join(", ")}`}
+                >
+                  <AvatarGroup
+                    max={3}
+                    sx={{
+                      "& .MuiAvatar-root": {
+                        width: 20,
+                        height: 20,
+                        fontSize: "0.62rem",
+                      },
+                    }}
+                  >
+                    {obj.hype.users.map((u) => (
+                      <Avatar key={u.id} src={u.gravatar_url} alt={u.username}>
+                        {(u.first_name || u.username).charAt(0).toUpperCase()}
+                      </Avatar>
+                    ))}
+                  </AvatarGroup>
+                </Tooltip>
+              )}
+              {(obj?.recent_viewers ?? 0) >= 2 && (
+                <Typography variant="caption" color="textSecondary">
+                  {obj!.recent_viewers} viewed today
+                </Typography>
+              )}
+            </Box>
+          </Box>
+          {replyOpen && onQuickComment && (
+            <Box
+              component="form"
+              onSubmit={async (event) => {
+                event.preventDefault();
+                const trimmed = replyText.trim();
+                if (!trimmed || replySending) return;
+                setReplySending(true);
+                try {
+                  await onQuickComment(objId, trimmed);
+                  setReplyText("");
+                  setReplyOpen(false);
+                } finally {
+                  setReplySending(false);
+                }
+              }}
+              sx={{ display: "flex", alignItems: "center", gap: 0.75, mt: 1 }}
+            >
+              <TextField
+                size="small"
+                fullWidth
+                placeholder={`Quick comment on ${objId}...`}
+                value={replyText}
+                onChange={(event) => setReplyText(event.target.value)}
+                disabled={replySending}
+                slotProps={{
+                  htmlInput: { "data-testid": `quickReplyInput_${objId}` },
+                }}
+              />
+              <IconButton
+                size="small"
+                type="submit"
+                color="primary"
+                disabled={!replyText.trim() || replySending}
+                aria-label="Send quick reply"
+                data-testid={`quickReplySend_${objId}`}
+              >
+                <SendIcon fontSize="small" />
+              </IconButton>
+            </Box>
+          )}
+          {showSimilar && (
+            <SimilarSourcesStrip
+              objId={objId}
+              onClose={() => setShowSimilar(false)}
+            />
+          )}
+        </Box>
+      )}
     </Box>
   );
 };
@@ -943,6 +1316,7 @@ interface ActivityFeedProps {
   showMediaWithComments?: boolean;
   richMode?: boolean;
   voiceEnabled?: boolean;
+  sonifyEnabled?: boolean;
   reelsMode?: boolean;
   collapseBurstRuns?: boolean;
   ranked?: boolean;
@@ -953,15 +1327,30 @@ interface ActivityFeedProps {
   onFetchNextPage: () => void;
   autoLoad?: boolean;
   emptyMessage?: string | null;
+  focusCardKey?: string | null | undefined;
   favorites?: Set<string> | undefined;
+  followedAuthors?: Set<number> | undefined;
+  watchedObjs?: Set<string> | undefined;
+  watchedGcns?: Set<string> | undefined;
   onToggleFavorite?: ((objId: string, isFavorite: boolean) => void) | undefined;
   onToggleHype?: ((objId: string, currentlyHyped: boolean) => void) | undefined;
+  onToggleReaction?:
+    | ((objId: string, reaction: SourceReactionKind, reacted: boolean) => void)
+    | undefined;
+  onQuickComment?: ((objId: string, text: string) => Promise<void>) | undefined;
+  onToggleFollowAuthor?: ((authorId: number) => void) | undefined;
+  onToggleWatchObj?: ((objId: string) => void) | undefined;
+  onToggleWatchGcn?: ((dateobs: string) => void) | undefined;
+  onMuteClass?: ((clsName: string) => void) | undefined;
+  onMuteAuthor?: ((authorId: number) => void) | undefined;
+  onHideObj?: ((objId: string) => void) | undefined;
+  onDwellClass?: ((clsName: string) => void) | undefined;
   hypeRemaining?: number | undefined;
   hypeLimit?: number | undefined;
   onMuteOrigin?: ((origin: string) => void) | undefined;
 }
 
-const groupKey = (group: ActivityGroup, index: number) =>
+export const groupKey = (group: ActivityGroup, index: number) =>
   `${group.newest.kind}-${group.newest.obj_id}-${group.newest.author?.id ?? ""}-${group.newest.created_at}-${index}`;
 
 export const ActivityFeed = ({
@@ -971,6 +1360,7 @@ export const ActivityFeed = ({
   showMediaWithComments = false,
   richMode = false,
   voiceEnabled = false,
+  sonifyEnabled = false,
   reelsMode = false,
   collapseBurstRuns = false,
   ranked = false,
@@ -981,9 +1371,22 @@ export const ActivityFeed = ({
   onFetchNextPage,
   autoLoad = false,
   emptyMessage = null,
+  focusCardKey = null,
   favorites,
+  followedAuthors,
+  watchedObjs,
+  watchedGcns,
   onToggleFavorite,
   onToggleHype,
+  onToggleReaction,
+  onQuickComment,
+  onToggleFollowAuthor,
+  onToggleWatchObj,
+  onToggleWatchGcn,
+  onMuteClass,
+  onMuteAuthor,
+  onHideObj,
+  onDwellClass,
   hypeRemaining,
   hypeLimit,
   onMuteOrigin,
@@ -1046,6 +1449,42 @@ export const ActivityFeed = ({
 
   const [focusedKey, setFocusedKey] = useState<string | null>(null);
   const [speakingKey, setSpeakingKey] = useState<string | null>(null);
+  const dwelledKeysRef = useRef<Set<string>>(new Set());
+  const swipeStartRef = useRef<{ x: number; y: number } | null>(null);
+
+  const effectiveFocusedKey = focusCardKey ?? focusedKey;
+
+  useEffect(() => {
+    if (!focusCardKey) return;
+    cardNodesRef.current
+      .get(focusCardKey)
+      ?.scrollIntoView({ behavior: "smooth", block: "center" });
+  }, [focusCardKey]);
+
+  // Subtle light-curve sonification chime when pausing on a new card.
+  useEffect(() => {
+    if (!richMode || !sonifyEnabled || !effectiveFocusedKey) return;
+    const group = cardMap.get(effectiveFocusedKey);
+    if (!group) return;
+    const obj = group.newest.obj_id ? objs[group.newest.obj_id] : undefined;
+    const stats = obj ? photometrySummary(obj.photometry) : null;
+    playLightCurveChime(stats, Boolean(group.newest.gcn));
+  }, [richMode, sonifyEnabled, effectiveFocusedKey, cardMap, objs]);
+
+  // Implicit dwell-time feedback: lingering >= 4s on a classified source feeds For you.
+  useEffect(() => {
+    if (!richMode || !onDwellClass || !effectiveFocusedKey) return undefined;
+    if (dwelledKeysRef.current.has(effectiveFocusedKey)) return undefined;
+    const group = cardMap.get(effectiveFocusedKey);
+    const obj = group?.newest.obj_id ? objs[group.newest.obj_id] : undefined;
+    const cls = obj?.classification?.name;
+    if (!cls) return undefined;
+    const timer = window.setTimeout(() => {
+      dwelledKeysRef.current.add(effectiveFocusedKey);
+      onDwellClass(cls);
+    }, 4000);
+    return () => window.clearTimeout(timer);
+  }, [richMode, onDwellClass, effectiveFocusedKey, cardMap, objs]);
 
   useEffect(() => {
     fetchRef.current = onFetchNextPage;
@@ -1272,7 +1711,13 @@ export const ActivityFeed = ({
     const obj = objId ? objs[objId] : undefined;
     const isHypedCard = Boolean(richMode && (obj?.hype?.count ?? 0) > 0);
     const isGcnCard = Boolean(richMode && group.newest.gcn);
-    const isFocused = richMode && focusedKey === key;
+    const isFocused = richMode && effectiveFocusedKey === key;
+    const cardAuthor =
+      group.newest.author !== undefined ? group.newest.author : fallbackAuthor;
+    const cardWatched = Boolean(
+      (objId && watchedObjs?.has(objId)) ||
+      (group.newest.gcn?.dateobs && watchedGcns?.has(group.newest.gcn.dateobs)),
+    );
 
     const card = (
       <Paper
@@ -1298,11 +1743,7 @@ export const ActivityFeed = ({
         }}
       >
         <Post
-          author={
-            group.newest.author !== undefined
-              ? group.newest.author
-              : fallbackAuthor
-          }
+          author={cardAuthor}
           linkAuthor={linkAuthor}
           showMediaWithComments={showMediaWithComments}
           richMode={richMode}
@@ -1314,8 +1755,20 @@ export const ActivityFeed = ({
           colors={colors}
           collapsed={collapsed}
           isFavorite={Boolean(objId && favorites?.has(objId))}
+          isFollowedAuthor={Boolean(
+            cardAuthor && followedAuthors?.has(cardAuthor.id),
+          )}
+          isWatched={cardWatched}
           onToggleFavorite={onToggleFavorite}
           onToggleHype={onToggleHype}
+          onToggleReaction={onToggleReaction}
+          onQuickComment={onQuickComment}
+          onToggleFollowAuthor={onToggleFollowAuthor}
+          onToggleWatchObj={onToggleWatchObj}
+          onToggleWatchGcn={onToggleWatchGcn}
+          onMuteClass={onMuteClass}
+          onMuteAuthor={onMuteAuthor}
+          onHideObj={onHideObj}
           hypeRemaining={hypeRemaining}
           hypeLimit={hypeLimit}
           onMuteOrigin={onMuteOrigin}
@@ -1330,6 +1783,42 @@ export const ActivityFeed = ({
         key={key}
         ref={registerCardRef(key)}
         data-card-key={key}
+        onPointerDown={
+          reelsMode
+            ? (event) => {
+                swipeStartRef.current = {
+                  x: event.clientX,
+                  y: event.clientY,
+                };
+              }
+            : undefined
+        }
+        onPointerUp={
+          reelsMode
+            ? (event) => {
+                const start = swipeStartRef.current;
+                swipeStartRef.current = null;
+                if (!start) return;
+                const dx = event.clientX - start.x;
+                const dy = event.clientY - start.y;
+                if (Math.abs(dx) < 70 || Math.abs(dx) < Math.abs(dy) * 1.4)
+                  return;
+                if (dx > 0 && objId && onToggleFavorite) {
+                  onToggleFavorite(objId, Boolean(favorites?.has(objId)));
+                } else if (dx < 0) {
+                  const curIdx = cardOrder.indexOf(key);
+                  const nextKey =
+                    cardOrder[Math.min(curIdx + 1, cardOrder.length - 1)];
+                  if (nextKey) {
+                    setFocusedKey(nextKey);
+                    cardNodesRef.current
+                      .get(nextKey)
+                      ?.scrollIntoView({ behavior: "smooth", block: "center" });
+                  }
+                }
+              }
+            : undefined
+        }
         sx={
           reelsMode
             ? {
