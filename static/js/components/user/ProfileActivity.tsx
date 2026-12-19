@@ -1,4 +1,11 @@
-import { Fragment, useEffect, useMemo, useRef, useState } from "react";
+import {
+  Fragment,
+  ReactNode,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { Link as RouterLink } from "react-router-dom";
 
 import dayjs from "dayjs";
@@ -11,11 +18,15 @@ import ButtonBase from "@mui/material/ButtonBase";
 import Chip from "@mui/material/Chip";
 import Divider from "@mui/material/Divider";
 import IconButton from "@mui/material/IconButton";
+import LinearProgress from "@mui/material/LinearProgress";
 import Link from "@mui/material/Link";
 import Tooltip from "@mui/material/Tooltip";
 import Typography from "@mui/material/Typography";
+import LocalFireDepartmentIcon from "@mui/icons-material/LocalFireDepartment";
+import LocalFireDepartmentOutlinedIcon from "@mui/icons-material/LocalFireDepartmentOutlined";
 import VisibilityIcon from "@mui/icons-material/Visibility";
 import VisibilityOffIcon from "@mui/icons-material/VisibilityOff";
+import VisibilityOffOutlinedIcon from "@mui/icons-material/VisibilityOffOutlined";
 
 import Button from "../Button";
 import Paper from "../Paper";
@@ -328,24 +339,35 @@ const Tags = ({ items }: { items: ActivityItem[] }) => {
 interface PostProps {
   author: ActivityAuthor | null;
   linkAuthor?: boolean;
+  showMediaWithComments?: boolean;
   group: ActivityGroup;
   obj: ActivityObj | undefined;
   colors: Record<string, string>;
   collapsed: boolean;
+  onToggleHype?: ((objId: string, currentlyHyped: boolean) => void) | undefined;
+  hypeRemaining?: number | undefined;
+  hypeLimit?: number | undefined;
+  onMuteOrigin?: ((origin: string) => void) | undefined;
 }
 
 const Post = ({
   author,
   linkAuthor = false,
+  showMediaWithComments = false,
   group,
   obj,
   colors,
   collapsed,
+  onToggleHype,
+  hypeRemaining,
+  hypeLimit,
+  onMuteOrigin,
 }: PostProps) => {
   const { newest } = group;
   const objId = newest.obj_id;
   const time = localTime(newest.created_at);
   const comments = group.items.filter((item) => item.kind === "comments");
+  const nonComments = group.items.filter((item) => item.kind !== "comments");
   const savedTo = [
     ...new Map(
       group.items
@@ -356,6 +378,18 @@ const Post = ({
   const authorName = author
     ? getUserRealName(author.first_name, author.last_name) || author.username
     : "System";
+  const hype = obj?.hype;
+  const hyped = Boolean(hype?.hyped_by_me);
+  const hypeCount = hype?.count ?? 0;
+  const annotationOrigin =
+    newest.kind === "annotations" && newest.detail ? newest.detail : null;
+  const hypeTooltip = hyped
+    ? "Remove hype to reclaim your weekly slot"
+    : hypeRemaining !== undefined && hypeLimit !== undefined
+      ? hypeRemaining > 0
+        ? `Hype this source (${hypeRemaining}/${hypeLimit} left this week)`
+        : `Weekly hype limit reached (0/${hypeLimit} left)`
+      : "Hype this source";
 
   return (
     <Box data-testid="activityPost">
@@ -385,7 +419,7 @@ const Post = ({
             S
           </Avatar>
         )}
-        <Box sx={{ minWidth: 0 }}>
+        <Box sx={{ minWidth: 0, flexGrow: 1 }}>
           <Typography variant="body2">
             {author && linkAuthor ? (
               <Link
@@ -442,16 +476,286 @@ const Post = ({
             )}
           </Box>
         </Box>
+        <Box
+          sx={{
+            display: "flex",
+            alignItems: "center",
+            gap: 0.5,
+            flexShrink: 0,
+          }}
+        >
+          {onMuteOrigin && annotationOrigin && (
+            <Tooltip title={`Hide "${annotationOrigin}" annotations`}>
+              <IconButton
+                size="small"
+                aria-label={`Hide ${annotationOrigin} annotations`}
+                data-testid={`muteOrigin_${annotationOrigin}`}
+                onClick={() => onMuteOrigin(annotationOrigin)}
+                sx={{ color: "text.secondary" }}
+              >
+                <VisibilityOffOutlinedIcon fontSize="small" />
+              </IconButton>
+            </Tooltip>
+          )}
+          {onToggleHype && objId && (
+            <Tooltip title={hypeTooltip}>
+              <span>
+                <ButtonBase
+                  data-testid={`hypeButton_${objId}`}
+                  aria-label={
+                    hyped ? `Remove hype on ${objId}` : `Hype ${objId}`
+                  }
+                  disabled={!hyped && hypeRemaining === 0}
+                  onClick={() => onToggleHype(objId, hyped)}
+                  sx={{
+                    display: "inline-flex",
+                    alignItems: "center",
+                    gap: 0.5,
+                    px: 1,
+                    py: 0.375,
+                    borderRadius: 999,
+                    border: 1,
+                    borderColor: hyped ? "warning.main" : "divider",
+                    color: hyped ? "warning.main" : "text.secondary",
+                    bgcolor: hyped ? "action.selected" : "transparent",
+                    fontSize: "0.75rem",
+                    fontWeight: 600,
+                    opacity: !hyped && hypeRemaining === 0 ? 0.45 : 1,
+                    "&:hover": {
+                      borderColor: "warning.main",
+                      color: "warning.main",
+                    },
+                  }}
+                >
+                  {hyped ? (
+                    <LocalFireDepartmentIcon sx={{ fontSize: 16 }} />
+                  ) : (
+                    <LocalFireDepartmentOutlinedIcon sx={{ fontSize: 16 }} />
+                  )}
+                  <span>{hypeCount > 0 ? hypeCount : "Hype"}</span>
+                </ButtonBase>
+              </span>
+            </Tooltip>
+          )}
+        </Box>
       </Box>
       {!collapsed &&
         (comments.length ? (
-          <Comments items={comments} />
+          <>
+            <Comments items={comments} />
+            {showMediaWithComments && (
+              <>
+                <Tags items={nonComments} />
+                {objId && obj && (
+                  <Media objId={objId} obj={obj} colors={colors} />
+                )}
+              </>
+            )}
+          </>
         ) : (
           <>
             <Tags items={group.items} />
             {objId && obj && <Media objId={objId} obj={obj} colors={colors} />}
           </>
         ))}
+    </Box>
+  );
+};
+
+interface ActivityBurst {
+  kind: "burst";
+  groups: [ActivityGroup, ...ActivityGroup[]];
+}
+
+type DayEntry = ActivityGroup | ActivityBurst;
+
+const isBurst = (entry: DayEntry): entry is ActivityBurst =>
+  "kind" in entry && entry.kind === "burst";
+
+const burstKey = (group: ActivityGroup): string | null => {
+  if (group.items.length !== 1) return null;
+  const item = group.newest;
+  if (!item.author || !item.obj_id) return null;
+  return `${item.author.id}|${item.kind}|${item.detail ?? ""}`;
+};
+
+// Collapse >= 3 consecutive same-day posts with identical (author, kind, detail)
+// (e.g. a batch script annotating 50 sources) into one expandable summary card.
+const collapseBursts = (groups: ActivityGroup[]): DayEntry[] => {
+  const entries: DayEntry[] = [];
+  let i = 0;
+  while (i < groups.length) {
+    const head = groups[i]!;
+    const key = burstKey(head);
+    if (!key) {
+      entries.push(head);
+      i += 1;
+      continue;
+    }
+    const run: [ActivityGroup, ...ActivityGroup[]] = [head];
+    let j = i + 1;
+    while (j < groups.length) {
+      const next = groups[j]!;
+      if (burstKey(next) !== key) break;
+      run.push(next);
+      j += 1;
+    }
+    if (run.length >= 3) {
+      entries.push({ kind: "burst", groups: run });
+    } else {
+      entries.push(...run);
+    }
+    i = j;
+  }
+  return entries;
+};
+
+interface BurstCardProps {
+  burst: ActivityBurst;
+  fallbackAuthor: ActivityAuthor | null;
+  linkAuthor: boolean;
+  onMuteOrigin?: ((origin: string) => void) | undefined;
+  renderGroup: (group: ActivityGroup, index: number) => ReactNode;
+}
+
+const BurstCard = ({
+  burst,
+  fallbackAuthor,
+  linkAuthor,
+  onMuteOrigin,
+  renderGroup,
+}: BurstCardProps) => {
+  const [expanded, setExpanded] = useState(false);
+  const first = burst.groups[0].newest;
+  const author = first.author !== undefined ? first.author : fallbackAuthor;
+  const authorName = author
+    ? getUserRealName(author.first_name, author.last_name) || author.username
+    : "System";
+  const time = localTime(first.created_at);
+  const uniqueObjs = [
+    ...new Set(
+      burst.groups
+        .map((g) => g.newest.obj_id)
+        .filter((id): id is string => Boolean(id)),
+    ),
+  ];
+  const previewObjs = uniqueObjs.slice(0, 4);
+  const moreCount = uniqueObjs.length - previewObjs.length;
+  const annotationOrigin =
+    first.kind === "annotations" && first.detail ? first.detail : null;
+
+  return (
+    <Box data-testid="activityBurst">
+      <Paper>
+        <Box sx={{ display: "flex", alignItems: "center", gap: 1.5 }}>
+          {author ? (
+            <UserAvatar
+              size={40}
+              userId={linkAuthor ? author.id : null}
+              firstName={author.first_name}
+              lastName={author.last_name}
+              username={author.username}
+              gravatarUrl={author.gravatar_url}
+              isBot={author.is_bot}
+              noTooltip={!linkAuthor}
+            />
+          ) : (
+            <Avatar sx={{ width: 40, height: 40 }}>S</Avatar>
+          )}
+          <Box sx={{ minWidth: 0, flexGrow: 1 }}>
+            <Typography variant="body2">
+              {author && linkAuthor ? (
+                <Link
+                  component={RouterLink}
+                  to={`/user/${author.id}`}
+                  sx={{ fontWeight: 600 }}
+                >
+                  {authorName}
+                </Link>
+              ) : (
+                <Box component="span" sx={{ fontWeight: 600 }}>
+                  {authorName}
+                </Box>
+              )}{" "}
+              {ACTIVITY_VERBS[first.kind]} {burst.groups.length} sources
+            </Typography>
+            <Box
+              sx={{
+                display: "flex",
+                alignItems: "center",
+                flexWrap: "wrap",
+                gap: 0.75,
+                mt: 0.25,
+              }}
+            >
+              <Tooltip title={time.format("YYYY-MM-DD HH:mm")}>
+                <Typography variant="caption" color="textSecondary">
+                  {time.fromNow()}
+                </Typography>
+              </Tooltip>
+              {first.detail && (
+                <Chip size="small" variant="outlined" label={first.detail} />
+              )}
+              <Link
+                component="button"
+                variant="caption"
+                underline="hover"
+                onClick={() => setExpanded((prev) => !prev)}
+              >
+                {expanded ? "Collapse" : `Show all ${burst.groups.length}`}
+              </Link>
+            </Box>
+            {!expanded && previewObjs.length > 0 && (
+              <Typography
+                variant="caption"
+                color="textSecondary"
+                sx={{ display: "block", mt: 0.5 }}
+              >
+                {previewObjs.map((objId, idx) => (
+                  <Fragment key={objId}>
+                    {idx > 0 && ", "}
+                    <Link
+                      component={RouterLink}
+                      to={`/source/${objId}`}
+                      sx={{ fontWeight: 600 }}
+                    >
+                      {objId}
+                    </Link>
+                  </Fragment>
+                ))}
+                {moreCount > 0 && ` and ${moreCount} more`}
+              </Typography>
+            )}
+          </Box>
+          {onMuteOrigin && annotationOrigin && (
+            <Tooltip title={`Hide "${annotationOrigin}" annotations`}>
+              <IconButton
+                size="small"
+                aria-label={`Hide ${annotationOrigin} annotations`}
+                onClick={() => onMuteOrigin(annotationOrigin)}
+                sx={{ color: "text.secondary" }}
+              >
+                <VisibilityOffOutlinedIcon fontSize="small" />
+              </IconButton>
+            </Tooltip>
+          )}
+        </Box>
+      </Paper>
+      {expanded && (
+        <Box
+          sx={{
+            display: "flex",
+            flexDirection: "column",
+            gap: 1,
+            mt: 1,
+            pl: 2,
+            borderLeft: 2,
+            borderColor: "divider",
+          }}
+        >
+          {burst.groups.map((g, idx) => renderGroup(g, idx))}
+        </Box>
+      )}
     </Box>
   );
 };
@@ -467,26 +771,40 @@ interface ActivityFeedProps {
   pages: ActivityFeedPage[] | undefined;
   fallbackAuthor?: ActivityAuthor | null;
   linkAuthor?: boolean;
+  showMediaWithComments?: boolean;
+  collapseBurstRuns?: boolean;
   ranked?: boolean;
   collapsed: boolean;
+  isFetching?: boolean;
   hasNextPage: boolean;
   isFetchingNextPage: boolean;
   onFetchNextPage: () => void;
   autoLoad?: boolean;
   emptyMessage?: string | null;
+  onToggleHype?: ((objId: string, currentlyHyped: boolean) => void) | undefined;
+  hypeRemaining?: number | undefined;
+  hypeLimit?: number | undefined;
+  onMuteOrigin?: ((origin: string) => void) | undefined;
 }
 
 export const ActivityFeed = ({
   pages,
   fallbackAuthor = null,
   linkAuthor = false,
+  showMediaWithComments = false,
+  collapseBurstRuns = false,
   ranked = false,
   collapsed,
+  isFetching = false,
   hasNextPage,
   isFetchingNextPage,
   onFetchNextPage,
   autoLoad = false,
   emptyMessage = null,
+  onToggleHype,
+  hypeRemaining,
+  hypeLimit,
+  onMuteOrigin,
 }: ActivityFeedProps) => {
   const flatItems = useMemo(
     () => (pages ?? []).flatMap((page) => page.items),
@@ -528,12 +846,19 @@ export const ActivityFeed = ({
     );
   }
 
+  const refreshing = isFetching && !isFetchingNextPage;
+
   if (!flatItems.length) {
-    return emptyMessage ? (
-      <Typography variant="body2" color="textSecondary" sx={{ px: 1 }}>
-        {emptyMessage}
-      </Typography>
-    ) : null;
+    return (
+      <Box sx={{ display: "flex", flexDirection: "column", gap: 1 }}>
+        {refreshing && <LinearProgress sx={{ borderRadius: 1 }} />}
+        {emptyMessage && (
+          <Typography variant="body2" color="textSecondary" sx={{ px: 1 }}>
+            {emptyMessage}
+          </Typography>
+        )}
+      </Box>
+    );
   }
 
   const objs = Object.assign({}, ...pages.map((page) => page.objs));
@@ -549,32 +874,64 @@ export const ActivityFeed = ({
             : fallbackAuthor
         }
         linkAuthor={linkAuthor}
+        showMediaWithComments={showMediaWithComments}
         group={group}
         obj={group.newest.obj_id ? objs[group.newest.obj_id] : undefined}
         colors={colors}
         collapsed={collapsed}
+        onToggleHype={onToggleHype}
+        hypeRemaining={hypeRemaining}
+        hypeLimit={hypeLimit}
+        onMuteOrigin={onMuteOrigin}
       />
     </Paper>
   );
 
   return (
-    <Box sx={{ display: "flex", flexDirection: "column", gap: 1 }}>
+    <Box
+      sx={{
+        display: "flex",
+        flexDirection: "column",
+        gap: 1,
+        opacity: refreshing ? 0.55 : 1,
+        transition: "opacity 0.15s ease",
+      }}
+    >
+      {refreshing && <LinearProgress sx={{ borderRadius: 1 }} />}
       {ranked
         ? flatItems.map((item, index) =>
             renderPost({ newest: item, items: [item] }, index),
           )
-        : days.map(({ day, groups }) => (
-            <Box key={day}>
-              <Divider sx={{ mb: 1 }}>
-                <Typography variant="caption" color="textSecondary">
-                  {dayLabel(day)}
-                </Typography>
-              </Divider>
-              <Box sx={{ display: "flex", flexDirection: "column", gap: 1 }}>
-                {groups.map(renderPost)}
+        : days.map(({ day, groups }) => {
+            const entries: DayEntry[] = collapseBurstRuns
+              ? collapseBursts(groups)
+              : groups;
+            return (
+              <Box key={day}>
+                <Divider sx={{ mb: 1 }}>
+                  <Typography variant="caption" color="textSecondary">
+                    {dayLabel(day)}
+                  </Typography>
+                </Divider>
+                <Box sx={{ display: "flex", flexDirection: "column", gap: 1 }}>
+                  {entries.map((entry, index) =>
+                    isBurst(entry) ? (
+                      <BurstCard
+                        key={`burst-${entry.groups[0].newest.created_at}-${index}`}
+                        burst={entry}
+                        fallbackAuthor={fallbackAuthor}
+                        linkAuthor={linkAuthor}
+                        onMuteOrigin={onMuteOrigin}
+                        renderGroup={renderPost}
+                      />
+                    ) : (
+                      renderPost(entry, index)
+                    ),
+                  )}
+                </Box>
               </Box>
-            </Box>
-          ))}
+            );
+          })}
       {hasNextPage && (
         <Box
           ref={sentinelRef}

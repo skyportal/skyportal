@@ -1,0 +1,43 @@
+"""Add source_hypes table
+
+Revision ID: e7b4c2d9a103
+Revises: d5a2008c9117
+Create Date: 2026-12-18 19:52:00.000000
+
+"""
+
+import sqlalchemy as sa
+
+from alembic import op
+
+# revision identifiers, used by Alembic.
+revision = "e7b4c2d9a103"
+down_revision = "d5a2008c9117"
+branch_labels = None
+depends_on = None
+
+
+def upgrade():
+    op.create_table(
+        "source_hypes",
+        sa.Column("id", sa.Integer(), autoincrement=True, nullable=False),
+        sa.Column("created_at", sa.DateTime(), nullable=False),
+        sa.Column("modified", sa.DateTime(), nullable=False),
+        sa.Column("obj_id", sa.String(), nullable=False),
+        sa.Column("user_id", sa.Integer(), nullable=False),
+        sa.ForeignKeyConstraint(["obj_id"], ["objs.id"], ondelete="CASCADE"),
+        sa.ForeignKeyConstraint(["user_id"], ["users.id"], ondelete="CASCADE"),
+        sa.PrimaryKeyConstraint("id"),
+        sa.UniqueConstraint("obj_id", "user_id", name="source_hypes_obj_user_uniq"),
+    )
+    for column in ("created_at", "obj_id", "user_id"):
+        op.create_index(
+            op.f(f"ix_source_hypes_{column}"),
+            "source_hypes",
+            [column],
+            unique=False,
+        )
+
+
+def downgrade():
+    op.drop_table("source_hypes")

@@ -74,9 +74,15 @@ export interface ActivityItem {
   reason?: string | null;
 }
 
+export interface ActivityHype {
+  count: number;
+  hyped_by_me: boolean;
+}
+
 export interface ActivityObj {
   thumbnails: ActivityThumbnail[];
   photometry: [number, number, string][];
+  hype?: ActivityHype;
 }
 
 /** A user's contributions, limited to what the requester may see. */

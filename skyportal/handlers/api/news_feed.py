@@ -14,26 +14,35 @@ from sqlalchemy.orm import load_only, selectinload
 from baselayer.app.access import auth_or_token
 
 from ...models import (
+    HYPE_WINDOW_DAYS,
+    Allocation,
     Annotation,
     Classification,
     Comment,
     FollowupRequest,
+    Group,
+    GroupUser,
     Listing,
     ObjTag,
     Photometry,
     Source,
+    SourceHype,
     SourceInterest,
     SourceView,
     Spectrum,
+    SummaryEmbedding,
     Topic,
     TopicSource,
     TopicSubscription,
     User,
     basic_user_display_info,
 )
+from ...models.summary_embedding import Vector
 from ...utils.data_access import team_scoped_group_ids
+from ...utils.embedding_store import vector_literal
 from ...utils.parse import get_list_typed
 from ..base import BaseHandler
+from .source_hype import hype_summary_for_objs, user_hype_budget
 from .user import (
     ACTIVITY,
     ACTIVITY_PAGE,
@@ -456,24 +465,53 @@ ACTIVITY_FEED_LOADERS = {
             Spectrum.obj_id,
             Spectrum.created_at,
             Spectrum.owner_id,
+            Spectrum.instrument_id,
         ),
         selectinload(Spectrum.owner),
+        selectinload(Spectrum.instrument),
     ],
     FollowupRequest: [
         load_only(
             FollowupRequest.obj_id,
             FollowupRequest.created_at,
             FollowupRequest.requester_id,
+            FollowupRequest.allocation_id,
             FollowupRequest.status,
         ),
         selectinload(FollowupRequest.requester),
+        selectinload(FollowupRequest.allocation).selectinload(Allocation.instrument),
     ],
 }
+
+
+def _activity_detail(name, row, fallback):
+    if name == "spectra":
+        return row.instrument.name if row.instrument else None
+    if name == "followup_requests":
+        inst = (
+            row.allocation.instrument.name
+            if row.allocation and row.allocation.instrument
+            else None
+        )
+        if inst and row.status:
+            return f"{inst} · {row.status}"
+        return inst or row.status
+    return fallback(row)
+
+
+def _parse_vector(raw):
+    if raw is None:
+        return None
+    if isinstance(raw, str):
+        text = raw.strip().strip("[]")
+        return [float(x) for x in text.split(",")] if text else None
+    return [float(x) for x in raw]
 
 
 FOR_YOU_CANDIDATES_PER_KIND = 60
 FOR_YOU_MAX_RESULTS = 300
 FOR_YOU_HALF_LIFE_HOURS = 24.0
+FOR_YOU_BURST_THRESHOLD = 8
 FOR_YOU_KIND_WEIGHTS = {
     "spectra": 1.6,
     "classifications": 1.5,
@@ -511,6 +549,54 @@ def _decode_rank_cursor(raw):
     return offset, datetime.fromisoformat(ts_str).replace(tzinfo=None)
 
 
+async def _embedding_similarity_for_user(session, taste_obj_ids, candidate_obj_ids):
+    """Cosine similarity between candidates and the centroid of ``taste_obj_ids``."""
+    if not taste_obj_ids or not candidate_obj_ids:
+        return {}
+    emb = SummaryEmbedding.c
+    try:
+        async with session.begin_nested():
+            rows = (
+                await session.execute(
+                    sa.select(emb.model, emb.embedding)
+                    .where(emb.obj_id.in_(list(taste_obj_ids)[:25]))
+                    .limit(25)
+                )
+            ).all()
+            if not rows:
+                return {}
+            by_model = defaultdict(list)
+            for model_name, raw_vec in rows:
+                vec = _parse_vector(raw_vec)
+                if vec:
+                    by_model[model_name].append(vec)
+            if not by_model:
+                return {}
+            best_model, vecs = max(by_model.items(), key=lambda pair: len(pair[1]))
+            dim = len(vecs[0])
+            vecs = [v for v in vecs if len(v) == dim]
+            if not vecs:
+                return {}
+            centroid = [sum(col) / len(vecs) for col in zip(*vecs)]
+            target = sa.cast(vector_literal(centroid), Vector())
+            distance = emb.embedding.op("<=>", return_type=sa.Float)(target)
+            sim_rows = (
+                await session.execute(
+                    sa.select(emb.obj_id, (1 - distance).label("sim")).where(
+                        emb.model == best_model,
+                        emb.obj_id.in_(candidate_obj_ids),
+                    )
+                )
+            ).all()
+            return {
+                obj_id: float(sim)
+                for obj_id, sim in sim_rows
+                if sim is not None and math.isfinite(sim)
+            }
+    except Exception:
+        return {}
+
+
 async def _rank_for_you(session, viewer, me, ranked_items, max_select, now):
     """Score candidate activity items for `me` and diversity-rerank them."""
     if not ranked_items:
@@ -524,8 +610,13 @@ async def _rank_for_you(session, viewer, me, ranked_items, max_select, now):
     classes_by_obj = defaultdict(set)
     my_recent_objs = set()
     my_classes = set()
+    my_hyped_objs = set()
+    hype_counts = {}
     viewers_by_obj = {}
     my_last_view = {}
+    small_group_by_obj = {}
+    collaborator_counts = defaultdict(int)
+    embedding_sim = {}
 
     if candidate_obj_ids:
         favorite_objs = set(
@@ -546,6 +637,32 @@ async def _rank_for_you(session, viewer, me, ranked_items, max_select, now):
                         SourceInterest.user_id == me.id,
                         SourceInterest.obj_id.in_(candidate_obj_ids),
                     )
+                )
+            ).all()
+        )
+
+        # Recent hypes on candidates + caller's own hyped sources for taste profile.
+        hype_since = now - timedelta(days=HYPE_WINDOW_DAYS)
+        hype_rows = (
+            await session.execute(
+                sa.select(SourceHype.obj_id, func.count(SourceHype.id))
+                .where(
+                    SourceHype.obj_id.in_(candidate_obj_ids),
+                    SourceHype.created_at > hype_since,
+                    SourceHype.created_at <= now,
+                )
+                .group_by(SourceHype.obj_id)
+            )
+        ).all()
+        hype_counts = dict(hype_rows)
+
+        my_hyped_objs = set(
+            (
+                await session.scalars(
+                    sa.select(SourceHype.obj_id)
+                    .where(SourceHype.user_id == me.id)
+                    .order_by(desc(SourceHype.created_at))
+                    .limit(20)
                 )
             ).all()
         )
@@ -670,14 +787,101 @@ async def _rank_for_you(session, viewer, me, ranked_items, max_select, now):
         ).all()
         my_last_view = dict(my_view_rows)
 
+        # Group-size-weighted affinity (IDF-style): smaller working groups carry
+        # stronger signal than huge sitewide groups.
+        my_groups = [
+            g
+            for g in me.accessible_groups
+            if not getattr(g, "single_user_group", False)
+        ]
+        if my_groups:
+            my_group_names = {g.id: g.name for g in my_groups}
+            member_counts = dict(
+                (
+                    await session.execute(
+                        sa.select(GroupUser.group_id, func.count(GroupUser.user_id))
+                        .where(GroupUser.group_id.in_(my_group_names))
+                        .group_by(GroupUser.group_id)
+                    )
+                ).all()
+            )
+            # Exclude sitewide-scale groups (>100 members) from group-affinity boost.
+            focused_groups = {
+                gid: count for gid, count in member_counts.items() if count <= 100
+            }
+            if focused_groups:
+                src_group_rows = (
+                    await session.execute(
+                        sa.select(Source.obj_id, Source.group_id).where(
+                            Source.obj_id.in_(candidate_obj_ids),
+                            Source.group_id.in_(focused_groups),
+                            Source.active.is_(True),
+                        )
+                    )
+                ).all()
+                for obj_id, gid in src_group_rows:
+                    size = focused_groups[gid]
+                    weight = 1.5 / math.log2(max(size, 2) + 1)
+                    prev = small_group_by_obj.get(obj_id)
+                    if prev is None or weight > prev[0]:
+                        small_group_by_obj[obj_id] = (
+                            weight,
+                            size,
+                            my_group_names[gid],
+                        )
+
+        # Collaborator affinity: authors whose sources `me` recently viewed/worked on.
+        month_ago = now - timedelta(days=30)
+        my_viewed_recently = set(
+            (
+                await session.scalars(
+                    sa.select(SourceView.obj_id)
+                    .where(
+                        SourceView.username_or_token_id == me.username,
+                        SourceView.is_token.is_(False),
+                        SourceView.created_at > month_ago,
+                        SourceView.created_at <= now,
+                    )
+                    .order_by(desc(SourceView.created_at))
+                    .limit(100)
+                )
+            ).all()
+        )
+        engaged_objs = my_recent_objs | my_viewed_recently | my_hyped_objs
+        if engaged_objs:
+            co_authors = (
+                await session.scalars(
+                    sa.select(Comment.author_id).where(
+                        Comment.obj_id.in_(engaged_objs),
+                        Comment.author_id != me.id,
+                        Comment.bot.is_(False),
+                        Comment.channel.is_(None),
+                    )
+                )
+            ).all()
+            for uid in co_authors:
+                collaborator_counts[uid] += 1
+
+        # Optional semantic taste similarity via pgvector SummaryEmbedding.
+        taste_objs = favorite_objs | interest_objs | my_hyped_objs | my_recent_objs
+        embedding_sim = await _embedding_similarity_for_user(
+            session, taste_objs, candidate_obj_ids
+        )
+
     actors_by_obj = defaultdict(set)
+    kinds_by_obj = defaultdict(set)
+    burst_counts = defaultdict(int)
     for _, item in ranked_items:
         obj_id = item["obj_id"]
         author = item["author"]
+        if obj_id:
+            kinds_by_obj[obj_id].add(item["kind"])
         if obj_id and author:
             actors_by_obj[obj_id].add(author["id"])
             if author["id"] == me.id:
                 my_recent_objs.add(obj_id)
+        if author:
+            burst_counts[(author["id"], item["kind"])] += 1
 
     scored = []
     for key, item in ranked_items:
@@ -686,6 +890,17 @@ async def _rank_for_you(session, viewer, me, ranked_items, max_select, now):
         author_id = item["author"]["id"] if item["author"] else None
         reasons = []
         bonus = 0.0
+
+        recent_viewers = viewers_by_obj.get(obj_id, 0)
+        hype_count = hype_counts.get(obj_id, 0)
+        if hype_count > 0:
+            # Underdog multiplier (YouTube Hype style): overlooked sources with
+            # few views get an extra lift when someone spends a weekly hype.
+            underdog = 1.5 if recent_viewers <= 3 else 1.0
+            hype_boost = 3.5 * math.log1p(hype_count) * underdog
+            bonus += hype_boost
+            noun = "person" if hype_count == 1 else "people"
+            reasons.append((hype_boost, f"Hyped by {hype_count} {noun}"))
 
         if obj_id in interest_objs:
             bonus += 3.0
@@ -715,13 +930,29 @@ async def _rank_for_you(session, viewer, me, ranked_items, max_select, now):
             bonus += 1.0
             reasons.append((1.0, f"Matches {cls_name}"))
 
+        sim = embedding_sim.get(obj_id)
+        if sim is not None and sim >= 0.55 and obj_id not in favorite_objs:
+            sim_boost = 2.0 * (sim - 0.4)
+            bonus += sim_boost
+            reasons.append((sim_boost, "Similar to your recent sources"))
+
+        group_affinity = small_group_by_obj.get(obj_id)
+        if group_affinity is not None:
+            g_weight, g_size, g_name = group_affinity
+            bonus += g_weight
+            if g_size <= 25:
+                reasons.append((g_weight, f"In {g_name}"))
+
+        if author_id is not None and collaborator_counts.get(author_id, 0) > 0:
+            collab_boost = min(0.4 * math.log1p(collaborator_counts[author_id]), 1.2)
+            bonus += collab_boost
+
         distinct_actors = len(actors_by_obj.get(obj_id, ()))
         if distinct_actors >= 2:
             actor_boost = 0.8 * math.log1p(distinct_actors - 1)
             bonus += actor_boost
             reasons.append((actor_boost, f"{distinct_actors} people active"))
 
-        recent_viewers = viewers_by_obj.get(obj_id, 0)
         if recent_viewers >= 3:
             view_boost = 0.5 * math.log1p(recent_viewers)
             bonus += view_boost
@@ -730,19 +961,26 @@ async def _rank_for_you(session, viewer, me, ranked_items, max_select, now):
         age_hours = max((now - created_at).total_seconds() / 3600.0, 0.0)
         decay = max(2.0 ** (-age_hours / FOR_YOU_HALF_LIFE_HOURS), 0.05)
         self_factor = 0.6 if author_id == me.id else 1.0
+        burst = burst_counts.get((author_id, kind), 1) if author_id is not None else 1
+        burst_factor = (
+            1.0 / math.log2(burst) if burst >= FOR_YOU_BURST_THRESHOLD else 1.0
+        )
         base_score = (
             (FOR_YOU_KIND_WEIGHTS.get(kind, 1.0) + bonus)
             * decay
             * seen_factor
             * self_factor
+            * burst_factor
         )
         top_reason = max(reasons, key=lambda r: r[0])[1] if reasons else None
         scored.append((base_score, key, {**item, "reason": top_reason}))
 
-    # Greedy diversity rerank so one busy source or user doesn't crowd the top.
+    # Greedy diversity rerank: penalize repeated sources strongly and cap
+    # per-author dominance both globally and within the recent 5-card window.
     remaining = list(scored)
     selected = []
     obj_counts = defaultdict(int)
+    author_counts = defaultdict(int)
     recent_authors = []
     target = min(len(remaining), max_select, FOR_YOU_MAX_RESULTS)
     while len(selected) < target:
@@ -751,9 +989,10 @@ async def _rank_for_you(session, viewer, me, ranked_items, max_select, now):
         for idx, (base_score, key, item) in enumerate(remaining):
             obj_id = item["obj_id"]
             author_id = item["author"]["id"] if item["author"] else None
-            obj_penalty = 0.35 ** obj_counts[obj_id] if obj_id else 1.0
+            obj_penalty = 0.2 ** obj_counts[obj_id] if obj_id else 1.0
             author_penalty = (
-                0.75 ** recent_authors.count(author_id)
+                (0.65 ** author_counts[author_id])
+                * (0.6 ** recent_authors.count(author_id))
                 if author_id is not None
                 else 1.0
             )
@@ -766,7 +1005,9 @@ async def _rank_for_you(session, viewer, me, ranked_items, max_select, now):
         if chosen["obj_id"]:
             obj_counts[chosen["obj_id"]] += 1
         if chosen["author"]:
-            recent_authors.append(chosen["author"]["id"])
+            uid = chosen["author"]["id"]
+            author_counts[uid] += 1
+            recent_authors.append(uid)
             if len(recent_authors) > 5:
                 recent_authors.pop(0)
 
@@ -810,6 +1051,11 @@ class NewsFeedActivityHandler(BaseHandler):
               type: string
             description: Only list this kind of activity.
           - in: query
+            name: kinds
+            schema:
+              type: string
+            description: Comma-separated activity kinds to include.
+          - in: query
             name: teamID
             schema:
               type: integer
@@ -824,6 +1070,31 @@ class NewsFeedActivityHandler(BaseHandler):
             schema:
               type: boolean
             description: Include bot, ML, and automated activity (default false).
+          - in: query
+            name: includeCommentsFromBots
+            schema:
+              type: boolean
+            description: Include bot comments posted via API tokens or bot accounts.
+          - in: query
+            name: includeAutomaticSaves
+            schema:
+              type: boolean
+            description: Include sources saved by TNS, filter auto-save or bots.
+          - in: query
+            name: includeAutomaticUploads
+            schema:
+              type: boolean
+            description: Include spectra uploaded by TNS or bots.
+          - in: query
+            name: hypedOnly
+            schema:
+              type: boolean
+            description: Only include activity on sources hyped within the last 30 days.
+          - in: query
+            name: mutedOrigins
+            schema:
+              type: string
+            description: Comma-separated annotation origins to hide.
         responses:
           200:
             content:
@@ -863,6 +1134,17 @@ class NewsFeedActivityHandler(BaseHandler):
         if kind is not None and kind not in ACTIVITY:
             return self.error(f"kind must be one of {', '.join(ACTIVITY)}.")
 
+        kinds_arg = self.get_query_argument("kinds", None)
+        if kinds_arg is not None:
+            requested_kinds = [k.strip() for k in kinds_arg.split(",") if k.strip()]
+            invalid = [k for k in requested_kinds if k not in ACTIVITY]
+            if invalid:
+                return self.error(f"kinds must be drawn from {', '.join(ACTIVITY)}.")
+        elif kind is not None:
+            requested_kinds = [kind]
+        else:
+            requested_kinds = list(ACTIVITY)
+
         team_id_arg = self.get_query_argument("teamID", None)
         team_id = None
         if team_id_arg not in (None, ""):
@@ -883,13 +1165,43 @@ class NewsFeedActivityHandler(BaseHandler):
             except ValueError as e:
                 return self.error(str(e))
 
-        include_bots = self.get_query_argument("includeBots", "false").lower() in (
-            "true",
-            "1",
+        def _bool_arg(name):
+            return self.get_query_argument(name, "false").lower() in ("true", "1")
+
+        include_bots = _bool_arg("includeBots")
+        include_bot_comments = _bool_arg("includeCommentsFromBots")
+        include_auto_saves = _bool_arg("includeAutomaticSaves")
+        include_auto_uploads = _bool_arg("includeAutomaticUploads")
+        hyped_only = _bool_arg("hypedOnly")
+
+        muted_origins_arg = self.get_query_argument("mutedOrigins", None)
+        muted_origins = (
+            [o.strip() for o in muted_origins_arg.split(",") if o.strip()]
+            if muted_origins_arg
+            else []
         )
+
+        # Build per-kind author filter ("all" | "human" | "automatic"), mirroring
+        # the front-page NewsFeed widget: ticking an automatic checkbox on its own
+        # shows automatic items for that kind even if the main kind is unchecked.
+        kind_author_mode = {}
+        for k in requested_kinds:
+            kind_author_mode[k] = "all" if include_bots else "human"
+        for k, flag in (
+            ("comments", include_bot_comments),
+            ("sources_saved", include_auto_saves),
+            ("spectra", include_auto_uploads),
+        ):
+            if flag:
+                if k in kind_author_mode:
+                    kind_author_mode[k] = "all"
+                else:
+                    kind_author_mode[k] = "automatic"
 
         async with self.AsyncSession() as session:
             viewer = session.user_or_token
+            me_id = self.associated_user_object.id
+            hype_budget = await user_hype_budget(session, me_id)
             user_accessible_group_ids = [
                 g.id for g in self.associated_user_object.accessible_groups
             ]
@@ -913,7 +1225,9 @@ class NewsFeedActivityHandler(BaseHandler):
                     gid for gid in requested_group_ids if gid in allowed
                 ]
 
-            if scoped_group_ids is not None and not scoped_group_ids:
+            if (
+                scoped_group_ids is not None and not scoped_group_ids
+            ) or not kind_author_mode:
                 return self.success(
                     data={
                         "items": [],
@@ -921,13 +1235,14 @@ class NewsFeedActivityHandler(BaseHandler):
                         "next_cursor": None,
                         "objs": {},
                         "filter_colors": {},
+                        "hype_budget": hype_budget,
                     }
                 )
 
-            kinds = list(ACTIVITY) if kind is None else [kind]
+            kinds = list(kind_author_mode)
             if mode == "latest":
                 fetch_limit = limit + 1
-            elif kind is None:
+            elif len(kinds) > 1:
                 fetch_limit = FOR_YOU_CANDIDATES_PER_KIND
             else:
                 fetch_limit = FOR_YOU_MAX_RESULTS
@@ -936,6 +1251,7 @@ class NewsFeedActivityHandler(BaseHandler):
                 if cursor is not None
                 else ranked_at or datetime.now(UTC).replace(tzinfo=None)
             )
+            hype_filter_since = anchor - timedelta(days=30)
 
             def build_stmt(name, model, column, window_days):
                 stmt = model.select(viewer).options(*ACTIVITY_FEED_LOADERS[model])
@@ -967,23 +1283,38 @@ class NewsFeedActivityHandler(BaseHandler):
                                 )
                             )
                         )
+                elif model is Annotation and muted_origins:
+                    stmt = stmt.where(Annotation.origin.notin_(muted_origins))
 
-                if not include_bots:
+                author_mode = kind_author_mode[name]
+                if author_mode != "all":
                     col = getattr(model, column)
                     if model is Comment:
-                        stmt = stmt.where(
-                            Comment.bot.is_(False),
-                            Comment.author_id.not_in(AUTOMATIC_USER_IDS),
-                        )
+                        if author_mode == "human":
+                            stmt = stmt.where(
+                                Comment.bot.is_(False),
+                                Comment.author_id.not_in(AUTOMATIC_USER_IDS),
+                            )
+                        else:
+                            stmt = stmt.where(
+                                sa.or_(
+                                    Comment.bot.is_(True),
+                                    Comment.author_id.in_(AUTOMATIC_USER_IDS),
+                                )
+                            )
                     elif model is Classification:
                         stmt = stmt.where(
                             Classification.ml.is_(False),
                             Classification.author_id.not_in(AUTOMATIC_USER_IDS),
                         )
-                    else:
+                    elif author_mode == "human":
                         stmt = stmt.where(
                             col.isnot(None),
                             col.not_in(AUTOMATIC_USER_IDS),
+                        )
+                    else:
+                        stmt = stmt.where(
+                            sa.or_(col.is_(None), col.in_(AUTOMATIC_USER_IDS))
                         )
 
                 if scoped_group_ids is not None:
@@ -998,6 +1329,15 @@ class NewsFeedActivityHandler(BaseHandler):
                                 )
                             )
                         )
+
+                if hyped_only:
+                    stmt = stmt.where(
+                        model.obj_id.in_(
+                            sa.select(SourceHype.obj_id).where(
+                                SourceHype.created_at > hype_filter_since
+                            )
+                        )
+                    )
 
                 # Keyset bound matching the (created_at, kind, id) DESC order so
                 # simultaneous bulk writes are never skipped or repeated.
@@ -1052,7 +1392,7 @@ class NewsFeedActivityHandler(BaseHandler):
                         "kind": name,
                         "created_at": row.created_at,
                         "obj_id": getattr(row, "obj_id", None),
-                        "detail": detail(row),
+                        "detail": _activity_detail(name, row, detail),
                         "author": basic_user_display_info(author)
                         if author is not None
                         else None,
@@ -1091,11 +1431,12 @@ class NewsFeedActivityHandler(BaseHandler):
                     _encode_cursor(*page[-1][0]) if has_more and page else None
                 )
 
-            objs, filter_colors = await activity_objs(
-                session,
-                viewer,
-                {item["obj_id"] for item in page_items if item["obj_id"]},
-            )
+            page_obj_ids = {item["obj_id"] for item in page_items if item["obj_id"]}
+            objs, filter_colors = await activity_objs(session, viewer, page_obj_ids)
+            hypes = await hype_summary_for_objs(session, viewer, me_id, page_obj_ids)
+            for obj_id, hype in hypes.items():
+                if obj_id in objs:
+                    objs[obj_id]["hype"] = hype
             return self.success(
                 data={
                     "items": page_items,
@@ -1103,5 +1444,6 @@ class NewsFeedActivityHandler(BaseHandler):
                     "next_cursor": next_cursor,
                     "objs": objs,
                     "filter_colors": filter_colors,
+                    "hype_budget": hype_budget,
                 }
             )

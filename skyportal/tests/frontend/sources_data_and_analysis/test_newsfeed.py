@@ -161,20 +161,38 @@ def test_news_feed_page_from_widget(
         ).first
     ).to_be_visible()
 
-    # Filtering to comments hides saves; bot comments show once bots are included.
-    page.locator('//*[@data-testid="activityKind_comments"]').click()
+    # Unchecking Sources saved hides saves; Comments from bots shows bot comments.
+    page.locator('//*[@data-testid="activityKind_sources_saved"]').click()
     expect(
         page.locator(
             f'//div[@data-testid="activityPost"][.//a[@href="/source/{obj_id_base}_0"]]'
         ).first
     ).to_be_hidden()
 
-    page.locator('//*[@data-testid="includeBotsCheckbox"]').click()
+    page.locator('//*[@data-testid="activityAuto_includeCommentsFromBots"]').click()
+    page.mouse.move(0, 0)
     expect(
         page.locator(
             f'//div[@data-testid="activityPost"][.//p[contains(text(),"comment_text_0")]]'
         ).first
     ).to_be_visible()
+
+    # Hyping a source updates the weekly budget and filters via Hyped only.
+    page.locator(f'//*[@data-testid="hypeButton_{obj_id_base}_0"]').first.click()
+    expect(page.locator('//*[@data-testid="hypeBudgetLabel"]')).to_contain_text(
+        "4 of 5 weekly hypes left"
+    )
+    page.locator('//*[@data-testid="hypedOnlyCheckbox"]').click()
+    expect(
+        page.locator(
+            f'//div[@data-testid="activityPost"][.//p[contains(text(),"comment_text_0")]]'
+        ).first
+    ).to_be_visible()
+    expect(
+        page.locator(
+            f'//div[@data-testid="activityPost"][.//p[contains(text(),"comment_text_1")]]'
+        ).first
+    ).to_be_hidden()
 
     # Switching to For you updates the URL and keeps posts visible.
     page.get_by_role("button", name="For you").click()
@@ -184,3 +202,9 @@ def test_news_feed_page_from_widget(
             f'//div[@data-testid="activityPost"][.//p[contains(text(),"comment_text_0")]]'
         ).first
     ).to_be_visible()
+
+    # Un-hype to leave the shared test user's weekly budget clean.
+    page.locator(f'//*[@data-testid="hypeButton_{obj_id_base}_0"]').first.click()
+    expect(page.locator('//*[@data-testid="hypeBudgetLabel"]')).to_contain_text(
+        "5 of 5 weekly hypes left"
+    )

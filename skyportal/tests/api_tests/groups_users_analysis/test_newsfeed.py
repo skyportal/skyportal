@@ -5,7 +5,16 @@ import sqlalchemy as sa
 from tdtax import __version__, taxonomy
 
 from skyportal.model_util import create_token, delete_token
-from skyportal.models import Comment, DBSession, Role, Source, Spectrum, User
+from skyportal.models import (
+    WEEKLY_HYPE_BUDGET,
+    Comment,
+    DBSession,
+    Role,
+    Source,
+    SourceHype,
+    Spectrum,
+    User,
+)
 from skyportal.tests import api, cfg
 from skyportal.tests.fixtures import UserFactory
 
@@ -610,3 +619,216 @@ def test_newsfeed_activity_bot_toggle(
         DBSession().commit()
         delete_token(bot_token)
         UserFactory.teardown(bot_id)
+
+
+def test_source_hype_budget_and_for_you_boost(
+    user,
+    super_admin_token,
+    view_only_token,
+    public_group,
+):
+    """Hype enforces a weekly budget, filters hypedOnly, and boosts For-you ranking."""
+    obj_ids = [str(uuid.uuid4()) for _ in range(WEEKLY_HYPE_BUDGET + 2)]
+    for obj_id in obj_ids:
+        status, data = api(
+            "POST",
+            "sources",
+            data={
+                "id": obj_id,
+                "ra": 235.22,
+                "dec": -23.33,
+                "group_ids": [public_group.id],
+            },
+            token=super_admin_token,
+        )
+        assert status == 200, data
+
+    # obj_ids[0] is older than obj_ids[-1]; hyping it should lift it ahead in For you.
+    hyped_obj = obj_ids[0]
+    unhyped_newer_obj = obj_ids[-1]
+    extra_obj = obj_ids[-2]
+
+    try:
+        status, data = api("GET", f"sources/{hyped_obj}/hype", token=view_only_token)
+        assert status == 200, data
+        assert data["data"]["count"] == 0
+        assert data["data"]["hyped_by_me"] is False
+        assert data["data"]["remaining"] == WEEKLY_HYPE_BUDGET
+
+        # Post is idempotent on the same source and spends one weekly slot.
+        for _ in range(2):
+            status, data = api(
+                "POST", f"sources/{hyped_obj}/hype", token=view_only_token
+            )
+            assert status == 200, data
+            assert data["data"]["count"] == 1
+            assert data["data"]["hyped_by_me"] is True
+            assert data["data"]["remaining"] == WEEKLY_HYPE_BUDGET - 1
+
+        # Spend the remaining weekly slots; the next distinct source must be rejected.
+        for obj_id in obj_ids[1:WEEKLY_HYPE_BUDGET]:
+            status, data = api("POST", f"sources/{obj_id}/hype", token=view_only_token)
+            assert status == 200, data
+        assert data["data"]["remaining"] == 0
+
+        status, data = api("POST", f"sources/{extra_obj}/hype", token=view_only_token)
+        assert status == 400, data
+        assert "Weekly hype limit reached" in data["message"]
+
+        # Un-hyping frees a slot so extra_obj can be hyped.
+        status, data = api(
+            "DELETE", f"sources/{obj_ids[1]}/hype", token=view_only_token
+        )
+        assert status == 200, data
+        assert data["data"]["hyped_by_me"] is False
+        assert data["data"]["remaining"] == 1
+
+        status, data = api("POST", f"sources/{extra_obj}/hype", token=view_only_token)
+        assert status == 200, data
+        assert data["data"]["remaining"] == 0
+
+        # hypedOnly includes hyped sources and excludes unhyped ones, with hype metadata.
+        status, data = api(
+            "GET",
+            "newsfeed/activity",
+            token=view_only_token,
+            params={"kind": "sources_saved", "hypedOnly": "true", "limit": 50},
+        )
+        assert status == 200, data
+        payload = data["data"]
+        returned_objs = {i["obj_id"] for i in payload["items"]}
+        assert hyped_obj in returned_objs
+        assert unhyped_newer_obj not in returned_objs
+        assert payload["objs"][hyped_obj]["hype"] == {"count": 1, "hyped_by_me": True}
+        assert payload["hype_budget"]["remaining"] == 0
+        assert payload["hype_budget"]["limit"] == WEEKLY_HYPE_BUDGET
+
+        # For-you boosts the older hyped source ahead of the newer unhyped save.
+        status, data = api(
+            "GET",
+            "newsfeed/activity",
+            token=view_only_token,
+            params={"mode": "for_you", "kind": "sources_saved", "limit": 50},
+        )
+        assert status == 200, data
+        by_obj = {
+            item["obj_id"]: (idx, item)
+            for idx, item in enumerate(data["data"]["items"])
+        }
+        assert hyped_obj in by_obj and unhyped_newer_obj in by_obj
+        assert by_obj[hyped_obj][0] < by_obj[unhyped_newer_obj][0]
+        assert by_obj[hyped_obj][1]["reason"] == "Hyped by 1 person"
+    finally:
+        DBSession().rollback()
+        DBSession().execute(sa.delete(SourceHype).where(SourceHype.user_id == user.id))
+        DBSession().commit()
+
+
+def test_newsfeed_activity_kinds_auto_and_muted_origins(
+    upload_data_token,
+    annotation_token,
+    comment_token,
+    view_only_token,
+    public_group,
+):
+    """Multi-kind selection, standalone bot checkboxes, and mutedOrigins work together."""
+    obj_id = str(uuid.uuid4())
+    status, data = api(
+        "POST",
+        "sources",
+        data={
+            "id": obj_id,
+            "ra": 235.22,
+            "dec": -23.33,
+            "group_ids": [public_group.id],
+        },
+        token=upload_data_token,
+    )
+    assert status == 200, data
+
+    human_comment = f"human_comment_{uuid.uuid4()}"
+    bot_comment = f"bot_comment_{uuid.uuid4()}"
+    for text in (human_comment, bot_comment):
+        status, data = api(
+            "POST",
+            f"sources/{obj_id}/comments",
+            data={"text": text, "group_ids": [public_group.id]},
+            token=comment_token,
+        )
+        assert status == 200, data
+    DBSession().execute(
+        sa.update(Comment).where(Comment.text == human_comment).values(bot=False)
+    )
+    DBSession().commit()
+
+    noisy_origin = f"noisy_origin_{uuid.uuid4().hex[:8]}"
+    keep_origin = f"keep_origin_{uuid.uuid4().hex[:8]}"
+    for origin in (noisy_origin, keep_origin):
+        status, data = api(
+            "POST",
+            f"sources/{obj_id}/annotations",
+            data={
+                "origin": origin,
+                "data": {"score": 0.9},
+                "group_ids": [public_group.id],
+            },
+            token=annotation_token,
+        )
+        assert status == 200, data
+
+    # Multi-kind filter returns saves and annotations, excluding comments.
+    status, data = api(
+        "GET",
+        "newsfeed/activity",
+        token=view_only_token,
+        params={"kinds": "sources_saved,annotations", "limit": 50},
+    )
+    assert status == 200, data
+    for_obj = [i for i in data["data"]["items"] if i["obj_id"] == obj_id]
+    assert {i["kind"] for i in for_obj} == {"sources_saved", "annotations"}
+
+    # Empty kinds with no auto checkboxes returns an empty stream.
+    status, data = api(
+        "GET",
+        "newsfeed/activity",
+        token=view_only_token,
+        params={"kinds": "", "limit": 50},
+    )
+    assert status == 200, data
+    assert data["data"]["items"] == []
+
+    # mutedOrigins hides annotations from the muted origin while keeping others.
+    status, data = api(
+        "GET",
+        "newsfeed/activity",
+        token=view_only_token,
+        params={
+            "kinds": "annotations",
+            "mutedOrigins": noisy_origin,
+            "limit": 50,
+        },
+    )
+    assert status == 200, data
+    origins = {i["detail"] for i in data["data"]["items"] if i["obj_id"] == obj_id}
+    assert keep_origin in origins
+    assert noisy_origin not in origins
+
+    # includeCommentsFromBots without comments checked shows bot comments only.
+    status, data = api(
+        "GET",
+        "newsfeed/activity",
+        token=view_only_token,
+        params={
+            "kinds": "sources_saved",
+            "includeCommentsFromBots": "true",
+            "limit": 50,
+        },
+    )
+    assert status == 200, data
+    comments_seen = {
+        i["detail"]
+        for i in data["data"]["items"]
+        if i["obj_id"] == obj_id and i["kind"] == "comments"
+    }
+    assert bot_comment in comments_seen
+    assert human_comment not in comments_seen

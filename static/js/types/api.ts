@@ -13874,12 +13874,24 @@ export interface paths {
                     mode?: "latest" | "for_you";
                     /** @description Only list this kind of activity. */
                     kind?: string;
+                    /** @description Comma-separated activity kinds to include. */
+                    kinds?: string;
                     /** @description Scope to groups belonging to this team. */
                     teamID?: number;
                     /** @description Comma-separated group IDs to filter by. */
                     groupIDs?: string;
                     /** @description Include bot, ML, and automated activity (default false). */
                     includeBots?: boolean;
+                    /** @description Include bot comments posted via API tokens or bot accounts. */
+                    includeCommentsFromBots?: boolean;
+                    /** @description Include sources saved by TNS, filter auto-save or bots. */
+                    includeAutomaticSaves?: boolean;
+                    /** @description Include spectra uploaded by TNS or bots. */
+                    includeAutomaticUploads?: boolean;
+                    /** @description Only include activity on sources hyped within the last 30 days. */
+                    hypedOnly?: boolean;
+                    /** @description Comma-separated annotation origins to hide. */
+                    mutedOrigins?: string;
                 };
                 header?: never;
                 path?: never;
@@ -19075,6 +19087,118 @@ export interface paths {
         put?: never;
         post?: never;
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sources/{obj_id}/hype": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Retrieve hype status for a source
+         * @description Retrieve hype count, users who hyped a source, and caller's remaining weekly budget.
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    obj_id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Success"];
+                    };
+                };
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        /**
+         * Hype a source
+         * @description Spend one of the caller's weekly hype slots to boost a source in the news feed. Limited to 5 hypes per rolling 7-day window.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    obj_id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Success"];
+                    };
+                };
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        /**
+         * Remove your hype from a source
+         * @description Remove the caller's hype on a source, freeing the weekly slot if within 7 days.
+         */
+        delete: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    obj_id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Success"];
+                    };
+                };
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
         options?: never;
         head?: never;
         patch?: never;
@@ -45873,6 +45997,52 @@ export interface components {
             status: "success";
             message?: string;
             data?: components["schemas"]["SourceAllocationTriggerNoID"][];
+        };
+        SourceHype: {
+            /** @description The Obj the record relates to. */
+            readonly obj?: components["schemas"]["Obj"];
+            /** @description The User the record belongs to. */
+            readonly user?: components["schemas"]["User"];
+            /** @description ID of the Obj the record relates to. */
+            obj_id: string;
+            /** @description ID of the User the record belongs to. */
+            user_id: number;
+            /** @description Unique object identifier. */
+            id?: number;
+        };
+        SingleSourceHype: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["SourceHype"];
+        };
+        ArrayOfSourceHypes: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["SourceHype"][];
+        };
+        SourceHypeNoID: {
+            /** @description The Obj the record relates to. */
+            readonly obj?: components["schemas"]["Obj"];
+            /** @description The User the record belongs to. */
+            readonly user?: components["schemas"]["User"];
+            /** @description ID of the Obj the record relates to. */
+            obj_id: string;
+            /** @description ID of the User the record belongs to. */
+            user_id: number;
+        };
+        SingleSourceHypeNoID: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["SourceHypeNoID"];
+        };
+        ArrayOfSourceHypeNoIDs: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["SourceHypeNoID"][];
         };
         SourceInterest: {
             /** @description The Obj the record relates to. */

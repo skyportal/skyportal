@@ -14,12 +14,19 @@ import type { ActivityItem, ActivityKind, ActivityObj } from "./users";
 
 export type NewsFeedItem = Record<string, any>;
 
+export interface HypeBudget {
+  remaining: number;
+  limit: number;
+  window_days: number;
+}
+
 export interface NewsFeedActivity {
   items: ActivityItem[];
   has_more: boolean;
   next_cursor: string | null;
   objs: Record<string, ActivityObj>;
   filter_colors: Record<string, string>;
+  hype_budget?: HypeBudget;
 }
 
 export type NewsFeedMode = "latest" | "for_you";
@@ -27,9 +34,15 @@ export type NewsFeedMode = "latest" | "for_you";
 export interface NewsFeedActivityQueryArgs {
   mode?: NewsFeedMode;
   kind?: ActivityKind | null;
+  kinds?: ActivityKind[];
   teamID?: number | null;
   groupIDs?: number[];
   includeBots?: boolean;
+  includeCommentsFromBots?: boolean;
+  includeAutomaticSaves?: boolean;
+  includeAutomaticUploads?: boolean;
+  hypedOnly?: boolean;
+  mutedOrigins?: string[];
 }
 
 export const newsFeedApi = skyportalApi.injectEndpoints({
@@ -61,16 +74,61 @@ export const newsFeedApi = skyportalApi.injectEndpoints({
         if (pageParam) params.set("cursor", pageParam);
         if (queryArg.mode && queryArg.mode !== "latest")
           params.set("mode", queryArg.mode);
-        if (queryArg.kind) params.set("kind", queryArg.kind);
+        if (queryArg.kinds !== undefined) {
+          params.set("kinds", queryArg.kinds.join(","));
+        } else if (queryArg.kind) {
+          params.set("kind", queryArg.kind);
+        }
         if (queryArg.teamID != null)
           params.set("teamID", String(queryArg.teamID));
         if (queryArg.groupIDs?.length)
           params.set("groupIDs", queryArg.groupIDs.join(","));
         if (queryArg.includeBots) params.set("includeBots", "true");
+        if (queryArg.includeCommentsFromBots)
+          params.set("includeCommentsFromBots", "true");
+        if (queryArg.includeAutomaticSaves)
+          params.set("includeAutomaticSaves", "true");
+        if (queryArg.includeAutomaticUploads)
+          params.set("includeAutomaticUploads", "true");
+        if (queryArg.hypedOnly) params.set("hypedOnly", "true");
+        if (queryArg.mutedOrigins?.length)
+          params.set("mutedOrigins", queryArg.mutedOrigins.join(","));
         const qs = params.toString();
         return qs ? `api/newsfeed/activity?${qs}` : "api/newsfeed/activity";
       },
       providesTags: ["NewsFeed"],
+    }),
+    hypeSource: build.mutation<
+      {
+        obj_id: string;
+        count: number;
+        hyped_by_me: boolean;
+        remaining: number;
+        limit: number;
+      },
+      string
+    >({
+      query: (objId) => ({
+        url: `api/sources/${objId}/hype`,
+        method: "POST",
+      }),
+      invalidatesTags: ["NewsFeed"],
+    }),
+    unhypeSource: build.mutation<
+      {
+        obj_id: string;
+        count: number;
+        hyped_by_me: boolean;
+        remaining: number;
+        limit: number;
+      },
+      string
+    >({
+      query: (objId) => ({
+        url: `api/sources/${objId}/hype`,
+        method: "DELETE",
+      }),
+      invalidatesTags: ["NewsFeed"],
     }),
   }),
 });
@@ -78,5 +136,9 @@ export const newsFeedApi = skyportalApi.injectEndpoints({
 // Websocket: old handler refetched the news feed on FETCH_NEWSFEED.
 invalidateOnMessage("skyportal/FETCH_NEWSFEED", () => ["NewsFeed"]);
 
-export const { useGetNewsFeedQuery, useGetNewsFeedActivityInfiniteQuery } =
-  newsFeedApi;
+export const {
+  useGetNewsFeedQuery,
+  useGetNewsFeedActivityInfiniteQuery,
+  useHypeSourceMutation,
+  useUnhypeSourceMutation,
+} = newsFeedApi;
