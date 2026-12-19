@@ -1159,3 +1159,197 @@ def test_newsfeed_tns_astronotes_crosslink(
             sa.delete(TNSAstroNote).where(TNSAstroNote.astronote_id == an_id)
         )
         DBSession().commit()
+
+
+def test_ml_disagreement_and_observability_helpers():
+    from skyportal.handlers.api.news_feed import (
+        _is_observable_tonight,
+        _normalize_class_key,
+    )
+
+    assert _normalize_class_key("SN Ia-91T") == "ia 91t"
+    assert _normalize_class_key("Type Ia_91T") == "ia 91t"
+    assert _normalize_class_key("Ia-02cx like") == "ia 02cx"
+    assert _normalize_class_key("Nova-like") == "nova like"
+
+    # Around vernal equinox (day 80, March 21), Sun is at RA ~ 0°, midnight is RA ~ 180°.
+    equinox = datetime(2026, 3, 21, 0, 0, 0)
+    assert _is_observable_tonight(180.0, 20.0, equinox) is True
+    assert _is_observable_tonight(0.0, 20.0, equinox) is False
+    assert _is_observable_tonight(180.0, -50.0, equinox) is False
+
+
+def test_newsfeed_ml_disagreement_and_early_spotter_payoff(
+    public_group, upload_data_token, view_only_token, super_admin_token, user
+):
+    from skyportal.models import SourceHighlight, SourceReaction
+
+    clash_obj = str(uuid.uuid4())
+    compat_obj = str(uuid.uuid4())
+
+    for oid in (clash_obj, compat_obj):
+        status, data = api(
+            "POST",
+            "sources",
+            data={
+                "id": oid,
+                "ra": 180.0,
+                "dec": 20.0,
+                "group_ids": [public_group.id],
+            },
+            token=upload_data_token,
+        )
+        assert status == 200, data
+
+    mini_hierarchy = {
+        "class": "Transient",
+        "subclasses": [
+            {
+                "class": "Supernova",
+                "subclasses": [
+                    {"class": "Ia", "subclasses": [{"class": "Ia-91T"}]},
+                    {"class": "II"},
+                ],
+            },
+            {"class": "TDE"},
+        ],
+    }
+    status, data = api(
+        "POST",
+        "taxonomy",
+        data={
+            "name": f"ml disagreement taxonomy {uuid.uuid4()}",
+            "hierarchy": mini_hierarchy,
+            "group_ids": [public_group.id],
+            "provenance": "test",
+            "version": "1.0",
+            "isLatest": True,
+        },
+        token=super_admin_token,
+    )
+    assert status == 200, data
+    tax_id = data["data"]["taxonomy_id"]
+
+    try:
+        # Incompatible high-confidence ML predictions on clash_obj (Ia vs TDE).
+        for cls_name, prob in (("Ia", 0.91), ("TDE", 0.84)):
+            status, data = api(
+                "POST",
+                "classification",
+                data={
+                    "obj_id": clash_obj,
+                    "classification": cls_name,
+                    "taxonomy_id": tax_id,
+                    "probability": prob,
+                    "ml": True,
+                    "group_ids": [public_group.id],
+                },
+                token=super_admin_token,
+            )
+            assert status == 200, data
+
+        # Compatible parent/child ML predictions on compat_obj (Supernova & Ia-91T).
+        for cls_name, prob in (("Supernova", 0.95), ("Ia-91T", 0.88)):
+            status, data = api(
+                "POST",
+                "classification",
+                data={
+                    "obj_id": compat_obj,
+                    "classification": cls_name,
+                    "taxonomy_id": tax_id,
+                    "probability": prob,
+                    "ml": True,
+                    "group_ids": [public_group.id],
+                },
+                token=super_admin_token,
+            )
+            assert status == 200, data
+
+        # disagreementOnly returns clash_obj and excludes compat_obj.
+        status, data = api(
+            "GET",
+            "newsfeed/activity",
+            token=view_only_token,
+            params={
+                "kind": "sources_saved",
+                "disagreementOnly": "true",
+                "limit": 50,
+            },
+        )
+        assert status == 200, data
+        returned_objs = {item["obj_id"] for item in data["data"]["items"]}
+        assert clash_obj in returned_objs
+        assert compat_obj not in returned_objs
+        dis = data["data"]["objs"][clash_obj]["ml_disagreement"]
+        assert dis["classes"] == ["Ia", "TDE"]
+        assert dis["needs_human"] is True
+        assert dis["tier"] == "wild_1"
+
+        # For-you mode boosts the ML clash with an explicit reason.
+        status, data = api(
+            "GET",
+            "newsfeed/activity",
+            token=view_only_token,
+            params={"kind": "sources_saved", "mode": "for_you", "limit": 50},
+        )
+        assert status == 200, data
+        clash_item = next(i for i in data["data"]["items"] if i["obj_id"] == clash_obj)
+        assert clash_item["reason"] == "ML models disagree: Ia vs TDE"
+
+        # Front-page widget also surfaces ml_disagreement.
+        status, data = api(
+            "GET",
+            "newsfeed",
+            token=view_only_token,
+            params={"numItems": 50},
+        )
+        assert status == 200, data
+        wf_clash = next(i for i in data["data"] if i.get("source_id") == clash_obj)
+        assert wf_clash["ml_disagreement"]["classes"] == ["Ia", "TDE"]
+
+        # Closed-loop Early Spotter payoff: highlight clash_obj, then classify it as a human.
+        status, data = api(
+            "POST",
+            f"sources/{clash_obj}/highlight",
+            token=view_only_token,
+        )
+        assert status == 200, data
+
+        status, data = api(
+            "POST",
+            "classification",
+            data={
+                "obj_id": clash_obj,
+                "classification": "TDE",
+                "taxonomy_id": tax_id,
+                "probability": 1.0,
+                "ml": False,
+                "group_ids": [public_group.id],
+            },
+            token=super_admin_token,
+        )
+        assert status == 200, data
+
+        status, data = api(
+            "GET",
+            "newsfeed/activity",
+            token=view_only_token,
+            params={"kind": "sources_saved", "limit": 20},
+        )
+        assert status == 200, data
+        spotter_hits = [
+            h for h in data["data"]["early_spotter"] if h["obj_id"] == clash_obj
+        ]
+        assert len(spotter_hits) == 1
+        assert spotter_hits[0]["new_classification"] == "TDE"
+        assert spotter_hits[0]["first_highlighter"] is True
+        assert spotter_hits[0]["via"] == "highlight"
+    finally:
+        DBSession().rollback()
+        DBSession().execute(
+            sa.delete(SourceReaction).where(SourceReaction.user_id == user.id)
+        )
+        DBSession().execute(
+            sa.delete(SourceHighlight).where(SourceHighlight.user_id == user.id)
+        )
+        DBSession().commit()

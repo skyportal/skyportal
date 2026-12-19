@@ -14,10 +14,12 @@ import Popover from "@mui/material/Popover";
 import TextField from "@mui/material/TextField";
 import Tooltip from "@mui/material/Tooltip";
 import Typography from "@mui/material/Typography";
+import CompareArrowsIcon from "@mui/icons-material/CompareArrows";
 import FlareIcon from "@mui/icons-material/Flare";
 import MusicNoteIcon from "@mui/icons-material/MusicNote";
 import MusicOffIcon from "@mui/icons-material/MusicOff";
 import PlayArrowIcon from "@mui/icons-material/PlayArrow";
+import ShuffleIcon from "@mui/icons-material/Shuffle";
 import TuneIcon from "@mui/icons-material/Tune";
 import ViewAgendaOutlinedIcon from "@mui/icons-material/ViewAgendaOutlined";
 import ViewCarouselIcon from "@mui/icons-material/ViewCarousel";
@@ -290,6 +292,8 @@ const NewsFeedPage = () => {
     includeAutomaticUploads: false,
   });
   const [highlightedOnly, setHighlightedOnly] = useState(false);
+  const [disagreementOnly, setDisagreementOnly] = useState(false);
+  const [surpriseNonce, setSurpriseNonce] = useState(0);
   const [collapsed, setCollapsed] = useState(false);
   const [voiceEnabled, setVoiceEnabled] = useState(false);
   const [voiceName, setVoiceName] = useState<string>(loadVoiceName);
@@ -551,6 +555,7 @@ const NewsFeedPage = () => {
       includeAutomaticSaves: autoOptions.includeAutomaticSaves,
       includeAutomaticUploads: autoOptions.includeAutomaticUploads,
       highlightedOnly,
+      disagreementOnly,
       mutedOrigins,
     });
 
@@ -578,6 +583,7 @@ const NewsFeedPage = () => {
     (selectedKinds.length < ALL_KINDS.length ? 1 : 0) +
     Object.values(autoOptions).filter(Boolean).length +
     (highlightedOnly ? 1 : 0) +
+    (disagreementOnly ? 1 : 0) +
     (groupIDs.length > 0 ? 1 : 0) +
     (mutedOrigins.length > 0 ? 1 : 0) +
     ((signals.muted_classes?.length ?? 0) > 0 ? 1 : 0) +
@@ -806,18 +812,23 @@ const NewsFeedPage = () => {
                 size="small"
                 label="All"
                 variant={
-                  selectedKinds.length === ALL_KINDS.length && !highlightedOnly
+                  selectedKinds.length === ALL_KINDS.length &&
+                  !highlightedOnly &&
+                  !disagreementOnly
                     ? "filled"
                     : "outlined"
                 }
                 color={
-                  selectedKinds.length === ALL_KINDS.length && !highlightedOnly
+                  selectedKinds.length === ALL_KINDS.length &&
+                  !highlightedOnly &&
+                  !disagreementOnly
                     ? "primary"
                     : "default"
                 }
                 onClick={() => {
                   setSelectedKinds(ALL_KINDS);
                   setHighlightedOnly(false);
+                  setDisagreementOnly(false);
                 }}
               />
               <Chip
@@ -829,6 +840,17 @@ const NewsFeedPage = () => {
                 color={highlightedOnly ? "warning" : "default"}
                 onClick={() => setHighlightedOnly((prev) => !prev)}
               />
+              <Tooltip title="Sources where ML classifiers disagree on incompatible classes (needs a human eye)">
+                <Chip
+                  size="small"
+                  icon={<CompareArrowsIcon sx={{ fontSize: 15 }} />}
+                  label="ML clash"
+                  data-testid="disagreementQuickChip"
+                  variant={disagreementOnly ? "filled" : "outlined"}
+                  color={disagreementOnly ? "warning" : "default"}
+                  onClick={() => setDisagreementOnly((prev) => !prev)}
+                />
+              </Tooltip>
               <Chip
                 size="small"
                 label="GCN"
@@ -867,6 +889,17 @@ const NewsFeedPage = () => {
                 );
               })}
               <Box sx={{ flexGrow: 1 }} />
+              <Tooltip title="Jump to a random interesting source (prioritizes ML clashes & highlights)">
+                <Chip
+                  size="small"
+                  variant="outlined"
+                  icon={<ShuffleIcon sx={{ fontSize: 15 }} />}
+                  label="Surprise me"
+                  data-testid="surpriseMeButton"
+                  disabled={!firstPage?.items?.length}
+                  onClick={() => setSurpriseNonce((prev) => prev + 1)}
+                />
+              </Tooltip>
               {highlightBudget && (
                 <Typography
                   variant="caption"
@@ -999,6 +1032,29 @@ const NewsFeedPage = () => {
                   </Box>
                 }
               />
+              <FormControlLabel
+                sx={{ ml: -0.75, my: -0.25 }}
+                control={
+                  <Checkbox
+                    size="small"
+                    checked={disagreementOnly}
+                    onChange={(event) =>
+                      setDisagreementOnly(event.target.checked)
+                    }
+                    data-testid="disagreementOnlyCheckbox"
+                  />
+                }
+                label={
+                  <Box sx={{ display: "flex", alignItems: "center", gap: 0.5 }}>
+                    <CompareArrowsIcon
+                      sx={{ fontSize: 16, color: "warning.main" }}
+                    />
+                    <Typography variant="body2">
+                      ML model disagreement only
+                    </Typography>
+                  </Box>
+                }
+              />
               <SearchableSelect
                 multiple
                 id="newsFeedActivityGroups"
@@ -1123,6 +1179,7 @@ const NewsFeedPage = () => {
             onFetchNextPage={fetchNextPage}
             autoLoad
             focusCardKey={briefingFocusKey}
+            surpriseNonce={surpriseNonce}
             favorites={favorites}
             followedAuthors={followedAuthors}
             watchedObjs={watchedObjs}

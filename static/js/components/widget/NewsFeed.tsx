@@ -11,6 +11,7 @@ import Link from "@mui/material/Link";
 import Tooltip from "@mui/material/Tooltip";
 import Typography from "@mui/material/Typography";
 import ArticleIcon from "@mui/icons-material/Article";
+import CompareArrowsIcon from "@mui/icons-material/CompareArrows";
 import FlareIcon from "@mui/icons-material/Flare";
 import FlareOutlinedIcon from "@mui/icons-material/FlareOutlined";
 import PublicIcon from "@mui/icons-material/Public";
@@ -424,6 +425,27 @@ const NewsFeedItem = ({
           {item.classification &&
             item.classification !== item.classified_as &&
             !isGcn && <ColoredClassChip name={item.classification} />}
+          {item.ml_disagreement?.classes?.length >= 2 && (
+            <Tooltip title="ML classifiers disagree on incompatible taxonomy branches">
+              <Chip
+                size="small"
+                icon={
+                  <CompareArrowsIcon sx={{ fontSize: 12, color: "#d97706" }} />
+                }
+                label={`ML clash: ${item.ml_disagreement.classes.slice(0, 2).join(" vs ")}`}
+                sx={{
+                  height: 18,
+                  fontSize: "0.65rem",
+                  fontWeight: 700,
+                  color: "#d97706",
+                  bgcolor: "rgba(245, 158, 11, 0.14)",
+                  border: 1,
+                  borderColor: "rgba(245, 158, 11, 0.4)",
+                  "& .MuiChip-label": { px: 0.6 },
+                }}
+              />
+            </Tooltip>
+          )}
           {item.redshift != null && (
             <Typography variant="caption" color="textSecondary">
               z = {Number(item.redshift).toFixed(3)}

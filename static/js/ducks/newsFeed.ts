@@ -65,6 +65,9 @@ export interface EarlySpotterHighlight {
   obj_id: string;
   viewers: number;
   has_new_spectrum: boolean;
+  new_classification?: string | null;
+  first_highlighter?: boolean;
+  via?: "highlight" | "telescope" | "rocket";
 }
 
 export interface NewsFeedSignals {
@@ -102,6 +105,7 @@ export interface NewsFeedActivityQueryArgs {
   includeAutomaticSaves?: boolean;
   includeAutomaticUploads?: boolean;
   highlightedOnly?: boolean;
+  disagreementOnly?: boolean;
   mutedOrigins?: string[];
 }
 
@@ -155,6 +159,7 @@ export const newsFeedApi = skyportalApi.injectEndpoints({
         if (queryArg.includeAutomaticUploads)
           params.set("includeAutomaticUploads", "true");
         if (queryArg.highlightedOnly) params.set("highlightedOnly", "true");
+        if (queryArg.disagreementOnly) params.set("disagreementOnly", "true");
         if (queryArg.mutedOrigins?.length)
           params.set("mutedOrigins", queryArg.mutedOrigins.join(","));
         const qs = params.toString();

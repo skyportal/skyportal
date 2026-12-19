@@ -8,6 +8,8 @@ import Tooltip from "@mui/material/Tooltip";
 import Typography from "@mui/material/Typography";
 import ArticleIcon from "@mui/icons-material/Article";
 import AutoAwesomeIcon from "@mui/icons-material/AutoAwesome";
+import BedtimeIcon from "@mui/icons-material/Bedtime";
+import CompareArrowsIcon from "@mui/icons-material/CompareArrows";
 import FlareIcon from "@mui/icons-material/Flare";
 import OpenInNewIcon from "@mui/icons-material/OpenInNew";
 import PublicIcon from "@mui/icons-material/Public";
@@ -440,6 +442,10 @@ export const buildNarrationText = (
   }
   if (obj?.classification?.name) {
     parts.push(`classified ${obj.classification.name}`);
+  }
+  if (obj?.ml_disagreement && obj.ml_disagreement.classes.length >= 2) {
+    const [c1, c2] = obj.ml_disagreement.classes;
+    parts.push(`ML models disagree between ${c1} and ${c2}`);
   }
   if (obj?.redshift != null) {
     parts.push(`at redshift ${obj.redshift.toFixed(3)}`);
@@ -893,9 +899,18 @@ export const QuickStatsRibbon = ({
       : null;
   const stats = photometrySummary(obj.photometry);
   const accent = clsName ? classificationAccent(clsName) : null;
+  const dis = obj.ml_disagreement ?? null;
 
-  const hasChips = Boolean(clsName || obj.redshift != null || stats);
+  const hasChips = Boolean(
+    clsName || dis || obj.redshift != null || stats || obj.observable_tonight,
+  );
   if (!hasChips && !obj.summary) return null;
+
+  const disLabel = dis
+    ? dis.scores.length >= 2
+      ? `Models disagree: ${dis.scores[0]!.classification} ${Math.round(dis.scores[0]!.probability * 100)}% vs ${dis.scores[1]!.classification} ${Math.round(dis.scores[1]!.probability * 100)}%`
+      : `Models disagree: ${dis.classes.slice(0, 2).join(" vs ")}`
+    : null;
 
   return (
     <Box sx={{ display: "flex", flexDirection: "column", gap: 0.75, mt: 0.75 }}>
@@ -922,6 +937,52 @@ export const QuickStatsRibbon = ({
                 borderColor: accent.border,
               }}
             />
+          )}
+          {dis && disLabel && (
+            <Tooltip
+              title={
+                dis.needs_human
+                  ? "ML classifiers disagree on incompatible taxonomy branches — needs a human eye"
+                  : "ML classifiers disagree on incompatible taxonomy branches"
+              }
+            >
+              <Chip
+                size="small"
+                data-testid="mlDisagreementChip"
+                icon={
+                  <CompareArrowsIcon sx={{ fontSize: 14, color: "#f59e0b" }} />
+                }
+                label={disLabel}
+                sx={{
+                  height: 22,
+                  fontSize: "0.7rem",
+                  fontWeight: 700,
+                  color: "#d97706",
+                  bgcolor: "rgba(245, 158, 11, 0.14)",
+                  border: 1,
+                  borderColor: "rgba(245, 158, 11, 0.45)",
+                }}
+              />
+            </Tooltip>
+          )}
+          {obj.observable_tonight && (
+            <Tooltip title="Transits near midnight tonight (declination ≥ -30°)">
+              <Chip
+                size="small"
+                data-testid="observableTonightChip"
+                icon={<BedtimeIcon sx={{ fontSize: 13, color: "#6366f1" }} />}
+                label="Up tonight"
+                sx={{
+                  height: 22,
+                  fontSize: "0.68rem",
+                  fontWeight: 600,
+                  color: "#6366f1",
+                  bgcolor: "rgba(99, 102, 241, 0.1)",
+                  border: 1,
+                  borderColor: "rgba(99, 102, 241, 0.3)",
+                }}
+              />
+            </Tooltip>
           )}
           {obj.redshift != null && (
             <Chip

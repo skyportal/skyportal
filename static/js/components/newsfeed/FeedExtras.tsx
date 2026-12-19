@@ -724,24 +724,39 @@ export const EarlySpotterCard = ({
         </Typography>
       </Box>
       <Box sx={{ display: "flex", flexDirection: "column", gap: 0.75 }}>
-        {highlights.map((h) => (
-          <Typography key={h.obj_id} variant="caption" color="textSecondary">
-            You highlighted{" "}
-            <Link
-              component={RouterLink}
-              to={`/source/${h.obj_id}`}
-              sx={{ fontWeight: 700 }}
-            >
-              {h.obj_id}
-            </Link>{" "}
-            —{" "}
-            {h.has_new_spectrum && h.viewers >= 5
-              ? `got a new spectrum & ${h.viewers} views!`
-              : h.has_new_spectrum
-                ? "got a new spectrum!"
-                : `reached ${h.viewers} views!`}
-          </Typography>
-        ))}
+        {highlights.map((h) => {
+          const actionText =
+            h.via === "telescope"
+              ? "You requested 🔭 on"
+              : h.via === "rocket"
+                ? "You flagged 🚀"
+                : h.first_highlighter
+                  ? "First to highlight"
+                  : "You highlighted";
+          const outcomes: string[] = [];
+          if (h.new_classification) {
+            outcomes.push(`classified ${h.new_classification}`);
+          }
+          if (h.has_new_spectrum) {
+            outcomes.push("got a new spectrum");
+          }
+          if (h.viewers >= 5) {
+            outcomes.push(`${h.viewers} views`);
+          }
+          return (
+            <Typography key={h.obj_id} variant="caption" color="textSecondary">
+              {actionText}{" "}
+              <Link
+                component={RouterLink}
+                to={`/source/${h.obj_id}`}
+                sx={{ fontWeight: 700 }}
+              >
+                {h.obj_id}
+              </Link>{" "}
+              — {outcomes.join(" · ")}!
+            </Typography>
+          );
+        })}
       </Box>
     </Paper>
   );

@@ -13892,6 +13892,8 @@ export interface paths {
                     includeAutomaticUploads?: boolean;
                     /** @description Only include activity on sources highlighted within the last 30 days. */
                     highlightedOnly?: boolean;
+                    /** @description Only include activity on sources where ML classifiers disagree on incompatible taxonomy branches. */
+                    disagreementOnly?: boolean;
                     /** @description Comma-separated annotation origins to hide. */
                     mutedOrigins?: string;
                 };

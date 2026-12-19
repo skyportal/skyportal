@@ -1,4 +1,5 @@
 import math
+import re
 from collections import defaultdict
 from datetime import UTC, datetime, timedelta
 
@@ -37,6 +38,7 @@ from ...models import (
     SourceView,
     Spectrum,
     SummaryEmbedding,
+    Taxonomy,
     Thumbnail,
     TNSAstroNote,
     Topic,
@@ -50,6 +52,7 @@ from ...utils.astronotes import _strip_tns_prefix, expand_tns_name_variants
 from ...utils.data_access import team_scoped_group_ids
 from ...utils.embedding_store import vector_literal
 from ...utils.parse import get_list_typed
+from ...utils.similarity import class_lineages, same_branch
 from ..base import BaseHandler
 from .internal.recent_gcn_extractions import _summarize as summarize_gcn_extraction
 from .source_highlight import (
@@ -128,6 +131,148 @@ HIGH_PRIORITY_GCN_TAGS = {
     "xrfcandidate",
     "tde",
 }
+
+
+_CLASS_PREFIX_RE = re.compile(r"^(?:sn|sne|type)\s+", re.IGNORECASE)
+_CLASS_SEP_RE = re.compile(r"[\s_\-]+")
+
+
+def _normalize_class_key(name):
+    """Canonicalize classification spelling variants (e.g. 'SN Ia-91T' -> 'ia 91t')."""
+    text = _CLASS_PREFIX_RE.sub("", (name or "").strip())
+    text = _CLASS_SEP_RE.sub(" ", text).strip().lower()
+    if text.endswith(" like") and text != "nova like":
+        text = text[:-5].strip()
+    return text
+
+
+def _is_observable_tonight(ra_deg, dec_deg, now=None):
+    """Return True when (ra, dec) transits within ±6h of local midnight and dec >= -30°."""
+    if ra_deg is None or dec_deg is None:
+        return False
+    try:
+        ra = float(ra_deg)
+        dec = float(dec_deg)
+    except (TypeError, ValueError):
+        return False
+    if not (math.isfinite(ra) and math.isfinite(dec)) or dec < -30.0:
+        return False
+    ref = now or datetime.now(UTC).replace(tzinfo=None)
+    doy = ref.timetuple().tm_yday
+    sun_ra = ((doy - 80) * 360.0 / 365.2422) % 360.0
+    midnight_ra = (sun_ra + 180.0) % 360.0
+    dra = abs(((ra - midnight_ra + 180.0) % 360.0) - 180.0)
+    return dra <= 90.0
+
+
+async def _detect_ml_disagreements(session, viewer, obj_ids):
+    """Find objects with >=2 high-confidence ML classifications on incompatible taxonomy branches."""
+    if not obj_ids:
+        return {}
+    rows = (
+        await session.execute(
+            Classification.select(
+                viewer,
+                columns=[
+                    Classification.obj_id,
+                    Classification.classification,
+                    Classification.probability,
+                    Classification.ml,
+                    Classification.taxonomy_id,
+                ],
+            ).where(
+                Classification.obj_id.in_(obj_ids),
+                sa.or_(
+                    sa.and_(
+                        Classification.ml.is_(True),
+                        Classification.probability >= 0.5,
+                    ),
+                    sa.and_(
+                        Classification.ml.is_(False),
+                        sa.or_(
+                            Classification.probability.is_(None),
+                            Classification.probability > 0,
+                        ),
+                    ),
+                ),
+            )
+        )
+    ).all()
+    if not rows:
+        return {}
+
+    has_human = set()
+    ml_by_obj = defaultdict(dict)
+    taxonomy_ids = set()
+    for oid, cls_name, prob, is_ml, tax_id in rows:
+        if not cls_name:
+            continue
+        if not is_ml:
+            has_human.add(oid)
+            continue
+        if prob is None or prob < 0.5:
+            continue
+        if tax_id is not None:
+            taxonomy_ids.add(tax_id)
+        norm = _normalize_class_key(cls_name)
+        if not norm:
+            continue
+        prev = ml_by_obj[oid].get(norm)
+        if prev is None or float(prob) > prev[1]:
+            ml_by_obj[oid][norm] = (cls_name, float(prob))
+
+    candidate_oids = [oid for oid, calls in ml_by_obj.items() if len(calls) >= 2]
+    if not candidate_oids:
+        return {}
+
+    norm_lineages = defaultdict(set)
+    if taxonomy_ids:
+        taxonomies = (
+            await session.scalars(
+                Taxonomy.select(viewer).where(Taxonomy.id.in_(taxonomy_ids))
+            )
+        ).all()
+        raw_lineages = class_lineages(
+            [t.hierarchy for t in taxonomies if getattr(t, "hierarchy", None)]
+        )
+        for cls_name, ancestors in raw_lineages.items():
+            norm_cls = _normalize_class_key(cls_name)
+            if norm_cls:
+                norm_lineages[norm_cls].update(
+                    _normalize_class_key(a) for a in ancestors if a
+                )
+
+    disagreements = {}
+    for oid in candidate_oids:
+        ranked = sorted(
+            ml_by_obj[oid].items(),
+            key=lambda kv: kv[1][1],
+            reverse=True,
+        )
+        best_pair = None
+        for i in range(len(ranked)):
+            norm_a, (name_a, prob_a) = ranked[i]
+            for j in range(i + 1, len(ranked)):
+                norm_b, (name_b, prob_b) = ranked[j]
+                if not same_branch(norm_a, norm_b, norm_lineages):
+                    best_pair = ((name_a, prob_a), (name_b, prob_b))
+                    break
+            if best_pair is not None:
+                break
+        if best_pair is None:
+            continue
+        (name_a, prob_a), (name_b, prob_b) = best_pair
+        tier = "wild_1" if prob_a >= 0.7 and prob_b >= 0.7 else "wild_2"
+        disagreements[oid] = {
+            "classes": [name_a, name_b],
+            "scores": [
+                {"classification": name_a, "probability": round(prob_a, 2)},
+                {"classification": name_b, "probability": round(prob_b, 2)},
+            ],
+            "needs_human": oid not in has_human,
+            "tier": tier,
+        }
+    return disagreements
 
 
 def _trim_summary(text, max_len=240):
@@ -820,6 +965,9 @@ class NewsFeedHandler(BaseHandler):
                         )
                     ).all()
                 )
+                ml_disagreements = await _detect_ml_disagreements(
+                    session, viewer, page_obj_ids
+                )
                 for item in news_feed_items:
                     oid = item.get("source_id")
                     if not oid:
@@ -835,6 +983,8 @@ class NewsFeedHandler(BaseHandler):
                         item["blink_urls"] = [by_type["new"], by_type["ref"]]
                     if oid in redshifts:
                         item["redshift"] = redshifts[oid]
+                    if oid in ml_disagreements:
+                        item["ml_disagreement"] = ml_disagreements[oid]
 
             return self.success(data=news_feed_items)
 
@@ -1250,6 +1400,7 @@ async def _rank_for_you(session, viewer, me, ranked_items, max_select, now):
     small_group_by_obj = {}
     collaborator_counts = defaultdict(int)
     embedding_sim = {}
+    ml_disagreements = {}
 
     signals = (getattr(me, "preferences", None) or {}).get("newsFeedSignals") or {}
     muted_classes = {str(c).lower() for c in (signals.get("muted_classes") or ())}
@@ -1535,6 +1686,9 @@ async def _rank_for_you(session, viewer, me, ranked_items, max_select, now):
         embedding_sim = await _embedding_similarity_for_user(
             session, taste_objs, candidate_obj_ids
         )
+        ml_disagreements = await _detect_ml_disagreements(
+            session, viewer, candidate_obj_ids
+        )
 
     actors_by_obj = defaultdict(set)
     kinds_by_obj = defaultdict(set)
@@ -1710,6 +1864,17 @@ async def _rank_for_you(session, viewer, me, ranked_items, max_select, now):
                 bonus += an_boost
                 reasons.append((an_boost, "TNS AstroNote"))
 
+        disagreement = ml_disagreements.get(obj_id)
+        if disagreement:
+            pair_label = " vs ".join(disagreement["classes"][:2])
+            if disagreement["needs_human"]:
+                ml_boost = 2.1 if disagreement["tier"] == "wild_1" else 1.5
+                bonus += ml_boost
+                reasons.append((ml_boost, f"ML models disagree: {pair_label}"))
+            else:
+                bonus += 0.5
+                reasons.append((0.5, f"ML models disagree: {pair_label}"))
+
         age_hours = max((now - created_at).total_seconds() / 3600.0, 0.0)
         decay = max(2.0 ** (-age_hours / FOR_YOU_HALF_LIFE_HOURS), 0.05)
         self_factor = 0.6 if (author_id == me.id and not gcn) else 1.0
@@ -1876,6 +2041,11 @@ class NewsFeedActivityHandler(BaseHandler):
               type: boolean
             description: Only include activity on sources highlighted within the last 30 days.
           - in: query
+            name: disagreementOnly
+            schema:
+              type: boolean
+            description: Only include activity on sources where ML classifiers disagree on incompatible taxonomy branches.
+          - in: query
             name: mutedOrigins
             schema:
               type: string
@@ -1960,6 +2130,7 @@ class NewsFeedActivityHandler(BaseHandler):
         include_auto_saves = _bool_arg("includeAutomaticSaves")
         include_auto_uploads = _bool_arg("includeAutomaticUploads")
         highlighted_only = _bool_arg("highlightedOnly")
+        disagreement_only = _bool_arg("disagreementOnly")
 
         muted_origins_arg = self.get_query_argument("mutedOrigins", None)
         muted_origins = (
@@ -2065,7 +2236,7 @@ class NewsFeedActivityHandler(BaseHandler):
                 )
 
             kinds = list(kind_author_mode)
-            if mode == "latest":
+            if mode == "latest" and not disagreement_only:
                 fetch_limit = limit + 1
             elif len(kinds) > 1:
                 fetch_limit = FOR_YOU_CANDIDATES_PER_KIND
@@ -2210,7 +2381,7 @@ class NewsFeedActivityHandler(BaseHandler):
 
             ranked_items = []
             for name in kinds:
-                if highlighted_only and name in EXTERNAL_KINDS:
+                if (highlighted_only or disagreement_only) and name in EXTERNAL_KINDS:
                     continue
                 model, column, detail = NEWSFEED_ACTIVITY[name]
                 rows = []
@@ -2265,6 +2436,15 @@ class NewsFeedActivityHandler(BaseHandler):
                         item["astronote"] = _astronote_payload(row, matched)
                         item["detail"] = row.title
                     ranked_items.append(((row.created_at, name, row.id), item))
+
+            if disagreement_only and ranked_items:
+                cand_ids = {
+                    item["obj_id"] for _, item in ranked_items if item.get("obj_id")
+                }
+                clashing = await _detect_ml_disagreements(session, viewer, cand_ids)
+                ranked_items = [
+                    pair for pair in ranked_items if pair[1].get("obj_id") in clashing
+                ]
 
             if mode == "for_you":
                 if rank_offset >= FOR_YOU_MAX_RESULTS:
@@ -2333,12 +2513,13 @@ class NewsFeedActivityHandler(BaseHandler):
                         objs[obj_id]["recent_viewers"] = int(viewer_cnt)
                 obj_meta = (
                     await session.execute(
-                        sa.select(Obj.id, Obj.redshift, Obj.summary).where(
-                            Obj.id.in_(page_obj_ids)
-                        )
+                        sa.select(
+                            Obj.id, Obj.redshift, Obj.summary, Obj.ra, Obj.dec
+                        ).where(Obj.id.in_(page_obj_ids))
                     )
                 ).all()
-                for obj_id, redshift, summary in obj_meta:
+                now_obs = datetime.now(UTC).replace(tzinfo=None)
+                for obj_id, redshift, summary, ra, dec in obj_meta:
                     if obj_id in objs:
                         if redshift is not None:
                             objs[obj_id]["redshift"] = redshift
@@ -2347,6 +2528,14 @@ class NewsFeedActivityHandler(BaseHandler):
                             objs[obj_id]["summary"] = (
                                 clean[:237] + "..." if len(clean) > 240 else clean
                             )
+                        if _is_observable_tonight(ra, dec, now_obs):
+                            objs[obj_id]["observable_tonight"] = True
+                page_disagreements = await _detect_ml_disagreements(
+                    session, viewer, page_obj_ids
+                )
+                for obj_id, dis in page_disagreements.items():
+                    if obj_id in objs:
+                        objs[obj_id]["ml_disagreement"] = dis
                 cls_rows = (
                     await session.execute(
                         Classification.select(

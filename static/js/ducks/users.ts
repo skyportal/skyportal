@@ -152,6 +152,18 @@ export interface ActivityClassification {
   probability: number | null;
 }
 
+export interface ActivityMlDisagreementScore {
+  classification: string;
+  probability: number;
+}
+
+export interface ActivityMlDisagreement {
+  classes: string[];
+  scores: ActivityMlDisagreementScore[];
+  needs_human: boolean;
+  tier: "wild_1" | "wild_2";
+}
+
 export interface ActivityObj {
   thumbnails: ActivityThumbnail[];
   photometry: [number, number, string][];
@@ -162,6 +174,8 @@ export interface ActivityObj {
   summary?: string | null;
   classification?: ActivityClassification | null;
   spectrum?: ActivitySpectrum | null;
+  ml_disagreement?: ActivityMlDisagreement | null;
+  observable_tonight?: boolean;
 }
 
 /** A user's contributions, limited to what the requester may see. */

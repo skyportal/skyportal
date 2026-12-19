@@ -109,7 +109,7 @@ async def reaction_summary_for_objs(session, viewer, user_id, obj_ids):
 
 
 async def early_spotter_highlights(session, viewer, user_id, limit=3):
-    """Sources the user highlighted recently that went on to gain traction or a spectrum."""
+    """Sources the user highlighted or flagged (🔭/🚀) that later paid off with a classification, spectrum, or traction."""
     since = datetime.now(UTC).replace(tzinfo=None) - timedelta(days=14)
     my_highlights = (
         await session.execute(
@@ -123,10 +123,50 @@ async def early_spotter_highlights(session, viewer, user_id, limit=3):
             .limit(15)
         )
     ).all()
-    if not my_highlights:
+    my_reactions = (
+        await session.execute(
+            SourceReaction.select(
+                viewer,
+                columns=[
+                    SourceReaction.obj_id,
+                    SourceReaction.reaction,
+                    SourceReaction.created_at,
+                ],
+            )
+            .where(
+                SourceReaction.user_id == user_id,
+                SourceReaction.reaction.in_(("telescope", "rocket")),
+                SourceReaction.created_at > since,
+            )
+            .order_by(SourceReaction.created_at.desc())
+            .limit(15)
+        )
+    ).all()
+
+    spotted: dict[str, tuple[datetime, str]] = {}
+    for obj_id, ts in my_highlights:
+        spotted[obj_id] = (ts, "highlight")
+    for obj_id, reaction, ts in my_reactions:
+        if obj_id not in spotted:
+            spotted[obj_id] = (ts, reaction)
+    if not spotted:
         return []
-    highlight_time_by_obj = dict(my_highlights)
-    obj_ids = list(highlight_time_by_obj)
+    obj_ids = list(spotted)
+    highlighted_obj_ids = {obj_id for obj_id, _ in my_highlights}
+
+    first_highlight_by_obj = {}
+    if highlighted_obj_ids:
+        first_rows = (
+            await session.execute(
+                sa.select(
+                    SourceHighlight.obj_id,
+                    func.min(SourceHighlight.created_at),
+                )
+                .where(SourceHighlight.obj_id.in_(highlighted_obj_ids))
+                .group_by(SourceHighlight.obj_id)
+            )
+        ).all()
+        first_highlight_by_obj = dict(first_rows)
 
     viewer_rows = (
         await session.execute(
@@ -153,19 +193,55 @@ async def early_spotter_highlights(session, viewer, user_id, limit=3):
     ).all()
     new_spec_objs = set()
     for obj_id, spec_ts in spec_rows:
-        if spec_ts > highlight_time_by_obj[obj_id]:
+        if spec_ts > spotted[obj_id][0]:
             new_spec_objs.add(obj_id)
+
+    cls_rows = (
+        await session.execute(
+            Classification.select(
+                viewer,
+                columns=[
+                    Classification.obj_id,
+                    Classification.classification,
+                    Classification.created_at,
+                ],
+            )
+            .where(
+                Classification.obj_id.in_(obj_ids),
+                Classification.ml.is_(False),
+                sa.or_(
+                    Classification.probability.is_(None),
+                    Classification.probability > 0,
+                ),
+            )
+            .order_by(Classification.created_at.desc())
+        )
+    ).all()
+    new_cls_by_obj = {}
+    for obj_id, cls_name, cls_ts in cls_rows:
+        if obj_id not in new_cls_by_obj and cls_ts > spotted[obj_id][0]:
+            new_cls_by_obj[obj_id] = cls_name
 
     highlights = []
     for obj_id in obj_ids:
+        my_ts, via = spotted[obj_id]
         viewers = int(viewers_by_obj.get(obj_id, 0))
         has_spec = obj_id in new_spec_objs
-        if viewers >= 5 or has_spec:
+        new_cls = new_cls_by_obj.get(obj_id)
+        is_first = (
+            via == "highlight"
+            and first_highlight_by_obj.get(obj_id) is not None
+            and my_ts <= first_highlight_by_obj[obj_id]
+        )
+        if viewers >= 5 or has_spec or new_cls is not None:
             highlights.append(
                 {
                     "obj_id": obj_id,
                     "viewers": viewers,
                     "has_new_spectrum": has_spec,
+                    "new_classification": new_cls,
+                    "first_highlighter": is_first,
+                    "via": via,
                 }
             )
             if len(highlights) >= limit:

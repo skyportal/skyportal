@@ -1388,6 +1388,7 @@ interface ActivityFeedProps {
   autoLoad?: boolean;
   emptyMessage?: string | null;
   focusCardKey?: string | null | undefined;
+  surpriseNonce?: number;
   favorites?: Set<string> | undefined;
   followedAuthors?: Set<number> | undefined;
   watchedObjs?: Set<string> | undefined;
@@ -1434,6 +1435,7 @@ export const ActivityFeed = ({
   autoLoad = false,
   emptyMessage = null,
   focusCardKey = null,
+  surpriseNonce = 0,
   favorites,
   followedAuthors,
   watchedObjs,
@@ -1512,6 +1514,7 @@ export const ActivityFeed = ({
   const [focusedKey, setFocusedKey] = useState<string | null>(null);
   const [speakingKey, setSpeakingKey] = useState<string | null>(null);
   const dwelledKeysRef = useRef<Set<string>>(new Set());
+  const surprisedKeysRef = useRef<Set<string>>(new Set());
   const swipeStartRef = useRef<{ x: number; y: number } | null>(null);
 
   const effectiveFocusedKey = focusCardKey ?? focusedKey;
@@ -1522,6 +1525,37 @@ export const ActivityFeed = ({
       .get(focusCardKey)
       ?.scrollIntoView({ behavior: "smooth", block: "center" });
   }, [focusCardKey]);
+
+  // "Surprise me" serendipity jump: prefers unvisited ML-disagreement wildcards,
+  // highlighted sources, or observable-tonight targets, then falls back to any card.
+  useEffect(() => {
+    if (!surpriseNonce || cardOrder.length === 0) return;
+    const unvisited = cardOrder.filter(
+      (k) => k !== effectiveFocusedKey && !surprisedKeysRef.current.has(k),
+    );
+    const pool = unvisited.length > 0 ? unvisited : cardOrder;
+    if (unvisited.length === 0) surprisedKeysRef.current.clear();
+
+    const prioritized = pool.filter((k) => {
+      const grp = cardMap.get(k);
+      const oid = grp?.newest.obj_id;
+      const o = oid ? objs[oid] : undefined;
+      return Boolean(
+        o?.ml_disagreement ||
+        (o?.highlight?.count ?? 0) > 0 ||
+        o?.observable_tonight,
+      );
+    });
+    const candidates = prioritized.length > 0 ? prioritized : pool;
+    const chosen = candidates[Math.floor(Math.random() * candidates.length)];
+    if (!chosen) return;
+    surprisedKeysRef.current.add(chosen);
+    setFocusedKey(chosen);
+    cardNodesRef.current
+      .get(chosen)
+      ?.scrollIntoView({ behavior: "smooth", block: "center" });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [surpriseNonce]);
 
   // Subtle light-curve sonification chime when pausing on a new card.
   useEffect(() => {
