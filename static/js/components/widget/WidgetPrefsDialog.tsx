@@ -30,6 +30,7 @@ const LABELS: Record<string, string> = {
   categories: "Show",
   gcnEvents: "GCN events",
   gcnExtractions: "GCN Circex notes",
+  tnsAstroNotes: "TNS AstroNotes",
   includeCommentsFromBots: "Comments from bots",
   includeAutomaticSaves: "Automatic saves",
   includeAutomaticUploads: "Automatic uploads",

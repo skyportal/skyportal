@@ -454,6 +454,7 @@ FIXTURE_MODEL = {
     "public_source_label": "SourceLabel",
     "source_allocation_trigger": "SourceAllocationTrigger",
     "public_source_view": "SourceView",
+    "public_tns_astronote": "TNSAstroNote",
     "public_tns_retrieval_request": "TNSRetrievalRequest",
     "public_gcn_event_obj": "GcnEventObj",
     "public_gcn_event_association": "GcnEventAssociation",
@@ -2955,6 +2956,23 @@ CASES = [
     ("super_admin_user", "public_tns_retrieval_request", "read", True),
     ("super_admin_user", "public_tns_retrieval_request", "update", True),
     ("super_admin_user", "public_tns_retrieval_request", "delete", True),
+    # --- TNSAstroNote  (public_tns_astronote) ---
+    ("user", "public_tns_astronote", "create", False),
+    ("user", "public_tns_astronote", "read", True),
+    ("user", "public_tns_astronote", "update", False),
+    ("user", "public_tns_astronote", "delete", False),
+    ("user_group2", "public_tns_astronote", "create", False),
+    ("user_group2", "public_tns_astronote", "read", True),
+    ("user_group2", "public_tns_astronote", "update", False),
+    ("user_group2", "public_tns_astronote", "delete", False),
+    ("group_admin_user", "public_tns_astronote", "create", False),
+    ("group_admin_user", "public_tns_astronote", "read", True),
+    ("group_admin_user", "public_tns_astronote", "update", False),
+    ("group_admin_user", "public_tns_astronote", "delete", False),
+    ("super_admin_user", "public_tns_astronote", "create", True),
+    ("super_admin_user", "public_tns_astronote", "read", True),
+    ("super_admin_user", "public_tns_astronote", "update", True),
+    ("super_admin_user", "public_tns_astronote", "delete", True),
     # --- GcnEventAssociation  (public_gcn_event_association) ---
     # Follows read access to the earlier event, like GcnEventObj: anyone who can
     # see the events is in a position to judge whether they are one event.

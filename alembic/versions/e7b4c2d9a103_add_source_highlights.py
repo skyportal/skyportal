@@ -66,7 +66,48 @@ def upgrade():
             unique=False,
         )
 
+    op.create_table(
+        "tns_astronotes",
+        sa.Column("id", sa.Integer(), autoincrement=True, nullable=False),
+        sa.Column("created_at", sa.DateTime(), nullable=False),
+        sa.Column("modified", sa.DateTime(), nullable=False),
+        sa.Column("astronote_id", sa.String(), nullable=False),
+        sa.Column("url", sa.String(), nullable=False),
+        sa.Column("title", sa.String(), nullable=False),
+        sa.Column("note_type", sa.String(), nullable=True),
+        sa.Column("authors", sa.String(), nullable=True),
+        sa.Column("abstract", sa.String(), nullable=True),
+        sa.Column(
+            "keywords",
+            sa.ARRAY(sa.String()),
+            server_default="{}",
+            nullable=False,
+        ),
+        sa.Column(
+            "related_tns_names",
+            sa.ARRAY(sa.String()),
+            server_default="{}",
+            nullable=False,
+        ),
+        sa.Column("released_at", sa.DateTime(), nullable=True),
+        sa.PrimaryKeyConstraint("id"),
+    )
+    op.create_index(
+        op.f("ix_tns_astronotes_astronote_id"),
+        "tns_astronotes",
+        ["astronote_id"],
+        unique=True,
+    )
+    for column in ("created_at", "released_at"):
+        op.create_index(
+            op.f(f"ix_tns_astronotes_{column}"),
+            "tns_astronotes",
+            [column],
+            unique=False,
+        )
+
 
 def downgrade():
+    op.drop_table("tns_astronotes")
     op.drop_table("source_reactions")
     op.drop_table("source_highlights")

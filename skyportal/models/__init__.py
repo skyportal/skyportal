@@ -82,6 +82,7 @@ from .team import *
 from .telescope import *
 from .terms_of_service import *
 from .thumbnail import *
+from .tns_astronote import *
 from .tns_retrieval_request import *
 from .topic import *
 from .track_known_object_check import *

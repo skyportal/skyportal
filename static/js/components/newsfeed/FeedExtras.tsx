@@ -9,6 +9,7 @@ import IconButton from "@mui/material/IconButton";
 import LinearProgress from "@mui/material/LinearProgress";
 import Link from "@mui/material/Link";
 import Typography from "@mui/material/Typography";
+import ArticleIcon from "@mui/icons-material/Article";
 import AutoAwesomeIcon from "@mui/icons-material/AutoAwesome";
 import ChevronLeftIcon from "@mui/icons-material/ChevronLeft";
 import ChevronRightIcon from "@mui/icons-material/ChevronRight";
@@ -27,6 +28,7 @@ import Paper from "../Paper";
 import type { EarlySpotterHighlight, StoryItem } from "../../ducks/newsFeed";
 import { useGetSimilarSourcesQuery } from "../../ducks/similarity";
 import {
+  AstroNoteCardBody,
   GcnCardBody,
   PhotometryStats,
   classificationAccent,
@@ -49,6 +51,7 @@ const loadSeenStories = (): string[] => {
 
 const STORY_RING_GRADIENTS: Record<StoryItem["kind"], string> = {
   gcn: "linear-gradient(135deg, #8b5cf6, #ec4899)",
+  astronote: "linear-gradient(135deg, #10b981, #06b6d4)",
   observing_run: "linear-gradient(135deg, #f59e0b, #ef4444)",
   group: "linear-gradient(135deg, #06b6d4, #3b82f6)",
 };
@@ -56,6 +59,8 @@ const STORY_RING_GRADIENTS: Record<StoryItem["kind"], string> = {
 const storyIcon = (kind: StoryItem["kind"]) => {
   if (kind === "gcn")
     return <PublicIcon sx={{ fontSize: 22, color: "#8b5cf6" }} />;
+  if (kind === "astronote")
+    return <ArticleIcon sx={{ fontSize: 22, color: "#10b981" }} />;
   if (kind === "observing_run")
     return <NightsStayIcon sx={{ fontSize: 22, color: "#f59e0b" }} />;
   return <GroupsIcon sx={{ fontSize: 22, color: "#0ea5e9" }} />;
@@ -246,6 +251,10 @@ export const StoriesBar = ({ stories, onFilterGroup }: StoriesBarProps) => {
               <GcnCardBody kind="gcn_events" gcn={activeStory.gcn} />
             )}
 
+            {activeStory.kind === "astronote" && activeStory.astronote && (
+              <AstroNoteCardBody astronote={activeStory.astronote} />
+            )}
+
             {activeStory.kind === "observing_run" && activeStory.run && (
               <Box
                 sx={{
@@ -371,15 +380,28 @@ export const StoriesBar = ({ stories, onFilterGroup }: StoriesBarProps) => {
                       Filter feed to group
                     </Link>
                   )}
-                <Link
-                  component={RouterLink}
-                  to={activeStory.link}
-                  variant="body2"
-                  sx={{ fontWeight: 700 }}
-                  onClick={() => setActiveIndex(null)}
-                >
-                  Open details →
-                </Link>
+                {activeStory.link.startsWith("http") ? (
+                  <Link
+                    href={activeStory.link}
+                    target="_blank"
+                    rel="noreferrer"
+                    variant="body2"
+                    sx={{ fontWeight: 700 }}
+                    onClick={() => setActiveIndex(null)}
+                  >
+                    Open on TNS →
+                  </Link>
+                ) : (
+                  <Link
+                    component={RouterLink}
+                    to={activeStory.link}
+                    variant="body2"
+                    sx={{ fontWeight: 700 }}
+                    onClick={() => setActiveIndex(null)}
+                  >
+                    Open details →
+                  </Link>
+                )}
               </Box>
             </Box>
           </Box>

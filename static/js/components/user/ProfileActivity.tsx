@@ -26,6 +26,7 @@ import MenuItem from "@mui/material/MenuItem";
 import TextField from "@mui/material/TextField";
 import Tooltip from "@mui/material/Tooltip";
 import Typography from "@mui/material/Typography";
+import ArticleIcon from "@mui/icons-material/Article";
 import AutoAwesomeIcon from "@mui/icons-material/AutoAwesome";
 import CommentIcon from "@mui/icons-material/Comment";
 import FlareIcon from "@mui/icons-material/Flare";
@@ -49,6 +50,7 @@ import {
   playLightCurveChime,
 } from "../newsfeed/FeedExtras";
 import {
+  AstroNoteCardBody,
   GcnCardBody,
   QuickStatsRibbon,
   RichMedia,
@@ -106,6 +108,7 @@ const ACTIVITY_VERBS: Record<ActivityKind, string> = {
   followup_requests: "requested follow-up of",
   gcn_events: "logged GCN event",
   gcn_extractions: "extracted Circex note for",
+  tns_astronotes: "published TNS AstroNote",
 };
 
 const TILE = {
@@ -145,6 +148,8 @@ const groupByDay = (items: ActivityItem[]) =>
     if (
       group &&
       item.obj_id &&
+      !item.astronote &&
+      !group.newest.astronote &&
       group.newest.obj_id === item.obj_id &&
       authorKey(group.newest) === authorKey(item)
     ) {
@@ -450,7 +455,9 @@ const Post = ({
   const clsName = obj?.classification?.name ?? null;
   const time = localTime(newest.created_at);
   const comments = group.items.filter((item) => item.kind === "comments");
-  const nonComments = group.items.filter((item) => item.kind !== "comments");
+  const nonComments = group.items.filter(
+    (item) => item.kind !== "comments" && item.kind !== "tns_astronotes",
+  );
   const savedTo = [
     ...new Map(
       group.items
@@ -487,6 +494,17 @@ const Post = ({
             }}
           >
             <PublicIcon fontSize="small" />
+          </Avatar>
+        ) : newest.astronote ? (
+          <Avatar
+            sx={{
+              width: 40,
+              height: 40,
+              bgcolor: "rgba(16, 185, 129, 0.16)",
+              color: "#10b981",
+            }}
+          >
+            <ArticleIcon fontSize="small" />
           </Avatar>
         ) : author ? (
           <UserAvatar
@@ -536,6 +554,33 @@ const Post = ({
                   {newest.gcn.aliases[0] ||
                     dayjs.utc(newest.gcn.dateobs).format("YYMMDD HH:mm UTC")}
                 </Link>
+              </>
+            ) : newest.astronote ? (
+              <>
+                <Box component="span" sx={{ fontWeight: 600 }}>
+                  TNS AstroNote
+                </Box>{" "}
+                <Link
+                  href={newest.astronote.url}
+                  target="_blank"
+                  rel="noreferrer"
+                  sx={{ fontWeight: 600 }}
+                >
+                  {newest.astronote.astronote_id}
+                </Link>
+                {objId && (
+                  <>
+                    {" "}
+                    · matches{" "}
+                    <Link
+                      component={RouterLink}
+                      to={`/source/${objId}`}
+                      sx={{ fontWeight: 600 }}
+                    >
+                      {objId}
+                    </Link>
+                  </>
+                )}
               </>
             ) : (
               <>
@@ -839,6 +884,9 @@ const Post = ({
       </Box>
       {!collapsed && newest.gcn && (
         <GcnCardBody kind={newest.kind} gcn={newest.gcn} />
+      )}
+      {!collapsed && newest.astronote && (
+        <AstroNoteCardBody astronote={newest.astronote} />
       )}
       {!collapsed && !newest.gcn && richMode && obj && (
         <QuickStatsRibbon
@@ -1727,6 +1775,7 @@ export const ActivityFeed = ({
       richMode && (obj?.highlight?.count ?? 0) > 0,
     );
     const isGcnCard = Boolean(richMode && group.newest.gcn);
+    const isAstroNoteCard = Boolean(richMode && group.newest.astronote);
     const isFocused = richMode && effectiveFocusedKey === key;
     const cardAuthor =
       group.newest.author !== undefined ? group.newest.author : fallbackAuthor;
@@ -1746,6 +1795,10 @@ export const ActivityFeed = ({
           ...(isGcnCard && {
             borderLeft: 3,
             borderLeftColor: "#8b5cf6",
+          }),
+          ...(isAstroNoteCard && {
+            borderLeft: 3,
+            borderLeftColor: "#10b981",
           }),
           ...(isFocused &&
             !isHighlightedCard && {

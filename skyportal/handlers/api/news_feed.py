@@ -38,6 +38,7 @@ from ...models import (
     Spectrum,
     SummaryEmbedding,
     Thumbnail,
+    TNSAstroNote,
     Topic,
     TopicSource,
     TopicSubscription,
@@ -45,6 +46,7 @@ from ...models import (
     basic_user_display_info,
 )
 from ...models.summary_embedding import Vector
+from ...utils.astronotes import _strip_tns_prefix, expand_tns_name_variants
 from ...utils.data_access import team_scoped_group_ids
 from ...utils.embedding_store import vector_literal
 from ...utils.parse import get_list_typed
@@ -108,6 +110,8 @@ def feed_selection(categories):
         selection["gcnEvents"] = "all"
     if categories.get("gcnExtractions", True):
         selection["gcnExtractions"] = "all"
+    if categories.get("tnsAstroNotes", True):
+        selection["tnsAstroNotes"] = "all"
     return selection
 
 
@@ -215,6 +219,64 @@ def _gcn_extraction_payload(ext):
     }
 
 
+def _astronote_payload(note, matched_objs=None):
+    return {
+        "astronote_id": note.astronote_id,
+        "url": note.url,
+        "title": note.title,
+        "note_type": note.note_type,
+        "authors": note.authors,
+        "abstract": _trim_summary(note.abstract, max_len=360),
+        "keywords": list(note.keywords or []),
+        "related_tns_names": list(note.related_tns_names or []),
+        "released_at": note.released_at or note.created_at,
+        "matched_objs": list(matched_objs or []),
+    }
+
+
+async def _match_astronote_objs(session, viewer, notes, scoped_group_ids=None):
+    """Cross-link AstroNote ``related_tns_names`` against accessible ``Obj.tns_name`` rows."""
+    if not notes:
+        return {}
+    raw_names = [
+        name for note in notes for name in (note.related_tns_names or ()) if name
+    ]
+    variants = expand_tns_name_variants(raw_names)
+    if not variants:
+        return {}
+    stmt = Obj.select(viewer, columns=[Obj.id, Obj.tns_name]).where(
+        Obj.tns_name.in_(variants)
+    )
+    if scoped_group_ids is not None:
+        stmt = stmt.where(
+            Obj.id.in_(
+                sa.select(Source.obj_id).where(
+                    Source.group_id.in_(scoped_group_ids),
+                    Source.active.is_(True),
+                )
+            )
+        )
+    rows = (await session.execute(stmt)).all()
+    by_bare = {}
+    for obj_id, tns_name in rows:
+        bare = _strip_tns_prefix(tns_name).lower()
+        if bare and bare not in by_bare:
+            by_bare[bare] = {"obj_id": obj_id, "tns_name": tns_name}
+
+    matched = {}
+    for note in notes:
+        seen_objs = set()
+        hits = []
+        for raw in note.related_tns_names or ():
+            hit = by_bare.get(_strip_tns_prefix(raw).lower())
+            if hit and hit["obj_id"] not in seen_objs:
+                seen_objs.add(hit["obj_id"])
+                hits.append(hit)
+        if hits:
+            matched[note.astronote_id] = hits
+    return matched
+
+
 _NEWSFEED_TYPE_TO_KIND = {
     "source": "sources_saved",
     "comment": "comments",
@@ -223,6 +285,7 @@ _NEWSFEED_TYPE_TO_KIND = {
     "photometry": "followup_requests",
     "gcn_event": "gcn_events",
     "gcn_extraction": "gcn_extractions",
+    "tns_astronote": "tns_astronotes",
 }
 
 
@@ -402,6 +465,8 @@ class NewsFeedHandler(BaseHandler):
                                 GcnEvent.groups.any(Group.id.in_(scoped_group_ids))
                             )
                         )
+                    elif model is TNSAstroNote:
+                        pass
                     else:
                         stmt = stmt.where(
                             model.obj_id.in_(
@@ -416,7 +481,7 @@ class NewsFeedHandler(BaseHandler):
                         days=window_days
                     )
                     stmt = stmt.where(model.created_at > since)
-                if model in (GcnEvent, GcnEventExtraction):
+                if model in (GcnEvent, GcnEventExtraction, TNSAstroNote):
                     return (
                         stmt.order_by(desc(model.created_at), desc(model.id))
                         .distinct(model.created_at, model.id)
@@ -472,7 +537,7 @@ class NewsFeedHandler(BaseHandler):
                     for comment in newest:
                         comment.author_info = comment.construct_author_info_dict()
 
-                if model not in (GcnEvent, GcnEventExtraction):
+                if model not in (GcnEvent, GcnEventExtraction, TNSAstroNote):
                     await load_classifications(newest)
                 return newest
 
@@ -638,6 +703,32 @@ class NewsFeedHandler(BaseHandler):
                             "gcn": payload,
                         }
                     )
+            if "tnsAstroNotes" in selection:
+                astronotes = await fetch_newest(TNSAstroNote)
+                matched_map = await _match_astronote_objs(
+                    session,
+                    session.user_or_token,
+                    astronotes,
+                    scoped_group_ids,
+                )
+                for note in astronotes:
+                    matched = matched_map.get(note.astronote_id, [])
+                    if scoped_group_ids is not None and not matched:
+                        continue
+                    primary_obj_id = matched[0]["obj_id"] if matched else None
+                    news_feed_items.append(
+                        {
+                            "type": "tns_astronote",
+                            "time": note.released_at or note.created_at,
+                            "message": note.title,
+                            "source_id": primary_obj_id,
+                            "author_info": None,
+                            "classification": latest_classification(primary_obj_id)
+                            if primary_obj_id
+                            else None,
+                            "astronote": _astronote_payload(note, matched),
+                        }
+                    )
 
             hidden_objs = set(
                 (preferences.get("newsFeedSignals") or {}).get("hidden_objs") or ()
@@ -667,6 +758,7 @@ class NewsFeedHandler(BaseHandler):
                             "detail": item.get("message"),
                             "author": item.get("author_info"),
                             "gcn": item.get("gcn"),
+                            "astronote": item.get("astronote"),
                             "_orig_idx": idx,
                         },
                     )
@@ -751,9 +843,11 @@ NEWSFEED_ACTIVITY = {
     **ACTIVITY,
     "gcn_events": (GcnEvent, "sent_by_id", lambda r: None),
     "gcn_extractions": (GcnEventExtraction, "sent_by_id", lambda r: None),
+    "tns_astronotes": (TNSAstroNote, None, lambda r: r.title),
 }
 
 GCN_KINDS = {"gcn_events", "gcn_extractions"}
+EXTERNAL_KINDS = GCN_KINDS | {"tns_astronotes"}
 
 ACTIVITY_AUTHORS = {
     Source: "saved_by",
@@ -764,6 +858,7 @@ ACTIVITY_AUTHORS = {
     FollowupRequest: "requester",
     GcnEvent: "sent_by",
     GcnEventExtraction: "sent_by",
+    TNSAstroNote: None,
 }
 
 ACTIVITY_FEED_LOADERS = {
@@ -809,6 +904,7 @@ ACTIVITY_FEED_LOADERS = {
         selectinload(GcnEventExtraction.sent_by),
         selectinload(GcnEventExtraction.gcnevent).selectinload(GcnEvent._tags),
     ],
+    TNSAstroNote: [],
 }
 
 
@@ -869,6 +965,7 @@ FOR_YOU_BURST_THRESHOLD = 8
 FOR_YOU_KIND_WEIGHTS = {
     "spectra": 1.6,
     "classifications": 1.5,
+    "tns_astronotes": 1.5,
     "gcn_events": 1.45,
     "followup_requests": 1.4,
     "gcn_extractions": 1.35,
@@ -988,6 +1085,45 @@ async def _load_stories(session, viewer, me, scoped_group_ids):
                 "gcn": payload,
             }
         )
+
+    # 1b. Recent TNS AstroNotes (last 72h, up to 3).
+    an_since = now - timedelta(hours=72)
+    an_stmt = (
+        TNSAstroNote.select(viewer)
+        .where(TNSAstroNote.created_at > an_since)
+        .order_by(desc(TNSAstroNote.created_at))
+        .limit(3)
+    )
+    recent_notes = (await session.scalars(an_stmt)).unique().all()
+    if recent_notes:
+        an_matches = await _match_astronote_objs(
+            session, viewer, recent_notes, scoped_group_ids
+        )
+        for note in recent_notes:
+            matched = an_matches.get(note.astronote_id, [])
+            if scoped_group_ids is not None and not matched:
+                continue
+            payload = _astronote_payload(note, matched)
+            primary_obj = matched[0]["obj_id"] if matched else None
+            stories.append(
+                {
+                    "id": f"astronote:{note.astronote_id}",
+                    "kind": "astronote",
+                    "title": f"AN {note.astronote_id}",
+                    "subtitle": (
+                        f"Matches {primary_obj}"
+                        if primary_obj
+                        else (
+                            ", ".join(payload["related_tns_names"][:2])
+                            or payload["note_type"]
+                            or "TNS AstroNote"
+                        )
+                    ),
+                    "created_at": note.released_at or note.created_at,
+                    "link": f"/source/{primary_obj}" if primary_obj else note.url,
+                    "astronote": payload,
+                }
+            )
 
     # 2. Tonight's observing runs (+/- 1 day, up to 3).
     today = now.date()
@@ -1561,6 +1697,19 @@ async def _rank_for_you(session, viewer, me, ranked_items, max_select, now):
                 bonus += ext_boost
                 reasons.append((ext_boost, f"Circex z = {ext['redshift']}"))
 
+        astronote = item.get("astronote")
+        if astronote:
+            if obj_id:
+                an_boost = 2.0
+                bonus += an_boost
+                reasons.append((an_boost, "TNS AstroNote for a tracked source"))
+            elif "discovery" in (astronote.get("note_type") or "").lower() or (
+                "classification" in (astronote.get("note_type") or "").lower()
+            ):
+                an_boost = 0.8
+                bonus += an_boost
+                reasons.append((an_boost, "TNS AstroNote"))
+
         age_hours = max((now - created_at).total_seconds() / 3600.0, 0.0)
         decay = max(2.0 ** (-age_hours / FOR_YOU_HALF_LIFE_HOURS), 0.05)
         self_factor = 0.6 if (author_id == me.id and not gcn) else 1.0
@@ -1595,10 +1744,21 @@ async def _rank_for_you(session, viewer, me, ranked_items, max_select, now):
         best_rank = None
         for idx, (base_score, key, item) in enumerate(remaining):
             gcn = item.get("gcn")
-            entity_key = item["obj_id"] or (
-                f"gcn:{gcn['dateobs']}" if gcn and gcn.get("dateobs") else None
+            astronote = item.get("astronote")
+            entity_key = (
+                item["obj_id"]
+                or (f"gcn:{gcn['dateobs']}" if gcn and gcn.get("dateobs") else None)
+                or (
+                    f"astronote:{astronote['astronote_id']}"
+                    if astronote and astronote.get("astronote_id")
+                    else None
+                )
             )
-            author_id = item["author"]["id"] if item["author"] and not gcn else None
+            author_id = (
+                item["author"]["id"]
+                if item["author"] and not gcn and not astronote
+                else None
+            )
             entity_penalty = 0.2 ** entity_counts[entity_key] if entity_key else 1.0
             author_penalty = (
                 (0.65 ** author_counts[author_id])
@@ -1613,14 +1773,23 @@ async def _rank_for_you(session, viewer, me, ranked_items, max_select, now):
         _, _, chosen = remaining.pop(best_idx)
         selected.append(chosen)
         chosen_gcn = chosen.get("gcn")
-        chosen_entity = chosen["obj_id"] or (
-            f"gcn:{chosen_gcn['dateobs']}"
-            if chosen_gcn and chosen_gcn.get("dateobs")
-            else None
+        chosen_an = chosen.get("astronote")
+        chosen_entity = (
+            chosen["obj_id"]
+            or (
+                f"gcn:{chosen_gcn['dateobs']}"
+                if chosen_gcn and chosen_gcn.get("dateobs")
+                else None
+            )
+            or (
+                f"astronote:{chosen_an['astronote_id']}"
+                if chosen_an and chosen_an.get("astronote_id")
+                else None
+            )
         )
         if chosen_entity:
             entity_counts[chosen_entity] += 1
-        if chosen["author"] and not chosen_gcn:
+        if chosen["author"] and not chosen_gcn and not chosen_an:
             uid = chosen["author"]["id"]
             author_counts[uid] += 1
             recent_authors.append(uid)
@@ -1804,8 +1973,8 @@ class NewsFeedActivityHandler(BaseHandler):
         # shows automatic items for that kind even if the main kind is unchecked.
         kind_author_mode = {}
         for k in requested_kinds:
-            if k in GCN_KINDS:
-                # GCN notices and Circex extractions are system/bot-ingested.
+            if k in EXTERNAL_KINDS:
+                # GCN notices, Circex extractions, and TNS AstroNotes are system-ingested.
                 kind_author_mode[k] = "all"
             else:
                 kind_author_mode[k] = "all" if include_bots else "human"
@@ -1986,6 +2155,8 @@ class NewsFeedActivityHandler(BaseHandler):
                                 GcnEvent.groups.any(Group.id.in_(scoped_group_ids))
                             )
                         )
+                    elif model is TNSAstroNote:
+                        pass
                     else:
                         stmt = stmt.where(
                             model.obj_id.in_(
@@ -2004,7 +2175,7 @@ class NewsFeedActivityHandler(BaseHandler):
                             )
                         )
                     )
-                if hidden_objs and name not in GCN_KINDS:
+                if hidden_objs and name not in EXTERNAL_KINDS:
                     stmt = stmt.where(model.obj_id.notin_(hidden_objs))
 
                 # Keyset bound matching the (created_at, kind, id) DESC order so
@@ -2039,7 +2210,7 @@ class NewsFeedActivityHandler(BaseHandler):
 
             ranked_items = []
             for name in kinds:
-                if highlighted_only and name in GCN_KINDS:
+                if highlighted_only and name in EXTERNAL_KINDS:
                     continue
                 model, column, detail = NEWSFEED_ACTIVITY[name]
                 rows = []
@@ -2055,9 +2226,14 @@ class NewsFeedActivityHandler(BaseHandler):
                     if not rows:
                         windows = windows[-1:]
 
+                astronote_matches = (
+                    await _match_astronote_objs(session, viewer, rows, scoped_group_ids)
+                    if model is TNSAstroNote
+                    else {}
+                )
                 author_attr = ACTIVITY_AUTHORS[model]
                 for row in rows:
-                    author = getattr(row, author_attr, None)
+                    author = getattr(row, author_attr, None) if author_attr else None
                     item = {
                         "kind": name,
                         "created_at": row.created_at,
@@ -2078,6 +2254,16 @@ class NewsFeedActivityHandler(BaseHandler):
                         item["detail"] = _format_extraction_summary(
                             gcn_payload["extraction"]
                         )
+                    elif model is TNSAstroNote:
+                        matched = astronote_matches.get(row.astronote_id, [])
+                        if scoped_group_ids is not None and not matched:
+                            continue
+                        primary_obj = matched[0]["obj_id"] if matched else None
+                        if primary_obj and primary_obj in hidden_objs:
+                            continue
+                        item["obj_id"] = primary_obj
+                        item["astronote"] = _astronote_payload(row, matched)
+                        item["detail"] = row.title
                     ranked_items.append(((row.created_at, name, row.id), item))
 
             if mode == "for_you":

@@ -6,8 +6,10 @@ import Chip from "@mui/material/Chip";
 import Link from "@mui/material/Link";
 import Tooltip from "@mui/material/Tooltip";
 import Typography from "@mui/material/Typography";
+import ArticleIcon from "@mui/icons-material/Article";
 import AutoAwesomeIcon from "@mui/icons-material/AutoAwesome";
 import FlareIcon from "@mui/icons-material/Flare";
+import OpenInNewIcon from "@mui/icons-material/OpenInNew";
 import PublicIcon from "@mui/icons-material/Public";
 import TrendingDownIcon from "@mui/icons-material/TrendingDown";
 import TrendingUpIcon from "@mui/icons-material/TrendingUp";
@@ -15,6 +17,7 @@ import dayjs from "dayjs";
 import utc from "dayjs/plugin/utc";
 
 import type {
+  ActivityAstroNote,
   ActivityGcn,
   ActivityGcnExtractionSummary,
   ActivityItem,
@@ -414,6 +417,19 @@ export const buildNarrationText = (
       : "";
     return formatForSpeech(
       [label, tags, gcn.summary ? stripMarkdown(gcn.summary) : "", firstNote]
+        .filter(Boolean)
+        .join(". "),
+    );
+  }
+  if (newest.astronote) {
+    const note = newest.astronote;
+    const matched = note.matched_objs[0]?.obj_id
+      ? `Matches tracked source ${formatSourceIdForSpeech(note.matched_objs[0].obj_id)}`
+      : "";
+    const byline = note.authors ? `By ${note.authors}` : "";
+    const body = note.abstract ? stripMarkdown(note.abstract) : "";
+    return formatForSpeech(
+      [`TNS AstroNote ${note.astronote_id}`, note.title, matched, byline, body]
         .filter(Boolean)
         .join(". "),
     );
@@ -1371,6 +1387,194 @@ export const GcnCardBody = ({
               <span>{summarizeGcnExtraction(note.summary)}</span>
             </Typography>
           ))}
+        </Box>
+      )}
+    </Box>
+  );
+};
+
+interface AstroNoteCardBodyProps {
+  astronote: ActivityAstroNote;
+  compact?: boolean;
+}
+
+export const AstroNoteCardBody = ({
+  astronote,
+  compact = false,
+}: AstroNoteCardBodyProps) => {
+  const released = dayjs.utc(astronote.released_at);
+  const matchedByBare = new Map<string, string>();
+  for (const m of astronote.matched_objs) {
+    const bare = (m.tns_name || "")
+      .replace(/^(?:AT|SN|TDE)\s*/i, "")
+      .toLowerCase();
+    if (bare) matchedByBare.set(bare, m.obj_id);
+  }
+
+  return (
+    <Box
+      data-testid="astroNoteCardBody"
+      sx={{
+        mt: compact ? 0.5 : 1,
+        p: compact ? 1 : 1.25,
+        borderRadius: 1.5,
+        bgcolor: "rgba(16, 185, 129, 0.06)",
+        border: 1,
+        borderColor: "rgba(16, 185, 129, 0.24)",
+        display: "flex",
+        flexDirection: "column",
+        gap: 0.75,
+      }}
+    >
+      <Box
+        sx={{
+          display: "flex",
+          alignItems: "center",
+          flexWrap: "wrap",
+          gap: 0.75,
+        }}
+      >
+        <Chip
+          size="small"
+          component="a"
+          href={astronote.url}
+          target="_blank"
+          rel="noreferrer"
+          clickable
+          icon={<ArticleIcon sx={{ fontSize: 14, color: "#10b981" }} />}
+          label={`TNS AN ${astronote.astronote_id}`}
+          sx={{
+            height: 22,
+            fontSize: "0.68rem",
+            fontWeight: 700,
+            color: "#059669",
+            bgcolor: "rgba(16, 185, 129, 0.14)",
+            border: 1,
+            borderColor: "rgba(16, 185, 129, 0.4)",
+          }}
+        />
+        {astronote.note_type && (
+          <Chip
+            size="small"
+            label={astronote.note_type}
+            sx={{
+              height: 20,
+              fontSize: "0.66rem",
+              fontWeight: 600,
+              color: "#0ea5e9",
+              bgcolor: "rgba(14, 165, 233, 0.1)",
+              border: 1,
+              borderColor: "rgba(14, 165, 233, 0.3)",
+            }}
+          />
+        )}
+        <Typography
+          variant="caption"
+          color="textSecondary"
+          sx={{ ml: "auto", fontVariantNumeric: "tabular-nums" }}
+        >
+          {released.format("YYYY-MM-DD HH:mm")} UTC
+        </Typography>
+      </Box>
+
+      <Link
+        href={astronote.url}
+        target="_blank"
+        rel="noreferrer"
+        underline="hover"
+        sx={{
+          fontWeight: 700,
+          fontSize: compact ? "0.82rem" : "0.92rem",
+          lineHeight: 1.35,
+          color: "text.primary",
+          display: "inline-flex",
+          alignItems: "center",
+          gap: 0.5,
+        }}
+      >
+        <span>{astronote.title}</span>
+        <OpenInNewIcon
+          sx={{ fontSize: 13, color: "text.secondary", flexShrink: 0 }}
+        />
+      </Link>
+
+      {astronote.authors && (
+        <Typography variant="caption" color="textSecondary" noWrap={compact}>
+          {astronote.authors}
+        </Typography>
+      )}
+
+      {astronote.abstract && (
+        <Typography
+          variant="caption"
+          color="textSecondary"
+          sx={{
+            display: "-webkit-box",
+            WebkitLineClamp: compact ? 2 : 3,
+            WebkitBoxOrient: "vertical",
+            overflow: "hidden",
+            lineHeight: 1.45,
+          }}
+        >
+          {astronote.abstract}
+        </Typography>
+      )}
+
+      {(astronote.matched_objs.length > 0 ||
+        astronote.related_tns_names.length > 0 ||
+        (!compact && astronote.keywords.length > 0)) && (
+        <Box sx={{ display: "flex", flexWrap: "wrap", gap: 0.5, pt: 0.25 }}>
+          {astronote.matched_objs.slice(0, compact ? 2 : 5).map((m) => (
+            <Chip
+              key={`matched-${m.obj_id}`}
+              size="small"
+              component={RouterLink}
+              to={`/source/${m.obj_id}`}
+              clickable
+              data-testid={`astroNoteMatchedObj_${m.obj_id}`}
+              label={`${m.obj_id}${m.tns_name ? ` (${m.tns_name})` : ""}`}
+              sx={{
+                height: 22,
+                fontSize: "0.68rem",
+                fontWeight: 700,
+                color: "#059669",
+                bgcolor: "rgba(16, 185, 129, 0.16)",
+                border: 1,
+                borderColor: "rgba(16, 185, 129, 0.45)",
+              }}
+            />
+          ))}
+          {astronote.related_tns_names
+            .filter((name) => !matchedByBare.has(name.toLowerCase()))
+            .slice(0, compact ? 2 : 4)
+            .map((name) => (
+              <Chip
+                key={`tns-${name}`}
+                size="small"
+                component="a"
+                href={`https://www.wis-tns.org/object/${name}`}
+                target="_blank"
+                rel="noreferrer"
+                clickable
+                label={`TNS ${name}`}
+                variant="outlined"
+                sx={{ height: 22, fontSize: "0.68rem" }}
+              />
+            ))}
+          {!compact &&
+            astronote.keywords.slice(0, 4).map((kw) => (
+              <Chip
+                key={`kw-${kw}`}
+                size="small"
+                label={kw}
+                sx={{
+                  height: 20,
+                  fontSize: "0.65rem",
+                  bgcolor: "action.hover",
+                  color: "text.secondary",
+                }}
+              />
+            ))}
         </Box>
       )}
     </Box>

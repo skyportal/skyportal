@@ -47813,6 +47813,78 @@ export interface components {
             message?: string;
             data?: components["schemas"]["SyncQueueNoID"][];
         };
+        TNSAstroNote: {
+            /** @description TNS AstroNote identifier, e.g. '2026-396'. */
+            astronote_id: string;
+            /** @description Canonical URL of the AstroNote on wis-tns.org. */
+            url: string;
+            /** @description Title of the TNS AstroNote. */
+            title: string;
+            /** @description TNS AstroNote category, e.g. 'Object/s-Discovery/Classification'. */
+            note_type?: string | null;
+            /** @description Author and co-author listing from TNS. */
+            authors?: string | null;
+            /** @description Abstract or summary snippet of the AstroNote. */
+            abstract?: string | null;
+            /** @description TNS AstroNote keywords. */
+            keywords?: string[];
+            /** @description TNS transient names referenced by this AstroNote (e.g. '2026aoeh'). */
+            related_tns_names?: string[];
+            /**
+             * Format: date-time
+             * @description UTC timestamp when the AstroNote was published or last modified on TNS.
+             */
+            released_at?: string | null;
+            /** @description Unique object identifier. */
+            id?: number;
+        };
+        SingleTNSAstroNote: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["TNSAstroNote"];
+        };
+        ArrayOfTNSAstroNotes: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["TNSAstroNote"][];
+        };
+        TNSAstroNoteNoID: {
+            /** @description TNS AstroNote identifier, e.g. '2026-396'. */
+            astronote_id: string;
+            /** @description Canonical URL of the AstroNote on wis-tns.org. */
+            url: string;
+            /** @description Title of the TNS AstroNote. */
+            title: string;
+            /** @description TNS AstroNote category, e.g. 'Object/s-Discovery/Classification'. */
+            note_type?: string | null;
+            /** @description Author and co-author listing from TNS. */
+            authors?: string | null;
+            /** @description Abstract or summary snippet of the AstroNote. */
+            abstract?: string | null;
+            /** @description TNS AstroNote keywords. */
+            keywords?: string[];
+            /** @description TNS transient names referenced by this AstroNote (e.g. '2026aoeh'). */
+            related_tns_names?: string[];
+            /**
+             * Format: date-time
+             * @description UTC timestamp when the AstroNote was published or last modified on TNS.
+             */
+            released_at?: string | null;
+        };
+        SingleTNSAstroNoteNoID: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["TNSAstroNoteNoID"];
+        };
+        ArrayOfTNSAstroNoteNoIDs: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["TNSAstroNoteNoID"][];
+        };
         TNSRetrievalRequest: {
             /** @description The Obj to look for on TNS. */
             readonly obj?: components["schemas"]["Obj"];

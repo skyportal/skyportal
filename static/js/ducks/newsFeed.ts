@@ -11,6 +11,7 @@
 import { skyportalApi } from "../api/skyportalApi";
 import { invalidateOnMessage } from "../api/wsInvalidation";
 import type {
+  ActivityAstroNote,
   ActivityGcn,
   ActivityItem,
   ActivityKind,
@@ -36,12 +37,13 @@ export interface TopHighlightedSource {
 
 export interface StoryItem {
   id: string;
-  kind: "gcn" | "observing_run" | "group";
+  kind: "gcn" | "astronote" | "observing_run" | "group";
   title: string;
   subtitle: string;
   created_at: string;
   link: string;
   gcn?: ActivityGcn;
+  astronote?: ActivityAstroNote;
   run?: {
     id: number;
     instrument: string;

@@ -170,6 +170,7 @@ from skyportal.models import (
     Telescope,
     TermsOfServiceAcceptance,
     Thumbnail,
+    TNSAstroNote,
     TNSRetrievalRequest,
     Topic,
     TopicSource,
@@ -7469,6 +7470,29 @@ def public_source_reaction(public_source, user_no_groups):
     obj = DBSession().scalar(
         sa.select(SourceReaction).where(SourceReaction.id == reaction_id)
     )
+    if obj is not None:
+        DBSession().delete(obj)
+        DBSession().commit()
+
+
+@pytest.fixture()
+def public_tns_astronote():
+    an_id = f"2026-{uuid.uuid4().int % 90000 + 1000}"
+    note = TNSAstroNote(
+        astronote_id=an_id,
+        url=f"https://www.wis-tns.org/astronotes/astronote/{an_id}",
+        title=f"Test AstroNote {an_id}",
+        note_type="Object/s-Discovery/Classification",
+        authors="A. Astronomer",
+        abstract="Discovery of a rapid transient.",
+        keywords=["Transient"],
+        related_tns_names=["2026test"],
+    )
+    DBSession.add(note)
+    DBSession.commit()
+    note_id = note.id
+    yield note
+    obj = DBSession().scalar(sa.select(TNSAstroNote).where(TNSAstroNote.id == note_id))
     if obj is not None:
         DBSession().delete(obj)
         DBSession().commit()

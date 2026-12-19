@@ -42,6 +42,7 @@ class NewsFeedItemResponse(BaseModel):
         "photometry",
         "gcn_event",
         "gcn_extraction",
+        "tns_astronote",
     ]
     time: datetime | None = None
     message: str | None = None

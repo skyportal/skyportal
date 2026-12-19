@@ -1024,3 +1024,138 @@ def test_newsfeed_gcn_events_circex_and_widget_for_you(
         DBSession().execute(sa.delete(GcnTag).where(GcnTag.dateobs == dateobs))
         DBSession().execute(sa.delete(GcnEvent).where(GcnEvent.dateobs == dateobs))
         DBSession().commit()
+
+
+def test_parse_tns_astronotes_index_html():
+    from skyportal.utils.astronotes import parse_tns_astronotes_index_html
+
+    sample_html = """
+    <div id="note-2026-396" class="note note-public" note-id="2026-396">
+      <div class="note-header">
+        <a class="note-link" href="/astronotes/astronote/2026-396">2026-396</a>
+        <a class="note-type-link">Object/s-Discovery/Classification</a>
+        <span class="note-lastmodified">2026-12-19 13:47:07</span>
+      </div>
+      <div class="note-title">AT 2026aoeh: a candidate fading infrared transient</div>
+      <div class="note-coauthors">Chulmin Pyo (AI3 Discovery)</div>
+      <div class="note-keywords">
+        <a class="link-keyword">Time-domain</a>
+        <a class="link-keyword">Infra-Red</a>
+      </div>
+      <div class="note-objects">
+        <a class="link-object" href="/object/2026aoeh">
+          <span class="object-tooltip-link">2026aoeh</span>
+        </a>
+      </div>
+      <div class="note-abstract">We report a fading infrared transient associated with AT 2026aoeh.</div>
+    </div>
+    """
+    notes = parse_tns_astronotes_index_html(sample_html)
+    assert len(notes) == 1
+    note = notes[0]
+    assert note["astronote_id"] == "2026-396"
+    assert note["url"] == "https://www.wis-tns.org/astronotes/astronote/2026-396"
+    assert note["title"] == "AT 2026aoeh: a candidate fading infrared transient"
+    assert note["note_type"] == "Object/s-Discovery/Classification"
+    assert note["authors"] == "Chulmin Pyo (AI3 Discovery)"
+    assert note["keywords"] == ["Time-domain", "Infra-Red"]
+    assert note["related_tns_names"] == ["2026aoeh"]
+    assert note["released_at"] == datetime(2026, 12, 19, 13, 47, 7)
+    assert "fading infrared transient" in note["abstract"]
+
+
+def test_newsfeed_tns_astronotes_crosslink(
+    public_group, upload_data_token, view_only_token
+):
+    from skyportal.models import Obj, TNSAstroNote
+    from skyportal.utils.astronotes import upsert_tns_astronotes
+
+    obj_id = str(uuid.uuid4())
+    tns_bare = f"2026{uuid.uuid4().hex[:4]}"
+    an_id = f"2026-{uuid.uuid4().int % 80000 + 1000}"
+
+    status, data = api(
+        "POST",
+        "sources",
+        data={
+            "id": obj_id,
+            "ra": 215.2,
+            "dec": 32.4,
+            "group_ids": [public_group.id],
+        },
+        token=upload_data_token,
+    )
+    assert status == 200, data
+
+    try:
+        DBSession().execute(
+            sa.update(Obj).where(Obj.id == obj_id).values(tns_name=f"AT {tns_bare}")
+        )
+        DBSession().commit()
+
+        now = datetime.now(UTC).replace(tzinfo=None)
+        count = upsert_tns_astronotes(
+            [
+                {
+                    "astronote_id": an_id,
+                    "url": f"https://www.wis-tns.org/astronotes/astronote/{an_id}",
+                    "title": f"AT {tns_bare}: rapid blue transient",
+                    "note_type": "Object/s-Discovery/Classification",
+                    "authors": "Test Team",
+                    "abstract": "Fast optical rise detected.",
+                    "keywords": ["Transient", "Optical"],
+                    "related_tns_names": [tns_bare],
+                    "released_at": now,
+                }
+            ],
+            session=DBSession(),
+        )
+        assert count == 1
+
+        # Full-page activity feed cross-links to Obj.tns_name and populates Stories.
+        status, data = api(
+            "GET",
+            "newsfeed/activity",
+            token=view_only_token,
+            params={"kind": "tns_astronotes", "limit": 20},
+        )
+        assert status == 200, data
+        items = data["data"]["items"]
+        matched_items = [
+            i for i in items if i.get("astronote", {}).get("astronote_id") == an_id
+        ]
+        assert len(matched_items) == 1
+        item = matched_items[0]
+        assert item["obj_id"] == obj_id
+        assert item["astronote"]["matched_objs"] == [
+            {"obj_id": obj_id, "tns_name": f"AT {tns_bare}"}
+        ]
+        assert obj_id in data["data"]["objs"]
+        assert any(
+            s["kind"] == "astronote" and s["id"] == f"astronote:{an_id}"
+            for s in data["data"]["stories"]
+        )
+
+        # Front-page NewsFeed widget includes TNS AstroNotes in both latest and for_you.
+        status, data = api(
+            "GET",
+            "newsfeed",
+            token=view_only_token,
+            params={"numItems": 50, "mode": "for_you"},
+        )
+        assert status == 200, data
+        widget_matches = [
+            i
+            for i in data["data"]
+            if i["type"] == "tns_astronote"
+            and i.get("astronote", {}).get("astronote_id") == an_id
+        ]
+        assert len(widget_matches) == 1
+        assert widget_matches[0]["source_id"] == obj_id
+        assert widget_matches[0]["reason"] == "TNS AstroNote for a tracked source"
+    finally:
+        DBSession().rollback()
+        DBSession().execute(
+            sa.delete(TNSAstroNote).where(TNSAstroNote.astronote_id == an_id)
+        )
+        DBSession().commit()

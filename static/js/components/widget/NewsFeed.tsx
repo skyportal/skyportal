@@ -10,6 +10,7 @@ import IconButton from "@mui/material/IconButton";
 import Link from "@mui/material/Link";
 import Tooltip from "@mui/material/Tooltip";
 import Typography from "@mui/material/Typography";
+import ArticleIcon from "@mui/icons-material/Article";
 import FlareIcon from "@mui/icons-material/Flare";
 import FlareOutlinedIcon from "@mui/icons-material/FlareOutlined";
 import PublicIcon from "@mui/icons-material/Public";
@@ -22,7 +23,11 @@ import relativeTime from "dayjs/plugin/relativeTime";
 import UserAvatar, { getUserRealName } from "../user/UserAvatar";
 import { ACTIVITY_REACTION_OPTIONS } from "../user/ProfileActivity";
 import { rehypeEmoji } from "../comment/rehypeEmoji";
-import { GcnCardBody, classificationAccent } from "../newsfeed/RichFeedMedia";
+import {
+  AstroNoteCardBody,
+  GcnCardBody,
+  classificationAccent,
+} from "../newsfeed/RichFeedMedia";
 import {
   useAddToFavoritesMutation,
   useGetFavoritesQuery,
@@ -59,6 +64,7 @@ const defaultPrefs = {
     spectra: true,
     gcnEvents: true,
     gcnExtractions: true,
+    tnsAstroNotes: true,
     includeCommentsFromBots: false,
     includeAutomaticSaves: false,
     includeAutomaticUploads: false,
@@ -165,6 +171,26 @@ const ItemSentence = ({ item }: { item: any }) => {
           extracted a GCN note
         </>
       );
+    case "tns_astronote":
+      return (
+        <>
+          <Box component="span" sx={{ fontWeight: 600, color: "text.primary" }}>
+            TNS AstroNote
+          </Box>
+          {item.astronote?.astronote_id
+            ? ` ${item.astronote.astronote_id}`
+            : ""}
+          {item.source_id && (
+            <>
+              {" "}
+              · matches{" "}
+              <EntityLink to={`/source/${item.source_id}`}>
+                {item.source_id}
+              </EntityLink>
+            </>
+          )}
+        </>
+      );
     default:
       return item.message;
   }
@@ -248,6 +274,7 @@ const NewsFeedItem = ({
   const [hovered, setHovered] = useState(false);
   const time = dayjs.utc(`${item.time}Z`);
   const isGcn = item.type === "gcn_event" || item.type === "gcn_extraction";
+  const isAstroNote = item.type === "tns_astronote";
   const highlighted = Boolean(item.highlight?.highlighted_by_me);
   const highlightCount = item.highlight?.count ?? 0;
 
@@ -261,6 +288,17 @@ const NewsFeedItem = ({
       }}
     >
       <PublicIcon sx={{ fontSize: 18 }} />
+    </Avatar>
+  ) : isAstroNote ? (
+    <Avatar
+      sx={{
+        width: 32,
+        height: 32,
+        bgcolor: "rgba(16, 185, 129, 0.16)",
+        color: "#10b981",
+      }}
+    >
+      <ArticleIcon sx={{ fontSize: 18 }} />
     </Avatar>
   ) : item.type === "source" && !item.author_info ? (
     <Tooltip title="New source" arrow placement="top-start">
@@ -305,9 +343,11 @@ const NewsFeedItem = ({
         borderLeft: 2,
         borderLeftColor: isGcn
           ? "#8b5cf6"
-          : highlightCount > 0
-            ? "warning.main"
-            : "transparent",
+          : isAstroNote
+            ? "#10b981"
+            : highlightCount > 0
+              ? "warning.main"
+              : "transparent",
         transition: "background-color 0.15s",
         "&:hover": { bgcolor: muted(0.05) },
       }}
@@ -328,6 +368,9 @@ const NewsFeedItem = ({
             gcn={item.gcn}
             compact
           />
+        )}
+        {isAstroNote && item.astronote && (
+          <AstroNoteCardBody astronote={item.astronote} compact />
         )}
         {item.type === "comment" && (
           <Box

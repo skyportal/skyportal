@@ -44,7 +44,8 @@ export type ActivityKind =
   | "spectra"
   | "followup_requests"
   | "gcn_events"
-  | "gcn_extractions";
+  | "gcn_extractions"
+  | "tns_astronotes";
 
 export interface ActivityThumbnail {
   type: string;
@@ -98,6 +99,24 @@ export interface ActivityGcn {
   extraction?: ActivityGcnExtractionSummary | null;
 }
 
+export interface ActivityAstroNoteMatchedObj {
+  obj_id: string;
+  tns_name: string | null;
+}
+
+export interface ActivityAstroNote {
+  astronote_id: string;
+  url: string;
+  title: string;
+  note_type: string | null;
+  authors: string | null;
+  abstract: string | null;
+  keywords: string[];
+  related_tns_names: string[];
+  released_at: string;
+  matched_objs: ActivityAstroNoteMatchedObj[];
+}
+
 export interface ActivityItem {
   kind: ActivityKind;
   created_at: string;
@@ -107,6 +126,7 @@ export interface ActivityItem {
   author?: ActivityAuthor | null;
   reason?: string | null;
   gcn?: ActivityGcn | null;
+  astronote?: ActivityAstroNote | null;
 }
 
 export type SourceReactionKind = "telescope" | "eyes" | "rocket" | "bogus";

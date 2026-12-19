@@ -76,12 +76,14 @@ const NEWSFEED_ACTIVITY_LABELS: [ActivityKind, string][] = [
   ...ACTIVITY_LABELS,
   ["gcn_events", "GCN events"],
   ["gcn_extractions", "GCN Circex notes"],
+  ["tns_astronotes", "TNS AstroNotes"],
 ];
 
 const ALL_KINDS: ActivityKind[] = NEWSFEED_ACTIVITY_LABELS.map(([key]) => key);
 const GCN_KINDS: ActivityKind[] = ["gcn_events", "gcn_extractions"];
 
 const QUICK_KIND_PILLS: readonly [ActivityKind, string][] = [
+  ["tns_astronotes", "AstroNotes"],
   ["spectra", "Spectra"],
   ["classifications", "Classifications"],
   ["comments", "Comments"],
