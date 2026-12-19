@@ -1700,7 +1700,7 @@ async def _rank_for_you(session, viewer, me, ranked_items, max_select, now):
         astronote = item.get("astronote")
         if astronote:
             if obj_id:
-                an_boost = 2.0
+                an_boost = 2.2
                 bonus += an_boost
                 reasons.append((an_boost, "TNS AstroNote for a tracked source"))
             elif "discovery" in (astronote.get("note_type") or "").lower() or (
