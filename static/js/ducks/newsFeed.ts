@@ -20,6 +20,14 @@ export interface HypeBudget {
   window_days: number;
 }
 
+export interface TopHypedSource {
+  obj_id: string;
+  count: number;
+  hyped_by_me: boolean;
+  classification: string | null;
+  thumbnail_url: string | null;
+}
+
 export interface NewsFeedActivity {
   items: ActivityItem[];
   has_more: boolean;
@@ -27,6 +35,7 @@ export interface NewsFeedActivity {
   objs: Record<string, ActivityObj>;
   filter_colors: Record<string, string>;
   hype_budget?: HypeBudget;
+  top_hyped?: TopHypedSource[];
 }
 
 export type NewsFeedMode = "latest" | "for_you";

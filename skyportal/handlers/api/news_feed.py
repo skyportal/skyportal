@@ -23,6 +23,7 @@ from ...models import (
     Group,
     GroupUser,
     Listing,
+    Obj,
     ObjTag,
     Photometry,
     Source,
@@ -42,7 +43,11 @@ from ...utils.data_access import team_scoped_group_ids
 from ...utils.embedding_store import vector_literal
 from ...utils.parse import get_list_typed
 from ..base import BaseHandler
-from .source_hype import hype_summary_for_objs, user_hype_budget
+from .source_hype import (
+    hype_summary_for_objs,
+    top_hyped_this_week,
+    user_hype_budget,
+)
 from .user import (
     ACTIVITY,
     ACTIVITY_PAGE,
@@ -506,6 +511,32 @@ def _parse_vector(raw):
         text = raw.strip().strip("[]")
         return [float(x) for x in text.split(",")] if text else None
     return [float(x) for x in raw]
+
+
+def _downsample_spectrum(wavelengths, fluxes, max_points=120):
+    """Return finite, [0, 1]-normalized [wavelength, flux] pairs for sparkline display."""
+    if wavelengths is None or fluxes is None:
+        return []
+    pairs = []
+    for w, f in zip(wavelengths, fluxes):
+        try:
+            wf, ff = float(w), float(f)
+        except (TypeError, ValueError):
+            continue
+        if math.isfinite(wf) and math.isfinite(ff):
+            pairs.append((wf, ff))
+    if len(pairs) < 2:
+        return []
+    pairs.sort(key=lambda p: p[0])
+    if len(pairs) > max_points:
+        step = len(pairs) / max_points
+        pairs = [pairs[int(i * step)] for i in range(max_points)]
+    f_vals = [p[1] for p in pairs]
+    f_min, f_max = min(f_vals), max(f_vals)
+    span = f_max - f_min
+    if span <= 0:
+        return [[round(w, 1), 0.5] for w, _ in pairs]
+    return [[round(w, 1), round((f - f_min) / span, 4)] for w, f in pairs]
 
 
 FOR_YOU_CANDIDATES_PER_KIND = 60
@@ -1202,6 +1233,11 @@ class NewsFeedActivityHandler(BaseHandler):
             viewer = session.user_or_token
             me_id = self.associated_user_object.id
             hype_budget = await user_hype_budget(session, me_id)
+            top_hyped = (
+                await top_hyped_this_week(session, viewer, me_id)
+                if cursor_arg in (None, "")
+                else None
+            )
             user_accessible_group_ids = [
                 g.id for g in self.associated_user_object.accessible_groups
             ]
@@ -1236,6 +1272,7 @@ class NewsFeedActivityHandler(BaseHandler):
                         "objs": {},
                         "filter_colors": {},
                         "hype_budget": hype_budget,
+                        **({"top_hyped": top_hyped} if top_hyped is not None else {}),
                     }
                 )
 
@@ -1370,6 +1407,7 @@ class NewsFeedActivityHandler(BaseHandler):
                 )
 
             ranked_items = []
+            spectra_by_obj = {}
             for name in kinds:
                 model, column, detail = ACTIVITY[name]
                 rows = []
@@ -1399,6 +1437,15 @@ class NewsFeedActivityHandler(BaseHandler):
                     }
                     if model is Source:
                         item["groups"] = [{"id": row.group.id, "name": row.group.name}]
+                    elif model is Spectrum and row.obj_id not in spectra_by_obj:
+                        pts = _downsample_spectrum(row.wavelengths, row.fluxes)
+                        if pts:
+                            spectra_by_obj[row.obj_id] = {
+                                "points": pts,
+                                "instrument": row.instrument.name
+                                if row.instrument
+                                else None,
+                            }
                     ranked_items.append(((row.created_at, name, row.id), item))
 
             if mode == "for_you":
@@ -1437,6 +1484,59 @@ class NewsFeedActivityHandler(BaseHandler):
             for obj_id, hype in hypes.items():
                 if obj_id in objs:
                     objs[obj_id]["hype"] = hype
+            if page_obj_ids:
+                obj_meta = (
+                    await session.execute(
+                        sa.select(Obj.id, Obj.redshift, Obj.summary).where(
+                            Obj.id.in_(page_obj_ids)
+                        )
+                    )
+                ).all()
+                for obj_id, redshift, summary in obj_meta:
+                    if obj_id in objs:
+                        if redshift is not None:
+                            objs[obj_id]["redshift"] = redshift
+                        if summary:
+                            clean = " ".join(summary.split())
+                            objs[obj_id]["summary"] = (
+                                clean[:237] + "..." if len(clean) > 240 else clean
+                            )
+                cls_rows = (
+                    await session.execute(
+                        Classification.select(
+                            viewer,
+                            columns=[
+                                Classification.obj_id,
+                                Classification.classification,
+                                Classification.probability,
+                                Classification.ml,
+                            ],
+                        )
+                        .where(
+                            Classification.obj_id.in_(page_obj_ids),
+                            sa.or_(
+                                Classification.probability.is_(None),
+                                Classification.probability > 0,
+                            ),
+                        )
+                        .order_by(
+                            Classification.ml.asc(),
+                            desc(Classification.probability),
+                            desc(Classification.created_at),
+                        )
+                    )
+                ).all()
+                for obj_id, cls_name, prob, _ml in cls_rows:
+                    if obj_id in objs and "classification" not in objs[obj_id]:
+                        objs[obj_id]["classification"] = {
+                            "name": cls_name,
+                            "probability": round(float(prob), 2)
+                            if prob is not None
+                            else None,
+                        }
+                for obj_id, spec in spectra_by_obj.items():
+                    if obj_id in objs:
+                        objs[obj_id]["spectrum"] = spec
             return self.success(
                 data={
                     "items": page_items,
@@ -1445,5 +1545,6 @@ class NewsFeedActivityHandler(BaseHandler):
                     "objs": objs,
                     "filter_colors": filter_colors,
                     "hype_budget": hype_budget,
+                    **({"top_hyped": top_hyped} if top_hyped is not None else {}),
                 }
             )

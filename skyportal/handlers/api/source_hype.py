@@ -11,8 +11,10 @@ from baselayer.app.access import auth_or_token
 from ...models import (
     HYPE_WINDOW_DAYS,
     WEEKLY_HYPE_BUDGET,
+    Classification,
     Obj,
     SourceHype,
+    Thumbnail,
     basic_user_display_info,
 )
 from ..base import BaseHandler
@@ -58,6 +60,96 @@ async def hype_summary_for_objs(session, viewer, user_id, obj_ids):
         obj_id: {"count": counts[obj_id], "hyped_by_me": obj_id in mine}
         for obj_id in obj_ids
     }
+
+
+THUMB_PREFERENCE = {"ps1": 0, "ls": 1, "sdss": 2, "new": 3, "ref": 4, "sub": 5}
+
+
+async def top_hyped_this_week(session, viewer, user_id, limit=5):
+    """Top accessible sources hyped within the rolling weekly hype window."""
+    since = datetime.now(UTC).replace(tzinfo=None) - timedelta(days=HYPE_WINDOW_DAYS)
+    readable_ids = SourceHype.select(viewer, columns=[SourceHype.id]).where(
+        SourceHype.created_at > since
+    )
+    rows = (
+        await session.execute(
+            sa.select(
+                SourceHype.obj_id,
+                func.count(SourceHype.id).label("cnt"),
+                func.max(SourceHype.created_at).label("latest"),
+            )
+            .where(SourceHype.id.in_(readable_ids))
+            .group_by(SourceHype.obj_id)
+            .order_by(sa.desc("cnt"), sa.desc("latest"))
+            .limit(limit)
+        )
+    ).all()
+    if not rows:
+        return []
+
+    obj_ids = [r[0] for r in rows]
+    my_hyped = set(
+        (
+            await session.scalars(
+                sa.select(SourceHype.obj_id).where(
+                    SourceHype.obj_id.in_(obj_ids),
+                    SourceHype.user_id == user_id,
+                )
+            )
+        ).all()
+    )
+    cls_rows = (
+        await session.execute(
+            Classification.select(
+                viewer,
+                columns=[
+                    Classification.obj_id,
+                    Classification.classification,
+                    Classification.probability,
+                    Classification.ml,
+                ],
+            )
+            .where(
+                Classification.obj_id.in_(obj_ids),
+                sa.or_(
+                    Classification.probability.is_(None),
+                    Classification.probability > 0,
+                ),
+            )
+            .order_by(
+                Classification.ml.asc(),
+                sa.desc(Classification.probability),
+                sa.desc(Classification.created_at),
+            )
+        )
+    ).all()
+    cls_by_obj = {}
+    for obj_id, cls_name, _prob, _ml in cls_rows:
+        cls_by_obj.setdefault(obj_id, cls_name)
+
+    thumbs = (
+        (
+            await session.scalars(
+                Thumbnail.select(viewer).where(Thumbnail.obj_id.in_(obj_ids))
+            )
+        )
+        .unique()
+        .all()
+    )
+    thumb_by_obj = {}
+    for t in sorted(thumbs, key=lambda t: THUMB_PREFERENCE.get(t.type, 99)):
+        thumb_by_obj.setdefault(t.obj_id, t.public_url)
+
+    return [
+        {
+            "obj_id": obj_id,
+            "count": int(cnt),
+            "hyped_by_me": obj_id in my_hyped,
+            "classification": cls_by_obj.get(obj_id),
+            "thumbnail_url": thumb_by_obj.get(obj_id),
+        }
+        for obj_id, cnt, _latest in rows
+    ]
 
 
 class SourceHypeHandler(BaseHandler):

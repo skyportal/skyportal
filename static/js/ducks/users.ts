@@ -79,10 +79,24 @@ export interface ActivityHype {
   hyped_by_me: boolean;
 }
 
+export interface ActivitySpectrum {
+  points: [number, number][];
+  instrument: string | null;
+}
+
+export interface ActivityClassification {
+  name: string;
+  probability: number | null;
+}
+
 export interface ActivityObj {
   thumbnails: ActivityThumbnail[];
   photometry: [number, number, string][];
   hype?: ActivityHype;
+  redshift?: number | null;
+  summary?: string | null;
+  classification?: ActivityClassification | null;
+  spectrum?: ActivitySpectrum | null;
 }
 
 /** A user's contributions, limited to what the requester may see. */

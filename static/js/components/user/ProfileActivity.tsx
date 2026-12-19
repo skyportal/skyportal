@@ -24,12 +24,20 @@ import Tooltip from "@mui/material/Tooltip";
 import Typography from "@mui/material/Typography";
 import LocalFireDepartmentIcon from "@mui/icons-material/LocalFireDepartment";
 import LocalFireDepartmentOutlinedIcon from "@mui/icons-material/LocalFireDepartmentOutlined";
+import StarIcon from "@mui/icons-material/Star";
+import StarBorderIcon from "@mui/icons-material/StarBorder";
 import VisibilityIcon from "@mui/icons-material/Visibility";
 import VisibilityOffIcon from "@mui/icons-material/VisibilityOff";
 import VisibilityOffOutlinedIcon from "@mui/icons-material/VisibilityOffOutlined";
+import VolumeUpIcon from "@mui/icons-material/VolumeUp";
 
 import Button from "../Button";
 import Paper from "../Paper";
+import {
+  QuickStatsRibbon,
+  RichMedia,
+  buildNarrationText,
+} from "../newsfeed/RichFeedMedia";
 import UserAvatar, { getUserRealName } from "./UserAvatar";
 import CutoutImage from "../thumbnail/CutoutImage";
 import { isPlaceholder } from "../thumbnail/ThumbnailList";
@@ -340,10 +348,16 @@ interface PostProps {
   author: ActivityAuthor | null;
   linkAuthor?: boolean;
   showMediaWithComments?: boolean;
+  richMode?: boolean;
+  reelsMode?: boolean;
+  focused?: boolean;
+  speaking?: boolean;
   group: ActivityGroup;
   obj: ActivityObj | undefined;
   colors: Record<string, string>;
   collapsed: boolean;
+  isFavorite?: boolean;
+  onToggleFavorite?: ((objId: string, isFavorite: boolean) => void) | undefined;
   onToggleHype?: ((objId: string, currentlyHyped: boolean) => void) | undefined;
   hypeRemaining?: number | undefined;
   hypeLimit?: number | undefined;
@@ -354,10 +368,16 @@ const Post = ({
   author,
   linkAuthor = false,
   showMediaWithComments = false,
+  richMode = false,
+  reelsMode = false,
+  focused = false,
+  speaking = false,
   group,
   obj,
   colors,
   collapsed,
+  isFavorite = false,
+  onToggleFavorite,
   onToggleHype,
   hypeRemaining,
   hypeLimit,
@@ -474,6 +494,28 @@ const Post = ({
                 </Typography>
               </>
             )}
+            {speaking && (
+              <>
+                <Typography variant="caption" color="textSecondary">
+                  ·
+                </Typography>
+                <Box
+                  component="span"
+                  data-testid="speakingBadge"
+                  sx={{
+                    display: "inline-flex",
+                    alignItems: "center",
+                    gap: 0.35,
+                    color: "primary.main",
+                    fontSize: "0.72rem",
+                    fontWeight: 600,
+                  }}
+                >
+                  <VolumeUpIcon sx={{ fontSize: 13 }} />
+                  <span>Speaking</span>
+                </Box>
+              </>
+            )}
           </Box>
         </Box>
         <Box
@@ -494,6 +536,32 @@ const Post = ({
                 sx={{ color: "text.secondary" }}
               >
                 <VisibilityOffOutlinedIcon fontSize="small" />
+              </IconButton>
+            </Tooltip>
+          )}
+          {onToggleFavorite && objId && (
+            <Tooltip
+              title={isFavorite ? "Remove from favorites" : "Add to favorites"}
+            >
+              <IconButton
+                size="small"
+                aria-label={
+                  isFavorite
+                    ? `Remove ${objId} from favorites`
+                    : `Add ${objId} to favorites`
+                }
+                data-testid={`favoriteButton_${objId}`}
+                onClick={() => onToggleFavorite(objId, isFavorite)}
+                sx={{
+                  color: isFavorite ? "warning.main" : "text.secondary",
+                  "&:hover": { color: "warning.main" },
+                }}
+              >
+                {isFavorite ? (
+                  <StarIcon fontSize="small" />
+                ) : (
+                  <StarBorderIcon fontSize="small" />
+                )}
               </IconButton>
             </Tooltip>
           )}
@@ -521,6 +589,8 @@ const Post = ({
                     fontSize: "0.75rem",
                     fontWeight: 600,
                     opacity: !hyped && hypeRemaining === 0 ? 0.45 : 1,
+                    transition: "transform 0.12s ease, border-color 0.15s ease",
+                    "&:active": { transform: "scale(1.12)" },
                     "&:hover": {
                       borderColor: "warning.main",
                       color: "warning.main",
@@ -539,23 +609,77 @@ const Post = ({
           )}
         </Box>
       </Box>
+      {!collapsed && richMode && obj && (
+        <QuickStatsRibbon
+          obj={obj}
+          highlightClass={
+            newest.kind === "classifications" ? newest.detail : null
+          }
+        />
+      )}
       {!collapsed &&
         (comments.length ? (
           <>
-            <Comments items={comments} />
+            {richMode ? (
+              <Box
+                sx={{
+                  mt: 1,
+                  px: 1.5,
+                  py: 0.75,
+                  borderLeft: 3,
+                  borderColor: "primary.main",
+                  bgcolor: "action.hover",
+                  borderRadius: "0 8px 8px 0",
+                }}
+              >
+                <Comments items={comments} />
+              </Box>
+            ) : (
+              <Comments items={comments} />
+            )}
             {showMediaWithComments && (
               <>
                 <Tags items={nonComments} />
-                {objId && obj && (
-                  <Media objId={objId} obj={obj} colors={colors} />
-                )}
+                {objId &&
+                  obj &&
+                  (richMode ? (
+                    <RichMedia
+                      objId={objId}
+                      obj={obj}
+                      colors={colors}
+                      primaryKind={newest.kind}
+                      focused={focused}
+                      reelsMode={reelsMode}
+                    />
+                  ) : (
+                    <Media objId={objId} obj={obj} colors={colors} />
+                  ))}
               </>
             )}
           </>
         ) : (
           <>
-            <Tags items={group.items} />
-            {objId && obj && <Media objId={objId} obj={obj} colors={colors} />}
+            <Tags
+              items={
+                richMode
+                  ? group.items.filter((i) => i.kind !== "classifications")
+                  : group.items
+              }
+            />
+            {objId &&
+              obj &&
+              (richMode ? (
+                <RichMedia
+                  objId={objId}
+                  obj={obj}
+                  colors={colors}
+                  primaryKind={newest.kind}
+                  focused={focused}
+                  reelsMode={reelsMode}
+                />
+              ) : (
+                <Media objId={objId} obj={obj} colors={colors} />
+              ))}
           </>
         ))}
     </Box>
@@ -772,6 +896,9 @@ interface ActivityFeedProps {
   fallbackAuthor?: ActivityAuthor | null;
   linkAuthor?: boolean;
   showMediaWithComments?: boolean;
+  richMode?: boolean;
+  voiceEnabled?: boolean;
+  reelsMode?: boolean;
   collapseBurstRuns?: boolean;
   ranked?: boolean;
   collapsed: boolean;
@@ -781,17 +908,25 @@ interface ActivityFeedProps {
   onFetchNextPage: () => void;
   autoLoad?: boolean;
   emptyMessage?: string | null;
+  favorites?: Set<string> | undefined;
+  onToggleFavorite?: ((objId: string, isFavorite: boolean) => void) | undefined;
   onToggleHype?: ((objId: string, currentlyHyped: boolean) => void) | undefined;
   hypeRemaining?: number | undefined;
   hypeLimit?: number | undefined;
   onMuteOrigin?: ((origin: string) => void) | undefined;
 }
 
+const groupKey = (group: ActivityGroup, index: number) =>
+  `${group.newest.kind}-${group.newest.obj_id}-${group.newest.author?.id ?? ""}-${group.newest.created_at}-${index}`;
+
 export const ActivityFeed = ({
   pages,
   fallbackAuthor = null,
   linkAuthor = false,
   showMediaWithComments = false,
+  richMode = false,
+  voiceEnabled = false,
+  reelsMode = false,
   collapseBurstRuns = false,
   ranked = false,
   collapsed,
@@ -801,6 +936,8 @@ export const ActivityFeed = ({
   onFetchNextPage,
   autoLoad = false,
   emptyMessage = null,
+  favorites,
+  onToggleFavorite,
   onToggleHype,
   hypeRemaining,
   hypeLimit,
@@ -811,12 +948,59 @@ export const ActivityFeed = ({
     [pages],
   );
   const days = useMemo(
-    () => (ranked ? [] : groupByDay(flatItems)),
-    [flatItems, ranked],
+    () => (ranked || reelsMode ? [] : groupByDay(flatItems)),
+    [flatItems, ranked, reelsMode],
   );
+  const objs = useMemo(
+    () =>
+      Object.assign({}, ...(pages ?? []).map((page) => page.objs)) as Record<
+        string,
+        ActivityObj
+      >,
+    [pages],
+  );
+  const colors = useMemo(
+    () =>
+      Object.assign(
+        {},
+        ...(pages ?? []).map((page) => page.filter_colors),
+      ) as Record<string, string>,
+    [pages],
+  );
+
+  const containerRef = useRef<HTMLDivElement | null>(null);
   const sentinelRef = useRef<HTMLDivElement | null>(null);
+  const cardNodesRef = useRef<Map<string, HTMLDivElement>>(new Map());
   const fetchRef = useRef(onFetchNextPage);
   const pageCount = pages?.length ?? 0;
+
+  const { cardMap, cardOrder } = useMemo(() => {
+    const map = new Map<string, ActivityGroup>();
+    const order: string[] = [];
+    const record = (group: ActivityGroup, idx: number) => {
+      const k = groupKey(group, idx);
+      map.set(k, group);
+      order.push(k);
+    };
+    if (ranked || reelsMode) {
+      flatItems.forEach((item, idx) =>
+        record({ newest: item, items: [item] }, idx),
+      );
+    } else {
+      for (const { groups } of days) {
+        const entries: DayEntry[] = collapseBurstRuns
+          ? collapseBursts(groups)
+          : groups;
+        entries.forEach((entry, idx) => {
+          if (!isBurst(entry)) record(entry, idx);
+        });
+      }
+    }
+    return { cardMap: map, cardOrder: order };
+  }, [flatItems, days, ranked, reelsMode, collapseBurstRuns]);
+
+  const [focusedKey, setFocusedKey] = useState<string | null>(null);
+  const [speakingKey, setSpeakingKey] = useState<string | null>(null);
 
   useEffect(() => {
     fetchRef.current = onFetchNextPage;
@@ -832,11 +1016,179 @@ export const ActivityFeed = ({
           fetchRef.current();
         }
       },
-      { rootMargin: "600px" },
+      {
+        root: reelsMode ? containerRef.current : null,
+        rootMargin: "600px",
+      },
     );
     observer.observe(node);
     return () => observer.disconnect();
-  }, [autoLoad, hasNextPage, isFetchingNextPage, pageCount]);
+  }, [autoLoad, hasNextPage, isFetchingNextPage, pageCount, reelsMode]);
+
+  // Track whichever card sits closest to the viewport center so auto-blink
+  // and optional voice narration trigger naturally when the user pauses.
+  useEffect(() => {
+    if (!richMode || typeof IntersectionObserver === "undefined") {
+      return undefined;
+    }
+    const ratios = new Map<string, number>();
+    let settleTimer: number | undefined;
+    const pickBest = () => {
+      let bestKey: string | null = null;
+      let bestScore = 0;
+      const rootEl = reelsMode ? containerRef.current : null;
+      const center = rootEl
+        ? rootEl.getBoundingClientRect().top + rootEl.clientHeight / 2
+        : window.innerHeight / 2;
+      for (const [key, ratio] of ratios.entries()) {
+        if (ratio <= 0.15) continue;
+        const el = cardNodesRef.current.get(key);
+        if (!el) continue;
+        const rect = el.getBoundingClientRect();
+        const dist = Math.abs(rect.top + rect.height / 2 - center);
+        const score = ratio / (1 + dist / 300);
+        if (score > bestScore) {
+          bestScore = score;
+          bestKey = key;
+        }
+      }
+      if (bestKey) {
+        window.clearTimeout(settleTimer);
+        settleTimer = window.setTimeout(() => {
+          setFocusedKey(bestKey);
+        }, 250);
+      }
+    };
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        for (const entry of entries) {
+          const key = (entry.target as HTMLElement).dataset["cardKey"];
+          if (!key) continue;
+          if (entry.isIntersecting) {
+            ratios.set(key, entry.intersectionRatio);
+          } else {
+            ratios.delete(key);
+          }
+        }
+        pickBest();
+      },
+      {
+        root: reelsMode ? containerRef.current : null,
+        threshold: [0, 0.25, 0.5, 0.75, 1],
+      },
+    );
+
+    for (const node of cardNodesRef.current.values()) {
+      observer.observe(node);
+    }
+    return () => {
+      window.clearTimeout(settleTimer);
+      observer.disconnect();
+    };
+  }, [richMode, reelsMode, flatItems.length, ranked]);
+
+  // Optional Web Speech API narration when pausing on a card.
+  useEffect(() => {
+    if (
+      typeof window === "undefined" ||
+      typeof window.speechSynthesis === "undefined"
+    ) {
+      return undefined;
+    }
+    if (!richMode || !voiceEnabled || !focusedKey) {
+      window.speechSynthesis.cancel();
+      return undefined;
+    }
+    const group = cardMap.get(focusedKey);
+    if (!group) return undefined;
+    const obj = group.newest.obj_id ? objs[group.newest.obj_id] : undefined;
+    const text = buildNarrationText(group.items, obj);
+    if (!text) return undefined;
+
+    const timer = window.setTimeout(() => {
+      window.speechSynthesis.cancel();
+      const utterance = new SpeechSynthesisUtterance(text);
+      utterance.rate = 1.08;
+      utterance.onstart = () => setSpeakingKey(focusedKey);
+      utterance.onend = () =>
+        setSpeakingKey((prev) => (prev === focusedKey ? null : prev));
+      utterance.onerror = () =>
+        setSpeakingKey((prev) => (prev === focusedKey ? null : prev));
+      window.speechSynthesis.speak(utterance);
+    }, 300);
+
+    return () => {
+      window.clearTimeout(timer);
+      window.speechSynthesis.cancel();
+      setSpeakingKey((prev) => (prev === focusedKey ? null : prev));
+    };
+  }, [richMode, voiceEnabled, focusedKey, objs, cardMap]);
+
+  // Keyboard shortcuts for effortless doom-scrolling: j/k step cards, h hypes, f favorites.
+  useEffect(() => {
+    if (!richMode) return undefined;
+    const onKeyDown = (event: KeyboardEvent) => {
+      const target = event.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === "INPUT" ||
+          target.tagName === "TEXTAREA" ||
+          target.tagName === "SELECT" ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+      if (event.metaKey || event.ctrlKey || event.altKey) return;
+      if (!cardOrder.length) return;
+      const curIdx = focusedKey ? cardOrder.indexOf(focusedKey) : -1;
+      if (event.key === "j" || event.key === "ArrowDown") {
+        if (event.key === "ArrowDown" && !reelsMode) return;
+        event.preventDefault();
+        const nextKey = cardOrder[Math.min(curIdx + 1, cardOrder.length - 1)];
+        if (nextKey) {
+          setFocusedKey(nextKey);
+          cardNodesRef.current
+            .get(nextKey)
+            ?.scrollIntoView({ behavior: "smooth", block: "center" });
+        }
+      } else if (event.key === "k" || event.key === "ArrowUp") {
+        if (event.key === "ArrowUp" && !reelsMode) return;
+        event.preventDefault();
+        const prevKey = cardOrder[Math.max(curIdx - 1, 0)];
+        if (prevKey) {
+          setFocusedKey(prevKey);
+          cardNodesRef.current
+            .get(prevKey)
+            ?.scrollIntoView({ behavior: "smooth", block: "center" });
+        }
+      } else if (event.key === "h" && focusedKey && onToggleHype) {
+        const group = cardMap.get(focusedKey);
+        const oid = group?.newest.obj_id;
+        if (oid) {
+          onToggleHype(oid, Boolean(objs[oid]?.hype?.hyped_by_me));
+        }
+      } else if (event.key === "f" && focusedKey && onToggleFavorite) {
+        const group = cardMap.get(focusedKey);
+        const oid = group?.newest.obj_id;
+        if (oid) {
+          onToggleFavorite(oid, Boolean(favorites?.has(oid)));
+        }
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [
+    richMode,
+    reelsMode,
+    focusedKey,
+    onToggleHype,
+    onToggleFavorite,
+    favorites,
+    objs,
+    cardMap,
+    cardOrder,
+  ]);
 
   if (!pages) {
     return (
@@ -861,81 +1213,156 @@ export const ActivityFeed = ({
     );
   }
 
-  const objs = Object.assign({}, ...pages.map((page) => page.objs));
-  const colors = Object.assign({}, ...pages.map((page) => page.filter_colors));
-  const renderPost = (group: ActivityGroup, index: number) => (
-    <Paper
-      key={`${group.newest.kind}-${group.newest.obj_id}-${group.newest.author?.id ?? ""}-${group.newest.created_at}-${index}`}
-    >
-      <Post
-        author={
-          group.newest.author !== undefined
-            ? group.newest.author
-            : fallbackAuthor
+  const registerCardRef = (key: string) => (el: HTMLDivElement | null) => {
+    if (el) {
+      cardNodesRef.current.set(key, el);
+    } else {
+      cardNodesRef.current.delete(key);
+    }
+  };
+
+  const renderPost = (group: ActivityGroup, index: number) => {
+    const key = groupKey(group, index);
+    const objId = group.newest.obj_id;
+    const obj = objId ? objs[objId] : undefined;
+    const isHypedCard = Boolean(richMode && (obj?.hype?.count ?? 0) > 0);
+    const isFocused = richMode && focusedKey === key;
+
+    const card = (
+      <Paper
+        key={key}
+        sx={{
+          ...(isHypedCard && {
+            borderColor: "warning.main",
+            boxShadow: "0 0 0 1px rgba(245, 158, 11, 0.25)",
+          }),
+          ...(isFocused &&
+            !isHypedCard && {
+              borderColor: "primary.main",
+            }),
+          ...(reelsMode && {
+            width: "100%",
+            p: 2.5,
+          }),
+          transition: "border-color 0.2s ease, box-shadow 0.2s ease",
+        }}
+      >
+        <Post
+          author={
+            group.newest.author !== undefined
+              ? group.newest.author
+              : fallbackAuthor
+          }
+          linkAuthor={linkAuthor}
+          showMediaWithComments={showMediaWithComments}
+          richMode={richMode}
+          reelsMode={reelsMode}
+          focused={isFocused}
+          speaking={Boolean(voiceEnabled && speakingKey === key)}
+          group={group}
+          obj={obj}
+          colors={colors}
+          collapsed={collapsed}
+          isFavorite={Boolean(objId && favorites?.has(objId))}
+          onToggleFavorite={onToggleFavorite}
+          onToggleHype={onToggleHype}
+          hypeRemaining={hypeRemaining}
+          hypeLimit={hypeLimit}
+          onMuteOrigin={onMuteOrigin}
+        />
+      </Paper>
+    );
+
+    if (!richMode) return card;
+
+    return (
+      <Box
+        key={key}
+        ref={registerCardRef(key)}
+        data-card-key={key}
+        sx={
+          reelsMode
+            ? {
+                scrollSnapAlign: "start",
+                scrollSnapStop: "always",
+                minHeight: "calc(100vh - 185px)",
+                display: "flex",
+                alignItems: "center",
+                py: 1,
+              }
+            : undefined
         }
-        linkAuthor={linkAuthor}
-        showMediaWithComments={showMediaWithComments}
-        group={group}
-        obj={group.newest.obj_id ? objs[group.newest.obj_id] : undefined}
-        colors={colors}
-        collapsed={collapsed}
-        onToggleHype={onToggleHype}
-        hypeRemaining={hypeRemaining}
-        hypeLimit={hypeLimit}
-        onMuteOrigin={onMuteOrigin}
-      />
-    </Paper>
-  );
+      >
+        {card}
+      </Box>
+    );
+  };
+
+  const content =
+    ranked || reelsMode
+      ? flatItems.map((item, index) =>
+          renderPost({ newest: item, items: [item] }, index),
+        )
+      : days.map(({ day, groups }) => {
+          const entries: DayEntry[] = collapseBurstRuns
+            ? collapseBursts(groups)
+            : groups;
+          return (
+            <Box key={day}>
+              <Divider sx={{ mb: 1 }}>
+                <Typography variant="caption" color="textSecondary">
+                  {dayLabel(day)}
+                </Typography>
+              </Divider>
+              <Box sx={{ display: "flex", flexDirection: "column", gap: 1.25 }}>
+                {entries.map((entry, index) =>
+                  isBurst(entry) ? (
+                    <BurstCard
+                      key={`burst-${entry.groups[0].newest.created_at}-${index}`}
+                      burst={entry}
+                      fallbackAuthor={fallbackAuthor}
+                      linkAuthor={linkAuthor}
+                      onMuteOrigin={onMuteOrigin}
+                      renderGroup={renderPost}
+                    />
+                  ) : (
+                    renderPost(entry, index)
+                  ),
+                )}
+              </Box>
+            </Box>
+          );
+        });
 
   return (
     <Box
+      ref={containerRef}
+      data-testid={reelsMode ? "reelsFeedContainer" : undefined}
       sx={{
         display: "flex",
         flexDirection: "column",
-        gap: 1,
+        gap: reelsMode ? 0 : 1.25,
         opacity: refreshing ? 0.55 : 1,
         transition: "opacity 0.15s ease",
+        ...(reelsMode && {
+          height: "calc(100vh - 165px)",
+          overflowY: "auto",
+          scrollSnapType: "y mandatory",
+          pr: 0.5,
+        }),
       }}
     >
       {refreshing && <LinearProgress sx={{ borderRadius: 1 }} />}
-      {ranked
-        ? flatItems.map((item, index) =>
-            renderPost({ newest: item, items: [item] }, index),
-          )
-        : days.map(({ day, groups }) => {
-            const entries: DayEntry[] = collapseBurstRuns
-              ? collapseBursts(groups)
-              : groups;
-            return (
-              <Box key={day}>
-                <Divider sx={{ mb: 1 }}>
-                  <Typography variant="caption" color="textSecondary">
-                    {dayLabel(day)}
-                  </Typography>
-                </Divider>
-                <Box sx={{ display: "flex", flexDirection: "column", gap: 1 }}>
-                  {entries.map((entry, index) =>
-                    isBurst(entry) ? (
-                      <BurstCard
-                        key={`burst-${entry.groups[0].newest.created_at}-${index}`}
-                        burst={entry}
-                        fallbackAuthor={fallbackAuthor}
-                        linkAuthor={linkAuthor}
-                        onMuteOrigin={onMuteOrigin}
-                        renderGroup={renderPost}
-                      />
-                    ) : (
-                      renderPost(entry, index)
-                    ),
-                  )}
-                </Box>
-              </Box>
-            );
-          })}
+      {content}
       {hasNextPage && (
         <Box
           ref={sentinelRef}
-          sx={{ display: "flex", justifyContent: "center", py: 1 }}
+          sx={{
+            display: "flex",
+            justifyContent: "center",
+            py: 1,
+            ...(reelsMode && { scrollSnapAlign: "start" }),
+          }}
         >
           <Button
             secondary

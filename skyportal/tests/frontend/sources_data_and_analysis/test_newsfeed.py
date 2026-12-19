@@ -161,7 +161,9 @@ def test_news_feed_page_from_widget(
         ).first
     ).to_be_visible()
 
-    # Unchecking Sources saved hides saves; Comments from bots shows bot comments.
+    # Open the Filters popover: unchecking Sources saved hides saves, and
+    # checking Comments from bots shows bot comments.
+    page.locator('//*[@data-testid="newsFeedFiltersButton"]').click()
     page.locator('//*[@data-testid="activityKind_sources_saved"]').click()
     expect(
         page.locator(
@@ -170,19 +172,19 @@ def test_news_feed_page_from_widget(
     ).to_be_hidden()
 
     page.locator('//*[@data-testid="activityAuto_includeCommentsFromBots"]').click()
-    page.mouse.move(0, 0)
+    page.keyboard.press("Escape")
     expect(
         page.locator(
             f'//div[@data-testid="activityPost"][.//p[contains(text(),"comment_text_0")]]'
         ).first
     ).to_be_visible()
 
-    # Hyping a source updates the weekly budget and filters via Hyped only.
+    # Hyping a source updates the weekly budget and filters via the Hyped chip.
     page.locator(f'//*[@data-testid="hypeButton_{obj_id_base}_0"]').first.click()
     expect(page.locator('//*[@data-testid="hypeBudgetLabel"]')).to_contain_text(
         "4 of 5 weekly hypes left"
     )
-    page.locator('//*[@data-testid="hypedOnlyCheckbox"]').click()
+    page.locator('//*[@data-testid="hypedQuickChip"]').click()
     expect(
         page.locator(
             f'//div[@data-testid="activityPost"][.//p[contains(text(),"comment_text_0")]]'
@@ -193,6 +195,11 @@ def test_news_feed_page_from_widget(
             f'//div[@data-testid="activityPost"][.//p[contains(text(),"comment_text_1")]]'
         ).first
     ).to_be_hidden()
+
+    # Toggling Focus (Reels) view switches to the snap-scroll container and back.
+    page.locator('//*[@data-testid="reelsToggleButton"]').click()
+    expect(page.locator('//*[@data-testid="reelsFeedContainer"]')).to_be_visible()
+    page.locator('//*[@data-testid="reelsToggleButton"]').click()
 
     # Switching to For you updates the URL and keeps posts visible.
     page.get_by_role("button", name="For you").click()

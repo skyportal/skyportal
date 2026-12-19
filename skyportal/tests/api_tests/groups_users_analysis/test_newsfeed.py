@@ -702,6 +702,7 @@ def test_source_hype_budget_and_for_you_boost(
         assert payload["objs"][hyped_obj]["hype"] == {"count": 1, "hyped_by_me": True}
         assert payload["hype_budget"]["remaining"] == 0
         assert payload["hype_budget"]["limit"] == WEEKLY_HYPE_BUDGET
+        assert any(entry["obj_id"] == hyped_obj for entry in payload["top_hyped"])
 
         # For-you boosts the older hyped source ahead of the newer unhyped save.
         status, data = api(
