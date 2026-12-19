@@ -12,15 +12,25 @@
 import { skyportalApi } from "../api/skyportalApi";
 import { invalidateOnMessage } from "../api/wsInvalidation";
 
+export type TopSaversMode = "savers" | "classifiers";
+
 export type TopSaver = Record<string, any>;
 
 export const topSaversApi = skyportalApi.injectEndpoints({
   endpoints: (build) => ({
-    getTopSavers: build.query<TopSaver[], { teamID?: number | null } | void>({
-      query: (arg) =>
-        arg && arg.teamID != null
-          ? `api/internal/source_savers?teamID=${arg.teamID}`
-          : "api/internal/source_savers",
+    getTopSavers: build.query<
+      TopSaver[],
+      { teamID?: number | null; mode?: TopSaversMode } | void
+    >({
+      query: (arg) => {
+        const params = new URLSearchParams();
+        if (arg?.teamID != null) params.set("teamID", String(arg.teamID));
+        if (arg?.mode) params.set("mode", arg.mode);
+        const qs = params.toString();
+        return qs
+          ? `api/internal/source_savers?${qs}`
+          : "api/internal/source_savers";
+      },
       providesTags: ["TopSaver"],
     }),
   }),

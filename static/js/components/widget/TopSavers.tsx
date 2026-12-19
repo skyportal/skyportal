@@ -2,6 +2,7 @@ import { useState } from "react";
 import { Link as RouterLink } from "react-router-dom";
 
 import Box from "@mui/material/Box";
+import ButtonBase from "@mui/material/ButtonBase";
 import IconButton from "@mui/material/IconButton";
 import InputBase from "@mui/material/InputBase";
 import Link from "@mui/material/Link";
@@ -15,7 +16,7 @@ import {
   useGetProfileQuery,
   useUpdateUserPreferencesMutation,
 } from "../../ducks/profile";
-import { useGetTopSaversQuery } from "../../ducks/topSavers";
+import { TopSaversMode, useGetTopSaversQuery } from "../../ducks/topSavers";
 import { useActiveTeam } from "../../ducks/teams";
 import WidgetCard, { WidgetEmpty, muted } from "./WidgetCard";
 import WidgetPrefsDialog from "./WidgetPrefsDialog";
@@ -26,6 +27,7 @@ const defaultPrefs = {
   maxNumSavers: "100",
   sinceDaysAgo: "7",
   candidatesOnly: true,
+  mode: "savers" as TopSaversMode,
 };
 
 const medals: Record<number, [string, string, string]> = {
@@ -91,7 +93,15 @@ const SaverSearch = ({ query, onChange, onClose }: SaverSearchProps) => (
   />
 );
 
-const TopSaversList = ({ savers, query }: { savers: any[]; query: string }) => {
+const TopSaversList = ({
+  savers,
+  query,
+  unitLabel,
+}: {
+  savers: any[];
+  query: string;
+  unitLabel: string;
+}) => {
   const visible = savers.filter((saver) =>
     matches(saver, query.trim().toLowerCase()),
   );
@@ -144,14 +154,14 @@ const TopSaversList = ({ savers, query }: { savers: any[]; query: string }) => {
               whiteSpace: "nowrap",
             }}
           >
-            {saver.saves}
+            {saver.count ?? saver.saves ?? saver.classifications}
             <Typography
               component="span"
               variant="caption"
               color="text.secondary"
               sx={{ ml: 0.5 }}
             >
-              saved
+              {unitLabel}
             </Typography>
           </Typography>
         </Box>
@@ -162,16 +172,25 @@ const TopSaversList = ({ savers, query }: { savers: any[]; query: string }) => {
 
 const TopSavers = () => {
   const { activeTeam } = useActiveTeam();
-  const { data: savers, isLoading } = useGetTopSaversQuery(
-    activeTeam ? { teamID: activeTeam.id } : undefined,
-  );
   const { data: profile } = useGetProfileQuery();
   const [updateUserPreferences] = useUpdateUserPreferencesMutation();
   const prefs = {
     ...defaultPrefs,
     ...((profile?.preferences as any)?.topSavers ?? {}),
   };
-  const title = prefs.candidatesOnly ? "Top scanners" : "Top savers";
+  const mode: TopSaversMode =
+    prefs.mode === "classifiers" ? "classifiers" : "savers";
+  const { data: savers, isLoading } = useGetTopSaversQuery(
+    activeTeam || mode !== "savers"
+      ? {
+          ...(activeTeam ? { teamID: activeTeam.id } : {}),
+          ...(mode !== "savers" ? { mode } : {}),
+        }
+      : undefined,
+  );
+  const saversTitle = prefs.candidatesOnly ? "Top scanners" : "Top savers";
+  const title = mode === "classifiers" ? "Top classifiers" : saversTitle;
+  const unitLabel = mode === "classifiers" ? "classified" : "saved";
   const [searchOpen, setSearchOpen] = useState(false);
   const [query, setQuery] = useState("");
   const closeSearch = () => {
@@ -194,6 +213,44 @@ const TopSavers = () => {
       teamScoped={!searchOpen}
       actions={
         <>
+          <Box
+            sx={{
+              display: "inline-flex",
+              p: 0.25,
+              borderRadius: 999,
+              bgcolor: "action.hover",
+            }}
+          >
+            {(
+              [
+                ["savers", prefs.candidatesOnly ? "Scanners" : "Savers"],
+                ["classifiers", "Classifiers"],
+              ] as const
+            ).map(([value, label]) => (
+              <ButtonBase
+                key={value}
+                data-testid={`topSaversMode_${value}`}
+                onClick={() => {
+                  if (mode !== value) {
+                    updateUserPreferences({
+                      topSavers: { ...prefs, mode: value },
+                    });
+                  }
+                }}
+                sx={{
+                  px: 1,
+                  py: 0.25,
+                  borderRadius: 999,
+                  fontSize: "0.7rem",
+                  fontWeight: mode === value ? 700 : 500,
+                  color: mode === value ? "text.primary" : "text.secondary",
+                  bgcolor: mode === value ? "background.paper" : "transparent",
+                }}
+              >
+                {label}
+              </ButtonBase>
+            ))}
+          </Box>
           {searchOpen || savers?.length ? (
             <Tooltip title={searchOpen ? "Close search" : "Search users"}>
               <IconButton
@@ -223,13 +280,21 @@ const TopSavers = () => {
             testIdPrefix="topSavers"
           />
           <WidgetPrefsDialog
-            initialValues={{
-              maxNumSavers: prefs.maxNumSavers,
-              candidatesOnly: prefs.candidatesOnly,
-            }}
+            initialValues={
+              mode === "classifiers"
+                ? { maxNumSavers: prefs.maxNumSavers }
+                : {
+                    maxNumSavers: prefs.maxNumSavers,
+                    candidatesOnly: prefs.candidatesOnly,
+                  }
+            }
             stateBranchName="topSavers"
             title={title}
-            onSubmit={updateUserPreferences}
+            onSubmit={(next: any) =>
+              updateUserPreferences({
+                topSavers: { ...prefs, ...(next?.topSavers ?? {}) },
+              })
+            }
           />
         </>
       }
@@ -237,9 +302,13 @@ const TopSavers = () => {
       {isLoading ? (
         <WidgetLoading />
       ) : !savers?.length ? (
-        <WidgetEmpty>No saves in this period.</WidgetEmpty>
+        <WidgetEmpty>
+          {mode === "classifiers"
+            ? "No classifications in this period."
+            : "No saves in this period."}
+        </WidgetEmpty>
       ) : (
-        <TopSaversList savers={savers} query={query} />
+        <TopSaversList savers={savers} query={query} unitLabel={unitLabel} />
       )}
     </WidgetCard>
   );

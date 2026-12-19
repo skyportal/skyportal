@@ -5,7 +5,7 @@ from sqlalchemy import desc, func
 
 from baselayer.app.access import auth_or_token
 
-from ....models import Candidate, Source, User
+from ....models import Candidate, Classification, Source, User
 from ....utils.data_access import (
     accessible_group_ids_async,
     team_scoped_group_ids,
@@ -13,17 +13,28 @@ from ....utils.data_access import (
 from ....utils.naive_datetime import utcnow_naive
 from ...base import BaseHandler
 
-default_prefs = {"maxNumSavers": 100, "sinceDaysAgo": 7, "candidatesOnly": True}
+ALLOWED_MODES = ("savers", "classifiers")
+
+default_prefs = {
+    "maxNumSavers": 100,
+    "sinceDaysAgo": 7,
+    "candidatesOnly": True,
+    "mode": "savers",
+}
 
 
 class SourceSaverHandler(BaseHandler):
     @classmethod
+    def _resolved_prefs(cls, current_user, user_options):
+        user_prefs = getattr(current_user, "preferences", None) or {}
+        top_savers_prefs = user_prefs.get("topSavers", {})
+        return {**default_prefs, **top_savers_prefs, **user_options}
+
+    @classmethod
     async def get_top_source_savers(
         cls, current_user, session, user_options, team_group_ids=None
     ):
-        user_prefs = getattr(current_user, "preferences", None) or {}
-        top_savers_prefs = user_prefs.get("topSavers", {})
-        top_savers_prefs = {**default_prefs, **top_savers_prefs, **user_options}
+        top_savers_prefs = cls._resolved_prefs(current_user, user_options)
 
         max_num_savers = int(top_savers_prefs["maxNumSavers"])
         since_days_ago = float(top_savers_prefs["sinceDaysAgo"])
@@ -63,11 +74,56 @@ class SourceSaverHandler(BaseHandler):
         result = await session.execute(stmt)
         return result.all()
 
+    @classmethod
+    async def get_top_classifiers(
+        cls, current_user, session, user_options, team_group_ids=None
+    ):
+        top_savers_prefs = cls._resolved_prefs(current_user, user_options)
+
+        max_num_savers = int(top_savers_prefs["maxNumSavers"])
+        since_days_ago = float(top_savers_prefs["sinceDaysAgo"])
+        cutoff_day = utcnow_naive() - datetime.timedelta(days=since_days_ago)
+        stmt = Classification.select(
+            session.user_or_token,
+            columns=[
+                func.count(sa.distinct(Classification.obj_id)).label("classifications"),
+                Classification.author_id,
+            ],
+        ).where(
+            Classification.created_at >= cutoff_day,
+            Classification.ml.is_(False),
+            sa.or_(
+                Classification.probability.is_(None),
+                Classification.probability > 0,
+            ),
+            Classification.author_id != 1,
+            Classification.author_id.not_in(sa.select(User.id).where(User.is_bot)),
+        )
+
+        if team_group_ids is not None:
+            stmt = stmt.where(
+                Classification.obj_id.in_(
+                    sa.select(Source.obj_id).where(
+                        Source.group_id.in_(team_group_ids),
+                        Source.active.is_(True),
+                    )
+                )
+            )
+
+        stmt = (
+            stmt.group_by(Classification.author_id)
+            .order_by(desc("classifications"))
+            .limit(max_num_savers)
+        )
+
+        result = await session.execute(stmt)
+        return result.all()
+
     @auth_or_token
     async def get(self):
         """
         ---
-        description: Retrieve users saving candidates
+        description: Retrieve top source savers/scanners or human classifiers
         tags:
           - sources
         parameters:
@@ -86,6 +142,12 @@ class SourceSaverHandler(BaseHandler):
             required: false
             schema:
               type: boolean
+          - in: query
+            name: mode
+            required: false
+            schema:
+              type: string
+              enum: [savers, classifiers]
         responses:
           200:
             content:
@@ -99,6 +161,7 @@ class SourceSaverHandler(BaseHandler):
         max_num_savers = self.get_query_argument("maxNumSavers", None)
         since_days_ago = self.get_query_argument("sinceDaysAgo", None)
         candidates_only = self.get_query_argument("candidatesOnly", None)
+        mode_arg = self.get_query_argument("mode", None)
 
         user_options = {}
         if max_num_savers is not None:
@@ -107,6 +170,15 @@ class SourceSaverHandler(BaseHandler):
             user_options["sinceDaysAgo"] = since_days_ago
         if candidates_only is not None:
             user_options["candidatesOnly"] = candidates_only
+        if mode_arg is not None:
+            if mode_arg not in ALLOWED_MODES:
+                return self.error(f"mode must be one of {', '.join(ALLOWED_MODES)}.")
+            user_options["mode"] = mode_arg
+
+        resolved = SourceSaverHandler._resolved_prefs(self.current_user, user_options)
+        mode = resolved.get("mode", "savers")
+        if mode not in ALLOWED_MODES:
+            mode = "savers"
 
         async with self.AsyncSession() as session:
             try:
@@ -119,12 +191,20 @@ class SourceSaverHandler(BaseHandler):
                     self.get_query_argument("teamID", None),
                     accessible,
                 )
-                query_results = await SourceSaverHandler.get_top_source_savers(
-                    self.current_user,
-                    session,
-                    user_options,
-                    team_group_ids=team_group_ids,
-                )
+                if mode == "classifiers":
+                    query_results = await SourceSaverHandler.get_top_classifiers(
+                        self.current_user,
+                        session,
+                        user_options,
+                        team_group_ids=team_group_ids,
+                    )
+                else:
+                    query_results = await SourceSaverHandler.get_top_source_savers(
+                        self.current_user,
+                        session,
+                        user_options,
+                        team_group_ids=team_group_ids,
+                    )
                 # One query for every saver, rather than one each: this list is
                 # up to maxNumSavers long, and each user pulls its roles, ACLs
                 # and groups behind it.
@@ -135,21 +215,24 @@ class SourceSaverHandler(BaseHandler):
                 )
                 users_by_id = {user.id: user for user in users_result.all()}
 
-                savers = []
-                for rank, (saved, user_id) in enumerate(query_results):
+                leaders = []
+                for rank, (count, user_id) in enumerate(query_results):
                     s = users_by_id.get(user_id)
-                    # A saver the requester cannot read is left out rather than
+                    # A user the requester cannot read is left out rather than
                     # failing the whole list.
                     if s is None:
                         continue
-                    savers.append(
-                        {
-                            "rank": rank + 1,
-                            "author": {**s.to_dict(), "gravatar_url": s.gravatar_url},
-                            "saves": saved,
-                        }
-                    )
+                    entry = {
+                        "rank": rank + 1,
+                        "author": {**s.to_dict(), "gravatar_url": s.gravatar_url},
+                        "count": count,
+                    }
+                    if mode == "classifiers":
+                        entry["classifications"] = count
+                    else:
+                        entry["saves"] = count
+                    leaders.append(entry)
 
-                return self.success(data=savers)
+                return self.success(data=leaders)
             except Exception as e:
                 return self.error(f"Failed to fetch source savers: {e}")
