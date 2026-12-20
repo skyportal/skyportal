@@ -1620,7 +1620,7 @@ roman_slitless:
   bot_user_id: # user recorded as the spectra and comment owner
   instrument_id: # defaults to the instrument named ROMAN
   exclude_mjd_ranges: # exposures with a known bad L2 WCS
-    - [61304.37, 61304.41] # program 1022 visit, WCS off by about 195"
+    - [61304.37, 61304.43] # program 1022 visit (imaging and grism), WCS off by about 195"
 
 # JPL Scout NEO Target-of-Opportunity candidates, published by
 # lsst-sssc/scout-alert-bridge. Leave `topic` unset to disable the service.

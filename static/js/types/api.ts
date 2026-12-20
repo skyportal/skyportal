@@ -10866,6 +10866,104 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/sources/{obj_id}/roman_coverage": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Roman WFI exposures that cover a source
+         * @description The Roman WFI L2 exposures at MAST whose detector footprint holds
+         *     the source position, per optical element, from the footprints the
+         *     roman_pointings service stores (MAST is not queried here). Each
+         *     element lists its exposure count, mid-exposure MJD range, visits
+         *     (exposures split where they are over a day apart), detectors and
+         *     the exposures themselves with a MAST download URL, oldest first.
+         *     Exposures in exclude_mjd_ranges (a known bad L2 WCS) are listed
+         *     under excluded and left out of everything else.
+         *
+         *     Covered means the footprint holds the position: a prism or grism
+         *     trace can still run off the detector, and imaging near an edge or
+         *     from a defocused visit can be unusable.
+         *
+         *     done reports what has been made from Roman data of this source:
+         *     done.slitless.exposures, what the roman_slitless service did with
+         *     each prism or grism exposure (posted with its spectrum_id, refused,
+         *     failed or no_spectrum with the reason), and
+         *     done.imaging.photometry, the source's photometry from the ROMAN
+         *     instrument per filter. pointings.latest_mjd is null when this
+         *     instance stores no pointings, which is not the same as no coverage.
+         *
+         *     For difference imaging, before=T lists the template candidates and
+         *     after=T the science frames.
+         */
+        get: {
+            parameters: {
+                query?: {
+                    /**
+                     * @description Comma-separated elements (F062, F087, F106, F129, F146, F158,
+                     *     F184, F213, PRISM, GRISM) or the shorthands imaging, slitless
+                     *     and all. Defaults to all.
+                     */
+                    elements?: string;
+                    /** @description Only exposures with mid-exposure MJD at or after this. */
+                    startMJD?: number;
+                    /** @description Only exposures with mid-exposure MJD at or before this. */
+                    endMJD?: number;
+                    /** @description Only exposures with mid-exposure MJD before this. */
+                    before?: number;
+                    /** @description Only exposures with mid-exposure MJD after this. */
+                    after?: number;
+                    /**
+                     * @description List at most this many exposures per element, the newest.
+                     *     Counts, visits and detectors still cover all of them.
+                     */
+                    maxExposuresPerElement?: number;
+                };
+                header?: never;
+                path: {
+                    obj_id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Success"];
+                    };
+                };
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/sources/{obj_id}/similar": {
         parameters: {
             query?: never;
@@ -45020,7 +45118,79 @@ export interface components {
             message?: string;
             data?: components["schemas"]["RoleNoID"][];
         };
+        RomanPointing: {
+            /** @description MAST obs_id of the L2 exposure. */
+            obs_id: string;
+            /** @description Roman program. */
+            program?: number | null;
+            /** @description Optical element: F062, F087, F106, F129, F146, F158, F184, F213, PRISM or GRISM. */
+            element: string;
+            /** @description WFI01 to WFI18. */
+            detector?: string | null;
+            /** @description Start MJD. */
+            t_min: number;
+            /** @description Exposure time [s]. */
+            t_exptime: number;
+            /** @description Footprint centre RA [deg]. */
+            s_ra: number;
+            /** @description Footprint centre Dec [deg]. */
+            s_dec: number;
+            /** @description Footprint corners as [[ra, dec], ...] [deg]. */
+            vertices: {
+                [key: string]: unknown;
+            };
+            /** @description Unique object identifier. */
+            id?: number;
+        };
+        SingleRomanPointing: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["RomanPointing"];
+        };
+        ArrayOfRomanPointings: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["RomanPointing"][];
+        };
+        RomanPointingNoID: {
+            /** @description MAST obs_id of the L2 exposure. */
+            obs_id: string;
+            /** @description Roman program. */
+            program?: number | null;
+            /** @description Optical element: F062, F087, F106, F129, F146, F158, F184, F213, PRISM or GRISM. */
+            element: string;
+            /** @description WFI01 to WFI18. */
+            detector?: string | null;
+            /** @description Start MJD. */
+            t_min: number;
+            /** @description Exposure time [s]. */
+            t_exptime: number;
+            /** @description Footprint centre RA [deg]. */
+            s_ra: number;
+            /** @description Footprint centre Dec [deg]. */
+            s_dec: number;
+            /** @description Footprint corners as [[ra, dec], ...] [deg]. */
+            vertices: {
+                [key: string]: unknown;
+            };
+        };
+        SingleRomanPointingNoID: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["RomanPointingNoID"];
+        };
+        ArrayOfRomanPointingNoIDs: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["RomanPointingNoID"][];
+        };
         RomanSlitlessExposure: {
+            /** @description The source the exposure covers. */
+            readonly obj?: components["schemas"]["Obj"];
             /** @description MAST obs_id of the L2 exposure. */
             obs_id: string;
             obj_id: string;
@@ -45051,6 +45221,8 @@ export interface components {
             data?: components["schemas"]["RomanSlitlessExposure"][];
         };
         RomanSlitlessExposureNoID: {
+            /** @description The source the exposure covers. */
+            readonly obj?: components["schemas"]["Obj"];
             /** @description MAST obs_id of the L2 exposure. */
             obs_id: string;
             obj_id: string;
