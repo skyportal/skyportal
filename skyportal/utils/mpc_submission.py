@@ -45,6 +45,8 @@ BASE62 = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
 # Not a valid trkSub, so the MPC refuses a preview sent by hand.
 UNNAMED_TRK_SUB = "ZTF????"
 
+NIGHT_GAP_DAYS = 0.5
+
 
 class NotSubmittable(Exception):
     """The track cannot be written as a submission, with the reason."""
@@ -60,6 +62,40 @@ def next_trk_sub(taken):
             digits = BASE62[rem] + digits
         if f"ZTF{digits}" not in taken:
             return f"ZTF{digits}"
+
+
+def nights(items, day=float):
+    """``items`` in time order, split wherever ``day`` jumps by more than half a day."""
+    groups = []
+    for item in sorted(items, key=day):
+        if groups and day(item) - day(groups[-1][-1]) <= NIGHT_GAP_DAYS:
+            groups[-1].append(item)
+        else:
+            groups.append([item])
+    return groups
+
+
+def identification_refusal(groups, day=float):
+    """Why the MPC would refuse to link these nights as one new object, else None."""
+    if len(groups) < 3:
+        return "fewer than 3 nights"
+    arc = day(groups[-1][-1]) - day(groups[0][0])
+    if arc < 3:
+        return "arc shorter than 3 days"
+    if len(groups) == 3 and arc > 15:
+        return "3 nights over more than 15 days"
+    if len(groups[0]) < 2 or len(groups[-1]) < 2:
+        return "starts or ends with a single detection"
+    return None
+
+
+def itf_outlook(jds):
+    """None when the MPC links the nights itself, which takes three nights of two
+    detections; else whether Fritz can link them once they are in the ITF."""
+    groups = nights(jds)
+    if sum(len(group) >= 2 for group in groups) >= 3:
+        return None
+    return {"identification_refusal": identification_refusal(groups)}
 
 
 def obs_time(jd):

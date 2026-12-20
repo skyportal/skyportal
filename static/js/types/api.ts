@@ -7804,7 +7804,10 @@ export interface paths {
          *     counted, so a partially visible track cannot pass for a short one.
          *     Those of other surveys are only counted, in other_surveys.
          *     The last JPL verdict on these same detections comes as known_object,
-         *     unless it is more than 24 hours old.
+         *     unless it is more than 24 hours old. itf is set when the track has
+         *     fewer than three nights of two detections, which the MPC puts in its
+         *     Isolated Tracklet File; its identification_refusal says why Fritz
+         *     cannot link those nights afterwards, or is null when it can.
          */
         get: {
             parameters: {

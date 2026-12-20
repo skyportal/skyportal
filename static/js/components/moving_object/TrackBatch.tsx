@@ -26,7 +26,7 @@ import {
   useSubmitTrackToMPCMutation,
 } from "../../ducks/moving_object_track";
 import KnownObjectChip from "./KnownObjectChip";
-import { ACTIVE_STATUSES, trackDoubts } from "./TrackMPCSubmit";
+import { ACTIVE_STATUSES, ITFChip, trackDoubts } from "./TrackMPCSubmit";
 
 export interface SelectedTrack {
   trackId: string;
@@ -112,6 +112,7 @@ const BatchRow = ({
       </MuiLink>
       <Box sx={{ display: "flex", gap: 0.5, flexWrap: "wrap" }}>
         <KnownObjectChip verdict={verdict} checking={checking} />
+        <ITFChip itf={lookup?.itf} />
         {lookup?.flags.map((flag) => (
           <Chip key={flag} size="small" color="warning" label={flag} />
         ))}
