@@ -45474,6 +45474,12 @@ export interface components {
             mpc_payload?: {
                 [key: string]: unknown;
             } | null;
+            /** @description Outcome of linking the track's nights once the MPC put them in its ITF. */
+            mpc_identification_status?: string | null;
+            /** @description Identification sent to the MPC, with its response. */
+            mpc_identification?: {
+                [key: string]: unknown;
+            } | null;
             /** @description Whether to publish to Hermes or not. */
             publish_to_hermes?: boolean;
             /** @description Status of the Hermes submission. */
@@ -45574,6 +45580,12 @@ export interface components {
             } | null;
             /** @description ADES payload submitted to the MPC. */
             mpc_payload?: {
+                [key: string]: unknown;
+            } | null;
+            /** @description Outcome of linking the track's nights once the MPC put them in its ITF. */
+            mpc_identification_status?: string | null;
+            /** @description Identification sent to the MPC, with its response. */
+            mpc_identification?: {
                 [key: string]: unknown;
             } | null;
             /** @description Whether to publish to Hermes or not. */
