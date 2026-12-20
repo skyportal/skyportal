@@ -16,6 +16,27 @@ export interface AssistantProposal {
   lasair?: { broker_id: number; tree: any; count: number | null };
 }
 
+// A run_analysis call the assistant checked; it starts only from its card.
+export interface AssistantAnalysisRun {
+  obj_id: string;
+  analysis_service_id: number;
+  analysis_parameters: Record<string, any>;
+  group_ids: number[] | null;
+  show_plots: boolean;
+  show_parameters: boolean;
+  show_corner: boolean;
+}
+
+// A filter proposal's fields are absent when an answer offers only analyses.
+export type AssistantOffer = Partial<AssistantProposal> & {
+  analyses?: AssistantAnalysisRun[];
+};
+
+export const isFilterProposal = (
+  offer: AssistantOffer,
+): offer is AssistantProposal & AssistantOffer =>
+  Array.isArray(offer.pipeline) || offer.lasair != null;
+
 export interface AssistantMessage {
   id: number;
   text: string;
@@ -23,7 +44,7 @@ export interface AssistantMessage {
   channel: string | null;
   created_at: string;
   tool_calls?: AssistantToolCall[] | null;
-  proposal?: AssistantProposal | null;
+  proposal?: AssistantOffer | null;
   model?: string | null;
 }
 
