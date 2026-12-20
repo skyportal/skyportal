@@ -217,6 +217,9 @@ const TrackMPCSubmit = ({
               {s.created_at.slice(0, 16).replace("T", " ")}{" "}
               {s.submitter ?? s.username}: {s.mpc_status}
               {s.mpc_submission_id ? ` (${s.mpc_submission_id})` : ""}
+              {s.mpc_identification_status
+                ? `, ${s.mpc_identification_status}`
+                : ""}
             </Typography>
           ))}
           {servicesLoading && <CircularProgress size="1.5rem" />}

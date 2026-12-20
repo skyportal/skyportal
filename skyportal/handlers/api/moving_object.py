@@ -656,6 +656,7 @@ class MovingObjectTrackMPCHandler(BaseHandler):
                         "submitter": s.custom_publishing_string,
                         "mpc_status": s.mpc_status,
                         "mpc_submission_id": s.mpc_submission_id,
+                        "mpc_identification_status": s.mpc_identification_status,
                         "created_at": s.created_at,
                     }
                     for s in submissions.unique().all()

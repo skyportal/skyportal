@@ -73,6 +73,7 @@ export interface TrackMPCSubmission {
   submitter: string | null;
   mpc_status: string | null;
   mpc_submission_id: string | null;
+  mpc_identification_status: string | null;
   created_at: string;
 }
 
