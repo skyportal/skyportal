@@ -72,6 +72,7 @@ poll for something you do not use.
 | `paper_corner`                     | Refreshes ADS paper matches for sources ingested from TNS                               | Not started without an ADS or Valency token       |
 | `tess_sector`                      | Loads TESS sector footprints and annotates coverage                                     | Not started without `tess.enabled`                |
 | `mast_retrieval`                   | Adds new JWST and HST spectra from MAST to the saved sources they target                | Not started without `mast.enabled`                |
+| `roman_pointings`                  | Stores Roman WFI exposure footprints from MAST for coverage lookups                     | Not started without `roman_pointings.enabled`     |
 | `roman_slitless`                   | Extracts new Roman WFI prism and grism spectra of saved sources from MAST               | Not started without `roman_slitless.enabled`      |
 | `broker_ingest`                    | Runs the ingestion loop of each active broker, see [broker ingestion](broker_ingestion) | Not started without `brokers.ingest_enabled`      |
 | `hermes_skyportal_sync`            | Consumes the Hermes Kafka topic into sources and photometry                             | Not started without `app.hermes.sync.bot_user_id` |

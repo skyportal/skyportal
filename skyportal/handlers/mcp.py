@@ -1377,6 +1377,64 @@ async def get_tns_classification_reports(handler, args):
 
 
 @tool(
+    "get_roman_coverage",
+    "Which Roman WFI L2 exposures at MAST cover a source, read from the "
+    "footprints SkyPortal stores (MAST is not queried). Per element (imaging "
+    "filters F062, F087, F106, F129, F146, F158, F184, F213; PRISM and GRISM "
+    "slitless) it gives the exposure count, MJD range, visits (exposures over a "
+    "day apart split), detectors, and the newest exposures with their MAST "
+    "download URLs. Covered means only that the exposure's detector footprint "
+    "holds the source position, not that a spectrum or a detection will come "
+    "out: a prism or grism trace can fall off the detector edge, and imaging "
+    "near an edge or from a defocused visit (programs 1031-1037 include focus "
+    "sweeps) may be unusable. Exposures with a known bad WCS are listed under "
+    "excluded. done.slitless.exposures is what the Roman slitless service did "
+    "with each prism/grism exposure of the source (posted with its spectrum_id, "
+    "refused or failed with the reason); done.imaging.photometry is the source's "
+    "Roman photometry per filter, with how many points are forced. "
+    "pointings.latest_mjd null means this instance stores no Roman pointings, "
+    "which says nothing about coverage. Call this before offering a "
+    "ROMAN_SLITLESS_OSG run: without PRISM or GRISM coverage the run fails, and "
+    "the spectra of exposures already posted are on the source page. For "
+    "difference imaging, before=T lists template frames and after=T science "
+    "frames.",
+    {
+        "obj_id": _prop("string", "Source ID."),
+        "elements": _scalar_or_list(
+            "string",
+            "Elements to report: F062, F087, F106, F129, F146, F158, F184, "
+            "F213, PRISM, GRISM, or imaging, slitless or all (the default).",
+        ),
+        "start_mjd": _prop("number", "Only exposures at or after this MJD."),
+        "end_mjd": _prop("number", "Only exposures at or before this MJD."),
+        "before": _prop("number", "Only exposures before this MJD (templates)."),
+        "after": _prop("number", "Only exposures after this MJD (science)."),
+        "max_exposures_per_element": _prop(
+            "integer",
+            "Newest exposures listed per element (default 10); counts and "
+            "visits cover them all.",
+            minimum=0,
+        ),
+    },
+    required=("obj_id",),
+)
+async def get_roman_coverage(handler, args):
+    query = {
+        "elements": args.get("elements"),
+        "startMJD": args.get("start_mjd"),
+        "endMJD": args.get("end_mjd"),
+        "before": args.get("before"),
+        "after": args.get("after"),
+        "maxExposuresPerElement": args.get("max_exposures_per_element", 10),
+    }
+    return await handler.api(
+        "GET",
+        f"/api/sources/{quote(args['obj_id'], safe='+')}/roman_coverage",
+        query=query,
+    )
+
+
+@tool(
     "run_analysis",
     "Trigger an AnalysisService run on a source: a Fiesta/Redback/MOSFiT light-curve "
     "fit, a PyGRB search, or an NGSF/SNID-SAGE spectral classification. WRITE: this "

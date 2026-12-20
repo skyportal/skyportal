@@ -1592,6 +1592,15 @@ mast:
   group_ids: [] # groups the spectra are shared with
   bot_user_id: # user recorded as the spectra owner
 
+roman_pointings:
+  enabled: False # stores Roman WFI L2 footprints from MAST for /api/sources/<obj_id>/roman_coverage
+  interval_seconds: 21600
+  look_back_days: 30 # exposures observed in this window; MAST may publish them weeks later
+  backfill_start_mjd: 61290 # an empty table is filled from here; the first WFI exposures are from 61298
+  elements: [] # F062 ... F213, PRISM, GRISM, imaging or slitless; empty stores them all
+  exclude_mjd_ranges: # left out of coverage, with roman_slitless.exclude_mjd_ranges
+    - [61304.37, 61304.43] # program 1022 visit (imaging and grism), WCS off by about 195"
+
 roman_slitless:
   enabled: False # extracts new Roman WFI prism and grism spectra of saved sources from MAST
   interval_seconds: 3600
