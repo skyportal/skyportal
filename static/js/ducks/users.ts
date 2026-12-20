@@ -164,11 +164,25 @@ export interface ActivityMlDisagreement {
   tier: "wild_1" | "wild_2";
 }
 
+export type PredictionPresetKey =
+  "extragalactic" | "nuclear" | "fast" | "variable";
+
+export interface ActivityPrediction {
+  total: number;
+  my_prediction: string | null;
+  closed: boolean;
+  actual_classification: string | null;
+  my_won: boolean | null;
+  counts: Record<string, number> | null;
+  default_preset: PredictionPresetKey;
+}
+
 export interface ActivityObj {
   thumbnails: ActivityThumbnail[];
   photometry: [number, number, string][];
   highlight?: ActivityHighlight;
   reactions?: Partial<Record<SourceReactionKind, SourceReactionEntry>>;
+  prediction?: ActivityPrediction | null;
   recent_viewers?: number;
   redshift?: number | null;
   summary?: string | null;

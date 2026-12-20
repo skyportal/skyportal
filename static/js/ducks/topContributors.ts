@@ -8,7 +8,7 @@
 import { skyportalApi } from "../api/skyportalApi";
 import { invalidateOnMessage } from "../api/wsInvalidation";
 
-export type TopContributorsMode = "savers" | "classifiers";
+export type TopContributorsMode = "savers" | "classifiers" | "predictors";
 
 export type TopContributor = Record<string, any>;
 

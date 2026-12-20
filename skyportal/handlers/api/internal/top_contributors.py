@@ -11,9 +11,10 @@ from ....utils.data_access import (
     team_scoped_group_ids,
 )
 from ....utils.naive_datetime import utcnow_naive
+from ....utils.source_predictions import top_predictors
 from ...base import BaseHandler
 
-ALLOWED_MODES = ("savers", "classifiers")
+ALLOWED_MODES = ("savers", "classifiers", "predictors")
 
 default_prefs = {
     "maxNumUsers": 100,
@@ -163,7 +164,7 @@ class TopContributorsHandler(BaseHandler):
             required: false
             schema:
               type: string
-              enum: [savers, classifiers]
+              enum: [savers, classifiers, predictors]
         responses:
           200:
             content:
@@ -212,6 +213,44 @@ class TopContributorsHandler(BaseHandler):
                     self.get_query_argument("teamID", None),
                     accessible,
                 )
+                if mode == "predictors":
+                    predictor_rows = await top_predictors(
+                        session,
+                        session.user_or_token,
+                        since_days_ago=float(resolved["sinceDaysAgo"]),
+                        limit=int(resolved["maxNumUsers"]),
+                        team_group_ids=team_group_ids,
+                    )
+                    users_result = await session.scalars(
+                        User.select(session.user_or_token).where(
+                            User.id.in_([uid for _, _, uid in predictor_rows])
+                        )
+                    )
+                    users_by_id = {user.id: user for user in users_result.all()}
+                    leaders = []
+                    for rank, (wins, total_resolved, user_id) in enumerate(
+                        predictor_rows
+                    ):
+                        s = users_by_id.get(user_id)
+                        if s is None:
+                            continue
+                        leaders.append(
+                            {
+                                "rank": rank + 1,
+                                "author": {
+                                    **s.to_dict(),
+                                    "gravatar_url": s.gravatar_url,
+                                },
+                                "count": wins,
+                                "wins": wins,
+                                "resolved": total_resolved,
+                                "hit_rate": round(wins / total_resolved, 2)
+                                if total_resolved
+                                else 0.0,
+                            }
+                        )
+                    return self.success(data=leaders)
+
                 if mode == "classifiers":
                     query_results = await TopContributorsHandler.get_top_classifiers(
                         self.current_user,

@@ -3,6 +3,7 @@ __all__ = [
     "HIGHLIGHT_WINDOW_DAYS",
     "WEEKLY_HIGHLIGHT_BUDGET",
     "SourceHighlight",
+    "SourcePrediction",
     "SourceReaction",
 ]
 
@@ -46,4 +47,24 @@ class SourceReaction(ObjUserMixin, Base):
         nullable=False,
         index=True,
         doc="Reaction kind (telescope, eyes, rocket, bogus).",
+    )
+
+
+class SourcePrediction(ObjUserMixin, Base):
+    """A user's pre-classification 'chocolate bet' prediction for a source."""
+
+    __tablename__ = "source_predictions"
+    __table_args__ = (
+        sa.UniqueConstraint(
+            "obj_id",
+            "user_id",
+            name="source_predictions_obj_user_uniq",
+        ),
+    )
+
+    prediction = sa.Column(
+        sa.String(32),
+        nullable=False,
+        index=True,
+        doc="High-level predicted transient class (e.g. SN Ia, TDE, AGN, CV, Kilonova).",
     )

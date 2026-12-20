@@ -152,6 +152,7 @@ from skyportal.models import (
     SourceHighlight,
     SourceInterest,
     SourceLabel,
+    SourcePrediction,
     SourceReaction,
     SourceView,
     SpatialCatalog,
@@ -7469,6 +7470,25 @@ def public_source_reaction(public_source, user_no_groups):
     yield reaction
     obj = DBSession().scalar(
         sa.select(SourceReaction).where(SourceReaction.id == reaction_id)
+    )
+    if obj is not None:
+        DBSession().delete(obj)
+        DBSession().commit()
+
+
+@pytest.fixture()
+def public_source_prediction(public_source, user_no_groups):
+    pred = SourcePrediction(
+        obj_id=public_source.id,
+        user_id=user_no_groups.id,
+        prediction="SN Ia",
+    )
+    DBSession.add(pred)
+    DBSession.commit()
+    pred_id = pred.id
+    yield pred
+    obj = DBSession().scalar(
+        sa.select(SourcePrediction).where(SourcePrediction.id == pred_id)
     )
     if obj is not None:
         DBSession().delete(obj)

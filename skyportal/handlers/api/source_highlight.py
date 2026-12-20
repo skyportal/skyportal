@@ -15,11 +15,16 @@ from ...models import (
     Classification,
     Obj,
     SourceHighlight,
+    SourcePrediction,
     SourceReaction,
     SourceView,
     Spectrum,
     Thumbnail,
     basic_user_display_info,
+)
+from ...utils.source_predictions import (
+    ALLOWED_PREDICTIONS,
+    prediction_summary_for_objs,
 )
 from ..base import BaseHandler
 
@@ -654,4 +659,202 @@ class SourceReactionHandler(BaseHandler):
             )
             return self.success(
                 data={"obj_id": obj_id, "reactions": summary.get(obj_id, {})}
+            )
+
+
+class SourcePredictionHandler(BaseHandler):
+    @auth_or_token
+    async def get(self, obj_id: str):
+        """
+        ---
+        summary: Retrieve Chocolate Bet predictions for a source
+        description: Retrieve pre-classification prediction counts (revealed once the caller bets or the source is classified) and resolution status.
+        tags:
+          - sources
+        parameters:
+          - in: path
+            name: obj_id
+            required: true
+            schema:
+              type: string
+        responses:
+          200:
+            content:
+              application/json:
+                schema: Success
+          400:
+            content:
+              application/json:
+                schema: Error
+        """
+        async with self.AsyncSession() as session:
+            obj = await session.scalar(
+                Obj.select(session.user_or_token).where(Obj.id == obj_id)
+            )
+            if obj is None:
+                return self.error("Invalid objId")
+            me_id = self.associated_user_object.id
+            summary = await prediction_summary_for_objs(
+                session, session.user_or_token, me_id, [obj_id]
+            )
+            return self.success(
+                data={"obj_id": obj_id, "prediction": summary.get(obj_id)}
+            )
+
+    @auth_or_token
+    async def post(self, obj_id: str):
+        """
+        ---
+        summary: Place or update a pre-classification Chocolate Bet on a source
+        description: Record the caller's high-level predicted class before a human classification lands.
+        tags:
+          - sources
+        parameters:
+          - in: path
+            name: obj_id
+            required: true
+            schema:
+              type: string
+        requestBody:
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  prediction:
+                    type: string
+                required:
+                  - prediction
+        responses:
+          200:
+            content:
+              application/json:
+                schema: Success
+          400:
+            content:
+              application/json:
+                schema: Error
+        """
+        data = self.get_json()
+        prediction = (data.get("prediction") or "").strip()
+        if prediction not in ALLOWED_PREDICTIONS:
+            return self.error(
+                f"prediction must be one of {', '.join(ALLOWED_PREDICTIONS)}"
+            )
+        async with self.AsyncSession() as session:
+            viewer = session.user_or_token
+            obj = await session.scalar(Obj.select(viewer).where(Obj.id == obj_id))
+            if obj is None:
+                return self.error("Invalid objId")
+            has_human_cls = await session.scalar(
+                Classification.select(viewer, columns=[Classification.id])
+                .where(
+                    Classification.obj_id == obj_id,
+                    Classification.ml.is_(False),
+                    sa.or_(
+                        Classification.probability.is_(None),
+                        Classification.probability > 0,
+                    ),
+                )
+                .limit(1)
+            )
+            if has_human_cls is not None:
+                return self.error(
+                    "Betting is closed: this source already has a human classification."
+                )
+            me_id = self.associated_user_object.id
+            existing = await session.scalar(
+                sa.select(SourcePrediction).where(
+                    SourcePrediction.obj_id == obj_id,
+                    SourcePrediction.user_id == me_id,
+                )
+            )
+            if existing is not None:
+                existing.prediction = prediction
+            else:
+                session.add(
+                    SourcePrediction(
+                        obj_id=obj_id, user_id=me_id, prediction=prediction
+                    )
+                )
+            try:
+                await session.commit()
+            except IntegrityError:
+                await session.rollback()
+                existing = await session.scalar(
+                    sa.select(SourcePrediction).where(
+                        SourcePrediction.obj_id == obj_id,
+                        SourcePrediction.user_id == me_id,
+                    )
+                )
+                if existing is not None:
+                    existing.prediction = prediction
+                    await session.commit()
+            summary = await prediction_summary_for_objs(
+                session, viewer, me_id, [obj_id]
+            )
+            return self.success(
+                data={"obj_id": obj_id, "prediction": summary.get(obj_id)}
+            )
+
+    @auth_or_token
+    async def delete(self, obj_id: str):
+        """
+        ---
+        summary: Withdraw an open Chocolate Bet from a source
+        description: Remove the caller's prediction while the source is still unclassified.
+        tags:
+          - sources
+        parameters:
+          - in: path
+            name: obj_id
+            required: true
+            schema:
+              type: string
+        responses:
+          200:
+            content:
+              application/json:
+                schema: Success
+          400:
+            content:
+              application/json:
+                schema: Error
+        """
+        async with self.AsyncSession() as session:
+            viewer = session.user_or_token
+            obj = await session.scalar(Obj.select(viewer).where(Obj.id == obj_id))
+            if obj is None:
+                return self.error("Invalid objId")
+            has_human_cls = await session.scalar(
+                Classification.select(viewer, columns=[Classification.id])
+                .where(
+                    Classification.obj_id == obj_id,
+                    Classification.ml.is_(False),
+                    sa.or_(
+                        Classification.probability.is_(None),
+                        Classification.probability > 0,
+                    ),
+                )
+                .limit(1)
+            )
+            if has_human_cls is not None:
+                return self.error(
+                    "Betting is closed: resolved predictions cannot be withdrawn."
+                )
+            me_id = self.associated_user_object.id
+            row = await session.scalar(
+                SourcePrediction.select(viewer, mode="delete").where(
+                    SourcePrediction.obj_id == obj_id,
+                    SourcePrediction.user_id == me_id,
+                )
+            )
+            if row is not None:
+                await session.delete(row)
+                await session.commit()
+            summary = await prediction_summary_for_objs(
+                session, viewer, me_id, [obj_id]
+            )
+            return self.success(
+                data={"obj_id": obj_id, "prediction": summary.get(obj_id)}
             )

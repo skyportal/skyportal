@@ -48,9 +48,11 @@ import {
   useAddSourceReactionMutation,
   useGetNewsFeedActivityInfiniteQuery,
   useHighlightSourceMutation,
+  usePlaceSourcePredictionMutation,
   useQuickCommentOnSourceMutation,
   useRemoveSourceReactionMutation,
   useUnhighlightSourceMutation,
+  useWithdrawSourcePredictionMutation,
 } from "../../ducks/newsFeed";
 import {
   useGetProfileQuery,
@@ -59,6 +61,7 @@ import {
 import { useActiveTeam } from "../../ducks/teams";
 import type { ActivityKind, SourceReactionKind } from "../../ducks/users";
 import {
+  ChocolateBetsRailCard,
   EarlySpotterCard,
   MorningBriefingPlayer,
   StoriesBar,
@@ -334,6 +337,8 @@ const NewsFeedPage = () => {
   const [addReaction] = useAddSourceReactionMutation();
   const [removeReaction] = useRemoveSourceReactionMutation();
   const [quickComment] = useQuickCommentOnSourceMutation();
+  const [placePrediction] = usePlaceSourcePredictionMutation();
+  const [withdrawPrediction] = useWithdrawSourcePredictionMutation();
   const { data: favoritesList } = useGetFavoritesQuery();
   const [addToFavorites] = useAddToFavoritesMutation();
   const [removeFromFavorites] = useRemoveFromFavoritesMutation();
@@ -457,6 +462,14 @@ const NewsFeedPage = () => {
     await quickComment({ objId, text }).unwrap();
   };
 
+  const handlePlacePrediction = (objId: string, prediction: string) => {
+    placePrediction({ objId, prediction });
+  };
+
+  const handleWithdrawPrediction = (objId: string) => {
+    withdrawPrediction(objId);
+  };
+
   const handleToggleFavorite = (objId: string, isFavorite: boolean) => {
     if (isFavorite) {
       removeFromFavorites(objId);
@@ -564,6 +577,7 @@ const NewsFeedPage = () => {
   const topHighlighted = firstPage?.top_highlighted ?? [];
   const stories = firstPage?.stories ?? [];
   const earlySpotter = firstPage?.early_spotter ?? [];
+  const predictionPayoffs = firstPage?.prediction_payoffs;
 
   const briefingSlides = useMemo(() => {
     const items = firstPage?.items ?? [];
@@ -1187,6 +1201,8 @@ const NewsFeedPage = () => {
             onToggleFavorite={handleToggleFavorite}
             onToggleHighlight={handleToggleHighlight}
             onToggleReaction={handleToggleReaction}
+            onPlacePrediction={handlePlacePrediction}
+            onWithdrawPrediction={handleWithdrawPrediction}
             onQuickComment={handleQuickComment}
             onToggleFollowAuthor={handleToggleFollowAuthor}
             onToggleWatchObj={handleToggleWatchObj}
@@ -1213,6 +1229,7 @@ const NewsFeedPage = () => {
             }}
           >
             <EarlySpotterCard highlights={earlySpotter} />
+            <ChocolateBetsRailCard payoffs={predictionPayoffs} />
             <TopHighlightedRail
               items={topHighlighted}
               highlightedOnly={highlightedOnly}

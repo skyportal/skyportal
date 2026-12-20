@@ -46,6 +46,7 @@ import VolumeUpIcon from "@mui/icons-material/VolumeUp";
 import Button from "../Button";
 import Paper from "../Paper";
 import {
+  ChocolateBetBar,
   SimilarSourcesStrip,
   playLightCurveChime,
 } from "../newsfeed/FeedExtras";
@@ -402,6 +403,8 @@ interface PostProps {
   onToggleReaction?:
     | ((objId: string, reaction: SourceReactionKind, reacted: boolean) => void)
     | undefined;
+  onPlacePrediction?: ((objId: string, prediction: string) => void) | undefined;
+  onWithdrawPrediction?: ((objId: string) => void) | undefined;
   onQuickComment?: ((objId: string, text: string) => Promise<void>) | undefined;
   onToggleFollowAuthor?: ((authorId: number) => void) | undefined;
   onToggleWatchObj?: ((objId: string) => void) | undefined;
@@ -432,6 +435,8 @@ const Post = ({
   onToggleFavorite,
   onToggleHighlight,
   onToggleReaction,
+  onPlacePrediction,
+  onWithdrawPrediction,
   onQuickComment,
   onToggleFollowAuthor,
   onToggleWatchObj,
@@ -1110,6 +1115,14 @@ const Post = ({
               )}
             </Box>
           </Box>
+          {obj?.prediction && onPlacePrediction && (
+            <ChocolateBetBar
+              objId={objId}
+              prediction={obj.prediction}
+              onPredict={onPlacePrediction}
+              onWithdraw={onWithdrawPrediction}
+            />
+          )}
           {replyOpen && onQuickComment && (
             <Box
               component="form"
@@ -1399,6 +1412,8 @@ interface ActivityFeedProps {
   onToggleReaction?:
     | ((objId: string, reaction: SourceReactionKind, reacted: boolean) => void)
     | undefined;
+  onPlacePrediction?: ((objId: string, prediction: string) => void) | undefined;
+  onWithdrawPrediction?: ((objId: string) => void) | undefined;
   onQuickComment?: ((objId: string, text: string) => Promise<void>) | undefined;
   onToggleFollowAuthor?: ((authorId: number) => void) | undefined;
   onToggleWatchObj?: ((objId: string) => void) | undefined;
@@ -1443,6 +1458,8 @@ export const ActivityFeed = ({
   onToggleFavorite,
   onToggleHighlight,
   onToggleReaction,
+  onPlacePrediction,
+  onWithdrawPrediction,
   onQuickComment,
   onToggleFollowAuthor,
   onToggleWatchObj,
@@ -1865,6 +1882,8 @@ export const ActivityFeed = ({
           onToggleFavorite={onToggleFavorite}
           onToggleHighlight={onToggleHighlight}
           onToggleReaction={onToggleReaction}
+          onPlacePrediction={onPlacePrediction}
+          onWithdrawPrediction={onWithdrawPrediction}
           onQuickComment={onQuickComment}
           onToggleFollowAuthor={onToggleFollowAuthor}
           onToggleWatchObj={onToggleWatchObj}

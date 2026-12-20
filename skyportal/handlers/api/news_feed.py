@@ -50,6 +50,10 @@ from ...utils.data_access import team_scoped_group_ids
 from ...utils.embedding_store import centroid_similarity
 from ...utils.parse import get_list_typed
 from ...utils.similarity import detect_ml_disagreements
+from ...utils.source_predictions import (
+    prediction_summary_for_objs,
+    user_prediction_payoffs,
+)
 from ..base import BaseHandler
 from .internal.recent_gcn_extractions import _summarize as summarize_gcn_extraction
 from .source_highlight import (
@@ -765,6 +769,9 @@ class NewsFeedHandler(BaseHandler):
                 ml_disagreements = await detect_ml_disagreements(
                     session, viewer, page_obj_ids
                 )
+                predictions = await prediction_summary_for_objs(
+                    session, viewer, me_id, page_obj_ids
+                )
                 for item in news_feed_items:
                     oid = item.get("source_id")
                     if not oid:
@@ -773,6 +780,8 @@ class NewsFeedHandler(BaseHandler):
                         oid, {"count": 0, "highlighted_by_me": False, "users": []}
                     )
                     item["reactions"] = reactions.get(oid, {})
+                    if oid in predictions:
+                        item["prediction"] = predictions[oid]
                     if oid in best_thumb:
                         item["thumbnail_url"] = best_thumb[oid]
                     by_type = thumbs_by_obj.get(oid, {})
@@ -1893,6 +1902,11 @@ class NewsFeedActivityHandler(BaseHandler):
                 if is_first_page
                 else None
             )
+            prediction_payoffs = (
+                await user_prediction_payoffs(session, viewer, me_id)
+                if is_first_page
+                else None
+            )
             user_accessible_group_ids = [
                 g.id for g in self.associated_user_object.accessible_groups
             ]
@@ -1944,6 +1958,11 @@ class NewsFeedActivityHandler(BaseHandler):
                         **(
                             {"early_spotter": early_spotter}
                             if early_spotter is not None
+                            else {}
+                        ),
+                        **(
+                            {"prediction_payoffs": prediction_payoffs}
+                            if prediction_payoffs is not None
                             else {}
                         ),
                     }
@@ -2198,12 +2217,18 @@ class NewsFeedActivityHandler(BaseHandler):
             reactions = await reaction_summary_for_objs(
                 session, viewer, me_id, page_obj_ids
             )
+            predictions = await prediction_summary_for_objs(
+                session, viewer, me_id, page_obj_ids
+            )
             for obj_id, highlight in highlights.items():
                 if obj_id in objs:
                     objs[obj_id]["highlight"] = highlight
             for obj_id, react_map in reactions.items():
                 if obj_id in objs:
                     objs[obj_id]["reactions"] = react_map
+            for obj_id, pred in predictions.items():
+                if obj_id in objs:
+                    objs[obj_id]["prediction"] = pred
             if page_obj_ids:
                 recent_view_since = datetime.now(UTC).replace(tzinfo=None) - timedelta(
                     hours=24
@@ -2332,6 +2357,11 @@ class NewsFeedActivityHandler(BaseHandler):
                     **(
                         {"early_spotter": early_spotter}
                         if early_spotter is not None
+                        else {}
+                    ),
+                    **(
+                        {"prediction_payoffs": prediction_payoffs}
+                        if prediction_payoffs is not None
                         else {}
                     ),
                 }

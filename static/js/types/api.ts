@@ -19208,6 +19208,124 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/sources/{obj_id}/prediction": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Retrieve Chocolate Bet predictions for a source
+         * @description Retrieve pre-classification prediction counts (revealed once the caller bets or the source is classified) and resolution status.
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    obj_id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Success"];
+                    };
+                };
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        /**
+         * Place or update a pre-classification Chocolate Bet on a source
+         * @description Record the caller's high-level predicted class before a human classification lands.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    obj_id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: {
+                content: {
+                    "application/json": {
+                        prediction: string;
+                    };
+                };
+            };
+            responses: {
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Success"];
+                    };
+                };
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        /**
+         * Withdraw an open Chocolate Bet from a source
+         * @description Remove the caller's prediction while the source is still unclassified.
+         */
+        delete: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    obj_id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Success"];
+                    };
+                };
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/sources/{obj_id}/reactions": {
         parameters: {
             query?: never;
@@ -46296,6 +46414,56 @@ export interface components {
             status: "success";
             message?: string;
             data?: components["schemas"]["SourceNotificationNoID"][];
+        };
+        SourcePrediction: {
+            /** @description The Obj the record relates to. */
+            readonly obj?: components["schemas"]["Obj"];
+            /** @description The User the record belongs to. */
+            readonly user?: components["schemas"]["User"];
+            /** @description High-level predicted transient class (e.g. SN Ia, TDE, AGN, CV, Kilonova). */
+            prediction: string;
+            /** @description ID of the Obj the record relates to. */
+            obj_id: string;
+            /** @description ID of the User the record belongs to. */
+            user_id: number;
+            /** @description Unique object identifier. */
+            id?: number;
+        };
+        SingleSourcePrediction: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["SourcePrediction"];
+        };
+        ArrayOfSourcePredictions: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["SourcePrediction"][];
+        };
+        SourcePredictionNoID: {
+            /** @description The Obj the record relates to. */
+            readonly obj?: components["schemas"]["Obj"];
+            /** @description The User the record belongs to. */
+            readonly user?: components["schemas"]["User"];
+            /** @description High-level predicted transient class (e.g. SN Ia, TDE, AGN, CV, Kilonova). */
+            prediction: string;
+            /** @description ID of the Obj the record relates to. */
+            obj_id: string;
+            /** @description ID of the User the record belongs to. */
+            user_id: number;
+        };
+        SingleSourcePredictionNoID: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["SourcePredictionNoID"];
+        };
+        ArrayOfSourcePredictionNoIDs: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["SourcePredictionNoID"][];
         };
         SourceReaction: {
             /** @description The Obj the record relates to. */

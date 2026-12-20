@@ -70,6 +70,20 @@ export interface EarlySpotterHighlight {
   via?: "highlight" | "telescope" | "rocket";
 }
 
+export interface PredictionPayoffItem {
+  obj_id: string;
+  prediction: string;
+  actual_classification: string;
+  won: boolean;
+}
+
+export interface UserPredictionPayoffs {
+  wins: number;
+  total_resolved: number;
+  open: number;
+  resolved: PredictionPayoffItem[];
+}
+
 export interface NewsFeedSignals {
   muted_classes?: string[];
   muted_authors?: number[];
@@ -90,6 +104,7 @@ export interface NewsFeedActivity {
   top_highlighted?: TopHighlightedSource[];
   stories?: StoryItem[];
   early_spotter?: EarlySpotterHighlight[];
+  prediction_payoffs?: UserPredictionPayoffs;
 }
 
 export type NewsFeedMode = "latest" | "for_you";
@@ -231,6 +246,24 @@ export const newsFeedApi = skyportalApi.injectEndpoints({
       }),
       invalidatesTags: ["NewsFeed"],
     }),
+    placeSourcePrediction: build.mutation<
+      unknown,
+      { objId: string; prediction: string }
+    >({
+      query: ({ objId, prediction }) => ({
+        url: `api/sources/${objId}/prediction`,
+        method: "POST",
+        body: { prediction },
+      }),
+      invalidatesTags: ["NewsFeed", "TopContributors"],
+    }),
+    withdrawSourcePrediction: build.mutation<unknown, string>({
+      query: (objId) => ({
+        url: `api/sources/${objId}/prediction`,
+        method: "DELETE",
+      }),
+      invalidatesTags: ["NewsFeed", "TopContributors"],
+    }),
   }),
 });
 
@@ -245,4 +278,6 @@ export const {
   useAddSourceReactionMutation,
   useRemoveSourceReactionMutation,
   useQuickCommentOnSourceMutation,
+  usePlaceSourcePredictionMutation,
+  useWithdrawSourcePredictionMutation,
 } = newsFeedApi;

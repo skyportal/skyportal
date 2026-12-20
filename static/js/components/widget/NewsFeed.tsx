@@ -29,6 +29,7 @@ import {
   GcnCardBody,
   classificationAccent,
 } from "../newsfeed/RichFeedMedia";
+import { ChocolateBetBar } from "../newsfeed/FeedExtras";
 import {
   useAddToFavoritesMutation,
   useGetFavoritesQuery,
@@ -43,8 +44,10 @@ import {
   useAddSourceReactionMutation,
   useGetNewsFeedQuery,
   useHighlightSourceMutation,
+  usePlaceSourcePredictionMutation,
   useRemoveSourceReactionMutation,
   useUnhighlightSourceMutation,
+  useWithdrawSourcePredictionMutation,
 } from "../../ducks/newsFeed";
 import type { SourceReactionKind } from "../../ducks/users";
 import { useActiveTeam } from "../../ducks/teams";
@@ -263,6 +266,8 @@ interface NewsFeedItemProps {
     reaction: SourceReactionKind,
     reacted: boolean,
   ) => void;
+  onPlacePrediction: (objId: string, prediction: string) => void;
+  onWithdrawPrediction: (objId: string) => void;
 }
 
 const NewsFeedItem = ({
@@ -271,6 +276,8 @@ const NewsFeedItem = ({
   onToggleFavorite,
   onToggleHighlight,
   onToggleReaction,
+  onPlacePrediction,
+  onWithdrawPrediction,
 }: NewsFeedItemProps) => {
   const [hovered, setHovered] = useState(false);
   const time = dayjs.utc(`${item.time}Z`);
@@ -590,6 +597,15 @@ const NewsFeedItem = ({
             </Box>
           )}
         </Box>
+        {item.source_id && item.prediction && (
+          <ChocolateBetBar
+            objId={item.source_id}
+            prediction={item.prediction}
+            onPredict={onPlacePrediction}
+            onWithdraw={onWithdrawPrediction}
+            compact
+          />
+        )}
       </Box>
       {item.source_id && item.thumbnail_url && (
         <MiniThumb
@@ -620,6 +636,8 @@ const NewsFeed = () => {
   const [unhighlightSource] = useUnhighlightSourceMutation();
   const [addReaction] = useAddSourceReactionMutation();
   const [removeReaction] = useRemoveSourceReactionMutation();
+  const [placePrediction] = usePlaceSourcePredictionMutation();
+  const [withdrawPrediction] = useWithdrawSourcePredictionMutation();
   const { data: favoritesList } = useGetFavoritesQuery();
   const [addToFavorites] = useAddToFavoritesMutation();
   const [removeFromFavorites] = useRemoveFromFavoritesMutation();
@@ -666,6 +684,14 @@ const NewsFeed = () => {
     } else {
       addReaction({ objId, reaction });
     }
+  };
+
+  const handlePlacePrediction = (objId: string, prediction: string) => {
+    placePrediction({ objId, prediction });
+  };
+
+  const handleWithdrawPrediction = (objId: string) => {
+    withdrawPrediction(objId);
   };
 
   return (
@@ -739,6 +765,8 @@ const NewsFeed = () => {
             onToggleFavorite={handleToggleFavorite}
             onToggleHighlight={handleToggleHighlight}
             onToggleReaction={handleToggleReaction}
+            onPlacePrediction={handlePlacePrediction}
+            onWithdrawPrediction={handleWithdrawPrediction}
           />
         ))
       )}

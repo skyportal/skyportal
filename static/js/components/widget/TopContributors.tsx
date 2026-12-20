@@ -161,7 +161,9 @@ const TopContributorsList = ({
               whiteSpace: "nowrap",
             }}
           >
-            {entry.count ?? entry.saves ?? entry.classifications}
+            {entry.resolved != null
+              ? `${entry.wins ?? entry.count}/${entry.resolved}`
+              : (entry.count ?? entry.saves ?? entry.classifications)}
             <Typography
               component="span"
               variant="caption"
@@ -194,7 +196,11 @@ const TopContributors = () => {
       defaultPrefs.maxNumUsers,
   };
   const mode: TopContributorsMode =
-    prefs.mode === "classifiers" ? "classifiers" : "savers";
+    prefs.mode === "classifiers"
+      ? "classifiers"
+      : prefs.mode === "predictors"
+        ? "predictors"
+        : "savers";
   const { data: contributors, isLoading } = useGetTopContributorsQuery(
     activeTeam || mode !== "savers"
       ? {
@@ -204,8 +210,18 @@ const TopContributors = () => {
       : undefined,
   );
   const saversTitle = prefs.candidatesOnly ? "Top scanners" : "Top savers";
-  const title = mode === "classifiers" ? "Top classifiers" : saversTitle;
-  const unitLabel = mode === "classifiers" ? "classified" : "saved";
+  const title =
+    mode === "classifiers"
+      ? "Top classifiers"
+      : mode === "predictors"
+        ? "Top predictors"
+        : saversTitle;
+  const unitLabel =
+    mode === "classifiers"
+      ? "classified"
+      : mode === "predictors"
+        ? "won"
+        : "saved";
   const [searchOpen, setSearchOpen] = useState(false);
   const [query, setQuery] = useState("");
   const closeSearch = () => {
@@ -240,6 +256,7 @@ const TopContributors = () => {
               [
                 ["savers", prefs.candidatesOnly ? "Scanners" : "Savers"],
                 ["classifiers", "Classifiers"],
+                ["predictors", "Bets"],
               ] as const
             ).map(([value, label]) => (
               <ButtonBase
@@ -298,12 +315,12 @@ const TopContributors = () => {
           />
           <WidgetPrefsDialog
             initialValues={
-              mode === "classifiers"
-                ? { maxNumUsers: prefs.maxNumUsers }
-                : {
+              mode === "savers"
+                ? {
                     maxNumUsers: prefs.maxNumUsers,
                     candidatesOnly: prefs.candidatesOnly,
                   }
+                : { maxNumUsers: prefs.maxNumUsers }
             }
             stateBranchName="topContributors"
             title={title}
@@ -322,7 +339,9 @@ const TopContributors = () => {
         <WidgetEmpty>
           {mode === "classifiers"
             ? "No classifications in this period."
-            : "No saves in this period."}
+            : mode === "predictors"
+              ? "No resolved bets in this period."
+              : "No saves in this period."}
         </WidgetEmpty>
       ) : (
         <TopContributorsList

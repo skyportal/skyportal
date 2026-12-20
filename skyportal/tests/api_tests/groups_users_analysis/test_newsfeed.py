@@ -1356,3 +1356,180 @@ def test_newsfeed_ml_disagreement_and_early_spotter_payoff(
             sa.delete(SourceHighlight).where(SourceHighlight.user_id == user.id)
         )
         DBSession().commit()
+
+
+def test_chocolate_bet_preset_and_grading_helpers():
+    from skyportal.utils.source_predictions import (
+        infer_prediction_preset,
+        prediction_matches_classification,
+    )
+
+    assert infer_prediction_preset(180.0, 40.0, ml_classes=["TDE"]) == "nuclear"
+    assert infer_prediction_preset(180.0, 40.0, is_gcn_linked=True) == "fast"
+    assert infer_prediction_preset(266.4, -29.0) == "variable"  # Galactic center
+    assert infer_prediction_preset(180.0, 40.0) == "extragalactic"
+
+    assert prediction_matches_classification("SN Ia", "Ia-91T") is True
+    assert prediction_matches_classification("SN II", "II-P") is True
+    assert prediction_matches_classification("SN Ib/c", "Ic-BL") is True
+    assert prediction_matches_classification("CV", "Dwarf Nova") is True
+    assert prediction_matches_classification("Nova", "Supernova") is False
+    assert prediction_matches_classification("Nova", "Dwarf Nova") is False
+    assert prediction_matches_classification("Nova", "Classical Nova") is True
+    assert prediction_matches_classification("Other", "LBV") is True
+    assert prediction_matches_classification("Other", "SN Ia") is False
+
+
+def test_newsfeed_chocolate_bets_lifecycle(
+    public_group,
+    upload_data_token,
+    view_only_token,
+    view_only_token_two_groups,
+    super_admin_token,
+    user,
+):
+    from skyportal.models import SourcePrediction
+
+    obj_id = str(uuid.uuid4())
+    status, data = api(
+        "POST",
+        "sources",
+        data={
+            "id": obj_id,
+            "ra": 195.0,
+            "dec": 35.0,
+            "group_ids": [public_group.id],
+        },
+        token=upload_data_token,
+    )
+    assert status == 200, data
+
+    status, data = api(
+        "POST",
+        "taxonomy",
+        data={
+            "name": f"chocolate bet taxonomy {uuid.uuid4()}",
+            "hierarchy": {
+                "class": "Transient",
+                "subclasses": [
+                    {
+                        "class": "Supernova",
+                        "subclasses": [
+                            {"class": "Ia", "subclasses": [{"class": "Ia-91T"}]},
+                            {"class": "II"},
+                        ],
+                    },
+                    {"class": "TDE"},
+                ],
+            },
+            "group_ids": [public_group.id],
+            "provenance": "test",
+            "version": "1.0",
+            "isLatest": True,
+        },
+        token=super_admin_token,
+    )
+    assert status == 200, data
+    tax_id = data["data"]["taxonomy_id"]
+
+    try:
+        # Place a bet as `user` and update it before classification.
+        status, data = api(
+            "POST",
+            f"sources/{obj_id}/prediction",
+            data={"prediction": "TDE"},
+            token=view_only_token,
+        )
+        assert status == 200, data
+        assert data["data"]["prediction"]["my_prediction"] == "TDE"
+        assert data["data"]["prediction"]["counts"] == {"TDE": 1}
+
+        status, data = api(
+            "POST",
+            f"sources/{obj_id}/prediction",
+            data={"prediction": "SN Ia"},
+            token=view_only_token,
+        )
+        assert status == 200, data
+        assert data["data"]["prediction"]["my_prediction"] == "SN Ia"
+        assert data["data"]["prediction"]["counts"] == {"SN Ia": 1}
+
+        # Another user who has NOT bet sees total=1 but hidden counts (anti-bias).
+        status, data = api(
+            "GET",
+            f"sources/{obj_id}/prediction",
+            token=view_only_token_two_groups,
+        )
+        assert status == 200, data
+        assert data["data"]["prediction"]["total"] == 1
+        assert data["data"]["prediction"]["my_prediction"] is None
+        assert data["data"]["prediction"]["counts"] is None
+
+        # Human classification arrives -> locks betting and grades SN Ia as winning on Ia-91T.
+        status, data = api(
+            "POST",
+            "classification",
+            data={
+                "obj_id": obj_id,
+                "classification": "Ia-91T",
+                "taxonomy_id": tax_id,
+                "probability": 1.0,
+                "ml": False,
+                "group_ids": [public_group.id],
+            },
+            token=super_admin_token,
+        )
+        assert status == 200, data
+
+        # Betting and withdrawal are now closed.
+        status, _ = api(
+            "POST",
+            f"sources/{obj_id}/prediction",
+            data={"prediction": "SN II"},
+            token=view_only_token_two_groups,
+        )
+        assert status == 400
+        status, _ = api(
+            "DELETE",
+            f"sources/{obj_id}/prediction",
+            token=view_only_token,
+        )
+        assert status == 400
+
+        # News feed activity reflects resolved win & payoff card.
+        status, data = api(
+            "GET",
+            "newsfeed/activity",
+            token=view_only_token,
+            params={"kind": "sources_saved", "limit": 20},
+        )
+        assert status == 200, data
+        pred = data["data"]["objs"][obj_id]["prediction"]
+        assert pred["closed"] is True
+        assert pred["my_prediction"] == "SN Ia"
+        assert pred["my_won"] is True
+        assert pred["actual_classification"] == "Ia-91T"
+        assert data["data"]["prediction_payoffs"]["wins"] >= 1
+        assert any(
+            r["obj_id"] == obj_id and r["won"] is True
+            for r in data["data"]["prediction_payoffs"]["resolved"]
+        )
+
+        # TopContributors predictors leaderboard includes the winning user.
+        status, data = api(
+            "GET",
+            "internal/top_contributors",
+            params={"mode": "predictors"},
+            token=view_only_token,
+        )
+        assert status == 200, data
+        by_uid = {row["author"]["id"]: row for row in data["data"]}
+        assert user.id in by_uid
+        assert by_uid[user.id]["wins"] >= 1
+        assert by_uid[user.id]["resolved"] >= 1
+    finally:
+        DBSession().rollback()
+        DBSession().execute(
+            sa.delete(SourcePrediction).where(SourcePrediction.obj_id == obj_id)
+        )
+        DBSession().commit()

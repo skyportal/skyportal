@@ -25,7 +25,15 @@ import SkipPreviousIcon from "@mui/icons-material/SkipPrevious";
 import StopIcon from "@mui/icons-material/Stop";
 
 import Paper from "../Paper";
-import type { EarlySpotterHighlight, StoryItem } from "../../ducks/newsFeed";
+import type {
+  EarlySpotterHighlight,
+  StoryItem,
+  UserPredictionPayoffs,
+} from "../../ducks/newsFeed";
+import type {
+  ActivityPrediction,
+  PredictionPresetKey,
+} from "../../ducks/users";
 import { useGetSimilarSourcesQuery } from "../../ducks/similarity";
 import {
   AstroNoteCardBody,
@@ -758,6 +766,402 @@ export const EarlySpotterCard = ({
           );
         })}
       </Box>
+    </Paper>
+  );
+};
+
+export const PREDICTION_PRESETS: Record<
+  PredictionPresetKey,
+  { label: string; options: readonly string[] }
+> = {
+  extragalactic: {
+    label: "Extragalactic",
+    options: ["SN Ia", "SN II", "SN Ib/c", "SLSN", "Other"],
+  },
+  nuclear: {
+    label: "Nuclear",
+    options: ["TDE", "AGN", "Nuclear SN", "Other"],
+  },
+  fast: {
+    label: "Fast",
+    options: ["CV", "Afterglow", "Kilonova", "FBOT", "Other"],
+  },
+  variable: {
+    label: "Variable",
+    options: ["CV", "Flare star", "Periodic", "Nova", "Other"],
+  },
+};
+
+const PRESET_ORDER: readonly PredictionPresetKey[] = [
+  "extragalactic",
+  "nuclear",
+  "fast",
+  "variable",
+];
+
+interface ChocolateBetBarProps {
+  objId: string;
+  prediction: ActivityPrediction;
+  onPredict: (objId: string, choice: string) => void;
+  onWithdraw?: ((objId: string) => void) | undefined;
+  compact?: boolean;
+}
+
+export const ChocolateBetBar = ({
+  objId,
+  prediction,
+  onPredict,
+  onWithdraw,
+  compact = false,
+}: ChocolateBetBarProps) => {
+  const [presetKey, setPresetKey] = useState<PredictionPresetKey>(
+    prediction.default_preset || "extragalactic",
+  );
+  const [editing, setEditing] = useState(false);
+  const [expanded, setExpanded] = useState(!compact);
+
+  // Already classified and nobody bet on it — stay completely out of the way.
+  if (prediction.closed && prediction.total === 0) return null;
+
+  const sortedCounts = prediction.counts
+    ? Object.entries(prediction.counts).sort((a, b) => b[1] - a[1])
+    : [];
+
+  const crowdText =
+    sortedCounts.length > 0 && prediction.total > 0
+      ? sortedCounts
+          .slice(0, 3)
+          .map(
+            ([label, cnt]) =>
+              `${Math.round((cnt / prediction.total) * 100)}% ${label}`,
+          )
+          .join(" · ")
+      : null;
+
+  // Resolved verdict view (human classification has landed).
+  if (prediction.closed) {
+    return (
+      <Box
+        data-testid={`chocolateBetResult_${objId}`}
+        sx={{
+          mt: compact ? 0.5 : 0.75,
+          px: compact ? 0.75 : 1,
+          py: compact ? 0.35 : 0.5,
+          borderRadius: 1.5,
+          border: 1,
+          borderColor:
+            prediction.my_won === true
+              ? "rgba(16, 185, 129, 0.45)"
+              : prediction.my_won === false
+                ? "rgba(245, 158, 11, 0.4)"
+                : "divider",
+          bgcolor:
+            prediction.my_won === true
+              ? "rgba(16, 185, 129, 0.08)"
+              : prediction.my_won === false
+                ? "rgba(245, 158, 11, 0.07)"
+                : "action.hover",
+          display: "flex",
+          alignItems: "center",
+          flexWrap: "wrap",
+          gap: 0.75,
+        }}
+      >
+        <Typography
+          variant="caption"
+          sx={{
+            fontWeight: 700,
+            color:
+              prediction.my_won === true
+                ? "#059669"
+                : prediction.my_won === false
+                  ? "#d97706"
+                  : "text.secondary",
+          }}
+        >
+          {prediction.my_won === true
+            ? `🍫 Called it! You bet ${prediction.my_prediction} → ${prediction.actual_classification}`
+            : prediction.my_won === false
+              ? `🍫 You called ${prediction.my_prediction} → classified ${prediction.actual_classification}`
+              : `🍫 Crowd bets (${prediction.total}):`}
+        </Typography>
+        {crowdText && (
+          <Typography variant="caption" color="textSecondary">
+            {crowdText} ({prediction.total}{" "}
+            {prediction.total === 1 ? "bet" : "bets"})
+          </Typography>
+        )}
+      </Box>
+    );
+  }
+
+  // Open & caller already placed a bet (and not actively changing it): reveal crowd split!
+  if (prediction.my_prediction && !editing) {
+    return (
+      <Box
+        data-testid={`chocolateBetLocked_${objId}`}
+        sx={{
+          mt: compact ? 0.5 : 0.75,
+          px: compact ? 0.75 : 1,
+          py: compact ? 0.35 : 0.5,
+          borderRadius: 1.5,
+          border: 1,
+          borderColor: "rgba(180, 83, 9, 0.35)",
+          bgcolor: "rgba(180, 83, 9, 0.06)",
+          display: "flex",
+          alignItems: "center",
+          flexWrap: "wrap",
+          gap: 0.75,
+        }}
+      >
+        <Chip
+          size="small"
+          label={`🍫 Your call: ${prediction.my_prediction}`}
+          onDelete={onWithdraw ? () => onWithdraw(objId) : undefined}
+          sx={{
+            height: 22,
+            fontSize: "0.7rem",
+            fontWeight: 700,
+            color: "#b45309",
+            bgcolor: "rgba(245, 158, 11, 0.16)",
+            border: 1,
+            borderColor: "rgba(245, 158, 11, 0.45)",
+          }}
+        />
+        {crowdText && (
+          <Typography
+            variant="caption"
+            color="textSecondary"
+            data-testid={`chocolateBetCrowd_${objId}`}
+          >
+            Crowd: {crowdText} ({prediction.total}{" "}
+            {prediction.total === 1 ? "bet" : "bets"})
+          </Typography>
+        )}
+        <Link
+          component="button"
+          type="button"
+          variant="caption"
+          color="textSecondary"
+          underline="hover"
+          onClick={() => setEditing(true)}
+          sx={{ ml: "auto" }}
+        >
+          Change
+        </Link>
+      </Box>
+    );
+  }
+
+  // Compact collapsed trigger on the front-page widget until clicked.
+  if (compact && !expanded) {
+    return (
+      <Box sx={{ mt: 0.4, display: "flex", alignItems: "center", gap: 0.75 }}>
+        <ButtonBase
+          data-testid={`widgetChocolateBetToggle_${objId}`}
+          onClick={() => setExpanded(true)}
+          sx={{
+            px: 0.75,
+            py: 0.15,
+            borderRadius: 999,
+            border: 1,
+            borderColor: "rgba(180, 83, 9, 0.35)",
+            color: "#b45309",
+            fontSize: "0.66rem",
+            fontWeight: 600,
+            "&:hover": { bgcolor: "rgba(245, 158, 11, 0.1)" },
+          }}
+        >
+          🍫 Make a call
+          {prediction.total > 0 ? ` (${prediction.total})` : ""}
+        </ButtonBase>
+      </Box>
+    );
+  }
+
+  const preset =
+    PREDICTION_PRESETS[presetKey] ?? PREDICTION_PRESETS.extragalactic;
+  const cyclePreset = () => {
+    const idx = PRESET_ORDER.indexOf(presetKey);
+    const next = PRESET_ORDER[(idx + 1) % PRESET_ORDER.length]!;
+    setPresetKey(next);
+  };
+
+  return (
+    <Box
+      data-testid={`chocolateBetOpen_${objId}`}
+      sx={{
+        mt: compact ? 0.5 : 0.75,
+        px: compact ? 0.75 : 1,
+        py: compact ? 0.4 : 0.6,
+        borderRadius: 1.5,
+        border: 1,
+        borderColor: "divider",
+        bgcolor: "action.hover",
+        display: "flex",
+        alignItems: "center",
+        flexWrap: "wrap",
+        gap: 0.5,
+      }}
+    >
+      <Typography
+        variant="caption"
+        sx={{ fontWeight: 700, color: "text.secondary", mr: 0.25 }}
+      >
+        🍫 Call it:
+      </Typography>
+      {preset.options.map((choice) => {
+        const selected = prediction.my_prediction === choice;
+        return (
+          <ButtonBase
+            key={choice}
+            data-testid={`chocolateBetChoice_${objId}_${choice}`}
+            onClick={() => {
+              onPredict(objId, choice);
+              setEditing(false);
+            }}
+            sx={{
+              px: 0.8,
+              py: 0.2,
+              borderRadius: 999,
+              border: 1,
+              borderColor: selected ? "#b45309" : "divider",
+              bgcolor: selected
+                ? "rgba(245, 158, 11, 0.18)"
+                : "background.paper",
+              color: selected ? "#b45309" : "text.primary",
+              fontSize: "0.7rem",
+              fontWeight: 600,
+              "&:hover": {
+                borderColor: "#b45309",
+                color: "#b45309",
+              },
+            }}
+          >
+            {choice}
+          </ButtonBase>
+        );
+      })}
+      <Box
+        sx={{
+          ml: "auto",
+          display: "inline-flex",
+          alignItems: "center",
+          gap: 0.75,
+        }}
+      >
+        {prediction.total > 0 && !prediction.my_prediction && (
+          <Typography variant="caption" color="textSecondary">
+            {prediction.total} {prediction.total === 1 ? "bet" : "bets"} hidden
+          </Typography>
+        )}
+        <Link
+          component="button"
+          type="button"
+          variant="caption"
+          color="textSecondary"
+          underline="hover"
+          data-testid={`chocolateBetPreset_${objId}`}
+          onClick={cyclePreset}
+          title="Switch option set (Extragalactic / Nuclear / Fast / Variable)"
+        >
+          {preset.label} ↻
+        </Link>
+        {editing && (
+          <Link
+            component="button"
+            type="button"
+            variant="caption"
+            color="textSecondary"
+            underline="hover"
+            onClick={() => setEditing(false)}
+          >
+            Cancel
+          </Link>
+        )}
+      </Box>
+    </Box>
+  );
+};
+
+export const ChocolateBetsRailCard = ({
+  payoffs,
+}: {
+  payoffs?: UserPredictionPayoffs | undefined;
+}) => {
+  if (!payoffs || (payoffs.total_resolved === 0 && payoffs.open === 0)) {
+    return null;
+  }
+  const hitPct =
+    payoffs.total_resolved > 0
+      ? Math.round((payoffs.wins / payoffs.total_resolved) * 100)
+      : null;
+
+  return (
+    <Paper
+      sx={{
+        p: 1.5,
+        borderColor: "rgba(180, 83, 9, 0.35)",
+        bgcolor: "rgba(180, 83, 9, 0.04)",
+      }}
+      data-testid="chocolateBetsRailCard"
+    >
+      <Box
+        sx={{
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "space-between",
+          mb: 0.75,
+        }}
+      >
+        <Typography variant="subtitle2" sx={{ fontWeight: 700 }}>
+          🍫 Chocolate Bets
+        </Typography>
+        <Typography
+          variant="caption"
+          color="textSecondary"
+          sx={{ fontWeight: 600 }}
+        >
+          {payoffs.total_resolved > 0
+            ? `${payoffs.wins}/${payoffs.total_resolved} (${hitPct}%)`
+            : `${payoffs.open} open`}
+        </Typography>
+      </Box>
+      {payoffs.resolved.length > 0 ? (
+        <Box sx={{ display: "flex", flexDirection: "column", gap: 0.6 }}>
+          {payoffs.resolved.map((item) => (
+            <Typography
+              key={item.obj_id}
+              variant="caption"
+              color="textSecondary"
+            >
+              <Box
+                component="span"
+                sx={{
+                  fontWeight: 700,
+                  color: item.won ? "#059669" : "#d97706",
+                  mr: 0.5,
+                }}
+              >
+                {item.won ? "✓" : "×"}
+              </Box>
+              <Link
+                component={RouterLink}
+                to={`/source/${item.obj_id}`}
+                sx={{ fontWeight: 700 }}
+              >
+                {item.obj_id}
+              </Link>{" "}
+              — called {item.prediction} → {item.actual_classification}
+            </Typography>
+          ))}
+        </Box>
+      ) : (
+        <Typography variant="caption" color="textSecondary">
+          {payoffs.open} open {payoffs.open === 1 ? "bet" : "bets"} awaiting
+          spectroscopic / human classification.
+        </Typography>
+      )}
     </Paper>
   );
 };
