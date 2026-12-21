@@ -1,3 +1,4 @@
+import itertools
 import sys
 import time
 import traceback
@@ -26,7 +27,7 @@ from skyportal.utils.data_access import (
     validate_photometry_options,
 )
 from skyportal.utils.hermes_submission import submit_to_hermes
-from skyportal.utils.mpc_submission import submit_to_mpc
+from skyportal.utils.mpc_submission import submit_identification, submit_to_mpc, wamo
 from skyportal.utils.naive_datetime import utcnow_naive
 from skyportal.utils.services import check_loaded
 from skyportal.utils.tns_submission import (
@@ -47,6 +48,9 @@ log = make_log("sharing_service_queue")
 
 # Defensive guardrail so a stuck query can't wedge a backend.
 STATEMENT_TIMEOUT = "120s"
+
+MPC_PROCESSING_TIME = timedelta(minutes=30)
+MPC_MANUAL_QUEUE_TIME = timedelta(days=7)
 
 tns_retrieval_microservice_url = (
     f"http://{cfg['hosts.tns_retrieval_queue']}:{cfg['ports.tns_retrieval_queue']}"
@@ -546,6 +550,58 @@ def process_mpc_submission_requests():
             time.sleep(5)
 
 
+def process_mpc_identifications():
+    """Link the nights of a submitted track once the MPC has put them in its ITF."""
+    session_context_id.set(uuid.uuid4().hex)
+
+    while True:
+        try:
+            with DBSession() as session:
+                session.execute(
+                    sa.text(f"SET statement_timeout = '{STATEMENT_TIMEOUT}'")
+                )
+                submissions = session.scalars(
+                    sa.select(SharingServiceSubmission)
+                    .where(
+                        SharingServiceSubmission.publish_to_mpc.is_(True),
+                        SharingServiceSubmission.mpc_status == "submitted",
+                        SharingServiceSubmission.mpc_submission_id.is_not(None),
+                        SharingServiceSubmission.mpc_identification_status.is_(None),
+                        SharingServiceSubmission.created_at
+                        < utcnow_naive() - MPC_PROCESSING_TIME,
+                    )
+                    .order_by(SharingServiceSubmission.created_at.asc())
+                ).all()
+                for batch in itertools.batched(submissions, 15):
+                    outcomes = wamo([s.mpc_submission_id for s in batch])
+                    for submission in batch:
+                        try:
+                            placed = submit_identification(
+                                submission,
+                                session.get(
+                                    SharingService, submission.sharing_service_id
+                                ),
+                                session.get(User, submission.user_id),
+                                outcomes.get(submission.mpc_submission_id) or [],
+                            )
+                        except Exception as e:
+                            log(f"Error linking MPC submission {submission.id}: {e}")
+                            submission.mpc_identification_status = f"Error: {e}"
+                            placed = True
+                        if (
+                            not placed
+                            and submission.created_at
+                            < utcnow_naive() - MPC_MANUAL_QUEUE_TIME
+                        ):
+                            submission.mpc_identification_status = (
+                                "not placed by the MPC after a week"
+                            )
+                        session.commit()
+        except Exception as e:
+            log(f"Error in MPC identification loop, retrying: {e}")
+        time.sleep(600)
+
+
 def validate_submission_requests():
     """Service to query TNS for the status of submitted AT reports and update the SharingServiceSubmission table."""
     session_context_id.set(uuid.uuid4().hex)
@@ -810,16 +866,18 @@ def service(*args, **kwargs):
     t2 = Thread(target=validate_submission_requests)
     t3 = Thread(target=process_trove_submission_requests)
     t4 = Thread(target=process_mpc_submission_requests)
+    t5 = Thread(target=process_mpc_identifications)
     t.start()
     t2.start()
     t3.start()
     t4.start()
+    t5.start()
     while True:
         log("Sharing service submission queue heartbeat")
         time.sleep(120)
         # Exit if any worker thread died (e.g. DB connection drop in a context
         # manager exit, outside the loop's try/except) so supervisor restarts us.
-        if not (t.is_alive() and t2.is_alive() and t3.is_alive() and t4.is_alive()):
+        if not all(thread.is_alive() for thread in (t, t2, t3, t4, t5)):
             log("A sharing service worker thread died, exiting for supervisor restart")
             sys.exit(1)
 

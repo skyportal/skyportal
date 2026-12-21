@@ -47,6 +47,7 @@ from ...utils.mpc_submission import (
     UNNAMED_TRK_SUB,
     ack_email,
     default_submitter,
+    itf_outlook,
     next_trk_sub,
     service_submitters,
     track_psv,
@@ -414,7 +415,10 @@ class MovingObjectTrackLookupHandler(BaseHandler):
           counted, so a partially visible track cannot pass for a short one.
           Those of other surveys are only counted, in other_surveys.
           The last JPL verdict on these same detections comes as known_object,
-          unless it is more than 24 hours old.
+          unless it is more than 24 hours old. itf is set when the track has
+          fewer than three nights of two detections, which the MPC puts in its
+          Isolated Tracklet File; its identification_refusal says why Fritz
+          cannot link those nights afterwards, or is null when it can.
         tags:
           - moving objects
         responses:
@@ -462,6 +466,9 @@ class MovingObjectTrackLookupHandler(BaseHandler):
                 return self.error(f"Error fetching track from {broker.name}: {e}")
             data["known_object"] = await recent_known_object(
                 session, broker.id, survey, data
+            )
+            data["itf"] = itf_outlook(
+                [d["jd"] for d in data["detections"] if d["jd"] is not None]
             )
             return self.success(data=data)
 
@@ -649,6 +656,7 @@ class MovingObjectTrackMPCHandler(BaseHandler):
                         "submitter": s.custom_publishing_string,
                         "mpc_status": s.mpc_status,
                         "mpc_submission_id": s.mpc_submission_id,
+                        "mpc_identification_status": s.mpc_identification_status,
                         "created_at": s.created_at,
                     }
                     for s in submissions.unique().all()
@@ -694,6 +702,13 @@ class MovingObjectTrackMPCHandler(BaseHandler):
                 )
             except Exception as e:
                 return self.error(f"Cannot submit {track_id}: {e}")
+            data["itf"] = itf_outlook(
+                [
+                    d["jd"]
+                    for d in track["detections"]
+                    if d["jd"] is not None and d["candid"] not in exclude
+                ]
+            )
             data["submitter"] = submitter
             data["submitters"] = service_submitters(sharing_service)
             data["members_withheld"] = track["members_withheld"]

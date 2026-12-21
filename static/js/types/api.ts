@@ -7804,7 +7804,10 @@ export interface paths {
          *     counted, so a partially visible track cannot pass for a short one.
          *     Those of other surveys are only counted, in other_surveys.
          *     The last JPL verdict on these same detections comes as known_object,
-         *     unless it is more than 24 hours old.
+         *     unless it is more than 24 hours old. itf is set when the track has
+         *     fewer than three nights of two detections, which the MPC puts in its
+         *     Isolated Tracklet File; its identification_refusal says why Fritz
+         *     cannot link those nights afterwards, or is null when it can.
          */
         get: {
             parameters: {
@@ -45471,6 +45474,12 @@ export interface components {
             mpc_payload?: {
                 [key: string]: unknown;
             } | null;
+            /** @description Outcome of linking the track's nights once the MPC put them in its ITF. */
+            mpc_identification_status?: string | null;
+            /** @description Identification sent to the MPC, with its response. */
+            mpc_identification?: {
+                [key: string]: unknown;
+            } | null;
             /** @description Whether to publish to Hermes or not. */
             publish_to_hermes?: boolean;
             /** @description Status of the Hermes submission. */
@@ -45571,6 +45580,12 @@ export interface components {
             } | null;
             /** @description ADES payload submitted to the MPC. */
             mpc_payload?: {
+                [key: string]: unknown;
+            } | null;
+            /** @description Outcome of linking the track's nights once the MPC put them in its ITF. */
+            mpc_identification_status?: string | null;
+            /** @description Identification sent to the MPC, with its response. */
+            mpc_identification?: {
                 [key: string]: unknown;
             } | null;
             /** @description Whether to publish to Hermes or not. */
