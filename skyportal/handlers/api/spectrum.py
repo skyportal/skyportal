@@ -66,6 +66,7 @@ from ...utils.data_access import (
     default_extra_share_group_ids,
 )
 from ...utils.spectrum_pointing import pointing_offset
+from ...utils.sync_enqueue import enqueue_sync
 from ...utils.sync_marker import (
     SyncMarkerRefused,
     assert_marker_scoped_to_link,
@@ -294,6 +295,7 @@ async def post_spectrum(data, user_id, session):
         spec,
         window_days=cfg.get("assignments.auto_observed_window_days", 1),
     )
+    await enqueue_sync(session, "spectrum", spec, group_ids)
 
     await session.commit()
 
@@ -1367,6 +1369,7 @@ class SpectrumASCIIFileHandler(BaseHandler, ASCIIHandler):
                 spec,
                 window_days=cfg.get("assignments.auto_observed_window_days", 1),
             )
+            await enqueue_sync(session, "spectrum", spec, [g.id for g in groups])
 
             await session.commit()
 
