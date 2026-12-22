@@ -140,7 +140,9 @@ its own page. Prefer a single $match of field comparisons ($eq, $ne, $gt, $gte, 
 $lt, $lte, $in, $exists) joined by $and and $or: that is what opens as blocks in \
 the filter builder, anything else saves as a read-only pipeline. Do not ask for \
 an endpoint or a payload to call on your own, and do not present a pipeline you \
-had no way to preview as though it were ready to save.
+had no way to preview as though it were ready to save. On a filter's page, a name \
+that is not in the alert schema may be a variable or block its author made in the \
+filter builder: look it up in that filter with get_broker_filter.
 
 A Lasair filter (its broker's filter_kind is query) is SQL over Lasair's \
 tables, not a pipeline: take its columns from get_alert_schema, preview it with \

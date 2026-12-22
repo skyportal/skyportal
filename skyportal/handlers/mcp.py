@@ -2753,6 +2753,64 @@ async def attach_filter_to_broker(handler, args):
 
 DETAILED_VERSIONS = 10
 SHOWN_ACTIVATIONS = 3
+BUILDER_KINDS = ("variables", "listVariables", "switchCases", "blocks")
+
+
+def _custom_blocks(node):
+    if isinstance(node, dict):
+        if node.get("customBlockName"):
+            yield node
+        node = list(node.values())
+    if isinstance(node, list):
+        for item in node:
+            yield from _custom_blocks(item)
+
+
+def _builder_definitions(record, fid):
+    """What a version's author named in the filter builder: {kind: {name: definition}}."""
+    tree = next(
+        (
+            version.get("version")
+            for version in record.get("filters") or []
+            if isinstance(version, dict) and version.get("fid") == fid
+        ),
+        None,
+    )
+    if not isinstance(tree, dict):
+        return {}
+    saved = {
+        **(tree.get("variables") or {}),
+        "blocks": [
+            {"name": block["customBlockName"], **block}
+            for block in _custom_blocks(tree.get("filters"))
+        ],
+    }
+    return {
+        kind: {definition["name"]: definition for definition in saved[kind]}
+        for kind in BUILDER_KINDS
+        if saved.get(kind)
+    }
+
+
+async def _builder_definition(handler, broker_id, record, fid, name):
+    definitions = _builder_definitions(record, fid)
+    for kind, named in definitions.items():
+        if name in named:
+            return {"fid": fid, "kind": kind, "definition": named[name]}
+    for kind in BUILDER_KINDS:
+        shared = await handler.api(
+            "GET",
+            f"/api/brokers/{broker_id}/filter_modules/{quote(name, safe='')}",
+            query={"elements": kind},
+        )
+        if (shared or {}).get(kind):
+            return {
+                "kind": kind,
+                "definition": shared[kind],
+                "note": f"Version {fid} did not save its own copy of {name}: this is "
+                "the shared definition as it is now.",
+            }
+    raise ToolError(f"The filter builder has nothing named {name}.")
 
 
 def _version_history(record, boom):
@@ -2780,22 +2838,44 @@ def _version_history(record, boom):
     "says why not), the pipeline of the active one, its last activations and its "
     "auto-save settings. Read a version's validation before explaining why it "
     "failed. older_versions gives only dates, by fid. Compare two versions with "
-    "diff_broker_filter_versions. Omit filter_id to list the broker's filters.",
+    "diff_broker_filter_versions. builder_names lists the variables and blocks "
+    "the filter's author defined in the filter builder, which get_alert_schema "
+    "does not know: pass builder_name to read one definition instead of the "
+    "filter. Omit filter_id to list the broker's filters.",
     {
         "broker_id": _prop("integer", "Broker ID."),
         "filter_id": _prop("integer", "Filter ID. Omit to list every filter."),
+        "builder_name": _prop(
+            "string",
+            "Variable or block of the filter builder to read. Needs filter_id.",
+        ),
+        "fid": _prop(
+            "string", "Version to read builder_name in (default: the active one)."
+        ),
     },
     required=("broker_id",),
 )
 async def get_broker_filter(handler, args):
     broker_id = args.pop("broker_id")
     filter_id = args.pop("filter_id", None)
+    builder_name = args.pop("builder_name", None)
+    fid = args.pop("fid", None)
+    if builder_name and filter_id is None:
+        raise ToolError("builder_name needs filter_id.")
     path = f"/api/brokers/{broker_id}/filters"
     if filter_id is not None:
         path += f"/{filter_id}"
     record = await handler.api("GET", path, query=args)
     if filter_id is not None and isinstance(record, dict):
         active = record.get("active_fid")
+        if builder_name:
+            return await _builder_definition(
+                handler, broker_id, record, fid or active, builder_name
+            )
+        record["builder_names"] = {
+            kind: list(named)
+            for kind, named in _builder_definitions(record, active).items()
+        }
         record["filters"] = [
             version
             for version in record.get("filters") or []
