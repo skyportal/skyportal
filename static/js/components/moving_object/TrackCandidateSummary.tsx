@@ -20,7 +20,7 @@ import {
   useMeasureTrackGeometryMutation,
 } from "../../ducks/moving_object_track";
 import KnownObjectChip, { sbdbUrl } from "./KnownObjectChip";
-import TrackMPCSubmit, { trackDoubts } from "./TrackMPCSubmit";
+import TrackMPCSubmit, { ITFChip, trackDoubts } from "./TrackMPCSubmit";
 import TrackVettingPanel from "./TrackVettingPanel";
 
 export const MPC_SURVEYS = ["ZTF", "DECAM"];
@@ -153,6 +153,7 @@ const TrackCandidateSummary = ({
         color={(track.n_nights ?? 0) >= 3 ? "success" : "default"}
         label={`${track.n_nights ?? "?"} nights`}
       />
+      <ITFChip itf={track.itf} />
       {track.arc_days != null && (
         <Chip size="small" label={`${track.arc_days.toFixed(1)} d arc`} />
       )}

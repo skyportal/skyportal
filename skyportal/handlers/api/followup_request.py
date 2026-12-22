@@ -1192,13 +1192,13 @@ def followup_status_reason_clause(reason):
     return FollowupRequest.status.regexp_match(rf"^\s*{escaped}(\s*$|:\s)")
 
 
-async def withdraw_classified_requests(classification_ids, user_id):
+async def withdraw_classified_requests(classification_ids):
     """Withdraw the follow-up requests and the observing run assignments that
     were only waiting for these classifications.
 
-    One stays in place when its requester cannot see the classification, when
-    its instrument already took a spectrum of the source, or when the facility
-    cannot withdraw it.
+    One stays in place when it was edited since the classification, when its
+    requester cannot see the classification, when its instrument already took a
+    spectrum of the source, or when the facility cannot withdraw it.
     """
     withdrawable = {}
     async with baselayer_models.async_plain_session_factory() as session:
@@ -1238,7 +1238,7 @@ async def withdraw_classified_requests(classification_ids, user_id):
                     .where(
                         model.obj_id == classification.obj_id,
                         model.purpose == "classification",
-                        model.created_at < classification.created_at,
+                        model.modified < classification.created_at,
                         is_open,
                         ~sa.exists().where(
                             Spectrum.obj_id == model.obj_id,
@@ -1287,7 +1287,7 @@ async def withdraw_classified_requests(classification_ids, user_id):
                     api = item.instrument.api_class
                     if not api.implements()["delete"]:
                         continue
-                    item.last_modified_by_id = user_id
+                    item.last_modified_by_id = classification.author_id
                     await session.flush()
                     await api.delete(item, session)
                     await session.commit()

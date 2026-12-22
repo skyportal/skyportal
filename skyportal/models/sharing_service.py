@@ -416,6 +416,16 @@ class SharingServiceSubmission(Base):
         sa.Column(psql.JSONB, doc="ADES payload submitted to the MPC.")
     )
 
+    mpc_identification_status = sa.Column(
+        sa.String,
+        nullable=True,
+        doc="Outcome of linking the track's nights once the MPC put them in its ITF.",
+    )
+
+    mpc_identification = deferred(
+        sa.Column(psql.JSONB, doc="Identification sent to the MPC, with its response.")
+    )
+
     publish_to_hermes = sa.Column(
         sa.Boolean,
         nullable=False,
