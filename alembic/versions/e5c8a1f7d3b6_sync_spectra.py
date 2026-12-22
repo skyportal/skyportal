@@ -1,7 +1,7 @@
 """sync spectra
 
 Revision ID: e5c8a1f7d3b6
-Revises: b7e4c2a9f310
+Revises: 6a151d778d9c
 Create Date: 2026-12-22 16:00:00.000000
 
 """
@@ -11,7 +11,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision = "e5c8a1f7d3b6"
-down_revision = "b7e4c2a9f310"
+down_revision = "6a151d778d9c"
 branch_labels = None
 depends_on = None
 
