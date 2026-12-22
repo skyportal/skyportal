@@ -3244,7 +3244,7 @@ MAX_PROBED_NIGHTS = 31
             "array",
             "The aggregation pipeline to run, as a list of stages with at least "
             "one $match. It runs on each alert alone: $group, $unwind and "
-            "$lookup are rejected.",
+            "$lookup are rejected, and so is a $project that excludes _id.",
             items={"type": "object"},
         ),
         "sort_by": _prop(
