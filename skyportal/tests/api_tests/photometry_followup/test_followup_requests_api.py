@@ -7,8 +7,8 @@ import pytest
 import sqlalchemy as sa
 from astropy.time import Time
 
-from skyportal.models import FollowupRequest
-from skyportal.tests import api, retry_until
+from skyportal.models import FollowupRequest, init_db
+from skyportal.tests import api, cfg, retry_until
 
 from ....utils.naive_datetime import utcnow_naive
 
@@ -990,6 +990,8 @@ def test_failed_withdrawal_is_retried(
     from skyportal.handlers.api.followup_request import withdraw_classified_requests
     from skyportal.models import DBSession
     from skyportal.tests.fixtures import ClassificationFactory, FollowupRequestFactory
+
+    init_db(**cfg["database"])  # undo the service's import-time init_db()
 
     waiting_id, edited_id = (
         FollowupRequestFactory(
