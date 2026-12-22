@@ -1,21 +1,21 @@
 import { useGetGroupsQuery } from "../../ducks/groups";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 
 import { Link, useParams } from "react-router-dom";
-import TextareaAutosize from "@mui/material/TextareaAutosize";
-import FormControl from "@mui/material/FormControl";
+import Alert from "@mui/material/Alert";
+import Box from "@mui/material/Box";
 import Card from "@mui/material/Card";
 import CardContent from "@mui/material/CardContent";
-import Box from "@mui/material/Box";
-import Tooltip from "@mui/material/Tooltip";
+import Chip from "@mui/material/Chip";
+import CircularProgress from "@mui/material/CircularProgress";
 import FormControlLabel from "@mui/material/FormControlLabel";
 import Switch from "@mui/material/Switch";
-import HelpOutlineIcon from "@mui/icons-material/HelpOutlineOutlined";
-import ArrowBackIcon from "@mui/icons-material/ArrowBack";
-import CircularProgress from "@mui/material/CircularProgress";
+import Tab from "@mui/material/Tab";
+import Tabs from "@mui/material/Tabs";
+import TextField from "@mui/material/TextField";
+import Tooltip from "@mui/material/Tooltip";
 import Typography from "@mui/material/Typography";
-import { makeStyles } from "tss-react/mui";
-import { withStyles } from "tss-react/mui";
+import ArrowBackIcon from "@mui/icons-material/ArrowBack";
 import { Controller, useForm } from "react-hook-form";
 import PapaParse from "papaparse";
 import Button from "../Button";
@@ -24,7 +24,6 @@ import StyledDataGrid from "../StyledDataGrid";
 import NewPhotometryForm from "./NewPhotometry";
 
 import GroupShareSelect from "../group/GroupShareSelect";
-import FormValidationError from "../FormValidationError";
 import SearchableValueSelect from "../SearchableValueSelect";
 import {
   useGetSourceQuery,
@@ -35,9 +34,6 @@ import { showNotification } from "baselayer/components/Notifications";
 import { useAppDispatch } from "../../types/hooks";
 import { useGetConfigQuery } from "../../ducks/config";
 import { useIsReadOnly } from "../../ducks/profile";
-
-// `font` is a deprecated HTML element not present in JSX.IntrinsicElements.
-const Font: any = "font";
 
 const sampleFluxSpaceText = `mjd,flux,fluxerr,zp,magsys,filter,altdata.meta1
 58001.,22.,1.,30.,ab,ztfg,44.4
@@ -54,15 +50,28 @@ const sampleRadioText = `mjd,flux,fluxerr,zp,magsys,frequency_ghz,bandwidth_ghz
 58001.,245.,10.,23.9,ab,9,2
 58030.,,9.,23.9,ab,9,2`;
 
-export const HtmlTooltip = withStyles(Tooltip, (theme) => ({
-  tooltip: {
-    backgroundColor: theme.palette.background.paper,
-    color: theme.palette.text.primary,
-    maxWidth: 700,
-    fontSize: theme.typography.pxToRem(12),
-    border: "1px solid #dadde9",
+const DATA_TYPES = [
+  {
+    label: "Flux",
+    columns: "mjd, flux, fluxerr, zp, magsys, filter",
+    sample: sampleFluxSpaceText,
   },
-}));
+  {
+    label: "Magnitude",
+    columns: "mjd, mag, magerr, limiting_mag, magsys, filter",
+    sample: sampleMagSpaceText,
+  },
+  {
+    label: "Radio",
+    columns: "mjd, flux, fluxerr, zp, magsys, frequency_ghz",
+    sample: sampleRadioText,
+  },
+];
+
+const COLUMN_HELP = [
+  ...DATA_TYPES,
+  { label: "Optional", columns: "instrument_id, bandwidth_ghz, altdata.*" },
+];
 
 const UploadPhotometryForm = () => {
   const dispatch = useAppDispatch();
@@ -76,7 +85,7 @@ const UploadPhotometryForm = () => {
   const userGroups = useGetGroupsQuery().data?.user ?? [];
   const [showPreview, setShowPreview] = useState(false);
   const [csvData, setCsvData] = useState<any>({});
-  const [successMessage, setSuccessMessage] = useState<string | null>("");
+  const [uploadId, setUploadId] = useState<string | null>(null);
   // When set, the uploaded magnitudes are already MW-extinction corrected; the
   // server re-reddens them so storage stays observed (uncorrected).
   const [extinctionCorrected, setExtinctionCorrected] = useState(false);
@@ -93,7 +102,6 @@ const UploadPhotometryForm = () => {
 
     formState: { errors },
   } = useForm();
-  const formState = getValues();
 
   const [selectedGroupIds, setSelectedGroupIds] = useState<number[]>([]);
   // Preselect the source's groups (so uploaded photometry defaults to the same
@@ -154,7 +162,7 @@ const UploadPhotometryForm = () => {
   const validateCsvData = () => {
     setShowPreview(false);
     setCsvData({});
-    setSuccessMessage(null);
+    setUploadId(null);
     const currentFormState = getValues();
     if (!currentFormState["csvData"]) {
       return "Missing CSV data";
@@ -221,17 +229,19 @@ const UploadPhotometryForm = () => {
     setShowPreview(true);
   };
 
+  const loadCsv = (text: string) => {
+    setValue("csvData", text, { shouldDirty: true });
+    clearErrors("csvData");
+    setShowPreview(false);
+  };
+
   const handleChooseFile = (event: any) => {
     const file = event.target.files?.[0];
     if (!file) {
       return;
     }
     const reader = new FileReader();
-    reader.onload = () => {
-      setValue("csvData", String(reader.result ?? ""), { shouldDirty: true });
-      clearErrors("csvData");
-      setShowPreview(false);
-    };
+    reader.onload = () => loadCsv(String(reader.result ?? ""));
     reader.onerror = () => {
       dispatch(showNotification(`Could not read ${file.name}`, "error"));
     };
@@ -281,11 +291,7 @@ const UploadPhotometryForm = () => {
     try {
       const result: any = await uploadPhotometry(data).unwrap();
       handleReset();
-      const rootURL = `${window.location.protocol}//${window.location.host}`;
-      setSuccessMessage(`Upload successful. Your upload ID is ${result.upload_id}
-                        To delete these data, use a valid token to make a request of the form:
-                        curl -X DELETE -i -H "Authorization: token <your_token_id>" \
-                        ${rootURL}/api/photometry/bulk_delete/${result.upload_id}`);
+      setUploadId(result.upload_id);
     } catch {
       // error notification handled by the baseQuery
     }
@@ -311,32 +317,6 @@ const UploadPhotometryForm = () => {
       ]
     : groups;
 
-  const useStyles = makeStyles()((theme) => ({
-    formControl: {
-      margin: theme.spacing(1),
-      minWidth: 120,
-    },
-    chips: {
-      display: "flex",
-      flexWrap: "wrap",
-    },
-    chip: {
-      margin: 2,
-    },
-    textarea: {
-      "::-webkit-input-placeholder": {
-        opacity: 0.2,
-      },
-      "::-moz-placeholder": {
-        opacity: 0.2,
-      },
-      ":-ms-input-placeholder": {
-        opacity: 0.2,
-      },
-    },
-  }));
-  const { classes } = useStyles();
-
   if (isReadOnly) {
     return null;
   }
@@ -350,417 +330,294 @@ const UploadPhotometryForm = () => {
   }
 
   return (
-    <div>
-      <Link
-        to={`/source/${id}`}
-        style={{
-          display: "inline-flex",
-          alignItems: "center",
-          gap: "4px",
-          marginBottom: "0.5rem",
-        }}
-      >
-        <ArrowBackIcon fontSize="small" /> Back to source
-      </Link>
-      <Typography variant="h5">
-        Upload photometry for source&nbsp;
-        <Link to={`/source/${id}`} role="link">
-          {id}
+    <Box sx={{ display: "flex", flexDirection: "column", gap: 2 }}>
+      <Box>
+        <Link
+          to={`/source/${id}`}
+          style={{ display: "inline-flex", alignItems: "center", gap: "4px" }}
+        >
+          <ArrowBackIcon fontSize="small" /> Back to source
         </Link>
-      </Typography>
-      <Box
-        sx={{
-          m: 1,
-        }}
-      >
-        <Box
-          component="span"
-          sx={{
-            mr: 1,
-          }}
+        <Typography variant="h5" sx={{ mt: 1 }}>
+          Upload photometry for{" "}
+          <Link to={`/source/${id}`} role="link">
+            {id}
+          </Link>
+        </Typography>
+        <Tabs
+          value={inputFormat}
+          onChange={(_event, value) => setInputFormat(value)}
+          sx={{ borderBottom: 1, borderColor: "divider" }}
         >
-          <Button
-            variant={inputFormat === "csv" ? "contained" : "outlined"}
-            color="primary"
-            onClick={() => {
-              setInputFormat("csv");
-            }}
-          >
-            Using CSV (bulk)
-          </Button>
-        </Box>
-        <Box
-          component="span"
-          sx={{
-            ml: 1,
-          }}
-        >
-          <Button
-            variant={inputFormat === "form" ? "contained" : "outlined"}
-            color="primary"
-            onClick={() => {
-              setInputFormat("form");
-            }}
-          >
-            Using Form (one)
-          </Button>
-        </Box>
+          <Tab value="csv" label="CSV" />
+          <Tab value="form" label="Single point" />
+        </Tabs>
       </Box>
       {inputFormat === "csv" ? (
         <>
           <Card>
-            <CardContent>
-              <form onSubmit={handleSubmit(handleClickPreview)}>
+            <CardContent
+              component="form"
+              onSubmit={handleSubmit(handleClickPreview)}
+              sx={{
+                display: "grid",
+                gridTemplateColumns: {
+                  xs: "minmax(0, 1fr)",
+                  md: "minmax(0, 3fr) minmax(0, 2fr)",
+                },
+                columnGap: 4,
+                rowGap: 2,
+              }}
+            >
+              <Box sx={{ display: "flex", flexDirection: "column", gap: 1.5 }}>
                 <Box
                   sx={{
-                    m: 1,
+                    display: "flex",
+                    flexWrap: "wrap",
+                    alignItems: "center",
+                    gap: 1,
                   }}
                 >
-                  <Box
-                    component="span"
-                    sx={{
-                      mr: 1,
-                    }}
+                  <Typography variant="body2" color="text.secondary">
+                    Examples
+                  </Typography>
+                  {DATA_TYPES.map(({ label, sample }) => (
+                    <Chip
+                      key={label}
+                      label={label}
+                      size="small"
+                      variant="outlined"
+                      onClick={() => loadCsv(sample)}
+                    />
+                  ))}
+                  <Button
+                    secondary
+                    component="label"
+                    size="small"
+                    sx={{ ml: "auto" }}
                   >
-                    <Button component="label">
-                      Choose CSV file
-                      <input
-                        type="file"
-                        accept=".csv,.tsv,.dat,.txt,text/csv,text/plain"
-                        hidden
-                        onChange={handleChooseFile}
-                      />
-                    </Button>
-                  </Box>
-                  <Box
-                    component="span"
-                    sx={{
-                      mr: 1,
-                    }}
-                  >
-                    <Button
-                      onClick={() => {
-                        setValue("csvData", sampleFluxSpaceText);
-                      }}
-                    >
-                      Load sample flux-space data
-                    </Button>
-                  </Box>
-                  <Box
-                    component="span"
-                    sx={{
-                      ml: 1,
-                    }}
-                  >
-                    <Button
-                      onClick={() => {
-                        setValue("csvData", sampleMagSpaceText);
-                      }}
-                    >
-                      Load sample mag-space data
-                    </Button>
-                  </Box>
-                  <Box
-                    component="span"
-                    sx={{
-                      ml: 1,
-                    }}
-                  >
-                    <Button
-                      onClick={() => {
-                        setValue("csvData", sampleRadioText);
-                      }}
-                    >
-                      Load sample radio data
-                    </Button>
-                  </Box>
+                    Choose file
+                    <input
+                      type="file"
+                      accept=".csv,.tsv,.dat,.txt,text/csv,text/plain"
+                      hidden
+                      onChange={handleChooseFile}
+                    />
+                  </Button>
                 </Box>
-                <Box
-                  component="span"
-                  sx={{
-                    m: 1,
-                  }}
-                >
-                  {errors["csvData"] && (
-                    <FormValidationError
-                      message={errors["csvData"].message as any}
+                <Controller
+                  name="csvData"
+                  control={control}
+                  defaultValue=""
+                  rules={{ validate: validateCsvData }}
+                  render={({ field: { onChange, value } }) => (
+                    <TextField
+                      name="csvData"
+                      multiline
+                      fullWidth
+                      minRows={14}
+                      maxRows={24}
+                      placeholder={sampleFluxSpaceText}
+                      onChange={onChange}
+                      value={value}
+                      error={Boolean(errors["csvData"])}
+                      helperText={errors["csvData"]?.message as any}
+                      slotProps={{
+                        htmlInput: {
+                          "aria-label": "CSV data",
+                          wrap: "off",
+                          spellCheck: false,
+                          style: { fontFamily: "monospace", fontSize: 13 },
+                        },
+                      }}
                     />
                   )}
-                  <FormControl>
-                    <Controller
-                      name="csvData"
-                      control={control}
-                      rules={{ validate: validateCsvData }}
-                      render={({ field: { onChange, value } }) => (
-                        <TextareaAutosize
-                          name="csvData"
-                          placeholder={sampleFluxSpaceText}
-                          style={{ height: "20em", width: "40em" }}
-                          className={classes.textarea}
-                          onChange={onChange}
-                          value={value}
-                        />
-                      )}
+                />
+              </Box>
+              <Box sx={{ display: "flex", flexDirection: "column", gap: 2 }}>
+                <Controller
+                  name="instrumentID"
+                  rules={{ required: true }}
+                  control={control}
+                  defaultValue=""
+                  render={({ field: { onChange, value } }) => (
+                    <SearchableValueSelect
+                      id="instrumentSelectLabel"
+                      label="Instrument"
+                      error={Boolean(errors["instrumentID"])}
+                      helperText={
+                        errors["instrumentID"]
+                          ? "Select an instrument"
+                          : "Hover over an instrument to see its filters"
+                      }
+                      options={[
+                        {
+                          id: "multiple",
+                          label:
+                            "Use instrument_id column (for one or more instruments)",
+                        },
+                        ...sortedInstrumentList.map((instrument) => ({
+                          id: instrument.id,
+                          label: `${instrument.name} (ID: ${instrument.id})`,
+                          filters: instrument.filters,
+                        })),
+                      ]}
+                      value={value === "" ? null : value}
+                      onChange={(newValue) => onChange(newValue ?? "")}
+                      renderOptionContent={(option) =>
+                        option.filters ? (
+                          <Tooltip
+                            title={`Filters: ${option.filters.join(", ")}`}
+                          >
+                            <span>{option.label}</span>
+                          </Tooltip>
+                        ) : (
+                          option.label
+                        )
+                      }
                     />
-                  </FormControl>
-                </Box>
-                <Box
-                  style={{ display: "inline-block" }}
-                  sx={{
-                    m: 1,
-                  }}
-                >
-                  <Box
-                    sx={{
-                      display: "flex",
-                      alignItems: "center",
-                    }}
-                  >
-                    <Box
-                      component="span"
-                      sx={{
-                        m: 1,
-                      }}
-                    >
-                      <Font size="small">
-                        Note: To display an instrument&apos;s available filters,
-                        hover over the instrument name in the drop-down menu
-                        below.
-                        <br />
-                      </Font>
-                      {/* Always reserve the warning's space so selecting an
-                          instrument doesn't shift the form below it. */}
-                      <div
-                        style={{
-                          visibility: errors["instrumentID"]
-                            ? "visible"
-                            : "hidden",
-                        }}
-                      >
-                        <FormValidationError message="Select an instrument" />
-                      </div>
-                      <Controller
-                        name="instrumentID"
-                        rules={{ required: true }}
-                        control={control}
-                        defaultValue=""
-                        render={({ field: { onChange, value } }) => (
-                          <SearchableValueSelect
-                            id="instrumentSelectLabel"
-                            label="Instrument"
-                            className={classes.formControl}
-                            options={[
-                              {
-                                id: "multiple",
-                                label:
-                                  "Use instrument_id column (for one or more instruments)",
-                              },
-                              ...sortedInstrumentList.map((instrument) => ({
-                                id: instrument.id,
-                                label: `${instrument.name} (ID: ${instrument.id})`,
-                                filters: instrument.filters,
-                              })),
-                            ]}
-                            value={value === "" ? null : value}
-                            onChange={(newValue) => onChange(newValue ?? "")}
-                            renderOptionContent={(option) =>
-                              option.filters ? (
-                                <Tooltip
-                                  title={`Filters: ${option.filters.join(", ")}`}
-                                >
-                                  <span>{option.label}</span>
-                                </Tooltip>
-                              ) : (
-                                option.label
-                              )
-                            }
-                          />
-                        )}
-                      />
-                    </Box>
-                  </Box>
-                  <Box
-                    component="span"
-                    sx={{
-                      m: 1,
-                    }}
-                  >
-                    <GroupShareSelect
-                      groupList={groupList}
-                      setGroupIDs={setSelectedGroupIds}
-                      groupIDs={selectedGroupIds}
-                    />
-                  </Box>
-                  <Box sx={{ mt: 1 }}>
-                    <Tooltip title="Enable if the uploaded magnitudes are already corrected for Milky Way (Galactic) extinction; SkyPortal re-reddens them on upload (SFD dust map + G23 law) so storage stays observed.">
-                      <FormControlLabel
-                        control={
-                          <Switch
-                            checked={extinctionCorrected}
-                            onChange={(e) =>
-                              setExtinctionCorrected(e.target.checked)
-                            }
-                            size="small"
-                            data-testid="extinction-corrected-toggle"
-                          />
+                  )}
+                />
+                <GroupShareSelect
+                  groupList={groupList}
+                  setGroupIDs={setSelectedGroupIds}
+                  groupIDs={selectedGroupIds}
+                />
+                <Tooltip title="Enable if the uploaded magnitudes are already corrected for Milky Way (Galactic) extinction; SkyPortal re-reddens them on upload (SFD dust map + G23 law) so storage stays observed.">
+                  <FormControlLabel
+                    control={
+                      <Switch
+                        checked={extinctionCorrected}
+                        onChange={(e) =>
+                          setExtinctionCorrected(e.target.checked)
                         }
-                        label="Magnitudes are MW-extinction corrected"
+                        size="small"
+                        data-testid="extinction-corrected-toggle"
                       />
-                    </Tooltip>
-                  </Box>
-                </Box>
-                <Box
-                  sx={{
-                    m: 1,
-                  }}
-                >
-                  <HtmlTooltip
-                    title={
-                      <>
-                        <p>
-                          Use this form to upload flux- or mag-space photometry
-                          data (only one type per request, not mixed).
-                        </p>
-                        <p>
-                          Required fields (flux-space):&nbsp;
-                          <code>
-                            mjd,flux,fluxerr,zp,magsys,filter[,instrument_id]
-                          </code>
-                          <br />
-                          Required fields (mag-space):&nbsp;
-                          <code>
-                            mjd,mag,magerr,limiting_mag,magsys,filter[,instrument_id]
-                          </code>
-                          <br />
-                          See the&nbsp;
-                          <a href="https://docs.skyportal.io/api.html#/paths/~1api~1photometry/post">
-                            API docs
-                          </a>
-                          &nbsp;for other allowable fields (note: omit{" "}
-                          <code>obj_id</code> here).
-                        </p>
-                        <p>
-                          For radio data, <code>frequency_ghz</code> (central
-                          frequency) can replace <code>filter</code>, with an
-                          optional <code>bandwidth_ghz</code>. Use{" "}
-                          <code>zp=23.9</code> for fluxes in µJy.
-                        </p>
-                        <p>
-                          Other miscellanous metadata can be supplied by
-                          preceding the column name with{" "}
-                          <code>&quot;altdata.&quot;</code> (e.g.{" "}
-                          <code>&quot;altdata.calibrated_to&quot;</code>
-                          ). Such fields will ultimately be stored in the
-                          photometry table&apos;s <code>altdata</code>
-                          &nbsp;JSONB column, e.g.{" "}
-                          <code>
-                            {"{"}
-                            &quot;calibrated_to&quot;: &quot;ps1&quot;, ...
-                            {"}"}
-                          </code>
-                          .
-                        </p>
-                      </>
                     }
-                  >
-                    <HelpOutlineIcon />
-                  </HtmlTooltip>
-                </Box>
+                    label="Magnitudes are MW-extinction corrected"
+                    sx={{ mx: 0, gap: 1, alignSelf: "flex-start" }}
+                  />
+                </Tooltip>
                 <Box
                   sx={{
-                    m: 1,
+                    display: "grid",
+                    gridTemplateColumns: "auto minmax(0, 1fr)",
+                    columnGap: 2,
+                    rowGap: 1,
+                    p: 2,
+                    borderRadius: 1,
+                    bgcolor: "action.hover",
                   }}
                 >
-                  <Box
-                    component="span"
-                    sx={{
-                      m: 1,
-                    }}
+                  <Typography variant="subtitle2" sx={{ gridColumn: "1 / -1" }}>
+                    Columns
+                  </Typography>
+                  {COLUMN_HELP.map(({ label, columns }) => (
+                    <Fragment key={label}>
+                      <Typography variant="body2" color="text.secondary">
+                        {label}
+                      </Typography>
+                      <Typography
+                        variant="body2"
+                        sx={{ fontFamily: "monospace" }}
+                      >
+                        {columns}
+                      </Typography>
+                    </Fragment>
+                  ))}
+                  <Typography
+                    variant="body2"
+                    color="text.secondary"
+                    sx={{ gridColumn: "1 / -1" }}
                   >
-                    <FormControl>
-                      <Button secondary type="submit">
-                        Preview in Tabular Form
-                      </Button>
-                    </FormControl>
-                  </Box>
-                  <Box
-                    component="span"
-                    sx={{
-                      m: 1,
-                    }}
-                  >
-                    <FormControl>
-                      <Button secondary onClick={handleReset}>
-                        Clear Form
-                      </Button>
-                    </FormControl>
-                  </Box>
+                    Use zp 23.9 for fluxes in µJy. More in the{" "}
+                    <a href="https://docs.skyportal.io/api.html#/paths/~1api~1photometry/post">
+                      API docs
+                    </a>
+                    .
+                  </Typography>
                 </Box>
-              </form>
+              </Box>
+              <Box
+                sx={{
+                  gridColumn: "1 / -1",
+                  display: "flex",
+                  justifyContent: "flex-end",
+                  gap: 1,
+                }}
+              >
+                <Button secondary onClick={handleReset}>
+                  Clear
+                </Button>
+                <Button primary type="submit">
+                  Preview
+                </Button>
+              </Box>
             </CardContent>
           </Card>
           {showPreview && csvData.columns && (
-            <div>
-              <br />
-              <br />
-              <Card>
-                <CardContent>
-                  <Box
-                    component="span"
-                    sx={{
-                      m: 1,
-                    }}
-                  >
-                    <Typography variant="h6">Data Preview</Typography>
-                    <StyledDataGrid
-                      autoHeight
-                      columns={csvData.columns.map((col: any, i: any) => ({
-                        field: `col${i}`,
-                        headerName: col,
-                        flex: 1,
-                        minWidth: 100,
-                        sortable: false,
-                      }))}
-                      rows={csvData.data.map((row: any, rowIdx: any) => {
-                        const obj = { id: rowIdx };
-                        row.forEach((cell: any, i: any) => {
-                          (obj as any)[`col${i}`] = cell;
-                        });
-                        return obj;
-                      })}
-                      disableColumnFilter
-                    />
-                  </Box>
-                </CardContent>
-              </Card>
-              <br />
-              <Box
-                component="span"
-                sx={{
-                  m: 1,
-                }}
+            <Card>
+              <CardContent
+                sx={{ display: "flex", flexDirection: "column", gap: 2 }}
               >
-                <Button secondary onClick={handleClickSubmit}>
-                  Upload Photometry
-                </Button>
-              </Box>
-            </div>
+                <Box
+                  sx={{
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "space-between",
+                  }}
+                >
+                  <Typography variant="h6">
+                    {csvData.data.length}{" "}
+                    {csvData.data.length === 1 ? "point" : "points"}
+                  </Typography>
+                  <Button primary onClick={handleClickSubmit}>
+                    Upload Photometry
+                  </Button>
+                </Box>
+                <StyledDataGrid
+                  autoHeight
+                  columns={csvData.columns.map((col: any, i: any) => ({
+                    field: `col${i}`,
+                    headerName: col,
+                    flex: 1,
+                    minWidth: 100,
+                    sortable: false,
+                  }))}
+                  rows={csvData.data.map((row: any, rowIdx: any) => {
+                    const obj = { id: rowIdx };
+                    row.forEach((cell: any, i: any) => {
+                      (obj as any)[`col${i}`] = cell;
+                    });
+                    return obj;
+                  })}
+                  disableColumnFilter
+                />
+              </CardContent>
+            </Card>
           )}
-          {successMessage && !formState["dirty"] && (
-            <div style={{ whiteSpace: "pre-line" }}>
-              <br />
-              <Font color="blue">{successMessage}</Font>
-            </div>
+          {uploadId && (
+            <Alert severity="success">
+              Upload successful. Your upload ID is {uploadId}. To delete these
+              data:
+              <Box
+                component="code"
+                sx={{ display: "block", mt: 1, overflowWrap: "anywhere" }}
+              >
+                {`curl -X DELETE -i -H "Authorization: token <your_token_id>" ${window.location.origin}/api/photometry/bulk_delete/${uploadId}`}
+              </Box>
+            </Alert>
           )}
         </>
       ) : (
-        <Card className={(classes as any).card}>
-          <div style={{ padding: "2rem" }}>
+        <Card>
+          <CardContent>
             <NewPhotometryForm obj_id={id ?? ""} />
-          </div>
+          </CardContent>
         </Card>
       )}
-    </div>
+    </Box>
   );
 };
 
