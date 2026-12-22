@@ -195,6 +195,21 @@ async def fetch_obj_data(model, options, obj_id, session):
     return result.unique().all()
 
 
+async def fetch_obj_data_by_obj(model, options, obj_ids, session, *extra_where):
+    """Async batch fetch of ``model`` rows grouped by ``obj_id`` for a whole page."""
+    by_obj = defaultdict(list)
+    if not obj_ids:
+        return by_obj
+    stmt = model.select(session.user_or_token, options=options).where(
+        model.obj_id.in_(obj_ids),
+        *extra_where,
+    )
+    result = await session.scalars(stmt)
+    for row in result.unique().all():
+        by_obj[row.obj_id].append(row)
+    return by_obj
+
+
 def serialize_comment(comment):
     return {
         **{k: v for k, v in comment.to_dict().items() if k != "attachment_bytes"},
@@ -214,6 +229,10 @@ async def include_requested_obj_data(
     include_phot_annotations,
     annotations=None,
     super_objs=None,
+    photometry=None,
+    spectra=None,
+    comments=None,
+    followup_requests=None,
 ):
     """Add object data to the candidate dictionary based on the query
     parameters. Async equivalent of the previous sync version — uses
@@ -235,6 +254,18 @@ async def include_requested_obj_data(
     super_objs : list of `SuperObj`, optional
         The object's super-objects with ``objs`` loaded, when already loaded
         for a whole page
+    photometry : list of `Photometry`, optional
+        The object's photometry with ``instrument`` loaded, when already
+        loaded for a whole page
+    spectra : list of `Spectrum`, optional
+        The object's spectra with ``instrument`` loaded, when already loaded
+        for a whole page
+    comments : list of `Comment`, optional
+        The object's channel-less comments with ``author`` and ``groups``
+        loaded, when already loaded for a whole page
+    followup_requests : list of `FollowupRequest`, optional
+        The object's followup requests with ``allocation`` and ``requester``
+        loaded, when already loaded for a whole page
 
     Returns
     -------
@@ -243,12 +274,11 @@ async def include_requested_obj_data(
     """
     if query.includePhotometry:
         phot_options = [selectinload(Photometry.instrument)]
+        if photometry is None:
+            photometry = await fetch_obj_data(Photometry, phot_options, obj_id, session)
 
         if include_phot_annotations:
-            candidate["photometry"] = await fetch_obj_data(
-                Photometry, phot_options, obj_id, session
-            )
-            await load_readable_annotations(session, candidate["photometry"])
+            await load_readable_annotations(session, photometry)
             candidate["photometry"] = [
                 {
                     **phot.to_dict(),
@@ -256,47 +286,54 @@ async def include_requested_obj_data(
                         annotation.to_dict() for annotation in phot.annotations
                     ],
                 }
-                for phot in candidate["photometry"]
+                for phot in photometry
             ]
         else:
-            candidate["photometry"] = await fetch_obj_data(
-                Photometry, phot_options, obj_id, session
-            )
+            candidate["photometry"] = photometry
 
     if query.includeSpectra:
-        candidate["spectra"] = await fetch_obj_data(
-            Spectrum, [selectinload(Spectrum.instrument)], obj_id, session
-        )
+        if spectra is None:
+            spectra = await fetch_obj_data(
+                Spectrum, [selectinload(Spectrum.instrument)], obj_id, session
+            )
+        candidate["spectra"] = spectra
 
     if query.includeComments:
-        comments_result = await session.scalars(
-            Comment.select(
-                session.user_or_token,
-                options=[selectinload(Comment.author), selectinload(Comment.groups)],
+        if comments is None:
+            comments_result = await session.scalars(
+                Comment.select(
+                    session.user_or_token,
+                    options=[
+                        selectinload(Comment.author),
+                        selectinload(Comment.groups),
+                    ],
+                )
+                .where(Comment.obj_id == obj_id)
+                .where(Comment.channel.is_(None))
             )
-            .where(Comment.obj_id == obj_id)
-            .where(Comment.channel.is_(None))
-        )
+            comments = comments_result.unique().all()
         candidate["comments"] = sorted(
-            map(serialize_comment, comments_result.unique().all()),
+            map(serialize_comment, comments),
             key=lambda x: x["created_at"],
             reverse=True,
         )
     if query.includeFollowupRequests:
-        candidate["followup_requests"] = await fetch_obj_data(
-            FollowupRequest,
-            [
-                selectinload(FollowupRequest.allocation).selectinload(
-                    Allocation.instrument
-                ),
-                selectinload(FollowupRequest.allocation).selectinload(
-                    Allocation.group,
-                ),
-                selectinload(FollowupRequest.requester),
-            ],
-            obj_id,
-            session,
-        )
+        if followup_requests is None:
+            followup_requests = await fetch_obj_data(
+                FollowupRequest,
+                [
+                    selectinload(FollowupRequest.allocation).selectinload(
+                        Allocation.instrument
+                    ),
+                    selectinload(FollowupRequest.allocation).selectinload(
+                        Allocation.group,
+                    ),
+                    selectinload(FollowupRequest.requester),
+                ],
+                obj_id,
+                session,
+            )
+        candidate["followup_requests"] = followup_requests
 
     if query.includeAssociatedObjs:
         # For each associated obj, we include the same info as for duplicates
@@ -1559,6 +1596,56 @@ class CandidateHandler(BaseHandler):
                         if member.id in page_obj_id_set:
                             super_objs_by_obj[member.id].append(super_obj)
 
+            photometry_by_obj = (
+                await fetch_obj_data_by_obj(
+                    Photometry,
+                    [selectinload(Photometry.instrument)],
+                    page_obj_ids,
+                    session,
+                )
+                if query.includePhotometry
+                else defaultdict(list)
+            )
+            spectra_by_obj = (
+                await fetch_obj_data_by_obj(
+                    Spectrum,
+                    [selectinload(Spectrum.instrument)],
+                    page_obj_ids,
+                    session,
+                )
+                if query.includeSpectra
+                else defaultdict(list)
+            )
+            comments_by_obj = (
+                await fetch_obj_data_by_obj(
+                    Comment,
+                    [selectinload(Comment.author), selectinload(Comment.groups)],
+                    page_obj_ids,
+                    session,
+                    Comment.channel.is_(None),
+                )
+                if query.includeComments
+                else defaultdict(list)
+            )
+            followup_requests_by_obj = (
+                await fetch_obj_data_by_obj(
+                    FollowupRequest,
+                    [
+                        selectinload(FollowupRequest.allocation).selectinload(
+                            Allocation.instrument
+                        ),
+                        selectinload(FollowupRequest.allocation).selectinload(
+                            Allocation.group,
+                        ),
+                        selectinload(FollowupRequest.requester),
+                    ],
+                    page_obj_ids,
+                    session,
+                )
+                if query.includeFollowupRequests
+                else defaultdict(list)
+            )
+
             linked_by_obj = await linked_thumbnails(page_obj_ids, session)
             stack_of = query_results.pop("stacks", {})
 
@@ -1634,6 +1721,10 @@ class CandidateHandler(BaseHandler):
                         include_phot_annotations=False,
                         annotations=annotations_by_obj[obj.id],
                         super_objs=super_objs_by_obj[obj.id],
+                        photometry=photometry_by_obj[obj.id],
+                        spectra=spectra_by_obj[obj.id],
+                        comments=comments_by_obj[obj.id],
+                        followup_requests=followup_requests_by_obj[obj.id],
                     )
 
                     selected_groups_annotations = []

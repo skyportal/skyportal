@@ -5,8 +5,17 @@ from baselayer.app.access import auth_or_token
 
 from ....models import GcnEvent, GcnEventExtraction, Localization
 from ...base import BaseHandler
+from ..gcn import apply_gcn_event_filters, parse_gcn_filter_list
 
 default_prefs = {"maxNumGcnEvents": 10}
+
+
+def parse_recent_gcn_tag_filters(prefs):
+    """Extract and validate ``gcnTagKeep`` and ``gcnTagRemove`` preferences."""
+    return tuple(
+        parse_gcn_filter_list(prefs.get(key), key)
+        for key in ("gcnTagKeep", "gcnTagRemove")
+    )
 
 
 def latest_extraction_per_event():
@@ -76,27 +85,38 @@ class RecentGcnEventsHandler(BaseHandler):
                 raise ValueError("must not be negative")
         except (TypeError, ValueError) as e:
             return self.error(f"Invalid recentGcnEvents preference maxNumEvents: {e}")
+
+        try:
+            gcn_tag_keep, gcn_tag_remove = parse_recent_gcn_tag_filters(
+                recent_events_prefs
+            )
+        except ValueError as e:
+            return self.error(str(e))
+
         async with self.AsyncSession() as session:
             # event.localizations.tags is traversed below, so chain
             # selectinload to that depth. joinedload would also work but
             # selectinload composes more cleanly with `.unique().all()`.
             activity = latest_extraction_per_event()
+            stmt = apply_gcn_event_filters(
+                GcnEvent.select(
+                    session.user_or_token,
+                    options=[
+                        selectinload(GcnEvent.localizations).selectinload(
+                            Localization.tags
+                        ),
+                        selectinload(GcnEvent.gcn_triggers),
+                        # event.tags reads the _tags relationship below; eager-load
+                        # it so the property doesn't lazy-load (MissingGreenlet) here.
+                        selectinload(GcnEvent._tags),
+                    ],
+                ),
+                session.user_or_token,
+                gcn_tag_keep=gcn_tag_keep,
+                gcn_tag_remove=gcn_tag_remove,
+            )
             result = await session.scalars(
-                order_by_recent_activity(
-                    GcnEvent.select(
-                        session.user_or_token,
-                        options=[
-                            selectinload(GcnEvent.localizations).selectinload(
-                                Localization.tags
-                            ),
-                            selectinload(GcnEvent.gcn_triggers),
-                            # event.tags reads the _tags relationship below; eager-load
-                            # it so the property doesn't lazy-load (MissingGreenlet) here.
-                            selectinload(GcnEvent._tags),
-                        ],
-                    ),
-                    activity,
-                ).limit(max_num_events)
+                order_by_recent_activity(stmt, activity).limit(max_num_events)
             )
             q = result.unique().all()
             events = []

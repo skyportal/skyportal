@@ -36,7 +36,13 @@ BAND_TO_FILTER_PER_SURVEY = {
         "z": "desz",
         "y": "desy",
     },
-    "ASKAP": {"askap-943mhz": "askap-943MHz"},
+    "ASKAP": {
+        "askap-855mhz": "askap-855MHz",
+        "askap-887mhz": "askap-887MHz",
+        "askap-943mhz": "askap-943MHz",
+        "askap-1367mhz": "askap-1367MHz",
+        "askap-1655mhz": "askap-1655MHz",
+    },
     "ROMAN": {
         band: band
         for band in ("f062", "f087", "f106", "f129", "f146", "f158", "f184", "f213")
