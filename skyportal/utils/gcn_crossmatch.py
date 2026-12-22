@@ -2093,6 +2093,22 @@ def first_point_window_stages(event_jd, window):
 FORCED_PHOT_SNR = 3.0
 
 
+def forced_detections(*jd_cuts):
+    """Expression for an alert's forced-photometry detections passing jd_cuts."""
+    return {
+        "$filter": {
+            "input": {"$ifNull": ["$fp_hists", []]},
+            "cond": {
+                "$and": [
+                    {"$eq": ["$$this.isdiffpos", True]},
+                    {"$gte": [{"$ifNull": ["$$this.snr_psf", 0]}, FORCED_PHOT_SNR]},
+                    *jd_cuts,
+                ]
+            },
+        }
+    }
+
+
 def detection_count_stages(event_jd, min_detections):
     """Require enough epochs that could belong to a counterpart.
 
@@ -2107,6 +2123,7 @@ def detection_count_stages(event_jd, min_detections):
     """
     if not min_detections:
         return []
+    since_event = {"$gte": ["$$this.jd", float(event_jd)]}
     return [
         {
             "$match": {
@@ -2115,40 +2132,7 @@ def detection_count_stages(event_jd, min_detections):
                         {"$gte": ["$candidate.ndethist", int(min_detections)]},
                         {
                             "$gte": [
-                                {
-                                    "$size": {
-                                        "$filter": {
-                                            "input": {"$ifNull": ["$fp_hists", []]},
-                                            "cond": {
-                                                "$and": [
-                                                    {
-                                                        "$eq": [
-                                                            "$$this.isdiffpos",
-                                                            True,
-                                                        ]
-                                                    },
-                                                    {
-                                                        "$gte": [
-                                                            {
-                                                                "$ifNull": [
-                                                                    "$$this.snr_psf",
-                                                                    0,
-                                                                ]
-                                                            },
-                                                            FORCED_PHOT_SNR,
-                                                        ]
-                                                    },
-                                                    {
-                                                        "$gte": [
-                                                            "$$this.jd",
-                                                            float(event_jd),
-                                                        ]
-                                                    },
-                                                ]
-                                            },
-                                        }
-                                    }
-                                },
+                                {"$size": forced_detections(since_event)},
                                 int(min_detections),
                             ]
                         },

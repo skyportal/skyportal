@@ -54,6 +54,36 @@ def test_galaxy(super_admin_token, view_only_token, gcn_GW190814):
     assert nretries < 20
     assert galaxies_loaded
 
+    # pages are disjoint, complete, and report the full match count
+    for sort_params in [{}, {"sortBy": "distmpc", "sortOrder": "asc"}]:
+        page_ids = []
+        for page_number in range(1, 5):
+            status, data = api(
+                "GET",
+                "galaxy_catalog",
+                token=view_only_token,
+                params={
+                    "catalog_name": catalog_name,
+                    "numPerPage": 25,
+                    "pageNumber": page_number,
+                    **sort_params,
+                },
+            )
+            assert status == 200
+            assert data["data"]["totalMatches"] == 92
+            page_ids.extend(g["id"] for g in data["data"]["galaxies"])
+        assert len(page_ids) == 92
+        assert set(page_ids) == {g["id"] for g in galaxies}
+
+    status, data = api(
+        "GET",
+        "galaxy_catalog",
+        token=view_only_token,
+        params={"catalog_name": catalog_name, "pageNumber": 0},
+    )
+    assert status == 400
+    assert "must be positive" in data["message"]
+
     params = {
         "includeGeoJSON": True,
         "catalog_name": catalog_name,
