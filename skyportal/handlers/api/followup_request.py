@@ -1198,8 +1198,7 @@ async def withdraw_classified_requests(classification_ids):
 
     One stays in place when it was edited since the classification, when its
     requester cannot see the classification, when its instrument already took a
-    spectrum of the source, or when the facility cannot withdraw it. The requester
-    is notified when a withdrawal fails.
+    spectrum of the source, or when the facility cannot withdraw it.
     """
     withdrawable = {}
     async with baselayer_models.async_plain_session_factory() as session:
@@ -1288,28 +1287,9 @@ async def withdraw_classified_requests(classification_ids):
                     api = item.instrument.api_class
                     if not api.implements()["delete"]:
                         continue
-                    requester_id, obj_id = item.requester_id, item.obj_id
-                    instrument_name = item.instrument.name
                     item.last_modified_by_id = classification.author_id
                     await session.flush()
-                    try:
-                        await api.delete(item, session)
-                    except Exception as e:
-                        log(f"Could not withdraw {model.__name__} {item_id}: {e}")
-                        await session.rollback()
-                        session.add(
-                            UserNotification(
-                                user_id=requester_id,
-                                text=f"Your *{instrument_name}* request for "
-                                f"*{obj_id}* could not be withdrawn although it is "
-                                f"now classified as *{classification.classification}*"
-                                ": delete it from the source page",
-                                url=f"/source/{obj_id}",
-                            )
-                        )
-                        await session.commit()
-                        flow.push(requester_id, "skyportal/FETCH_NOTIFICATIONS", {})
-                        continue
+                    await api.delete(item, session)
                     await session.commit()
                     status = await session.scalar(
                         sa.select(FollowupRequest.status).where(
