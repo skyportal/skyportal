@@ -856,6 +856,8 @@ const PhotometryPlot = ({
 
     const newPhotometryData = photometryData.map((point) => {
       const newPoint = { ...point };
+      const isCorrected =
+        showExtinctionCorrectionValue && point.extinction != null;
       if (stats.days_ago) {
         newPoint.days_ago = now - newPoint.mjd;
       } else if (displayXAxisInlog) {
@@ -943,23 +945,14 @@ const PhotometryPlot = ({
       }
 
       if (newPoint.mag) {
-        const magToShow =
-          showExtinctionCorrectionValue && newPoint.mag_corr !== undefined
-            ? newPoint.mag_corr
-            : newPoint.mag;
-        const magLabel =
-          showExtinctionCorrectionValue && newPoint.mag_corr !== undefined
-            ? "Mag (corrected)"
-            : "Mag";
+        const magToShow = isCorrected ? newPoint.mag_corr : newPoint.mag;
+        const magLabel = isCorrected ? "Mag (corrected)" : "Mag";
 
         newPoint.text += `
         <br>${magLabel}: ${magToShow.toFixed(3)}
         <br>Magerr: ${newPoint.magerr ? newPoint.magerr.toFixed(3) : "NaN"}
         `;
-        if (
-          showExtinctionCorrectionValue &&
-          newPoint.extinction !== undefined
-        ) {
+        if (isCorrected) {
           newPoint.text += `<br>Extinction: ${newPoint.extinction.toFixed(3)}`;
         }
         if (distance_modulus) {
@@ -969,14 +962,9 @@ const PhotometryPlot = ({
         }
       }
 
-      const fluxToShow =
-        showExtinctionCorrectionValue && newPoint.flux_corr !== undefined
-          ? newPoint.flux_corr
-          : newPoint.flux;
+      const fluxToShow = isCorrected ? newPoint.flux_corr : newPoint.flux;
       const fluxLabel = `${
-        showExtinctionCorrectionValue && newPoint.flux_corr !== undefined
-          ? "Flux (corrected)"
-          : "Flux"
+        isCorrected ? "Flux (corrected)" : "Flux"
       } (${fluxUnit})`;
 
       newPoint.text += `
@@ -1022,14 +1010,8 @@ const PhotometryPlot = ({
       }
 
       // Store display values for plotting
-      newPoint.magDisplay =
-        showExtinctionCorrectionValue && newPoint.mag_corr !== undefined
-          ? newPoint.mag_corr
-          : newPoint.mag;
-      newPoint.fluxDisplay =
-        showExtinctionCorrectionValue && newPoint.flux_corr !== undefined
-          ? newPoint.flux_corr
-          : newPoint.flux;
+      newPoint.magDisplay = isCorrected ? newPoint.mag_corr : newPoint.mag;
+      newPoint.fluxDisplay = isCorrected ? newPoint.flux_corr : newPoint.flux;
 
       const inMainPanel = !stats.hasOptical || !isRadioFilter(newPoint.filter);
       if (inMainPanel) {
