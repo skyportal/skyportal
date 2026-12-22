@@ -75,7 +75,8 @@ class SyncQueue(Base):
 
     __table_args__ = (
         sa.CheckConstraint(
-            "kind IN ('comment', 'classification', 'filter', 'source', 'photometry')",
+            "kind IN ('comment', 'classification', 'filter', 'source', 'photometry', "
+            "'spectrum')",
             name="sync_queue_kind_check",
         ),
         sa.CheckConstraint(

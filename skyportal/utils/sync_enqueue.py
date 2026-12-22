@@ -18,6 +18,7 @@ _KIND_TO_DATA_TYPE = {
     "filter": "filters",
     "source": "saved_sources",
     "photometry": "photometry",
+    "spectrum": "spectra",
 }
 
 

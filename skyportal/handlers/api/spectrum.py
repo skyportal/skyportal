@@ -25,6 +25,7 @@ from skyportal_py_models.spectra import (
     SyntheticPhotometryPostBody,
 )
 from sqlalchemy import or_
+from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.orm import defer, noload, selectinload
 
 from baselayer.app.access import auth_or_token, permissions
@@ -42,6 +43,7 @@ from ...models import (
     CommentOnSpectrum,
     FollowupRequest,
     Group,
+    GroupSpectrum,
     GroupUser,
     Instrument,
     Obj,
@@ -64,6 +66,15 @@ from ...utils.data_access import (
     default_extra_share_group_ids,
 )
 from ...utils.spectrum_pointing import pointing_offset
+from ...utils.sync_marker import (
+    SyncMarkerRefused,
+    assert_marker_scoped_to_link,
+    expect_marker_kind,
+    refuse_own_marker,
+    reject_edit_on_copy,
+    require_bot_for_marker,
+    resolve_sync_bot_link,
+)
 from ..base import BaseHandler
 from .photometry import add_external_photometry
 
@@ -127,15 +138,15 @@ def parse_string_list(str_list):
         raise TypeError("Must input a string!")
 
 
-async def find_identical_spectrum(session, spec):
-    candidates = await session.scalars(
-        sa.select(Spectrum).where(
-            Spectrum.obj_id == spec.obj_id,
-            Spectrum.instrument_id == spec.instrument_id,
-            Spectrum.observed_at == spec.observed_at,
-            Spectrum.owner_id == spec.owner_id,
-        )
+async def find_identical_spectrum(session, spec, any_owner=False):
+    stmt = sa.select(Spectrum).where(
+        Spectrum.obj_id == spec.obj_id,
+        Spectrum.instrument_id == spec.instrument_id,
+        Spectrum.observed_at == spec.observed_at,
     )
+    if not any_owner:
+        stmt = stmt.where(Spectrum.owner_id == spec.owner_id)
+    candidates = await session.scalars(stmt)
     return next(
         (
             candidate
@@ -241,6 +252,24 @@ async def post_spectrum(data, user_id, session):
     spec.owner_id = user_id
     if spec.type is None:
         spec.type = default_spectrum_type
+    if spec.sync_marker is not None:
+        existing = await session.scalar(
+            sa.select(Spectrum).where(Spectrum.sync_marker == spec.sync_marker)
+        ) or await find_identical_spectrum(session, spec, any_owner=True)
+        if existing is not None:
+            existing_id = existing.id
+            await session.execute(
+                pg_insert(GroupSpectrum.__table__)
+                .values(
+                    [
+                        {"spectr_id": existing_id, "group_id": group_id}
+                        for group_id in group_ids
+                    ]
+                )
+                .on_conflict_do_nothing()
+            )
+            await session.commit()
+            return existing_id
     existing = await find_identical_spectrum(session, spec)
     if existing is not None:
         return existing.id
@@ -299,9 +328,12 @@ class SpectrumHandler(BaseHandler):
           - spectra
         """
         body = self.parse_body(SpectrumPostBody)
+        marker = body.sync_marker
 
         try:
-            data = SpectrumPost.load(body.model_dump(exclude_unset=True))
+            data = SpectrumPost.load(
+                body.model_dump(exclude_unset=True, exclude={"sync_marker"})
+            )
         except ValidationError as e:
             return self.error(
                 f"Invalid / missing parameters; {e.normalized_messages()}"
@@ -309,6 +341,31 @@ class SpectrumHandler(BaseHandler):
 
         async with self.AsyncSession() as session:
             try:
+                if marker is not None:
+                    bot_link = await resolve_sync_bot_link(session, self.current_user)
+                    require_bot_for_marker(marker, bot_link)
+                    refuse_own_marker(marker)
+                    expect_marker_kind(marker, "spectrum")
+                    assert_marker_scoped_to_link(marker, bot_link)
+                    if data["group_ids"] != [bot_link.group_id]:
+                        return self.error(
+                            f"sync_marker requires group_ids=[{bot_link.group_id}] "
+                            "(the bot's link group)."
+                        )
+                    # The people credited have no account here: the bot is the contact.
+                    for contact, external in (
+                        ("pi", "external_pi"),
+                        ("reduced_by", "external_reducer"),
+                        ("observed_by", "external_observer"),
+                    ):
+                        if data.get(external) is not None:
+                            data[contact] = [self.associated_user_object.id]
+                    data["sync_marker"] = marker
+                    spectrum_id = await post_spectrum(
+                        data, self.associated_user_object.id, session
+                    )
+                    return self.success(data={"id": spectrum_id})
+
                 # always append the single user group (queried async-safely
                 # instead of via the sync-DBSession `single_user_group` property).
                 single_user_group = (
@@ -826,6 +883,8 @@ class SpectrumHandler(BaseHandler):
                 schema: Error
         """
         body = self.parse_body(SpectrumPostBody)
+        if body.sync_marker is not None:
+            return self.error("sync_marker is only accepted when posting a spectrum.")
 
         try:
             spectrum_id = int(spectrum_id)
@@ -833,7 +892,10 @@ class SpectrumHandler(BaseHandler):
             return self.error("Could not convert spectrum id to int.")
 
         try:
-            data = SpectrumPost.load(body.model_dump(exclude_unset=True), partial=True)
+            data = SpectrumPost.load(
+                body.model_dump(exclude_unset=True, exclude={"sync_marker"}),
+                partial=True,
+            )
         except ValidationError as e:
             return self.error(f"Invalid/missing parameters: {e.normalized_messages()}")
 
@@ -868,6 +930,12 @@ class SpectrumHandler(BaseHandler):
             )
             if spectrum is None:
                 return self.error("Could not find spectrum.", status=403)
+            if spectrum.sync_marker is not None:
+                bot_link = await resolve_sync_bot_link(session, self.current_user)
+                try:
+                    reject_edit_on_copy(spectrum.sync_marker, "edit", bot_link)
+                except SyncMarkerRefused as exc:
+                    return self.error(str(exc), status=403)
 
             if group_ids:
                 groups_result = await session.scalars(
@@ -1042,6 +1110,12 @@ class SpectrumHandler(BaseHandler):
             )
             if spectrum is None:
                 return self.error("Could not find spectrum.", status=403)
+            if spectrum.sync_marker is not None:
+                bot_link = await resolve_sync_bot_link(session, self.current_user)
+                try:
+                    reject_edit_on_copy(spectrum.sync_marker, "delete", bot_link)
+                except SyncMarkerRefused as exc:
+                    return self.error(str(exc), status=403)
             obj = await session.scalar(sa.select(Obj).where(Obj.id == spectrum.obj_id))
             obj_key = obj.internal_key if obj is not None else None
 
