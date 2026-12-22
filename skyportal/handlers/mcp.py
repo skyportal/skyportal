@@ -2683,6 +2683,12 @@ async def get_counterpart_search_defaults(handler, args):
             "The cuts remove bogus subtractions, known solar-system objects "
             "and point sources; loosening them raises recovery and the "
             "candidate count together, which is the trade worth measuring.",
+            "Do not set an object aside for having a single alert. Preview with "
+            "sort_by and no $project of your own: one with "
+            "forced_detections_since_event above 0 was detected more than once "
+            "after the trigger, so review it like an object with several alerts. "
+            "forced_detections_before_event above 0 suggests the position was "
+            "already active.",
         ],
     }
 
@@ -3249,7 +3255,7 @@ SORTED_PREVIEW_FIELDS = (
 )
 
 
-def _with_sorted_preview_fields(pipeline, sort_by):
+def _with_sorted_preview_fields(pipeline, sort_by, dateobs=None):
     """End a sorted preview on a few fields per alert, so a full page fits."""
     if (
         not isinstance(pipeline, list)
@@ -3258,7 +3264,29 @@ def _with_sorted_preview_fields(pipeline, sort_by):
     ):
         return pipeline
     fields = dict.fromkeys((*SORTED_PREVIEW_FIELDS, sort_by), 1)
+    if dateobs:
+        fields.update(_forced_detection_counts(dateobs))
     return [*pipeline, {"$project": fields}]
+
+
+def _forced_detection_counts(dateobs):
+    from astropy.time import Time
+
+    from skyportal.utils.gcn_crossmatch import forced_detections
+
+    try:
+        event_jd = float(Time(arrow.get(dateobs).naive).jd)
+    except ValueError as exc:
+        raise ToolError(f"Not an event time I can read: {dateobs!r}.") from exc
+    before_event = {"$lt": ["$$this.jd", event_jd]}
+    since_event = {"$gte": ["$$this.jd", event_jd]}
+    before_alert = {"$lt": ["$$this.jd", "$candidate.jd"]}
+    return {
+        "forced_detections_before_event": {"$size": forced_detections(before_event)},
+        "forced_detections_since_event": {
+            "$size": forced_detections(since_event, before_alert)
+        },
+    }
 
 
 MAX_PROBED_NIGHTS = 31
@@ -3280,7 +3308,9 @@ MAX_PROBED_NIGHTS = 31
     "unless object_ids is given. "
     "Pass dateobs to bound the search by a GCN event's credible region, as the "
     "crossmatch service does; a counterpart filter previewed without it runs "
-    "against the whole sky and passes far more than it would in production.",
+    "against the whole sky and passes far more than it would in production. "
+    "With both dateobs and sort_by, each alert also counts the object's forced "
+    "photometry detections before the event, and from the event to that alert.",
     {
         "broker_id": _prop("integer", "Broker ID."),
         "pipeline": _prop(
@@ -3346,7 +3376,7 @@ async def run_broker_filter(handler, args):
     if args.get("sort_by"):
         args.setdefault("limit", 50)
         args["pipeline"] = _with_sorted_preview_fields(
-            args.get("pipeline"), args["sort_by"]
+            args.get("pipeline"), args["sort_by"], args.get("dateobs")
         )
     # A window nobody chose is the last day, rather than one guessed from
     # memory: a stale JD is rejected by the broker as an opaque 400, and the
