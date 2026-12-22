@@ -3,6 +3,7 @@ import asyncio
 import base64
 import inspect
 import json
+import math
 import uuid
 
 import pytest
@@ -19,7 +20,7 @@ from skyportal.handlers.mcp import (
     _reject_expr_comparisons,
     _versions,
 )
-from skyportal.models import DBSession, GcnEvent, MCPAPIReadAudit
+from skyportal.models import DBSession, GcnEvent, MCPAPIReadAudit, RomanPointing
 from skyportal.tests import api, cfg, session
 from skyportal.tests.fixtures import AllocationFactory, InstrumentFactory
 
@@ -144,6 +145,7 @@ def test_mcp_tools_list(view_only_token):
         "get_classifications",
         "get_tns_submissions",
         "get_tns_classification_reports",
+        "get_roman_coverage",
         "run_analysis",
         "get_comments",
         "post_comment",
@@ -1103,6 +1105,83 @@ def test_mcp_source_comment_round_trip(public_source, super_admin_token):
     assert status == 200, data
     texts = [c["text"] for c in data["result"]["structuredContent"]]
     assert text in texts
+
+
+def test_get_roman_coverage_request_mapping():
+    calls, _ = run_tool(
+        "get_roman_coverage",
+        {"obj_id": "Roman-J193839.85+462954.5", "elements": ["F146"], "before": 61315},
+    )
+    assert calls == [
+        (
+            "GET",
+            "/api/sources/Roman-J193839.85+462954.5/roman_coverage",
+            {
+                "elements": ["F146"],
+                "startMJD": None,
+                "endMJD": None,
+                "before": 61315,
+                "after": None,
+                "maxExposuresPerElement": 10,
+            },
+            None,
+        )
+    ]
+    assert TOOLS["get_roman_coverage"]["annotations"]["readOnlyHint"] is True
+    description = TOOLS["get_roman_coverage"]["description"]
+    assert "ROMAN_SLITLESS_OSG" in description
+    assert "not that a spectrum or a detection will come out" in description
+
+
+def test_mcp_get_roman_coverage(public_source, view_only_token):
+    obs_ids = [
+        f"r01043{uuid.uuid4().int % 10**14:014d}_{k:04d}_wfi03_f146" for k in (1, 2)
+    ]
+    ra, dec = public_source.ra, public_source.dec
+    dra = 0.06 / math.cos(math.radians(dec))
+    corners = [
+        [ra + dra, dec + 0.06],
+        [ra + dra, dec - 0.06],
+        [ra - dra, dec - 0.06],
+        [ra - dra, dec + 0.06],
+    ]
+    for k, obs_id in enumerate(obs_ids):
+        DBSession().add(
+            RomanPointing(
+                obs_id=obs_id,
+                program=1043,
+                element="F146",
+                detector="WFI03",
+                t_min=61311.1 + k,
+                t_exptime=60.0,
+                s_ra=ra,
+                s_dec=dec,
+                vertices=corners,
+            )
+        )
+    DBSession().commit()
+    try:
+        is_error, _, result = call_tool(
+            "get_roman_coverage",
+            {
+                "obj_id": public_source.id,
+                "elements": "imaging",
+                "max_exposures_per_element": 1,
+            },
+            view_only_token,
+        )
+        assert not is_error
+        data = result["structuredContent"]
+        assert data["covered"] is True
+        f146 = data["elements"]["F146"]
+        assert f146["count"] == 2
+        assert [e["obs_id"] for e in f146["exposures"]] == obs_ids[-1:]
+        assert set(data["done"]) == {"slitless", "imaging"}
+    finally:
+        DBSession().execute(
+            sa.delete(RomanPointing).where(RomanPointing.obs_id.in_(obs_ids))
+        )
+        DBSession().commit()
 
 
 # ─── Broker filter tools ────────────────────────────────────────────────────
