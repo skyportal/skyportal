@@ -263,7 +263,7 @@ const FindingChart = () => {
                             onChange={onChange}
                             style={{ minWidth: "100%" }}
                           >
-                            <MenuItem value="desi">DESI DR8</MenuItem>
+                            <MenuItem value="desi">LS DR11</MenuItem>
                             <MenuItem value="ztfref">ZTF Ref Image</MenuItem>
                             <MenuItem value="dss">DSS2</MenuItem>
                             <MenuItem value="ps1">PS1</MenuItem>
