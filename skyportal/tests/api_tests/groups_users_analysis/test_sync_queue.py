@@ -2,11 +2,10 @@ import uuid
 
 import sqlalchemy as sa
 
-from baselayer.app.env import load_env
 from baselayer.app.models import init_db
 from skyportal import models
 from skyportal.model_util import create_token
-from skyportal.tests import api
+from skyportal.tests import api, cfg
 from skyportal.tests.api_tests.groups_users_analysis.test_sync_copy_marker import (
     _marker_for_bot,
 )
@@ -19,8 +18,6 @@ from skyportal.tests.api_tests.groups_users_analysis.test_sync_links import (
     _propose_and_accept,
 )
 from skyportal.tests.fixtures import GroupFactory
-
-_, cfg = load_env()
 
 
 def _queue_rows_for_link(link_id):
