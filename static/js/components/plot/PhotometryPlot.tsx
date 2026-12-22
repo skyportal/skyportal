@@ -92,6 +92,8 @@ import {
 } from "./plotAxes";
 import PhotometryTimeBinControl from "./PhotometryTimeBinControl";
 import { getValidationStatus } from "../photometry/PhotometryValidation";
+import SEDPlot from "./SEDPlot";
+import { FLUX_UNIT_FACTORS } from "./sed";
 import { SsoPoint } from "./ssoTransforms";
 import ScatterPlotIcon from "@mui/icons-material/ScatterPlot";
 import CornerPlot from "./CornerPlot";
@@ -108,7 +110,7 @@ import SearchableSelectWidget from "../SearchableSelectWidget";
 const BAND_GROUP_ORDER = ["u", "g", "r", "i", "z", "y", "other", "radio"];
 
 const isRadioFilter = (filter: string): boolean =>
-  /\d[MG]Hz$/i.test(filter || "");
+  /\d[MG]Hz$|^alma-/i.test(filter || "");
 
 // Survey-specific Sloan-like bandpasses (e.g. ztfg, sdssg, lsstg, ps1::g,
 // hsc::r2) folded onto the band they sample. Johnson-Cousins, UV and NIR
@@ -175,14 +177,6 @@ const Plot = createPlotlyComponent(Plotly);
 
 const getPhotometryInstrumentLabel = (point: any) =>
   point.instrument_name || point.instrument || point.telescope || "Unknown";
-
-// Internal flux is in µJy (PHOT_ZP = 23.9 is the AB zeropoint for µJy); these
-// factors rescale the flux axis to the selected display unit.
-const FLUX_UNIT_FACTORS: Record<string, number> = {
-  µJy: 1,
-  mJy: 1e-3,
-  Jy: 1e-6,
-};
 
 const CADENCE_SIZE_SCALE: Record<string, number> = {
   "1s": 0.4,
@@ -683,7 +677,18 @@ const PhotometryPlot = ({
     cadence !== selectedCadence;
 
   // Needs per-point geometry (rh/delta/phase in altdata, from BOOM) to fill in.
-  const isSolarSystemTab = is_roid && tabIndex === 3;
+  const isSolarSystemTab = is_roid && tabIndex === 4;
+  const isSedTab = tabIndex === 3;
+  const isLightCurveTab = !isSolarSystemTab && !isSedTab;
+  const sedMeasurements = useMemo(
+    () =>
+      isSedTab
+        ? [obj_id, ...selectedDuplicates]
+            .flatMap((id) => photometry[id] || [])
+            .filter((p: any) => getValidationStatus(p) !== "rejected")
+        : [],
+    [isSedTab, obj_id, selectedDuplicates, photometry],
+  );
   const solarSystemPoints = useMemo<SsoPoint[]>(
     () =>
       (mainPhotometry || [])
@@ -2145,7 +2150,7 @@ const PhotometryPlot = ({
   // fetched declaratively via useFetchSourcePhotometryQuery above.
 
   useEffect(() => {
-    // The Solar System tab draws its own plot, so there is nothing to rebuild.
+    // The SED and Solar System tabs draw their own plots: nothing to rebuild.
     if (initialized && filter2color && tabToPlotType(tabIndex)) {
       const traces = createTraces(
         data,
@@ -2492,11 +2497,23 @@ const PhotometryPlot = ({
         <Tab label="Mag" />
         <Tab label="Flux" />
         <Tab label="Period" />
+        <Tab label="SED" />
         {is_roid && <Tab label="Solar System" />}
       </Tabs>
 
       {isSolarSystemTab && <SolarSystemPlot ctrl={solarSystemCtrl} />}
-      {!isSolarSystemTab && Object.keys(bandGroups).length > 1 && (
+      {isSedTab && (
+        <SEDPlot
+          obj_id={obj_id}
+          measurements={sedMeasurements}
+          fluxUnit={fluxUnit}
+          onFluxUnitChange={setFluxUnit}
+          showExtinctionCorrection={showExtinctionCorrection}
+          height={plotStyle?.height}
+          mode={mode}
+        />
+      )}
+      {isLightCurveTab && Object.keys(bandGroups).length > 1 && (
         <Box
           sx={{
             display: "flex",
@@ -2593,7 +2610,7 @@ const PhotometryPlot = ({
               ? plotStyle?.height || "70vh"
               : `calc(${plotStyle?.height || "70vh"} + ${mobileLegendEntries * 1.5}rem)`,
           overflowX: "scroll",
-          display: isSolarSystemTab ? "none" : undefined,
+          display: isLightCurveTab ? undefined : "none",
         }}
       >
         <Plot
@@ -2929,7 +2946,7 @@ const PhotometryPlot = ({
           />
         </Box>
       )}
-      {!isSolarSystemTab && (
+      {isLightCurveTab && (
         <Box
           sx={{
             display: "flex",
