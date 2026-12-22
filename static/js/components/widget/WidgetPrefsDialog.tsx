@@ -15,6 +15,7 @@ import Typography from "@mui/material/Typography";
 import SettingsOutlinedIcon from "@mui/icons-material/SettingsOutlined";
 
 import { useGetGroupsQuery } from "../../ducks/groups";
+import { useGetGcnTagsQuery } from "../../ducks/gcnTags";
 import SearchableSelect from "../SearchableSelect";
 import Button from "../Button";
 
@@ -31,6 +32,8 @@ const LABELS: Record<string, string> = {
   includeCommentsFromBots: "Comments from bots",
   includeAutomaticSaves: "Automatic saves",
   includeAutomaticUploads: "Automatic uploads",
+  gcnTagKeep: "Only show events with these tags",
+  gcnTagRemove: "Exclude events with these tags",
 };
 
 const TOOLTIPS: Record<string, string> = {
@@ -61,6 +64,10 @@ const WidgetPrefsDialog = ({
 }: WidgetPrefsDialogProps) => {
   const [open, setOpen] = useState(false);
   const groups = useGetGroupsQuery().data?.userAccessible ?? [];
+  const hasGcnTags =
+    "gcnTagKeep" in initialValues || "gcnTagRemove" in initialValues;
+  const gcnTags =
+    useGetGcnTagsQuery(undefined, { skip: !hasGcnTags }).data ?? [];
 
   const {
     handleSubmit,
@@ -195,6 +202,36 @@ const WidgetPrefsDialog = ({
               error={!!errors[key]}
             />
           )}
+          control={control}
+          defaultValue={[]}
+        />
+      );
+    }
+    if (
+      (key === "gcnTagKeep" || key === "gcnTagRemove") &&
+      Array.isArray(initial)
+    ) {
+      return (
+        <Controller
+          key={key}
+          name={key}
+          render={({ field: { onChange, value } }) => {
+            const selected: string[] = Array.isArray(value) ? value : [];
+            const options = [...new Set([...gcnTags, ...selected])].sort();
+            return (
+              <SearchableSelect
+                multiple
+                id={key}
+                data-testid={key}
+                label={labelFor(key)}
+                options={options}
+                value={selected}
+                onChange={(_e, data) => onChange(data)}
+                filterSelectedOptions
+                error={!!errors[key]}
+              />
+            );
+          }}
           control={control}
           defaultValue={[]}
         />
