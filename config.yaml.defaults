@@ -1561,6 +1561,7 @@ user:
   default_role: "Full user"
   default_groups: []
   default_acls: []
+  max_api_tokens: 3 # Per non-admin user; the API rate limit applies to each token
 
 ports:
   app: 5000 # This is the internal port
