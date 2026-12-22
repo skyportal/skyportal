@@ -5,9 +5,11 @@ from baselayer.app.access import auth_or_token
 
 from ....models import GcnEvent, GcnEventExtraction
 from ...base import BaseHandler
+from ..gcn import apply_gcn_event_filters
 from .recent_gcn_events import (
     latest_extraction_per_event,
     order_by_recent_activity,
+    parse_recent_gcn_tag_filters,
 )
 
 # Matches the recent-events widget, whose events these are shown beneath.
@@ -43,16 +45,24 @@ class RecentGcnExtractionsHandler(BaseHandler):
                 "Invalid recentGcnEvents preference maxNumEvents: must not be negative"
             )
 
+        try:
+            gcn_tag_keep, gcn_tag_remove = parse_recent_gcn_tag_filters(prefs)
+        except ValueError as e:
+            return self.error(str(e))
+
         async with self.AsyncSession() as session:
             # Scope to the events the widget shows. Taking the most recent
             # extractions globally instead would silently drop any whose event
             # had already scrolled off the list beside it.
             activity = latest_extraction_per_event()
+            filtered_events = apply_gcn_event_filters(
+                GcnEvent.select(session.user_or_token, columns=[GcnEvent.dateobs]),
+                session.user_or_token,
+                gcn_tag_keep=gcn_tag_keep,
+                gcn_tag_remove=gcn_tag_remove,
+            )
             recent_events = (
-                order_by_recent_activity(
-                    GcnEvent.select(session.user_or_token, columns=[GcnEvent.dateobs]),
-                    activity,
-                )
+                order_by_recent_activity(filtered_events, activity)
                 .limit(max_num_events)
                 .subquery()
             )

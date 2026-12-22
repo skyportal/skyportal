@@ -1526,11 +1526,36 @@ additional_bandpasses:
     transmission: [0, 1, 1, 0]
     description: "Argus rho tophat, 560-700 nm"
     color: "#D71F26"
+  - name: "askap-855MHz"
+    filterset: "askap"
+    wavelength: [3.436e+09, 3.454e+09, 3.559e+09, 3.576e+09]
+    transmission: [0, 1, 1, 0]
+    description: "ASKAP tophat centered at 855 MHz"
+    color: "#8E24AA"
+  - name: "askap-887MHz"
+    filterset: "askap"
+    wavelength: [3.312e+09, 3.329e+09, 3.431e+09, 3.447e+09]
+    transmission: [0, 1, 1, 0]
+    description: "ASKAP tophat centered at 887 MHz"
+    color: "#1E88E5"
   - name: "askap-943MHz"
     filterset: "askap"
     wavelength: [3.116e+09, 3.131e+09, 3.227e+09, 3.243e+09]
     transmission: [0, 1, 1, 0]
     description: "ASKAP tophat centered at 943 MHz"
+    color: "#00897B"
+  - name: "askap-1367MHz"
+    filterset: "askap"
+    wavelength: [2.149e+09, 2.160e+09, 2.226e+09, 2.237e+09]
+    transmission: [0, 1, 1, 0]
+    description: "ASKAP tophat centered at 1367 MHz"
+    color: "#FB8C00"
+  - name: "askap-1655MHz"
+    filterset: "askap"
+    wavelength: [1.775e+09, 1.784e+09, 1.839e+09, 1.848e+09]
+    transmission: [0, 1, 1, 0]
+    description: "ASKAP tophat centered at 1655 MHz"
+    color: "#C62828"
   - name: "irac-3.6um"
     filterset: "irac"
     wavelength: [3.171e+04, 3.186e+04, 3.914e+04, 3.929e+04]

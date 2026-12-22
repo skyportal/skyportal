@@ -3077,7 +3077,7 @@ def observation_simsurvey(
 
         trigger_time = astropy.time.Time(localization.dateobs, format="datetime")
 
-        keys = ["ra", "dec", "field_id", "limMag", "jd", "filter", "skynoise"]
+        keys = ["ra", "dec", "field_id", "limMag", "jd", "filter", "skynoise", "zp"]
         pointings = {k: [] for k in keys}
         for obs in observations:
             nmag = -2.5 * np.log10(
@@ -3087,7 +3087,7 @@ def observation_simsurvey(
                 )
             )
 
-            if "limmag" in obs:
+            if pd.notna(obs.get("limmag")):
                 limMag = obs["limmag"]
             else:
                 limMag = (
@@ -3104,7 +3104,7 @@ def observation_simsurvey(
 
             pointings["limMag"].append(limMag)
             pointings["skynoise"].append(10 ** (-0.4 * (limMag - zp)) / 5.0)
-            pointings["zp"] = zp
+            pointings["zp"].append(zp)
 
         df = pd.DataFrame.from_dict(pointings)
         plan = simsurvey.SurveyPlan(

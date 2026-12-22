@@ -373,11 +373,11 @@ source_image_parameters = {
     "desi": {
         "url": (
             "http://legacysurvey.org/viewer/fits-cutout/"
-            "?ra={ra}&dec={dec}&layer=dr8&pixscale={pixscale}&bands=r"
+            "?ra={ra}&dec={dec}&layer=ls-dr11&pixscale={pixscale}&bands=r"
         ),
         "npixels": 256,
         "smooth": None,
-        "str": "DESI DR8 R-band",
+        "str": "LS DR11 r-band",
     },
     "dss": {
         "url": (
@@ -1387,7 +1387,7 @@ def fits_image(
         return None
 
     cache = Cache(cache_dir=cache_dir, max_items=cache_max_items)
-    hash_name = f"{center_ra}{center_dec}{imsize}{image_source}"
+    hash_name = f"{center_ra}{center_dec}{imsize}{url}"
     hdu_fn = cache[hash_name]
     if hdu_fn is not None:
         return fits.open(hdu_fn)[0]
