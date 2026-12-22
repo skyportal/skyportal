@@ -49,6 +49,11 @@ const sampleMagSpaceText = `mjd,mag,magerr,limiting_mag,magsys,filter,altdata.me
 58002.,13.1,0.2,18.0,ab,ztfg,43.1
 58003.,12.9,0.3,18.0,ab,ztfg,42.5`;
 
+const sampleRadioText = `mjd,flux,fluxerr,zp,magsys,frequency_ghz,bandwidth_ghz
+58001.,310.,12.,23.9,ab,5.5,2
+58001.,245.,10.,23.9,ab,9,2
+58030.,,9.,23.9,ab,9,2`;
+
 export const HtmlTooltip = withStyles(Tooltip, (theme) => ({
   tooltip: {
     backgroundColor: theme.palette.background.paper,
@@ -168,10 +173,13 @@ const UploadPhotometryForm = () => {
     if (!dataRows.every((row) => row.length === headerLength)) {
       return "Invalid input: All data rows must have the same number of columns as header row";
     }
-    for (const col of ["mjd", "filter", "magsys"]) {
+    for (const col of ["mjd", "magsys"]) {
       if (!header.includes(col)) {
         return `Invalid input: Missing required column: ${col}`;
       }
+    }
+    if (!header.includes("filter") && !header.includes("frequency_ghz")) {
+      return "Invalid input: Missing required column: filter or frequency_ghz";
     }
     if (!header.includes("flux") && !header.includes("mag")) {
       return "Invalid input: Missing required column: one of either mag or flux";
@@ -256,11 +264,12 @@ const UploadPhotometryForm = () => {
       data.instrument_id = currentFormState["instrumentID"];
     }
     csvData.columns.forEach((col: string, idx: number) => {
+      const values = csvData.data.map((row: any) => row[idx] || null);
       if (col.startsWith("altdata.")) {
         const altKey = col.split("altdata.")[1] ?? "";
-        data.altdata[altKey] = csvData.data.map((row: any) => row[idx]);
+        data.altdata[altKey] = values;
       } else {
-        data[col] = csvData.data.map((row: any) => row[idx]);
+        data[col] = values;
       }
     });
     if (selectedGroupIds.length >= 0) {
@@ -451,6 +460,20 @@ const UploadPhotometryForm = () => {
                       Load sample mag-space data
                     </Button>
                   </Box>
+                  <Box
+                    component="span"
+                    sx={{
+                      ml: 1,
+                    }}
+                  >
+                    <Button
+                      onClick={() => {
+                        setValue("csvData", sampleRadioText);
+                      }}
+                    >
+                      Load sample radio data
+                    </Button>
+                  </Box>
                 </Box>
                 <Box
                   component="span"
@@ -615,6 +638,12 @@ const UploadPhotometryForm = () => {
                           </a>
                           &nbsp;for other allowable fields (note: omit{" "}
                           <code>obj_id</code> here).
+                        </p>
+                        <p>
+                          For radio data, <code>frequency_ghz</code> (central
+                          frequency) can replace <code>filter</code>, with an
+                          optional <code>bandwidth_ghz</code>. Use{" "}
+                          <code>zp=23.9</code> for fluxes in µJy.
                         </p>
                         <p>
                           Other miscellanous metadata can be supplied by
