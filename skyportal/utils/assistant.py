@@ -854,6 +854,13 @@ def offered_run(arguments, service):
         "button, and only the person pressing it starts it: say so, and never say "
         "it is running. Parameters left out take the service's defaults."
     )
+    if "trigger_time" in (service.get("optional_analysis_parameters") or {}) and (
+        "trigger_time" not in (arguments.get("analysis_parameters") or {})
+    ):
+        note += (
+            " trigger_time was left out: it takes the time of the source's "
+            "associated GCN event, if it has one."
+        )
     if is_osg(service):
         note += (
             " Once started it queues an HTCondor job on the OSPool, which takes "

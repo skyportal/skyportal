@@ -15,8 +15,10 @@ import { AssistantAnalysisRun } from "../../ducks/assistant";
 import { useGetGroupsQuery } from "../../ducks/groups";
 import {
   useGetAnalysesQuery,
+  useGetAssociatedGcnsQuery,
   useStartAnalysisMutation,
 } from "../../ducks/source";
+import { utc_to_mjd } from "../../units";
 import { formParameters } from "../analysis/analysisSchema";
 import { cardNoteSx, cardSx, cardTitleSx, pillButtonSx } from "./chatStyles";
 
@@ -59,11 +61,25 @@ const AssistantAnalysisProposal = ({
   const service: any = (services as any[] | undefined)?.find(
     (s) => s.id === run.analysis_service_id,
   );
+  const options = service?.optional_analysis_parameters ?? {};
+  const needsTriggerTime =
+    "trigger_time" in options &&
+    run.analysis_parameters?.["trigger_time"] === undefined;
+  const { data: associatedGcns, isLoading: gcnsLoading } =
+    useGetAssociatedGcnsQuery(
+      onPage && needsTriggerTime ? run.obj_id : skipToken,
+    );
   if (!services) return null;
 
   const label = service?.display_name || service?.name;
-  const options = service?.optional_analysis_parameters ?? {};
-  const chosen = Object.entries(run.analysis_parameters ?? {});
+  const gcn = needsTriggerTime ? associatedGcns?.gcns?.[0] : undefined;
+  const triggerTime = utc_to_mjd(gcn);
+  const chosen = Object.entries(run.analysis_parameters ?? {}).map(
+    ([key, value]) => [key, shown(value)] as const,
+  );
+  if (triggerTime !== null) {
+    chosen.push(["trigger_time", `${triggerTime.toFixed(5)}, from GCN ${gcn}`]);
+  }
   const groupNames = (run.group_ids ?? []).map(
     (id) =>
       groups?.userAccessible?.find((g: any) => g.id === id)?.name ??
@@ -83,7 +99,10 @@ const AssistantAnalysisProposal = ({
         id: run.obj_id,
         analysis_service_id: run.analysis_service_id,
         formData: {
-          analysis_parameters: formParameters(service, run.analysis_parameters),
+          analysis_parameters: formParameters(service, {
+            ...run.analysis_parameters,
+            ...(triggerTime !== null && { trigger_time: triggerTime }),
+          }),
           show_plots: run.show_plots,
           show_parameters: run.show_parameters,
           show_corner: run.show_corner,
@@ -117,7 +136,7 @@ const AssistantAnalysisProposal = ({
           <Box component="ul" sx={{ ...cardNoteSx, m: 0, pl: "1.1rem" }}>
             {chosen.map(([key, value]) => (
               <li key={key}>
-                {options[key]?.title ?? key}: {shown(value)}
+                {options[key]?.title ?? key}: {value}
               </li>
             ))}
           </Box>
@@ -154,7 +173,7 @@ const AssistantAnalysisProposal = ({
           variant="contained"
           disableElevation
           onClick={handleStart}
-          disabled={isLoading}
+          disabled={isLoading || gcnsLoading}
           sx={pillButtonSx}
         >
           Start analysis
