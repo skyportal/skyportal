@@ -124,7 +124,9 @@ class PhotometryPost(BaseModel):
     obj_id: str | list[str]
     mjd: float | list[float]
     instrument_id: int | list[int]
-    filter: str | list[str]
+    filter: str | list[str | None] | None = None
+    frequency_ghz: float | list[float | None] | None = None
+    bandwidth_ghz: float | list[float | None] | None = None
     magsys: str | list[str] = "ab"
     mag: float | list[float | None] | None = None
     magerr: float | list[float | None] | None = None
@@ -307,7 +309,19 @@ class PhotometryFlexibleBody(BaseModel):
         default=None,
         description="The bandpass of the observation(s). Can be given as a "
         "scalar or a 1D list. If a scalar, will be broadcast to all values "
-        "given as lists. Null values not allowed.",
+        "given as lists. Null values only allowed with `frequency_ghz`, which "
+        "then selects the closest radio band of the instrument.",
+    )
+    frequency_ghz: float | list[float | None] | None = Field(
+        default=None,
+        description="Central frequency of a radio observation [GHz], stored in "
+        "`altdata`. Can be given as a scalar or a 1D list. Null values allowed.",
+    )
+    bandwidth_ghz: float | list[float | None] | None = Field(
+        default=None,
+        description="Bandwidth of a radio observation [GHz], stored in "
+        "`altdata`. Needs `frequency_ghz`. Can be given as a scalar or a 1D "
+        "list. Null values allowed.",
     )
     magsys: str | list[str | None] | None = Field(
         default=None,
