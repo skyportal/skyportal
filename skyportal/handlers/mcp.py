@@ -1235,11 +1235,21 @@ async def analyze_solar_system_photometry(handler, args):
 
 @tool(
     "list_analysis_services",
-    "List the AnalysisServices that can be run on a source: light-curve fitters "
-    "(e.g. Fiesta, Redback, MOSFiT), the PyGRB GW targeted search, and spectral "
-    "classifiers (NGSF, SNID-SAGE). Returns each service's id, name, analysis type "
-    "and required input data types; use the id with run_analysis, or with "
-    "get_sources' analysisServiceIds to find the sources a service has run on.",
+    "List the analysis services you can run on a source, such as light-curve "
+    "fitters (Fiesta, Redback, MOSFiT, FLEET, FLARE), spectral classifiers (NGSF, "
+    "SNID-SAGE, ASTRANet), period finding, the PyGRB GW search and Roman WFI "
+    "prism/grism extraction; which ones exist differs between instances. Each "
+    "comes with its id, name, description, analysis_type, input_data_types (the "
+    "source data it needs) and optional_analysis_parameters, the parameters "
+    "run_analysis takes: a key with a list takes one of the listed values, the "
+    "first being the default, so a one-value list such as wrapper is fixed; a key "
+    "with an object takes a value of its type (number, string, boolean), with its "
+    "default, title and description when it has them. A service whose name ends "
+    "in _OSG queues an HTCondor job on the OSPool (Open Science Pool), shared "
+    "compute where a run waits and runs for minutes to hours. timeout is how many "
+    "seconds SkyPortal waits for a result before marking the run timed_out. Use "
+    "the id with run_analysis, or with get_sources' analysisServiceIds to find "
+    "the sources a service has run on.",
     {},
 )
 async def list_analysis_services(handler, args):
@@ -1249,8 +1259,11 @@ async def list_analysis_services(handler, args):
 @tool(
     "get_analyses",
     "List the analyses that have run on a source, with their status, service, "
-    "parameters and (when available) the fit/classification headline. Use "
-    "get_analysis for the full result of one.",
+    "parameters and (when available) the fit/classification headline. status is "
+    "queued (not yet sent to the service), pending (the service has it; for an "
+    "_OSG service that covers waiting in the OSPool queue and running), "
+    "completed, failure (status_message says why, e.g. no data the service can "
+    "use), timed_out or cancelled. Use get_analysis for the full result of one.",
     {"obj_id": _prop("string", "Source ID.")},
     required=("obj_id",),
     passthrough="GET /api/obj/analysis",
@@ -1378,11 +1391,21 @@ async def get_tns_classification_reports(handler, args):
 
 @tool(
     "run_analysis",
-    "Trigger an AnalysisService run on a source: a Fiesta/Redback/MOSFiT light-curve "
-    "fit, a PyGRB search, or an NGSF/SNID-SAGE spectral classification. WRITE: this "
-    "queues a real job. show_plots and show_parameters default to true so the "
-    "result's plots and the fit overlay are visible on the source page (the API "
-    "default is false, which hides them).",
+    "Run an analysis service (from list_analysis_services) on a source, e.g. a "
+    "light-curve fit, a spectral classification, a period search or a Roman "
+    "prism/grism extraction. WRITE: this queues a real job, and an _OSG service "
+    "spends shared OSPool compute. analysis_parameters takes only keys of the "
+    "service's optional_analysis_parameters, each one of its listed values or of "
+    "its declared type; keys left out take the service's defaults. Leave resource "
+    "settings (request_memory, request_cpus, request_gpus, max_runtime_seconds, "
+    "singularity_image) at their defaults unless asked. The run starts queued, is "
+    "pending while the service works on it and ends completed, failure or "
+    "timed_out; follow it with get_analyses. A completed run's plots, fitted "
+    "parameters and outputs (template matches, a period, Roman spectra per visit) "
+    "are on the source page under Analyses, and some services also add "
+    "classifications or annotations to the source. show_plots and "
+    "show_parameters default to true so the result's plots and the fit overlay "
+    "are visible on the source page (the API default is false, which hides them).",
     {
         "obj_id": _prop("string", "Source ID."),
         "analysis_service_id": _prop(
@@ -1390,8 +1413,8 @@ async def get_tns_classification_reports(handler, args):
         ),
         "analysis_parameters": _prop(
             "object",
-            'Service-specific params, e.g. {"source": "arnett"} or {"wrapper": '
-            '"snid"}; only keys the service\'s dropdown allows are valid.',
+            "Service-specific params from its optional_analysis_parameters, e.g. "
+            '{"source": "ArnettModel"} or {"elements": "PRISM"}.',
         ),
         "group_ids": _GROUP_IDS,
         "show_plots": _prop(
