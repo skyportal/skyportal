@@ -366,13 +366,23 @@ class CampaignDecisionHandler(BaseHandler):
                         "Campaign must be active to simulate execution", status=409
                     )
                 step = await session.scalar(
-                    sa.select(CampaignStep).where(
+                    sa.select(CampaignStep)
+                    .where(
                         CampaignStep.campaign_id == campaign.id,
                         CampaignStep.key == body.step,
                     )
+                    .options(selectinload(CampaignStep.request))
                 )
                 if step is None or step.state not in {"planned", "queued"}:
                     return self.error("A planned or queued rehearsal step is required")
+                if not is_dry_run(campaign) and (
+                    step.state == "queued"
+                    or (step.request and step.request.status in SUBMITTED)
+                ):
+                    return self.error(
+                        "This step is in the facility queue: stop the campaign or confirm the real execution",
+                        status=409,
+                    )
                 if body.outcome == "observed":
                     step.state = "observed"
                     step.message = "Simulated execution recorded during rehearsal"

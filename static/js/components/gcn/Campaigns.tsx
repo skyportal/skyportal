@@ -108,7 +108,8 @@ const Campaigns = ({ eventId }: { eventId: number }) => {
                   campaign.mode === "rehearsal" &&
                   campaign.state === "active" &&
                   !campaign.stopped_at &&
-                  ["planned", "queued"].includes(step.state) && (
+                  (step.state === "planned" ||
+                    (campaign.dry_run && step.state === "queued")) && (
                     <Stack direction="row" spacing={1}>
                       <Button
                         size="small"
