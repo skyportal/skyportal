@@ -29899,6 +29899,7 @@ export interface components {
             event_id: number;
             localization_id?: number | null;
             trigger_type: string;
+            mode?: string;
             activation: {
                 [key: string]: unknown;
             };
@@ -29935,6 +29936,7 @@ export interface components {
             event_id: number;
             localization_id?: number | null;
             trigger_type: string;
+            mode?: string;
             activation: {
                 [key: string]: unknown;
             };
@@ -29963,6 +29965,7 @@ export interface components {
             readonly group?: components["schemas"]["Group"];
             group_id: number;
             trigger_type: string;
+            mode?: string;
             version: number;
             enabled: boolean;
             definition: {
@@ -29987,6 +29990,7 @@ export interface components {
             readonly group?: components["schemas"]["Group"];
             group_id: number;
             trigger_type: string;
+            mode?: string;
             version: number;
             enabled: boolean;
             definition: {
@@ -52285,6 +52289,17 @@ export interface components {
              * @constant
              */
             trigger_type: "gw";
+            /**
+             * Mode
+             * @default production
+             * @enum {string}
+             */
+            mode: "production" | "rehearsal";
+            /**
+             * Dry Run
+             * @default null
+             */
+            dry_run: boolean | null;
             criteria?: components["schemas"]["GwTriggerCriteria"];
             /** Broker Filter Ids */
             broker_filter_ids?: number[];
@@ -52297,7 +52312,7 @@ export interface components {
              * Action
              * @enum {string}
              */
-            action: "approve" | "stop" | "confirm_execution";
+            action: "approve" | "stop" | "confirm_execution" | "simulate_execution";
             /**
              * Step
              * @default null
@@ -52305,6 +52320,12 @@ export interface components {
             step: string | null;
             /** Observation Ids */
             observation_ids?: number[];
+            /**
+             * Outcome
+             * @default observed
+             * @enum {string}
+             */
+            outcome: "observed" | "failed";
         };
         /**
          * GcnAssociationRuleBody

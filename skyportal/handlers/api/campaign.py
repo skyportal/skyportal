@@ -19,7 +19,13 @@ from ...models import (
     Group,
     Instrument,
 )
-from ...utils.campaign import MANAGE, SUBMITTED, observation_evidence, plan_payload
+from ...utils.campaign import (
+    MANAGE,
+    SUBMITTED,
+    is_dry_run,
+    observation_evidence,
+    plan_payload,
+)
 from ...utils.campaign_counterpart import broker_counterpart
 from ...utils.campaign_rules import (
     TERMINAL_STEPS,
@@ -50,7 +56,11 @@ class CampaignPlanHandler(BaseHandler):
             plans = await session.scalars(
                 CampaignPlan.select(session.user_or_token)
                 .where(CampaignPlan.group_id == int(group_id))
-                .order_by(CampaignPlan.trigger_type, CampaignPlan.version.desc())
+                .order_by(
+                    CampaignPlan.trigger_type,
+                    CampaignPlan.mode,
+                    CampaignPlan.version.desc(),
+                )
             )
             return self.success(data=plans.unique().all())
 
@@ -132,8 +142,12 @@ class CampaignPlanHandler(BaseHandler):
                     return self.error(
                         f"{step.key} needs a facility that generates observation plans"
                     )
-                if step.auto_send and not (
-                    api.implements().get("send") and api.implements().get("remove")
+                if (
+                    step.auto_send
+                    and not (body.mode == "rehearsal" and body.dry_run)
+                    and not (
+                        api.implements().get("send") and api.implements().get("remove")
+                    )
                 ):
                     return self.error(
                         f"{step.key} needs a facility that supports sending and removing plans"
@@ -169,12 +183,14 @@ class CampaignPlanHandler(BaseHandler):
                 sa.select(sa.func.max(CampaignPlan.version)).where(
                     CampaignPlan.group_id == group.id,
                     CampaignPlan.trigger_type == body.trigger_type,
+                    CampaignPlan.mode == body.mode,
                 )
             )
             plan = CampaignPlan(
                 group_id=group.id,
                 enabled=body.enabled,
                 trigger_type=body.trigger_type,
+                mode=body.mode,
                 version=(latest_version or 0) + 1,
                 definition=body.model_dump(mode="json"),
             )
@@ -222,6 +238,7 @@ class CampaignHandler(BaseHandler):
                     {
                         **campaign.to_dict(),
                         "plan_version": campaign.plan.version,
+                        "dry_run": is_dry_run(campaign),
                         "can_manage": campaign.group_id in admin_groups,
                         "steps": [
                             {
@@ -241,9 +258,9 @@ class CampaignHandler(BaseHandler):
                                         "check_observability",
                                     )
                                 },
-                                "request_status": step.request.status
-                                if step.request
-                                else None,
+                                "request_status": (
+                                    step.request.status if step.request else None
+                                ),
                             }
                             for step, settings in zip(
                                 campaign.steps,
@@ -338,6 +355,53 @@ class CampaignDecisionHandler(BaseHandler):
                 campaign.stopped_by_id = user_id
                 campaign.stopped_at = now
                 campaign.stop_reason = "Stopped by an operator"
+            elif body.action == "simulate_execution":
+                if campaign.mode != "rehearsal":
+                    return self.error(
+                        "Execution simulation is only permitted for rehearsal campaigns",
+                        status=400,
+                    )
+                if campaign.state != "active" or campaign.stopped_at:
+                    return self.error(
+                        "Campaign must be active to simulate execution", status=409
+                    )
+                step = await session.scalar(
+                    sa.select(CampaignStep)
+                    .where(
+                        CampaignStep.campaign_id == campaign.id,
+                        CampaignStep.key == body.step,
+                    )
+                    .options(selectinload(CampaignStep.request))
+                )
+                if step is None or step.state not in {"planned", "queued"}:
+                    return self.error("A planned or queued rehearsal step is required")
+                if not is_dry_run(campaign) and (
+                    step.state == "queued"
+                    or (step.request and step.request.status in SUBMITTED)
+                ):
+                    return self.error(
+                        "This step is in the facility queue: stop the campaign or confirm the real execution",
+                        status=409,
+                    )
+                if body.outcome == "observed":
+                    step.state = "observed"
+                    step.message = "Simulated execution recorded during rehearsal"
+                    step.evidence = {
+                        "observations": [],
+                        "source": "rehearsal",
+                        "simulated_by_id": user_id,
+                        "simulated_at": now.isoformat(),
+                    }
+                else:
+                    step.state = "failed"
+                    step.message = "Simulated failure recorded during rehearsal"
+                    step.evidence = {
+                        "observations": [],
+                        "source": "rehearsal",
+                        "outcome": "failed",
+                        "simulated_by_id": user_id,
+                        "simulated_at": now.isoformat(),
+                    }
             else:
                 step = await session.scalar(
                     sa.select(CampaignStep)
