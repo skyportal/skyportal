@@ -1,7 +1,7 @@
 """ASKAP 855, 887, 1367 and 1655 MHz bandpasses
 
 Revision ID: e3b7d15a9c42
-Revises: b7e4c2a9f310
+Revises: 6a151d778d9c
 Create Date: 2026-12-22 21:00:00.000000
 
 """
@@ -9,7 +9,7 @@ Create Date: 2026-12-22 21:00:00.000000
 from alembic import op
 
 revision = "e3b7d15a9c42"
-down_revision = "b7e4c2a9f310"
+down_revision = "6a151d778d9c"
 branch_labels = None
 depends_on = None
 
