@@ -845,6 +845,7 @@ async def get_source(
             ObjTag.select(user)
             .options(
                 selectinload(ObjTag.objtagoption),
+                selectinload(ObjTag.author),
                 selectinload(ObjTag.groups),
             )
             .where(ObjTag.obj_id.in_(aggregated_obj_ids))
