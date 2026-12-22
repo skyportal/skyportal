@@ -50047,12 +50047,6 @@ export interface components {
              */
             redshift_type: "spectroscopic" | "photometric" | null;
             /**
-             * Redshift History
-             * @description Record of who set which redshift values and when.
-             * @default null
-             */
-            redshift_history: unknown;
-            /**
              * Host Id
              * @description The ID of the Galaxy to which this Obj is associated.
              * @default null
@@ -50064,12 +50058,6 @@ export interface components {
              * @default null
              */
             summary: string | null;
-            /**
-             * Summary History
-             * @description Record of the summaries generated and written about this obj
-             * @default null
-             */
-            summary_history: unknown;
             /**
              * Altdata
              * @description Misc. alternative metadata stored in JSON format, e.g. `{'gaia': {'info': {'Teff': 5780}}}`
@@ -57176,12 +57164,6 @@ export interface components {
              */
             redshift_type: "spectroscopic" | "photometric" | null;
             /**
-             * Redshift History
-             * @description Record of who set which redshift values and when.
-             * @default null
-             */
-            redshift_history: unknown;
-            /**
              * Host Id
              * @description The ID of the Galaxy to which this Obj is associated.
              * @default null
@@ -57193,12 +57175,6 @@ export interface components {
              * @default null
              */
             summary: string | null;
-            /**
-             * Summary History
-             * @description Record of the summaries generated and written about this obj
-             * @default null
-             */
-            summary_history: unknown;
             /**
              * Altdata
              * @description Misc. alternative metadata stored in JSON format, e.g. `{'gaia': {'info': {'Teff': 5780}}}`
@@ -57402,12 +57378,6 @@ export interface components {
              */
             redshift_type: "spectroscopic" | "photometric" | null;
             /**
-             * Redshift History
-             * @description Record of who set which redshift values and when.
-             * @default null
-             */
-            redshift_history: unknown;
-            /**
              * Host Id
              * @description The ID of the Galaxy to which this Obj is associated.
              * @default null
@@ -57419,12 +57389,6 @@ export interface components {
              * @default null
              */
             summary: string | null;
-            /**
-             * Summary History
-             * @description Record of the summaries generated and written about this obj
-             * @default null
-             */
-            summary_history: unknown;
             /**
              * Altdata
              * @description Misc. alternative metadata stored in JSON format, e.g. `{'gaia': {'info': {'Teff': 5780}}}`
