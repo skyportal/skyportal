@@ -42,6 +42,7 @@ import AddSurveyEfficiencyObservationPlanPage from "../survey_efficiency/AddSurv
 import AddRunFromObservationPlanPage from "./AddRunFromObservationPlanPage";
 import ObservationPlanGlobe from "./ObservationPlanGlobe";
 import ObservationPlanSummaryStatistics from "./ObservationPlanSummaryStatistics";
+import { PLANNED_STATUSES, QUEUED_STATUSES } from "./planStatuses";
 import {
   useGetInstrumentObsplanFormsQuery,
   useGetInstrumentsQuery,
@@ -53,14 +54,13 @@ dayjs.extend(utc);
 const STATUS_COLORS: Record<string, "success" | "warning" | "primary"> = {
   complete: "success",
   "submitted to telescope queue": "warning",
+  "submitted to telescope queue (rehearsal)": "warning",
   running: "primary",
 };
 
 const statusColor = (status: string) =>
   STATUS_COLORS[status] ??
   (/^(failed|rejected)/.test(status) ? "error" : "default");
-
-const PLANNED_STATUSES = ["complete", "submitted to telescope queue"];
 
 const actionsSx = {
   display: "flex",
@@ -358,7 +358,7 @@ const ObservationPlanRequestLists = ({
         return <CircularProgress size={20} />;
       if (
         observationplanRequest?.observation_plans?.length &&
-        ["complete", "submitted to telescope queue"].includes(
+        PLANNED_STATUSES.includes(
           observationplanRequest?.observation_plans[0]?.status,
         ) &&
         observationplanRequest?.observation_plans[0]?.statistics?.length &&
@@ -383,8 +383,7 @@ const ObservationPlanRequestLists = ({
             </Button>
           )}
           {implementsRemove &&
-            observationplanRequest.status ===
-              "submitted to telescope queue" && (
+            QUEUED_STATUSES.includes(observationplanRequest.status) && (
               <Button
                 onClick={() => handleRemove(observationplanRequest.id)}
                 size="small"
