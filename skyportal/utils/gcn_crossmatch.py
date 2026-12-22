@@ -2280,6 +2280,7 @@ def with_event_region(session, user, params):
     the same region the crossmatch sends.
 
     `credible_level` is a percentage and defaults to the crossmatch's own.
+    `event_region` in the result says which localization the region came from.
     """
     from skyportal.utils.crossmatch import localization_moc, moc_ascii
 
@@ -2313,4 +2314,9 @@ def with_event_region(session, user, params):
     if moc is None:
         raise ValueError(f"Event {dateobs} has a localization with no skymap.")
     params["moc_ascii"] = moc_ascii(moc)
+    params["event_region"] = {
+        "localization_id": localization.id,
+        "localization_name": localization.localization_name,
+        "credible_level": level,
+    }
     return params
