@@ -48,7 +48,7 @@ from ..utils.app import app_worker_urls, get_app_base_url
 from ..utils.broker_alerts import summarize_alerts
 from ..utils.gcn_circulars import compute_localization_offset
 from ..utils.paper_corner import valency_search_enabled
-from ..utils.photometry import is_forced_photometry
+from ..utils.photometry import TOO_FEW_DETECTIONS, is_forced_photometry
 from ..utils.publication_review import filter_records_as_of, parse_as_of_cutoff
 from .api.roles import ADMIN_ACL_IDS
 from .base import BaseHandler
@@ -1071,7 +1071,7 @@ async def analyze_light_curve(handler, args):
         else:
             bands[name] = band
     if not bands:
-        raise ToolError(f"Fewer than two detections in any requested band for {obj_id}")
+        raise ToolError(f"{TOO_FEW_DETECTIONS} in any requested band for {obj_id}")
     return {
         "obj_id": obj_id,
         "magsys": magsys,

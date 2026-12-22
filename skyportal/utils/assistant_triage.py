@@ -403,8 +403,10 @@ def _classification_facts(flare):
 
 
 def _light_curve_facts(light_curve):
+    if light_curve is None:
+        return ["Light curve: unavailable."]
     facts = []
-    for name, band in ((light_curve or {}).get("bands") or {}).items():
+    for name, band in light_curve["bands"].items():
         first, peak, last = (
             band["first_detection"],
             band["peak"],
@@ -435,7 +437,9 @@ def _light_curve_facts(light_curve):
                 f"before the first detection (limit {limit['limiting_mag']:.2f} mag)"
             )
         facts.append(line + ".")
-    return facts or ["Light curve: unavailable."]
+    return facts or [
+        "Light curve: at most one detection per band, so no rise or decline is measured."
+    ]
 
 
 def _host_facts(flare, source, catalogs, peak_mag):
