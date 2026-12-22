@@ -4,7 +4,7 @@ Stores the footprint of every L2 imaging, prism and grism exposure at MAST in
 roman_pointings, so /api/sources/<obj_id>/roman_coverage can say which
 exposures cover a source without asking MAST. Each pass stores the exposures
 of the last look_back_days, since MAST publishes them days to weeks after they
-are taken; an empty table is first filled from backfill_start_mjd.
+are taken; an element with none stored is first filled from backfill_start_mjd.
 
     python services/roman_pointings/roman_pointings.py --backfill [--since MJD]
 
@@ -93,9 +93,11 @@ def ingest(settings, start_mjd, end_mjd, fetch=rc.fetch_pointings):
     return changed, failures
 
 
-def is_empty():
+def missing_elements(elements):
+    """The elements with no stored pointing, which still need their backfill."""
     with new_session() as session:
-        return session.scalar(sa.select(RomanPointing.id).limit(1)) is None
+        stored = set(session.scalars(sa.select(RomanPointing.element).distinct()))
+    return [element for element in elements if element not in stored]
 
 
 def poll_once(settings, backfill=False, fetch=rc.fetch_pointings, now_mjd=None):
@@ -119,13 +121,14 @@ def poll_once(settings, backfill=False, fetch=rc.fetch_pointings, now_mjd=None):
 def service(*args, **kwargs):
     settings = load_settings(cfg)
     log(f"Storing Roman WFI pointings from MAST every {settings['interval']}s")
-    # A backfill that lost an element is repeated, else the gap would stay.
-    backfill = is_empty()
     while True:
         session_context_id.set(uuid.uuid4().hex)
         try:
-            failures = poll_once(settings, backfill=backfill)
-            backfill = backfill and failures > 0
+            missing = missing_elements(settings["elements"])
+            stored = [e for e in settings["elements"] if e not in missing]
+            for elements, backfill in ((missing, True), (stored, False)):
+                if elements:
+                    poll_once({**settings, "elements": elements}, backfill=backfill)
         except Exception as e:
             log(f"Error storing Roman pointings: {e}")
         time.sleep(settings["interval"])

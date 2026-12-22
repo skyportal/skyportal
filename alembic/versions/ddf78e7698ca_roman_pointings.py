@@ -1,7 +1,7 @@
 """roman pointings
 
 Revision ID: ddf78e7698ca
-Revises: d5a2008c9117
+Revises: e3b7d15a9c42
 Create Date: 2026-12-20
 
 """
@@ -12,7 +12,7 @@ from sqlalchemy.dialects.postgresql import JSONB
 from alembic import op
 
 revision = "ddf78e7698ca"
-down_revision = "d5a2008c9117"
+down_revision = "e3b7d15a9c42"
 branch_labels = None
 depends_on = None
 
