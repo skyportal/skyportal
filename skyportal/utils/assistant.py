@@ -455,6 +455,10 @@ def _reparsed(text):
         return text
 
 
+# Leaves room for the versions and their validations beside the pipeline.
+PIPELINE_BUDGET = 15000
+
+
 def lift_active_pipeline(text):
     try:
         record = json.loads(text)
@@ -464,7 +468,10 @@ def lift_active_pipeline(text):
         return text
     for version in record.get("fv") or []:
         if version.get("fid") == record["active_fid"] and "pipeline" in version:
-            record["active_pipeline"] = _reparsed(version.pop("pipeline"))
+            pipeline = version.pop("pipeline")
+            if not isinstance(pipeline, str):
+                pipeline = json.dumps(pipeline, default=str)
+            record["active_pipeline"] = _reparsed(condense(pipeline, PIPELINE_BUDGET))
             return json.dumps(record, default=str)
     return text
 

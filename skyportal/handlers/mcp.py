@@ -2751,10 +2751,35 @@ async def attach_filter_to_broker(handler, args):
     )
 
 
+DETAILED_VERSIONS = 10
+SHOWN_ACTIVATIONS = 3
+
+
+def _version_history(record, boom):
+    """The versions newest first, the recent ones with their author's comment and
+    the broker's verdict, and the dates of the older ones by fid."""
+    notes, verdicts = boom.get("versions") or {}, boom.get("validations") or {}
+    active = record.get("active_fid")
+    recent, older = [], {}
+    for version in reversed(record["fv"]):
+        fid = version.get("fid")
+        if len(recent) >= DETAILED_VERSIONS and fid != active:
+            older[fid] = version.get("created_at")
+            continue
+        row = {**version, **(notes.get(fid) or {}), "validation": verdicts.get(fid)}
+        if fid != active:
+            row.pop("pipeline", None)
+        recent.append({key: value for key, value in row.items() if value is not None})
+    return recent, older
+
+
 @tool(
     "get_broker_filter",
-    "Retrieve a broker filter: its versions (fid, changelog), the pipeline of "
-    "the active one, and its auto-save settings. Compare an older version with "
+    "Retrieve a broker filter: its versions, newest first, each with its author, "
+    "comment and validation (whether the broker passed it, and the message that "
+    "says why not), the pipeline of the active one, its last activations and its "
+    "auto-save settings. Read a version's validation before explaining why it "
+    "failed. older_versions gives only dates, by fid. Compare two versions with "
     "diff_broker_filter_versions. Omit filter_id to list the broker's filters.",
     {
         "broker_id": _prop("integer", "Broker ID."),
@@ -2770,14 +2795,7 @@ async def get_broker_filter(handler, args):
         path += f"/{filter_id}"
     record = await handler.api("GET", path, query=args)
     if filter_id is not None and isinstance(record, dict):
-        # Every pipeline at once outgrows the result budget, which then drops them all.
         active = record.get("active_fid")
-        fids = []
-        for version in record.get("fv") or []:
-            if isinstance(version, dict):
-                fids.append(version.get("fid"))
-                if version.get("fid") != active:
-                    version.pop("pipeline", None)
         record["filters"] = [
             version
             for version in record.get("filters") or []
@@ -2789,15 +2807,12 @@ async def get_broker_filter(handler, args):
             altdata.pop("autoSave", None)
             altdata.pop("filters", None)
             boom = altdata.get("boom")
-            if (
-                isinstance(boom, dict)
-                and isinstance(boom.get("versions"), dict)
-                and active in fids
-            ):
-                kept = set(fids[fids.index(active) :])
-                boom["versions"] = {
-                    fid: note for fid, note in boom["versions"].items() if fid in kept
-                }
+            if isinstance(boom, dict) and record.get("fv"):
+                # Every pipeline at once outgrows what an answer can read.
+                record["fv"], record["older_versions"] = _version_history(record, boom)
+                record["activations"] = boom.get("activations", [])[-SHOWN_ACTIVATIONS:]
+                for key in ("versions", "validations", "activations"):
+                    boom.pop(key, None)
         broker = await handler.api("GET", f"/api/brokers/{broker_id}")
         record["broker"] = {
             "name": broker.get("name"),
@@ -2809,8 +2824,9 @@ async def get_broker_filter(handler, args):
 @tool(
     "diff_broker_filter_versions",
     "Compare two versions of a broker filter and return a unified diff of their "
-    "pipelines. Defaults to the two most recent versions, which is what shows "
-    "why a filter that used to pass alerts stopped.",
+    "pipelines, with the broker's validation of each. Defaults to the two most "
+    "recent versions, which is what shows why a filter that used to pass alerts "
+    "stopped.",
     {
         "broker_id": _prop("integer", "Broker ID."),
         "filter_id": _prop("integer", "Filter ID."),
@@ -2844,6 +2860,8 @@ async def diff_broker_filter_versions(handler, args):
                 return [pipeline]
         return json.dumps(pipeline, indent=2, sort_keys=True).splitlines()
 
+    boom = (record.get("altdata") or {}).get("boom") or {}
+    verdicts = boom.get("validations") or {}
     diff = list(
         difflib.unified_diff(
             lines(from_fid),
@@ -2856,6 +2874,7 @@ async def diff_broker_filter_versions(handler, args):
     return {
         "from_fid": from_fid,
         "to_fid": to_fid,
+        "validation": {fid: verdicts.get(fid) for fid in (from_fid, to_fid)},
         "changed": bool(diff),
         "diff": "\n".join(diff),
     }
