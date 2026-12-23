@@ -1,4 +1,9 @@
-import { decomposeColor, hslToRgb, useTheme } from "@mui/material/styles";
+import {
+  alpha,
+  decomposeColor,
+  hslToRgb,
+  useTheme,
+} from "@mui/material/styles";
 import { useGetProfileQuery, useIsReadOnly } from "../../ducks/profile";
 import { useEffect, useMemo, useRef, useState } from "react";
 
@@ -1996,8 +2001,12 @@ const PhotometryPlot = ({
     }
   }, [profile]);
 
-  const hasCutouts = [obj_id, ...(selectedDuplicates || [])].some((id) =>
-    photometry?.[id]?.some((point: any) => point.altdata?.candid),
+  const cutoutCount = useMemo(
+    () =>
+      [obj_id, ...(selectedDuplicates || [])]
+        .flatMap((id) => photometry?.[id] || [])
+        .filter((point: any) => point.altdata?.candid).length,
+    [photometry, obj_id, selectedDuplicates],
   );
 
   useEffect(() => {
@@ -2030,7 +2039,7 @@ const PhotometryPlot = ({
         );
       }
 
-      if (showOnlyWithCutouts && hasCutouts) {
+      if (showOnlyWithCutouts && cutoutCount > 0) {
         photometryFiltered = photometryFiltered.filter(
           (point) => point.altdata?.candid,
         );
@@ -2130,7 +2139,7 @@ const PhotometryPlot = ({
     fluxUnit,
     showOnlyValidated,
     showOnlyWithCutouts,
-    hasCutouts,
+    cutoutCount,
     timeBinMinutes,
     shownModelFits,
     showLowSignificance,
@@ -2458,6 +2467,8 @@ const PhotometryPlot = ({
       (bandGroups[bandGroup(trace.filter)] ??= []).push(trace);
     }
   });
+  const showBands =
+    isLightCurveTab && (Object.keys(bandGroups).length > 1 || cutoutCount > 0);
   const isTraceShown = (trace: any) =>
     trace.visible === true || trace.visible === undefined;
   const toggleBandGroup = (traces: any[]) => {
@@ -2529,112 +2540,117 @@ const PhotometryPlot = ({
           mode={mode}
         />
       )}
-      {isLightCurveTab &&
-        (Object.keys(bandGroups).length > 1 || hasCutouts) && (
-          <Box
-            sx={{
-              display: "flex",
-              flexWrap: "wrap",
-              alignItems: "center",
-              gap: 1,
-              px: 2,
-              pt: 1.5,
-            }}
-          >
-            <Typography className={classes.controlLabel} sx={{ mr: 0.5 }}>
-              Bands
-            </Typography>
-            {Object.entries(bandGroups)
-              .sort(
-                ([a], [b]) =>
-                  BAND_GROUP_ORDER.indexOf(a) - BAND_GROUP_ORDER.indexOf(b),
-              )
-              .map(([group, traces]) => {
-                const shown = traces.some(isTraceShown);
-                const colors = [
-                  ...new Set(
-                    traces.map((trace: any) =>
-                      rgba(filter2color?.[trace.filter] || [0, 0, 0], 1),
-                    ),
+      {showBands && (
+        <Box
+          sx={{
+            display: "flex",
+            flexWrap: "wrap",
+            alignItems: "center",
+            gap: 1,
+            px: 2,
+            pt: 1.5,
+          }}
+        >
+          <Typography className={classes.controlLabel} sx={{ mr: 0.5 }}>
+            Bands
+          </Typography>
+          {Object.entries(bandGroups)
+            .sort(
+              ([a], [b]) =>
+                BAND_GROUP_ORDER.indexOf(a) - BAND_GROUP_ORDER.indexOf(b),
+            )
+            .map(([group, traces]) => {
+              const shown = traces.some(isTraceShown);
+              const colors = [
+                ...new Set(
+                  traces.map((trace: any) =>
+                    rgba(filter2color?.[trace.filter] || [0, 0, 0], 1),
                   ),
-                ];
-                return (
-                  <Tooltip
-                    key={group}
-                    title="Double-click to show only this band"
-                    enterDelay={600}
-                  >
-                    <Chip
-                      size="small"
-                      variant="outlined"
-                      clickable
-                      label={
-                        <>
-                          {colors.map((color) => (
-                            <Box
-                              key={color}
-                              component="span"
-                              sx={{
-                                width: 10,
-                                height: 10,
-                                borderRadius: "50%",
-                                bgcolor: color,
-                                opacity: shown ? 1 : 0.3,
-                              }}
-                            />
-                          ))}
-                          <Box component="span" sx={{ ml: 0.25 }}>
-                            {group}
-                          </Box>
-                        </>
-                      }
-                      onClick={(e) => {
-                        if (e.detail === 2) isolateBandGroup(traces);
-                        else if (e.detail < 2) toggleBandGroup(traces);
-                      }}
-                      sx={{
-                        height: 28,
-                        fontWeight: 600,
-                        fontSize: "0.875rem",
-                        bgcolor: shown ? "background.paper" : "transparent",
-                        color: shown ? "text.primary" : "text.disabled",
-                        borderColor: "divider",
-                        borderStyle: shown ? "solid" : "dashed",
-                        boxShadow: shown
-                          ? "0 1px 2px rgba(0, 0, 0, 0.08)"
-                          : "none",
-                        transition: "all 0.15s",
-                        "&:hover": { borderColor: "primary.main" },
-                        "& .MuiChip-label": {
-                          display: "flex",
-                          alignItems: "center",
-                          gap: 0.5,
-                          px: 1.25,
-                        },
-                      }}
-                    />
-                  </Tooltip>
-                );
-              })}
-            {hasCutouts && (
-              <FormControlLabel
-                control={
-                  <Checkbox
+                ),
+              ];
+              return (
+                <Tooltip
+                  key={group}
+                  title="Double-click to show only this band"
+                  enterDelay={600}
+                >
+                  <Chip
                     size="small"
-                    checked={showOnlyWithCutouts}
-                    onChange={() =>
-                      setShowOnlyWithCutouts(!showOnlyWithCutouts)
+                    variant="outlined"
+                    clickable
+                    label={
+                      <>
+                        {colors.map((color) => (
+                          <Box
+                            key={color}
+                            component="span"
+                            sx={{
+                              width: 10,
+                              height: 10,
+                              borderRadius: "50%",
+                              bgcolor: color,
+                              opacity: shown ? 1 : 0.3,
+                            }}
+                          />
+                        ))}
+                        <Box component="span" sx={{ ml: 0.25 }}>
+                          {group}
+                        </Box>
+                      </>
                     }
-                    sx={{ p: 0.5 }}
+                    onClick={(e) => {
+                      if (e.detail === 2) isolateBandGroup(traces);
+                      else if (e.detail < 2) toggleBandGroup(traces);
+                    }}
+                    sx={{
+                      height: 28,
+                      fontWeight: 600,
+                      fontSize: "0.875rem",
+                      bgcolor: shown ? "background.paper" : "transparent",
+                      color: shown ? "text.primary" : "text.disabled",
+                      borderColor: "divider",
+                      borderStyle: shown ? "solid" : "dashed",
+                      boxShadow: shown
+                        ? "0 1px 2px rgba(0, 0, 0, 0.08)"
+                        : "none",
+                      transition: "all 0.15s",
+                      "&:hover": { borderColor: "primary.main" },
+                      "& .MuiChip-label": {
+                        display: "flex",
+                        alignItems: "center",
+                        gap: 0.5,
+                        px: 1.25,
+                      },
+                    }}
                   />
-                }
-                label="Only points with cutouts"
-                slotProps={{ typography: { sx: { fontSize: "0.875rem" } } }}
-                sx={{ ml: { xs: -0.5, sm: "auto" }, mr: 0 }}
-              />
-            )}
-          </Box>
-        )}
+                </Tooltip>
+              );
+            })}
+          {cutoutCount > 0 && (
+            <Chip
+              size="small"
+              variant="outlined"
+              color={showOnlyWithCutouts ? "primary" : "default"}
+              aria-pressed={showOnlyWithCutouts}
+              label={
+                <>
+                  Only points with cutouts <strong>{cutoutCount}</strong>
+                </>
+              }
+              onClick={() => setShowOnlyWithCutouts(!showOnlyWithCutouts)}
+              sx={(theme) => ({
+                height: 28,
+                ml: { sm: "auto" },
+                fontSize: "0.875rem",
+                "& .MuiChip-label": { px: 1.25 },
+                ...(showOnlyWithCutouts
+                  ? { bgcolor: alpha(theme.palette.primary.main, 0.12) }
+                  : { borderColor: "divider" }),
+              })}
+            />
+          )}
+        </Box>
+      )}
 
       <div
         style={{
