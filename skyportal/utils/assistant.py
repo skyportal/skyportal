@@ -447,6 +447,9 @@ def post_to_assistant(cfg, message_id):
 
 # Below this a per-item share carries nothing worth reading.
 MIN_ITEM_SHARE = 300
+# What the wrapper and note around a shortened list take.
+LIST_NOTE_ROOM = 150
+MAX_DROPPED_NAMES = 5
 
 
 def _reparsed(text):
@@ -478,6 +481,12 @@ def lift_active_pipeline(text):
     return text
 
 
+def _without_empty(item):
+    if not isinstance(item, dict):
+        return item
+    return {k: v for k, v in item.items() if v not in (None, "", [], {})}
+
+
 def condense(text, budget=6000, keep=()):
     """Fit a tool result into a context budget without handing back broken JSON."""
     if len(text) <= budget:
@@ -489,6 +498,7 @@ def condense(text, budget=6000, keep=()):
         return text[:budget] + f"\n... truncated, {len(text)} characters in total"
 
     if isinstance(payload, list):
+        budget = max(1, budget - LIST_NOTE_ROOM)
         kept = []
         for item in payload:
             kept.append(item)
@@ -502,9 +512,11 @@ def condense(text, budget=6000, keep=()):
             note = f"{len(payload) - len(kept)} more of {len(payload)} not shown"
             return json.dumps({"items": kept, "note": note})
         shown = payload[:room]
-        share = budget // len(shown)
+        share = max(1, budget // len(shown) - len(", "))
+        # Largest fields go first, so empty ones would outlast the item's own id.
         items = [
-            _reparsed(condense(json.dumps(item, default=str), share)) for item in shown
+            _reparsed(condense(json.dumps(_without_empty(item), default=str), share))
+            for item in shown
         ]
         left = len(payload) - len(shown)
         note = "each item cut down to fit; asking for more per page will not add to it"
@@ -515,7 +527,8 @@ def condense(text, budget=6000, keep=()):
     if not isinstance(payload, dict):
         return text[:budget]
 
-    for key, value in payload.items():
+    whole = dict(payload)
+    for key, value in whole.items():
         smaller = _shrunk(value, budget)
         if smaller is not None:
             payload[key] = smaller
@@ -530,8 +543,16 @@ def condense(text, budget=6000, keep=()):
         if len(current) <= budget:
             return current
         payload.pop(key)
+        room = budget - len(json.dumps({**payload, key: None}, default=str))
+        smaller = _shrunk(whole[key], room) if room >= MIN_ITEM_SHARE else None
+        if smaller is not None and len(json.dumps(smaller, default=str)) <= room:
+            payload[key] = smaller
+            continue
         dropped.append(key)
-        payload["_dropped"] = f"fields too large to show: {', '.join(dropped)}"
+        names = ", ".join(dropped[:MAX_DROPPED_NAMES])
+        if len(dropped) > MAX_DROPPED_NAMES:
+            names += f" and {len(dropped) - MAX_DROPPED_NAMES} more"
+        payload["_dropped"] = f"fields too large to show: {names}"
     return json.dumps(payload, default=str)
 
 

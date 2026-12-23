@@ -4,6 +4,7 @@ import json
 import operator
 import textwrap
 import time
+import uuid
 from concurrent.futures import ThreadPoolExecutor
 from threading import Thread
 
@@ -18,7 +19,7 @@ from twilio.twiml.voice_response import Say, VoiceResponse
 
 from baselayer.app.env import load_env
 from baselayer.app.flow import Flow
-from baselayer.app.models import init_db
+from baselayer.app.models import init_db, session_context_id
 from baselayer.log import make_log
 from skyportal.models import (
     Allocation,
@@ -625,6 +626,7 @@ queue = []
 
 
 def service(queue):
+    session_context_id.set(uuid.uuid4().hex)
     while True:
         if len(queue) == 0:
             time.sleep(1)
@@ -648,6 +650,7 @@ def service(queue):
                     f"Error processing notification ID {notification.get('id')} "
                     f"in {send.__name__}: {str(e)}"
                 )
+        DBSession.remove()
 
 
 def api(queue):

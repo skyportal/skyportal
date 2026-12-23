@@ -1456,3 +1456,39 @@
   band: X-ray
   telescope_id: =MAXI
   filters: ["maxigsc"]
+- name: IRAC
+  type: imager
+  band: IR
+  telescope_id: =Spitzer
+  filters: ["irac-3.6um", "irac-4.5um", "irac-5.8um", "irac-8.0um"]
+- name: MIPS
+  type: imager
+  band: IR
+  telescope_id: =Spitzer
+  filters: ["mips-24um", "mips-70um", "mips-160um"]
+- name: PACS
+  type: imager
+  band: IR
+  telescope_id: =Herschel
+  filters: ["pacs-70um", "pacs-100um", "pacs-160um"]
+- name: SPIRE
+  type: imager
+  band: IR
+  telescope_id: =Herschel
+  filters: ["spire-250um", "spire-350um", "spire-500um"]
+- name: ALMA
+  type: imager
+  band: radio
+  telescope_id: =ALMA
+  filters:
+    [
+      "alma-band1",
+      "alma-band3",
+      "alma-band4",
+      "alma-band5",
+      "alma-band6",
+      "alma-band7",
+      "alma-band8",
+      "alma-band9",
+      "alma-band10",
+    ]

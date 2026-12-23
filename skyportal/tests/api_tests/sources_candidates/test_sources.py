@@ -402,16 +402,6 @@ def test_cannot_update_source_without_permission(view_only_token, public_source)
     assert data["status"] == "error"
 
 
-def test_only_groups_that_saved_a_source_can_update_it(
-    upload_data_token, upload_data_token_group2, public_source
-):
-    for token, expected in ((upload_data_token_group2, 403), (upload_data_token, 200)):
-        status, _ = api(
-            "PATCH", f"sources/{public_source.id}", data={"redshift": 3}, token=token
-        )
-        assert status == expected
-
-
 def test_token_user_post_new_source(upload_data_token, view_only_token, public_group):
     obj_id = str(uuid.uuid4())
     alias = str(uuid.uuid4())

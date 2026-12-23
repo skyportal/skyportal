@@ -569,7 +569,8 @@ async def get_forced_photometry_request(handler, args):
     "the user's groups, and a source's groups are only those of the user's "
     "groups that saved it: an empty list does not mean nobody saved it. Every "
     "user sees an object's position, aliases and TNS name; its photometry, "
-    "spectra, classifications and comments follow group sharing.",
+    "spectra, classifications and comments follow group sharing. A search gives "
+    "a short row per source; read one by obj_id for its full record.",
     {
         "obj_id": _prop("string", "Source ID. If given, returns just that source."),
         "ra": _prop("number", "RA for cone search (decimal degrees)."),
@@ -643,7 +644,49 @@ async def get_sources(handler, args):
         data["existing_classifications"] = await _similar_classifications(
             handler, args["classifications"]
         )
+    if not obj_id and isinstance(data, dict):
+        data["sources"] = [_source_row(source) for source in data.get("sources") or []]
     return data
+
+
+_SOURCE_ROW_FIELDS = (
+    "id",
+    "ra",
+    "dec",
+    "tns_name",
+    "mpc_name",
+    "alias",
+    "redshift",
+    "spectrum_exists",
+    "photometry",
+    "thumbnails",
+)
+
+
+def _source_row(source):
+    """A search result short enough for a page of them to fit in one answer."""
+    row = {
+        key: source[key]
+        for key in _SOURCE_ROW_FIELDS
+        if source.get(key) not in (None, [])
+    }
+    row["groups"] = [
+        {
+            "id": group["id"],
+            "name": group["name"],
+            "saved_at": group.get("saved_at"),
+            "saved_by": (group.get("saved_by") or {}).get("username"),
+        }
+        for group in source.get("groups") or []
+    ]
+    if classifications := source.get("classifications"):
+        row["classifications"] = [
+            {key: c.get(key) for key in ("classification", "probability", "ml")}
+            for c in classifications
+        ]
+    if tags := source.get("tags"):
+        row["tags"] = [tag["name"] for tag in tags]
+    return row
 
 
 async def _attach_colocated_records(handler, obj_id, source):

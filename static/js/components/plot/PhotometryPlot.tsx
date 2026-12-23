@@ -18,12 +18,9 @@ import Tooltip from "@mui/material/Tooltip";
 import Typography from "@mui/material/Typography";
 import SaveAsIcon from "@mui/icons-material/SaveAs";
 import IconButton from "@mui/material/IconButton";
-import RemoveIcon from "@mui/icons-material/Remove";
 import Chip from "@mui/material/Chip";
-import AddIcon from "@mui/icons-material/Add";
 import Switch from "@mui/material/Switch";
 import FormControlLabel from "@mui/material/FormControlLabel";
-import InputBase from "@mui/material/InputBase";
 import Tabs from "@mui/material/Tabs";
 import Tab from "@mui/material/Tab";
 import Checkbox from "@mui/material/Checkbox";
@@ -90,8 +87,11 @@ import {
   withLogTimeSinceT0,
   type PlotAxesState,
 } from "./plotAxes";
+import { ControlsPanel, MarkerSizeControl } from "./PhotometryControls";
 import PhotometryTimeBinControl from "./PhotometryTimeBinControl";
 import { getValidationStatus } from "../photometry/PhotometryValidation";
+import SEDPlot from "./SEDPlot";
+import { FLUX_UNIT_FACTORS } from "./sed";
 import { SsoPoint } from "./ssoTransforms";
 import ScatterPlotIcon from "@mui/icons-material/ScatterPlot";
 import CornerPlot from "./CornerPlot";
@@ -108,7 +108,7 @@ import SearchableSelectWidget from "../SearchableSelectWidget";
 const BAND_GROUP_ORDER = ["u", "g", "r", "i", "z", "y", "other", "radio"];
 
 const isRadioFilter = (filter: string): boolean =>
-  /\d[MG]Hz$/i.test(filter || "");
+  /\d[MG]Hz$|^alma-/i.test(filter || "");
 
 // Survey-specific Sloan-like bandpasses (e.g. ztfg, sdssg, lsstg, ps1::g,
 // hsc::r2) folded onto the band they sample. Johnson-Cousins, UV and NIR
@@ -175,14 +175,6 @@ const Plot = createPlotlyComponent(Plotly);
 
 const getPhotometryInstrumentLabel = (point: any) =>
   point.instrument_name || point.instrument || point.telescope || "Unknown";
-
-// Internal flux is in µJy (PHOT_ZP = 23.9 is the AB zeropoint for µJy); these
-// factors rescale the flux axis to the selected display unit.
-const FLUX_UNIT_FACTORS: Record<string, number> = {
-  µJy: 1,
-  mJy: 1e-3,
-  Jy: 1e-6,
-};
 
 const CADENCE_SIZE_SCALE: Record<string, number> = {
   "1s": 0.4,
@@ -683,7 +675,18 @@ const PhotometryPlot = ({
     cadence !== selectedCadence;
 
   // Needs per-point geometry (rh/delta/phase in altdata, from BOOM) to fill in.
-  const isSolarSystemTab = is_roid && tabIndex === 3;
+  const isSolarSystemTab = is_roid && tabIndex === 4;
+  const isSedTab = tabIndex === 3;
+  const isLightCurveTab = !isSolarSystemTab && !isSedTab;
+  const sedMeasurements = useMemo(
+    () =>
+      isSedTab
+        ? [obj_id, ...selectedDuplicates]
+            .flatMap((id) => photometry[id] || [])
+            .filter((p: any) => getValidationStatus(p) !== "rejected")
+        : [],
+    [isSedTab, obj_id, selectedDuplicates, photometry],
+  );
   const solarSystemPoints = useMemo<SsoPoint[]>(
     () =>
       (mainPhotometry || [])
@@ -869,6 +872,8 @@ const PhotometryPlot = ({
 
     const newPhotometryData = photometryData.map((point) => {
       const newPoint = { ...point };
+      const isCorrected =
+        showExtinctionCorrectionValue && point.extinction != null;
       const { frequency_ghz, bandwidth_ghz } = point.altdata ?? {};
       if (frequency_ghz) {
         newPoint.filter = `${frequency_ghz}GHz`;
@@ -960,23 +965,14 @@ const PhotometryPlot = ({
       }
 
       if (newPoint.mag) {
-        const magToShow =
-          showExtinctionCorrectionValue && newPoint.mag_corr !== undefined
-            ? newPoint.mag_corr
-            : newPoint.mag;
-        const magLabel =
-          showExtinctionCorrectionValue && newPoint.mag_corr !== undefined
-            ? "Mag (corrected)"
-            : "Mag";
+        const magToShow = isCorrected ? newPoint.mag_corr : newPoint.mag;
+        const magLabel = isCorrected ? "Mag (corrected)" : "Mag";
 
         newPoint.text += `
         <br>${magLabel}: ${magToShow.toFixed(3)}
         <br>Magerr: ${newPoint.magerr ? newPoint.magerr.toFixed(3) : "NaN"}
         `;
-        if (
-          showExtinctionCorrectionValue &&
-          newPoint.extinction !== undefined
-        ) {
+        if (isCorrected) {
           newPoint.text += `<br>Extinction: ${newPoint.extinction.toFixed(3)}`;
         }
         if (distance_modulus) {
@@ -986,14 +982,9 @@ const PhotometryPlot = ({
         }
       }
 
-      const fluxToShow =
-        showExtinctionCorrectionValue && newPoint.flux_corr !== undefined
-          ? newPoint.flux_corr
-          : newPoint.flux;
+      const fluxToShow = isCorrected ? newPoint.flux_corr : newPoint.flux;
       const fluxLabel = `${
-        showExtinctionCorrectionValue && newPoint.flux_corr !== undefined
-          ? "Flux (corrected)"
-          : "Flux"
+        isCorrected ? "Flux (corrected)" : "Flux"
       } (${fluxUnit})`;
 
       newPoint.text += `
@@ -1041,14 +1032,8 @@ const PhotometryPlot = ({
       }
 
       // Store display values for plotting
-      newPoint.magDisplay =
-        showExtinctionCorrectionValue && newPoint.mag_corr !== undefined
-          ? newPoint.mag_corr
-          : newPoint.mag;
-      newPoint.fluxDisplay =
-        showExtinctionCorrectionValue && newPoint.flux_corr !== undefined
-          ? newPoint.flux_corr
-          : newPoint.flux;
+      newPoint.magDisplay = isCorrected ? newPoint.mag_corr : newPoint.mag;
+      newPoint.fluxDisplay = isCorrected ? newPoint.flux_corr : newPoint.flux;
 
       const inMainPanel = !stats.hasOptical || !isRadioFilter(newPoint.filter);
       if (inMainPanel) {
@@ -2164,7 +2149,7 @@ const PhotometryPlot = ({
   // fetched declaratively via useFetchSourcePhotometryQuery above.
 
   useEffect(() => {
-    // The Solar System tab draws its own plot, so there is nothing to rebuild.
+    // The SED and Solar System tabs draw their own plots: nothing to rebuild.
     if (initialized && filter2color && tabToPlotType(tabIndex)) {
       const traces = createTraces(
         data,
@@ -2511,11 +2496,27 @@ const PhotometryPlot = ({
         <Tab label="Mag" />
         <Tab label="Flux" />
         <Tab label="Period" />
+        <Tab label="SED" />
         {is_roid && <Tab label="Solar System" />}
       </Tabs>
 
       {isSolarSystemTab && <SolarSystemPlot ctrl={solarSystemCtrl} />}
-      {!isSolarSystemTab && Object.keys(bandGroups).length > 1 && (
+      {isSedTab && (
+        <SEDPlot
+          obj_id={obj_id}
+          measurements={sedMeasurements}
+          fluxUnit={fluxUnit}
+          onFluxUnitChange={setFluxUnit}
+          showExtinctionCorrection={showExtinctionCorrection}
+          markerSize={markerSize}
+          onMarkerSizeChange={setMarkerSize}
+          rowClassName={classes.controlRow}
+          labelClassName={classes.controlLabel}
+          height={plotStyle?.height}
+          mode={mode}
+        />
+      )}
+      {isLightCurveTab && Object.keys(bandGroups).length > 1 && (
         <Box
           sx={{
             display: "flex",
@@ -2612,7 +2613,7 @@ const PhotometryPlot = ({
               ? plotStyle?.height || "70vh"
               : `calc(${plotStyle?.height || "70vh"} + ${mobileLegendEntries * 1.5}rem)`,
           overflowX: "scroll",
-          display: isSolarSystemTab ? "none" : undefined,
+          display: isLightCurveTab ? undefined : "none",
         }}
       >
         <Plot
@@ -2768,7 +2769,7 @@ const PhotometryPlot = ({
         }
         onClear={() => setCutoutPins([])}
       />
-      {(effectiveModelFits.length > 0 || !isReadOnly) && (
+      {tabIndex === 0 && (effectiveModelFits.length > 0 || !isReadOnly) && (
         <Box
           sx={(theme) => ({
             ...softButtonsSx(theme),
@@ -2948,24 +2949,8 @@ const PhotometryPlot = ({
           />
         </Box>
       )}
-      {!isSolarSystemTab && (
-        <Box
-          sx={{
-            display: "flex",
-            flexDirection: "column",
-            gap: 1.5,
-            mx: 2,
-            mt: 1,
-            px: 2,
-            py: 1.5,
-            borderRadius: 2,
-            bgcolor: "action.hover",
-            "& .MuiFormControlLabel-root": { ml: -0.5, mr: 0 },
-            "& .MuiFormControlLabel-label": { fontSize: "0.875rem" },
-            "& .MuiOutlinedInput-root": { fontSize: "0.875rem" },
-            "& .MuiOutlinedInput-input": { py: 0.75 },
-          }}
-        >
+      {isLightCurveTab && (
+        <ControlsPanel>
           {tabIndex === 2 && (
             <Box className={classes.controlRow} sx={{ flexWrap: "wrap" }}>
               <Typography className={classes.controlLabel}>Period</Typography>
@@ -3100,56 +3085,12 @@ const PhotometryPlot = ({
                 labelClassName={classes.controlLabel}
               />
             )}
-            <Box className={classes.controlRow}>
-              <Typography className={classes.controlLabel}>
-                Marker size
-              </Typography>
-              <Box
-                sx={{
-                  display: "flex",
-                  alignItems: "center",
-                  border: 1,
-                  borderColor: "divider",
-                  borderRadius: 1,
-                  bgcolor: "background.paper",
-                }}
-              >
-                <IconButton
-                  size="small"
-                  aria-label="Smaller markers"
-                  onClick={() =>
-                    setMarkerSize(markerSize - 1 < 1 ? 1 : markerSize - 1)
-                  }
-                >
-                  <RemoveIcon fontSize="small" />
-                </IconButton>
-                <InputBase
-                  value={markerSize}
-                  onChange={(e) => {
-                    const newValue = parseInt(e.target.value, 10);
-                    if (!Number.isNaN(newValue)) {
-                      setMarkerSize(Math.max(Math.min(20, newValue), 1));
-                    } else {
-                      setMarkerSize(e.target.value);
-                    }
-                  }}
-                  sx={{
-                    width: "2rem",
-                    fontSize: "0.875rem",
-                    "& input": { textAlign: "center", p: 0 },
-                  }}
-                />
-                <IconButton
-                  size="small"
-                  aria-label="Larger markers"
-                  onClick={() =>
-                    setMarkerSize(markerSize + 1 > 20 ? 20 : markerSize + 1)
-                  }
-                >
-                  <AddIcon fontSize="small" />
-                </IconButton>
-              </Box>
-            </Box>
+            <MarkerSizeControl
+              markerSize={markerSize}
+              onMarkerSizeChange={setMarkerSize}
+              rowClassName={classes.controlRow}
+              labelClassName={classes.controlLabel}
+            />
             {(tabToPlotType(tabIndex) === "flux" ||
               (tabToPlotType(tabIndex) === "mag" && photStats?.hasRadio)) && (
               <Box className={classes.controlRow}>
@@ -3409,7 +3350,7 @@ const PhotometryPlot = ({
               </Select>
             </Box>
           )}
-        </Box>
+        </ControlsPanel>
       )}
     </div>
   );

@@ -92,7 +92,7 @@ MAX_NUMBER_ROWS = 10000
 
 CACHED_WAVELENGTHS = bandpass_wavelengths.load()
 
-RADIO_BAND_PATTERN = re.compile(r"\d[MG]Hz$", re.IGNORECASE)
+RADIO_BAND_PATTERN = re.compile(r"\d[MG]Hz$|^alma-", re.IGNORECASE)
 # Wavelength in angstroms at 1 GHz
 GHZ_ANGSTROM = 2.99792458e9
 
@@ -808,13 +808,24 @@ async def standardize_photometry_data(data, session, *, refs=None):
         )
 
     if altdata is not None and len(altdata) > 0:
-        for index, e in enumerate(altdata):
-            altdata[index] = (
-                {k: v for k, v in e.items() if not _blank(v)}
-                if not all(_blank(v) for v in e.values())
-                else None
+        if not isinstance(altdata, list | tuple):
+            raise ValidationError("altdata must be a dict or a list of dicts/nulls.")
+        if len(altdata) != len(df):
+            raise ValidationError(
+                f"altdata length ({len(altdata)}) does not match number of "
+                f"photometry points ({len(df)})."
             )
-        df["altdata"] = altdata
+        cleaned_altdata = []
+        for e in altdata:
+            if e is None:
+                cleaned_altdata.append(None)
+            elif isinstance(e, dict):
+                cleaned_altdata.append(
+                    {k: v for k, v in e.items() if not _blank(v)} or None
+                )
+            else:
+                raise ValidationError("Each entry in altdata must be a dict or null.")
+        df["altdata"] = cleaned_altdata
 
     # `to_numeric` coerces numbers written as strings to numeric types
     #  (int, float)
