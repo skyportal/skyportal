@@ -209,6 +209,27 @@ const Campaigns = ({ eventId }: { eventId: number }) => {
                     </Stack>
                   )}
                 {campaign.can_manage &&
+                  campaign.state === "active" &&
+                  !campaign.stopped_at &&
+                  step.request_kind === "followup" &&
+                  step.state === "planned" && (
+                    <Stack direction="row" spacing={1}>
+                      <Button
+                        size="small"
+                        disabled={
+                          isLoading || Boolean(step.context?.send_requested)
+                        }
+                        onClick={() =>
+                          submitDecision(campaign.id, "send_step", {
+                            step: step.key,
+                          })
+                        }
+                      >
+                        Send request
+                      </Button>
+                    </Stack>
+                  )}
+                {campaign.can_manage &&
                   campaign.mode === "rehearsal" &&
                   campaign.state === "active" &&
                   !campaign.stopped_at &&

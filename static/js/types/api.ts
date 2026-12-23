@@ -8401,7 +8401,7 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Approve or stop a campaign, approve/reject a step, record quality, or confirm execution
+         * Approve or stop a campaign, approve, reject, or send a step, record quality, or confirm execution
          * @description <b>Permission(s) required:</b> <em>Manage observation plans (or System admin)</em><br><br>
          */
         post: {
@@ -50661,12 +50661,6 @@ export interface components {
              */
             redshift_type: "spectroscopic" | "photometric" | null;
             /**
-             * Redshift History
-             * @description Record of who set which redshift values and when.
-             * @default null
-             */
-            redshift_history: unknown;
-            /**
              * Host Id
              * @description The ID of the Galaxy to which this Obj is associated.
              * @default null
@@ -50678,12 +50672,6 @@ export interface components {
              * @default null
              */
             summary: string | null;
-            /**
-             * Summary History
-             * @description Record of the summaries generated and written about this obj
-             * @default null
-             */
-            summary_history: unknown;
             /**
              * Altdata
              * @description Misc. alternative metadata stored in JSON format, e.g. `{'gaia': {'info': {'Teff': 5780}}}`
@@ -52955,7 +52943,7 @@ export interface components {
              * Action
              * @enum {string}
              */
-            action: "approve" | "stop" | "confirm_execution" | "simulate_execution" | "approve_step" | "reject_step" | "record_quality" | "publish" | "unpublish";
+            action: "approve" | "stop" | "confirm_execution" | "simulate_execution" | "approve_step" | "reject_step" | "send_step" | "record_quality" | "publish" | "unpublish";
             /**
              * Step
              * @default null
@@ -57960,12 +57948,6 @@ export interface components {
              */
             redshift_type: "spectroscopic" | "photometric" | null;
             /**
-             * Redshift History
-             * @description Record of who set which redshift values and when.
-             * @default null
-             */
-            redshift_history: unknown;
-            /**
              * Host Id
              * @description The ID of the Galaxy to which this Obj is associated.
              * @default null
@@ -57977,12 +57959,6 @@ export interface components {
              * @default null
              */
             summary: string | null;
-            /**
-             * Summary History
-             * @description Record of the summaries generated and written about this obj
-             * @default null
-             */
-            summary_history: unknown;
             /**
              * Altdata
              * @description Misc. alternative metadata stored in JSON format, e.g. `{'gaia': {'info': {'Teff': 5780}}}`
@@ -58186,12 +58162,6 @@ export interface components {
              */
             redshift_type: "spectroscopic" | "photometric" | null;
             /**
-             * Redshift History
-             * @description Record of who set which redshift values and when.
-             * @default null
-             */
-            redshift_history: unknown;
-            /**
              * Host Id
              * @description The ID of the Galaxy to which this Obj is associated.
              * @default null
@@ -58203,12 +58173,6 @@ export interface components {
              * @default null
              */
             summary: string | null;
-            /**
-             * Summary History
-             * @description Record of the summaries generated and written about this obj
-             * @default null
-             */
-            summary_history: unknown;
             /**
              * Altdata
              * @description Misc. alternative metadata stored in JSON format, e.g. `{'gaia': {'info': {'Teff': 5780}}}`

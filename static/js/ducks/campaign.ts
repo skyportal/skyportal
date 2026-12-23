@@ -51,7 +51,10 @@ export interface Campaign {
     min_observed_fraction: number | null;
     require_quality_check: boolean;
     accepted_quality: ("pass" | "warn")[];
-    context: { counterpart?: { obj_id: string } } | null;
+    context: {
+      counterpart?: { obj_id: string };
+      send_requested?: { by_id: number; at: string };
+    } | null;
     start_after: string | null;
     fallback_for: string | null;
     cancel_if_observed: string | null;
@@ -71,6 +74,7 @@ export type CampaignDecisionAction =
   | "simulate_execution"
   | "approve_step"
   | "reject_step"
+  | "send_step"
   | "record_quality"
   | "publish"
   | "unpublish";
