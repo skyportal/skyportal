@@ -7804,7 +7804,10 @@ export interface paths {
          *     counted, so a partially visible track cannot pass for a short one.
          *     Those of other surveys are only counted, in other_surveys.
          *     The last JPL verdict on these same detections comes as known_object,
-         *     unless it is more than 24 hours old.
+         *     unless it is more than 24 hours old. itf is set when the track has
+         *     fewer than three nights of two detections, which the MPC puts in its
+         *     Isolated Tracklet File; its identification_refusal says why Fritz
+         *     cannot link those nights afterwards, or is null when it can.
          */
         get: {
             parameters: {
@@ -8398,7 +8401,7 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Approve or stop a coordinated campaign, or confirm a facility execution
+         * Approve or stop a campaign, approve, reject, or send a step, record quality, or confirm execution
          * @description <b>Permission(s) required:</b> <em>Manage observation plans (or System admin)</em><br><br>
          */
         post: {
@@ -8426,6 +8429,95 @@ export interface paths {
             };
         };
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/campaigns/{campaign_id}/products/{product_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List released data products linked to a campaign */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    campaign_id: number;
+                    product_id: number;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Campaign data products and DOI links */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        put?: never;
+        /**
+         * Register a released archive link, DOI, or quick-look product for a campaign
+         * @description <b>Permission(s) required:</b> <em>Manage observation plans (or System admin)</em><br><br>
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    campaign_id: number;
+                    product_id: number;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["CampaignDataProductInput"];
+                };
+            };
+            responses: {
+                /** @description Saved campaign data product */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        /**
+         * Remove a data product link from a campaign
+         * @description <b>Permission(s) required:</b> <em>Manage observation plans (or System admin)</em><br><br>
+         */
+        delete: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    campaign_id: number;
+                    product_id: number;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Deleted product ID */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
         options?: never;
         head?: never;
         patch?: never;
@@ -10861,6 +10953,104 @@ export interface paths {
                 };
             };
         };
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sources/{obj_id}/roman_coverage": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Roman WFI exposures that cover a source
+         * @description The Roman WFI L2 exposures at MAST whose detector footprint holds
+         *     the source position, per optical element, from the footprints the
+         *     roman_pointings service stores (MAST is not queried here). Each
+         *     element lists its exposure count, mid-exposure MJD range, visits
+         *     (exposures split where they are over a day apart), detectors and
+         *     the exposures themselves with a MAST download URL, oldest first.
+         *     Exposures in exclude_mjd_ranges (a known bad L2 WCS) are listed
+         *     under excluded and left out of everything else.
+         *
+         *     Covered means the footprint holds the position: a prism or grism
+         *     trace can still run off the detector, and imaging near an edge or
+         *     from a defocused visit can be unusable.
+         *
+         *     done reports what has been made from Roman data of this source:
+         *     done.slitless.exposures, what the roman_slitless service did with
+         *     each prism or grism exposure (posted with its spectrum_id, refused,
+         *     failed or no_spectrum with the reason), and
+         *     done.imaging.photometry, the source's photometry from the ROMAN
+         *     instrument per filter. pointings.latest_mjd is null when this
+         *     instance stores no pointings, which is not the same as no coverage.
+         *
+         *     For difference imaging, before=T lists the template candidates and
+         *     after=T the science frames.
+         */
+        get: {
+            parameters: {
+                query?: {
+                    /**
+                     * @description Comma-separated elements (F062, F087, F106, F129, F146, F158,
+                     *     F184, F213, PRISM, GRISM) or the shorthands imaging, slitless
+                     *     and all. Defaults to all.
+                     */
+                    elements?: string;
+                    /** @description Only exposures with mid-exposure MJD at or after this. */
+                    startMJD?: number;
+                    /** @description Only exposures with mid-exposure MJD at or before this. */
+                    endMJD?: number;
+                    /** @description Only exposures with mid-exposure MJD before this. */
+                    before?: number;
+                    /** @description Only exposures with mid-exposure MJD after this. */
+                    after?: number;
+                    /**
+                     * @description List at most this many exposures per element, the newest.
+                     *     Counts, visits and detectors still cover all of them.
+                     */
+                    maxExposuresPerElement?: number;
+                };
+                header?: never;
+                path: {
+                    obj_id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Success"];
+                    };
+                };
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -14567,6 +14757,47 @@ export interface paths {
                     content: {
                         "application/json": components["schemas"]["Error"];
                     };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/observation/quality": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Record quick-look quality flags for executed observations
+         * @description <b>Permission(s) required:</b> <em>Upload data (or System admin)</em><br><br>
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["ObservationQualityInput"];
+                };
+            };
+            responses: {
+                /** @description Updated observation count */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
                 };
             };
         };
@@ -29165,6 +29396,170 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/public/campaigns/{campaign_id}/products/{product_id}/download": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Download a hosted quick-look product from a published public campaign */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    campaign_id: string;
+                    product_id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Quick-look file download */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Product not found or campaign is not public */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/public/campaigns/{campaign_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Live public page (HTML or JSON) for a published observing campaign */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    campaign_id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Live public campaign page */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Campaign not found or not public */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/public/campaigns": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List all published public observing campaigns */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Live index of public observing campaigns */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/public/gcn/{dateobs}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Live public GCN event page aggregating published campaigns and circular extractions */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    dateobs: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Live public GCN event page (HTML or JSON via ?format=json) */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description No published public campaigns found for this GCN event */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/public/finding_charts/{cache_key}": {
         parameters: {
             query?: never;
@@ -30081,6 +30476,8 @@ export interface components {
             readonly filters?: components["schemas"]["Filter"][];
             /** @description Unique name of the broker. */
             name: string;
+            /** @description Acknowledgment sentence for papers citing this broker. */
+            acknowledgment?: string | null;
             /**
              * @description Name of the registered BrokerAPI provider class.
              * @enum {string}
@@ -30191,6 +30588,8 @@ export interface components {
             readonly filters?: components["schemas"]["Filter"][];
             /** @description Unique name of the broker. */
             name: string;
+            /** @description Acknowledgment sentence for papers citing this broker. */
+            acknowledgment?: string | null;
             /**
              * @description Name of the registered BrokerAPI provider class.
              * @enum {string}
@@ -30226,11 +30625,13 @@ export interface components {
             readonly group?: components["schemas"]["Group"];
             readonly event?: components["schemas"]["GcnEvent"];
             readonly steps?: components["schemas"]["CampaignStep"][];
+            readonly data_products?: components["schemas"]["CampaignDataProduct"][];
             plan_id: number;
             group_id: number;
             event_id: number;
             localization_id?: number | null;
             trigger_type: string;
+            mode?: string;
             activation: {
                 [key: string]: unknown;
             };
@@ -30242,6 +30643,7 @@ export interface components {
             /** Format: date-time */
             stopped_at?: string | null;
             stop_reason?: string | null;
+            is_public?: boolean;
             /** @description Unique object identifier. */
             id?: number;
         };
@@ -30257,16 +30659,88 @@ export interface components {
             message?: string;
             data?: components["schemas"]["Campaign"][];
         };
+        CampaignDataProduct: {
+            readonly campaign?: components["schemas"]["Campaign"];
+            readonly step?: components["schemas"]["CampaignStep"];
+            readonly instrument?: components["schemas"]["Instrument"];
+            campaign_id: number;
+            step_id?: number | null;
+            instrument_id?: number | null;
+            product_type?: string;
+            title: string;
+            url?: string | null;
+            doi?: string | null;
+            archive_name?: string | null;
+            facility_credit?: string | null;
+            /** Format: date-time */
+            released_at?: string;
+            attachment_name?: string | null;
+            attachment_bytes?: string | null;
+            meta?: {
+                [key: string]: unknown;
+            } | null;
+            created_by_id?: number | null;
+            /** @description Unique object identifier. */
+            id?: number;
+        };
+        SingleCampaignDataProduct: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["CampaignDataProduct"];
+        };
+        ArrayOfCampaignDataProducts: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["CampaignDataProduct"][];
+        };
+        CampaignDataProductNoID: {
+            readonly campaign?: components["schemas"]["Campaign"];
+            readonly step?: components["schemas"]["CampaignStep"];
+            readonly instrument?: components["schemas"]["Instrument"];
+            campaign_id: number;
+            step_id?: number | null;
+            instrument_id?: number | null;
+            product_type?: string;
+            title: string;
+            url?: string | null;
+            doi?: string | null;
+            archive_name?: string | null;
+            facility_credit?: string | null;
+            /** Format: date-time */
+            released_at?: string;
+            attachment_name?: string | null;
+            attachment_bytes?: string | null;
+            meta?: {
+                [key: string]: unknown;
+            } | null;
+            created_by_id?: number | null;
+        };
+        SingleCampaignDataProductNoID: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["CampaignDataProductNoID"];
+        };
+        ArrayOfCampaignDataProductNoIDs: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["CampaignDataProductNoID"][];
+        };
         CampaignNoID: {
             readonly plan?: components["schemas"]["CampaignPlan"];
             readonly group?: components["schemas"]["Group"];
             readonly event?: components["schemas"]["GcnEvent"];
             readonly steps?: components["schemas"]["CampaignStep"][];
+            readonly data_products?: components["schemas"]["CampaignDataProduct"][];
             plan_id: number;
             group_id: number;
             event_id: number;
             localization_id?: number | null;
             trigger_type: string;
+            mode?: string;
             activation: {
                 [key: string]: unknown;
             };
@@ -30278,6 +30752,7 @@ export interface components {
             /** Format: date-time */
             stopped_at?: string | null;
             stop_reason?: string | null;
+            is_public?: boolean;
         };
         SingleCampaignNoID: {
             /** @enum {string} */
@@ -30295,6 +30770,7 @@ export interface components {
             readonly group?: components["schemas"]["Group"];
             group_id: number;
             trigger_type: string;
+            mode?: string;
             version: number;
             enabled: boolean;
             definition: {
@@ -30319,6 +30795,7 @@ export interface components {
             readonly group?: components["schemas"]["Group"];
             group_id: number;
             trigger_type: string;
+            mode?: string;
             version: number;
             enabled: boolean;
             definition: {
@@ -30340,11 +30817,22 @@ export interface components {
         CampaignStep: {
             readonly campaign?: components["schemas"]["Campaign"];
             readonly request?: components["schemas"]["ObservationPlanRequest"];
+            readonly followup_request?: components["schemas"]["FollowupRequest"];
             campaign_id: number;
             key: string;
             state?: string;
             message?: string | null;
             request_id?: number | null;
+            followup_request_id?: number | null;
+            quality_state?: string | null;
+            quality_report?: {
+                [key: string]: unknown;
+            } | null;
+            approved_by_id?: number | null;
+            /** Format: date-time */
+            approved_at?: string | null;
+            /** Format: date-time */
+            approval_requested_at?: string | null;
             evidence?: {
                 [key: string]: unknown;
             } | null;
@@ -30369,11 +30857,22 @@ export interface components {
         CampaignStepNoID: {
             readonly campaign?: components["schemas"]["Campaign"];
             readonly request?: components["schemas"]["ObservationPlanRequest"];
+            readonly followup_request?: components["schemas"]["FollowupRequest"];
             campaign_id: number;
             key: string;
             state?: string;
             message?: string | null;
             request_id?: number | null;
+            followup_request_id?: number | null;
+            quality_state?: string | null;
+            quality_report?: {
+                [key: string]: unknown;
+            } | null;
+            approved_by_id?: number | null;
+            /** Format: date-time */
+            approved_at?: string | null;
+            /** Format: date-time */
+            approval_requested_at?: string | null;
             evidence?: {
                 [key: string]: unknown;
             } | null;
@@ -32636,6 +33135,12 @@ export interface components {
             target_name?: string | null;
             processed_fraction: number;
             processed_quadrants?: number[] | null;
+            /** @description Quick-look pipeline quality status (pass, warn, fail) */
+            quality_status?: string | null;
+            /** @description Structured quick-look quality flags and pipeline metadata */
+            quality_flags?: {
+                [key: string]: unknown;
+            } | null;
             /** @description Unique object identifier. */
             id?: number;
             /** @description Geometric estimate for rows without measured airmass. */
@@ -32682,6 +33187,12 @@ export interface components {
             target_name?: string | null;
             processed_fraction: number;
             processed_quadrants?: number[] | null;
+            /** @description Quick-look pipeline quality status (pass, warn, fail) */
+            quality_status?: string | null;
+            /** @description Structured quick-look quality flags and pipeline metadata */
+            quality_flags?: {
+                [key: string]: unknown;
+            } | null;
         };
         SingleExecutedObservationNoID: {
             /** @enum {string} */
@@ -43320,8 +43831,18 @@ export interface components {
         PhotFluxFlexible: {
             /** @description MJD of the observation(s). Can be a given as a scalar or a 1D list. If a scalar, will be broadcast to all values given as lists. Null values not allowed. */
             mjd: number | number[];
-            /** @description The bandpass of the observation(s). Can be given as a scalar or a 1D list. If a scalar, will be broadcast to all values given as lists. Null values not allowed. Allowed values: `bessellux`, `bessellb`, `bessellv`, `bessellr`, `besselli`, `standard::u`, `standard::b`, `standard::v`, `standard::r`, `standard::i`, `desu`, `desg`, `desr`, `desi`, `desz`, `desy`, `sdssu`, `sdssg`, `sdssr`, `sdssi`, `sdssz`, `f435w`, `f475w`, `f555w`, `f606w`, `f625w`, `f775w`, `f850lp`, `nicf110w`, `nicf160w`, `f098m`, `f105w`, `f110w`, `f125w`, `f127m`, `f139m`, `f140w`, `f153m`, `f160w`, `f218w`, `f225w`, `f275w`, `f300x`, `f336w`, `f350lp`, `f390w`, `f689m`, `f763m`, `f845m`, `f438w`, `uvf475w`, `uvf555w`, `uvf606w`, `uvf625w`, `uvf775w`, `uvf814w`, `uvf850lp`, `kepler`, `cspb`, `csphs`, `csphd`, `cspjs`, `cspjd`, `cspv3009`, `cspv3014`, `cspv9844`, `cspys`, `cspyd`, `cspg`, `cspi`, `cspk`, `cspr`, `cspu`, `f070w`, `f090w`, `f115w`, `f150w`, `f200w`, `f277w`, `f356w`, `f444w`, `f140m`, `f162m`, `f182m`, `f210m`, `f250m`, `f300m`, `f335m`, `f360m`, `f410m`, `f430m`, `f460m`, `f480m`, `f560w`, `f770w`, `f1000w`, `f1130w`, `f1280w`, `f1500w`, `f1800w`, `f2100w`, `f2550w`, `f1065c`, `f1140c`, `f1550c`, `f2300c`, `lsstu`, `lsstg`, `lsstr`, `lssti`, `lsstz`, `lssty`, `keplercam::us`, `keplercam::b`, `keplercam::v`, `keplercam::r`, `keplercam::i`, `4shooter2::us`, `4shooter2::b`, `4shooter2::v`, `4shooter2::r`, `4shooter2::i`, `f062`, `f087`, `f106`, `f129`, `f158`, `f184`, `f213`, `f146`, `euclidvis`, `euclidy`, `euclidj`, `euclidh`, `ztfg`, `ztfr`, `ztfi`, `uvot::b`, `uvot::u`, `uvot::uvm2`, `uvot::uvw1`, `uvot::uvw2`, `uvot::v`, `uvot::white`, `ps1::open`, `ps1::g`, `ps1::r`, `ps1::i`, `ps1::z`, `ps1::y`, `ps1::w`, `atlasc`, `atlaso`, `2massj`, `2massh`, `2massks`, `gaia::gbp`, `gaia::g`, `gaia::grp`, `gaia::grvs`, `tess`, `galex::fuv`, `galex::nuv`, `gotob`, `gotog`, `gotol`, `gotor`, `skymapperu`, `skymapperg`, `skymapperr`, `skymapperi`, `skymapperz`, `ogle4::v`, `ogle4::i`, `moa2::v`, `moa2::r`, `moa2::i`, `moa::blue`, `moa::red`, `ztf::g`, `ztf::r`, `ztf::i`, `megacam6::g`, `megacam6::r`, `megacam6::i`, `megacam6::i2`, `megacam6::z`, `hsc::g`, `hsc::r`, `hsc::r2`, `hsc::i`, `hsc::i2`, `hsc::z`, `hsc::y`, `swiftxrt`, `nicerxti`, `epwxt`, `epfxt`, `svommxt`, `svomeclairs`, `svomgrm`, `svomvtb`, `svomvtr`, `radio-0.34GHz`, `radio-1.4GHz`, `radio-3GHz`, `radio-6GHz`, `radio-10GHz`, `radio-15GHz`, `radio-22GHz`, `radio-33GHz`, `radio-45GHz`, `radio-93GHz`, `radio-95GHz`, `swiftbat`, `fermigbm`, `fermilat`, `konus`, `integralacs`, `integralibis`, `integraljemx`, `caletcgbm`, `nustar`, `maxigsc`, `sma-230GHz`, `sma-345GHz`, `sma-400GHz`, `argusbeta`, `argusrho`, `askap-943MHz` */
-            filter: string | string[];
+            /** @description The bandpass of the observation(s). Can be given as a scalar or a 1D list. If a scalar, will be broadcast to all values given as lists. Null values only allowed with `frequency_ghz`, which then selects the closest radio band of the instrument. Allowed values: `bessellux`, `bessellb`, `bessellv`, `bessellr`, `besselli`, `standard::u`, `standard::b`, `standard::v`, `standard::r`, `standard::i`, `desu`, `desg`, `desr`, `desi`, `desz`, `desy`, `sdssu`, `sdssg`, `sdssr`, `sdssi`, `sdssz`, `f435w`, `f475w`, `f555w`, `f606w`, `f625w`, `f775w`, `f850lp`, `nicf110w`, `nicf160w`, `f098m`, `f105w`, `f110w`, `f125w`, `f127m`, `f139m`, `f140w`, `f153m`, `f160w`, `f218w`, `f225w`, `f275w`, `f300x`, `f336w`, `f350lp`, `f390w`, `f689m`, `f763m`, `f845m`, `f438w`, `uvf475w`, `uvf555w`, `uvf606w`, `uvf625w`, `uvf775w`, `uvf814w`, `uvf850lp`, `kepler`, `cspb`, `csphs`, `csphd`, `cspjs`, `cspjd`, `cspv3009`, `cspv3014`, `cspv9844`, `cspys`, `cspyd`, `cspg`, `cspi`, `cspk`, `cspr`, `cspu`, `f070w`, `f090w`, `f115w`, `f150w`, `f200w`, `f277w`, `f356w`, `f444w`, `f140m`, `f162m`, `f182m`, `f210m`, `f250m`, `f300m`, `f335m`, `f360m`, `f410m`, `f430m`, `f460m`, `f480m`, `f560w`, `f770w`, `f1000w`, `f1130w`, `f1280w`, `f1500w`, `f1800w`, `f2100w`, `f2550w`, `f1065c`, `f1140c`, `f1550c`, `f2300c`, `lsstu`, `lsstg`, `lsstr`, `lssti`, `lsstz`, `lssty`, `keplercam::us`, `keplercam::b`, `keplercam::v`, `keplercam::r`, `keplercam::i`, `4shooter2::us`, `4shooter2::b`, `4shooter2::v`, `4shooter2::r`, `4shooter2::i`, `f062`, `f087`, `f106`, `f129`, `f158`, `f184`, `f213`, `f146`, `euclidvis`, `euclidy`, `euclidj`, `euclidh`, `ztfg`, `ztfr`, `ztfi`, `uvot::b`, `uvot::u`, `uvot::uvm2`, `uvot::uvw1`, `uvot::uvw2`, `uvot::v`, `uvot::white`, `ps1::open`, `ps1::g`, `ps1::r`, `ps1::i`, `ps1::z`, `ps1::y`, `ps1::w`, `atlasc`, `atlaso`, `2massj`, `2massh`, `2massks`, `gaia::gbp`, `gaia::g`, `gaia::grp`, `gaia::grvs`, `tess`, `galex::fuv`, `galex::nuv`, `gotob`, `gotog`, `gotol`, `gotor`, `skymapperu`, `skymapperg`, `skymapperr`, `skymapperi`, `skymapperz`, `ogle4::v`, `ogle4::i`, `moa2::v`, `moa2::r`, `moa2::i`, `moa::blue`, `moa::red`, `ztf::g`, `ztf::r`, `ztf::i`, `megacam6::g`, `megacam6::r`, `megacam6::i`, `megacam6::i2`, `megacam6::z`, `hsc::g`, `hsc::r`, `hsc::r2`, `hsc::i`, `hsc::i2`, `hsc::z`, `hsc::y`, `swiftxrt`, `nicerxti`, `epwxt`, `epfxt`, `svommxt`, `svomeclairs`, `svomgrm`, `svomvtb`, `svomvtr`, `radio-0.34GHz`, `radio-1.4GHz`, `radio-3GHz`, `radio-6GHz`, `radio-10GHz`, `radio-15GHz`, `radio-22GHz`, `radio-33GHz`, `radio-45GHz`, `radio-93GHz`, `radio-95GHz`, `swiftbat`, `fermigbm`, `fermilat`, `konus`, `integralacs`, `integralibis`, `integraljemx`, `caletcgbm`, `nustar`, `maxigsc`, `sma-230GHz`, `sma-345GHz`, `sma-400GHz`, `argusbeta`, `argusrho`, `askap-855MHz`, `askap-887MHz`, `askap-943MHz`, `askap-1367MHz`, `askap-1655MHz`, `irac-3.6um`, `irac-4.5um`, `irac-5.8um`, `irac-8.0um`, `mips-24um`, `mips-70um`, `mips-160um`, `pacs-70um`, `pacs-100um`, `pacs-160um`, `spire-250um`, `spire-350um`, `spire-500um`, `alma-band1`, `alma-band3`, `alma-band4`, `alma-band5`, `alma-band6`, `alma-band7`, `alma-band8`, `alma-band9`, `alma-band10` */
+            filter?: string | string[];
+            /**
+             * @description Central frequency of a radio observation [GHz], stored in `altdata`. Can be given as a scalar or a 1D list. If a scalar, will be broadcast to all values given as lists. Null values allowed.
+             * @default null
+             */
+            frequency_ghz: unknown;
+            /**
+             * @description Bandwidth of a radio observation [GHz], stored in `altdata`. Needs `frequency_ghz`. Can be given as a scalar or a 1D list. If a scalar, will be broadcast to all values given as lists. Null values allowed.
+             * @default null
+             */
+            bandwidth_ghz: unknown;
             /** @description ID of the `Obj`(s) to which the photometry will be attached. Can be given as a scalar or a 1D list. If a scalar, will be broadcast to all values given as lists. Null values are not allowed. */
             obj_id: string | string[];
             /** @description ID of the `Instrument`(s) with which the photometry was acquired. Can be given as a scalar or a 1D list. If a scalar, will be broadcast to all values given as lists. Null values are not allowed. */
@@ -43384,8 +43905,18 @@ export interface components {
         PhotMagFlexible: {
             /** @description MJD of the observation(s). Can be a given as a scalar or a 1D list. If a scalar, will be broadcast to all values given as lists. Null values not allowed. */
             mjd: number | number[];
-            /** @description The bandpass of the observation(s). Can be given as a scalar or a 1D list. If a scalar, will be broadcast to all values given as lists. Null values not allowed. Allowed values: `bessellux`, `bessellb`, `bessellv`, `bessellr`, `besselli`, `standard::u`, `standard::b`, `standard::v`, `standard::r`, `standard::i`, `desu`, `desg`, `desr`, `desi`, `desz`, `desy`, `sdssu`, `sdssg`, `sdssr`, `sdssi`, `sdssz`, `f435w`, `f475w`, `f555w`, `f606w`, `f625w`, `f775w`, `f850lp`, `nicf110w`, `nicf160w`, `f098m`, `f105w`, `f110w`, `f125w`, `f127m`, `f139m`, `f140w`, `f153m`, `f160w`, `f218w`, `f225w`, `f275w`, `f300x`, `f336w`, `f350lp`, `f390w`, `f689m`, `f763m`, `f845m`, `f438w`, `uvf475w`, `uvf555w`, `uvf606w`, `uvf625w`, `uvf775w`, `uvf814w`, `uvf850lp`, `kepler`, `cspb`, `csphs`, `csphd`, `cspjs`, `cspjd`, `cspv3009`, `cspv3014`, `cspv9844`, `cspys`, `cspyd`, `cspg`, `cspi`, `cspk`, `cspr`, `cspu`, `f070w`, `f090w`, `f115w`, `f150w`, `f200w`, `f277w`, `f356w`, `f444w`, `f140m`, `f162m`, `f182m`, `f210m`, `f250m`, `f300m`, `f335m`, `f360m`, `f410m`, `f430m`, `f460m`, `f480m`, `f560w`, `f770w`, `f1000w`, `f1130w`, `f1280w`, `f1500w`, `f1800w`, `f2100w`, `f2550w`, `f1065c`, `f1140c`, `f1550c`, `f2300c`, `lsstu`, `lsstg`, `lsstr`, `lssti`, `lsstz`, `lssty`, `keplercam::us`, `keplercam::b`, `keplercam::v`, `keplercam::r`, `keplercam::i`, `4shooter2::us`, `4shooter2::b`, `4shooter2::v`, `4shooter2::r`, `4shooter2::i`, `f062`, `f087`, `f106`, `f129`, `f158`, `f184`, `f213`, `f146`, `euclidvis`, `euclidy`, `euclidj`, `euclidh`, `ztfg`, `ztfr`, `ztfi`, `uvot::b`, `uvot::u`, `uvot::uvm2`, `uvot::uvw1`, `uvot::uvw2`, `uvot::v`, `uvot::white`, `ps1::open`, `ps1::g`, `ps1::r`, `ps1::i`, `ps1::z`, `ps1::y`, `ps1::w`, `atlasc`, `atlaso`, `2massj`, `2massh`, `2massks`, `gaia::gbp`, `gaia::g`, `gaia::grp`, `gaia::grvs`, `tess`, `galex::fuv`, `galex::nuv`, `gotob`, `gotog`, `gotol`, `gotor`, `skymapperu`, `skymapperg`, `skymapperr`, `skymapperi`, `skymapperz`, `ogle4::v`, `ogle4::i`, `moa2::v`, `moa2::r`, `moa2::i`, `moa::blue`, `moa::red`, `ztf::g`, `ztf::r`, `ztf::i`, `megacam6::g`, `megacam6::r`, `megacam6::i`, `megacam6::i2`, `megacam6::z`, `hsc::g`, `hsc::r`, `hsc::r2`, `hsc::i`, `hsc::i2`, `hsc::z`, `hsc::y`, `swiftxrt`, `nicerxti`, `epwxt`, `epfxt`, `svommxt`, `svomeclairs`, `svomgrm`, `svomvtb`, `svomvtr`, `radio-0.34GHz`, `radio-1.4GHz`, `radio-3GHz`, `radio-6GHz`, `radio-10GHz`, `radio-15GHz`, `radio-22GHz`, `radio-33GHz`, `radio-45GHz`, `radio-93GHz`, `radio-95GHz`, `swiftbat`, `fermigbm`, `fermilat`, `konus`, `integralacs`, `integralibis`, `integraljemx`, `caletcgbm`, `nustar`, `maxigsc`, `sma-230GHz`, `sma-345GHz`, `sma-400GHz`, `argusbeta`, `argusrho`, `askap-943MHz` */
-            filter: string | string[];
+            /** @description The bandpass of the observation(s). Can be given as a scalar or a 1D list. If a scalar, will be broadcast to all values given as lists. Null values only allowed with `frequency_ghz`, which then selects the closest radio band of the instrument. Allowed values: `bessellux`, `bessellb`, `bessellv`, `bessellr`, `besselli`, `standard::u`, `standard::b`, `standard::v`, `standard::r`, `standard::i`, `desu`, `desg`, `desr`, `desi`, `desz`, `desy`, `sdssu`, `sdssg`, `sdssr`, `sdssi`, `sdssz`, `f435w`, `f475w`, `f555w`, `f606w`, `f625w`, `f775w`, `f850lp`, `nicf110w`, `nicf160w`, `f098m`, `f105w`, `f110w`, `f125w`, `f127m`, `f139m`, `f140w`, `f153m`, `f160w`, `f218w`, `f225w`, `f275w`, `f300x`, `f336w`, `f350lp`, `f390w`, `f689m`, `f763m`, `f845m`, `f438w`, `uvf475w`, `uvf555w`, `uvf606w`, `uvf625w`, `uvf775w`, `uvf814w`, `uvf850lp`, `kepler`, `cspb`, `csphs`, `csphd`, `cspjs`, `cspjd`, `cspv3009`, `cspv3014`, `cspv9844`, `cspys`, `cspyd`, `cspg`, `cspi`, `cspk`, `cspr`, `cspu`, `f070w`, `f090w`, `f115w`, `f150w`, `f200w`, `f277w`, `f356w`, `f444w`, `f140m`, `f162m`, `f182m`, `f210m`, `f250m`, `f300m`, `f335m`, `f360m`, `f410m`, `f430m`, `f460m`, `f480m`, `f560w`, `f770w`, `f1000w`, `f1130w`, `f1280w`, `f1500w`, `f1800w`, `f2100w`, `f2550w`, `f1065c`, `f1140c`, `f1550c`, `f2300c`, `lsstu`, `lsstg`, `lsstr`, `lssti`, `lsstz`, `lssty`, `keplercam::us`, `keplercam::b`, `keplercam::v`, `keplercam::r`, `keplercam::i`, `4shooter2::us`, `4shooter2::b`, `4shooter2::v`, `4shooter2::r`, `4shooter2::i`, `f062`, `f087`, `f106`, `f129`, `f158`, `f184`, `f213`, `f146`, `euclidvis`, `euclidy`, `euclidj`, `euclidh`, `ztfg`, `ztfr`, `ztfi`, `uvot::b`, `uvot::u`, `uvot::uvm2`, `uvot::uvw1`, `uvot::uvw2`, `uvot::v`, `uvot::white`, `ps1::open`, `ps1::g`, `ps1::r`, `ps1::i`, `ps1::z`, `ps1::y`, `ps1::w`, `atlasc`, `atlaso`, `2massj`, `2massh`, `2massks`, `gaia::gbp`, `gaia::g`, `gaia::grp`, `gaia::grvs`, `tess`, `galex::fuv`, `galex::nuv`, `gotob`, `gotog`, `gotol`, `gotor`, `skymapperu`, `skymapperg`, `skymapperr`, `skymapperi`, `skymapperz`, `ogle4::v`, `ogle4::i`, `moa2::v`, `moa2::r`, `moa2::i`, `moa::blue`, `moa::red`, `ztf::g`, `ztf::r`, `ztf::i`, `megacam6::g`, `megacam6::r`, `megacam6::i`, `megacam6::i2`, `megacam6::z`, `hsc::g`, `hsc::r`, `hsc::r2`, `hsc::i`, `hsc::i2`, `hsc::z`, `hsc::y`, `swiftxrt`, `nicerxti`, `epwxt`, `epfxt`, `svommxt`, `svomeclairs`, `svomgrm`, `svomvtb`, `svomvtr`, `radio-0.34GHz`, `radio-1.4GHz`, `radio-3GHz`, `radio-6GHz`, `radio-10GHz`, `radio-15GHz`, `radio-22GHz`, `radio-33GHz`, `radio-45GHz`, `radio-93GHz`, `radio-95GHz`, `swiftbat`, `fermigbm`, `fermilat`, `konus`, `integralacs`, `integralibis`, `integraljemx`, `caletcgbm`, `nustar`, `maxigsc`, `sma-230GHz`, `sma-345GHz`, `sma-400GHz`, `argusbeta`, `argusrho`, `askap-855MHz`, `askap-887MHz`, `askap-943MHz`, `askap-1367MHz`, `askap-1655MHz`, `irac-3.6um`, `irac-4.5um`, `irac-5.8um`, `irac-8.0um`, `mips-24um`, `mips-70um`, `mips-160um`, `pacs-70um`, `pacs-100um`, `pacs-160um`, `spire-250um`, `spire-350um`, `spire-500um`, `alma-band1`, `alma-band3`, `alma-band4`, `alma-band5`, `alma-band6`, `alma-band7`, `alma-band8`, `alma-band9`, `alma-band10` */
+            filter?: string | string[];
+            /**
+             * @description Central frequency of a radio observation [GHz], stored in `altdata`. Can be given as a scalar or a 1D list. If a scalar, will be broadcast to all values given as lists. Null values allowed.
+             * @default null
+             */
+            frequency_ghz: unknown;
+            /**
+             * @description Bandwidth of a radio observation [GHz], stored in `altdata`. Needs `frequency_ghz`. Can be given as a scalar or a 1D list. If a scalar, will be broadcast to all values given as lists. Null values allowed.
+             * @default null
+             */
+            bandwidth_ghz: unknown;
             /** @description ID of the `Obj`(s) to which the photometry will be attached. Can be given as a scalar or a 1D list. If a scalar, will be broadcast to all values given as lists. Null values are not allowed. */
             obj_id: string | string[];
             /** @description ID of the `Instrument`(s) with which the photometry was acquired. Can be given as a scalar or a 1D list. If a scalar, will be broadcast to all values given as lists. Null values are not allowed. */
@@ -43702,7 +44233,7 @@ export interface components {
              * @description Filter with which the observation was taken.
              * @enum {string}
              */
-            filter: "bessellux" | "bessellb" | "bessellv" | "bessellr" | "besselli" | "standard::u" | "standard::b" | "standard::v" | "standard::r" | "standard::i" | "desu" | "desg" | "desr" | "desi" | "desz" | "desy" | "sdssu" | "sdssg" | "sdssr" | "sdssi" | "sdssz" | "f435w" | "f475w" | "f555w" | "f606w" | "f625w" | "f775w" | "f850lp" | "nicf110w" | "nicf160w" | "f098m" | "f105w" | "f110w" | "f125w" | "f127m" | "f139m" | "f140w" | "f153m" | "f160w" | "f218w" | "f225w" | "f275w" | "f300x" | "f336w" | "f350lp" | "f390w" | "f689m" | "f763m" | "f845m" | "f438w" | "uvf475w" | "uvf555w" | "uvf606w" | "uvf625w" | "uvf775w" | "uvf814w" | "uvf850lp" | "kepler" | "cspb" | "csphs" | "csphd" | "cspjs" | "cspjd" | "cspv3009" | "cspv3014" | "cspv9844" | "cspys" | "cspyd" | "cspg" | "cspi" | "cspk" | "cspr" | "cspu" | "f070w" | "f090w" | "f115w" | "f150w" | "f200w" | "f277w" | "f356w" | "f444w" | "f140m" | "f162m" | "f182m" | "f210m" | "f250m" | "f300m" | "f335m" | "f360m" | "f410m" | "f430m" | "f460m" | "f480m" | "f560w" | "f770w" | "f1000w" | "f1130w" | "f1280w" | "f1500w" | "f1800w" | "f2100w" | "f2550w" | "f1065c" | "f1140c" | "f1550c" | "f2300c" | "lsstu" | "lsstg" | "lsstr" | "lssti" | "lsstz" | "lssty" | "keplercam::us" | "keplercam::b" | "keplercam::v" | "keplercam::r" | "keplercam::i" | "4shooter2::us" | "4shooter2::b" | "4shooter2::v" | "4shooter2::r" | "4shooter2::i" | "f062" | "f087" | "f106" | "f129" | "f158" | "f184" | "f213" | "f146" | "euclidvis" | "euclidy" | "euclidj" | "euclidh" | "ztfg" | "ztfr" | "ztfi" | "uvot::b" | "uvot::u" | "uvot::uvm2" | "uvot::uvw1" | "uvot::uvw2" | "uvot::v" | "uvot::white" | "ps1::open" | "ps1::g" | "ps1::r" | "ps1::i" | "ps1::z" | "ps1::y" | "ps1::w" | "atlasc" | "atlaso" | "2massj" | "2massh" | "2massks" | "gaia::gbp" | "gaia::g" | "gaia::grp" | "gaia::grvs" | "tess" | "galex::fuv" | "galex::nuv" | "gotob" | "gotog" | "gotol" | "gotor" | "skymapperu" | "skymapperg" | "skymapperr" | "skymapperi" | "skymapperz" | "ogle4::v" | "ogle4::i" | "moa2::v" | "moa2::r" | "moa2::i" | "moa::blue" | "moa::red" | "ztf::g" | "ztf::r" | "ztf::i" | "megacam6::g" | "megacam6::r" | "megacam6::i" | "megacam6::i2" | "megacam6::z" | "hsc::g" | "hsc::r" | "hsc::r2" | "hsc::i" | "hsc::i2" | "hsc::z" | "hsc::y" | "swiftxrt" | "nicerxti" | "epwxt" | "epfxt" | "svommxt" | "svomeclairs" | "svomgrm" | "svomvtb" | "svomvtr" | "radio-0.34GHz" | "radio-1.4GHz" | "radio-3GHz" | "radio-6GHz" | "radio-10GHz" | "radio-15GHz" | "radio-22GHz" | "radio-33GHz" | "radio-45GHz" | "radio-93GHz" | "radio-95GHz" | "swiftbat" | "fermigbm" | "fermilat" | "konus" | "integralacs" | "integralibis" | "integraljemx" | "caletcgbm" | "nustar" | "maxigsc" | "sma-230GHz" | "sma-345GHz" | "sma-400GHz" | "argusbeta" | "argusrho" | "askap-943MHz";
+            filter: "bessellux" | "bessellb" | "bessellv" | "bessellr" | "besselli" | "standard::u" | "standard::b" | "standard::v" | "standard::r" | "standard::i" | "desu" | "desg" | "desr" | "desi" | "desz" | "desy" | "sdssu" | "sdssg" | "sdssr" | "sdssi" | "sdssz" | "f435w" | "f475w" | "f555w" | "f606w" | "f625w" | "f775w" | "f850lp" | "nicf110w" | "nicf160w" | "f098m" | "f105w" | "f110w" | "f125w" | "f127m" | "f139m" | "f140w" | "f153m" | "f160w" | "f218w" | "f225w" | "f275w" | "f300x" | "f336w" | "f350lp" | "f390w" | "f689m" | "f763m" | "f845m" | "f438w" | "uvf475w" | "uvf555w" | "uvf606w" | "uvf625w" | "uvf775w" | "uvf814w" | "uvf850lp" | "kepler" | "cspb" | "csphs" | "csphd" | "cspjs" | "cspjd" | "cspv3009" | "cspv3014" | "cspv9844" | "cspys" | "cspyd" | "cspg" | "cspi" | "cspk" | "cspr" | "cspu" | "f070w" | "f090w" | "f115w" | "f150w" | "f200w" | "f277w" | "f356w" | "f444w" | "f140m" | "f162m" | "f182m" | "f210m" | "f250m" | "f300m" | "f335m" | "f360m" | "f410m" | "f430m" | "f460m" | "f480m" | "f560w" | "f770w" | "f1000w" | "f1130w" | "f1280w" | "f1500w" | "f1800w" | "f2100w" | "f2550w" | "f1065c" | "f1140c" | "f1550c" | "f2300c" | "lsstu" | "lsstg" | "lsstr" | "lssti" | "lsstz" | "lssty" | "keplercam::us" | "keplercam::b" | "keplercam::v" | "keplercam::r" | "keplercam::i" | "4shooter2::us" | "4shooter2::b" | "4shooter2::v" | "4shooter2::r" | "4shooter2::i" | "f062" | "f087" | "f106" | "f129" | "f158" | "f184" | "f213" | "f146" | "euclidvis" | "euclidy" | "euclidj" | "euclidh" | "ztfg" | "ztfr" | "ztfi" | "uvot::b" | "uvot::u" | "uvot::uvm2" | "uvot::uvw1" | "uvot::uvw2" | "uvot::v" | "uvot::white" | "ps1::open" | "ps1::g" | "ps1::r" | "ps1::i" | "ps1::z" | "ps1::y" | "ps1::w" | "atlasc" | "atlaso" | "2massj" | "2massh" | "2massks" | "gaia::gbp" | "gaia::g" | "gaia::grp" | "gaia::grvs" | "tess" | "galex::fuv" | "galex::nuv" | "gotob" | "gotog" | "gotol" | "gotor" | "skymapperu" | "skymapperg" | "skymapperr" | "skymapperi" | "skymapperz" | "ogle4::v" | "ogle4::i" | "moa2::v" | "moa2::r" | "moa2::i" | "moa::blue" | "moa::red" | "ztf::g" | "ztf::r" | "ztf::i" | "megacam6::g" | "megacam6::r" | "megacam6::i" | "megacam6::i2" | "megacam6::z" | "hsc::g" | "hsc::r" | "hsc::r2" | "hsc::i" | "hsc::i2" | "hsc::z" | "hsc::y" | "swiftxrt" | "nicerxti" | "epwxt" | "epfxt" | "svommxt" | "svomeclairs" | "svomgrm" | "svomvtb" | "svomvtr" | "radio-0.34GHz" | "radio-1.4GHz" | "radio-3GHz" | "radio-6GHz" | "radio-10GHz" | "radio-15GHz" | "radio-22GHz" | "radio-33GHz" | "radio-45GHz" | "radio-93GHz" | "radio-95GHz" | "swiftbat" | "fermigbm" | "fermilat" | "konus" | "integralacs" | "integralibis" | "integraljemx" | "caletcgbm" | "nustar" | "maxigsc" | "sma-230GHz" | "sma-345GHz" | "sma-400GHz" | "argusbeta" | "argusrho" | "askap-855MHz" | "askap-887MHz" | "askap-943MHz" | "askap-1367MHz" | "askap-1655MHz" | "irac-3.6um" | "irac-4.5um" | "irac-5.8um" | "irac-8.0um" | "mips-24um" | "mips-70um" | "mips-160um" | "pacs-70um" | "pacs-100um" | "pacs-160um" | "spire-250um" | "spire-350um" | "spire-500um" | "alma-band1" | "alma-band3" | "alma-band4" | "alma-band5" | "alma-band6" | "alma-band7" | "alma-band8" | "alma-band9" | "alma-band10";
             /** @description Name of channel of the photometric series. */
             channel?: string;
             /** @description Origin from which this photometric series was extracted (if any). */
@@ -43828,7 +44359,7 @@ export interface components {
              * @description Filter with which the observation was taken.
              * @enum {string}
              */
-            filter: "bessellux" | "bessellb" | "bessellv" | "bessellr" | "besselli" | "standard::u" | "standard::b" | "standard::v" | "standard::r" | "standard::i" | "desu" | "desg" | "desr" | "desi" | "desz" | "desy" | "sdssu" | "sdssg" | "sdssr" | "sdssi" | "sdssz" | "f435w" | "f475w" | "f555w" | "f606w" | "f625w" | "f775w" | "f850lp" | "nicf110w" | "nicf160w" | "f098m" | "f105w" | "f110w" | "f125w" | "f127m" | "f139m" | "f140w" | "f153m" | "f160w" | "f218w" | "f225w" | "f275w" | "f300x" | "f336w" | "f350lp" | "f390w" | "f689m" | "f763m" | "f845m" | "f438w" | "uvf475w" | "uvf555w" | "uvf606w" | "uvf625w" | "uvf775w" | "uvf814w" | "uvf850lp" | "kepler" | "cspb" | "csphs" | "csphd" | "cspjs" | "cspjd" | "cspv3009" | "cspv3014" | "cspv9844" | "cspys" | "cspyd" | "cspg" | "cspi" | "cspk" | "cspr" | "cspu" | "f070w" | "f090w" | "f115w" | "f150w" | "f200w" | "f277w" | "f356w" | "f444w" | "f140m" | "f162m" | "f182m" | "f210m" | "f250m" | "f300m" | "f335m" | "f360m" | "f410m" | "f430m" | "f460m" | "f480m" | "f560w" | "f770w" | "f1000w" | "f1130w" | "f1280w" | "f1500w" | "f1800w" | "f2100w" | "f2550w" | "f1065c" | "f1140c" | "f1550c" | "f2300c" | "lsstu" | "lsstg" | "lsstr" | "lssti" | "lsstz" | "lssty" | "keplercam::us" | "keplercam::b" | "keplercam::v" | "keplercam::r" | "keplercam::i" | "4shooter2::us" | "4shooter2::b" | "4shooter2::v" | "4shooter2::r" | "4shooter2::i" | "f062" | "f087" | "f106" | "f129" | "f158" | "f184" | "f213" | "f146" | "euclidvis" | "euclidy" | "euclidj" | "euclidh" | "ztfg" | "ztfr" | "ztfi" | "uvot::b" | "uvot::u" | "uvot::uvm2" | "uvot::uvw1" | "uvot::uvw2" | "uvot::v" | "uvot::white" | "ps1::open" | "ps1::g" | "ps1::r" | "ps1::i" | "ps1::z" | "ps1::y" | "ps1::w" | "atlasc" | "atlaso" | "2massj" | "2massh" | "2massks" | "gaia::gbp" | "gaia::g" | "gaia::grp" | "gaia::grvs" | "tess" | "galex::fuv" | "galex::nuv" | "gotob" | "gotog" | "gotol" | "gotor" | "skymapperu" | "skymapperg" | "skymapperr" | "skymapperi" | "skymapperz" | "ogle4::v" | "ogle4::i" | "moa2::v" | "moa2::r" | "moa2::i" | "moa::blue" | "moa::red" | "ztf::g" | "ztf::r" | "ztf::i" | "megacam6::g" | "megacam6::r" | "megacam6::i" | "megacam6::i2" | "megacam6::z" | "hsc::g" | "hsc::r" | "hsc::r2" | "hsc::i" | "hsc::i2" | "hsc::z" | "hsc::y" | "swiftxrt" | "nicerxti" | "epwxt" | "epfxt" | "svommxt" | "svomeclairs" | "svomgrm" | "svomvtb" | "svomvtr" | "radio-0.34GHz" | "radio-1.4GHz" | "radio-3GHz" | "radio-6GHz" | "radio-10GHz" | "radio-15GHz" | "radio-22GHz" | "radio-33GHz" | "radio-45GHz" | "radio-93GHz" | "radio-95GHz" | "swiftbat" | "fermigbm" | "fermilat" | "konus" | "integralacs" | "integralibis" | "integraljemx" | "caletcgbm" | "nustar" | "maxigsc" | "sma-230GHz" | "sma-345GHz" | "sma-400GHz" | "argusbeta" | "argusrho" | "askap-943MHz";
+            filter: "bessellux" | "bessellb" | "bessellv" | "bessellr" | "besselli" | "standard::u" | "standard::b" | "standard::v" | "standard::r" | "standard::i" | "desu" | "desg" | "desr" | "desi" | "desz" | "desy" | "sdssu" | "sdssg" | "sdssr" | "sdssi" | "sdssz" | "f435w" | "f475w" | "f555w" | "f606w" | "f625w" | "f775w" | "f850lp" | "nicf110w" | "nicf160w" | "f098m" | "f105w" | "f110w" | "f125w" | "f127m" | "f139m" | "f140w" | "f153m" | "f160w" | "f218w" | "f225w" | "f275w" | "f300x" | "f336w" | "f350lp" | "f390w" | "f689m" | "f763m" | "f845m" | "f438w" | "uvf475w" | "uvf555w" | "uvf606w" | "uvf625w" | "uvf775w" | "uvf814w" | "uvf850lp" | "kepler" | "cspb" | "csphs" | "csphd" | "cspjs" | "cspjd" | "cspv3009" | "cspv3014" | "cspv9844" | "cspys" | "cspyd" | "cspg" | "cspi" | "cspk" | "cspr" | "cspu" | "f070w" | "f090w" | "f115w" | "f150w" | "f200w" | "f277w" | "f356w" | "f444w" | "f140m" | "f162m" | "f182m" | "f210m" | "f250m" | "f300m" | "f335m" | "f360m" | "f410m" | "f430m" | "f460m" | "f480m" | "f560w" | "f770w" | "f1000w" | "f1130w" | "f1280w" | "f1500w" | "f1800w" | "f2100w" | "f2550w" | "f1065c" | "f1140c" | "f1550c" | "f2300c" | "lsstu" | "lsstg" | "lsstr" | "lssti" | "lsstz" | "lssty" | "keplercam::us" | "keplercam::b" | "keplercam::v" | "keplercam::r" | "keplercam::i" | "4shooter2::us" | "4shooter2::b" | "4shooter2::v" | "4shooter2::r" | "4shooter2::i" | "f062" | "f087" | "f106" | "f129" | "f158" | "f184" | "f213" | "f146" | "euclidvis" | "euclidy" | "euclidj" | "euclidh" | "ztfg" | "ztfr" | "ztfi" | "uvot::b" | "uvot::u" | "uvot::uvm2" | "uvot::uvw1" | "uvot::uvw2" | "uvot::v" | "uvot::white" | "ps1::open" | "ps1::g" | "ps1::r" | "ps1::i" | "ps1::z" | "ps1::y" | "ps1::w" | "atlasc" | "atlaso" | "2massj" | "2massh" | "2massks" | "gaia::gbp" | "gaia::g" | "gaia::grp" | "gaia::grvs" | "tess" | "galex::fuv" | "galex::nuv" | "gotob" | "gotog" | "gotol" | "gotor" | "skymapperu" | "skymapperg" | "skymapperr" | "skymapperi" | "skymapperz" | "ogle4::v" | "ogle4::i" | "moa2::v" | "moa2::r" | "moa2::i" | "moa::blue" | "moa::red" | "ztf::g" | "ztf::r" | "ztf::i" | "megacam6::g" | "megacam6::r" | "megacam6::i" | "megacam6::i2" | "megacam6::z" | "hsc::g" | "hsc::r" | "hsc::r2" | "hsc::i" | "hsc::i2" | "hsc::z" | "hsc::y" | "swiftxrt" | "nicerxti" | "epwxt" | "epfxt" | "svommxt" | "svomeclairs" | "svomgrm" | "svomvtb" | "svomvtr" | "radio-0.34GHz" | "radio-1.4GHz" | "radio-3GHz" | "radio-6GHz" | "radio-10GHz" | "radio-15GHz" | "radio-22GHz" | "radio-33GHz" | "radio-45GHz" | "radio-93GHz" | "radio-95GHz" | "swiftbat" | "fermigbm" | "fermilat" | "konus" | "integralacs" | "integralibis" | "integraljemx" | "caletcgbm" | "nustar" | "maxigsc" | "sma-230GHz" | "sma-345GHz" | "sma-400GHz" | "argusbeta" | "argusrho" | "askap-855MHz" | "askap-887MHz" | "askap-943MHz" | "askap-1367MHz" | "askap-1655MHz" | "irac-3.6um" | "irac-4.5um" | "irac-5.8um" | "irac-8.0um" | "mips-24um" | "mips-70um" | "mips-160um" | "pacs-70um" | "pacs-100um" | "pacs-160um" | "spire-250um" | "spire-350um" | "spire-500um" | "alma-band1" | "alma-band3" | "alma-band4" | "alma-band5" | "alma-band6" | "alma-band7" | "alma-band8" | "alma-band9" | "alma-band10";
             /** @description Name of channel of the photometric series. */
             channel?: string;
             /** @description Origin from which this photometric series was extracted (if any). */
@@ -43954,7 +44485,7 @@ export interface components {
              * @description Filter with which the observation was taken.
              * @enum {string}
              */
-            filter: "bessellux" | "bessellb" | "bessellv" | "bessellr" | "besselli" | "standard::u" | "standard::b" | "standard::v" | "standard::r" | "standard::i" | "desu" | "desg" | "desr" | "desi" | "desz" | "desy" | "sdssu" | "sdssg" | "sdssr" | "sdssi" | "sdssz" | "f435w" | "f475w" | "f555w" | "f606w" | "f625w" | "f775w" | "f850lp" | "nicf110w" | "nicf160w" | "f098m" | "f105w" | "f110w" | "f125w" | "f127m" | "f139m" | "f140w" | "f153m" | "f160w" | "f218w" | "f225w" | "f275w" | "f300x" | "f336w" | "f350lp" | "f390w" | "f689m" | "f763m" | "f845m" | "f438w" | "uvf475w" | "uvf555w" | "uvf606w" | "uvf625w" | "uvf775w" | "uvf814w" | "uvf850lp" | "kepler" | "cspb" | "csphs" | "csphd" | "cspjs" | "cspjd" | "cspv3009" | "cspv3014" | "cspv9844" | "cspys" | "cspyd" | "cspg" | "cspi" | "cspk" | "cspr" | "cspu" | "f070w" | "f090w" | "f115w" | "f150w" | "f200w" | "f277w" | "f356w" | "f444w" | "f140m" | "f162m" | "f182m" | "f210m" | "f250m" | "f300m" | "f335m" | "f360m" | "f410m" | "f430m" | "f460m" | "f480m" | "f560w" | "f770w" | "f1000w" | "f1130w" | "f1280w" | "f1500w" | "f1800w" | "f2100w" | "f2550w" | "f1065c" | "f1140c" | "f1550c" | "f2300c" | "lsstu" | "lsstg" | "lsstr" | "lssti" | "lsstz" | "lssty" | "keplercam::us" | "keplercam::b" | "keplercam::v" | "keplercam::r" | "keplercam::i" | "4shooter2::us" | "4shooter2::b" | "4shooter2::v" | "4shooter2::r" | "4shooter2::i" | "f062" | "f087" | "f106" | "f129" | "f158" | "f184" | "f213" | "f146" | "euclidvis" | "euclidy" | "euclidj" | "euclidh" | "ztfg" | "ztfr" | "ztfi" | "uvot::b" | "uvot::u" | "uvot::uvm2" | "uvot::uvw1" | "uvot::uvw2" | "uvot::v" | "uvot::white" | "ps1::open" | "ps1::g" | "ps1::r" | "ps1::i" | "ps1::z" | "ps1::y" | "ps1::w" | "atlasc" | "atlaso" | "2massj" | "2massh" | "2massks" | "gaia::gbp" | "gaia::g" | "gaia::grp" | "gaia::grvs" | "tess" | "galex::fuv" | "galex::nuv" | "gotob" | "gotog" | "gotol" | "gotor" | "skymapperu" | "skymapperg" | "skymapperr" | "skymapperi" | "skymapperz" | "ogle4::v" | "ogle4::i" | "moa2::v" | "moa2::r" | "moa2::i" | "moa::blue" | "moa::red" | "ztf::g" | "ztf::r" | "ztf::i" | "megacam6::g" | "megacam6::r" | "megacam6::i" | "megacam6::i2" | "megacam6::z" | "hsc::g" | "hsc::r" | "hsc::r2" | "hsc::i" | "hsc::i2" | "hsc::z" | "hsc::y" | "swiftxrt" | "nicerxti" | "epwxt" | "epfxt" | "svommxt" | "svomeclairs" | "svomgrm" | "svomvtb" | "svomvtr" | "radio-0.34GHz" | "radio-1.4GHz" | "radio-3GHz" | "radio-6GHz" | "radio-10GHz" | "radio-15GHz" | "radio-22GHz" | "radio-33GHz" | "radio-45GHz" | "radio-93GHz" | "radio-95GHz" | "swiftbat" | "fermigbm" | "fermilat" | "konus" | "integralacs" | "integralibis" | "integraljemx" | "caletcgbm" | "nustar" | "maxigsc" | "sma-230GHz" | "sma-345GHz" | "sma-400GHz" | "argusbeta" | "argusrho" | "askap-943MHz";
+            filter: "bessellux" | "bessellb" | "bessellv" | "bessellr" | "besselli" | "standard::u" | "standard::b" | "standard::v" | "standard::r" | "standard::i" | "desu" | "desg" | "desr" | "desi" | "desz" | "desy" | "sdssu" | "sdssg" | "sdssr" | "sdssi" | "sdssz" | "f435w" | "f475w" | "f555w" | "f606w" | "f625w" | "f775w" | "f850lp" | "nicf110w" | "nicf160w" | "f098m" | "f105w" | "f110w" | "f125w" | "f127m" | "f139m" | "f140w" | "f153m" | "f160w" | "f218w" | "f225w" | "f275w" | "f300x" | "f336w" | "f350lp" | "f390w" | "f689m" | "f763m" | "f845m" | "f438w" | "uvf475w" | "uvf555w" | "uvf606w" | "uvf625w" | "uvf775w" | "uvf814w" | "uvf850lp" | "kepler" | "cspb" | "csphs" | "csphd" | "cspjs" | "cspjd" | "cspv3009" | "cspv3014" | "cspv9844" | "cspys" | "cspyd" | "cspg" | "cspi" | "cspk" | "cspr" | "cspu" | "f070w" | "f090w" | "f115w" | "f150w" | "f200w" | "f277w" | "f356w" | "f444w" | "f140m" | "f162m" | "f182m" | "f210m" | "f250m" | "f300m" | "f335m" | "f360m" | "f410m" | "f430m" | "f460m" | "f480m" | "f560w" | "f770w" | "f1000w" | "f1130w" | "f1280w" | "f1500w" | "f1800w" | "f2100w" | "f2550w" | "f1065c" | "f1140c" | "f1550c" | "f2300c" | "lsstu" | "lsstg" | "lsstr" | "lssti" | "lsstz" | "lssty" | "keplercam::us" | "keplercam::b" | "keplercam::v" | "keplercam::r" | "keplercam::i" | "4shooter2::us" | "4shooter2::b" | "4shooter2::v" | "4shooter2::r" | "4shooter2::i" | "f062" | "f087" | "f106" | "f129" | "f158" | "f184" | "f213" | "f146" | "euclidvis" | "euclidy" | "euclidj" | "euclidh" | "ztfg" | "ztfr" | "ztfi" | "uvot::b" | "uvot::u" | "uvot::uvm2" | "uvot::uvw1" | "uvot::uvw2" | "uvot::v" | "uvot::white" | "ps1::open" | "ps1::g" | "ps1::r" | "ps1::i" | "ps1::z" | "ps1::y" | "ps1::w" | "atlasc" | "atlaso" | "2massj" | "2massh" | "2massks" | "gaia::gbp" | "gaia::g" | "gaia::grp" | "gaia::grvs" | "tess" | "galex::fuv" | "galex::nuv" | "gotob" | "gotog" | "gotol" | "gotor" | "skymapperu" | "skymapperg" | "skymapperr" | "skymapperi" | "skymapperz" | "ogle4::v" | "ogle4::i" | "moa2::v" | "moa2::r" | "moa2::i" | "moa::blue" | "moa::red" | "ztf::g" | "ztf::r" | "ztf::i" | "megacam6::g" | "megacam6::r" | "megacam6::i" | "megacam6::i2" | "megacam6::z" | "hsc::g" | "hsc::r" | "hsc::r2" | "hsc::i" | "hsc::i2" | "hsc::z" | "hsc::y" | "swiftxrt" | "nicerxti" | "epwxt" | "epfxt" | "svommxt" | "svomeclairs" | "svomgrm" | "svomvtb" | "svomvtr" | "radio-0.34GHz" | "radio-1.4GHz" | "radio-3GHz" | "radio-6GHz" | "radio-10GHz" | "radio-15GHz" | "radio-22GHz" | "radio-33GHz" | "radio-45GHz" | "radio-93GHz" | "radio-95GHz" | "swiftbat" | "fermigbm" | "fermilat" | "konus" | "integralacs" | "integralibis" | "integraljemx" | "caletcgbm" | "nustar" | "maxigsc" | "sma-230GHz" | "sma-345GHz" | "sma-400GHz" | "argusbeta" | "argusrho" | "askap-855MHz" | "askap-887MHz" | "askap-943MHz" | "askap-1367MHz" | "askap-1655MHz" | "irac-3.6um" | "irac-4.5um" | "irac-5.8um" | "irac-8.0um" | "mips-24um" | "mips-70um" | "mips-160um" | "pacs-70um" | "pacs-100um" | "pacs-160um" | "spire-250um" | "spire-350um" | "spire-500um" | "alma-band1" | "alma-band3" | "alma-band4" | "alma-band5" | "alma-band6" | "alma-band7" | "alma-band8" | "alma-band9" | "alma-band10";
             /** @description Uncertainty of ra position [arcsec] */
             ra_unc?: number | null;
             /** @description Uncertainty of dec position [arcsec] */
@@ -44010,7 +44541,7 @@ export interface components {
              * @description The bandpass of the observation.
              * @enum {string}
              */
-            filter: "bessellux" | "bessellb" | "bessellv" | "bessellr" | "besselli" | "standard::u" | "standard::b" | "standard::v" | "standard::r" | "standard::i" | "desu" | "desg" | "desr" | "desi" | "desz" | "desy" | "sdssu" | "sdssg" | "sdssr" | "sdssi" | "sdssz" | "f435w" | "f475w" | "f555w" | "f606w" | "f625w" | "f775w" | "f850lp" | "nicf110w" | "nicf160w" | "f098m" | "f105w" | "f110w" | "f125w" | "f127m" | "f139m" | "f140w" | "f153m" | "f160w" | "f218w" | "f225w" | "f275w" | "f300x" | "f336w" | "f350lp" | "f390w" | "f689m" | "f763m" | "f845m" | "f438w" | "uvf475w" | "uvf555w" | "uvf606w" | "uvf625w" | "uvf775w" | "uvf814w" | "uvf850lp" | "kepler" | "cspb" | "csphs" | "csphd" | "cspjs" | "cspjd" | "cspv3009" | "cspv3014" | "cspv9844" | "cspys" | "cspyd" | "cspg" | "cspi" | "cspk" | "cspr" | "cspu" | "f070w" | "f090w" | "f115w" | "f150w" | "f200w" | "f277w" | "f356w" | "f444w" | "f140m" | "f162m" | "f182m" | "f210m" | "f250m" | "f300m" | "f335m" | "f360m" | "f410m" | "f430m" | "f460m" | "f480m" | "f560w" | "f770w" | "f1000w" | "f1130w" | "f1280w" | "f1500w" | "f1800w" | "f2100w" | "f2550w" | "f1065c" | "f1140c" | "f1550c" | "f2300c" | "lsstu" | "lsstg" | "lsstr" | "lssti" | "lsstz" | "lssty" | "keplercam::us" | "keplercam::b" | "keplercam::v" | "keplercam::r" | "keplercam::i" | "4shooter2::us" | "4shooter2::b" | "4shooter2::v" | "4shooter2::r" | "4shooter2::i" | "f062" | "f087" | "f106" | "f129" | "f158" | "f184" | "f213" | "f146" | "euclidvis" | "euclidy" | "euclidj" | "euclidh" | "ztfg" | "ztfr" | "ztfi" | "uvot::b" | "uvot::u" | "uvot::uvm2" | "uvot::uvw1" | "uvot::uvw2" | "uvot::v" | "uvot::white" | "ps1::open" | "ps1::g" | "ps1::r" | "ps1::i" | "ps1::z" | "ps1::y" | "ps1::w" | "atlasc" | "atlaso" | "2massj" | "2massh" | "2massks" | "gaia::gbp" | "gaia::g" | "gaia::grp" | "gaia::grvs" | "tess" | "galex::fuv" | "galex::nuv" | "gotob" | "gotog" | "gotol" | "gotor" | "skymapperu" | "skymapperg" | "skymapperr" | "skymapperi" | "skymapperz" | "ogle4::v" | "ogle4::i" | "moa2::v" | "moa2::r" | "moa2::i" | "moa::blue" | "moa::red" | "ztf::g" | "ztf::r" | "ztf::i" | "megacam6::g" | "megacam6::r" | "megacam6::i" | "megacam6::i2" | "megacam6::z" | "hsc::g" | "hsc::r" | "hsc::r2" | "hsc::i" | "hsc::i2" | "hsc::z" | "hsc::y" | "swiftxrt" | "nicerxti" | "epwxt" | "epfxt" | "svommxt" | "svomeclairs" | "svomgrm" | "svomvtb" | "svomvtr" | "radio-0.34GHz" | "radio-1.4GHz" | "radio-3GHz" | "radio-6GHz" | "radio-10GHz" | "radio-15GHz" | "radio-22GHz" | "radio-33GHz" | "radio-45GHz" | "radio-93GHz" | "radio-95GHz" | "swiftbat" | "fermigbm" | "fermilat" | "konus" | "integralacs" | "integralibis" | "integraljemx" | "caletcgbm" | "nustar" | "maxigsc" | "sma-230GHz" | "sma-345GHz" | "sma-400GHz" | "argusbeta" | "argusrho" | "askap-943MHz";
+            filter: "bessellux" | "bessellb" | "bessellv" | "bessellr" | "besselli" | "standard::u" | "standard::b" | "standard::v" | "standard::r" | "standard::i" | "desu" | "desg" | "desr" | "desi" | "desz" | "desy" | "sdssu" | "sdssg" | "sdssr" | "sdssi" | "sdssz" | "f435w" | "f475w" | "f555w" | "f606w" | "f625w" | "f775w" | "f850lp" | "nicf110w" | "nicf160w" | "f098m" | "f105w" | "f110w" | "f125w" | "f127m" | "f139m" | "f140w" | "f153m" | "f160w" | "f218w" | "f225w" | "f275w" | "f300x" | "f336w" | "f350lp" | "f390w" | "f689m" | "f763m" | "f845m" | "f438w" | "uvf475w" | "uvf555w" | "uvf606w" | "uvf625w" | "uvf775w" | "uvf814w" | "uvf850lp" | "kepler" | "cspb" | "csphs" | "csphd" | "cspjs" | "cspjd" | "cspv3009" | "cspv3014" | "cspv9844" | "cspys" | "cspyd" | "cspg" | "cspi" | "cspk" | "cspr" | "cspu" | "f070w" | "f090w" | "f115w" | "f150w" | "f200w" | "f277w" | "f356w" | "f444w" | "f140m" | "f162m" | "f182m" | "f210m" | "f250m" | "f300m" | "f335m" | "f360m" | "f410m" | "f430m" | "f460m" | "f480m" | "f560w" | "f770w" | "f1000w" | "f1130w" | "f1280w" | "f1500w" | "f1800w" | "f2100w" | "f2550w" | "f1065c" | "f1140c" | "f1550c" | "f2300c" | "lsstu" | "lsstg" | "lsstr" | "lssti" | "lsstz" | "lssty" | "keplercam::us" | "keplercam::b" | "keplercam::v" | "keplercam::r" | "keplercam::i" | "4shooter2::us" | "4shooter2::b" | "4shooter2::v" | "4shooter2::r" | "4shooter2::i" | "f062" | "f087" | "f106" | "f129" | "f158" | "f184" | "f213" | "f146" | "euclidvis" | "euclidy" | "euclidj" | "euclidh" | "ztfg" | "ztfr" | "ztfi" | "uvot::b" | "uvot::u" | "uvot::uvm2" | "uvot::uvw1" | "uvot::uvw2" | "uvot::v" | "uvot::white" | "ps1::open" | "ps1::g" | "ps1::r" | "ps1::i" | "ps1::z" | "ps1::y" | "ps1::w" | "atlasc" | "atlaso" | "2massj" | "2massh" | "2massks" | "gaia::gbp" | "gaia::g" | "gaia::grp" | "gaia::grvs" | "tess" | "galex::fuv" | "galex::nuv" | "gotob" | "gotog" | "gotol" | "gotor" | "skymapperu" | "skymapperg" | "skymapperr" | "skymapperi" | "skymapperz" | "ogle4::v" | "ogle4::i" | "moa2::v" | "moa2::r" | "moa2::i" | "moa::blue" | "moa::red" | "ztf::g" | "ztf::r" | "ztf::i" | "megacam6::g" | "megacam6::r" | "megacam6::i" | "megacam6::i2" | "megacam6::z" | "hsc::g" | "hsc::r" | "hsc::r2" | "hsc::i" | "hsc::i2" | "hsc::z" | "hsc::y" | "swiftxrt" | "nicerxti" | "epwxt" | "epfxt" | "svommxt" | "svomeclairs" | "svomgrm" | "svomvtb" | "svomvtr" | "radio-0.34GHz" | "radio-1.4GHz" | "radio-3GHz" | "radio-6GHz" | "radio-10GHz" | "radio-15GHz" | "radio-22GHz" | "radio-33GHz" | "radio-45GHz" | "radio-93GHz" | "radio-95GHz" | "swiftbat" | "fermigbm" | "fermilat" | "konus" | "integralacs" | "integralibis" | "integraljemx" | "caletcgbm" | "nustar" | "maxigsc" | "sma-230GHz" | "sma-345GHz" | "sma-400GHz" | "argusbeta" | "argusrho" | "askap-855MHz" | "askap-887MHz" | "askap-943MHz" | "askap-1367MHz" | "askap-1655MHz" | "irac-3.6um" | "irac-4.5um" | "irac-5.8um" | "irac-8.0um" | "mips-24um" | "mips-70um" | "mips-160um" | "pacs-70um" | "pacs-100um" | "pacs-160um" | "spire-250um" | "spire-350um" | "spire-500um" | "alma-band1" | "alma-band3" | "alma-band4" | "alma-band5" | "alma-band6" | "alma-band7" | "alma-band8" | "alma-band9" | "alma-band10";
             /** @description ID of the Object to which the photometry will be attached. */
             obj_id: string;
             /** @description ID of the instrument with which the observation was carried out. */
@@ -44097,7 +44628,7 @@ export interface components {
              * @description The bandpass of the observation.
              * @enum {string}
              */
-            filter: "bessellux" | "bessellb" | "bessellv" | "bessellr" | "besselli" | "standard::u" | "standard::b" | "standard::v" | "standard::r" | "standard::i" | "desu" | "desg" | "desr" | "desi" | "desz" | "desy" | "sdssu" | "sdssg" | "sdssr" | "sdssi" | "sdssz" | "f435w" | "f475w" | "f555w" | "f606w" | "f625w" | "f775w" | "f850lp" | "nicf110w" | "nicf160w" | "f098m" | "f105w" | "f110w" | "f125w" | "f127m" | "f139m" | "f140w" | "f153m" | "f160w" | "f218w" | "f225w" | "f275w" | "f300x" | "f336w" | "f350lp" | "f390w" | "f689m" | "f763m" | "f845m" | "f438w" | "uvf475w" | "uvf555w" | "uvf606w" | "uvf625w" | "uvf775w" | "uvf814w" | "uvf850lp" | "kepler" | "cspb" | "csphs" | "csphd" | "cspjs" | "cspjd" | "cspv3009" | "cspv3014" | "cspv9844" | "cspys" | "cspyd" | "cspg" | "cspi" | "cspk" | "cspr" | "cspu" | "f070w" | "f090w" | "f115w" | "f150w" | "f200w" | "f277w" | "f356w" | "f444w" | "f140m" | "f162m" | "f182m" | "f210m" | "f250m" | "f300m" | "f335m" | "f360m" | "f410m" | "f430m" | "f460m" | "f480m" | "f560w" | "f770w" | "f1000w" | "f1130w" | "f1280w" | "f1500w" | "f1800w" | "f2100w" | "f2550w" | "f1065c" | "f1140c" | "f1550c" | "f2300c" | "lsstu" | "lsstg" | "lsstr" | "lssti" | "lsstz" | "lssty" | "keplercam::us" | "keplercam::b" | "keplercam::v" | "keplercam::r" | "keplercam::i" | "4shooter2::us" | "4shooter2::b" | "4shooter2::v" | "4shooter2::r" | "4shooter2::i" | "f062" | "f087" | "f106" | "f129" | "f158" | "f184" | "f213" | "f146" | "euclidvis" | "euclidy" | "euclidj" | "euclidh" | "ztfg" | "ztfr" | "ztfi" | "uvot::b" | "uvot::u" | "uvot::uvm2" | "uvot::uvw1" | "uvot::uvw2" | "uvot::v" | "uvot::white" | "ps1::open" | "ps1::g" | "ps1::r" | "ps1::i" | "ps1::z" | "ps1::y" | "ps1::w" | "atlasc" | "atlaso" | "2massj" | "2massh" | "2massks" | "gaia::gbp" | "gaia::g" | "gaia::grp" | "gaia::grvs" | "tess" | "galex::fuv" | "galex::nuv" | "gotob" | "gotog" | "gotol" | "gotor" | "skymapperu" | "skymapperg" | "skymapperr" | "skymapperi" | "skymapperz" | "ogle4::v" | "ogle4::i" | "moa2::v" | "moa2::r" | "moa2::i" | "moa::blue" | "moa::red" | "ztf::g" | "ztf::r" | "ztf::i" | "megacam6::g" | "megacam6::r" | "megacam6::i" | "megacam6::i2" | "megacam6::z" | "hsc::g" | "hsc::r" | "hsc::r2" | "hsc::i" | "hsc::i2" | "hsc::z" | "hsc::y" | "swiftxrt" | "nicerxti" | "epwxt" | "epfxt" | "svommxt" | "svomeclairs" | "svomgrm" | "svomvtb" | "svomvtr" | "radio-0.34GHz" | "radio-1.4GHz" | "radio-3GHz" | "radio-6GHz" | "radio-10GHz" | "radio-15GHz" | "radio-22GHz" | "radio-33GHz" | "radio-45GHz" | "radio-93GHz" | "radio-95GHz" | "swiftbat" | "fermigbm" | "fermilat" | "konus" | "integralacs" | "integralibis" | "integraljemx" | "caletcgbm" | "nustar" | "maxigsc" | "sma-230GHz" | "sma-345GHz" | "sma-400GHz" | "argusbeta" | "argusrho" | "askap-943MHz";
+            filter: "bessellux" | "bessellb" | "bessellv" | "bessellr" | "besselli" | "standard::u" | "standard::b" | "standard::v" | "standard::r" | "standard::i" | "desu" | "desg" | "desr" | "desi" | "desz" | "desy" | "sdssu" | "sdssg" | "sdssr" | "sdssi" | "sdssz" | "f435w" | "f475w" | "f555w" | "f606w" | "f625w" | "f775w" | "f850lp" | "nicf110w" | "nicf160w" | "f098m" | "f105w" | "f110w" | "f125w" | "f127m" | "f139m" | "f140w" | "f153m" | "f160w" | "f218w" | "f225w" | "f275w" | "f300x" | "f336w" | "f350lp" | "f390w" | "f689m" | "f763m" | "f845m" | "f438w" | "uvf475w" | "uvf555w" | "uvf606w" | "uvf625w" | "uvf775w" | "uvf814w" | "uvf850lp" | "kepler" | "cspb" | "csphs" | "csphd" | "cspjs" | "cspjd" | "cspv3009" | "cspv3014" | "cspv9844" | "cspys" | "cspyd" | "cspg" | "cspi" | "cspk" | "cspr" | "cspu" | "f070w" | "f090w" | "f115w" | "f150w" | "f200w" | "f277w" | "f356w" | "f444w" | "f140m" | "f162m" | "f182m" | "f210m" | "f250m" | "f300m" | "f335m" | "f360m" | "f410m" | "f430m" | "f460m" | "f480m" | "f560w" | "f770w" | "f1000w" | "f1130w" | "f1280w" | "f1500w" | "f1800w" | "f2100w" | "f2550w" | "f1065c" | "f1140c" | "f1550c" | "f2300c" | "lsstu" | "lsstg" | "lsstr" | "lssti" | "lsstz" | "lssty" | "keplercam::us" | "keplercam::b" | "keplercam::v" | "keplercam::r" | "keplercam::i" | "4shooter2::us" | "4shooter2::b" | "4shooter2::v" | "4shooter2::r" | "4shooter2::i" | "f062" | "f087" | "f106" | "f129" | "f158" | "f184" | "f213" | "f146" | "euclidvis" | "euclidy" | "euclidj" | "euclidh" | "ztfg" | "ztfr" | "ztfi" | "uvot::b" | "uvot::u" | "uvot::uvm2" | "uvot::uvw1" | "uvot::uvw2" | "uvot::v" | "uvot::white" | "ps1::open" | "ps1::g" | "ps1::r" | "ps1::i" | "ps1::z" | "ps1::y" | "ps1::w" | "atlasc" | "atlaso" | "2massj" | "2massh" | "2massks" | "gaia::gbp" | "gaia::g" | "gaia::grp" | "gaia::grvs" | "tess" | "galex::fuv" | "galex::nuv" | "gotob" | "gotog" | "gotol" | "gotor" | "skymapperu" | "skymapperg" | "skymapperr" | "skymapperi" | "skymapperz" | "ogle4::v" | "ogle4::i" | "moa2::v" | "moa2::r" | "moa2::i" | "moa::blue" | "moa::red" | "ztf::g" | "ztf::r" | "ztf::i" | "megacam6::g" | "megacam6::r" | "megacam6::i" | "megacam6::i2" | "megacam6::z" | "hsc::g" | "hsc::r" | "hsc::r2" | "hsc::i" | "hsc::i2" | "hsc::z" | "hsc::y" | "swiftxrt" | "nicerxti" | "epwxt" | "epfxt" | "svommxt" | "svomeclairs" | "svomgrm" | "svomvtb" | "svomvtr" | "radio-0.34GHz" | "radio-1.4GHz" | "radio-3GHz" | "radio-6GHz" | "radio-10GHz" | "radio-15GHz" | "radio-22GHz" | "radio-33GHz" | "radio-45GHz" | "radio-93GHz" | "radio-95GHz" | "swiftbat" | "fermigbm" | "fermilat" | "konus" | "integralacs" | "integralibis" | "integraljemx" | "caletcgbm" | "nustar" | "maxigsc" | "sma-230GHz" | "sma-345GHz" | "sma-400GHz" | "argusbeta" | "argusrho" | "askap-855MHz" | "askap-887MHz" | "askap-943MHz" | "askap-1367MHz" | "askap-1655MHz" | "irac-3.6um" | "irac-4.5um" | "irac-5.8um" | "irac-8.0um" | "mips-24um" | "mips-70um" | "mips-160um" | "pacs-70um" | "pacs-100um" | "pacs-160um" | "spire-250um" | "spire-350um" | "spire-500um" | "alma-band1" | "alma-band3" | "alma-band4" | "alma-band5" | "alma-band6" | "alma-band7" | "alma-band8" | "alma-band9" | "alma-band10";
             /** @description ID of the Object to which the photometry will be attached. */
             obj_id: string;
             /** @description ID of the instrument with which the observation was carried out. */
@@ -44196,7 +44727,7 @@ export interface components {
              * @description Filter with which the observation was taken.
              * @enum {string}
              */
-            filter: "bessellux" | "bessellb" | "bessellv" | "bessellr" | "besselli" | "standard::u" | "standard::b" | "standard::v" | "standard::r" | "standard::i" | "desu" | "desg" | "desr" | "desi" | "desz" | "desy" | "sdssu" | "sdssg" | "sdssr" | "sdssi" | "sdssz" | "f435w" | "f475w" | "f555w" | "f606w" | "f625w" | "f775w" | "f850lp" | "nicf110w" | "nicf160w" | "f098m" | "f105w" | "f110w" | "f125w" | "f127m" | "f139m" | "f140w" | "f153m" | "f160w" | "f218w" | "f225w" | "f275w" | "f300x" | "f336w" | "f350lp" | "f390w" | "f689m" | "f763m" | "f845m" | "f438w" | "uvf475w" | "uvf555w" | "uvf606w" | "uvf625w" | "uvf775w" | "uvf814w" | "uvf850lp" | "kepler" | "cspb" | "csphs" | "csphd" | "cspjs" | "cspjd" | "cspv3009" | "cspv3014" | "cspv9844" | "cspys" | "cspyd" | "cspg" | "cspi" | "cspk" | "cspr" | "cspu" | "f070w" | "f090w" | "f115w" | "f150w" | "f200w" | "f277w" | "f356w" | "f444w" | "f140m" | "f162m" | "f182m" | "f210m" | "f250m" | "f300m" | "f335m" | "f360m" | "f410m" | "f430m" | "f460m" | "f480m" | "f560w" | "f770w" | "f1000w" | "f1130w" | "f1280w" | "f1500w" | "f1800w" | "f2100w" | "f2550w" | "f1065c" | "f1140c" | "f1550c" | "f2300c" | "lsstu" | "lsstg" | "lsstr" | "lssti" | "lsstz" | "lssty" | "keplercam::us" | "keplercam::b" | "keplercam::v" | "keplercam::r" | "keplercam::i" | "4shooter2::us" | "4shooter2::b" | "4shooter2::v" | "4shooter2::r" | "4shooter2::i" | "f062" | "f087" | "f106" | "f129" | "f158" | "f184" | "f213" | "f146" | "euclidvis" | "euclidy" | "euclidj" | "euclidh" | "ztfg" | "ztfr" | "ztfi" | "uvot::b" | "uvot::u" | "uvot::uvm2" | "uvot::uvw1" | "uvot::uvw2" | "uvot::v" | "uvot::white" | "ps1::open" | "ps1::g" | "ps1::r" | "ps1::i" | "ps1::z" | "ps1::y" | "ps1::w" | "atlasc" | "atlaso" | "2massj" | "2massh" | "2massks" | "gaia::gbp" | "gaia::g" | "gaia::grp" | "gaia::grvs" | "tess" | "galex::fuv" | "galex::nuv" | "gotob" | "gotog" | "gotol" | "gotor" | "skymapperu" | "skymapperg" | "skymapperr" | "skymapperi" | "skymapperz" | "ogle4::v" | "ogle4::i" | "moa2::v" | "moa2::r" | "moa2::i" | "moa::blue" | "moa::red" | "ztf::g" | "ztf::r" | "ztf::i" | "megacam6::g" | "megacam6::r" | "megacam6::i" | "megacam6::i2" | "megacam6::z" | "hsc::g" | "hsc::r" | "hsc::r2" | "hsc::i" | "hsc::i2" | "hsc::z" | "hsc::y" | "swiftxrt" | "nicerxti" | "epwxt" | "epfxt" | "svommxt" | "svomeclairs" | "svomgrm" | "svomvtb" | "svomvtr" | "radio-0.34GHz" | "radio-1.4GHz" | "radio-3GHz" | "radio-6GHz" | "radio-10GHz" | "radio-15GHz" | "radio-22GHz" | "radio-33GHz" | "radio-45GHz" | "radio-93GHz" | "radio-95GHz" | "swiftbat" | "fermigbm" | "fermilat" | "konus" | "integralacs" | "integralibis" | "integraljemx" | "caletcgbm" | "nustar" | "maxigsc" | "sma-230GHz" | "sma-345GHz" | "sma-400GHz" | "argusbeta" | "argusrho" | "askap-943MHz";
+            filter: "bessellux" | "bessellb" | "bessellv" | "bessellr" | "besselli" | "standard::u" | "standard::b" | "standard::v" | "standard::r" | "standard::i" | "desu" | "desg" | "desr" | "desi" | "desz" | "desy" | "sdssu" | "sdssg" | "sdssr" | "sdssi" | "sdssz" | "f435w" | "f475w" | "f555w" | "f606w" | "f625w" | "f775w" | "f850lp" | "nicf110w" | "nicf160w" | "f098m" | "f105w" | "f110w" | "f125w" | "f127m" | "f139m" | "f140w" | "f153m" | "f160w" | "f218w" | "f225w" | "f275w" | "f300x" | "f336w" | "f350lp" | "f390w" | "f689m" | "f763m" | "f845m" | "f438w" | "uvf475w" | "uvf555w" | "uvf606w" | "uvf625w" | "uvf775w" | "uvf814w" | "uvf850lp" | "kepler" | "cspb" | "csphs" | "csphd" | "cspjs" | "cspjd" | "cspv3009" | "cspv3014" | "cspv9844" | "cspys" | "cspyd" | "cspg" | "cspi" | "cspk" | "cspr" | "cspu" | "f070w" | "f090w" | "f115w" | "f150w" | "f200w" | "f277w" | "f356w" | "f444w" | "f140m" | "f162m" | "f182m" | "f210m" | "f250m" | "f300m" | "f335m" | "f360m" | "f410m" | "f430m" | "f460m" | "f480m" | "f560w" | "f770w" | "f1000w" | "f1130w" | "f1280w" | "f1500w" | "f1800w" | "f2100w" | "f2550w" | "f1065c" | "f1140c" | "f1550c" | "f2300c" | "lsstu" | "lsstg" | "lsstr" | "lssti" | "lsstz" | "lssty" | "keplercam::us" | "keplercam::b" | "keplercam::v" | "keplercam::r" | "keplercam::i" | "4shooter2::us" | "4shooter2::b" | "4shooter2::v" | "4shooter2::r" | "4shooter2::i" | "f062" | "f087" | "f106" | "f129" | "f158" | "f184" | "f213" | "f146" | "euclidvis" | "euclidy" | "euclidj" | "euclidh" | "ztfg" | "ztfr" | "ztfi" | "uvot::b" | "uvot::u" | "uvot::uvm2" | "uvot::uvw1" | "uvot::uvw2" | "uvot::v" | "uvot::white" | "ps1::open" | "ps1::g" | "ps1::r" | "ps1::i" | "ps1::z" | "ps1::y" | "ps1::w" | "atlasc" | "atlaso" | "2massj" | "2massh" | "2massks" | "gaia::gbp" | "gaia::g" | "gaia::grp" | "gaia::grvs" | "tess" | "galex::fuv" | "galex::nuv" | "gotob" | "gotog" | "gotol" | "gotor" | "skymapperu" | "skymapperg" | "skymapperr" | "skymapperi" | "skymapperz" | "ogle4::v" | "ogle4::i" | "moa2::v" | "moa2::r" | "moa2::i" | "moa::blue" | "moa::red" | "ztf::g" | "ztf::r" | "ztf::i" | "megacam6::g" | "megacam6::r" | "megacam6::i" | "megacam6::i2" | "megacam6::z" | "hsc::g" | "hsc::r" | "hsc::r2" | "hsc::i" | "hsc::i2" | "hsc::z" | "hsc::y" | "swiftxrt" | "nicerxti" | "epwxt" | "epfxt" | "svommxt" | "svomeclairs" | "svomgrm" | "svomvtb" | "svomvtr" | "radio-0.34GHz" | "radio-1.4GHz" | "radio-3GHz" | "radio-6GHz" | "radio-10GHz" | "radio-15GHz" | "radio-22GHz" | "radio-33GHz" | "radio-45GHz" | "radio-93GHz" | "radio-95GHz" | "swiftbat" | "fermigbm" | "fermilat" | "konus" | "integralacs" | "integralibis" | "integraljemx" | "caletcgbm" | "nustar" | "maxigsc" | "sma-230GHz" | "sma-345GHz" | "sma-400GHz" | "argusbeta" | "argusrho" | "askap-855MHz" | "askap-887MHz" | "askap-943MHz" | "askap-1367MHz" | "askap-1655MHz" | "irac-3.6um" | "irac-4.5um" | "irac-5.8um" | "irac-8.0um" | "mips-24um" | "mips-70um" | "mips-160um" | "pacs-70um" | "pacs-100um" | "pacs-160um" | "spire-250um" | "spire-350um" | "spire-500um" | "alma-band1" | "alma-band3" | "alma-band4" | "alma-band5" | "alma-band6" | "alma-band7" | "alma-band8" | "alma-band9" | "alma-band10";
             /** @description Uncertainty of ra position [arcsec] */
             ra_unc?: number | null;
             /** @description Uncertainty of dec position [arcsec] */
@@ -45355,7 +45886,79 @@ export interface components {
             message?: string;
             data?: components["schemas"]["RoleNoID"][];
         };
+        RomanPointing: {
+            /** @description MAST obs_id of the L2 exposure. */
+            obs_id: string;
+            /** @description Roman program. */
+            program?: number | null;
+            /** @description Optical element: F062, F087, F106, F129, F146, F158, F184, F213, PRISM or GRISM. */
+            element: string;
+            /** @description WFI01 to WFI18. */
+            detector?: string | null;
+            /** @description Start MJD. */
+            t_min: number;
+            /** @description Exposure time [s]. */
+            t_exptime: number;
+            /** @description Footprint centre RA [deg]. */
+            s_ra: number;
+            /** @description Footprint centre Dec [deg]. */
+            s_dec: number;
+            /** @description Footprint corners as [[ra, dec], ...] [deg]. */
+            vertices: {
+                [key: string]: unknown;
+            };
+            /** @description Unique object identifier. */
+            id?: number;
+        };
+        SingleRomanPointing: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["RomanPointing"];
+        };
+        ArrayOfRomanPointings: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["RomanPointing"][];
+        };
+        RomanPointingNoID: {
+            /** @description MAST obs_id of the L2 exposure. */
+            obs_id: string;
+            /** @description Roman program. */
+            program?: number | null;
+            /** @description Optical element: F062, F087, F106, F129, F146, F158, F184, F213, PRISM or GRISM. */
+            element: string;
+            /** @description WFI01 to WFI18. */
+            detector?: string | null;
+            /** @description Start MJD. */
+            t_min: number;
+            /** @description Exposure time [s]. */
+            t_exptime: number;
+            /** @description Footprint centre RA [deg]. */
+            s_ra: number;
+            /** @description Footprint centre Dec [deg]. */
+            s_dec: number;
+            /** @description Footprint corners as [[ra, dec], ...] [deg]. */
+            vertices: {
+                [key: string]: unknown;
+            };
+        };
+        SingleRomanPointingNoID: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["RomanPointingNoID"];
+        };
+        ArrayOfRomanPointingNoIDs: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["RomanPointingNoID"][];
+        };
         RomanSlitlessExposure: {
+            /** @description The source the exposure covers. */
+            readonly obj?: components["schemas"]["Obj"];
             /** @description MAST obs_id of the L2 exposure. */
             obs_id: string;
             obj_id: string;
@@ -45386,6 +45989,8 @@ export interface components {
             data?: components["schemas"]["RomanSlitlessExposure"][];
         };
         RomanSlitlessExposureNoID: {
+            /** @description The source the exposure covers. */
+            readonly obj?: components["schemas"]["Obj"];
             /** @description MAST obs_id of the L2 exposure. */
             obs_id: string;
             obj_id: string;
@@ -45806,6 +46411,12 @@ export interface components {
             mpc_payload?: {
                 [key: string]: unknown;
             } | null;
+            /** @description Outcome of linking the track's nights once the MPC put them in its ITF. */
+            mpc_identification_status?: string | null;
+            /** @description Identification sent to the MPC, with its response. */
+            mpc_identification?: {
+                [key: string]: unknown;
+            } | null;
             /** @description Whether to publish to Hermes or not. */
             publish_to_hermes?: boolean;
             /** @description Status of the Hermes submission. */
@@ -45906,6 +46517,12 @@ export interface components {
             } | null;
             /** @description ADES payload submitted to the MPC. */
             mpc_payload?: {
+                [key: string]: unknown;
+            } | null;
+            /** @description Outcome of linking the track's nights once the MPC put them in its ITF. */
+            mpc_identification_status?: string | null;
+            /** @description Identification sent to the MPC, with its response. */
+            mpc_identification?: {
                 [key: string]: unknown;
             } | null;
             /** @description Whether to publish to Hermes or not. */
@@ -50373,6 +50990,12 @@ export interface components {
              * @default false
              */
             default_photometry: boolean;
+            /**
+             * Acknowledgment
+             * @description Acknowledgment sentence for papers citing this broker.
+             * @default null
+             */
+            acknowledgment: string | null;
         };
         /**
          * BrokerPatchBody
@@ -50385,6 +51008,12 @@ export interface components {
              * @default null
              */
             name: string | null;
+            /**
+             * Acknowledgment
+             * @description Acknowledgment sentence for papers citing this broker.
+             * @default null
+             */
+            acknowledgment: string | null;
             /**
              * Active
              * @description Whether the broker connection is active.
@@ -50585,12 +51214,6 @@ export interface components {
              */
             redshift_type: "spectroscopic" | "photometric" | null;
             /**
-             * Redshift History
-             * @description Record of who set which redshift values and when.
-             * @default null
-             */
-            redshift_history: unknown;
-            /**
              * Host Id
              * @description The ID of the Galaxy to which this Obj is associated.
              * @default null
@@ -50602,12 +51225,6 @@ export interface components {
              * @default null
              */
             summary: string | null;
-            /**
-             * Summary History
-             * @description Record of the summaries generated and written about this obj
-             * @default null
-             */
-            summary_history: unknown;
             /**
              * Altdata
              * @description Misc. alternative metadata stored in JSON format, e.g. `{'gaia': {'info': {'Teff': 5780}}}`
@@ -52740,6 +53357,12 @@ export interface components {
             phase: string;
             /** Allocation Id */
             allocation_id: number;
+            /**
+             * Request Kind
+             * @default observation_plan
+             * @enum {string}
+             */
+            request_kind: "observation_plan" | "followup";
             /** Start Minute */
             start_minute: number;
             /** End Minute */
@@ -52754,6 +53377,16 @@ export interface components {
              */
             auto_send: boolean;
             /**
+             * Require Approval
+             * @default false
+             */
+            require_approval: boolean;
+            /**
+             * Approval Timeout Minutes
+             * @default null
+             */
+            approval_timeout_minutes: number | null;
+            /**
              * Counterpart
              * @default null
              * @enum {string|null}
@@ -52764,6 +53397,18 @@ export interface components {
              * @default false
              */
             check_observability: boolean;
+            /**
+             * Min Observed Fraction
+             * @default null
+             */
+            min_observed_fraction: number | null;
+            /**
+             * Require Quality Check
+             * @default false
+             */
+            require_quality_check: boolean;
+            /** Accepted Quality */
+            accepted_quality?: ("pass" | "warn")[];
             /**
              * Start After
              * @default null
@@ -52823,6 +53468,22 @@ export interface components {
              * @constant
              */
             trigger_type: "gw";
+            /**
+             * Mode
+             * @default production
+             * @enum {string}
+             */
+            mode: "production" | "rehearsal";
+            /**
+             * Dry Run
+             * @default null
+             */
+            dry_run: boolean | null;
+            /**
+             * Auto Publish
+             * @default false
+             */
+            auto_publish: boolean;
             criteria?: components["schemas"]["GwTriggerCriteria"];
             /** Broker Filter Ids */
             broker_filter_ids?: number[];
@@ -52835,7 +53496,7 @@ export interface components {
              * Action
              * @enum {string}
              */
-            action: "approve" | "stop" | "confirm_execution";
+            action: "approve" | "stop" | "confirm_execution" | "simulate_execution" | "approve_step" | "reject_step" | "send_step" | "record_quality" | "publish" | "unpublish";
             /**
              * Step
              * @default null
@@ -52843,6 +53504,89 @@ export interface components {
             step: string | null;
             /** Observation Ids */
             observation_ids?: number[];
+            /**
+             * Outcome
+             * @default observed
+             * @enum {string}
+             */
+            outcome: "observed" | "failed";
+            /**
+             * Quality Status
+             * @default null
+             * @enum {string|null}
+             */
+            quality_status: "pass" | "warn" | "fail" | null;
+            /**
+             * Quality Flags
+             * @default null
+             */
+            quality_flags: {
+                [key: string]: unknown;
+            } | null;
+        };
+        /** CampaignDataProductInput */
+        CampaignDataProductInput: {
+            /** Title */
+            title: string;
+            /**
+             * Product Type
+             * @default archive_link
+             * @enum {string}
+             */
+            product_type: "archive_link" | "quicklook_hosted";
+            /**
+             * Step Key
+             * @default null
+             */
+            step_key: string | null;
+            /**
+             * Instrument Id
+             * @default null
+             */
+            instrument_id: number | null;
+            /**
+             * Url
+             * @default null
+             */
+            url: string | null;
+            /**
+             * Doi
+             * @default null
+             */
+            doi: string | null;
+            /**
+             * Archive Name
+             * @default null
+             */
+            archive_name: string | null;
+            /**
+             * Facility Credit
+             * @default null
+             */
+            facility_credit: string | null;
+            /**
+             * Released At
+             * Format: date-time
+             * @default null
+             */
+            released_at: string | null;
+            /**
+             * Attachment Name
+             * @default null
+             */
+            attachment_name: string | null;
+            /**
+             * Attachment Base64
+             * @default null
+             */
+            attachment_base64: string | null;
+            /**
+             * Meta
+             * @default null
+             */
+            meta: {
+                [key: string]: unknown;
+            } | null;
         };
         /**
          * GcnAssociationRuleBody
@@ -54893,6 +55637,25 @@ export interface components {
              */
             queueName: string | null;
         };
+        /** ObservationQualityInput */
+        ObservationQualityInput: {
+            /** Instrument Id */
+            instrument_id: number;
+            /** Observation Ids */
+            observation_ids: number[];
+            /**
+             * Quality Status
+             * @enum {string}
+             */
+            quality_status: "pass" | "warn" | "fail";
+            /**
+             * Quality Flags
+             * @default null
+             */
+            quality_flags: {
+                [key: string]: unknown;
+            } | null;
+        };
         /**
          * ObservingRunBulkEditBody
          * @description Request body for bulk-updating the assignments of an observing run.
@@ -55281,10 +56044,22 @@ export interface components {
             instrument_id: (number | string | ((number | string) | null)[]) | null;
             /**
              * Filter
-             * @description The bandpass of the observation(s). Can be given as a scalar or a 1D list. If a scalar, will be broadcast to all values given as lists. Null values not allowed.
+             * @description The bandpass of the observation(s). Can be given as a scalar or a 1D list. If a scalar, will be broadcast to all values given as lists. Null values only allowed with `frequency_ghz`, which then selects the closest radio band of the instrument.
              * @default null
              */
             filter: (string | (string | null)[]) | null;
+            /**
+             * Frequency Ghz
+             * @description Central frequency of a radio observation [GHz], stored in `altdata`. Can be given as a scalar or a 1D list. Null values allowed.
+             * @default null
+             */
+            frequency_ghz: (number | (number | null)[]) | null;
+            /**
+             * Bandwidth Ghz
+             * @description Bandwidth of a radio observation [GHz], stored in `altdata`. Needs `frequency_ghz`. Can be given as a scalar or a 1D list. Null values allowed.
+             * @default null
+             */
+            bandwidth_ghz: (number | (number | null)[]) | null;
             /**
              * Magsys
              * @description The magnitude system to which the flux/mag, error, and zeropoint are tied. Can be given as a scalar or a 1D list. If a scalar, will be broadcast to all values given as lists. Null values not allowed.
@@ -55473,10 +56248,22 @@ export interface components {
             instrument_id: (number | string | ((number | string) | null)[]) | null;
             /**
              * Filter
-             * @description The bandpass of the observation(s). Can be given as a scalar or a 1D list. If a scalar, will be broadcast to all values given as lists. Null values not allowed.
+             * @description The bandpass of the observation(s). Can be given as a scalar or a 1D list. If a scalar, will be broadcast to all values given as lists. Null values only allowed with `frequency_ghz`, which then selects the closest radio band of the instrument.
              * @default null
              */
             filter: (string | (string | null)[]) | null;
+            /**
+             * Frequency Ghz
+             * @description Central frequency of a radio observation [GHz], stored in `altdata`. Can be given as a scalar or a 1D list. Null values allowed.
+             * @default null
+             */
+            frequency_ghz: (number | (number | null)[]) | null;
+            /**
+             * Bandwidth Ghz
+             * @description Bandwidth of a radio observation [GHz], stored in `altdata`. Needs `frequency_ghz`. Can be given as a scalar or a 1D list. Null values allowed.
+             * @default null
+             */
+            bandwidth_ghz: (number | (number | null)[]) | null;
             /**
              * Magsys
              * @description The magnitude system to which the flux/mag, error, and zeropoint are tied. Can be given as a scalar or a 1D list. If a scalar, will be broadcast to all values given as lists. Null values not allowed.
@@ -57714,12 +58501,6 @@ export interface components {
              */
             redshift_type: "spectroscopic" | "photometric" | null;
             /**
-             * Redshift History
-             * @description Record of who set which redshift values and when.
-             * @default null
-             */
-            redshift_history: unknown;
-            /**
              * Host Id
              * @description The ID of the Galaxy to which this Obj is associated.
              * @default null
@@ -57731,12 +58512,6 @@ export interface components {
              * @default null
              */
             summary: string | null;
-            /**
-             * Summary History
-             * @description Record of the summaries generated and written about this obj
-             * @default null
-             */
-            summary_history: unknown;
             /**
              * Altdata
              * @description Misc. alternative metadata stored in JSON format, e.g. `{'gaia': {'info': {'Teff': 5780}}}`
@@ -57940,12 +58715,6 @@ export interface components {
              */
             redshift_type: "spectroscopic" | "photometric" | null;
             /**
-             * Redshift History
-             * @description Record of who set which redshift values and when.
-             * @default null
-             */
-            redshift_history: unknown;
-            /**
              * Host Id
              * @description The ID of the Galaxy to which this Obj is associated.
              * @default null
@@ -57957,12 +58726,6 @@ export interface components {
              * @default null
              */
             summary: string | null;
-            /**
-             * Summary History
-             * @description Record of the summaries generated and written about this obj
-             * @default null
-             */
-            summary_history: unknown;
             /**
              * Altdata
              * @description Misc. alternative metadata stored in JSON format, e.g. `{'gaia': {'info': {'Teff': 5780}}}`

@@ -1652,6 +1652,73 @@ def test_candidates_hidden_photometry_not_leaked(
     assert photometry_id not in (x["id"] for x in data["data"]["photometry"])
 
 
+def test_candidate_list_include_photometry_multiple_objects(
+    upload_data_token,
+    view_only_token,
+    public_filter,
+    public_group,
+    ztf_camera,
+):
+    """Each candidate on a page carries only its own photometry."""
+    start = str(utcnow_naive())
+    obj_with_phot_1 = str(uuid.uuid4())
+    obj_with_phot_2 = str(uuid.uuid4())
+    obj_without_phot = str(uuid.uuid4())
+
+    for obj_id in (obj_with_phot_1, obj_with_phot_2, obj_without_phot):
+        status, data = api(
+            "POST",
+            "candidates",
+            data={
+                "id": obj_id,
+                "ra": 234.22,
+                "dec": -22.33,
+                "filter_ids": [public_filter.id],
+                "passed_at": str(utcnow_naive()),
+            },
+            token=upload_data_token,
+        )
+        assert status == 200, data
+
+    expected_phot_ids = {obj_without_phot: set()}
+    for obj_id, mjd in ((obj_with_phot_1, 59001.0), (obj_with_phot_2, 59002.0)):
+        status, data = api(
+            "POST",
+            "photometry",
+            data={
+                "obj_id": obj_id,
+                "mjd": mjd,
+                "instrument_id": ztf_camera.id,
+                "flux": 12.24,
+                "fluxerr": 0.031,
+                "zp": 25.0,
+                "magsys": "ab",
+                "filter": "ztfg",
+                "group_ids": [public_group.id],
+            },
+            token=upload_data_token,
+        )
+        assert status == 200, data
+        expected_phot_ids[obj_id] = set(data["data"]["ids"])
+
+    status, data = api(
+        "GET",
+        "candidates",
+        params={
+            "filterIDs": f"{public_filter.id}",
+            "startDate": start,
+            "numPerPage": 100,
+            "includePhotometry": "true",
+        },
+        token=view_only_token,
+    )
+    assert status == 200, data
+    candidates = {c["id"]: c for c in data["data"]["candidates"]}
+    for obj_id, phot_ids in expected_phot_ids.items():
+        assert obj_id in candidates
+        assert {p["id"] for p in candidates[obj_id]["photometry"]} == phot_ids
+
+
 def test_candidate_list_pagination(
     view_only_token,
     upload_data_token,

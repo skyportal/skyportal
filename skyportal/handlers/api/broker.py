@@ -218,6 +218,7 @@ def broker_to_dict(broker, include_altdata=False):
     data = {
         "id": broker.id,
         "name": broker.name,
+        "acknowledgment": broker.acknowledgment,
         "broker_classname": broker.broker_classname,
         "active": broker.active,
         "ingest": broker.ingest,
@@ -282,6 +283,7 @@ class BrokerHandler(BaseHandler):
         async with self.AsyncSession() as session:
             broker = Broker(
                 name=name,
+                acknowledgment=body.acknowledgment,
                 broker_classname=broker_classname,
                 active=body.active,
                 ingest=body.ingest,
@@ -398,6 +400,8 @@ class BrokerHandler(BaseHandler):
             fields_set = body.model_fields_set
             if "name" in fields_set:
                 broker.name = body.name
+            if "acknowledgment" in fields_set:
+                broker.acknowledgment = body.acknowledgment
             if "altdata" in fields_set:
                 altdata = merge_altdata(broker.altdata, body.altdata)
                 if broker.broker_class.implements()["validate_config"]:
@@ -1225,6 +1229,7 @@ class BrokerFilterTestHandler(BaseHandler):
                 from ...utils.gcn_crossmatch import with_event_region
 
                 params = with_event_region(session, self.current_user, params)
+                event_region = params.pop("event_region", None)
                 params.update(
                     own_upstream_token(session, broker, self.associated_user_object.id)
                 )
@@ -1241,6 +1246,8 @@ class BrokerFilterTestHandler(BaseHandler):
                 )
             except Exception as e:
                 return self.error(f"Error running filter on {broker.name}: {e}")
+            if event_region and isinstance(data, dict):
+                data["event_region"] = event_region
             return self.success(data=data)
 
 

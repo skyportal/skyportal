@@ -179,6 +179,9 @@ def lock_catalog(session, catalog_name):
 
 
 def activate_release(session, catalog_name, catalog_id, release_id, **values):
+    # A release can be too small a share of these tables to trigger autoanalyze.
+    # Without statistics for it, name lookups rescan the release once per point.
+    session.execute(sa.text("ANALYZE catalog_points, catalog_identifiers"))
     lock_catalog(session, catalog_name)
     session.execute(
         sa.update(CatalogPointRelease)

@@ -1,9 +1,11 @@
 import html
 import time
+import uuid
 from datetime import timedelta
 
 import sqlalchemy as sa
 
+from baselayer.app.models import session_context_id
 from baselayer.log import make_log
 
 from ..models import DBSession, SiteAnnouncement, SiteAnnouncementEmail
@@ -72,6 +74,7 @@ def deliver_next_announcement_email(cfg):
 
 
 def run_announcement_email_worker(cfg):
+    session_context_id.set(uuid.uuid4().hex)
     while True:
         try:
             if email_configured(cfg) and deliver_next_announcement_email(cfg):

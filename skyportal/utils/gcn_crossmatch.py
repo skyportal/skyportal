@@ -362,6 +362,7 @@ AUX_FIELDS = (
     "host_galaxy",
     "aliases",
 )
+MATCH_PROJECTION = {"$project": {"objectId": 1, "candidate": 1, "coordinates": 1}}
 
 
 def _overlaps(key, field):
@@ -794,9 +795,7 @@ async def find_alert_associations(
     match = {field: number}
     if existing:
         match = {"$and": [match, {"objectId": {"$nin": list(existing)}}]}
-    projection = with_fields_projected(
-        [{"$project": {"objectId": 1, "candidate": 1, "coordinates": 1}}], (field,)
-    )
+    projection = with_fields_projected([MATCH_PROJECTION], (field,))
     candidates = {}
     for alert in find_alerts([{"$match": match}, *first_point, *projection]):
         object_id = alert_object_id(alert)
@@ -996,7 +995,7 @@ async def process_event_filter(
                 else (result or [])
             )
 
-        science = [*history, *cuts, *detections]
+        science = [*history, *cuts, *detections, MATCH_PROJECTION]
         if reuse_associations:
             max_cl = conf(config, "max_credible_level")
             association_level = (
@@ -2093,6 +2092,22 @@ def first_point_window_stages(event_jd, window):
 FORCED_PHOT_SNR = 3.0
 
 
+def forced_detections(*jd_cuts):
+    """Expression for an alert's forced-photometry detections passing jd_cuts."""
+    return {
+        "$filter": {
+            "input": {"$ifNull": ["$fp_hists", []]},
+            "cond": {
+                "$and": [
+                    {"$eq": ["$$this.isdiffpos", True]},
+                    {"$gte": [{"$ifNull": ["$$this.snr_psf", 0]}, FORCED_PHOT_SNR]},
+                    *jd_cuts,
+                ]
+            },
+        }
+    }
+
+
 def detection_count_stages(event_jd, min_detections):
     """Require enough epochs that could belong to a counterpart.
 
@@ -2107,6 +2122,7 @@ def detection_count_stages(event_jd, min_detections):
     """
     if not min_detections:
         return []
+    since_event = {"$gte": ["$$this.jd", float(event_jd)]}
     return [
         {
             "$match": {
@@ -2115,40 +2131,7 @@ def detection_count_stages(event_jd, min_detections):
                         {"$gte": ["$candidate.ndethist", int(min_detections)]},
                         {
                             "$gte": [
-                                {
-                                    "$size": {
-                                        "$filter": {
-                                            "input": {"$ifNull": ["$fp_hists", []]},
-                                            "cond": {
-                                                "$and": [
-                                                    {
-                                                        "$eq": [
-                                                            "$$this.isdiffpos",
-                                                            True,
-                                                        ]
-                                                    },
-                                                    {
-                                                        "$gte": [
-                                                            {
-                                                                "$ifNull": [
-                                                                    "$$this.snr_psf",
-                                                                    0,
-                                                                ]
-                                                            },
-                                                            FORCED_PHOT_SNR,
-                                                        ]
-                                                    },
-                                                    {
-                                                        "$gte": [
-                                                            "$$this.jd",
-                                                            float(event_jd),
-                                                        ]
-                                                    },
-                                                ]
-                                            },
-                                        }
-                                    }
-                                },
+                                {"$size": forced_detections(since_event)},
                                 int(min_detections),
                             ]
                         },
@@ -2280,6 +2263,7 @@ def with_event_region(session, user, params):
     the same region the crossmatch sends.
 
     `credible_level` is a percentage and defaults to the crossmatch's own.
+    `event_region` in the result says which localization the region came from.
     """
     from skyportal.utils.crossmatch import localization_moc, moc_ascii
 
@@ -2313,4 +2297,9 @@ def with_event_region(session, user, params):
     if moc is None:
         raise ValueError(f"Event {dateobs} has a localization with no skymap.")
     params["moc_ascii"] = moc_ascii(moc)
+    params["event_region"] = {
+        "localization_id": localization.id,
+        "localization_name": localization.localization_name,
+        "credible_level": level,
+    }
     return params

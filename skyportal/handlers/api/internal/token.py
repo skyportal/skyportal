@@ -22,7 +22,7 @@ class TokenHandler(BaseHandler):
     async def post(self, *, body: TokenPostBody = None) -> TokenPostResponse:
         """
         ---
-        description: Generate new token (limit 1 per user)
+        description: Generate new token (the number per non-admin user is limited)
         """
         body = self.parse_body(TokenPostBody)
 
@@ -66,7 +66,10 @@ class TokenHandler(BaseHandler):
                 )
             )
             existing_tokens = existing_result.all()
-            if len(existing_tokens) > 0 and not self.associated_user_object.is_admin:
+            if (
+                len(existing_tokens) >= self.cfg["user.max_api_tokens"]
+                and not self.associated_user_object.is_admin
+            ):
                 return self.error(
                     "You have reached the maximum number of tokens "
                     "allowed for your account type."

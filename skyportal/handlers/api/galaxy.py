@@ -1,3 +1,4 @@
+import asyncio
 from io import StringIO
 
 import arrow
@@ -408,22 +409,20 @@ def get_galaxies(
             query = query.order_by(nulls_last(sort_by_field.asc()))
         else:
             query = query.order_by(nulls_last(sort_by_field.desc()))
-        if sort_by == "separation":
-            query = query.order_by(Galaxy.id)
+
+    # Tie-break on id so OFFSET/LIMIT pages are stable.
+    query = query.order_by(Galaxy.id)
 
     if num_per_page is not None:
         page_number = page_number if page_number is not None else 1
+        if page_number < 1 or num_per_page < 1:
+            raise ValueError("pageNumber and numPerPage must be positive")
         start = (page_number - 1) * num_per_page
-        if sort_by == "separation":
-            total_matches = session.scalar(
-                sa.select(sa.func.count()).select_from(query.order_by(None).subquery())
-            )
-            galaxy_ids = session.scalars(query.offset(start).limit(num_per_page)).all()
-        else:
-            # Paginating the existing sort modes in Python avoids a second query.
-            galaxy_ids = session.scalars(query).all()
-            total_matches = len(galaxy_ids)
-            galaxy_ids = galaxy_ids[start : start + num_per_page]
+        # Paginate in SQL: catalogs hold tens of millions of rows, too many to load.
+        total_matches = session.scalar(
+            sa.select(sa.func.count()).select_from(query.order_by(None).subquery())
+        )
+        galaxy_ids = session.scalars(query.offset(start).limit(num_per_page)).all()
         galaxies = (
             session.scalars(
                 Galaxy.select(session.user_or_token).where(Galaxy.id.in_(galaxy_ids))
@@ -631,7 +630,9 @@ class GalaxyCatalogHandler(BaseHandler):
                 sort_order = "desc"
         with self.Session() as session:
             try:
-                data = get_galaxies(
+                # Off the event loop; to_thread copies the contextvars scoping DBSession.
+                data = await asyncio.to_thread(
+                    get_galaxies,
                     session,
                     catalog_name=catalog_name,
                     galaxy_name=query.galaxyName,

@@ -421,6 +421,16 @@ async def send_observation_plan(
                 )
                 return
 
+    if campaign_info is not None:
+        from ...utils.campaign import is_dry_run, record_dry_run_action
+
+        if is_dry_run(campaign):
+            record_dry_run_action(
+                step, observation_plan_request, "send", utcnow_naive()
+            )
+            await session.commit()
+            return
+
     api = observation_plan_request.instrument.api_class_obsplan
     if not api.implements().get("send", False):
         return ValueError("Cannot send observation plans on this instrument.")
@@ -1628,6 +1638,32 @@ class ObservationPlanSubmitHandler(BaseHandler):
                 return self.error(
                     f"Cannot find ObservationPlanRequest with ID: {observation_plan_request_id}"
                 )
+
+            campaign_info = (
+                await session.execute(
+                    sa.select(Campaign, CampaignStep)
+                    .join(CampaignStep, CampaignStep.campaign_id == Campaign.id)
+                    .where(CampaignStep.request_id == observation_plan_request.id)
+                    .options(selectinload(Campaign.plan))
+                    .with_for_update(of=Campaign)
+                )
+            ).one_or_none()
+            if campaign_info is not None:
+                from ...utils.campaign import is_dry_run, record_dry_run_action
+
+                campaign, step = campaign_info
+                if is_dry_run(campaign):
+                    record_dry_run_action(
+                        step, observation_plan_request, "cancel", utcnow_naive()
+                    )
+                    await session.commit()
+                    self.push_all(
+                        action="skyportal/REFRESH_GCNEVENT_OBSERVATION_PLAN_REQUESTS",
+                        payload={
+                            "gcnEvent_dateobs": observation_plan_request.gcnevent.dateobs
+                        },
+                    )
+                    return self.success(data=observation_plan_request)
 
             api = observation_plan_request.instrument.api_class_obsplan
             if not api.implements()["remove"]:
@@ -3077,7 +3113,7 @@ def observation_simsurvey(
 
         trigger_time = astropy.time.Time(localization.dateobs, format="datetime")
 
-        keys = ["ra", "dec", "field_id", "limMag", "jd", "filter", "skynoise"]
+        keys = ["ra", "dec", "field_id", "limMag", "jd", "filter", "skynoise", "zp"]
         pointings = {k: [] for k in keys}
         for obs in observations:
             nmag = -2.5 * np.log10(
@@ -3087,7 +3123,7 @@ def observation_simsurvey(
                 )
             )
 
-            if "limmag" in obs:
+            if pd.notna(obs.get("limmag")):
                 limMag = obs["limmag"]
             else:
                 limMag = (
@@ -3104,7 +3140,7 @@ def observation_simsurvey(
 
             pointings["limMag"].append(limMag)
             pointings["skynoise"].append(10 ** (-0.4 * (limMag - zp)) / 5.0)
-            pointings["zp"] = zp
+            pointings["zp"].append(zp)
 
         df = pd.DataFrame.from_dict(pointings)
         plan = simsurvey.SurveyPlan(
