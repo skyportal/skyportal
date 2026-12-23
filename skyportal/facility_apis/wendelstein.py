@@ -9,6 +9,7 @@ observers pick targets from, with one issue per target whatever the instruments.
 
 import json
 import re
+from contextlib import asynccontextmanager
 
 import aiohttp
 import sqlalchemy as sa
@@ -351,6 +352,17 @@ def _redmine(request):
     return url, {"X-Redmine-API-Key": altdata["api_key"]}
 
 
+@asynccontextmanager
+async def _redmine_session():
+    try:
+        async with aiohttp.ClientSession() as http_session:
+            yield http_session
+    except (aiohttp.ClientConnectionError, TimeoutError) as e:
+        raise ValueError(
+            "Wendelstein's Redmine is not responding, try again later."
+        ) from e
+
+
 def _issue(request):
     """The request's issue id, and whether the request opened it or joined it."""
     joined = None
@@ -539,7 +551,7 @@ async def _sync_issue(request, session):
     issue_id, opened = _issue(request)
     fields = _issue_fields(request, await _latest_photometry(request, session))
 
-    async with aiohttp.ClientSession() as http_session:
+    async with _redmine_session() as http_session:
         joined = None
         if issue_id is None and not request.payload.get("open_duplicate_issue"):
             joined = await _open_issue_for(http_session, url, headers, name)
@@ -685,7 +697,7 @@ class WENDELSTEINAPI(FollowUpAPI):
             raise ValueError("This request has no Redmine issue.")
         url, headers = _redmine(request)
 
-        async with aiohttp.ClientSession() as http_session:
+        async with _redmine_session() as http_session:
             state = await _issue_state(http_session, url, headers, issue_id)
         if state is None:
             raise ValueError(f"Redmine issue {issue_id} no longer exists.")
@@ -721,7 +733,7 @@ class WENDELSTEINAPI(FollowUpAPI):
             url, headers = _redmine(request)
             altdata = request.allocation.altdata
             instrument = request.allocation.instrument.name
-            async with aiohttp.ClientSession() as http_session:
+            async with _redmine_session() as http_session:
                 state = await _issue_state(http_session, url, headers, issue_id)
                 if state is not None and not state[1]:
                     tag = REDMINE_INSTRUMENTS[instrument]

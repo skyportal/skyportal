@@ -143,7 +143,7 @@ dev = [
 docs = [
     "sphinx>=9.1.0; python_version >= '3.12'",
     "sphinx-book-theme",
-    "recommonmark",
+    "myst-parser",
     "numpydoc",
     "jsx-lexer",
     "eralchemy2",

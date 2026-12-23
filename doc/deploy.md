@@ -2,7 +2,7 @@
 
 SkyPortal can be deployed either with or without using Docker.
 Without Docker, all services (such as the database) need to be running
-locally, as described in [setup](setup).
+locally, as described in [setup](setup.md).
 
 More commonly, production deployment will use Docker images. Here, we
 discuss how to deploy via
@@ -12,7 +12,7 @@ same information applies when using Kubernetes, for which we have an
 
 ## Building the Docker images
 
-The first step is to create the images to launch. For that, you can start by git cloning the repository and checking out to the desired version. For a production deployment, we recommend using the version tagged on a release (see [versioning](versioning)).
+The first step is to create the images to launch. For that, you can start by git cloning the repository and checking out to the desired version. For a production deployment, we recommend using the version tagged on a release (see [versioning](versioning.md)).
 
 After customizing your `docker.yaml` file (the equivalent of `config.yaml`, used as the config file when building a docker image), you may build the images using the following command:
 
@@ -42,7 +42,7 @@ docker-compose up -d
 
 ## Initializing the database
 
-`db-init` runs before `web` each time the containers start. On a new database, it creates the tables and stamps them at the latest migration. On an existing one, it applies the migrations a newer image brings, after stamping a database that was never stamped at the revision its schema matches (see [database migrations](migrations)).
+`db-init` runs before `web` each time the containers start. On a new database, it creates the tables and stamps them at the latest migration. On an existing one, it applies the migrations a newer image brings, after stamping a database that was never stamped at the revision its schema matches (see [database migrations](migrations.md)).
 
 To load an example database, run:
 
@@ -163,6 +163,6 @@ This does not affect data, which lives in the `./dbdata` directory.
 
 ## Updating the deployment
 
-SkyPortal uses semantic versioning (see [versioning](versioning) below) to indicate API breaks. While the `main` branch is typically usable, we recommend rather using release versions, which aim to provide tested, stable development snapshots.
+SkyPortal uses semantic versioning (see [versioning](versioning.md) below) to indicate API breaks. While the `main` branch is typically usable, we recommend rather using release versions, which aim to provide tested, stable development snapshots.
 
-After initial deployment, it is important to verify that the current database schema has been stamped using Alembic (see [Database migrations](migrations)). Thereafter, the migration manager service will automatically apply pending migration scripts upon application restart.
+After initial deployment, it is important to verify that the current database schema has been stamped using Alembic (see [Database migrations](migrations.md)). Thereafter, the migration manager service will automatically apply pending migration scripts upon application restart.

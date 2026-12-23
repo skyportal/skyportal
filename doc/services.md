@@ -2,7 +2,7 @@
 
 SkyPortal runs as a set of supervised background processes. On `make run`, every
 directory under `services.paths` (`baselayer/services/` and `services/`, plus any
-[external service](external_services) you cloned) becomes a supervisor program.
+[external service](external_services.md) you cloned) becomes a supervisor program.
 
 ## Disabling services
 
@@ -50,39 +50,39 @@ poll for something you do not use.
 
 ## SkyPortal services
 
-| Service                            | Role                                                                                    | Disable                                           |
-| ---------------------------------- | --------------------------------------------------------------------------------------- | ------------------------------------------------- |
-| `health_monitor`                   | Polls each app process and restarts the ones that stop answering                        | Supervising the processes yourself                |
-| `pgbouncer`                        | Bundled connection pooler                                                               | Not started without `database.pooler.enabled`     |
-| `notification_queue`               | Delivers user notifications (email, SMS, Slack, push)                                   | Never, notifications stop being delivered         |
-| `facility_queue`                   | Submits and polls follow-up requests to observing facilities                            | No follow-up                                      |
-| `followup_status_refresh`          | Refreshes LCO and SOAR follow-up requests and retries failed withdrawals every hour     | No follow-up                                      |
-| `observation_plan_queue`           | Builds and submits the observation plans of the [MMA](mma) workflow                     | No MMA                                            |
-| `recurring_apis`                   | Calls the `RecurringAPI` records users created                                          | Feature unused                                    |
-| `reminders`                        | Delivers the reminders users set on sources, GCN events and shifts                      | Feature unused                                    |
-| `thumbnail_queue`                  | Fetches SDSS/LS/PS1 cutouts for new objects                                             | No outbound network                               |
-| `tns_retrieval_queue`              | Matches your objects against TNS reports                                                | Idles without `app.tns.*`                         |
-| `sharing_service_submission_queue` | Submits sources to TNS and Hermes for the sharing services                              | No sharing service                                |
-| `jpl_sbident_queue`                | Answers "is this a known minor planet?" through JPL SBIdent                             | Feature unused                                    |
-| `gcn_service`                      | Consumes GCN Kafka notices                                                              | Not started without the GCN credentials           |
-| `gcn_crossmatch`                   | Crossmatches GCN alerts against sources, see [GCN crossmatch](gcn_crossmatch)           | Not started without `gcn_crossmatch.enabled`      |
-| `ep_service`                       | Ingests candidates from the proprietary Einstein Probe feed                             | Not started without `einstein_probe.enabled`      |
-| `scout_service`                    | Consumes the JPL Scout NEO ToO Kafka stream                                             | Not started without `scout.topic`                 |
-| `neofixer_service`                 | Polls NEOFixer target lists and annotates solar system objects                          | Not started without `neofixer.enabled`            |
-| `paper_corner`                     | Refreshes ADS paper matches for sources ingested from TNS                               | Not started without an ADS or Valency token       |
-| `tess_sector`                      | Loads TESS sector footprints and annotates coverage                                     | Not started without `tess.enabled`                |
-| `mast_retrieval`                   | Adds new JWST and HST spectra from MAST to the saved sources they target                | Not started without `mast.enabled`                |
-| `roman_pointings`                  | Stores Roman WFI exposure footprints from MAST for coverage lookups                     | Not started without `roman_pointings.enabled`     |
-| `roman_slitless`                   | Extracts new Roman WFI prism and grism spectra of saved sources from MAST               | Not started without `roman_slitless.enabled`      |
-| `broker_ingest`                    | Runs the ingestion loop of each active broker, see [broker ingestion](broker_ingestion) | Not started without `brokers.ingest_enabled`      |
-| `hermes_skyportal_sync`            | Consumes the Hermes Kafka topic into sources and photometry                             | Not started without `app.hermes.sync.bot_user_id` |
-| `pdl_service`                      | Watches a PDL receiver directory and ingests earthquake QuakeML                         | Not started without `pdl.enabled`                 |
-| `slack`                            | Proxies Slack notifications so the token stays server-side                              | No Slack integration                              |
-| `assistant`                        | Answers posted assistant messages through the MCP endpoint                              | No `app.assistant` configured                     |
-| `openai_analysis_service`          | [Analysis](analysis) backend: LLM summaries and embeddings                              | No `AnalysisService` record points at it          |
-| `sn_analysis_service`              | [Analysis](analysis) backend: supernova light curve fitting                             | No `AnalysisService` record points at it          |
-| `ngsf_analysis_service`            | [Analysis](analysis) backend: NGSF spectral fitting                                     | No `AnalysisService` record points at it          |
-| `spectral_cube_analysis_service`   | [Analysis](analysis) backend: spectral cube extraction                                  | No `AnalysisService` record points at it          |
+| Service                            | Role                                                                                       | Disable                                           |
+| ---------------------------------- | ------------------------------------------------------------------------------------------ | ------------------------------------------------- |
+| `health_monitor`                   | Polls each app process and restarts the ones that stop answering                           | Supervising the processes yourself                |
+| `pgbouncer`                        | Bundled connection pooler                                                                  | Not started without `database.pooler.enabled`     |
+| `notification_queue`               | Delivers user notifications (email, SMS, Slack, push)                                      | Never, notifications stop being delivered         |
+| `facility_queue`                   | Submits and polls follow-up requests to observing facilities                               | No follow-up                                      |
+| `followup_status_refresh`          | Refreshes LCO and SOAR follow-up requests and retries failed withdrawals every hour        | No follow-up                                      |
+| `observation_plan_queue`           | Builds and submits the observation plans of the [MMA](mma.md) workflow                     | No MMA                                            |
+| `recurring_apis`                   | Calls the `RecurringAPI` records users created                                             | Feature unused                                    |
+| `reminders`                        | Delivers the reminders users set on sources, GCN events and shifts                         | Feature unused                                    |
+| `thumbnail_queue`                  | Fetches SDSS/LS/PS1 cutouts for new objects                                                | No outbound network                               |
+| `tns_retrieval_queue`              | Matches your objects against TNS reports                                                   | Idles without `app.tns.*`                         |
+| `sharing_service_submission_queue` | Submits sources to TNS and Hermes for the sharing services                                 | No sharing service                                |
+| `jpl_sbident_queue`                | Answers "is this a known minor planet?" through JPL SBIdent                                | Feature unused                                    |
+| `gcn_service`                      | Consumes GCN Kafka notices                                                                 | Not started without the GCN credentials           |
+| `gcn_crossmatch`                   | Crossmatches GCN alerts against sources, see [GCN crossmatch](gcn_crossmatch.md)           | Not started without `gcn_crossmatch.enabled`      |
+| `ep_service`                       | Ingests candidates from the proprietary Einstein Probe feed                                | Not started without `einstein_probe.enabled`      |
+| `scout_service`                    | Consumes the JPL Scout NEO ToO Kafka stream                                                | Not started without `scout.topic`                 |
+| `neofixer_service`                 | Polls NEOFixer target lists and annotates solar system objects                             | Not started without `neofixer.enabled`            |
+| `paper_corner`                     | Refreshes ADS paper matches for sources ingested from TNS                                  | Not started without an ADS or Valency token       |
+| `tess_sector`                      | Loads TESS sector footprints and annotates coverage                                        | Not started without `tess.enabled`                |
+| `mast_retrieval`                   | Adds new JWST and HST spectra from MAST to the saved sources they target                   | Not started without `mast.enabled`                |
+| `roman_pointings`                  | Stores Roman WFI exposure footprints from MAST for coverage lookups                        | Not started without `roman_pointings.enabled`     |
+| `roman_slitless`                   | Extracts new Roman WFI prism and grism spectra of saved sources from MAST                  | Not started without `roman_slitless.enabled`      |
+| `broker_ingest`                    | Runs the ingestion loop of each active broker, see [broker ingestion](broker_ingestion.md) | Not started without `brokers.ingest_enabled`      |
+| `hermes_skyportal_sync`            | Consumes the Hermes Kafka topic into sources and photometry                                | Not started without `app.hermes.sync.bot_user_id` |
+| `pdl_service`                      | Watches a PDL receiver directory and ingests earthquake QuakeML                            | Not started without `pdl.enabled`                 |
+| `slack`                            | Proxies Slack notifications so the token stays server-side                                 | No Slack integration                              |
+| `assistant`                        | Answers posted assistant messages through the MCP endpoint                                 | No `app.assistant` configured                     |
+| `openai_analysis_service`          | [Analysis](analysis.md) backend: LLM summaries and embeddings                              | No `AnalysisService` record points at it          |
+| `sn_analysis_service`              | [Analysis](analysis.md) backend: supernova light curve fitting                             | No `AnalysisService` record points at it          |
+| `ngsf_analysis_service`            | [Analysis](analysis.md) backend: NGSF spectral fitting                                     | No `AnalysisService` record points at it          |
+| `spectral_cube_analysis_service`   | [Analysis](analysis.md) backend: spectral cube extraction                                  | No `AnalysisService` record points at it          |
 
 ## Scheduled Assistant Queries
 
