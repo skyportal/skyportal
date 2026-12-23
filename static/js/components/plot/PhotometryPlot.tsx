@@ -2764,6 +2764,7 @@ const PhotometryPlot = ({
       />
       <PhotometryCutoutStrip
         pins={cutoutPins}
+        filterColors={filter2color}
         onRemove={(candid) =>
           setCutoutPins((pins) => pins.filter((pin) => pin.candid !== candid))
         }
