@@ -1561,6 +1561,7 @@ user:
   default_role: "Full user"
   default_groups: []
   default_acls: []
+  max_api_tokens: 3 # Per non-admin user; the API rate limit applies to each token
 
 ports:
   app: 5000 # This is the internal port
@@ -1617,6 +1618,15 @@ mast:
   group_ids: [] # groups the spectra are shared with
   bot_user_id: # user recorded as the spectra owner
 
+roman_pointings:
+  enabled: False # stores Roman WFI L2 footprints from MAST for /api/sources/<obj_id>/roman_coverage
+  interval_seconds: 21600
+  look_back_days: 30 # exposures observed in this window; MAST may publish them weeks later
+  backfill_start_mjd: 61290 # an element with no stored exposure is filled from here; the first WFI exposures are from 61298
+  elements: [] # F062 ... F213, PRISM, GRISM, imaging or slitless; empty stores them all
+  exclude_mjd_ranges: # left out of coverage, with roman_slitless.exclude_mjd_ranges
+    - [61304.37, 61304.43] # program 1022 visit (imaging and grism), WCS off by about 195"
+
 roman_slitless:
   enabled: False # extracts new Roman WFI prism and grism spectra of saved sources from MAST
   interval_seconds: 3600
@@ -1636,7 +1646,7 @@ roman_slitless:
   bot_user_id: # user recorded as the spectra and comment owner
   instrument_id: # defaults to the instrument named ROMAN
   exclude_mjd_ranges: # exposures with a known bad L2 WCS
-    - [61304.37, 61304.41] # program 1022 visit, WCS off by about 195"
+    - [61304.37, 61304.43] # program 1022 visit (imaging and grism), WCS off by about 195"
 
 # JPL Scout NEO Target-of-Opportunity candidates, published by
 # lsst-sssc/scout-alert-bridge. Leave `topic` unset to disable the service.

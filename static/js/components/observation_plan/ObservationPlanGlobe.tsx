@@ -9,6 +9,7 @@ import { useDeleteObservationPlanFieldsMutation } from "../../ducks/gcnEvent";
 import { useGetLocalizationQuery } from "../../ducks/localization";
 import { GET } from "../../API";
 import Button from "../Button";
+import { PLANNED_STATUSES } from "./planStatuses";
 
 const LocalizationPlot = lazy(() => import("../localization/LocalizationPlot"));
 
@@ -62,7 +63,7 @@ const ObservationPlanGlobe = ({
   const [reloadCount, setReloadCount] = useState(0);
 
   // Only complete or queued plans have fields to show
-  const planReady = ["complete", "submitted to telescope queue"].includes(
+  const planReady = PLANNED_STATUSES.includes(
     observationplanRequest.status ?? "",
   );
 

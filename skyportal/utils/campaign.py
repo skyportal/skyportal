@@ -35,9 +35,32 @@ from .naive_datetime import utcnow_naive
 from .target_visibility import observability_inputs, observability_window
 
 log = make_log("campaign")
-SUBMITTED = {"submitted", "submitted to telescope queue"}
-REMOVED = {"deleted", "deleted from telescope queue"}
+DRY_RUN_SUBMITTED = "submitted to telescope queue (rehearsal)"
+DRY_RUN_REMOVED = "deleted from telescope queue (rehearsal)"
+SUBMITTED = {"submitted", "submitted to telescope queue", DRY_RUN_SUBMITTED}
+REMOVED = {"deleted", "deleted from telescope queue", DRY_RUN_REMOVED}
 MANAGE = "Manage observation plans"
+
+
+def is_dry_run(campaign):
+    return getattr(campaign, "mode", "production") == "rehearsal" and bool(
+        campaign.plan.definition.get("dry_run", True)
+    )
+
+
+def record_dry_run_action(step, request, kind, now):
+    rehearsal = dict((step.context or {}).get("rehearsal") or {})
+    if kind == "send":
+        request.status = DRY_RUN_SUBMITTED
+        step.state = "queued"
+        step.message = "Dry-run dispatch recorded (not sent to facility)"
+        rehearsal["simulated_send_at"] = now.isoformat()
+    else:
+        request.status = DRY_RUN_REMOVED
+        step.state = "canceled"
+        step.message = "Dry-run cancellation recorded (not sent to facility)"
+        rehearsal["simulated_cancel_at"] = now.isoformat()
+    step.context = {**(step.context or {}), "rehearsal": rehearsal}
 
 
 def observation_evidence(session, request, observation_ids=None):
@@ -267,9 +290,11 @@ def finish_visibility_check(session, row_id, params, window, failed):
     elif window is None:
         row.state, row.message = (
             "failed",
-            "No visible window outside the published schedule"
-            if "across_id" in params["inputs"]
-            else "No visible window at the ground site",
+            (
+                "No visible window outside the published schedule"
+                if "across_id" in params["inputs"]
+                else "No visible window at the ground site"
+            ),
         )
     else:
         row.context = {
@@ -336,6 +361,7 @@ def advance_campaign(session, campaign, now):
             row.state = "failed"
             row.message = "Planner failed or produced no exposures"
 
+    dry_run = is_dry_run(campaign)
     action = None
     for step in settings:
         row = steps[step.key]
@@ -375,19 +401,22 @@ def advance_campaign(session, campaign, now):
         if row.state in {"sending", "canceling", "review_send", "review_cancel"}:
             continue
         if request is not None and row.state == "queued":
-            if stop_step and action is None:
-                api = (
-                    request.instrument.api_class_obsplan
-                    if request.instrument.api_classname_obsplan
-                    else None
-                )
-                if api is None or not api.implements().get("remove"):
-                    row.state = "review_cancel"
-                    row.message = "Facility queue requires manual cancellation"
-                else:
-                    row.state = "canceling"
-                    action = ("cancel", row.id, request.id)
-            elif not stop_step and minute >= step.end_minute:
+            if stop_step:
+                if dry_run:
+                    record_dry_run_action(row, request, "cancel", now)
+                elif action is None:
+                    api = (
+                        request.instrument.api_class_obsplan
+                        if request.instrument.api_classname_obsplan
+                        else None
+                    )
+                    if api is None or not api.implements().get("remove"):
+                        row.state = "review_cancel"
+                        row.message = "Facility queue requires manual cancellation"
+                    else:
+                        row.state = "canceling"
+                        action = ("cancel", row.id, request.id)
+            elif minute >= step.end_minute:
                 row.state = "expired"
             continue
         if stop_step or minute >= step.end_minute:
@@ -429,9 +458,12 @@ def advance_campaign(session, campaign, now):
                 row.state = state
         elif request.status == "complete":
             row.state = "planned"
-            if step.auto_send and action is None:
-                row.state = "sending"
-                action = ("send", row.id, request.id)
+            if step.auto_send:
+                if dry_run:
+                    record_dry_run_action(row, request, "send", now)
+                elif action is None:
+                    row.state = "sending"
+                    action = ("send", row.id, request.id)
 
     if all(row.state in TERMINAL_STEPS for row in steps.values()):
         campaign.state = "stopped" if campaign.stopped_at else "closed"

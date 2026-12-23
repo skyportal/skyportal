@@ -507,11 +507,15 @@ class Photometry(conesearch_alchemy.Point, Base):
             annotations=False,
             validation=True,
         )
+        altdata = self.altdata if isinstance(self.altdata, dict) else {}
+        frequency = altdata.get("frequency_ghz")
         return {
             "mjd": serialize_photometry.get("mjd"),
             "mag": serialize_photometry.get("mag"),
             "magerr": serialize_photometry.get("magerr"),
-            "filter": serialize_photometry.get("filter"),
+            "filter": f"radio-{frequency}GHz"
+            if frequency
+            else serialize_photometry.get("filter"),
             "limiting_mag": serialize_photometry.get("limiting_mag"),
             "instrument_id": serialize_photometry.get("instrument_id"),
             "instrument_name": serialize_photometry.get("instrument_name"),
