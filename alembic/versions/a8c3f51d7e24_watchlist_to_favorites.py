@@ -1,7 +1,7 @@
 """Turn watchlist listings into favorites and drop listings.params
 
 Revision ID: a8c3f51d7e24
-Revises: d6e0f3a4b5c6
+Revises: b5e2d94c6f17
 Create Date: 2026-12-23 22:30:00.000000
 
 """
@@ -13,7 +13,7 @@ from alembic import op
 
 # revision identifiers, used by Alembic.
 revision = "a8c3f51d7e24"
-down_revision = "d6e0f3a4b5c6"
+down_revision = "b5e2d94c6f17"
 branch_labels = None
 depends_on = None
 
