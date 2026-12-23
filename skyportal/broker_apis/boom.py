@@ -169,13 +169,26 @@ DEFAULT_PROJECT_STAGE = {
 }
 
 
+def _keep_ids(stage):
+    """BOOM refuses a $project that leaves out _id or objectId."""
+    spec = stage.get("$project") if isinstance(stage, dict) else None
+    if not isinstance(spec, dict):
+        return stage
+    kept = {k: v for k, v in spec.items() if v or k not in ("_id", "objectId")}
+    if not kept:
+        return stage
+    if any(kept.values()):
+        kept["objectId"] = 1
+    return {**stage, "$project": kept}
+
+
 def _ensure_project_stage(pipeline):
     """Append BOOM's required terminal $project unless the caller wrote one."""
     # BOOM stores pipelines as JSON strings; parse so list() doesn't split the
     # string into single characters and send BOOM a garbage pipeline.
     if isinstance(pipeline, str):
         pipeline = json.loads(pipeline or "[]")
-    stages = list(pipeline or [])
+    stages = [_keep_ids(stage) for stage in pipeline or []]
     if stages and "$project" in stages[-1]:
         return stages
     return [*stages, DEFAULT_PROJECT_STAGE]
