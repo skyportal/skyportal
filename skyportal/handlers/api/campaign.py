@@ -231,6 +231,7 @@ class CampaignPlanHandler(BaseHandler):
                     CampaignPlan.group_id == group.id,
                     CampaignPlan.trigger_type == body.trigger_type,
                     CampaignPlan.mode == body.mode,
+                    CampaignPlan.plan_key == body.plan_key,
                 )
             )
             plan = CampaignPlan(
@@ -238,6 +239,7 @@ class CampaignPlanHandler(BaseHandler):
                 enabled=body.enabled,
                 trigger_type=body.trigger_type,
                 mode=body.mode,
+                plan_key=body.plan_key,
                 version=(latest_version or 0) + 1,
                 definition=body.model_dump(mode="json"),
             )

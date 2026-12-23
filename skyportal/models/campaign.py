@@ -33,12 +33,15 @@ class CampaignPlan(Base):
     mode = sa.Column(
         sa.String, nullable=False, default="production", server_default="production"
     )
+    plan_key = sa.Column(
+        sa.String, nullable=False, default="default", server_default="default"
+    )
     version = sa.Column(sa.Integer, nullable=False)
     enabled = sa.Column(sa.Boolean, nullable=False)
     definition = sa.Column(JSONB, nullable=False)
 
     __table_args__ = (
-        sa.UniqueConstraint("group_id", "trigger_type", "mode", "version"),
+        sa.UniqueConstraint("group_id", "trigger_type", "mode", "plan_key", "version"),
     )
 
 
@@ -65,6 +68,9 @@ class Campaign(Base):
     trigger_type = sa.Column(sa.String, nullable=False)
     mode = sa.Column(
         sa.String, nullable=False, default="production", server_default="production"
+    )
+    plan_key = sa.Column(
+        sa.String, nullable=False, default="default", server_default="default"
     )
     activation = sa.Column(JSONB, nullable=False)
     state = sa.Column(sa.String, nullable=False, index=True, default="pending")
@@ -94,7 +100,7 @@ class Campaign(Base):
     )
 
     __table_args__ = (
-        sa.UniqueConstraint("event_id", "group_id", "trigger_type", "mode"),
+        sa.UniqueConstraint("event_id", "group_id", "trigger_type", "mode", "plan_key"),
     )
 
 

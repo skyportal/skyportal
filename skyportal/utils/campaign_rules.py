@@ -36,15 +36,46 @@ class CampaignInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
 
+class ChirpMassRange(CampaignInput):
+    min: float | None = Field(default=None, gt=0, allow_inf_nan=False)
+    max: float | None = Field(default=None, gt=0, allow_inf_nan=False)
+    min_probability: float = Field(default=0.9, gt=0, le=1)
+
+    @model_validator(mode="after")
+    def validate_bounds(self):
+        if self.min is not None and self.max is not None and self.min >= self.max:
+            raise ValueError("chirp_mass_solar.min must be less than max")
+        return self
+
+
 class GwTriggerCriteria(CampaignInput):
+    min_area_deg2: float | None = Field(default=None, ge=0, allow_inf_nan=False)
     max_area_deg2: float = Field(default=300, gt=0, allow_inf_nan=False)
     max_distance_mpc: float | None = Field(default=300, gt=0, allow_inf_nan=False)
-    min_has_ns: float = Field(default=0.5, gt=0, le=1)
+    min_has_ns: float | None = Field(default=0.5, ge=0, le=1)
+    max_has_ns: float | None = Field(default=None, ge=0, le=1)
+    max_far_hz: float | None = Field(default=None, gt=0, allow_inf_nan=False)
+    min_bns_nsbh_prob: float | None = Field(default=None, ge=0, le=1)
+    min_has_remnant: float | None = Field(default=None, ge=0, le=1)
+    min_galactic_latitude_deg: float | None = Field(default=None, ge=0, le=90)
+    chirp_mass_solar: ChirpMassRange | None = None
     require_grb: bool = False
     require_broker_match: bool = Field(
         default=False,
         validation_alias=AliasChoices("require_broker_match", "require_boom_match"),
     )
+
+    @model_validator(mode="after")
+    def validate_ranges(self):
+        if self.min_area_deg2 is not None and self.min_area_deg2 >= self.max_area_deg2:
+            raise ValueError("min_area_deg2 must be less than max_area_deg2")
+        if (
+            self.min_has_ns is not None
+            and self.max_has_ns is not None
+            and self.min_has_ns > self.max_has_ns
+        ):
+            raise ValueError("min_has_ns cannot exceed max_has_ns")
+        return self
 
 
 QualityStatus = Literal["pass", "warn", "fail"]
@@ -129,6 +160,7 @@ class CampaignStepInput(CampaignInput):
 
 class CampaignPlanInput(CampaignInput):
     group_id: int = Field(gt=0)
+    plan_key: str = Field(default="default", pattern=r"^[a-z0-9][a-z0-9_-]{0,63}$")
     enabled: bool = True
     trigger_type: Literal["gw"] = "gw"
     mode: Literal["production", "rehearsal"] = "production"
@@ -257,20 +289,95 @@ def finite_number(value):
     return None
 
 
-def evaluate_gw_trigger(criteria, area, distance, has_ns, has_grb):
+def evaluate_gw_trigger(
+    criteria,
+    area,
+    distance,
+    has_ns,
+    has_grb,
+    *,
+    far_hz=None,
+    bns_nsbh_prob=None,
+    has_remnant=None,
+    galactic_latitude_deg=None,
+    chirp_mass_prob=None,
+):
     """Evaluate GW trigger criteria, returning (passed, failed_reasons)."""
-    area, distance, has_ns = map(finite_number, (area, distance, has_ns))
+    (
+        area,
+        distance,
+        has_ns,
+        far_hz,
+        bns_nsbh_prob,
+        has_remnant,
+        galactic_latitude_deg,
+    ) = map(
+        finite_number,
+        (
+            area,
+            distance,
+            has_ns,
+            far_hz,
+            bns_nsbh_prob,
+            has_remnant,
+            galactic_latitude_deg,
+        ),
+    )
+    chirp_mass_prob = finite_number(chirp_mass_prob)
     failed = []
+    min_area = getattr(criteria, "min_area_deg2", None)
     if area is None or not (0 < area <= criteria.max_area_deg2):
         failed.append(f"max_area_deg2: area={area} > {criteria.max_area_deg2}")
-    if has_ns is None or not (criteria.min_has_ns <= has_ns <= 1):
+    elif min_area is not None and not (area > min_area):
+        failed.append(f"min_area_deg2: area={area} <= {min_area}")
+
+    if criteria.min_has_ns is not None and (
+        has_ns is None or not (criteria.min_has_ns <= has_ns <= 1)
+    ):
         failed.append(f"min_has_ns: HasNS={has_ns} < {criteria.min_has_ns}")
+    max_has_ns = getattr(criteria, "max_has_ns", None)
+    if max_has_ns is not None and (has_ns is None or not (0 <= has_ns <= max_has_ns)):
+        failed.append(f"max_has_ns: HasNS={has_ns} > {max_has_ns}")
+
     if criteria.max_distance_mpc is not None and (
         distance is None or not (0 < distance <= criteria.max_distance_mpc)
     ):
         failed.append(
             f"max_distance_mpc: distance={distance} > {criteria.max_distance_mpc}"
         )
+
+    max_far = getattr(criteria, "max_far_hz", None)
+    if max_far is not None and (far_hz is None or far_hz > max_far):
+        failed.append(f"max_far_hz: FAR={far_hz} > {max_far}")
+
+    min_bns_nsbh = getattr(criteria, "min_bns_nsbh_prob", None)
+    if min_bns_nsbh is not None and (
+        bns_nsbh_prob is None or bns_nsbh_prob < min_bns_nsbh
+    ):
+        failed.append(
+            f"min_bns_nsbh_prob: P(BNS+NSBH)={bns_nsbh_prob} < {min_bns_nsbh}"
+        )
+
+    min_remnant = getattr(criteria, "min_has_remnant", None)
+    if min_remnant is not None and (has_remnant is None or has_remnant < min_remnant):
+        failed.append(f"min_has_remnant: HasRemnant={has_remnant} < {min_remnant}")
+
+    min_b = getattr(criteria, "min_galactic_latitude_deg", None)
+    if min_b is not None and (
+        galactic_latitude_deg is None or abs(galactic_latitude_deg) <= min_b
+    ):
+        failed.append(
+            f"min_galactic_latitude_deg: |b|={abs(galactic_latitude_deg) if galactic_latitude_deg is not None else None} <= {min_b}"
+        )
+
+    chirp_cfg = getattr(criteria, "chirp_mass_solar", None)
+    if chirp_cfg is not None and (
+        chirp_mass_prob is None or chirp_mass_prob < chirp_cfg.min_probability
+    ):
+        failed.append(
+            f"chirp_mass_solar: P(in_mass_bin)={chirp_mass_prob} < {chirp_cfg.min_probability}"
+        )
+
     if criteria.require_grb and not has_grb:
         failed.append("require_grb: no confirmed coincident GRB")
     return (not failed), failed

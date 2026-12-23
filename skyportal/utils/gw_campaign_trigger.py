@@ -46,7 +46,15 @@ def gw_notice_properties(notice_type, notice_format, content, mode="production")
         event = data.get("event") or {}
         if event.get("significant") is False:
             return None
-        return event.get("properties") or {}
+        props = dict(event.get("properties") or {})
+        if event.get("far") is not None:
+            props["FAR"] = event["far"]
+        classification = event.get("classification") or {}
+        if "BNS" in classification or "NSBH" in classification:
+            props["BNS_NSBH"] = float(classification.get("BNS") or 0.0) + float(
+                classification.get("NSBH") or 0.0
+            )
+        return props
     if notice_format == "voevent":
         root = etree.fromstring(content)
         grace_id = root.find(".//Param[@name='GraceID']")
@@ -64,8 +72,14 @@ def gw_notice_properties(notice_type, notice_format, content, mode="production")
                 return None
         else:
             return None
-        has_ns = root.find(".//Param[@name='HasNS']")
-        return {"HasNS": float(has_ns.get("value"))} if has_ns is not None else {}
+        props = {}
+        for name in ("HasNS", "HasRemnant", "FAR", "BNS", "NSBH"):
+            node = root.find(f".//Param[@name='{name}']")
+            if node is not None and node.get("value") is not None:
+                props[name] = float(node.get("value"))
+        if "BNS" in props or "NSBH" in props:
+            props["BNS_NSBH"] = props.get("BNS", 0.0) + props.get("NSBH", 0.0)
+        return props
     return None
 
 
@@ -184,10 +198,11 @@ def discover_gw_campaigns(session, now):
         sa.select(
             CampaignPlan.group_id,
             CampaignPlan.mode,
+            CampaignPlan.plan_key,
             sa.func.max(CampaignPlan.version).label("version"),
         )
         .where(CampaignPlan.trigger_type == "gw")
-        .group_by(CampaignPlan.group_id, CampaignPlan.mode)
+        .group_by(CampaignPlan.group_id, CampaignPlan.mode, CampaignPlan.plan_key)
         .subquery()
     )
     plans = session.scalars(
@@ -197,6 +212,7 @@ def discover_gw_campaigns(session, now):
             sa.and_(
                 versions.c.group_id == CampaignPlan.group_id,
                 versions.c.mode == CampaignPlan.mode,
+                versions.c.plan_key == CampaignPlan.plan_key,
                 versions.c.version == CampaignPlan.version,
             ),
         )
@@ -232,6 +248,7 @@ def discover_gw_campaigns(session, now):
                 ~existing.where(
                     Campaign.group_id == plan.group_id,
                     Campaign.mode == plan.mode,
+                    Campaign.plan_key == plan.plan_key,
                 ).exists(),
                 GcnNotice.notice_type.in_(NOTICE_TYPES),
                 Localization.contour.isnot(None),
@@ -261,9 +278,21 @@ def discover_gw_campaigns(session, now):
             if distance is None and definition.criteria.max_distance_mpc is not None:
                 distance = finite_number(localization.marginal_moments[0])
             has_ns = finite_number(gw_properties.get("HasNS"))
+            has_remnant = finite_number(gw_properties.get("HasRemnant"))
+            far_hz = finite_number(gw_properties.get("FAR"))
+            bns_nsbh_prob = finite_number(gw_properties.get("BNS_NSBH"))
+            gal_lat = finite_number(properties.data.get("galactic_latitude_deg"))
             has_grb = has_confirmed_grb(session, event, allowed_groups)
             passed, failed_reasons = evaluate_gw_trigger(
-                definition.criteria, area, distance, has_ns, has_grb
+                definition.criteria,
+                area,
+                distance,
+                has_ns,
+                has_grb,
+                far_hz=far_hz,
+                bns_nsbh_prob=bns_nsbh_prob,
+                has_remnant=has_remnant,
+                galactic_latitude_deg=gal_lat,
             )
             if not passed:
                 record_and_notify_campaign_evaluation(
@@ -316,6 +345,7 @@ def discover_gw_campaigns(session, now):
                     event_id=event.id,
                     trigger_type=plan.trigger_type,
                     mode=plan.mode,
+                    plan_key=plan.plan_key,
                     is_public=bool(
                         definition.auto_publish and plan.mode == "production"
                     ),
@@ -330,7 +360,13 @@ def discover_gw_campaigns(session, now):
                     },
                 )
                 .on_conflict_do_nothing(
-                    index_elements=["event_id", "group_id", "trigger_type", "mode"]
+                    index_elements=[
+                        "event_id",
+                        "group_id",
+                        "trigger_type",
+                        "mode",
+                        "plan_key",
+                    ]
                 )
                 .returning(Campaign.id)
             )

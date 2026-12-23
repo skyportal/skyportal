@@ -1011,3 +1011,93 @@ def test_evaluate_gw_trigger_and_pass_fail_both_notifications():
     )
     assert {n.user_id for n in pass_notifs} == {1, 3}
     assert all("PASSED" in n.text for n in pass_notifs)
+
+
+def test_bbh_max_has_ns_and_non_overlapping_gold_silver_bronze_tiers():
+    from skyportal.utils.campaign_rules import (
+        CampaignPlanInput,
+        ChirpMassRange,
+        GwTriggerCriteria,
+        evaluate_gw_trigger,
+    )
+
+    # 1. BBH plan with max_has_ns=0.1 and min_has_ns=None triggers on BBH (HasNS=0) and rejects BNS (HasNS=1)
+    bbh_criteria = GwTriggerCriteria(
+        max_area_deg2=150,
+        max_distance_mpc=1500,
+        min_has_ns=None,
+        max_has_ns=0.1,
+    )
+    ok_bbh, fail_bbh = evaluate_gw_trigger(bbh_criteria, 60.0, 500.0, 0.0, False)
+    assert ok_bbh and fail_bbh == []
+    ok_bns, fail_bns = evaluate_gw_trigger(bbh_criteria, 60.0, 200.0, 0.99, False)
+    assert not ok_bns
+    assert any("max_has_ns" in r for r in fail_bns)
+
+    # 2. Gold (<=100), Silver (100..500], Bronze (500..1500] tiers are strictly mutually exclusive
+    gold = GwTriggerCriteria(
+        max_area_deg2=100,
+        max_distance_mpc=None,
+        min_has_ns=0.5,
+        max_far_hz=1.6e-8,
+        min_bns_nsbh_prob=0.9,
+        min_has_remnant=0.1,
+        min_galactic_latitude_deg=10.0,
+        chirp_mass_solar=ChirpMassRange(max=2.3, min_probability=0.9),
+    )
+    silver = gold.model_copy(update={"min_area_deg2": 100, "max_area_deg2": 500})
+    bronze = gold.model_copy(update={"min_area_deg2": 500, "max_area_deg2": 1500})
+
+    kw = {
+        "far_hz": 1e-9,
+        "bns_nsbh_prob": 0.98,
+        "has_remnant": 0.85,
+        "galactic_latitude_deg": -32.0,
+        "chirp_mass_prob": 0.95,
+    }
+    # 45 deg^2 event triggers ONLY gold
+    assert evaluate_gw_trigger(gold, 45.0, 180.0, 0.99, False, **kw)[0] is True
+    assert evaluate_gw_trigger(silver, 45.0, 180.0, 0.99, False, **kw)[0] is False
+    assert evaluate_gw_trigger(bronze, 45.0, 180.0, 0.99, False, **kw)[0] is False
+    # 250 deg^2 event triggers ONLY silver
+    assert evaluate_gw_trigger(gold, 250.0, 180.0, 0.99, False, **kw)[0] is False
+    assert evaluate_gw_trigger(silver, 250.0, 180.0, 0.99, False, **kw)[0] is True
+    assert evaluate_gw_trigger(bronze, 250.0, 180.0, 0.99, False, **kw)[0] is False
+    # 900 deg^2 event triggers ONLY bronze
+    assert evaluate_gw_trigger(gold, 900.0, 180.0, 0.99, False, **kw)[0] is False
+    assert evaluate_gw_trigger(silver, 900.0, 180.0, 0.99, False, **kw)[0] is False
+    assert evaluate_gw_trigger(bronze, 900.0, 180.0, 0.99, False, **kw)[0] is True
+
+    # 3. Rubin FAR / BNS+NSBH / HasRemnant / Galactic latitude / chirp mass cuts are all enforced
+    ok_bad, reasons_bad = evaluate_gw_trigger(
+        gold,
+        45.0,
+        180.0,
+        0.99,
+        False,
+        far_hz=1e-6,
+        bns_nsbh_prob=0.4,
+        has_remnant=0.02,
+        galactic_latitude_deg=3.5,
+        chirp_mass_prob=0.5,
+    )
+    assert not ok_bad
+    joined = " | ".join(reasons_bad)
+    for key in (
+        "max_far_hz",
+        "min_bns_nsbh_prob",
+        "min_has_remnant",
+        "min_galactic_latitude_deg",
+        "chirp_mass_solar",
+    ):
+        assert key in joined
+
+    # 4. Multiple distinct plan_key values are accepted in CampaignPlanInput for the same group
+    for key in ("rubin-gw-bns-ir1-gold", "rubin-gw-bns-ir1-silver", "gw-bbh-agn-flare"):
+        parsed = CampaignPlanInput(
+            group_id=5,
+            plan_key=key,
+            enabled=False,
+            criteria=gold if "rubin" in key else bbh_criteria,
+        )
+        assert parsed.plan_key == key
