@@ -1359,6 +1359,9 @@ def test_newsfeed_ml_disagreement_and_early_spotter_payoff(
 
 
 def test_chocolate_bet_preset_and_grading_helpers():
+    from tdtax import taxonomy
+
+    from skyportal.utils.similarity import normalized_class_lineages
     from skyportal.utils.source_predictions import (
         infer_prediction_preset,
         prediction_matches_classification,
@@ -1378,6 +1381,11 @@ def test_chocolate_bet_preset_and_grading_helpers():
     assert prediction_matches_classification("Nova", "Classical Nova") is True
     assert prediction_matches_classification("Other", "LBV") is True
     assert prediction_matches_classification("Other", "SN Ia") is False
+
+    lineages = normalized_class_lineages([taxonomy])
+    assert prediction_matches_classification("CV", "Ia", lineages) is False
+    assert prediction_matches_classification("CV", "U Gem", lineages) is True
+    assert prediction_matches_classification("SN Ia", "Supernova", lineages) is None
 
 
 def test_newsfeed_chocolate_bets_lifecycle(

@@ -1,7 +1,7 @@
 """Pre-classification 'chocolate bet' prediction presets, grading, and summaries.
 
 Reuses SkyPortal's taxonomy lineage helpers (``normalize_class_key``,
-``normalized_class_lineages``, ``same_branch``) and Galactic latitude helper
+``normalized_class_lineages``) and Galactic latitude helper
 (``_galactic_latitude_deg``) so guesses never pollute real ``Classification``
 rows while still grading accurately against spectroscopic/human classifications.
 """
@@ -15,7 +15,7 @@ from typing import Any
 import sqlalchemy as sa
 
 from .astronotes import _galactic_latitude_deg
-from .similarity import normalize_class_key, normalized_class_lineages, same_branch
+from .similarity import normalize_class_key, normalized_class_lineages
 
 PREDICTION_PRESETS: dict[str, dict[str, Any]] = {
     "extragalactic": {
@@ -113,13 +113,16 @@ _BUCKET_ALIASES: dict[str, tuple[str, ...]] = {
     "CV": (
         "cv",
         "cataclysmic",
+        "cataclysmic variable",
         "dwarf nova",
         "dn",
         "am cvn",
         "ug",
+        "u gem",
         "wz sge",
         "su uma",
         "polar",
+        "polars",
         "nova like",
     ),
     "Afterglow": ("afterglow", "grb", "orphan afterglow", "xrf"),
@@ -148,7 +151,6 @@ _BUCKET_ALIASES: dict[str, tuple[str, ...]] = {
         "mira",
         "lpv",
         "pulsating",
-        "variable",
     ),
     "Nova": ("nova", "classical nova", "cn", "rn", "recurrent nova"),
 }
@@ -200,15 +202,13 @@ def _matches_specific_bucket(
     ):
         return False
 
-    bucket_norm = normalize_class_key(bucket)
-    if bucket_norm and same_branch(bucket_norm, actual_norm, norm_lineages):
-        return True
-
-    for alias in aliases:
+    # tdtax files supernovae, GRBs and kilonovae under "Cataclysmic"
+    branch = ({actual_norm} | norm_lineages.get(actual_norm, set())) - {"cataclysmic"}
+    for alias in (bucket, *aliases):
         alias_norm = normalize_class_key(alias)
         if not alias_norm:
             continue
-        if same_branch(alias_norm, actual_norm, norm_lineages):
+        if alias_norm in branch:
             return True
         if len(alias_norm) >= 4 and alias_norm in actual_norm:
             return True
@@ -221,8 +221,11 @@ def prediction_matches_classification(
     prediction: str | None,
     actual_classification: str | None,
     norm_lineages: dict[str, set[str]] | None = None,
-) -> bool:
-    """Return True if a high-level Chocolate Bet matches the confirmed classification."""
+) -> bool | None:
+    """Return whether a Chocolate Bet matches the confirmed classification.
+
+    None means the class is too broad to settle the bet ("Supernova" for "SN Ia").
+    """
     if not prediction or not actual_classification:
         return False
     actual_norm = normalize_class_key(actual_classification)
@@ -230,13 +233,19 @@ def prediction_matches_classification(
         return False
     lineages = norm_lineages or {}
 
-    if prediction == "Other":
-        return not any(
-            _matches_specific_bucket(b, actual_norm, lineages)
-            for b in _BUCKET_ALIASES
-            if b != "Nuclear SN"
-        )
-    return _matches_specific_bucket(prediction, actual_norm, lineages)
+    if _matches_specific_bucket(prediction, actual_norm, lineages):
+        return True
+    specific = [b for b in _BUCKET_ALIASES if b != "Nuclear SN"]
+    if any(_matches_specific_bucket(b, actual_norm, lineages) for b in specific):
+        return False
+    candidates = specific if prediction == "Other" else [prediction]
+    if any(
+        actual_norm in lineages.get(normalize_class_key(alias), ())
+        for bucket in candidates
+        for alias in (bucket, *_BUCKET_ALIASES.get(bucket, ()))
+    ):
+        return None
+    return prediction == "Other"
 
 
 async def _load_norm_lineages(session, viewer, taxonomy_ids):
@@ -436,6 +445,9 @@ async def user_prediction_payoffs(session, viewer, user_id, limit=5, window_days
         if cls_ts < pred_ts:
             continue
         won = prediction_matches_classification(pred, actual_cls, norm_lineages)
+        if won is None:
+            open_count += 1
+            continue
         total_resolved += 1
         if won:
             wins += 1
@@ -539,8 +551,11 @@ async def top_predictors(
         actual_cls, _tax_id, cls_ts = hit
         if cls_ts < pred_ts:
             continue
+        won = prediction_matches_classification(pred, actual_cls, norm_lineages)
+        if won is None:
+            continue
         stats[uid][1] += 1
-        if prediction_matches_classification(pred, actual_cls, norm_lineages):
+        if won:
             stats[uid][0] += 1
 
     ranked = sorted(
