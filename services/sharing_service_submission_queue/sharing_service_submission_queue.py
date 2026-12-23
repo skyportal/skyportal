@@ -672,7 +672,7 @@ def validate_submission_requests():
                             and obj.tns_info.get("reporting_group", {}).get("group_id")
                             is not None
                             and obj.tns_info.get("reporting_group", {}).get("group_id")
-                            == submission_request.sharing_service.tns_source_group_id
+                            == submission_request.sharing_service.tns_reporting_group_id
                             and obj.tns_info.get("discoverer") is not None
                             and (
                                 (
