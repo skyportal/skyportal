@@ -362,6 +362,7 @@ AUX_FIELDS = (
     "host_galaxy",
     "aliases",
 )
+MATCH_PROJECTION = {"$project": {"objectId": 1, "candidate": 1, "coordinates": 1}}
 
 
 def _overlaps(key, field):
@@ -794,9 +795,7 @@ async def find_alert_associations(
     match = {field: number}
     if existing:
         match = {"$and": [match, {"objectId": {"$nin": list(existing)}}]}
-    projection = with_fields_projected(
-        [{"$project": {"objectId": 1, "candidate": 1, "coordinates": 1}}], (field,)
-    )
+    projection = with_fields_projected([MATCH_PROJECTION], (field,))
     candidates = {}
     for alert in find_alerts([{"$match": match}, *first_point, *projection]):
         object_id = alert_object_id(alert)
@@ -996,7 +995,7 @@ async def process_event_filter(
                 else (result or [])
             )
 
-        science = [*history, *cuts, *detections]
+        science = [*history, *cuts, *detections, MATCH_PROJECTION]
         if reuse_associations:
             max_cl = conf(config, "max_credible_level")
             association_level = (

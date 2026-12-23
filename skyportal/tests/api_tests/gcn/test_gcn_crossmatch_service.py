@@ -48,7 +48,11 @@ from skyportal.tests.fixtures import (
     InstrumentFactory,
     StreamFactory,
 )
-from skyportal.utils.gcn_crossmatch import ANNOTATION_ORIGIN, run_cycle
+from skyportal.utils.gcn_crossmatch import (
+    ANNOTATION_ORIGIN,
+    MATCH_PROJECTION,
+    run_cycle,
+)
 from skyportal.utils.naive_datetime import utcnow_naive
 
 ERROR = 0.2
@@ -500,7 +504,7 @@ def test_configured_detection_establishes_association_before_science_cuts(
             excluded = exclusion.get("objectId", {}).get("$nin", [])
             return {"results": [p for p in packets if p["objectId"] not in excluded]}
         assert kwargs["moc_ascii"] is None
-        assert pipeline == [pipeline[0], quality_cut]
+        assert pipeline == [pipeline[0], quality_cut, MATCH_PROJECTION]
         assert match == {"objectId": {"$in": [obj_id]}}
         return {"results": [p for p in packets if p["candidate"]["drb"] >= 0.5]}
 
