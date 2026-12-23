@@ -72,6 +72,7 @@ from skyportal.utils.assistant_triage import (
     flare_result,
     triage_facts,
 )
+from skyportal.utils.photometry import TOO_FEW_DETECTIONS
 
 _, cfg = load_env()
 log = make_log("assistant")
@@ -490,7 +491,12 @@ def answer(
                     "content": condense(
                         lift_active_pipeline(result),
                         RESULT_BUDGET,
-                        keep=("active_pipeline", "colocated_note", "colocated_records"),
+                        keep=(
+                            "active_pipeline",
+                            "fv",
+                            "colocated_note",
+                            "colocated_records",
+                        ),
                     ),
                 }
             )
@@ -600,6 +606,8 @@ def answer_from_facts(
                 break
     visible = {"visible_to_groups": group_ids} if group_ids else {}
     light_curve = read("analyze_light_curve", obj_id=obj_id, **visible)
+    if light_curve is None and TOO_FEW_DETECTIONS in trace[-1]["summary"]:
+        light_curve = {"bands": {}}
     classifications = read("get_classifications", obj_id=obj_id) or []
     if group_ids:
         readable = readable_by_groups(
