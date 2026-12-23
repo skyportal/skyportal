@@ -2529,94 +2529,112 @@ const PhotometryPlot = ({
           mode={mode}
         />
       )}
-      {isLightCurveTab && Object.keys(bandGroups).length > 1 && (
-        <Box
-          sx={{
-            display: "flex",
-            flexWrap: "wrap",
-            alignItems: "center",
-            gap: 1,
-            px: 2,
-            pt: 1.5,
-          }}
-        >
-          <Typography className={classes.controlLabel} sx={{ mr: 0.5 }}>
-            Bands
-          </Typography>
-          {Object.entries(bandGroups)
-            .sort(
-              ([a], [b]) =>
-                BAND_GROUP_ORDER.indexOf(a) - BAND_GROUP_ORDER.indexOf(b),
-            )
-            .map(([group, traces]) => {
-              const shown = traces.some(isTraceShown);
-              const colors = [
-                ...new Set(
-                  traces.map((trace: any) =>
-                    rgba(filter2color?.[trace.filter] || [0, 0, 0], 1),
+      {isLightCurveTab &&
+        (Object.keys(bandGroups).length > 1 || hasCutouts) && (
+          <Box
+            sx={{
+              display: "flex",
+              flexWrap: "wrap",
+              alignItems: "center",
+              gap: 1,
+              px: 2,
+              pt: 1.5,
+            }}
+          >
+            <Typography className={classes.controlLabel} sx={{ mr: 0.5 }}>
+              Bands
+            </Typography>
+            {Object.entries(bandGroups)
+              .sort(
+                ([a], [b]) =>
+                  BAND_GROUP_ORDER.indexOf(a) - BAND_GROUP_ORDER.indexOf(b),
+              )
+              .map(([group, traces]) => {
+                const shown = traces.some(isTraceShown);
+                const colors = [
+                  ...new Set(
+                    traces.map((trace: any) =>
+                      rgba(filter2color?.[trace.filter] || [0, 0, 0], 1),
+                    ),
                   ),
-                ),
-              ];
-              return (
-                <Tooltip
-                  key={group}
-                  title="Double-click to show only this band"
-                  enterDelay={600}
-                >
-                  <Chip
+                ];
+                return (
+                  <Tooltip
+                    key={group}
+                    title="Double-click to show only this band"
+                    enterDelay={600}
+                  >
+                    <Chip
+                      size="small"
+                      variant="outlined"
+                      clickable
+                      label={
+                        <>
+                          {colors.map((color) => (
+                            <Box
+                              key={color}
+                              component="span"
+                              sx={{
+                                width: 10,
+                                height: 10,
+                                borderRadius: "50%",
+                                bgcolor: color,
+                                opacity: shown ? 1 : 0.3,
+                              }}
+                            />
+                          ))}
+                          <Box component="span" sx={{ ml: 0.25 }}>
+                            {group}
+                          </Box>
+                        </>
+                      }
+                      onClick={(e) => {
+                        if (e.detail === 2) isolateBandGroup(traces);
+                        else if (e.detail < 2) toggleBandGroup(traces);
+                      }}
+                      sx={{
+                        height: 28,
+                        fontWeight: 600,
+                        fontSize: "0.875rem",
+                        bgcolor: shown ? "background.paper" : "transparent",
+                        color: shown ? "text.primary" : "text.disabled",
+                        borderColor: "divider",
+                        borderStyle: shown ? "solid" : "dashed",
+                        boxShadow: shown
+                          ? "0 1px 2px rgba(0, 0, 0, 0.08)"
+                          : "none",
+                        transition: "all 0.15s",
+                        "&:hover": { borderColor: "primary.main" },
+                        "& .MuiChip-label": {
+                          display: "flex",
+                          alignItems: "center",
+                          gap: 0.5,
+                          px: 1.25,
+                        },
+                      }}
+                    />
+                  </Tooltip>
+                );
+              })}
+            {hasCutouts && (
+              <FormControlLabel
+                control={
+                  <Checkbox
                     size="small"
-                    variant="outlined"
-                    clickable
-                    label={
-                      <>
-                        {colors.map((color) => (
-                          <Box
-                            key={color}
-                            component="span"
-                            sx={{
-                              width: 10,
-                              height: 10,
-                              borderRadius: "50%",
-                              bgcolor: color,
-                              opacity: shown ? 1 : 0.3,
-                            }}
-                          />
-                        ))}
-                        <Box component="span" sx={{ ml: 0.25 }}>
-                          {group}
-                        </Box>
-                      </>
+                    checked={showOnlyWithCutouts}
+                    onChange={() =>
+                      setShowOnlyWithCutouts(!showOnlyWithCutouts)
                     }
-                    onClick={(e) => {
-                      if (e.detail === 2) isolateBandGroup(traces);
-                      else if (e.detail < 2) toggleBandGroup(traces);
-                    }}
-                    sx={{
-                      height: 28,
-                      fontWeight: 600,
-                      fontSize: "0.875rem",
-                      bgcolor: shown ? "background.paper" : "transparent",
-                      color: shown ? "text.primary" : "text.disabled",
-                      borderColor: "divider",
-                      borderStyle: shown ? "solid" : "dashed",
-                      boxShadow: shown
-                        ? "0 1px 2px rgba(0, 0, 0, 0.08)"
-                        : "none",
-                      transition: "all 0.15s",
-                      "&:hover": { borderColor: "primary.main" },
-                      "& .MuiChip-label": {
-                        display: "flex",
-                        alignItems: "center",
-                        gap: 0.5,
-                        px: 1.25,
-                      },
-                    }}
+                    sx={{ p: 0.5 }}
                   />
-                </Tooltip>
-              );
-            })}
-        </Box>
-      )}
+                }
+                label="Only points with cutouts"
+                slotProps={{ typography: { sx: { fontSize: "0.875rem" } } }}
+                sx={{ ml: { xs: -0.5, sm: "auto" }, mr: 0 }}
+              />
+            )}
+          </Box>
+        )}
 
       <div
         style={{
@@ -2783,111 +2801,6 @@ const PhotometryPlot = ({
         }
         onClear={() => setCutoutPins([])}
       />
-      {tabIndex === 0 && (effectiveModelFits.length > 0 || !isReadOnly) && (
-        <Box
-          sx={(theme) => ({
-            ...softButtonsSx(theme),
-            display: "flex",
-            flexWrap: "wrap",
-            gap: "0.4rem",
-            alignItems: "center",
-            py: "0.3rem",
-            px: 2,
-          })}
-        >
-          {effectiveModelFits.length > 0 && (
-            <Typography variant="caption" style={{ marginRight: 4 }}>
-              Model fits:
-            </Typography>
-          )}
-          {modelGroups.map((g) => {
-            const shown = shownModels.has(g.key);
-            const selected = selectedFitFor(g);
-            const multi = g.runs.length > 1;
-            return (
-              <span
-                key={g.key}
-                style={{ display: "inline-flex", alignItems: "center", gap: 1 }}
-              >
-                <Chip
-                  size="small"
-                  clickable
-                  variant={shown ? "filled" : "outlined"}
-                  color={shown ? "primary" : "default"}
-                  label={`${DASH_GLYPH[selected?.dash || "solid"]}  ${g.model}${
-                    multi ? ` · ${runShort(selected)}` : ""
-                  }`}
-                  onClick={() =>
-                    setShownModels((prev) => {
-                      const next = new Set(prev);
-                      if (next.has(g.key)) next.delete(g.key);
-                      else next.add(g.key);
-                      return next;
-                    })
-                  }
-                />
-                {multi && (
-                  <>
-                    <Tooltip title="Previous run">
-                      <IconButton
-                        size="small"
-                        style={{ padding: 0 }}
-                        onClick={() => cycleRun(g, -1)}
-                      >
-                        <ChevronLeftIcon fontSize="small" />
-                      </IconButton>
-                    </Tooltip>
-                    <Tooltip title={`Choose run (${g.runs.length})`}>
-                      <Typography
-                        variant="caption"
-                        onClick={(e) =>
-                          setRunMenu({ anchor: e.currentTarget, key: g.key })
-                        }
-                        style={{
-                          cursor: "pointer",
-                          userSelect: "none",
-                          minWidth: 30,
-                          textAlign: "center",
-                        }}
-                      >
-                        {runIndex(g) + 1}/{g.runs.length}
-                      </Typography>
-                    </Tooltip>
-                    <Tooltip title="Next run">
-                      <IconButton
-                        size="small"
-                        style={{ padding: 0 }}
-                        onClick={() => cycleRun(g, 1)}
-                      >
-                        <ChevronRightIcon fontSize="small" />
-                      </IconButton>
-                    </Tooltip>
-                  </>
-                )}
-                <Tooltip title="Posterior corner plot">
-                  <IconButton
-                    size="small"
-                    style={{ padding: 2 }}
-                    onClick={() => openCorner(selected as any, g.key)}
-                  >
-                    <ScatterPlotIcon fontSize="small" />
-                  </IconButton>
-                </Tooltip>
-              </span>
-            );
-          })}
-          {!isReadOnly && (
-            <Button
-              secondary
-              size="small"
-              onClick={() => setRunFitOpen(true)}
-              data-testid="photometry-run-fit"
-            >
-              Run fit
-            </Button>
-          )}
-        </Box>
-      )}
       <Dialog
         open={runFitOpen}
         onClose={() => setRunFitOpen(false)}
@@ -3284,24 +3197,110 @@ const PhotometryPlot = ({
                 />
               </Tooltip>
             )}
-            {hasCutouts && (
-              <Tooltip title="Show only photometry points whose cutouts can be pinned">
-                <FormControlLabel
-                  control={
-                    <Checkbox
-                      size="small"
-                      checked={showOnlyWithCutouts}
-                      onChange={() =>
-                        setShowOnlyWithCutouts(!showOnlyWithCutouts)
-                      }
-                      sx={{ p: 0.5 }}
-                    />
-                  }
-                  label="With cutouts"
-                />
-              </Tooltip>
-            )}
           </Box>
+          {tabIndex === 0 && (effectiveModelFits.length > 0 || !isReadOnly) && (
+            <Box
+              className={classes.controlRow}
+              sx={(theme) => ({ ...softButtonsSx(theme), flexWrap: "wrap" })}
+            >
+              <Typography className={classes.controlLabel}>
+                Model fits
+              </Typography>
+              {modelGroups.map((g) => {
+                const shown = shownModels.has(g.key);
+                const selected = selectedFitFor(g);
+                const multi = g.runs.length > 1;
+                return (
+                  <span
+                    key={g.key}
+                    style={{
+                      display: "inline-flex",
+                      alignItems: "center",
+                      gap: 1,
+                    }}
+                  >
+                    <Chip
+                      size="small"
+                      clickable
+                      variant={shown ? "filled" : "outlined"}
+                      color={shown ? "primary" : "default"}
+                      label={`${DASH_GLYPH[selected?.dash || "solid"]}  ${g.model}${
+                        multi ? ` · ${runShort(selected)}` : ""
+                      }`}
+                      onClick={() =>
+                        setShownModels((prev) => {
+                          const next = new Set(prev);
+                          if (next.has(g.key)) next.delete(g.key);
+                          else next.add(g.key);
+                          return next;
+                        })
+                      }
+                    />
+                    {multi && (
+                      <>
+                        <Tooltip title="Previous run">
+                          <IconButton
+                            size="small"
+                            style={{ padding: 0 }}
+                            onClick={() => cycleRun(g, -1)}
+                          >
+                            <ChevronLeftIcon fontSize="small" />
+                          </IconButton>
+                        </Tooltip>
+                        <Tooltip title={`Choose run (${g.runs.length})`}>
+                          <Typography
+                            variant="caption"
+                            onClick={(e) =>
+                              setRunMenu({
+                                anchor: e.currentTarget,
+                                key: g.key,
+                              })
+                            }
+                            style={{
+                              cursor: "pointer",
+                              userSelect: "none",
+                              minWidth: 30,
+                              textAlign: "center",
+                            }}
+                          >
+                            {runIndex(g) + 1}/{g.runs.length}
+                          </Typography>
+                        </Tooltip>
+                        <Tooltip title="Next run">
+                          <IconButton
+                            size="small"
+                            style={{ padding: 0 }}
+                            onClick={() => cycleRun(g, 1)}
+                          >
+                            <ChevronRightIcon fontSize="small" />
+                          </IconButton>
+                        </Tooltip>
+                      </>
+                    )}
+                    <Tooltip title="Posterior corner plot">
+                      <IconButton
+                        size="small"
+                        style={{ padding: 2 }}
+                        onClick={() => openCorner(selected as any, g.key)}
+                      >
+                        <ScatterPlotIcon fontSize="small" />
+                      </IconButton>
+                    </Tooltip>
+                  </span>
+                );
+              })}
+              {!isReadOnly && (
+                <Button
+                  secondary
+                  size="small"
+                  onClick={() => setRunFitOpen(true)}
+                  data-testid="photometry-run-fit"
+                >
+                  Run fit
+                </Button>
+              )}
+            </Box>
+          )}
           {duplicateOptions?.length > 0 && (
             <Box className={classes.controlRow}>
               <Typography className={classes.controlLabel}>
