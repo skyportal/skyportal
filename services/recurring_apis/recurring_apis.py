@@ -10,6 +10,7 @@ from baselayer.app.models import init_db
 from baselayer.log import make_log
 from skyportal.models import DBSession, RecurringAPI, User, UserNotification
 from skyportal.tests import api
+from skyportal.utils.assistant import SERVICE_TOKEN_PREFIX
 from skyportal.utils.assistant_schedule import run_due_queries
 from skyportal.utils.naive_datetime import utcnow_naive
 from skyportal.utils.services import HOST, check_loaded
@@ -68,7 +69,12 @@ def perform_api_calls(assistant_sleep=None):
                 )
                 continue
 
-            if not recurring_api.owner.tokens:
+            tokens = [
+                token
+                for token in recurring_api.owner.tokens
+                if not token.name.startswith(SERVICE_TOKEN_PREFIX)
+            ]
+            if not tokens:
                 recurring_api.active = False
                 record_outcome(
                     session,
@@ -78,7 +84,7 @@ def perform_api_calls(assistant_sleep=None):
                 )
                 continue
 
-            token = recurring_api.owner.tokens[0].id
+            token = max(tokens, key=lambda token: len(token.acls)).id
             if isinstance(recurring_api.payload, str):
                 data = json.loads(recurring_api.payload)
             elif isinstance(recurring_api.payload, dict):
