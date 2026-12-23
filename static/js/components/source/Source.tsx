@@ -95,7 +95,7 @@ import UnsharedSpectra from "./UnsharedSpectra";
 import { useGetDataAvailabilityQuery } from "../../ducks/dataAccessRequests";
 import ShowSummaryHistory from "../summary/ShowSummaryHistory";
 import AnnotationsTable from "./AnnotationsTable";
-import { XrayUploadForm } from "./XrayPhotometryPanel";
+import XrayUploadForm from "./XrayUploadForm";
 import AllocationTriggers from "../followup_request/AllocationTriggers";
 import GcnNotesTable from "../gcn/GcnNotesTable";
 import AnalysisList from "../analysis/AnalysisList";
@@ -465,7 +465,6 @@ const SourceContent = ({ source }: SourceContentProps) => {
     useState<any>(null);
   const [confirmSourceDuplicate] = useConfirmSourceDuplicateMutation();
   const [sendToDialogOpen, setSendToDialogOpen] = useState(false);
-  // One set of log/T0 axis switches for the photometry plot and X-ray panel.
   const plotAxes = useState(DEFAULT_PLOT_AXES);
 
   // Needed for buttons that open popover menus, indicates where the popover should be anchored

@@ -1,6 +1,5 @@
 import { useState, type Dispatch, type SetStateAction } from "react";
 
-// Axis switches the source page shares between its photometry plot and X-ray panel.
 export type PlotAxes = {
   sinceT0: boolean;
   logTime: boolean;
@@ -26,6 +25,3 @@ export const withLogTimeSinceT0 = (axes: PlotAxes, on: boolean): PlotAxes => ({
   sinceT0: on,
   logTime: on,
 });
-
-export const isLogTimeSinceT0 = ({ sinceT0, logTime }: PlotAxes) =>
-  sinceT0 && logTime;
