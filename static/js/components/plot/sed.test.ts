@@ -92,6 +92,17 @@ describe("buildSed", () => {
     expect(sed[0]!.instrument).toBe("IRAC");
   });
 
+  it("keeps the exact frequencies of a radio band apart", () => {
+    const at = (frequency_ghz: number) =>
+      measured(100, 1, { filter: "bad", altdata: { frequency_ghz } });
+    const sed = buildSed([at(5), at(7), at(7)], WAVELENGTHS);
+    expect(sed.map((p) => [p.filter, p.count])).toEqual([
+      ["7GHz", 2],
+      ["5GHz", 1],
+    ]);
+    expect(sed[1]!.wavelength).toBeCloseTo(59958.49, 2);
+  });
+
   it("skips filters without a wavelength and points outside the window", () => {
     const points = [
       measured(100, 1, { filter: "bad" }),

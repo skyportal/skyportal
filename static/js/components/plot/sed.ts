@@ -22,6 +22,7 @@ export type SedMeasurement = {
   limiting_mag?: number | null;
   zp?: number | null;
   extinction?: number | null;
+  altdata?: { frequency_ghz?: number | null } | null;
 };
 
 export type SedPoint = {
@@ -47,6 +48,18 @@ export const frequencyHz = (wavelength: number) =>
 export const nuFnu = (flux: number, wavelength: number) =>
   flux * ERG_S_CM2_HZ_PER_MICROJANSKY * frequencyHz(wavelength);
 
+// Radio points can carry the exact frequency observed inside their band.
+const bandOf = ({ altdata, filter }: SedMeasurement) =>
+  altdata?.frequency_ghz ? `${altdata.frequency_ghz}GHz` : filter;
+
+const wavelengthOf = (
+  { altdata, filter }: SedMeasurement,
+  wavelengths: Record<string, number | null>,
+) =>
+  altdata?.frequency_ghz
+    ? LIGHT_SPEED_MICRON_PER_S / (altdata.frequency_ghz * 1e9)
+    : (wavelengths[filter] ?? 0) / ANGSTROM_PER_MICRON;
+
 const isMeasured = (point: SedMeasurement) =>
   Number.isFinite(point.flux ?? NaN) && (point.fluxerr ?? 0) > 0;
 
@@ -62,14 +75,14 @@ export function buildSed(
 ): SedPoint[] {
   const series = new Map<string, SedMeasurement[]>();
   for (const point of measurements) {
-    if (!wavelengths[point.filter]) continue;
+    if (!wavelengthOf(point, wavelengths)) continue;
     if (mjdRange && (point.mjd < mjdRange[0] || point.mjd > mjdRange[1])) {
       continue;
     }
     const key = [
       point.obj_id,
       point.instrument_name,
-      point.filter,
+      bandOf(point),
       point.origin,
     ].join("\n");
     const members = series.get(key);
@@ -120,9 +133,9 @@ export function buildSed(
     sed.push({
       obj_id: first.obj_id,
       instrument: first.instrument_name || "Unknown",
-      filter: first.filter,
+      filter: bandOf(first),
       origin: first.origin && first.origin !== "None" ? first.origin : "",
-      wavelength: wavelengths[first.filter]! / ANGSTROM_PER_MICRON,
+      wavelength: wavelengthOf(first, wavelengths),
       flux,
       fluxerr,
       isLimit,
@@ -144,12 +157,13 @@ export function bestSampledMjd(
   let best: { filters: number; mjd: number } | null = null;
   let start = 0;
   for (const point of points) {
-    inWindow.set(point.filter, (inWindow.get(point.filter) ?? 0) + 1);
+    const band = bandOf(point);
+    inWindow.set(band, (inWindow.get(band) ?? 0) + 1);
     while (point.mjd - points[start]!.mjd > widthDays) {
-      const { filter } = points[start]!;
-      const left = inWindow.get(filter)! - 1;
-      if (left) inWindow.set(filter, left);
-      else inWindow.delete(filter);
+      const first = bandOf(points[start]!);
+      const left = inWindow.get(first)! - 1;
+      if (left) inWindow.set(first, left);
+      else inWindow.delete(first);
       start += 1;
     }
     if (!best || inWindow.size > best.filters) {

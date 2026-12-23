@@ -295,8 +295,8 @@ variable source or a transient needs. The window opens on the epoch with the
 most filters, and the slider moves it. **Y axis** switches between the flux
 density F<sub>ν</sub> and νF<sub>ν</sub>.
 
-A point sits at the effective wavelength of its bandpass, whichever frequency
-within the band was observed. The far-infrared and millimeter bands of
+A point sits at the effective wavelength of its bandpass, or at the exact
+frequency of a radio point uploaded with `frequency_ghz`. The far-infrared and millimeter bands of
 Spitzer (`irac-*`, `mips-*`), Herschel (`pacs-*`, `spire-*`) and ALMA
 (`alma-band*`) are tophats defined under `additional_bandpasses` in the
 config.
