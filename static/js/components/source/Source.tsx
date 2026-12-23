@@ -400,14 +400,22 @@ const SourceContent = ({ source }: SourceContentProps) => {
 
   const handleSelectPreset = useCallback(
     (nextPreset: SciencePresetId) => {
-      setSciencePreset(nextPreset);
-      if (urlPreset) {
-        const next = new URLSearchParams(searchParams);
-        next.delete("preset");
-        setSearchParams(next, { replace: true });
+      const next = new URLSearchParams(searchParams);
+      next.delete("preset");
+      if (!source.is_roid || !autoAdaptSourcePreset) {
+        setSciencePreset(nextPreset);
+      } else if (nextPreset !== "solar_system") {
+        next.set("preset", nextPreset);
       }
+      setSearchParams(next, { replace: true });
     },
-    [setSciencePreset, urlPreset, searchParams, setSearchParams],
+    [
+      setSciencePreset,
+      source.is_roid,
+      autoAdaptSourcePreset,
+      searchParams,
+      setSearchParams,
+    ],
   );
 
   const handleClearUrlOverride = useCallback(() => {

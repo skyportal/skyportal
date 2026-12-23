@@ -112,11 +112,11 @@ const SourceViewToolbar = ({
         )}
 
         {view.isUrlOverride && (
-          <Tooltip title="Temporarily viewing the preset from this link. Click × to return to your default.">
+          <Tooltip title="Click × to return to your default view">
             <Chip
               size="small"
-              label="Link view"
-              color="secondary"
+              label="Temporary view"
+              color="info"
               variant="outlined"
               onDelete={onClearUrlOverride}
               sx={{ height: 22, fontSize: "0.7rem" }}
