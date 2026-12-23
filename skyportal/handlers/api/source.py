@@ -2106,21 +2106,17 @@ class SourceHandler(BaseHandler):
             if source is None:
                 return self.error(f"Cannot find the object with name {obj_id}")
 
-            accessible_source = await session.scalar(
-                Source.select(session.user_or_token).where(Source.obj_id == obj_id)
-            )
-            if accessible_source is None:
-                saved = await session.scalar(
-                    sa.select(Source.id).where(
-                        Source.obj_id == obj_id, Source.active.is_(True)
-                    )
+            if "withhold_from_tns" in data and (
+                await session.scalar(
+                    Source.select(session.user_or_token).where(Source.obj_id == obj_id)
                 )
-                if saved is not None or "withhold_from_tns" in data:
-                    return self.error(
-                        "Only members of a group that saved this source can edit "
-                        "it. Save it to one of your groups first.",
-                        status=403,
-                    )
+                is None
+            ):
+                return self.error(
+                    "Only a user with access to this source can hold it back "
+                    "from TNS or release it.",
+                    status=403,
+                )
 
             updated_coordinates = False
             if data.get("ra", None) is not None or data.get("dec", None) is not None:
