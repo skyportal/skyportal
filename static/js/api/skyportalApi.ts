@@ -285,6 +285,7 @@ export const TAG_TYPES = [
   "PeerInstance",
   "GroupSyncLink",
   "CampaignPlanSubscription",
+  "AnomalyQueues",
 ] as const;
 
 export const skyportalApi = createApi({

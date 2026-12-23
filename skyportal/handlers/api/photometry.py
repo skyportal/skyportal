@@ -718,6 +718,15 @@ def _blank(value):
         return False
 
 
+def refuse_future_mjds(mjds):
+    limit = Time.now().mjd + 1
+    future = [float(mjd) for mjd in mjds if mjd > limit]
+    if future:
+        raise ValidationError(
+            f"Photometry cannot be dated in the future, got MJD: {future[:10]}."
+        )
+
+
 async def standardize_photometry_data(data, session, *, refs=None):
     if not isinstance(data, dict):
         raise ValidationError(
@@ -2074,6 +2083,7 @@ class PhotometryHandler(BaseHandler):
                 df, instrument_cache = await standardize_photometry_data(
                     body_dict, session
                 )
+                refuse_future_mjds(df["mjd"])
             except (ValidationError, RuntimeError) as e:
                 return self.error(e.args[0])
 
@@ -2178,6 +2188,7 @@ class PhotometryHandler(BaseHandler):
                 df, instrument_cache = await standardize_photometry_data(
                     body.model_dump(exclude_unset=True), session
                 )
+                refuse_future_mjds(df["mjd"])
             except ValidationError as e:
                 return self.error(e.args[0])
 
@@ -2503,6 +2514,12 @@ class PhotometryHandler(BaseHandler):
         group_ids = data.pop("group_ids", None)
         stream_ids = data.pop("stream_ids", None)
         magsys = data.get("magsys", "ab")
+
+        if data.get("mjd") is not None:
+            try:
+                refuse_future_mjds([data["mjd"]])
+            except ValidationError as e:
+                return self.error(e.args[0])
 
         async with self.AsyncSession() as session:
             photometry = (

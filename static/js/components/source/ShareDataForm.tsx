@@ -398,8 +398,12 @@ const ShareDataForm = ({ route }: ShareDataFormProps) => {
       flex: 1,
       minWidth: 130,
       filterable: false,
-      renderCell: ({ row }: any) =>
-        row.owner && <UserContactLink user={row.owner} />,
+      renderCell: ({ row }: any) => {
+        const [senderUrl, author] = row.sync_marker?.split("|") ?? [];
+        return author
+          ? `${author} @ ${senderUrl}`
+          : row.owner && <UserContactLink user={row.owner} />;
+      },
     },
     {
       field: "pis",
