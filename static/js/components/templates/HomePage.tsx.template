@@ -17,6 +17,12 @@ import {
 } from "../../ducks/profile";
 import { useGetGroupsQuery } from "../../ducks/groups";
 import WelcomeScreen from "../widget/WelcomeScreen";
+import {
+  GUIDED_HOME_HIDDEN_WIDGETS,
+  SCIENCE_PRESETS,
+  STANDARD_HOME_HIDDEN_WIDGETS,
+} from "../source/sourcePresets";
+import { useSourceViewPrefs } from "../source/useSourceViewPrefs";
 
 {# Only process widgets that are set to show on the homepage, or those that don't have a show property #}
 {%- set visible_widgets = {} -%}
@@ -198,18 +204,41 @@ const HomePage = () => {
   );
   const groups = useGetGroupsQuery().data?.user ?? [];
   const { data: profile } = useGetProfileQuery();
+  const { sciencePreset, uiMode } = useSourceViewPrefs();
+  const hasCustomLayout = Boolean((profile?.preferences as any)?.layouts);
+  const hiddenByPersona = new Set<string>(
+    hasCustomLayout
+      ? []
+      : [
+          ...(uiMode === "guided"
+            ? GUIDED_HOME_HIDDEN_WIDGETS
+            : uiMode === "standard"
+              ? STANDARD_HOME_HIDDEN_WIDGETS
+              : []),
+          ...(SCIENCE_PRESETS[sciencePreset]?.homeHiddenWidgets ?? []),
+        ],
+  );
+  const filterHidden = (layouts: any) =>
+    hiddenByPersona.size === 0
+      ? layouts
+      : Object.fromEntries(
+          Object.entries(layouts).map(([bp, items]: [string, any]) => [
+            bp,
+            items.filter((item: any) => !hiddenByPersona.has(item.i)),
+          ]),
+        );
   const onboardingDismissed =
     profile?.preferences?.["onboardingDismissed"] === true;
   const savedLayouts = withSavedPositions(
     (profile?.preferences as any)?.layouts,
     onboardingDismissed,
   );
-  const currentLayouts = onboardingDismissed
-    ? withoutGettingStarted(savedLayouts)
-    : savedLayouts;
-  const expectedLayouts = onboardingDismissed
-    ? defaultLayoutsWithoutGettingStarted
-    : defaultLayouts;
+  const currentLayouts = filterHidden(
+    onboardingDismissed ? withoutGettingStarted(savedLayouts) : savedLayouts,
+  );
+  const expectedLayouts = filterHidden(
+    onboardingDismissed ? defaultLayoutsWithoutGettingStarted : defaultLayouts,
+  );
   const isDefaultLayout = sameLayouts(currentLayouts, expectedLayouts);
 
   const layoutChangeHandler = (_: any, allLayouts: any) => {
@@ -241,7 +270,7 @@ const HomePage = () => {
       <WelcomeScreen title="{{ app.title }}">
       {profile?.username && mounted && (
       <HomeGrid
-        key={String(onboardingDismissed)}
+        key={`${onboardingDismissed}-${uiMode}-${sciencePreset}`}
         width={width}
         className="layout"
         layouts={currentLayouts}
@@ -254,6 +283,7 @@ const HomePage = () => {
       >
         {%- for widgetName, widgetProps in visible_widgets.items() %}
           {%- if widgetName == "GroupList" %}
+        {!hiddenByPersona.has("{{ widgetName }}") && (
         <div key="{{ widgetName }}">
           <{{ widgetName }}
             variant="widget"
@@ -269,13 +299,15 @@ const HomePage = () => {
             {%- endfor %}
           />
         </div>
+        )}
             {%- elif widgetName == "GettingStarted" %}
-        {!onboardingDismissed && (
+        {!onboardingDismissed && !hiddenByPersona.has("{{ widgetName }}") && (
         <div key="{{ widgetName }}">
           <{{ widgetName }} />
         </div>
         )}
             {%- else %}
+        {!hiddenByPersona.has("{{ widgetName }}") && (
         <div key="{{ widgetName }}">
           <{{ widgetName }}
             {%- if widgetProps.props is defined %}
@@ -291,6 +323,7 @@ const HomePage = () => {
             {%- endif %}
           />
         </div>
+        )}
           {%- endif -%}
         {%- endfor %}
       </HomeGrid>

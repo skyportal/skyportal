@@ -1,9 +1,10 @@
 import Box from "@mui/material/Box";
 import ButtonBase from "@mui/material/ButtonBase";
+import Tooltip from "@mui/material/Tooltip";
 
 interface SegmentedControlProps<T> {
   value: T;
-  options: readonly { value: T; label: string }[];
+  options: readonly { value: T; label: string; tooltip?: string }[];
   onChange: (value: T) => void;
   size?: "small" | "medium";
 }
@@ -30,7 +31,7 @@ const SegmentedControl = <T,>({
   >
     {options.map((option) => {
       const selected = option.value === value;
-      return (
+      const button = (
         <ButtonBase
           key={String(option.value)}
           aria-pressed={selected}
@@ -60,6 +61,13 @@ const SegmentedControl = <T,>({
         >
           {option.label}
         </ButtonBase>
+      );
+      return option.tooltip ? (
+        <Tooltip key={String(option.value)} title={option.tooltip}>
+          {button}
+        </Tooltip>
+      ) : (
+        button
       );
     })}
   </Box>

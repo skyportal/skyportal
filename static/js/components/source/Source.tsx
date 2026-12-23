@@ -11,7 +11,7 @@ import React, {
   useCallback,
   Suspense,
 } from "react";
-import { Link } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 
 import { makeStyles } from "tss-react/mui";
 import Box from "@mui/material/Box";
@@ -95,7 +95,7 @@ import UnsharedSpectra from "./UnsharedSpectra";
 import { useGetDataAvailabilityQuery } from "../../ducks/dataAccessRequests";
 import ShowSummaryHistory from "../summary/ShowSummaryHistory";
 import AnnotationsTable from "./AnnotationsTable";
-import XrayPhotometryPanel from "./XrayPhotometryPanel";
+import { XrayUploadForm } from "./XrayPhotometryPanel";
 import AllocationTriggers from "../followup_request/AllocationTriggers";
 import GcnNotesTable from "../gcn/GcnNotesTable";
 import AnalysisList from "../analysis/AnalysisList";
@@ -147,6 +147,13 @@ import FieldLabel from "./FieldLabel";
 import HoverAction from "./HoverAction";
 import { SourceCatalogMatches } from "../spatial_catalog/CatalogSearch";
 import softButtonsSx from "../softButtons";
+import {
+  resolveSourceView,
+  type SciencePresetId,
+  type SourceSectionId,
+} from "./sourcePresets";
+import { useSourceViewPrefs } from "./useSourceViewPrefs";
+import SourceViewToolbar from "./SourceViewToolbar";
 
 const VegaHR = React.lazy(() => import("../plot/VegaHR"));
 const EpochAstrometryPanel = React.lazy(() => import("./EpochAstrometryPanel"));
@@ -351,6 +358,64 @@ const SourceContent = ({ source }: SourceContentProps) => {
   const { data: currentUser } = useGetProfileQuery();
   const isReadOnly = useIsReadOnly();
   const teamFeatures = useActiveTeam().activeTeam?.features ?? [];
+  const [searchParams, setSearchParams] = useSearchParams();
+  const urlPreset = searchParams.get("preset");
+  const {
+    sciencePreset,
+    uiMode,
+    autoAdaptSourcePreset,
+    setSciencePreset,
+    setUiMode,
+  } = useSourceViewPrefs();
+  const { data: photometry } = useFetchSourcePhotometryQuery({ id: source.id });
+  // photometry_exists counts stored points only, not those the broker serves.
+  const hasPhotometry = source.photometry_exists || Boolean(photometry?.length);
+  const xrayDatasets = useMemo(
+    () =>
+      (source.annotations ?? []).flatMap(
+        ({ obj_id, origin, data }: Record<string, unknown>) =>
+          obj_id === source.id ? (readXrayDataset(origin, data) ?? []) : [],
+      ),
+    [source.id, source.annotations],
+  );
+  const canUploadXray =
+    !isReadOnly && Boolean(currentUser?.permissions?.includes("Annotate"));
+  const view = useMemo(
+    () =>
+      resolveSourceView({
+        userPreset: sciencePreset,
+        urlPreset,
+        uiMode,
+        autoAdapt: autoAdaptSourcePreset,
+        isRoid: Boolean(source.is_roid),
+      }),
+    [sciencePreset, urlPreset, uiMode, autoAdaptSourcePreset, source.is_roid],
+  );
+  const isGuided = view.uiMode === "guided";
+  const isExpert = view.uiMode === "expert";
+  const viewKey = `${view.presetId}-${view.uiMode}`;
+  const showXrayUpload = canUploadXray && !view.hideExtragalacticHeader;
+  const hasAnyPhotometry = hasPhotometry || xrayDatasets.length > 0;
+  const [xrayUploadOpen, setXrayUploadOpen] = useState(false);
+
+  const handleSelectPreset = useCallback(
+    (nextPreset: SciencePresetId) => {
+      setSciencePreset(nextPreset);
+      if (urlPreset) {
+        const next = new URLSearchParams(searchParams);
+        next.delete("preset");
+        setSearchParams(next, { replace: true });
+      }
+    },
+    [setSciencePreset, urlPreset, searchParams, setSearchParams],
+  );
+
+  const handleClearUrlOverride = useCallback(() => {
+    const next = new URLSearchParams(searchParams);
+    next.delete("preset");
+    setSearchParams(next, { replace: true });
+  }, [searchParams, setSearchParams]);
+
   const groups = ((useGetGroupsQuery().data?.all ?? null) || []).filter(
     (g: any) => !g.single_user_group,
   );
@@ -369,29 +434,31 @@ const SourceContent = ({ source }: SourceContentProps) => {
   );
   const waitingForSpectra =
     (fetchingSpectra && spectra === undefined) || associatedSpectra.isLoading;
-  const { data: photometry } = useFetchSourcePhotometryQuery({ id: source.id });
-  // photometry_exists counts stored points only, not those the broker serves.
-  const hasPhotometry = source.photometry_exists || Boolean(photometry?.length);
   // Spectra exist that the viewer cannot open: "no spectrum exists" would be
   // the wrong thing to say, and there is something to ask for.
   const { data: dataAvailability } = useGetDataAvailabilityQuery(source.id, {
     skip: !source.id,
   });
+  const { data: associatedGcnsData } = useGetAssociatedGcnsQuery(source.id, {
+    skip: view.hideExtragalacticHeader,
+  });
   const unsharedSpectraCount = dataAvailability?.spectra?.length ?? 0;
-  const { data: associatedGcnsData } = useGetAssociatedGcnsQuery(source.id);
   const associatedGCNs = associatedGcnsData?.["gcns"];
 
   const { data: brokers = [] } = useGetBrokersQuery();
   const { data: brokerHosts } = useGetBrokerHostsQuery([source.id], {
-    skip: source.is_roid,
+    skip: view.hideExtragalacticHeader,
   });
   const { data: instrumentList = [] } = useGetInstrumentsQuery();
   const { data: instrumentFormParams = {} } = useGetInstrumentFormsQuery();
   // Only runs a target can still be assigned to; the full history is a couple
   // of megabytes and nothing on this page shows it.
-  const { data: observingRunList = [] } = useGetObservingRunsQuery({
-    upcomingOnly: true,
-  });
+  const { data: observingRunList = [] } = useGetObservingRunsQuery(
+    {
+      upcomingOnly: true,
+    },
+    { skip: view.hidden.has("observing_run") },
+  );
   const { data: taxonomyList = [] } = useGetTaxonomiesQuery();
 
   const [copyPhotometryDuplicate, setCopyPhotometryDuplicate] =
@@ -409,21 +476,16 @@ const SourceContent = ({ source }: SourceContentProps) => {
   const [showStarList, setShowStarList] = useState(false);
   const [showPhotometry, setShowPhotometry] = useState(false);
   const [showNotebook, setShowNotebook] = useState(false);
-  const [followupExpanded, setFollowupExpanded] = useState(true);
+  const [followupExpanded, setFollowupExpanded] = useState(
+    () => !view.collapsed.has("followup"),
+  );
+  useEffect(() => {
+    setFollowupExpanded(!view.collapsed.has("followup"));
+  }, [viewKey, view.collapsed]);
   const epochAstrometry = useMemo(
     () => astrometryFromAnnotations(source.id, source.annotations ?? []),
     [source.id, source.annotations],
   );
-  const xrayDatasets = useMemo(
-    () =>
-      (source.annotations ?? []).flatMap(
-        ({ obj_id, origin, data }: Record<string, unknown>) =>
-          obj_id === source.id ? (readXrayDataset(origin, data) ?? []) : [],
-      ),
-    [source.id, source.annotations],
-  );
-  const canUploadXray =
-    !isReadOnly && Boolean(currentUser?.permissions?.includes("Annotate"));
   const closePhotometryTable = useCallback(() => setShowPhotometry(false), []);
   const [rightPanelVisible, setRightPanelVisible] = useState(true);
   const [analysisDialogOpen, setAnalysisDialogOpen] = useState(false);
@@ -524,128 +586,132 @@ const SourceContent = ({ source }: SourceContentProps) => {
     [source, adjustedPosition],
   );
 
-  const rightPanelContent = (
-    downLarge: boolean,
-    isRightPanelVisible: boolean,
-  ) => (
-    <>
-      <Grid
-        size={{ xs: 12, lg: 6 }}
-        sx={{
-          order: { xs: 6, md: 4, lg: 3 },
-        }}
-      >
-        <Paper
-          id="annotations-content"
+  const rightSectionNodes: Partial<
+    Record<
+      SourceSectionId,
+      { fullWidth?: boolean; node: React.ReactNode } | undefined
+    >
+  > = {
+    annotations: {
+      node: (
+        <Accordion
+          key={`annotations-${viewKey}`}
+          defaultExpanded={!view.collapsed.has("annotations")}
+          disableGutters
           className={`${classes.flexColumn} ${classes.tableSection}`}
         >
-          <AnnotationsTable
-            title="Auto-annotations"
-            annotations={source.annotations?.filter(
-              (annotation: any) =>
-                !annotation.origin?.startsWith(OBSERVATION_LOG_ORIGIN),
-            )}
-            spectrumAnnotations={spectrumAnnotations}
-          />
-          {!isReadOnly && (
-            <div style={{ padding: "0.25rem 1rem 1rem" }}>
-              <SourceAnnotationButtons source={source} />
-            </div>
-          )}
-        </Paper>
-      </Grid>
-      {source?.gcn_notes?.length > 0 && (
-        <Grid
-          size={12}
-          sx={{
-            order: { xs: 7, md: 5, lg: !downLg && !rightPanelVisible ? 5 : 4 },
-          }}
-        >
-          <Paper className={`${classes.flexColumn} ${classes.tableSection}`}>
-            <GcnNotesTable title="GCN Notes" gcnNotes={source.gcn_notes} />
-          </Paper>
-        </Grid>
-      )}
-      {!isReadOnly && commentPanel.inline && (
-        <Grid
-          size={{ xs: 12, lg: 6 }}
-          sx={{
-            order: {
-              xs: 3,
-              md: 3,
-              lg: downLarge || isRightPanelVisible ? 5 : 4,
-            },
-          }}
-        >
-          <CommentPanel inline />
-        </Grid>
-      )}
-      <Grid
-        size={12}
-        sx={{
-          order: { xs: 13, md: 10, lg: 8 },
-        }}
-      >
-        <Accordion
-          defaultExpanded
-          disableGutters
-          className={classes.flexColumn}
-          data-testid="source-classifications"
-        >
           <AccordionSummary
-            component="div"
             expandIcon={<ExpandMoreIcon />}
-            aria-controls="classifications-content"
-            sx={softButtonsSx}
+            aria-controls="annotations-content"
+            id="annotations-header"
           >
             <Typography className={classes.accordionHeading}>
-              Classifications
+              Auto-annotations
             </Typography>
-            {!isReadOnly && (
-              <Button
-                secondary
-                size="small"
-                data-testid="addClassificationButton"
-                className={classes.headerButton}
-                onClick={(e: any) => {
-                  e.stopPropagation();
-                  setAddClassificationOpen(true);
-                }}
-              >
-                Add
-              </Button>
-            )}
           </AccordionSummary>
-          <AccordionDetails>
-            <ClassificationList obj={source} />
+          <AccordionDetails sx={{ p: 0 }}>
+            <div id="annotations-content" className={classes.flexColumn}>
+              <AnnotationsTable
+                title=""
+                annotations={source.annotations?.filter(
+                  (annotation: any) =>
+                    !annotation.origin?.startsWith(OBSERVATION_LOG_ORIGIN),
+                )}
+                spectrumAnnotations={spectrumAnnotations}
+              />
+              {!isReadOnly && isExpert && (
+                <div style={{ padding: "0.25rem 1rem 1rem" }}>
+                  <SourceAnnotationButtons source={source} />
+                </div>
+              )}
+            </div>
           </AccordionDetails>
         </Accordion>
-        <Dialog
-          open={addClassificationOpen}
-          onClose={() => setAddClassificationOpen(false)}
-          maxWidth="sm"
-          fullWidth
-        >
-          <DialogTitle>Add classification</DialogTitle>
-          <DialogContent>
-            <div style={{ paddingTop: 8 }}>
-              <ClassificationForm
-                obj_id={source.id}
-                taxonomyList={taxonomyList}
-                onSuccess={() => setAddClassificationOpen(false)}
-              />
-            </div>
-          </DialogContent>
-        </Dialog>
-      </Grid>
-      <Grid
-        size={{ xs: 12, lg: 6 }}
-        sx={{
-          order: { xs: 8, lg: 12 },
-        }}
-      >
+      ),
+    },
+    gcn_notes:
+      source?.gcn_notes?.length > 0
+        ? {
+            fullWidth: true,
+            node: (
+              <Paper
+                className={`${classes.flexColumn} ${classes.tableSection}`}
+              >
+                <GcnNotesTable title="GCN Notes" gcnNotes={source.gcn_notes} />
+              </Paper>
+            ),
+          }
+        : undefined,
+    comments:
+      !isReadOnly && commentPanel.inline
+        ? {
+            node: <CommentPanel inline />,
+          }
+        : undefined,
+    classifications: {
+      fullWidth: true,
+      node: (
+        <>
+          <Accordion
+            key={`classifications-${viewKey}`}
+            defaultExpanded={!view.collapsed.has("classifications")}
+            disableGutters
+            className={classes.flexColumn}
+            data-testid="source-classifications"
+          >
+            <AccordionSummary
+              component="div"
+              expandIcon={<ExpandMoreIcon />}
+              aria-controls="classifications-content"
+              sx={softButtonsSx}
+            >
+              <Typography className={classes.accordionHeading}>
+                Classifications
+              </Typography>
+              {!isReadOnly && (
+                <Button
+                  secondary
+                  size="small"
+                  data-testid="addClassificationButton"
+                  className={classes.headerButton}
+                  onClick={(e: any) => {
+                    e.stopPropagation();
+                    setAddClassificationOpen(true);
+                  }}
+                >
+                  Add
+                </Button>
+              )}
+            </AccordionSummary>
+            <AccordionDetails>
+              <ClassificationList obj={source} />
+            </AccordionDetails>
+          </Accordion>
+          <Dialog
+            open={addClassificationOpen}
+            onClose={() => setAddClassificationOpen(false)}
+            maxWidth="sm"
+            fullWidth
+          >
+            <DialogTitle>Add classification</DialogTitle>
+            <DialogContent>
+              <div style={{ paddingTop: 8 }}>
+                <ClassificationForm
+                  obj_id={source.id}
+                  taxonomyList={taxonomyList}
+                  onSuccess={() => setAddClassificationOpen(false)}
+                />
+              </div>
+            </DialogContent>
+          </Dialog>
+        </>
+      ),
+    },
+    centroid: {
+      node: (
         <Accordion
-          defaultExpanded
+          key={`centroid-${viewKey}`}
+          defaultExpanded={!view.collapsed.has("centroid")}
           disableGutters
           className={`${classes.flexColumn} ${classes.emptyBand}`}
         >
@@ -672,42 +738,38 @@ const SourceContent = ({ source }: SourceContentProps) => {
             </Suspense>
           </AccordionDetails>
         </Accordion>
-      </Grid>
-      {hasSimilarityBroker && (
-        <Grid
-          size={{ xs: 12, lg: 6 }}
-          sx={{
-            order: { xs: 14, lg: 12 },
-          }}
-        >
-          <Accordion
-            defaultExpanded
-            disableGutters
-            className={`${classes.flexColumn} ${classes.emptyBand}`}
-          >
-            <AccordionSummary
-              expandIcon={<ExpandMoreIcon />}
-              aria-controls="similar-objects-content"
-              id="similar-objects-header"
+      ),
+    },
+    similar_objects: hasSimilarityBroker
+      ? {
+          node: (
+            <Accordion
+              key={`similar_objects-${viewKey}`}
+              defaultExpanded={!view.collapsed.has("similar_objects")}
+              disableGutters
+              className={`${classes.flexColumn} ${classes.emptyBand}`}
             >
-              <Typography className={classes.accordionHeading}>
-                Similar Objects
-              </Typography>
-            </AccordionSummary>
-            <AccordionDetails>
-              <SimilarObjects objId={source.id} />
-            </AccordionDetails>
-          </Accordion>
-        </Grid>
-      )}
-      <Grid
-        size={{ xs: 12, lg: 6 }}
-        sx={{
-          order: { xs: 9, lg: 13 },
-        }}
-      >
+              <AccordionSummary
+                expandIcon={<ExpandMoreIcon />}
+                aria-controls="similar-objects-content"
+                id="similar-objects-header"
+              >
+                <Typography className={classes.accordionHeading}>
+                  Similar Objects
+                </Typography>
+              </AccordionSummary>
+              <AccordionDetails>
+                <SimilarObjects objId={source.id} />
+              </AccordionDetails>
+            </Accordion>
+          ),
+        }
+      : undefined,
+    hr_diagram: {
+      node: (
         <Accordion
-          defaultExpanded
+          key={`hr_diagram-${viewKey}`}
+          defaultExpanded={!view.collapsed.has("hr_diagram")}
           disableGutters
           className={`${classes.flexColumn} ${classes.emptyBand}`}
         >
@@ -734,56 +796,577 @@ const SourceContent = ({ source }: SourceContentProps) => {
             )}
           </AccordionDetails>
         </Accordion>
-      </Grid>
-      {!isReadOnly && (
-        <Grid
-          size={{ xs: 12, lg: 6 }}
-          sx={{
-            order: 15,
-          }}
+      ),
+    },
+    notifications: !isReadOnly
+      ? {
+          node: (
+            <>
+              <Accordion
+                key={`notifications-${viewKey}`}
+                defaultExpanded={!view.collapsed.has("notifications")}
+                disableGutters
+                className={classes.flexColumn}
+              >
+                <AccordionSummary
+                  component="div"
+                  expandIcon={<ExpandMoreIcon />}
+                  aria-controls="notifications-content"
+                  sx={softButtonsSx}
+                >
+                  <Typography className={classes.accordionHeading}>
+                    Source Notification
+                  </Typography>
+                  <Button
+                    secondary
+                    size="small"
+                    data-testid="sourceNotificationButton"
+                    className={classes.headerButton}
+                    onClick={(e: any) => {
+                      e.stopPropagation();
+                      setNotificationOpen(true);
+                    }}
+                  >
+                    Notify
+                  </Button>
+                </AccordionSummary>
+                <AccordionDetails>
+                  <Box className={classes.nestedTable}>
+                    <Reminders resourceId={source.id} resourceType="source" />
+                  </Box>
+                </AccordionDetails>
+              </Accordion>
+              <Dialog
+                open={notificationOpen}
+                onClose={() => setNotificationOpen(false)}
+                maxWidth="sm"
+                fullWidth
+              >
+                <DialogTitle>Send notification</DialogTitle>
+                <DialogContent>
+                  <SourceNotification
+                    sourceId={source.id}
+                    onSuccess={() => setNotificationOpen(false)}
+                  />
+                </DialogContent>
+              </Dialog>
+            </>
+          ),
+        }
+      : undefined,
+  };
+
+  const rightPanelContent = (
+    downLarge: boolean,
+    isRightPanelVisible: boolean,
+  ) => (
+    <>
+      {view.rightOrder.map((sectionId, idx) => {
+        const entry = rightSectionNodes[sectionId];
+        if (!entry) return null;
+        return (
+          <Grid
+            key={sectionId}
+            size={entry.fullWidth ? 12 : { xs: 12, lg: 6 }}
+            sx={{
+              order: downLarge || !isRightPanelVisible ? 20 + idx : idx + 1,
+            }}
+          >
+            {entry.node}
+          </Grid>
+        );
+      })}
+    </>
+  );
+
+  const leftSectionNodes: Partial<Record<SourceSectionId, React.ReactNode>> = {
+    surveys: (
+      <>
+        <Paper>
+          <Typography
+            className={classes.accordionHeading}
+            sx={{ px: 2, pt: 1.5 }}
+          >
+            Surveys
+          </Typography>
+          <div style={{ padding: "0.5rem 1rem 1rem" }}>
+            <SurveyLinkList id={source.id} ra={source.ra} dec={source.dec} />
+          </div>
+        </Paper>
+        {!isReadOnly && teamFeatures.includes("observation_log") && (
+          <ObservationLogPanel key={`log-${source.id}`} sourceId={source.id} />
+        )}
+        <SourcePapers objID={source.id} />
+      </>
+    ),
+    photometry: (
+      <Accordion
+        key={`photometry-${viewKey}`}
+        defaultExpanded={!view.collapsed.has("photometry")}
+        disableGutters
+        className={classes.flexColumn}
+      >
+        <AccordionSummary
+          component="div"
+          expandIcon={<ExpandMoreIcon />}
+          aria-controls="photometry-content"
+          sx={softButtonsSx}
+          id="photometry-header"
+          className={classes.accordionSummary}
+          style={{ justifyContent: "space-between" }}
         >
-          <Paper>
-            <Box
-              sx={[
-                softButtonsSx,
-                { display: "flex", alignItems: "center", px: 2, py: 1.5 },
-              ]}
+          <div
+            className={classes.flexRow}
+            style={{
+              alignItems: "center",
+              justifyContent: "space-between",
+              gap: "0.5rem",
+              width: "100%",
+              marginRight: "0.5rem",
+            }}
+          >
+            <Typography className={classes.accordionHeading}>
+              Photometry
+            </Typography>
+            <div
+              style={{
+                display: "flex",
+                alignItems: "center",
+                flexDirection: "row",
+                gap: "0.5rem",
+              }}
             >
-              <Typography className={classes.accordionHeading}>
-                Source Notification
-              </Typography>
+              <DisplayPhotStats photstats={source.photstats[0]} />
+              {(!isGuided || view.presetId === "sed") && (
+                <>
+                  <PhotometryMagsys magsys={magsys} setMagsys={setMagsys} />
+                  <div
+                    style={{
+                      display: "flex",
+                      gap: "0.25rem",
+                      alignItems: "center",
+                    }}
+                  >
+                    <Tooltip
+                      title={`On click, correct photometry for extinction, using G23 extinction law with Rv=3.1 (currently ${
+                        showExtinctionCorrection ? "" : "NOT"
+                      } corrected)`}
+                    >
+                      <div className={classes.switchContainer}>
+                        <Button
+                          primary={showExtinctionCorrection}
+                          secondary={!showExtinctionCorrection}
+                          size="small"
+                          sx={{ height: "1.75rem" }}
+                          onClick={(e: any) => {
+                            e.stopPropagation();
+                            setShowExtinctionCorrection(
+                              !showExtinctionCorrection,
+                            );
+                          }}
+                        >
+                          Extinction
+                        </Button>
+                      </div>
+                    </Tooltip>
+                  </div>
+                </>
+              )}
+            </div>
+          </div>
+        </AccordionSummary>
+        <AccordionDetails className={classes.accordionPlot}>
+          <Grid container id="photometry-container">
+            <div className={classes.plotContainer}>
+              {!hasAnyPhotometry && <EmptyText>No photometry yet.</EmptyText>}
+              {hasAnyPhotometry && (
+                <PhotometryPlot
+                  obj_id={source.id}
+                  dm={source.dm}
+                  annotations={source?.annotations || []}
+                  spectra={spectra || []}
+                  gcn_events={source.gcn_crossmatch || []}
+                  duplicates={source.duplicates || []}
+                  associated_objs={source.associated_objs || []}
+                  magsys={magsys}
+                  plotStyle={{
+                    height: rightPanelVisible ? "65vh" : "75vh",
+                  }}
+                  mode={downMd ? "mobile" : "desktop"}
+                  t0={source.t0}
+                  axes={plotAxes}
+                  showExtinctionCorrection={showExtinctionCorrection}
+                  is_roid={source.is_roid}
+                  defaultTab={view.defaultPhotometryTab}
+                  guided={isGuided}
+                  xrayDatasets={xrayDatasets}
+                  hasOpticalPhotometry={hasPhotometry}
+                />
+              )}
+            </div>
+            <Box className={classes.buttonContainer} sx={softButtonsSx}>
+              <Button
+                secondary
+                onClick={() => {
+                  setShowPhotometry(true);
+                }}
+                data-testid="show-photometry-table-button"
+                disabled={!hasPhotometry}
+              >
+                Photometry Table
+              </Button>
+              {!isReadOnly && !isGuided && (
+                <Link to={`/share_data/${source.id}`} role="link">
+                  <Button secondary data-testid="tour-source-share">
+                    Share data
+                  </Button>
+                </Link>
+              )}
+              {!isReadOnly && (
+                <Link to={`/upload_photometry/${source.id}`} role="link">
+                  <Button secondary data-testid="tour-source-upload">
+                    Upload photometry
+                  </Button>
+                </Link>
+              )}
+              {showXrayUpload && !isGuided && (
+                <Button
+                  secondary
+                  data-testid="upload-xray-photometry-button"
+                  onClick={() => setXrayUploadOpen(true)}
+                >
+                  Upload X-ray photometry
+                </Button>
+              )}
+              {hasPhotometry &&
+                (!isGuided || view.presetId === "variables") && (
+                  <Link to={`/source/${source.id}/periodogram`} role="link">
+                    <Button secondary>Periodogram Analysis</Button>
+                  </Link>
+                )}
+              <Button
+                secondary
+                onClick={() => setShowNotebook(true)}
+                data-testid="open-notebook-dialog"
+              >
+                Notebook
+              </Button>
+            </Box>
+            <SourceNotebookDialog
+              objId={source.id}
+              open={showNotebook}
+              onClose={() => setShowNotebook(false)}
+            />
+            {showXrayUpload && (
+              <Dialog
+                open={xrayUploadOpen}
+                onClose={() => setXrayUploadOpen(false)}
+                maxWidth="sm"
+                fullWidth
+              >
+                <DialogTitle>Upload X-ray photometry</DialogTitle>
+                <DialogContent>
+                  <div style={{ paddingTop: 8 }}>
+                    <XrayUploadForm
+                      sourceId={source.id}
+                      onUploaded={() => setXrayUploadOpen(false)}
+                      onCancel={() => setXrayUploadOpen(false)}
+                    />
+                  </div>
+                </DialogContent>
+              </Dialog>
+            )}
+          </Grid>
+        </AccordionDetails>
+      </Accordion>
+    ),
+    epoch_astrometry:
+      epochAstrometry.length > 0 ? (
+        <Suspense fallback={<CircularProgress size={24} />}>
+          <EpochAstrometryPanel key={source.id} series={epochAstrometry} />
+        </Suspense>
+      ) : null,
+    spectroscopy: (
+      <Accordion
+        key={`spectroscopy-${viewKey}`}
+        defaultExpanded={!view.collapsed.has("spectroscopy")}
+        disableGutters
+        className={classes.flexColumn}
+      >
+        <AccordionSummary
+          expandIcon={<ExpandMoreIcon />}
+          aria-controls="spectroscopy-content"
+          id="spectroscopy-header"
+        >
+          <Typography className={classes.accordionHeading}>
+            Spectroscopy
+          </Typography>
+        </AccordionSummary>
+        <AccordionDetails className={classes.accordionPlot}>
+          <Grid container id="spectroscopy-container">
+            <div className={classes.plotContainer}>
+              {spectra
+                ?.filter((spectrum: any) => spectrum.pointing_offset)
+                .map((spectrum: any) => (
+                  <Alert key={spectrum.id} severity="warning" sx={{ mb: 1 }}>
+                    The {spectrum.instrument_name} spectrum of{" "}
+                    {spectrum.observed_at.slice(0, 10)} was taken{" "}
+                    {spectrum.pointing_offset.toFixed(1)}° away from this
+                    source. It may show another object.
+                  </Alert>
+                ))}
+              {plottedSpectra.length === 0 &&
+                waitingForSpectra &&
+                (source.spectrum_exists ? (
+                  <SpectraPlotSkeleton
+                    height={rightPanelVisible ? "55vh" : "70vh"}
+                  />
+                ) : (
+                  <CircularProgress color="secondary" />
+                ))}
+              {plottedSpectra.length === 0 &&
+                !waitingForSpectra &&
+                unsharedSpectraCount === 0 && (
+                  <EmptyText>
+                    {failedSpectra || associatedSpectra.isError
+                      ? "Could not load spectra."
+                      : "No spectrum yet."}
+                  </EmptyText>
+                )}
+              {plottedSpectra.length > 0 && (
+                <Suspense
+                  fallback={
+                    <div>
+                      <CircularProgress color="secondary" />
+                    </div>
+                  }
+                >
+                  <SpectraPlot
+                    spectra={plottedSpectra}
+                    sourceId={source.id}
+                    redshift={source.redshift || 0}
+                    plotStyle={{
+                      height: rightPanelVisible ? "55vh" : "70vh",
+                    }}
+                    mode={downMd ? "mobile" : "desktop"}
+                  />
+                </Suspense>
+              )}
+              {!isReadOnly && <UnsharedSpectra sourceID={source.id} />}
+            </div>
+            <Box className={classes.buttonContainer} sx={softButtonsSx}>
+              {!isReadOnly && !isGuided && (
+                <Link to={`/share_data/${source.id}`} role="link">
+                  <Button secondary>Share data</Button>
+                </Link>
+              )}
+              {!isReadOnly && (
+                <Link to={`/upload_spectrum/${source.id}`} role="link">
+                  <Button secondary>Upload spectroscopy</Button>
+                </Link>
+              )}
+            </Box>
+          </Grid>
+        </AccordionDetails>
+      </Accordion>
+    ),
+    followup: (
+      <Accordion
+        expanded={followupExpanded}
+        onChange={(_event, expanded) => setFollowupExpanded(expanded)}
+        disableGutters
+        className={`${classes.flexColumn} ${classes.emptyBand}`}
+        data-testid="tour-source-followup"
+      >
+        <AccordionSummary
+          expandIcon={<ExpandMoreIcon />}
+          aria-controls="followup-content"
+          id="followup-header"
+        >
+          <Typography className={classes.accordionHeading}>
+            Follow-up
+          </Typography>
+        </AccordionSummary>
+        <AccordionDetails>
+          <Box
+            sx={{
+              display: "flex",
+              flexDirection: "column",
+              gap: 2,
+              overflow: "hidden",
+            }}
+          >
+            {!isReadOnly && (
+              <FollowupRequestForm
+                obj_id={source.id}
+                instrumentList={instrumentList}
+                instrumentFormParams={instrumentFormParams}
+                vlaRubinAlert={source.vla_rubin_alert}
+                associatedRequests={source.associated_followup_requests}
+                awaiting={awaiting}
+                {...({ action: "createNew" } as any)}
+              />
+            )}
+            <FollowupRequestLists
+              followupRequests={source.followup_requests}
+              associatedRequests={source.associated_followup_requests}
+              instrumentList={instrumentList}
+              instrumentFormParams={instrumentFormParams}
+              showEmptyMessage={isReadOnly}
+            />
+          </Box>
+        </AccordionDetails>
+      </Accordion>
+    ),
+    forced_photometry: (
+      <Accordion
+        key={`forced_photometry-${viewKey}`}
+        defaultExpanded={!view.collapsed.has("forced_photometry")}
+        disableGutters
+        className={`${classes.flexColumn} ${classes.emptyBand}`}
+      >
+        <AccordionSummary
+          expandIcon={<ExpandMoreIcon />}
+          aria-controls="followup-content"
+          id="forced-photometry-header"
+        >
+          <Typography className={classes.accordionHeading}>
+            Forced Photometry
+          </Typography>
+        </AccordionSummary>
+        <AccordionDetails>
+          <Box
+            sx={{
+              display: "flex",
+              flexDirection: "column",
+              gap: 2,
+              overflow: "hidden",
+            }}
+          >
+            {!isReadOnly && (
+              <FollowupRequestForm
+                obj_id={source.id}
+                instrumentList={instrumentList}
+                instrumentFormParams={instrumentFormParams}
+                requestType="forced_photometry"
+                {...({ action: "createNew" } as any)}
+              />
+            )}
+            <FollowupRequestLists
+              followupRequests={source.followup_requests}
+              instrumentList={instrumentList}
+              instrumentFormParams={instrumentFormParams}
+              requestType="forced_photometry"
+              showEmptyMessage={isReadOnly}
+            />
+          </Box>
+        </AccordionDetails>
+      </Accordion>
+    ),
+    observing_run: (
+      <Accordion
+        key={`observing_run-${viewKey}`}
+        defaultExpanded={!view.collapsed.has("observing_run")}
+        disableGutters
+        className={`${classes.flexColumn} ${classes.emptyBand}`}
+      >
+        <AccordionSummary
+          expandIcon={<ExpandMoreIcon />}
+          aria-controls="followup-content"
+          id="observing-run-header"
+        >
+          <Typography className={classes.accordionHeading}>
+            Assign Target to Observing Run
+          </Typography>
+        </AccordionSummary>
+        <AccordionDetails>
+          <Box
+            sx={{
+              display: "flex",
+              flexDirection: "column",
+              gap: 2,
+              overflow: "hidden",
+            }}
+          >
+            {!isReadOnly && (
+              <AssignmentForm
+                obj_id={source.id}
+                observingRunList={observingRunList}
+                associatedAssignments={source.associated_assignments}
+                awaiting={awaiting}
+              />
+            )}
+            <AssignmentList
+              assignments={source.assignments}
+              associatedAssignments={source.associated_assignments}
+              showEmptyMessage={isReadOnly}
+            />
+          </Box>
+        </AccordionDetails>
+      </Accordion>
+    ),
+    analysis: (
+      <>
+        <Accordion
+          key={`analysis-${viewKey}`}
+          defaultExpanded={!view.collapsed.has("analysis")}
+          disableGutters
+          className={classes.flexColumn}
+        >
+          <AccordionSummary
+            component="div"
+            expandIcon={<ExpandMoreIcon />}
+            aria-controls="analysis-content"
+            sx={softButtonsSx}
+            id="analysis-header"
+          >
+            <Typography className={classes.accordionHeading}>
+              External Analysis
+            </Typography>
+            {!isReadOnly && (
               <Button
                 secondary
                 size="small"
-                data-testid="sourceNotificationButton"
+                data-testid="new-analysis-button"
                 className={classes.headerButton}
-                onClick={() => setNotificationOpen(true)}
+                onClick={(e: any) => {
+                  e.stopPropagation();
+                  setAnalysisDialogOpen(true);
+                }}
               >
-                Notify
+                Add
               </Button>
-            </Box>
-            <Box className={classes.nestedTable} sx={{ px: 2, pb: 2 }}>
-              <Reminders resourceId={source.id} resourceType="source" />
-            </Box>
-          </Paper>
+            )}
+          </AccordionSummary>
+          <AccordionDetails
+            className={classes.nestedTable}
+            sx={{ display: "flex", flexDirection: "column", gap: 1.5 }}
+          >
+            <AnalysisSummaryCards obj_id={source.id} />
+            <AnalysisList obj_id={source.id} />
+          </AccordionDetails>
+        </Accordion>
+        {!isReadOnly && (
           <Dialog
-            open={notificationOpen}
-            onClose={() => setNotificationOpen(false)}
-            maxWidth="sm"
+            open={analysisDialogOpen}
+            onClose={() => setAnalysisDialogOpen(false)}
+            maxWidth="md"
             fullWidth
           >
-            <DialogTitle>Send notification</DialogTitle>
+            <DialogTitle>New analysis</DialogTitle>
             <DialogContent>
-              <SourceNotification
-                sourceId={source.id}
-                onSuccess={() => setNotificationOpen(false)}
-              />
+              <div style={{ paddingTop: 8 }}>
+                <AnalysisForm
+                  obj_id={source.id}
+                  onStarted={() => setAnalysisDialogOpen(false)}
+                />
+              </div>
             </DialogContent>
           </Dialog>
-        </Grid>
-      )}
-    </>
-  );
+        )}
+      </>
+    ),
+  };
 
   return (
     <Grid container spacing={1.5}>
@@ -800,6 +1383,12 @@ const SourceContent = ({ source }: SourceContentProps) => {
           }}
         >
           <Paper style={{ padding: "0.5rem" }}>
+            <SourceViewToolbar
+              view={view}
+              onSelectPreset={handleSelectPreset}
+              onSelectUiMode={setUiMode}
+              onClearUrlOverride={handleClearUrlOverride}
+            />
             <div className={classes.container}>
               <div className={classes.header}>
                 {!isReadOnly && <FavoritesButton sourceID={source.id} />}
@@ -862,38 +1451,40 @@ const SourceContent = ({ source }: SourceContentProps) => {
                 },
               }}
             >
-              {/* Meaningless for a solar-system object. DM and luminosity
-                  distance derive from it, so they drop out on their own. */}
-              {!source.is_roid && (
+              {/* Meaningless for a solar-system object or in Solar System view. */}
+              {!view.hideExtragalacticHeader && (
                 <div>
                   <FieldLabel>Redshift</FieldLabel>
                   <SourceRedshift source={source} readOnly={isReadOnly} />
                 </div>
               )}
               <div className={classes.dmdlInfo}>
-                {source.dm && (
+                {!view.hideExtragalacticHeader && source.dm && (
                   <div>
                     <FieldLabel>DM</FieldLabel>
                     {source.dm.toFixed(3)} mag
                   </div>
                 )}
-                {source.luminosity_distance && (
+                {!view.hideExtragalacticHeader &&
+                  source.luminosity_distance && (
+                    <div>
+                      <FieldLabel>
+                        <i>D</i>
+                        <sub>L</sub>
+                      </FieldLabel>
+                      {source.luminosity_distance.toFixed(2)} Mpc
+                    </div>
+                  )}
+                {(!isGuided || source.t0 != null || annotatedT0 != null) && (
                   <div>
-                    <FieldLabel>
-                      <i>D</i>
-                      <sub>L</sub>
-                    </FieldLabel>
-                    {source.luminosity_distance.toFixed(2)} Mpc
+                    <FieldLabel>T0</FieldLabel>
+                    <UpdateSourceT0
+                      source={source}
+                      annotatedT0={annotatedT0}
+                      readOnly={isReadOnly}
+                    />
                   </div>
                 )}
-                <div>
-                  <FieldLabel>T0</FieldLabel>
-                  <UpdateSourceT0
-                    source={source}
-                    annotatedT0={annotatedT0}
-                    readOnly={isReadOnly}
-                  />
-                </div>
               </div>
               {einsteinTime != null && (
                 <div>
@@ -914,20 +1505,22 @@ const SourceContent = ({ source }: SourceContentProps) => {
                 columnGap: 2,
               }}
             >
-              <Box
-                className={classes.rowInfo}
-                data-testid="tour-source-tns"
-                sx={{ position: "relative" }}
-              >
-                <FieldLabel>TNS</FieldLabel>
-                <SourceTNSAssociation
-                  sourceId={source.id}
-                  name={source.tns_name}
-                  info={source.tns_info}
-                  tnsRequest={source.tns_request}
-                  readOnly={isReadOnly}
-                />
-              </Box>
+              {!view.hideExtragalacticHeader && (
+                <Box
+                  className={classes.rowInfo}
+                  data-testid="tour-source-tns"
+                  sx={{ position: "relative" }}
+                >
+                  <FieldLabel>TNS</FieldLabel>
+                  <SourceTNSAssociation
+                    sourceId={source.id}
+                    name={source.tns_name}
+                    info={source.tns_info}
+                    tnsRequest={source.tns_request}
+                    readOnly={isReadOnly}
+                  />
+                </Box>
+              )}
               <Box className={classes.rowInfo} sx={{ position: "relative" }}>
                 <FieldLabel>MPC</FieldLabel>
                 <SourceMPCAssociation
@@ -937,38 +1530,44 @@ const SourceContent = ({ source }: SourceContentProps) => {
                   readOnly={isReadOnly}
                 />
               </Box>
-              <Box className={classes.rowInfo} sx={{ position: "relative" }}>
-                <Tooltip title="Events this object was matched to by the GCN crossmatch or by hand">
-                  <FieldLabel>GCN matches</FieldLabel>
-                </Tooltip>
-                {source.gcn_crossmatch?.length > 0 ? (
-                  <SourceGCNCrossmatchList
-                    gcn_crossmatches={gcn_crossmatches}
-                    source={source}
-                    matchedLocalizations={Object.fromEntries(
-                      (source.gcn_crossmatch || []).map((gcn: any) => [
-                        gcn.dateobs.replace(" ", "T"),
-                        gcn.matched_localization_name,
-                      ]),
+              {!view.hideExtragalacticHeader &&
+                (!isGuided || source.gcn_crossmatch?.length > 0) && (
+                  <Box
+                    className={classes.rowInfo}
+                    sx={{ position: "relative" }}
+                  >
+                    <Tooltip title="Events this object was matched to by the GCN crossmatch or by hand">
+                      <FieldLabel>GCN matches</FieldLabel>
+                    </Tooltip>
+                    {source.gcn_crossmatch?.length > 0 ? (
+                      <SourceGCNCrossmatchList
+                        gcn_crossmatches={gcn_crossmatches}
+                        source={source}
+                        matchedLocalizations={Object.fromEntries(
+                          (source.gcn_crossmatch || []).map((gcn: any) => [
+                            gcn.dateobs.replace(" ", "T"),
+                            gcn.matched_localization_name,
+                          ]),
+                        )}
+                      />
+                    ) : (
+                      <Chip
+                        size="small"
+                        variant="outlined"
+                        label="None"
+                        sx={emptyChipSx}
+                      />
                     )}
-                  />
-                ) : (
-                  <Chip
-                    size="small"
-                    variant="outlined"
-                    label="None"
-                    sx={emptyChipSx}
-                  />
+                    {!isReadOnly && (
+                      <HoverAction>
+                        <UpdateSourceGCNCrossmatch source={source} />
+                      </HoverAction>
+                    )}
+                  </Box>
                 )}
-                {!isReadOnly && (
-                  <HoverAction>
-                    <UpdateSourceGCNCrossmatch source={source} />
-                  </HoverAction>
-                )}
-              </Box>
             </Box>
             <SourceOrigin source={source} readOnly={isReadOnly} />
-            {source.groups?.length > 0 && (
+            {isExpert && source.groups?.length > 0 && (
               <AllocationTriggers
                 key={source.id}
                 sourceId={source.id}
@@ -981,12 +1580,14 @@ const SourceContent = ({ source }: SourceContentProps) => {
                 showTitle
               />
             )}
-            <SourceHost
-              source={source}
-              brokerHosts={brokerHosts}
-              brokerName={hostBroker?.name}
-              isReadOnly={isReadOnly}
-            />
+            {!view.hideExtragalacticHeader && (
+              <SourceHost
+                source={source}
+                brokerHosts={brokerHosts}
+                brokerName={hostBroker?.name}
+                isReadOnly={isReadOnly}
+              />
+            )}
             {sourceDuplicatesWithoutAssociatedObjs.length > 0 && (
               <LinkedObjsRow label="Possible duplicate of">
                 {sourceDuplicatesWithoutAssociatedObjs.map((duplicate: any) => (
@@ -1104,62 +1705,66 @@ const SourceContent = ({ source }: SourceContentProps) => {
               >
                 Observability
               </Button>
-              <Button
-                secondary
-                color="primary"
-                size="small"
-                endIcon={<ExpandMoreIcon />}
-                data-testid="observing-button"
-                aria-haspopup="true"
-                aria-expanded={Boolean(anchorElObserving)}
-                onClick={(e: any) => setAnchorElObserving(e.currentTarget)}
-              >
-                Observing
-              </Button>
-              <Menu
-                transitionDuration={50}
-                anchorEl={anchorElObserving}
-                open={Boolean(anchorElObserving)}
-                onClose={() => setAnchorElObserving(null)}
-                slotProps={{ list: { dense: true } }}
-              >
-                <MenuItem
-                  component="a"
-                  href={`/api/sources/${source.id}/finder`}
-                  download="finder-chart"
-                  onClick={() => setAnchorElObserving(null)}
-                >
-                  <ListItemIcon>
-                    <PictureAsPdfOutlinedIcon fontSize="small" />
-                  </ListItemIcon>
-                  Finding chart PDF
-                </MenuItem>
-                <MenuItem
-                  component="a"
-                  href={`/api/sources/${source.id}/observability`}
-                  download={`observabilityChartRequest-${source.id}`}
-                  data-testid={`observabilityChartRequest_${source.id}`}
-                  onClick={() => setAnchorElObserving(null)}
-                >
-                  <ListItemIcon>
-                    <PictureAsPdfOutlinedIcon fontSize="small" />
-                  </ListItemIcon>
-                  Observability PDF
-                </MenuItem>
-                <Divider />
-                <MenuItem
-                  onClick={() => {
-                    setShowStarList(!showStarList);
-                    setAnchorElObserving(null);
-                  }}
-                >
-                  <ListItemIcon>
-                    <FormatListBulletedOutlinedIcon fontSize="small" />
-                  </ListItemIcon>
-                  {showStarList ? "Hide starlist" : "Show starlist"}
-                </MenuItem>
-              </Menu>
-              {!isReadOnly && (
+              {!isGuided && (
+                <>
+                  <Button
+                    secondary
+                    color="primary"
+                    size="small"
+                    endIcon={<ExpandMoreIcon />}
+                    data-testid="observing-button"
+                    aria-haspopup="true"
+                    aria-expanded={Boolean(anchorElObserving)}
+                    onClick={(e: any) => setAnchorElObserving(e.currentTarget)}
+                  >
+                    Observing
+                  </Button>
+                  <Menu
+                    transitionDuration={50}
+                    anchorEl={anchorElObserving}
+                    open={Boolean(anchorElObserving)}
+                    onClose={() => setAnchorElObserving(null)}
+                    slotProps={{ list: { dense: true } }}
+                  >
+                    <MenuItem
+                      component="a"
+                      href={`/api/sources/${source.id}/finder`}
+                      download="finder-chart"
+                      onClick={() => setAnchorElObserving(null)}
+                    >
+                      <ListItemIcon>
+                        <PictureAsPdfOutlinedIcon fontSize="small" />
+                      </ListItemIcon>
+                      Finding chart PDF
+                    </MenuItem>
+                    <MenuItem
+                      component="a"
+                      href={`/api/sources/${source.id}/observability`}
+                      download={`observabilityChartRequest-${source.id}`}
+                      data-testid={`observabilityChartRequest_${source.id}`}
+                      onClick={() => setAnchorElObserving(null)}
+                    >
+                      <ListItemIcon>
+                        <PictureAsPdfOutlinedIcon fontSize="small" />
+                      </ListItemIcon>
+                      Observability PDF
+                    </MenuItem>
+                    <Divider />
+                    <MenuItem
+                      onClick={() => {
+                        setShowStarList(!showStarList);
+                        setAnchorElObserving(null);
+                      }}
+                    >
+                      <ListItemIcon>
+                        <FormatListBulletedOutlinedIcon fontSize="small" />
+                      </ListItemIcon>
+                      {showStarList ? "Hide starlist" : "Show starlist"}
+                    </MenuItem>
+                  </Menu>
+                </>
+              )}
+              {!isReadOnly && !isGuided && (
                 <>
                   <Button
                     secondary
@@ -1250,8 +1855,12 @@ const SourceContent = ({ source }: SourceContentProps) => {
                   onDiscuss={() => commentPanel.openChannel(INTERESTED_CHANNEL)}
                 />
               )}
-              {!isReadOnly && <RequestDataAccess sourceID={source.id} />}
-              <WithholdFromTNS source={source} readOnly={isReadOnly} />
+              {!isReadOnly && isExpert && (
+                <RequestDataAccess sourceID={source.id} />
+              )}
+              {isExpert && !view.hideExtragalacticHeader && (
+                <WithholdFromTNS source={source} readOnly={isReadOnly} />
+              )}
             </Box>
             {showStarList && <StarList sourceId={source.id} />}
             {showSummary &&
@@ -1346,13 +1955,15 @@ const SourceContent = ({ source }: SourceContentProps) => {
                   alreadySavedGroups={source.groups?.map((g: any) => g.id)}
                 />
               )}
-              <SourceSaveHistory groups={source.groups} />
+              {isExpert && <SourceSaveHistory groups={source.groups} />}
             </Box>
             <ThumbnailList
               ra={source.ra}
               dec={source.dec}
               thumbnails={source.thumbnails}
-              show2Mass={!source.is_roid && teamFeatures.includes("2mass")}
+              show2Mass={
+                !view.hideExtragalacticHeader && teamFeatures.includes("2mass")
+              }
               objID={source.id}
               size="100%"
               minSize={rightPanelVisible || downLg ? "6rem" : "10rem"}
@@ -1363,500 +1974,21 @@ const SourceContent = ({ source }: SourceContentProps) => {
             />
           </Paper>
         </Grid>
-        <Grid
-          size={12}
-          sx={{
-            order: 2,
-          }}
-        >
-          <Paper>
-            <Typography
-              className={classes.accordionHeading}
-              sx={{ px: 2, pt: 1.5 }}
+        {view.leftOrder.map((sectionId, idx) => {
+          const node = leftSectionNodes[sectionId];
+          if (!node) return null;
+          return (
+            <Grid
+              key={sectionId}
+              size={12}
+              sx={{
+                order: idx + 2,
+              }}
             >
-              Surveys
-            </Typography>
-            <div style={{ padding: "0.5rem 1rem 1rem" }}>
-              <SurveyLinkList id={source.id} ra={source.ra} dec={source.dec} />
-            </div>
-          </Paper>
-          {!isReadOnly && teamFeatures.includes("observation_log") && (
-            <ObservationLogPanel
-              key={`log-${source.id}`}
-              sourceId={source.id}
-            />
-          )}
-          <SourcePapers objID={source.id} />
-        </Grid>
-        <Grid
-          size={12}
-          sx={{
-            order: { xs: 4, md: 6 },
-          }}
-        >
-          <Accordion
-            defaultExpanded
-            disableGutters
-            className={classes.flexColumn}
-          >
-            <AccordionSummary
-              component="div"
-              expandIcon={<ExpandMoreIcon />}
-              aria-controls="photometry-content"
-              sx={softButtonsSx}
-              id="photometry-header"
-              className={classes.accordionSummary}
-              style={{ justifyContent: "space-between" }}
-            >
-              <div
-                className={classes.flexRow}
-                style={{
-                  alignItems: "center",
-                  justifyContent: "space-between",
-                  gap: "0.5rem",
-                  width: "100%",
-                  marginRight: "0.5rem",
-                }}
-              >
-                <Typography className={classes.accordionHeading}>
-                  Photometry
-                </Typography>
-                <div
-                  style={{
-                    display: "flex",
-                    alignItems: "center",
-                    flexDirection: "row",
-                    gap: "0.5rem",
-                  }}
-                >
-                  <DisplayPhotStats photstats={source.photstats[0]} />
-                  <PhotometryMagsys magsys={magsys} setMagsys={setMagsys} />
-                  <div
-                    style={{
-                      display: "flex",
-                      gap: "0.25rem",
-                      alignItems: "center",
-                    }}
-                  >
-                    <Tooltip
-                      title={`On click, correct photometry for extinction, using G23 extinction law with Rv=3.1 (currently ${
-                        showExtinctionCorrection ? "" : "NOT"
-                      } corrected)`}
-                    >
-                      <div className={classes.switchContainer}>
-                        <Button
-                          primary={showExtinctionCorrection}
-                          secondary={!showExtinctionCorrection}
-                          size="small"
-                          sx={{ height: "1.75rem" }}
-                          onClick={(e: any) => {
-                            e.stopPropagation();
-                            setShowExtinctionCorrection(
-                              !showExtinctionCorrection,
-                            );
-                          }}
-                        >
-                          Extinction
-                        </Button>
-                      </div>
-                    </Tooltip>
-                  </div>
-                </div>
-              </div>
-            </AccordionSummary>
-            <AccordionDetails className={classes.accordionPlot}>
-              <Grid container id="photometry-container">
-                <div className={classes.plotContainer}>
-                  {!hasPhotometry && <EmptyText>No photometry yet.</EmptyText>}
-                  {hasPhotometry && (
-                    <PhotometryPlot
-                      obj_id={source.id}
-                      dm={source.dm}
-                      annotations={source?.annotations || []}
-                      spectra={spectra || []}
-                      gcn_events={source.gcn_crossmatch || []}
-                      duplicates={source.duplicates || []}
-                      associated_objs={source.associated_objs || []}
-                      magsys={magsys}
-                      plotStyle={{
-                        height: rightPanelVisible ? "65vh" : "75vh",
-                      }}
-                      mode={downMd ? "mobile" : "desktop"}
-                      t0={source.t0}
-                      axes={plotAxes}
-                      showExtinctionCorrection={showExtinctionCorrection}
-                      is_roid={source.is_roid}
-                    />
-                  )}
-                </div>
-                <Box className={classes.buttonContainer} sx={softButtonsSx}>
-                  <Button
-                    secondary
-                    onClick={() => {
-                      setShowPhotometry(true);
-                    }}
-                    data-testid="show-photometry-table-button"
-                    disabled={!hasPhotometry}
-                  >
-                    Photometry Table
-                  </Button>
-                  {!isReadOnly && (
-                    <Link to={`/share_data/${source.id}`} role="link">
-                      <Button secondary data-testid="tour-source-share">
-                        Share data
-                      </Button>
-                    </Link>
-                  )}
-                  {!isReadOnly && (
-                    <Link to={`/upload_photometry/${source.id}`} role="link">
-                      <Button secondary data-testid="tour-source-upload">
-                        Upload photometry
-                      </Button>
-                    </Link>
-                  )}
-                  {hasPhotometry && (
-                    <Link to={`/source/${source.id}/periodogram`} role="link">
-                      <Button secondary>Periodogram Analysis</Button>
-                    </Link>
-                  )}
-                  <Button
-                    secondary
-                    onClick={() => setShowNotebook(true)}
-                    data-testid="open-notebook-dialog"
-                  >
-                    Notebook
-                  </Button>
-                </Box>
-                <SourceNotebookDialog
-                  objId={source.id}
-                  open={showNotebook}
-                  onClose={() => setShowNotebook(false)}
-                />
-              </Grid>
-            </AccordionDetails>
-          </Accordion>
-        </Grid>
-        {(canUploadXray || xrayDatasets.length > 0) && (
-          <Grid size={12} sx={{ order: { xs: 4, md: 6 } }}>
-            <XrayPhotometryPanel
-              key={source.id}
-              sourceId={source.id}
-              datasets={xrayDatasets}
-              canUpload={canUploadXray}
-              t0={source.t0}
-              axes={plotAxes}
-            />
-          </Grid>
-        )}
-        {epochAstrometry.length > 0 && (
-          <Grid size={12} sx={{ order: { xs: 4, md: 6 } }}>
-            <Suspense fallback={<CircularProgress size={24} />}>
-              <EpochAstrometryPanel key={source.id} series={epochAstrometry} />
-            </Suspense>
-          </Grid>
-        )}
-        <Grid
-          size={12}
-          sx={{
-            order: { xs: 5, md: 7 },
-          }}
-        >
-          <Accordion
-            defaultExpanded
-            disableGutters
-            className={classes.flexColumn}
-          >
-            <AccordionSummary
-              expandIcon={<ExpandMoreIcon />}
-              aria-controls="spectroscopy-content"
-              id="spectroscopy-header"
-            >
-              <Typography className={classes.accordionHeading}>
-                Spectroscopy
-              </Typography>
-            </AccordionSummary>
-            <AccordionDetails className={classes.accordionPlot}>
-              <Grid container id="spectroscopy-container">
-                <div className={classes.plotContainer}>
-                  {spectra
-                    ?.filter((spectrum: any) => spectrum.pointing_offset)
-                    .map((spectrum: any) => (
-                      <Alert
-                        key={spectrum.id}
-                        severity="warning"
-                        sx={{ mb: 1 }}
-                      >
-                        The {spectrum.instrument_name} spectrum of{" "}
-                        {spectrum.observed_at.slice(0, 10)} was taken{" "}
-                        {spectrum.pointing_offset.toFixed(1)}° away from this
-                        source. It may show another object.
-                      </Alert>
-                    ))}
-                  {plottedSpectra.length === 0 &&
-                    waitingForSpectra &&
-                    (source.spectrum_exists ? (
-                      <SpectraPlotSkeleton
-                        height={rightPanelVisible ? "55vh" : "70vh"}
-                      />
-                    ) : (
-                      <CircularProgress color="secondary" />
-                    ))}
-                  {plottedSpectra.length === 0 &&
-                    !waitingForSpectra &&
-                    unsharedSpectraCount === 0 && (
-                      <EmptyText>
-                        {failedSpectra || associatedSpectra.isError
-                          ? "Could not load spectra."
-                          : "No spectrum yet."}
-                      </EmptyText>
-                    )}
-                  {plottedSpectra.length > 0 && (
-                    <Suspense
-                      fallback={
-                        <div>
-                          <CircularProgress color="secondary" />
-                        </div>
-                      }
-                    >
-                      <SpectraPlot
-                        spectra={plottedSpectra}
-                        sourceId={source.id}
-                        redshift={source.redshift || 0}
-                        plotStyle={{
-                          height: rightPanelVisible ? "55vh" : "70vh",
-                        }}
-                        mode={downMd ? "mobile" : "desktop"}
-                      />
-                    </Suspense>
-                  )}
-                  {!isReadOnly && <UnsharedSpectra sourceID={source.id} />}
-                </div>
-                <Box className={classes.buttonContainer} sx={softButtonsSx}>
-                  {!isReadOnly && (
-                    <Link to={`/share_data/${source.id}`} role="link">
-                      <Button secondary>Share data</Button>
-                    </Link>
-                  )}
-                  {!isReadOnly && (
-                    <Link to={`/upload_spectrum/${source.id}`} role="link">
-                      <Button secondary>Upload spectroscopy</Button>
-                    </Link>
-                  )}
-                </Box>
-              </Grid>
-            </AccordionDetails>
-          </Accordion>
-        </Grid>
-        <Grid
-          size={12}
-          sx={{
-            order: { xs: 10, md: 11, lg: 9 },
-          }}
-        >
-          <Accordion
-            expanded={followupExpanded}
-            onChange={(_event, expanded) => setFollowupExpanded(expanded)}
-            disableGutters
-            className={`${classes.flexColumn} ${classes.emptyBand}`}
-            data-testid="tour-source-followup"
-          >
-            <AccordionSummary
-              expandIcon={<ExpandMoreIcon />}
-              aria-controls="followup-content"
-              id="followup-header"
-            >
-              <Typography className={classes.accordionHeading}>
-                Follow-up
-              </Typography>
-            </AccordionSummary>
-            <AccordionDetails>
-              <Box
-                sx={{
-                  display: "flex",
-                  flexDirection: "column",
-                  gap: 2,
-                  overflow: "hidden",
-                }}
-              >
-                {!isReadOnly && (
-                  <FollowupRequestForm
-                    obj_id={source.id}
-                    instrumentList={instrumentList}
-                    instrumentFormParams={instrumentFormParams}
-                    vlaRubinAlert={source.vla_rubin_alert}
-                    associatedRequests={source.associated_followup_requests}
-                    awaiting={awaiting}
-                    {...({ action: "createNew" } as any)}
-                  />
-                )}
-                <FollowupRequestLists
-                  followupRequests={source.followup_requests}
-                  associatedRequests={source.associated_followup_requests}
-                  instrumentList={instrumentList}
-                  instrumentFormParams={instrumentFormParams}
-                  showEmptyMessage={isReadOnly}
-                />
-              </Box>
-            </AccordionDetails>
-          </Accordion>
-        </Grid>
-        <Grid
-          size={12}
-          sx={{
-            order: { xs: 11, md: 12, lg: 10 },
-          }}
-        >
-          <Accordion
-            disableGutters
-            className={`${classes.flexColumn} ${classes.emptyBand}`}
-          >
-            <AccordionSummary
-              expandIcon={<ExpandMoreIcon />}
-              aria-controls="followup-content"
-              id="forced-photometry-header"
-            >
-              <Typography className={classes.accordionHeading}>
-                Forced Photometry
-              </Typography>
-            </AccordionSummary>
-            <AccordionDetails>
-              <Box
-                sx={{
-                  display: "flex",
-                  flexDirection: "column",
-                  gap: 2,
-                  overflow: "hidden",
-                }}
-              >
-                {!isReadOnly && (
-                  <FollowupRequestForm
-                    obj_id={source.id}
-                    instrumentList={instrumentList}
-                    instrumentFormParams={instrumentFormParams}
-                    requestType="forced_photometry"
-                    {...({ action: "createNew" } as any)}
-                  />
-                )}
-                <FollowupRequestLists
-                  followupRequests={source.followup_requests}
-                  instrumentList={instrumentList}
-                  instrumentFormParams={instrumentFormParams}
-                  requestType="forced_photometry"
-                  showEmptyMessage={isReadOnly}
-                />
-              </Box>
-            </AccordionDetails>
-          </Accordion>
-        </Grid>
-        <Grid
-          size={12}
-          sx={{
-            order: { xs: 12, md: 13, lg: 11 },
-          }}
-        >
-          <Accordion
-            defaultExpanded
-            disableGutters
-            className={`${classes.flexColumn} ${classes.emptyBand}`}
-          >
-            <AccordionSummary
-              expandIcon={<ExpandMoreIcon />}
-              aria-controls="followup-content"
-              id="observing-run-header"
-            >
-              <Typography className={classes.accordionHeading}>
-                Assign Target to Observing Run
-              </Typography>
-            </AccordionSummary>
-            <AccordionDetails>
-              <Box
-                sx={{
-                  display: "flex",
-                  flexDirection: "column",
-                  gap: 2,
-                  overflow: "hidden",
-                }}
-              >
-                {!isReadOnly && (
-                  <AssignmentForm
-                    obj_id={source.id}
-                    observingRunList={observingRunList}
-                    associatedAssignments={source.associated_assignments}
-                    awaiting={awaiting}
-                  />
-                )}
-                <AssignmentList
-                  assignments={source.assignments}
-                  associatedAssignments={source.associated_assignments}
-                  showEmptyMessage={isReadOnly}
-                />
-              </Box>
-            </AccordionDetails>
-          </Accordion>
-        </Grid>
-        <Grid
-          size={12}
-          sx={{
-            order: 16,
-          }}
-        >
-          <Accordion
-            defaultExpanded
-            disableGutters
-            className={classes.flexColumn}
-          >
-            <AccordionSummary
-              component="div"
-              expandIcon={<ExpandMoreIcon />}
-              aria-controls="analysis-content"
-              sx={softButtonsSx}
-              id="analysis-header"
-            >
-              <Typography className={classes.accordionHeading}>
-                External Analysis
-              </Typography>
-              {!isReadOnly && (
-                <Button
-                  secondary
-                  size="small"
-                  data-testid="new-analysis-button"
-                  className={classes.headerButton}
-                  onClick={(e: any) => {
-                    e.stopPropagation();
-                    setAnalysisDialogOpen(true);
-                  }}
-                >
-                  Add
-                </Button>
-              )}
-            </AccordionSummary>
-            <AccordionDetails
-              className={classes.nestedTable}
-              sx={{ display: "flex", flexDirection: "column", gap: 1.5 }}
-            >
-              <AnalysisSummaryCards obj_id={source.id} />
-              <AnalysisList obj_id={source.id} />
-            </AccordionDetails>
-          </Accordion>
-          {!isReadOnly && (
-            <Dialog
-              open={analysisDialogOpen}
-              onClose={() => setAnalysisDialogOpen(false)}
-              maxWidth="md"
-              fullWidth
-            >
-              <DialogTitle>New analysis</DialogTitle>
-              <DialogContent>
-                <div style={{ paddingTop: 8 }}>
-                  <AnalysisForm
-                    obj_id={source.id}
-                    onStarted={() => setAnalysisDialogOpen(false)}
-                  />
-                </div>
-              </DialogContent>
-            </Dialog>
-          )}
-        </Grid>
+              {node}
+            </Grid>
+          );
+        })}
         {downLg || !rightPanelVisible
           ? rightPanelContent(downLg, rightPanelVisible)
           : null}
