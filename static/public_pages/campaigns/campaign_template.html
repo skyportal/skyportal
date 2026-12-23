@@ -26,6 +26,7 @@
       th, td { border: 1px solid #d1d5db; padding: 7px 9px; text-align: left; vertical-align: top; }
       th { background: #f3f4f6; }
       .ack-box { background: #f9fafb; border: 1px solid #d1d5db; border-radius: 6px; padding: 12px 14px; margin: 10px 0; }
+      .flow-box { background: #ffffff; border: 1px solid #e5e7eb; border-radius: 8px; padding: 12px; margin: 12px 0 20px 0; overflow-x: auto; }
       button { padding: 4px 10px; border: 1px solid #9ca3af; border-radius: 4px; background: #fff; cursor: pointer; font-size: 13px; }
       button:hover { background: #f3f4f6; }
       section { margin-top: 26px; }
@@ -75,6 +76,11 @@
         {% endif %}
         <div class="card"><div class="label">Observed / Total Steps</div><div class="value">{{ c.coverage_summary.observed_steps }} / {{ c.coverage_summary.total_steps }}</div></div>
         <div class="card"><div class="label">Remaining Phases</div><div class="value">{{ c.coverage_summary.remaining_phases | join(", ") if c.coverage_summary.remaining_phases else "None" }}</div></div>
+      </div>
+
+      <h3>Workflow &amp; Decision Graph</h3>
+      <div class="flow-box">
+        {{ render_campaign_flow_svg(c.steps, svg_id="campaign_flow_" ~ c.id) | safe }}
       </div>
 
       <h3>Observing Plan Steps &amp; Execution Status</h3>

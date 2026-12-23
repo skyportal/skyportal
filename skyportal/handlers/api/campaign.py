@@ -314,6 +314,26 @@ class CampaignHandler(BaseHandler):
                         )
                     )
                 )
+            alloc_ids = {
+                item["allocation_id"]
+                for campaign in campaigns
+                for item in (campaign.plan.definition or {}).get("steps", [])
+                if "allocation_id" in item
+            }
+            instrument_names = {}
+            if alloc_ids:
+                alloc_rows = (
+                    await session.scalars(
+                        Allocation.select(actor)
+                        .where(Allocation.id.in_(alloc_ids))
+                        .options(selectinload(Allocation.instrument))
+                    )
+                ).all()
+                instrument_names = {
+                    alloc.id: alloc.instrument.name
+                    for alloc in alloc_rows
+                    if alloc.instrument is not None
+                }
             return self.success(
                 data=[
                     {
@@ -361,6 +381,9 @@ class CampaignHandler(BaseHandler):
                                         "accepted_quality",
                                     )
                                 },
+                                "instrument_name": instrument_names.get(
+                                    settings.get("allocation_id")
+                                ),
                                 "request_status": (
                                     step.request.status if step.request else None
                                 ),

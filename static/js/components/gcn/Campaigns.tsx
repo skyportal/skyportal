@@ -1,3 +1,5 @@
+import { useState } from "react";
+
 import Alert from "@mui/material/Alert";
 import Chip from "@mui/material/Chip";
 import Link from "@mui/material/Link";
@@ -12,6 +14,7 @@ import {
 } from "../../ducks/campaign";
 import Button from "../Button";
 import Paper from "../Paper";
+import CampaignFlowGraph from "./CampaignFlowGraph";
 
 const showState = (state: string) => state.replaceAll("_", " ");
 
@@ -29,6 +32,7 @@ const Campaigns = ({ eventId }: { eventId: number }) => {
     pollingInterval: 15_000,
   });
   const [decide, { isLoading }] = useDecideCampaignMutation();
+  const [selectedStep, setSelectedStep] = useState<Record<number, string>>({});
 
   if (isError) {
     return (
@@ -134,8 +138,35 @@ const Campaigns = ({ eventId }: { eventId: number }) => {
             {campaign.stop_reason && (
               <Typography variant="body2">{campaign.stop_reason}</Typography>
             )}
+            <CampaignFlowGraph
+              campaignId={campaign.id}
+              steps={campaign.steps}
+              selectedStepKey={selectedStep[campaign.id] ?? null}
+              onSelectStep={(stepKey) => {
+                setSelectedStep((prev) => ({
+                  ...prev,
+                  [campaign.id]: stepKey,
+                }));
+                document
+                  .getElementById(`campaign-${campaign.id}-step-${stepKey}`)
+                  ?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+              }}
+            />
             {campaign.steps.map((step) => (
-              <Stack key={step.key} spacing={0.25}>
+              <Stack
+                key={step.key}
+                id={`campaign-${campaign.id}-step-${step.key}`}
+                spacing={0.25}
+                sx={
+                  selectedStep[campaign.id] === step.key
+                    ? {
+                        p: 1,
+                        borderRadius: 1,
+                        bgcolor: "action.selected",
+                      }
+                    : undefined
+                }
+              >
                 <Stack
                   direction="row"
                   spacing={1}
@@ -146,7 +177,9 @@ const Campaigns = ({ eventId }: { eventId: number }) => {
                     {step.request_kind === "followup"
                       ? "Follow-up"
                       : "Obs plan"}{" "}
-                    · Allocation {step.allocation_id} · {showState(step.state)}
+                    ·{" "}
+                    {step.instrument_name || `Allocation ${step.allocation_id}`}{" "}
+                    · {showState(step.state)}
                     {step.request_id && ` · Plan ${step.request_id}`}
                     {step.followup_request_id &&
                       ` · Request ${step.followup_request_id}`}

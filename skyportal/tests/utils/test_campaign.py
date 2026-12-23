@@ -739,3 +739,76 @@ def test_campaign_data_product_validation_and_doi_normalization():
         attachment_base64="iVBORw0KGgo=",
     )
     assert ql.attachment_name == "spec.png"
+
+
+def test_render_campaign_flow_svg_edges_states_escaping_and_privacy():
+    from skyportal.utils.campaign_flow_svg import render_campaign_flow_svg
+
+    assert render_campaign_flow_svg([]) == ""
+
+    svg = render_campaign_flow_svg(
+        [
+            {
+                "key": "ztf-search",
+                "phase": "search",
+                "request_kind": "observation_plan",
+                "allocation_id": 101,
+                "instrument": "ZTF <Main>",
+                "start_minute": 60,
+                "end_minute": 360,
+                "state": "observed",
+                "quality_state": "pass",
+                "require_quality_check": True,
+                "n_executed_observations": 4,
+                "message": "PRIVATE_FACILITY_ERROR",
+                "counterpart": "ZTF27secret",
+            },
+            {
+                "key": "winter-backup",
+                "phase": "search",
+                "request_kind": "observation_plan",
+                "allocation_id": 102,
+                "instrument": "WINTER",
+                "start_minute": 60,
+                "end_minute": 720,
+                "state": "skipped",
+                "quality_state": None,
+                "fallback_for": "ztf-search",
+            },
+            {
+                "key": "sedm-class",
+                "phase": "characterization",
+                "request_kind": "followup",
+                "allocation_id": 103,
+                "instrument": "SEDM",
+                "start_minute": 1440,
+                "end_minute": 4320,
+                "state": "awaiting_approval",
+                "quality_state": None,
+                "start_after": "ztf-search",
+            },
+            {
+                "key": "lco-redundant",
+                "phase": "characterization",
+                "request_kind": "followup",
+                "allocation_id": 104,
+                "instrument": "SINISTRO",
+                "start_minute": 1440,
+                "end_minute": 4320,
+                "state": "canceled",
+                "quality_state": None,
+                "cancel_if_observed": "sedm-class",
+            },
+        ],
+        svg_id="camp-7",
+    )
+    assert svg.startswith("<svg ") and svg.endswith("</svg>")
+    assert "ZTF &lt;Main&gt;" in svg
+    assert "ZTF <Main>" not in svg
+    assert "PRIVATE_FACILITY_ERROR" not in svg
+    assert "ZTF27secret" not in svg
+    assert "camp_7_arr_after" in svg
+    assert "camp_7_arr_fallback" in svg
+    assert "camp_7_arr_cancel" in svg
+    assert 'stroke="#16a34a"' in svg  # observed/pass green
+    assert 'stroke="#7c3aed"' in svg  # awaiting_approval purple

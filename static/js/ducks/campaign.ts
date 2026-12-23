@@ -41,6 +41,7 @@ export interface Campaign {
     phase: string;
     request_kind: "observation_plan" | "followup";
     allocation_id: number;
+    instrument_name?: string | null;
     start_minute: number;
     end_minute: number;
     auto_send: boolean;
