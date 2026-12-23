@@ -299,6 +299,54 @@ def test_comment_on_unsaved_source_does_not_enqueue(
         _cleanup(peer_id, bot_id)
 
 
+def test_public_comment_enqueues_only_when_source_is_saved_in_linked_group(
+    super_admin_token,
+    public_source,
+    public_group,
+    public_group2,
+):
+    """A public comment reaches a linked group only while it has the source saved."""
+    peer_id = _plug_self(super_admin_token)
+    outgoing_id, _, bot_id = _propose_and_accept(
+        super_admin_token,
+        peer_id,
+        public_group.id,
+        public_group2.id,
+        data_types=["comments"],
+    )
+
+    def post_public_comment():
+        status, data = api(
+            "POST",
+            f"sources/{public_source.id}/comments",
+            data={"text": f"public {uuid.uuid4().hex[:6]}"},
+            token=super_admin_token,
+        )
+        assert status == 200, data
+        return data["data"]["comment_id"]
+
+    def set_saved(active):
+        models.DBSession().execute(
+            sa.update(models.Source)
+            .where(
+                models.Source.obj_id == public_source.id,
+                models.Source.group_id == public_group.id,
+            )
+            .values(active=active)
+        )
+        models.DBSession().commit()
+
+    try:
+        saved_comment_id = post_public_comment()
+        set_saved(False)
+        post_public_comment()
+        rows = _queue_rows_for_link(outgoing_id)
+        assert [row.local_id for row in rows] == [saved_comment_id]
+    finally:
+        set_saved(True)
+        _cleanup(peer_id, bot_id)
+
+
 def test_marked_source_post_reply_includes_active(
     super_admin_token,
     super_admin_user,
