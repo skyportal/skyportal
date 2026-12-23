@@ -1,5 +1,6 @@
-import { useEffect, useState } from "react";
+import { ReactNode, useEffect, useState } from "react";
 
+import Alert from "@mui/material/Alert";
 import Box from "@mui/material/Box";
 import Skeleton from "@mui/material/Skeleton";
 
@@ -13,6 +14,26 @@ export const CutoutsSkeleton = ({ size }: { size: string }) => (
       <Skeleton key={type} variant="rounded" width={size} height={size} />
     ))}
   </Box>
+);
+
+export const CutoutsMessage = ({
+  size,
+  children,
+}: {
+  size: string;
+  children: ReactNode;
+}) => (
+  <Alert
+    severity="info"
+    icon={false}
+    sx={{
+      fontSize: "0.65rem",
+      padding: "0 0.5rem",
+      maxWidth: `calc(3 * ${size})`,
+    }}
+  >
+    {children}
+  </Alert>
 );
 
 interface CutoutTripletProps {
@@ -42,6 +63,7 @@ const CutoutTriplet = ({
     ref?: string | null;
     sub?: string | null;
   } | null>(null);
+  const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     let alive = true;
@@ -49,6 +71,7 @@ const CutoutTriplet = ({
     // the dropdown re-fetches cleanly (otherwise a stale/empty payload can stick
     // and the cutouts never reappear).
     setDataUris(null);
+    setError(null);
     if (candid == null || candid === "") {
       setDataUris({});
       return;
@@ -61,7 +84,7 @@ const CutoutTriplet = ({
       .then((json) => {
         if (!alive) return;
         if (json.status !== "success" || !json.data) {
-          setDataUris({});
+          setError(json.message || "No cutouts for this alert.");
           return;
         }
         const d = json.data;
@@ -77,12 +100,13 @@ const CutoutTriplet = ({
           sub: toImg(d.cutoutDifference, "difference"),
         });
       })
-      .catch(() => alive && setDataUris({}));
+      .catch(() => alive && setError("Could not reach the server."));
     return () => {
       alive = false;
     };
   }, [brokerId, candid, survey]);
 
+  if (error) return <CutoutsMessage size={size}>{error}</CutoutsMessage>;
   if (dataUris === null) return <CutoutsSkeleton size={size} />;
 
   return (

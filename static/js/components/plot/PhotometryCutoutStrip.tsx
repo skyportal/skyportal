@@ -1,7 +1,6 @@
 import { useEffect, useState } from "react";
 
 import CloseIcon from "@mui/icons-material/Close";
-import Alert from "@mui/material/Alert";
 import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
 import CircularProgress from "@mui/material/CircularProgress";
@@ -9,7 +8,7 @@ import IconButton from "@mui/material/IconButton";
 import Paper from "@mui/material/Paper";
 import Typography from "@mui/material/Typography";
 
-import CutoutTriplet from "../broker/CutoutTriplet";
+import CutoutTriplet, { CutoutsMessage } from "../broker/CutoutTriplet";
 
 export interface CutoutPin {
   candid: string;
@@ -76,7 +75,9 @@ const PinnedCutout = ({
       >
         <CloseIcon sx={{ fontSize: "0.9rem" }} />
       </IconButton>
-      <Typography sx={{ fontSize: "0.7rem", fontWeight: 600 }}>
+      <Typography
+        sx={{ fontSize: "0.7rem", fontWeight: 600, paddingRight: "1.25rem" }}
+      >
         {pin.mjd != null ? `MJD ${pin.mjd.toFixed(4)}` : "Epoch"}
       </Typography>
       <Typography
@@ -84,14 +85,7 @@ const PinnedCutout = ({
       >
         {[pin.filter, alert?.survey].filter(Boolean).join(" · ") || " "}
       </Typography>
-      {error && (
-        <Alert
-          severity="info"
-          sx={{ fontSize: "0.65rem", padding: "0 0.5rem" }}
-        >
-          {error}
-        </Alert>
-      )}
+      {error && <CutoutsMessage size="6rem">{error}</CutoutsMessage>}
       {!error && !alert && <CircularProgress size="1.2rem" />}
       {alert && (
         <CutoutTriplet
