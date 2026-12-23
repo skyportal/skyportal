@@ -822,6 +822,7 @@ const PhotometryPlot = ({
   // values a magnitude cannot represent.
   const [showNegativeFlux, setShowNegativeFlux] = useState(false);
   const [showOnlyValidated, setShowOnlyValidated] = useState(false);
+  const [showOnlyWithCutouts, setShowOnlyWithCutouts] = useState(false);
 
   const [initialized, setInitialized] = useState(false);
 
@@ -1995,6 +1996,10 @@ const PhotometryPlot = ({
     }
   }, [profile]);
 
+  const hasCutouts = [obj_id, ...(selectedDuplicates || [])].some((id) =>
+    photometry?.[id]?.some((point: any) => point.altdata?.candid),
+  );
+
   useEffect(() => {
     if (
       photometry &&
@@ -2022,6 +2027,12 @@ const PhotometryPlot = ({
             point.validations &&
             point.validations.length > 0 &&
             point.validations[0]?.validated === true,
+        );
+      }
+
+      if (showOnlyWithCutouts && hasCutouts) {
+        photometryFiltered = photometryFiltered.filter(
+          (point) => point.altdata?.candid,
         );
       }
 
@@ -2118,6 +2129,8 @@ const PhotometryPlot = ({
     displayFluxAxisInLog,
     fluxUnit,
     showOnlyValidated,
+    showOnlyWithCutouts,
+    hasCutouts,
     timeBinMinutes,
     shownModelFits,
     showLowSignificance,
@@ -3268,6 +3281,23 @@ const PhotometryPlot = ({
                     />
                   }
                   label="Validated only"
+                />
+              </Tooltip>
+            )}
+            {hasCutouts && (
+              <Tooltip title="Show only photometry points whose cutouts can be pinned">
+                <FormControlLabel
+                  control={
+                    <Checkbox
+                      size="small"
+                      checked={showOnlyWithCutouts}
+                      onChange={() =>
+                        setShowOnlyWithCutouts(!showOnlyWithCutouts)
+                      }
+                      sx={{ p: 0.5 }}
+                    />
+                  }
+                  label="With cutouts"
                 />
               </Tooltip>
             )}
