@@ -506,7 +506,7 @@ class CampaignDecisionHandler(BaseHandler):
                 ):
                     return self.error("Campaign cannot be approved", status=409)
                 definition = CampaignPlanInput.model_validate(campaign.plan.definition)
-                if definition.criteria.require_broker_match:
+                if getattr(definition.criteria, "require_broker_match", False):
                     match = await session.run_sync(
                         lambda sync: broker_counterpart(
                             sync,

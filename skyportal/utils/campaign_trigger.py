@@ -9,6 +9,7 @@ from sqlalchemy.orm import selectinload
 from baselayer.app.env import load_env
 
 from ..models import (
+    Allocation,
     Campaign,
     CampaignEvaluation,
     CampaignPlan,
@@ -17,11 +18,17 @@ from ..models import (
     GcnEventAssociation,
     GcnNotice,
     Group,
+    Instrument,
     Localization,
     LocalizationProperty,
 )
 from .campaign_counterpart import broker_counterpart
-from .campaign_rules import CampaignPlanInput, evaluate_gw_trigger, finite_number
+from .campaign_rules import (
+    CampaignPlanInput,
+    evaluate_gw_trigger,
+    evaluate_neutrino_trigger,
+    finite_number,
+)
 
 _, cfg = load_env()
 GW_NOTICE_TYPES = ("LVC_PRELIMINARY", "LVC_INITIAL", "LVC_UPDATE")
@@ -29,11 +36,18 @@ NEUTRINO_NOTICE_TYPES = (
     "ICECUBE_ASTROTRACK_GOLD",
     "ICECUBE_ASTROTRACK_BRONZE",
     "ICECUBE_CASCADE",
+    "icecube.lvk_nu_track_search",
 )
 NOTICE_TYPES = GW_NOTICE_TYPES
 NOTICE_TYPES_BY_TRIGGER = {
     "gw": GW_NOTICE_TYPES,
     "neutrino": NEUTRINO_NOTICE_TYPES,
+}
+_ICECUBE_STREAM_NAMES = {
+    "ICECUBE_ASTROTRACK_GOLD": "ICECUBE_Astrotrack_GOLD",
+    "ICECUBE_ASTROTRACK_BRONZE": "ICECUBE_Astrotrack_BRONZE",
+    "ICECUBE_CASCADE": "ICECUBE_Cascade",
+    "icecube.lvk_nu_track_search": "icecube.lvk_nu_track_search",
 }
 
 
@@ -93,6 +107,154 @@ def gw_notice_properties(notice_type, notice_format, content, mode="production")
 
 def production_notice_properties(notice_type, notice_format, content):
     return gw_notice_properties(notice_type, notice_format, content, mode="production")
+
+
+def _parse_float(value):
+    if value is None or isinstance(value, bool):
+        return None
+    if isinstance(value, str):
+        value = value.strip().lstrip(">=").strip()
+        if not value:
+            return None
+    try:
+        return finite_number(float(value))
+    except (TypeError, ValueError):
+        return None
+
+
+def _energy_to_tev(value, unit=None):
+    num = _parse_float(value)
+    if num is None:
+        return None
+    u = str(unit or "TeV").strip().lower()
+    if u == "pev":
+        return num * 1000.0
+    if u == "gev":
+        return num / 1000.0
+    if u == "mev":
+        return num / 1e6
+    if u == "ev":
+        return num / 1e12
+    return num
+
+
+def neutrino_notice_properties(notice_type, notice_format, content, mode="production"):
+    """Extract normalized neutrino alert fields from IceCube VOEvent XML or GCN JSON."""
+    if notice_type not in NEUTRINO_NOTICE_TYPES:
+        return None
+    stream_default = _ICECUBE_STREAM_NAMES.get(notice_type, notice_type)
+    if notice_format == "json":
+        data = json.loads(content)
+        tense = str(data.get("alert_tense") or "observation").lower()
+        if mode == "production" and tense == "test":
+            return None
+        if mode == "rehearsal" and tense != "test":
+            return None
+        if mode not in ("production", "rehearsal"):
+            return None
+        ra = _parse_float(data.get("ra"))
+        dec = _parse_float(data.get("dec"))
+        if (ra is None or dec is None) and isinstance(
+            data.get("most_probable_direction"), dict
+        ):
+            mpd = data["most_probable_direction"]
+            ra = _parse_float(mpd.get("ra"))
+            dec = _parse_float(mpd.get("dec"))
+        props = {
+            "alert_stream": str(
+                data.get("alert_stream") or data.get("stream") or stream_default
+            ),
+            "retracted": bool(data.get("retracted", False)),
+            "has_data_quality_issues": bool(data.get("has_data_quality_issues", False)),
+        }
+        if ra is not None:
+            props["ra_deg"] = ra
+        if dec is not None:
+            props["dec_deg"] = dec
+        if (err := _parse_float(data.get("ra_dec_error"))) is not None:
+            props["error_radius_deg"] = err
+        if (p_astro := _parse_float(data.get("p_astro"))) is not None:
+            props["p_astro"] = p_astro
+        if (sig := _parse_float(data.get("signalness"))) is not None:
+            props["signalness"] = sig
+        energy_tev = _energy_to_tev(
+            data.get("energy_tev")
+            if data.get("energy_tev") is not None
+            else data.get("energy"),
+            unit=data.get("energy_unit"),
+        )
+        if energy_tev is not None:
+            props["energy_tev"] = energy_tev
+        if (p_obs := _parse_float(data.get("observable_probability"))) is not None:
+            props["observable_probability"] = p_obs
+        if (b_gal := _parse_float(data.get("galactic_latitude_deg"))) is not None:
+            props["galactic_latitude_deg"] = b_gal
+        return props
+
+    if notice_format == "voevent":
+        root = etree.fromstring(content)
+        role = (root.get("role") or "").lower()
+        if mode == "production" and role != "observation":
+            return None
+        if mode == "rehearsal" and role != "test":
+            return None
+        if mode not in ("production", "rehearsal"):
+            return None
+        props = {
+            "alert_stream": stream_default,
+            "retracted": False,
+            "has_data_quality_issues": False,
+        }
+        loc = root.find("./WhereWhen/ObsDataLocation/ObservationLocation")
+        if loc is not None:
+            ra_el = loc.find(".//Position2D/Value2/C1")
+            dec_el = loc.find(".//Position2D/Value2/C2")
+            err_el = loc.find(".//Position2D/Error2Radius")
+            if ra_el is not None and (ra_val := _parse_float(ra_el.text)) is not None:
+                props["ra_deg"] = ra_val
+            if (
+                dec_el is not None
+                and (dec_val := _parse_float(dec_el.text)) is not None
+            ):
+                props["dec_deg"] = dec_val
+            if (
+                err_el is not None
+                and (err_val := _parse_float(err_el.text)) is not None
+            ):
+                props["error_radius_deg"] = err_val
+        for param in root.findall(".//Param"):
+            name = (param.get("name") or "").strip()
+            val = param.get("value")
+            if not name or val is None:
+                continue
+            low = name.lower()
+            if low == "signalness":
+                num = _parse_float(val)
+                if num is not None:
+                    props["signalness"] = num
+            elif low == "p_astro":
+                num = _parse_float(val)
+                if num is not None:
+                    props["p_astro"] = num
+            elif low == "energy":
+                num = _energy_to_tev(val, unit=param.get("unit"))
+                if num is not None:
+                    props["energy_tev"] = num
+            elif low == "retracted":
+                props["retracted"] = str(val).strip().lower() in {"1", "true", "yes"}
+            elif low in {"has_data_quality_issues", "data_quality_issue"}:
+                props["has_data_quality_issues"] = str(val).strip().lower() in {
+                    "1",
+                    "true",
+                    "yes",
+                }
+            elif low in {"alert_stream", "stream"} and str(val).strip():
+                # Keep canonical GCN notice type when VOEvent stream param is numeric (e.g. "24")
+                if not str(val).strip().isdigit():
+                    props["alert_stream"] = str(val).strip()
+        return props
+
+    return None
 
 
 def has_confirmed_grb(session, event, allowed_groups):
@@ -367,6 +529,176 @@ def discover_gw_campaigns(session, now):
                 )
 
 
+def _plan_observatory_site(session, definition):
+    """Resolve the primary ground observatory site (lat, lon, elevation) from plan step allocations."""
+    alloc_ids = [step.allocation_id for step in definition.steps if step.allocation_id]
+    if not alloc_ids:
+        return None
+    allocs = session.scalars(
+        sa.select(Allocation)
+        .where(Allocation.id.in_(alloc_ids))
+        .options(selectinload(Allocation.instrument).selectinload(Instrument.telescope))
+    ).all()
+    alloc_by_id = {alloc.id: alloc for alloc in allocs}
+    for alloc_id in alloc_ids:
+        alloc = alloc_by_id.get(alloc_id)
+        telescope = (
+            alloc.instrument.telescope
+            if alloc is not None and alloc.instrument is not None
+            else None
+        )
+        if (
+            telescope is not None
+            and telescope.fixed_location
+            and finite_number(telescope.lat) is not None
+            and finite_number(telescope.lon) is not None
+        ):
+            return {
+                "lat": float(telescope.lat),
+                "lon": float(telescope.lon),
+                "elevation": float(telescope.elevation or 0.0),
+            }
+    return None
+
+
+def discover_neutrino_campaigns(session, now):
+    """Evaluate active neutrino campaign plans against recent IceCube GCN notices."""
+    plans = latest_active_plans(session, "neutrino")
+    if not plans:
+        return
+
+    public_group_id = session.scalar(
+        sa.select(Group.id).where(Group.name == cfg["misc.public_group_name"])
+    )
+    existing = sa.select(Campaign.event_id, Campaign.group_id).where(
+        Campaign.event_id == GcnEvent.id, Campaign.trigger_type == "neutrino"
+    )
+    for plan in plans:
+        definition = CampaignPlanInput.model_validate(plan.definition)
+        max_minutes = max(step.end_minute for step in definition.steps)
+        allowed_groups = {plan.group_id, public_group_id} - {None}
+        site = _plan_observatory_site(session, definition)
+        candidates = session.execute(
+            sa.select(GcnEvent, GcnNotice, Localization)
+            .join(GcnNotice, GcnNotice.dateobs == GcnEvent.dateobs)
+            .outerjoin(Localization, Localization.notice_id == GcnNotice.id)
+            .where(
+                GcnEvent.dateobs
+                >= max(plan.created_at, now - timedelta(minutes=max_minutes)),
+                GcnEvent.dateobs <= now,
+                GcnEvent.groups.any(Group.id.in_(allowed_groups)),
+                ~GcnEvent.retracted,
+                ~existing.where(
+                    Campaign.group_id == plan.group_id,
+                    Campaign.mode == plan.mode,
+                    Campaign.plan_key == plan.plan_key,
+                ).exists(),
+                GcnNotice.notice_type.in_(NEUTRINO_NOTICE_TYPES),
+            )
+            .distinct(GcnEvent.id)
+            .order_by(
+                GcnEvent.id,
+                GcnNotice.date.desc(),
+                Localization.id.desc(),
+            )
+        ).all()
+        for event, notice, localization in candidates:
+            try:
+                alert = neutrino_notice_properties(
+                    notice.notice_type,
+                    notice.notice_format,
+                    notice.content,
+                    mode=plan.mode,
+                )
+            except (ValueError, TypeError, etree.XMLSyntaxError):
+                continue
+            if alert is None:
+                continue
+            alert["event_time_utc"] = event.dateobs.isoformat() + "Z"
+            if event.retracted:
+                alert["retracted"] = True
+            passed, failed_reasons = evaluate_neutrino_trigger(
+                definition.criteria,
+                alert,
+                site=site,
+                twilight="nautical",
+            )
+            if not passed:
+                record_and_notify_campaign_evaluation(
+                    session,
+                    plan,
+                    event,
+                    passed=False,
+                    failed_reasons=failed_reasons,
+                    notice_id=notice.id,
+                    details={
+                        "alert_stream": alert.get("alert_stream"),
+                        "p_astro": alert.get("p_astro"),
+                        "signalness": alert.get("signalness"),
+                        "energy_tev": alert.get("energy_tev"),
+                        "ra_deg": alert.get("ra_deg"),
+                        "dec_deg": alert.get("dec_deg"),
+                    },
+                )
+                continue
+            campaign_id = session.scalar(
+                insert(Campaign)
+                .values(
+                    plan_id=plan.id,
+                    group_id=plan.group_id,
+                    event_id=event.id,
+                    trigger_type=plan.trigger_type,
+                    mode=plan.mode,
+                    plan_key=plan.plan_key,
+                    is_public=bool(
+                        definition.auto_publish and plan.mode == "production"
+                    ),
+                    localization_id=localization.id if localization else None,
+                    activation={
+                        "notice_id": notice.id,
+                        "alert_stream": alert.get("alert_stream"),
+                        "p_astro": alert.get("p_astro"),
+                        "signalness": alert.get("signalness"),
+                        "energy_tev": alert.get("energy_tev"),
+                        "ra_deg": alert.get("ra_deg"),
+                        "dec_deg": alert.get("dec_deg"),
+                    },
+                )
+                .on_conflict_do_nothing(
+                    index_elements=[
+                        "event_id",
+                        "group_id",
+                        "trigger_type",
+                        "mode",
+                        "plan_key",
+                    ]
+                )
+                .returning(Campaign.id)
+            )
+            if campaign_id is not None:
+                session.add_all(
+                    CampaignStep(campaign_id=campaign_id, key=step.key)
+                    for step in definition.steps
+                )
+                record_and_notify_campaign_evaluation(
+                    session,
+                    plan,
+                    event,
+                    passed=True,
+                    notice_id=notice.id,
+                    details={
+                        "campaign_id": campaign_id,
+                        "alert_stream": alert.get("alert_stream"),
+                        "p_astro": alert.get("p_astro"),
+                        "signalness": alert.get("signalness"),
+                        "energy_tev": alert.get("energy_tev"),
+                        "ra_deg": alert.get("ra_deg"),
+                        "dec_deg": alert.get("dec_deg"),
+                    },
+                )
+
+
 def discover_campaigns(session, now):
     """Discover and instantiate campaigns across all supported trigger types."""
     discover_gw_campaigns(session, now)
+    discover_neutrino_campaigns(session, now)

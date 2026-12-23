@@ -7,6 +7,15 @@ from urllib.parse import urlparse
 from pydantic import AliasChoices, BaseModel, ConfigDict, Field, model_validator
 
 GW_PHASES = {"prompt": (0, 60), "search": (60, 1440), "characterization": (1440, 20160)}
+NEUTRINO_PHASES = {
+    "prompt": (0, 1440),
+    "search": (0, 14400),
+    "characterization": (0, 43200),
+}
+PHASES_BY_TRIGGER = {
+    "gw": GW_PHASES,
+    "neutrino": NEUTRINO_PHASES,
+}
 DOI_PATTERN = re.compile(r"^10\.\d{4,9}/\S+$")
 MAX_QUICKLOOK_BYTES = 10 * 1024 * 1024
 
@@ -162,11 +171,13 @@ class CampaignPlanInput(CampaignInput):
     group_id: int = Field(gt=0)
     plan_key: str = Field(default="default", pattern=r"^[a-z0-9][a-z0-9_-]{0,63}$")
     enabled: bool = True
-    trigger_type: Literal["gw"] = "gw"
+    trigger_type: Literal["gw", "neutrino"] = "gw"
     mode: Literal["production", "rehearsal"] = "production"
     dry_run: bool | None = None
     auto_publish: bool = False
-    criteria: GwTriggerCriteria = Field(default_factory=GwTriggerCriteria)
+    criteria: GwTriggerCriteria | NeutrinoTriggerCriteria = Field(
+        default_factory=GwTriggerCriteria
+    )
     broker_filter_ids: list[Annotated[int, Field(gt=0)]] = Field(
         default_factory=list,
         max_length=30,
@@ -174,8 +185,38 @@ class CampaignPlanInput(CampaignInput):
     )
     steps: list[CampaignStepInput] = Field(default_factory=list, max_length=30)
 
+    @model_validator(mode="before")
+    @classmethod
+    def coerce_criteria_for_trigger_type(cls, data):
+        if not isinstance(data, dict):
+            return data
+        trigger_type = data.get("trigger_type", "gw")
+        raw_criteria = data.get("criteria")
+        if trigger_type == "neutrino":
+            if raw_criteria is None:
+                return {**data, "criteria": NeutrinoTriggerCriteria()}
+            if isinstance(raw_criteria, dict):
+                return {
+                    **data,
+                    "criteria": NeutrinoTriggerCriteria.model_validate(raw_criteria),
+                }
+        elif trigger_type == "gw" and isinstance(raw_criteria, dict):
+            return {
+                **data,
+                "criteria": GwTriggerCriteria.model_validate(raw_criteria),
+            }
+        return data
+
     @model_validator(mode="after")
     def validate_steps(self):
+        if self.trigger_type == "gw" and not isinstance(
+            self.criteria, GwTriggerCriteria
+        ):
+            raise ValueError("GW plans require GwTriggerCriteria")
+        if self.trigger_type == "neutrino" and not isinstance(
+            self.criteria, NeutrinoTriggerCriteria
+        ):
+            raise ValueError("Neutrino plans require NeutrinoTriggerCriteria")
         if self.mode == "production":
             if self.dry_run is True:
                 raise ValueError("Production plans cannot enable dry_run")
@@ -188,17 +229,20 @@ class CampaignPlanInput(CampaignInput):
         if self.enabled and not self.steps:
             raise ValueError("An enabled plan requires at least one step")
         if (
-            self.criteria.require_broker_match
+            getattr(self.criteria, "require_broker_match", False)
             or any(step.counterpart for step in self.steps)
         ) and not self.broker_filter_ids:
             raise ValueError(
                 "Broker activation and counterpart steps require broker_filter_ids"
             )
+        phases = PHASES_BY_TRIGGER[self.trigger_type]
         seen = set()
         for step in self.steps:
-            window = GW_PHASES.get(step.phase)
+            window = phases.get(step.phase)
             if window is None:
-                raise ValueError(f"Unknown GW observing phase {step.phase}")
+                raise ValueError(
+                    f"Unknown {self.trigger_type} observing phase {step.phase}"
+                )
             start, end = window
             if not start <= step.start_minute < step.end_minute <= end:
                 raise ValueError(
@@ -448,6 +492,19 @@ def evaluate_neutrino_trigger(
             "observable_duration_minutes", vis.get("observable_duration_minutes")
         )
         effective.setdefault("galactic_latitude_deg", vis.get("galactic_latitude_deg"))
+        if effective.get("observable_probability") is None:
+            vis_dur = finite_number(vis.get("observable_duration_minutes"))
+            vis_am = finite_number(vis.get("min_airmass"))
+            effective["observable_probability"] = (
+                1.0
+                if (
+                    vis_dur is not None
+                    and vis_dur > 0.0
+                    and vis_am is not None
+                    and vis_am < criteria.max_airmass
+                )
+                else 0.0
+            )
     alert = effective
 
     failed = []
@@ -458,8 +515,9 @@ def evaluate_neutrino_trigger(
     ):
         failed.append("data_quality: alert flagged with data-quality issues")
     if criteria.alert_streams and "alert_stream" in alert:
-        stream = alert["alert_stream"]
-        if stream not in criteria.alert_streams:
+        stream = str(alert["alert_stream"])
+        allowed_lower = {s.lower() for s in criteria.alert_streams}
+        if stream.lower() not in allowed_lower:
             failed.append(f"alert_stream: {stream} not in {criteria.alert_streams}")
 
     metric = criteria.p_astro_metric

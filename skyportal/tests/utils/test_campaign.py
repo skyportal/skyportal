@@ -1193,3 +1193,128 @@ def test_stage1_astroplan_ephemeris_replay_on_real_icecube_events():
     )
     assert skymap_vis["observable_probability"] >= 0.7
     assert skymap_vis["observable_area_90_deg2"] >= 10.0
+
+
+def test_neutrino_plan_input_and_icecube_notice_parsing():
+    import json
+
+    from skyportal.utils.campaign_rules import (
+        CampaignPlanInput,
+        NeutrinoTriggerCriteria,
+        evaluate_neutrino_trigger,
+    )
+    from skyportal.utils.campaign_trigger import neutrino_notice_properties
+
+    # 1. CampaignPlanInput accepts trigger_type="neutrino" with NeutrinoTriggerCriteria & multi-day windows
+    plan = CampaignPlanInput.model_validate(
+        {
+            "group_id": 5,
+            "plan_key": "rubin-neutrino-standard",
+            "trigger_type": "neutrino",
+            "mode": "production",
+            "enabled": True,
+            "criteria": {
+                "min_p_astro": 0.4,
+                "p_astro_metric": "p_astro",
+                "max_airmass": 2.0,
+                "min_observable_duration_minutes": 20.0,
+                "alert_streams": ["ICECUBE_Astrotrack_GOLD"],
+            },
+            "steps": [
+                {
+                    "key": "rubin_day1",
+                    "phase": "prompt",
+                    "allocation_id": 1,
+                    "start_minute": 0,
+                    "end_minute": 1440,
+                    "payload": {"filters": "g,r,i"},
+                },
+                {
+                    "key": "rubin_day10",
+                    "phase": "characterization",
+                    "allocation_id": 1,
+                    "start_minute": 14400,
+                    "end_minute": 20160,
+                    "payload": {"filters": "g,r,i"},
+                    "start_after": "rubin_day1",
+                },
+            ],
+        }
+    )
+    assert plan.trigger_type == "neutrino"
+    assert isinstance(plan.criteria, NeutrinoTriggerCriteria)
+
+    # 2. Classic GCN VOEvent parsing (ICECUBE_ASTROTRACK_GOLD) for production vs test role
+    voevent_260708a = b"""<?xml version="1.0" encoding="UTF-8"?>
+<voe:VOEvent xmlns:voe="http://www.ivoa.net/xml/VOEvent/v2.0" role="observation">
+  <What>
+    <Param name="signalness" value="0.58" />
+    <Param name="p_astro" value="0.55" />
+    <Param name="energy" value="210.0" unit="TeV" />
+    <Param name="stream" value="24" />
+  </What>
+  <WhereWhen>
+    <ObsDataLocation>
+      <ObservationLocation>
+        <AstroCoords>
+          <Position2D>
+            <Value2><C1>292.81</C1><C2>-15.17</C2></Value2>
+            <Error2Radius>0.42</Error2Radius>
+          </Position2D>
+        </AstroCoords>
+      </ObservationLocation>
+    </ObsDataLocation>
+  </WhereWhen>
+</voe:VOEvent>"""
+
+    props = neutrino_notice_properties(
+        "ICECUBE_ASTROTRACK_GOLD", "voevent", voevent_260708a, mode="production"
+    )
+    assert props is not None
+    assert props["alert_stream"] == "ICECUBE_Astrotrack_GOLD"
+    assert props["ra_deg"] == pytest.approx(292.81)
+    assert props["dec_deg"] == pytest.approx(-15.17)
+    assert props["signalness"] == pytest.approx(0.58)
+    assert props["p_astro"] == pytest.approx(0.55)
+    assert props["energy_tev"] == pytest.approx(210.0)
+    # Test mode skips observation VOEvent
+    assert (
+        neutrino_notice_properties(
+            "ICECUBE_ASTROTRACK_GOLD", "voevent", voevent_260708a, mode="rehearsal"
+        )
+        is None
+    )
+
+    # End-to-end VOEvent -> evaluate_neutrino_trigger with Cerro Pachon site (no hardcoded P_obs/airmass)
+    cerro_pachon = {"lat": -30.2446, "lon": -70.7494, "elevation": 2647.0}
+    props["event_time_utc"] = "2026-07-08T17:17:42.55Z"
+    ok, failed = evaluate_neutrino_trigger(
+        plan.criteria, props, site=cerro_pachon, twilight="nautical"
+    )
+    assert ok and failed == []
+
+    # 3. JSON IceCube notice parsing (PeV energy unit conversion + p_astro/signalness separation)
+    json_ic143479 = json.dumps(
+        {
+            "alert_tense": "observation",
+            "ra": 165.45,
+            "dec": -14.94,
+            "p_astro": 0.38,
+            "signalness": 0.401,
+            "energy": 8.0,
+            "energy_unit": "PeV",
+            "alert_stream": "ICECUBE_ASTROTRACK_GOLD",
+        }
+    ).encode()
+    jprops = neutrino_notice_properties(
+        "ICECUBE_ASTROTRACK_GOLD", "json", json_ic143479, mode="production"
+    )
+    assert jprops is not None
+    assert jprops["energy_tev"] == pytest.approx(8000.0)
+    jprops["event_time_utc"] = "2026-11-13T16:48:28.48Z"
+    ok_j, failed_j = evaluate_neutrino_trigger(
+        plan.criteria, jprops, site=cerro_pachon, twilight="nautical"
+    )
+    assert not ok_j
+    assert len(failed_j) == 1
+    assert "min_p_astro[p_astro]" in failed_j[0]
