@@ -1,7 +1,7 @@
 """Spitzer, Herschel and ALMA bandpasses
 
 Revision ID: c4a91e7d2b58
-Revises: e3b7d15a9c42
+Revises: ddf78e7698ca
 Create Date: 2026-12-22 22:00:00.000000
 
 """
@@ -9,7 +9,7 @@ Create Date: 2026-12-22 22:00:00.000000
 from alembic import op
 
 revision = "c4a91e7d2b58"
-down_revision = "e3b7d15a9c42"
+down_revision = "ddf78e7698ca"
 branch_labels = None
 depends_on = None
 

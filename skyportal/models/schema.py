@@ -292,14 +292,44 @@ class PhotBaseFlexible:
     )
 
     filter = fields.Raw(
-        required=True,
+        required=False,
+        load_default=None,
         metadata={
             "description": (
                 "The bandpass of the observation(s). "
                 "Can be given as a scalar or a 1D list. "
                 "If a scalar, will be broadcast to all values "
-                "given as lists. Null values not allowed. Allowed values: "
+                "given as lists. Null values only allowed with "
+                "`frequency_ghz`, which then selects the closest radio band "
+                "of the instrument. Allowed values: "
                 f"{force_render_enum_markdown(ALLOWED_BANDPASSES)}"
+            )
+        },
+    )
+
+    frequency_ghz = fields.Raw(
+        required=False,
+        load_default=None,
+        metadata={
+            "description": (
+                "Central frequency of a radio observation [GHz], stored in "
+                "`altdata`. Can be given as a scalar or a 1D list. "
+                "If a scalar, will be broadcast to all values "
+                "given as lists. Null values allowed."
+            )
+        },
+    )
+
+    bandwidth_ghz = fields.Raw(
+        required=False,
+        load_default=None,
+        metadata={
+            "description": (
+                "Bandwidth of a radio observation [GHz], stored in "
+                "`altdata`. Needs `frequency_ghz`. "
+                "Can be given as a scalar or a 1D list. "
+                "If a scalar, will be broadcast to all values "
+                "given as lists. Null values allowed."
             )
         },
     )

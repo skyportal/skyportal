@@ -10869,6 +10869,104 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/sources/{obj_id}/roman_coverage": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Roman WFI exposures that cover a source
+         * @description The Roman WFI L2 exposures at MAST whose detector footprint holds
+         *     the source position, per optical element, from the footprints the
+         *     roman_pointings service stores (MAST is not queried here). Each
+         *     element lists its exposure count, mid-exposure MJD range, visits
+         *     (exposures split where they are over a day apart), detectors and
+         *     the exposures themselves with a MAST download URL, oldest first.
+         *     Exposures in exclude_mjd_ranges (a known bad L2 WCS) are listed
+         *     under excluded and left out of everything else.
+         *
+         *     Covered means the footprint holds the position: a prism or grism
+         *     trace can still run off the detector, and imaging near an edge or
+         *     from a defocused visit can be unusable.
+         *
+         *     done reports what has been made from Roman data of this source:
+         *     done.slitless.exposures, what the roman_slitless service did with
+         *     each prism or grism exposure (posted with its spectrum_id, refused,
+         *     failed or no_spectrum with the reason), and
+         *     done.imaging.photometry, the source's photometry from the ROMAN
+         *     instrument per filter. pointings.latest_mjd is null when this
+         *     instance stores no pointings, which is not the same as no coverage.
+         *
+         *     For difference imaging, before=T lists the template candidates and
+         *     after=T the science frames.
+         */
+        get: {
+            parameters: {
+                query?: {
+                    /**
+                     * @description Comma-separated elements (F062, F087, F106, F129, F146, F158,
+                     *     F184, F213, PRISM, GRISM) or the shorthands imaging, slitless
+                     *     and all. Defaults to all.
+                     */
+                    elements?: string;
+                    /** @description Only exposures with mid-exposure MJD at or after this. */
+                    startMJD?: number;
+                    /** @description Only exposures with mid-exposure MJD at or before this. */
+                    endMJD?: number;
+                    /** @description Only exposures with mid-exposure MJD before this. */
+                    before?: number;
+                    /** @description Only exposures with mid-exposure MJD after this. */
+                    after?: number;
+                    /**
+                     * @description List at most this many exposures per element, the newest.
+                     *     Counts, visits and detectors still cover all of them.
+                     */
+                    maxExposuresPerElement?: number;
+                };
+                header?: never;
+                path: {
+                    obj_id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Success"];
+                    };
+                };
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/sources/{obj_id}/similar": {
         parameters: {
             query?: never;
@@ -29899,6 +29997,7 @@ export interface components {
             event_id: number;
             localization_id?: number | null;
             trigger_type: string;
+            mode?: string;
             activation: {
                 [key: string]: unknown;
             };
@@ -29935,6 +30034,7 @@ export interface components {
             event_id: number;
             localization_id?: number | null;
             trigger_type: string;
+            mode?: string;
             activation: {
                 [key: string]: unknown;
             };
@@ -29963,6 +30063,7 @@ export interface components {
             readonly group?: components["schemas"]["Group"];
             group_id: number;
             trigger_type: string;
+            mode?: string;
             version: number;
             enabled: boolean;
             definition: {
@@ -29987,6 +30088,7 @@ export interface components {
             readonly group?: components["schemas"]["Group"];
             group_id: number;
             trigger_type: string;
+            mode?: string;
             version: number;
             enabled: boolean;
             definition: {
@@ -42988,8 +43090,18 @@ export interface components {
         PhotFluxFlexible: {
             /** @description MJD of the observation(s). Can be a given as a scalar or a 1D list. If a scalar, will be broadcast to all values given as lists. Null values not allowed. */
             mjd: number | number[];
-            /** @description The bandpass of the observation(s). Can be given as a scalar or a 1D list. If a scalar, will be broadcast to all values given as lists. Null values not allowed. Allowed values: `bessellux`, `bessellb`, `bessellv`, `bessellr`, `besselli`, `standard::u`, `standard::b`, `standard::v`, `standard::r`, `standard::i`, `desu`, `desg`, `desr`, `desi`, `desz`, `desy`, `sdssu`, `sdssg`, `sdssr`, `sdssi`, `sdssz`, `f435w`, `f475w`, `f555w`, `f606w`, `f625w`, `f775w`, `f850lp`, `nicf110w`, `nicf160w`, `f098m`, `f105w`, `f110w`, `f125w`, `f127m`, `f139m`, `f140w`, `f153m`, `f160w`, `f218w`, `f225w`, `f275w`, `f300x`, `f336w`, `f350lp`, `f390w`, `f689m`, `f763m`, `f845m`, `f438w`, `uvf475w`, `uvf555w`, `uvf606w`, `uvf625w`, `uvf775w`, `uvf814w`, `uvf850lp`, `kepler`, `cspb`, `csphs`, `csphd`, `cspjs`, `cspjd`, `cspv3009`, `cspv3014`, `cspv9844`, `cspys`, `cspyd`, `cspg`, `cspi`, `cspk`, `cspr`, `cspu`, `f070w`, `f090w`, `f115w`, `f150w`, `f200w`, `f277w`, `f356w`, `f444w`, `f140m`, `f162m`, `f182m`, `f210m`, `f250m`, `f300m`, `f335m`, `f360m`, `f410m`, `f430m`, `f460m`, `f480m`, `f560w`, `f770w`, `f1000w`, `f1130w`, `f1280w`, `f1500w`, `f1800w`, `f2100w`, `f2550w`, `f1065c`, `f1140c`, `f1550c`, `f2300c`, `lsstu`, `lsstg`, `lsstr`, `lssti`, `lsstz`, `lssty`, `keplercam::us`, `keplercam::b`, `keplercam::v`, `keplercam::r`, `keplercam::i`, `4shooter2::us`, `4shooter2::b`, `4shooter2::v`, `4shooter2::r`, `4shooter2::i`, `f062`, `f087`, `f106`, `f129`, `f158`, `f184`, `f213`, `f146`, `euclidvis`, `euclidy`, `euclidj`, `euclidh`, `ztfg`, `ztfr`, `ztfi`, `uvot::b`, `uvot::u`, `uvot::uvm2`, `uvot::uvw1`, `uvot::uvw2`, `uvot::v`, `uvot::white`, `ps1::open`, `ps1::g`, `ps1::r`, `ps1::i`, `ps1::z`, `ps1::y`, `ps1::w`, `atlasc`, `atlaso`, `2massj`, `2massh`, `2massks`, `gaia::gbp`, `gaia::g`, `gaia::grp`, `gaia::grvs`, `tess`, `galex::fuv`, `galex::nuv`, `gotob`, `gotog`, `gotol`, `gotor`, `skymapperu`, `skymapperg`, `skymapperr`, `skymapperi`, `skymapperz`, `ogle4::v`, `ogle4::i`, `moa2::v`, `moa2::r`, `moa2::i`, `moa::blue`, `moa::red`, `ztf::g`, `ztf::r`, `ztf::i`, `megacam6::g`, `megacam6::r`, `megacam6::i`, `megacam6::i2`, `megacam6::z`, `hsc::g`, `hsc::r`, `hsc::r2`, `hsc::i`, `hsc::i2`, `hsc::z`, `hsc::y`, `swiftxrt`, `nicerxti`, `epwxt`, `epfxt`, `svommxt`, `svomeclairs`, `svomgrm`, `svomvtb`, `svomvtr`, `radio-0.34GHz`, `radio-1.4GHz`, `radio-3GHz`, `radio-6GHz`, `radio-10GHz`, `radio-15GHz`, `radio-22GHz`, `radio-33GHz`, `radio-45GHz`, `radio-93GHz`, `radio-95GHz`, `swiftbat`, `fermigbm`, `fermilat`, `konus`, `integralacs`, `integralibis`, `integraljemx`, `caletcgbm`, `nustar`, `maxigsc`, `sma-230GHz`, `sma-345GHz`, `sma-400GHz`, `argusbeta`, `argusrho`, `askap-855MHz`, `askap-887MHz`, `askap-943MHz`, `askap-1367MHz`, `askap-1655MHz`, `irac-3.6um`, `irac-4.5um`, `irac-5.8um`, `irac-8.0um`, `mips-24um`, `mips-70um`, `mips-160um`, `pacs-70um`, `pacs-100um`, `pacs-160um`, `spire-250um`, `spire-350um`, `spire-500um`, `alma-band1`, `alma-band3`, `alma-band4`, `alma-band5`, `alma-band6`, `alma-band7`, `alma-band8`, `alma-band9`, `alma-band10` */
-            filter: string | string[];
+            /** @description The bandpass of the observation(s). Can be given as a scalar or a 1D list. If a scalar, will be broadcast to all values given as lists. Null values only allowed with `frequency_ghz`, which then selects the closest radio band of the instrument. Allowed values: `bessellux`, `bessellb`, `bessellv`, `bessellr`, `besselli`, `standard::u`, `standard::b`, `standard::v`, `standard::r`, `standard::i`, `desu`, `desg`, `desr`, `desi`, `desz`, `desy`, `sdssu`, `sdssg`, `sdssr`, `sdssi`, `sdssz`, `f435w`, `f475w`, `f555w`, `f606w`, `f625w`, `f775w`, `f850lp`, `nicf110w`, `nicf160w`, `f098m`, `f105w`, `f110w`, `f125w`, `f127m`, `f139m`, `f140w`, `f153m`, `f160w`, `f218w`, `f225w`, `f275w`, `f300x`, `f336w`, `f350lp`, `f390w`, `f689m`, `f763m`, `f845m`, `f438w`, `uvf475w`, `uvf555w`, `uvf606w`, `uvf625w`, `uvf775w`, `uvf814w`, `uvf850lp`, `kepler`, `cspb`, `csphs`, `csphd`, `cspjs`, `cspjd`, `cspv3009`, `cspv3014`, `cspv9844`, `cspys`, `cspyd`, `cspg`, `cspi`, `cspk`, `cspr`, `cspu`, `f070w`, `f090w`, `f115w`, `f150w`, `f200w`, `f277w`, `f356w`, `f444w`, `f140m`, `f162m`, `f182m`, `f210m`, `f250m`, `f300m`, `f335m`, `f360m`, `f410m`, `f430m`, `f460m`, `f480m`, `f560w`, `f770w`, `f1000w`, `f1130w`, `f1280w`, `f1500w`, `f1800w`, `f2100w`, `f2550w`, `f1065c`, `f1140c`, `f1550c`, `f2300c`, `lsstu`, `lsstg`, `lsstr`, `lssti`, `lsstz`, `lssty`, `keplercam::us`, `keplercam::b`, `keplercam::v`, `keplercam::r`, `keplercam::i`, `4shooter2::us`, `4shooter2::b`, `4shooter2::v`, `4shooter2::r`, `4shooter2::i`, `f062`, `f087`, `f106`, `f129`, `f158`, `f184`, `f213`, `f146`, `euclidvis`, `euclidy`, `euclidj`, `euclidh`, `ztfg`, `ztfr`, `ztfi`, `uvot::b`, `uvot::u`, `uvot::uvm2`, `uvot::uvw1`, `uvot::uvw2`, `uvot::v`, `uvot::white`, `ps1::open`, `ps1::g`, `ps1::r`, `ps1::i`, `ps1::z`, `ps1::y`, `ps1::w`, `atlasc`, `atlaso`, `2massj`, `2massh`, `2massks`, `gaia::gbp`, `gaia::g`, `gaia::grp`, `gaia::grvs`, `tess`, `galex::fuv`, `galex::nuv`, `gotob`, `gotog`, `gotol`, `gotor`, `skymapperu`, `skymapperg`, `skymapperr`, `skymapperi`, `skymapperz`, `ogle4::v`, `ogle4::i`, `moa2::v`, `moa2::r`, `moa2::i`, `moa::blue`, `moa::red`, `ztf::g`, `ztf::r`, `ztf::i`, `megacam6::g`, `megacam6::r`, `megacam6::i`, `megacam6::i2`, `megacam6::z`, `hsc::g`, `hsc::r`, `hsc::r2`, `hsc::i`, `hsc::i2`, `hsc::z`, `hsc::y`, `swiftxrt`, `nicerxti`, `epwxt`, `epfxt`, `svommxt`, `svomeclairs`, `svomgrm`, `svomvtb`, `svomvtr`, `radio-0.34GHz`, `radio-1.4GHz`, `radio-3GHz`, `radio-6GHz`, `radio-10GHz`, `radio-15GHz`, `radio-22GHz`, `radio-33GHz`, `radio-45GHz`, `radio-93GHz`, `radio-95GHz`, `swiftbat`, `fermigbm`, `fermilat`, `konus`, `integralacs`, `integralibis`, `integraljemx`, `caletcgbm`, `nustar`, `maxigsc`, `sma-230GHz`, `sma-345GHz`, `sma-400GHz`, `argusbeta`, `argusrho`, `askap-855MHz`, `askap-887MHz`, `askap-943MHz`, `askap-1367MHz`, `askap-1655MHz`, `irac-3.6um`, `irac-4.5um`, `irac-5.8um`, `irac-8.0um`, `mips-24um`, `mips-70um`, `mips-160um`, `pacs-70um`, `pacs-100um`, `pacs-160um`, `spire-250um`, `spire-350um`, `spire-500um`, `alma-band1`, `alma-band3`, `alma-band4`, `alma-band5`, `alma-band6`, `alma-band7`, `alma-band8`, `alma-band9`, `alma-band10` */
+            filter?: string | string[];
+            /**
+             * @description Central frequency of a radio observation [GHz], stored in `altdata`. Can be given as a scalar or a 1D list. If a scalar, will be broadcast to all values given as lists. Null values allowed.
+             * @default null
+             */
+            frequency_ghz: unknown;
+            /**
+             * @description Bandwidth of a radio observation [GHz], stored in `altdata`. Needs `frequency_ghz`. Can be given as a scalar or a 1D list. If a scalar, will be broadcast to all values given as lists. Null values allowed.
+             * @default null
+             */
+            bandwidth_ghz: unknown;
             /** @description ID of the `Obj`(s) to which the photometry will be attached. Can be given as a scalar or a 1D list. If a scalar, will be broadcast to all values given as lists. Null values are not allowed. */
             obj_id: string | string[];
             /** @description ID of the `Instrument`(s) with which the photometry was acquired. Can be given as a scalar or a 1D list. If a scalar, will be broadcast to all values given as lists. Null values are not allowed. */
@@ -43052,8 +43164,18 @@ export interface components {
         PhotMagFlexible: {
             /** @description MJD of the observation(s). Can be a given as a scalar or a 1D list. If a scalar, will be broadcast to all values given as lists. Null values not allowed. */
             mjd: number | number[];
-            /** @description The bandpass of the observation(s). Can be given as a scalar or a 1D list. If a scalar, will be broadcast to all values given as lists. Null values not allowed. Allowed values: `bessellux`, `bessellb`, `bessellv`, `bessellr`, `besselli`, `standard::u`, `standard::b`, `standard::v`, `standard::r`, `standard::i`, `desu`, `desg`, `desr`, `desi`, `desz`, `desy`, `sdssu`, `sdssg`, `sdssr`, `sdssi`, `sdssz`, `f435w`, `f475w`, `f555w`, `f606w`, `f625w`, `f775w`, `f850lp`, `nicf110w`, `nicf160w`, `f098m`, `f105w`, `f110w`, `f125w`, `f127m`, `f139m`, `f140w`, `f153m`, `f160w`, `f218w`, `f225w`, `f275w`, `f300x`, `f336w`, `f350lp`, `f390w`, `f689m`, `f763m`, `f845m`, `f438w`, `uvf475w`, `uvf555w`, `uvf606w`, `uvf625w`, `uvf775w`, `uvf814w`, `uvf850lp`, `kepler`, `cspb`, `csphs`, `csphd`, `cspjs`, `cspjd`, `cspv3009`, `cspv3014`, `cspv9844`, `cspys`, `cspyd`, `cspg`, `cspi`, `cspk`, `cspr`, `cspu`, `f070w`, `f090w`, `f115w`, `f150w`, `f200w`, `f277w`, `f356w`, `f444w`, `f140m`, `f162m`, `f182m`, `f210m`, `f250m`, `f300m`, `f335m`, `f360m`, `f410m`, `f430m`, `f460m`, `f480m`, `f560w`, `f770w`, `f1000w`, `f1130w`, `f1280w`, `f1500w`, `f1800w`, `f2100w`, `f2550w`, `f1065c`, `f1140c`, `f1550c`, `f2300c`, `lsstu`, `lsstg`, `lsstr`, `lssti`, `lsstz`, `lssty`, `keplercam::us`, `keplercam::b`, `keplercam::v`, `keplercam::r`, `keplercam::i`, `4shooter2::us`, `4shooter2::b`, `4shooter2::v`, `4shooter2::r`, `4shooter2::i`, `f062`, `f087`, `f106`, `f129`, `f158`, `f184`, `f213`, `f146`, `euclidvis`, `euclidy`, `euclidj`, `euclidh`, `ztfg`, `ztfr`, `ztfi`, `uvot::b`, `uvot::u`, `uvot::uvm2`, `uvot::uvw1`, `uvot::uvw2`, `uvot::v`, `uvot::white`, `ps1::open`, `ps1::g`, `ps1::r`, `ps1::i`, `ps1::z`, `ps1::y`, `ps1::w`, `atlasc`, `atlaso`, `2massj`, `2massh`, `2massks`, `gaia::gbp`, `gaia::g`, `gaia::grp`, `gaia::grvs`, `tess`, `galex::fuv`, `galex::nuv`, `gotob`, `gotog`, `gotol`, `gotor`, `skymapperu`, `skymapperg`, `skymapperr`, `skymapperi`, `skymapperz`, `ogle4::v`, `ogle4::i`, `moa2::v`, `moa2::r`, `moa2::i`, `moa::blue`, `moa::red`, `ztf::g`, `ztf::r`, `ztf::i`, `megacam6::g`, `megacam6::r`, `megacam6::i`, `megacam6::i2`, `megacam6::z`, `hsc::g`, `hsc::r`, `hsc::r2`, `hsc::i`, `hsc::i2`, `hsc::z`, `hsc::y`, `swiftxrt`, `nicerxti`, `epwxt`, `epfxt`, `svommxt`, `svomeclairs`, `svomgrm`, `svomvtb`, `svomvtr`, `radio-0.34GHz`, `radio-1.4GHz`, `radio-3GHz`, `radio-6GHz`, `radio-10GHz`, `radio-15GHz`, `radio-22GHz`, `radio-33GHz`, `radio-45GHz`, `radio-93GHz`, `radio-95GHz`, `swiftbat`, `fermigbm`, `fermilat`, `konus`, `integralacs`, `integralibis`, `integraljemx`, `caletcgbm`, `nustar`, `maxigsc`, `sma-230GHz`, `sma-345GHz`, `sma-400GHz`, `argusbeta`, `argusrho`, `askap-855MHz`, `askap-887MHz`, `askap-943MHz`, `askap-1367MHz`, `askap-1655MHz`, `irac-3.6um`, `irac-4.5um`, `irac-5.8um`, `irac-8.0um`, `mips-24um`, `mips-70um`, `mips-160um`, `pacs-70um`, `pacs-100um`, `pacs-160um`, `spire-250um`, `spire-350um`, `spire-500um`, `alma-band1`, `alma-band3`, `alma-band4`, `alma-band5`, `alma-band6`, `alma-band7`, `alma-band8`, `alma-band9`, `alma-band10` */
-            filter: string | string[];
+            /** @description The bandpass of the observation(s). Can be given as a scalar or a 1D list. If a scalar, will be broadcast to all values given as lists. Null values only allowed with `frequency_ghz`, which then selects the closest radio band of the instrument. Allowed values: `bessellux`, `bessellb`, `bessellv`, `bessellr`, `besselli`, `standard::u`, `standard::b`, `standard::v`, `standard::r`, `standard::i`, `desu`, `desg`, `desr`, `desi`, `desz`, `desy`, `sdssu`, `sdssg`, `sdssr`, `sdssi`, `sdssz`, `f435w`, `f475w`, `f555w`, `f606w`, `f625w`, `f775w`, `f850lp`, `nicf110w`, `nicf160w`, `f098m`, `f105w`, `f110w`, `f125w`, `f127m`, `f139m`, `f140w`, `f153m`, `f160w`, `f218w`, `f225w`, `f275w`, `f300x`, `f336w`, `f350lp`, `f390w`, `f689m`, `f763m`, `f845m`, `f438w`, `uvf475w`, `uvf555w`, `uvf606w`, `uvf625w`, `uvf775w`, `uvf814w`, `uvf850lp`, `kepler`, `cspb`, `csphs`, `csphd`, `cspjs`, `cspjd`, `cspv3009`, `cspv3014`, `cspv9844`, `cspys`, `cspyd`, `cspg`, `cspi`, `cspk`, `cspr`, `cspu`, `f070w`, `f090w`, `f115w`, `f150w`, `f200w`, `f277w`, `f356w`, `f444w`, `f140m`, `f162m`, `f182m`, `f210m`, `f250m`, `f300m`, `f335m`, `f360m`, `f410m`, `f430m`, `f460m`, `f480m`, `f560w`, `f770w`, `f1000w`, `f1130w`, `f1280w`, `f1500w`, `f1800w`, `f2100w`, `f2550w`, `f1065c`, `f1140c`, `f1550c`, `f2300c`, `lsstu`, `lsstg`, `lsstr`, `lssti`, `lsstz`, `lssty`, `keplercam::us`, `keplercam::b`, `keplercam::v`, `keplercam::r`, `keplercam::i`, `4shooter2::us`, `4shooter2::b`, `4shooter2::v`, `4shooter2::r`, `4shooter2::i`, `f062`, `f087`, `f106`, `f129`, `f158`, `f184`, `f213`, `f146`, `euclidvis`, `euclidy`, `euclidj`, `euclidh`, `ztfg`, `ztfr`, `ztfi`, `uvot::b`, `uvot::u`, `uvot::uvm2`, `uvot::uvw1`, `uvot::uvw2`, `uvot::v`, `uvot::white`, `ps1::open`, `ps1::g`, `ps1::r`, `ps1::i`, `ps1::z`, `ps1::y`, `ps1::w`, `atlasc`, `atlaso`, `2massj`, `2massh`, `2massks`, `gaia::gbp`, `gaia::g`, `gaia::grp`, `gaia::grvs`, `tess`, `galex::fuv`, `galex::nuv`, `gotob`, `gotog`, `gotol`, `gotor`, `skymapperu`, `skymapperg`, `skymapperr`, `skymapperi`, `skymapperz`, `ogle4::v`, `ogle4::i`, `moa2::v`, `moa2::r`, `moa2::i`, `moa::blue`, `moa::red`, `ztf::g`, `ztf::r`, `ztf::i`, `megacam6::g`, `megacam6::r`, `megacam6::i`, `megacam6::i2`, `megacam6::z`, `hsc::g`, `hsc::r`, `hsc::r2`, `hsc::i`, `hsc::i2`, `hsc::z`, `hsc::y`, `swiftxrt`, `nicerxti`, `epwxt`, `epfxt`, `svommxt`, `svomeclairs`, `svomgrm`, `svomvtb`, `svomvtr`, `radio-0.34GHz`, `radio-1.4GHz`, `radio-3GHz`, `radio-6GHz`, `radio-10GHz`, `radio-15GHz`, `radio-22GHz`, `radio-33GHz`, `radio-45GHz`, `radio-93GHz`, `radio-95GHz`, `swiftbat`, `fermigbm`, `fermilat`, `konus`, `integralacs`, `integralibis`, `integraljemx`, `caletcgbm`, `nustar`, `maxigsc`, `sma-230GHz`, `sma-345GHz`, `sma-400GHz`, `argusbeta`, `argusrho`, `askap-855MHz`, `askap-887MHz`, `askap-943MHz`, `askap-1367MHz`, `askap-1655MHz`, `irac-3.6um`, `irac-4.5um`, `irac-5.8um`, `irac-8.0um`, `mips-24um`, `mips-70um`, `mips-160um`, `pacs-70um`, `pacs-100um`, `pacs-160um`, `spire-250um`, `spire-350um`, `spire-500um`, `alma-band1`, `alma-band3`, `alma-band4`, `alma-band5`, `alma-band6`, `alma-band7`, `alma-band8`, `alma-band9`, `alma-band10` */
+            filter?: string | string[];
+            /**
+             * @description Central frequency of a radio observation [GHz], stored in `altdata`. Can be given as a scalar or a 1D list. If a scalar, will be broadcast to all values given as lists. Null values allowed.
+             * @default null
+             */
+            frequency_ghz: unknown;
+            /**
+             * @description Bandwidth of a radio observation [GHz], stored in `altdata`. Needs `frequency_ghz`. Can be given as a scalar or a 1D list. If a scalar, will be broadcast to all values given as lists. Null values allowed.
+             * @default null
+             */
+            bandwidth_ghz: unknown;
             /** @description ID of the `Obj`(s) to which the photometry will be attached. Can be given as a scalar or a 1D list. If a scalar, will be broadcast to all values given as lists. Null values are not allowed. */
             obj_id: string | string[];
             /** @description ID of the `Instrument`(s) with which the photometry was acquired. Can be given as a scalar or a 1D list. If a scalar, will be broadcast to all values given as lists. Null values are not allowed. */
@@ -45023,7 +45145,79 @@ export interface components {
             message?: string;
             data?: components["schemas"]["RoleNoID"][];
         };
+        RomanPointing: {
+            /** @description MAST obs_id of the L2 exposure. */
+            obs_id: string;
+            /** @description Roman program. */
+            program?: number | null;
+            /** @description Optical element: F062, F087, F106, F129, F146, F158, F184, F213, PRISM or GRISM. */
+            element: string;
+            /** @description WFI01 to WFI18. */
+            detector?: string | null;
+            /** @description Start MJD. */
+            t_min: number;
+            /** @description Exposure time [s]. */
+            t_exptime: number;
+            /** @description Footprint centre RA [deg]. */
+            s_ra: number;
+            /** @description Footprint centre Dec [deg]. */
+            s_dec: number;
+            /** @description Footprint corners as [[ra, dec], ...] [deg]. */
+            vertices: {
+                [key: string]: unknown;
+            };
+            /** @description Unique object identifier. */
+            id?: number;
+        };
+        SingleRomanPointing: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["RomanPointing"];
+        };
+        ArrayOfRomanPointings: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["RomanPointing"][];
+        };
+        RomanPointingNoID: {
+            /** @description MAST obs_id of the L2 exposure. */
+            obs_id: string;
+            /** @description Roman program. */
+            program?: number | null;
+            /** @description Optical element: F062, F087, F106, F129, F146, F158, F184, F213, PRISM or GRISM. */
+            element: string;
+            /** @description WFI01 to WFI18. */
+            detector?: string | null;
+            /** @description Start MJD. */
+            t_min: number;
+            /** @description Exposure time [s]. */
+            t_exptime: number;
+            /** @description Footprint centre RA [deg]. */
+            s_ra: number;
+            /** @description Footprint centre Dec [deg]. */
+            s_dec: number;
+            /** @description Footprint corners as [[ra, dec], ...] [deg]. */
+            vertices: {
+                [key: string]: unknown;
+            };
+        };
+        SingleRomanPointingNoID: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["RomanPointingNoID"];
+        };
+        ArrayOfRomanPointingNoIDs: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["RomanPointingNoID"][];
+        };
         RomanSlitlessExposure: {
+            /** @description The source the exposure covers. */
+            readonly obj?: components["schemas"]["Obj"];
             /** @description MAST obs_id of the L2 exposure. */
             obs_id: string;
             obj_id: string;
@@ -45054,6 +45248,8 @@ export interface components {
             data?: components["schemas"]["RomanSlitlessExposure"][];
         };
         RomanSlitlessExposureNoID: {
+            /** @description The source the exposure covers. */
+            readonly obj?: components["schemas"]["Obj"];
             /** @description MAST obs_id of the L2 exposure. */
             obs_id: string;
             obj_id: string;
@@ -50047,12 +50243,6 @@ export interface components {
              */
             redshift_type: "spectroscopic" | "photometric" | null;
             /**
-             * Redshift History
-             * @description Record of who set which redshift values and when.
-             * @default null
-             */
-            redshift_history: unknown;
-            /**
              * Host Id
              * @description The ID of the Galaxy to which this Obj is associated.
              * @default null
@@ -50064,12 +50254,6 @@ export interface components {
              * @default null
              */
             summary: string | null;
-            /**
-             * Summary History
-             * @description Record of the summaries generated and written about this obj
-             * @default null
-             */
-            summary_history: unknown;
             /**
              * Altdata
              * @description Misc. alternative metadata stored in JSON format, e.g. `{'gaia': {'info': {'Teff': 5780}}}`
@@ -52285,6 +52469,17 @@ export interface components {
              * @constant
              */
             trigger_type: "gw";
+            /**
+             * Mode
+             * @default production
+             * @enum {string}
+             */
+            mode: "production" | "rehearsal";
+            /**
+             * Dry Run
+             * @default null
+             */
+            dry_run: boolean | null;
             criteria?: components["schemas"]["GwTriggerCriteria"];
             /** Broker Filter Ids */
             broker_filter_ids?: number[];
@@ -52297,7 +52492,7 @@ export interface components {
              * Action
              * @enum {string}
              */
-            action: "approve" | "stop" | "confirm_execution";
+            action: "approve" | "stop" | "confirm_execution" | "simulate_execution";
             /**
              * Step
              * @default null
@@ -52305,6 +52500,12 @@ export interface components {
             step: string | null;
             /** Observation Ids */
             observation_ids?: number[];
+            /**
+             * Outcome
+             * @default observed
+             * @enum {string}
+             */
+            outcome: "observed" | "failed";
         };
         /**
          * GcnAssociationRuleBody
@@ -54743,10 +54944,22 @@ export interface components {
             instrument_id: (number | string | ((number | string) | null)[]) | null;
             /**
              * Filter
-             * @description The bandpass of the observation(s). Can be given as a scalar or a 1D list. If a scalar, will be broadcast to all values given as lists. Null values not allowed.
+             * @description The bandpass of the observation(s). Can be given as a scalar or a 1D list. If a scalar, will be broadcast to all values given as lists. Null values only allowed with `frequency_ghz`, which then selects the closest radio band of the instrument.
              * @default null
              */
             filter: (string | (string | null)[]) | null;
+            /**
+             * Frequency Ghz
+             * @description Central frequency of a radio observation [GHz], stored in `altdata`. Can be given as a scalar or a 1D list. Null values allowed.
+             * @default null
+             */
+            frequency_ghz: (number | (number | null)[]) | null;
+            /**
+             * Bandwidth Ghz
+             * @description Bandwidth of a radio observation [GHz], stored in `altdata`. Needs `frequency_ghz`. Can be given as a scalar or a 1D list. Null values allowed.
+             * @default null
+             */
+            bandwidth_ghz: (number | (number | null)[]) | null;
             /**
              * Magsys
              * @description The magnitude system to which the flux/mag, error, and zeropoint are tied. Can be given as a scalar or a 1D list. If a scalar, will be broadcast to all values given as lists. Null values not allowed.
@@ -54935,10 +55148,22 @@ export interface components {
             instrument_id: (number | string | ((number | string) | null)[]) | null;
             /**
              * Filter
-             * @description The bandpass of the observation(s). Can be given as a scalar or a 1D list. If a scalar, will be broadcast to all values given as lists. Null values not allowed.
+             * @description The bandpass of the observation(s). Can be given as a scalar or a 1D list. If a scalar, will be broadcast to all values given as lists. Null values only allowed with `frequency_ghz`, which then selects the closest radio band of the instrument.
              * @default null
              */
             filter: (string | (string | null)[]) | null;
+            /**
+             * Frequency Ghz
+             * @description Central frequency of a radio observation [GHz], stored in `altdata`. Can be given as a scalar or a 1D list. Null values allowed.
+             * @default null
+             */
+            frequency_ghz: (number | (number | null)[]) | null;
+            /**
+             * Bandwidth Ghz
+             * @description Bandwidth of a radio observation [GHz], stored in `altdata`. Needs `frequency_ghz`. Can be given as a scalar or a 1D list. Null values allowed.
+             * @default null
+             */
+            bandwidth_ghz: (number | (number | null)[]) | null;
             /**
              * Magsys
              * @description The magnitude system to which the flux/mag, error, and zeropoint are tied. Can be given as a scalar or a 1D list. If a scalar, will be broadcast to all values given as lists. Null values not allowed.
@@ -57176,12 +57401,6 @@ export interface components {
              */
             redshift_type: "spectroscopic" | "photometric" | null;
             /**
-             * Redshift History
-             * @description Record of who set which redshift values and when.
-             * @default null
-             */
-            redshift_history: unknown;
-            /**
              * Host Id
              * @description The ID of the Galaxy to which this Obj is associated.
              * @default null
@@ -57193,12 +57412,6 @@ export interface components {
              * @default null
              */
             summary: string | null;
-            /**
-             * Summary History
-             * @description Record of the summaries generated and written about this obj
-             * @default null
-             */
-            summary_history: unknown;
             /**
              * Altdata
              * @description Misc. alternative metadata stored in JSON format, e.g. `{'gaia': {'info': {'Teff': 5780}}}`
@@ -57402,12 +57615,6 @@ export interface components {
              */
             redshift_type: "spectroscopic" | "photometric" | null;
             /**
-             * Redshift History
-             * @description Record of who set which redshift values and when.
-             * @default null
-             */
-            redshift_history: unknown;
-            /**
              * Host Id
              * @description The ID of the Galaxy to which this Obj is associated.
              * @default null
@@ -57419,12 +57626,6 @@ export interface components {
              * @default null
              */
             summary: string | null;
-            /**
-             * Summary History
-             * @description Record of the summaries generated and written about this obj
-             * @default null
-             */
-            summary_history: unknown;
             /**
              * Altdata
              * @description Misc. alternative metadata stored in JSON format, e.g. `{'gaia': {'info': {'Teff': 5780}}}`

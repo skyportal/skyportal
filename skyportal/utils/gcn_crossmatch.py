@@ -2093,6 +2093,22 @@ def first_point_window_stages(event_jd, window):
 FORCED_PHOT_SNR = 3.0
 
 
+def forced_detections(*jd_cuts):
+    """Expression for an alert's forced-photometry detections passing jd_cuts."""
+    return {
+        "$filter": {
+            "input": {"$ifNull": ["$fp_hists", []]},
+            "cond": {
+                "$and": [
+                    {"$eq": ["$$this.isdiffpos", True]},
+                    {"$gte": [{"$ifNull": ["$$this.snr_psf", 0]}, FORCED_PHOT_SNR]},
+                    *jd_cuts,
+                ]
+            },
+        }
+    }
+
+
 def detection_count_stages(event_jd, min_detections):
     """Require enough epochs that could belong to a counterpart.
 
@@ -2107,6 +2123,7 @@ def detection_count_stages(event_jd, min_detections):
     """
     if not min_detections:
         return []
+    since_event = {"$gte": ["$$this.jd", float(event_jd)]}
     return [
         {
             "$match": {
@@ -2115,40 +2132,7 @@ def detection_count_stages(event_jd, min_detections):
                         {"$gte": ["$candidate.ndethist", int(min_detections)]},
                         {
                             "$gte": [
-                                {
-                                    "$size": {
-                                        "$filter": {
-                                            "input": {"$ifNull": ["$fp_hists", []]},
-                                            "cond": {
-                                                "$and": [
-                                                    {
-                                                        "$eq": [
-                                                            "$$this.isdiffpos",
-                                                            True,
-                                                        ]
-                                                    },
-                                                    {
-                                                        "$gte": [
-                                                            {
-                                                                "$ifNull": [
-                                                                    "$$this.snr_psf",
-                                                                    0,
-                                                                ]
-                                                            },
-                                                            FORCED_PHOT_SNR,
-                                                        ]
-                                                    },
-                                                    {
-                                                        "$gte": [
-                                                            "$$this.jd",
-                                                            float(event_jd),
-                                                        ]
-                                                    },
-                                                ]
-                                            },
-                                        }
-                                    }
-                                },
+                                {"$size": forced_detections(since_event)},
                                 int(min_detections),
                             ]
                         },
@@ -2280,6 +2264,7 @@ def with_event_region(session, user, params):
     the same region the crossmatch sends.
 
     `credible_level` is a percentage and defaults to the crossmatch's own.
+    `event_region` in the result says which localization the region came from.
     """
     from skyportal.utils.crossmatch import localization_moc, moc_ascii
 
@@ -2313,4 +2298,9 @@ def with_event_region(session, user, params):
     if moc is None:
         raise ValueError(f"Event {dateobs} has a localization with no skymap.")
     params["moc_ascii"] = moc_ascii(moc)
+    params["event_region"] = {
+        "localization_id": localization.id,
+        "localization_name": localization.localization_name,
+        "credible_level": level,
+    }
     return params

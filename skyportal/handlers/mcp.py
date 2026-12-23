@@ -48,7 +48,7 @@ from ..utils.app import app_worker_urls, get_app_base_url
 from ..utils.broker_alerts import summarize_alerts
 from ..utils.gcn_circulars import compute_localization_offset
 from ..utils.paper_corner import valency_search_enabled
-from ..utils.photometry import is_forced_photometry
+from ..utils.photometry import TOO_FEW_DETECTIONS, is_forced_photometry
 from ..utils.publication_review import filter_records_as_of, parse_as_of_cutoff
 from .api.roles import ADMIN_ACL_IDS
 from .base import BaseHandler
@@ -1071,7 +1071,7 @@ async def analyze_light_curve(handler, args):
         else:
             bands[name] = band
     if not bands:
-        raise ToolError(f"Fewer than two detections in any requested band for {obj_id}")
+        raise ToolError(f"{TOO_FEW_DETECTIONS} in any requested band for {obj_id}")
     return {
         "obj_id": obj_id,
         "magsys": magsys,
@@ -1386,6 +1386,64 @@ async def get_tns_submissions(handler, args):
 async def get_tns_classification_reports(handler, args):
     return await handler.api(
         "GET", "/api/sharing_service/tns_classifications", query=args
+    )
+
+
+@tool(
+    "get_roman_coverage",
+    "Which Roman WFI L2 exposures at MAST cover a source, read from the "
+    "footprints SkyPortal stores (MAST is not queried). Per element (imaging "
+    "filters F062, F087, F106, F129, F146, F158, F184, F213; PRISM and GRISM "
+    "slitless) it gives the exposure count, MJD range, visits (exposures over a "
+    "day apart split), detectors, and the newest exposures with their MAST "
+    "download URLs. Covered means only that the exposure's detector footprint "
+    "holds the source position, not that a spectrum or a detection will come "
+    "out: a prism or grism trace can fall off the detector edge, and imaging "
+    "near an edge or from a defocused visit (programs 1031-1037 include focus "
+    "sweeps) may be unusable. Exposures with a known bad WCS are listed under "
+    "excluded. done.slitless.exposures is what the Roman slitless service did "
+    "with each prism/grism exposure of the source (posted with its spectrum_id, "
+    "refused or failed with the reason); done.imaging.photometry is the source's "
+    "Roman photometry per filter, with how many points are forced. "
+    "pointings.latest_mjd null means this instance stores no Roman pointings, "
+    "which says nothing about coverage. Call this before offering a "
+    "ROMAN_SLITLESS_OSG run: without PRISM or GRISM coverage the run fails, and "
+    "the spectra of exposures already posted are on the source page. For "
+    "difference imaging, before=T lists template frames and after=T science "
+    "frames.",
+    {
+        "obj_id": _prop("string", "Source ID."),
+        "elements": _scalar_or_list(
+            "string",
+            "Elements to report: F062, F087, F106, F129, F146, F158, F184, "
+            "F213, PRISM, GRISM, or imaging, slitless or all (the default).",
+        ),
+        "start_mjd": _prop("number", "Only exposures at or after this MJD."),
+        "end_mjd": _prop("number", "Only exposures at or before this MJD."),
+        "before": _prop("number", "Only exposures before this MJD (templates)."),
+        "after": _prop("number", "Only exposures after this MJD (science)."),
+        "max_exposures_per_element": _prop(
+            "integer",
+            "Newest exposures listed per element (default 10); counts and "
+            "visits cover them all.",
+            minimum=0,
+        ),
+    },
+    required=("obj_id",),
+)
+async def get_roman_coverage(handler, args):
+    query = {
+        "elements": args.get("elements"),
+        "startMJD": args.get("start_mjd"),
+        "endMJD": args.get("end_mjd"),
+        "before": args.get("before"),
+        "after": args.get("after"),
+        "maxExposuresPerElement": args.get("max_exposures_per_element", 10),
+    }
+    return await handler.api(
+        "GET",
+        f"/api/sources/{quote(args['obj_id'], safe='+')}/roman_coverage",
+        query=query,
     )
 
 
@@ -2640,6 +2698,12 @@ async def get_counterpart_search_defaults(handler, args):
             "The cuts remove bogus subtractions, known solar-system objects "
             "and point sources; loosening them raises recovery and the "
             "candidate count together, which is the trade worth measuring.",
+            "Do not set an object aside for having a single alert. Preview with "
+            "sort_by and no $project of your own: one with "
+            "forced_detections_since_event above 0 was detected more than once "
+            "after the trigger, so review it like an object with several alerts. "
+            "forced_detections_before_event above 0 suggests the position was "
+            "already active.",
         ],
     }
 
@@ -2751,33 +2815,131 @@ async def attach_filter_to_broker(handler, args):
     )
 
 
+DETAILED_VERSIONS = 10
+SHOWN_ACTIVATIONS = 3
+BUILDER_KINDS = ("variables", "listVariables", "switchCases", "blocks")
+
+
+def _custom_blocks(node):
+    if isinstance(node, dict):
+        if node.get("customBlockName"):
+            yield node
+        node = list(node.values())
+    if isinstance(node, list):
+        for item in node:
+            yield from _custom_blocks(item)
+
+
+def _builder_definitions(record, fid):
+    """What a version's author named in the filter builder: {kind: {name: definition}}."""
+    tree = next(
+        (
+            version.get("version")
+            for version in record.get("filters") or []
+            if isinstance(version, dict) and version.get("fid") == fid
+        ),
+        None,
+    )
+    if not isinstance(tree, dict):
+        return {}
+    saved = {
+        **(tree.get("variables") or {}),
+        "blocks": [
+            {"name": block["customBlockName"], **block}
+            for block in _custom_blocks(tree.get("filters"))
+        ],
+    }
+    return {
+        kind: {definition["name"]: definition for definition in saved[kind]}
+        for kind in BUILDER_KINDS
+        if saved.get(kind)
+    }
+
+
+async def _builder_definition(handler, broker_id, record, fid, name):
+    definitions = _builder_definitions(record, fid)
+    for kind, named in definitions.items():
+        if name in named:
+            return {"fid": fid, "kind": kind, "definition": named[name]}
+    for kind in BUILDER_KINDS:
+        shared = await handler.api(
+            "GET",
+            f"/api/brokers/{broker_id}/filter_modules/{quote(name, safe='')}",
+            query={"elements": kind},
+        )
+        if (shared or {}).get(kind):
+            return {
+                "kind": kind,
+                "definition": shared[kind],
+                "note": f"Version {fid} did not save its own copy of {name}: this is "
+                "the shared definition as it is now.",
+            }
+    raise ToolError(f"The filter builder has nothing named {name}.")
+
+
+def _version_history(record, boom):
+    """The versions newest first, the recent ones with their author's comment and
+    the broker's verdict, and the dates of the older ones by fid."""
+    notes, verdicts = boom.get("versions") or {}, boom.get("validations") or {}
+    active = record.get("active_fid")
+    recent, older = [], {}
+    for version in reversed(record["fv"]):
+        fid = version.get("fid")
+        if len(recent) >= DETAILED_VERSIONS and fid != active:
+            older[fid] = version.get("created_at")
+            continue
+        row = {**version, **(notes.get(fid) or {}), "validation": verdicts.get(fid)}
+        if fid != active:
+            row.pop("pipeline", None)
+        recent.append({key: value for key, value in row.items() if value is not None})
+    return recent, older
+
+
 @tool(
     "get_broker_filter",
-    "Retrieve a broker filter: its versions (fid, changelog), the pipeline of "
-    "the active one, and its auto-save settings. Compare an older version with "
-    "diff_broker_filter_versions. Omit filter_id to list the broker's filters.",
+    "Retrieve a broker filter: its versions, newest first, each with its author, "
+    "comment and validation (whether the broker passed it, and the message that "
+    "says why not), the pipeline of the active one, its last activations and its "
+    "auto-save settings. Read a version's validation before explaining why it "
+    "failed. older_versions gives only dates, by fid. Compare two versions with "
+    "diff_broker_filter_versions. builder_names lists the variables and blocks "
+    "the filter's author defined in the filter builder, which get_alert_schema "
+    "does not know: pass builder_name to read one definition instead of the "
+    "filter. Omit filter_id to list the broker's filters.",
     {
         "broker_id": _prop("integer", "Broker ID."),
         "filter_id": _prop("integer", "Filter ID. Omit to list every filter."),
+        "builder_name": _prop(
+            "string",
+            "Variable or block of the filter builder to read. Needs filter_id.",
+        ),
+        "fid": _prop(
+            "string", "Version to read builder_name in (default: the active one)."
+        ),
     },
     required=("broker_id",),
 )
 async def get_broker_filter(handler, args):
     broker_id = args.pop("broker_id")
     filter_id = args.pop("filter_id", None)
+    builder_name = args.pop("builder_name", None)
+    fid = args.pop("fid", None)
+    if builder_name and filter_id is None:
+        raise ToolError("builder_name needs filter_id.")
     path = f"/api/brokers/{broker_id}/filters"
     if filter_id is not None:
         path += f"/{filter_id}"
     record = await handler.api("GET", path, query=args)
     if filter_id is not None and isinstance(record, dict):
-        # Every pipeline at once outgrows the result budget, which then drops them all.
         active = record.get("active_fid")
-        fids = []
-        for version in record.get("fv") or []:
-            if isinstance(version, dict):
-                fids.append(version.get("fid"))
-                if version.get("fid") != active:
-                    version.pop("pipeline", None)
+        if builder_name:
+            return await _builder_definition(
+                handler, broker_id, record, fid or active, builder_name
+            )
+        record["builder_names"] = {
+            kind: list(named)
+            for kind, named in _builder_definitions(record, active).items()
+        }
         record["filters"] = [
             version
             for version in record.get("filters") or []
@@ -2789,15 +2951,12 @@ async def get_broker_filter(handler, args):
             altdata.pop("autoSave", None)
             altdata.pop("filters", None)
             boom = altdata.get("boom")
-            if (
-                isinstance(boom, dict)
-                and isinstance(boom.get("versions"), dict)
-                and active in fids
-            ):
-                kept = set(fids[fids.index(active) :])
-                boom["versions"] = {
-                    fid: note for fid, note in boom["versions"].items() if fid in kept
-                }
+            if isinstance(boom, dict) and record.get("fv"):
+                # Every pipeline at once outgrows what an answer can read.
+                record["fv"], record["older_versions"] = _version_history(record, boom)
+                record["activations"] = boom.get("activations", [])[-SHOWN_ACTIVATIONS:]
+                for key in ("versions", "validations", "activations"):
+                    boom.pop(key, None)
         broker = await handler.api("GET", f"/api/brokers/{broker_id}")
         record["broker"] = {
             "name": broker.get("name"),
@@ -2809,8 +2968,9 @@ async def get_broker_filter(handler, args):
 @tool(
     "diff_broker_filter_versions",
     "Compare two versions of a broker filter and return a unified diff of their "
-    "pipelines. Defaults to the two most recent versions, which is what shows "
-    "why a filter that used to pass alerts stopped.",
+    "pipelines, with the broker's validation of each. Defaults to the two most "
+    "recent versions, which is what shows why a filter that used to pass alerts "
+    "stopped.",
     {
         "broker_id": _prop("integer", "Broker ID."),
         "filter_id": _prop("integer", "Filter ID."),
@@ -2844,6 +3004,8 @@ async def diff_broker_filter_versions(handler, args):
                 return [pipeline]
         return json.dumps(pipeline, indent=2, sort_keys=True).splitlines()
 
+    boom = (record.get("altdata") or {}).get("boom") or {}
+    verdicts = boom.get("validations") or {}
     diff = list(
         difflib.unified_diff(
             lines(from_fid),
@@ -2856,6 +3018,7 @@ async def diff_broker_filter_versions(handler, args):
     return {
         "from_fid": from_fid,
         "to_fid": to_fid,
+        "validation": {fid: verdicts.get(fid) for fid in (from_fid, to_fid)},
         "changed": bool(diff),
         "diff": "\n".join(diff),
     }
@@ -3206,7 +3369,7 @@ SORTED_PREVIEW_FIELDS = (
 )
 
 
-def _with_sorted_preview_fields(pipeline, sort_by):
+def _with_sorted_preview_fields(pipeline, sort_by, dateobs=None):
     """End a sorted preview on a few fields per alert, so a full page fits."""
     if (
         not isinstance(pipeline, list)
@@ -3215,7 +3378,29 @@ def _with_sorted_preview_fields(pipeline, sort_by):
     ):
         return pipeline
     fields = dict.fromkeys((*SORTED_PREVIEW_FIELDS, sort_by), 1)
+    if dateobs:
+        fields.update(_forced_detection_counts(dateobs))
     return [*pipeline, {"$project": fields}]
+
+
+def _forced_detection_counts(dateobs):
+    from astropy.time import Time
+
+    from skyportal.utils.gcn_crossmatch import forced_detections
+
+    try:
+        event_jd = float(Time(arrow.get(dateobs).naive).jd)
+    except ValueError as exc:
+        raise ToolError(f"Not an event time I can read: {dateobs!r}.") from exc
+    before_event = {"$lt": ["$$this.jd", event_jd]}
+    since_event = {"$gte": ["$$this.jd", event_jd]}
+    before_alert = {"$lt": ["$$this.jd", "$candidate.jd"]}
+    return {
+        "forced_detections_before_event": {"$size": forced_detections(before_event)},
+        "forced_detections_since_event": {
+            "$size": forced_detections(since_event, before_alert)
+        },
+    }
 
 
 MAX_PROBED_NIGHTS = 31
@@ -3237,14 +3422,16 @@ MAX_PROBED_NIGHTS = 31
     "unless object_ids is given. "
     "Pass dateobs to bound the search by a GCN event's credible region, as the "
     "crossmatch service does; a counterpart filter previewed without it runs "
-    "against the whole sky and passes far more than it would in production.",
+    "against the whole sky and passes far more than it would in production. "
+    "With both dateobs and sort_by, each alert also counts the object's forced "
+    "photometry detections before the event, and from the event to that alert.",
     {
         "broker_id": _prop("integer", "Broker ID."),
         "pipeline": _prop(
             "array",
             "The aggregation pipeline to run, as a list of stages with at least "
             "one $match. It runs on each alert alone: $group, $unwind and "
-            "$lookup are rejected.",
+            "$lookup are rejected, and so is a $project that excludes _id.",
             items={"type": "object"},
         ),
         "sort_by": _prop(
@@ -3287,7 +3474,8 @@ MAX_PROBED_NIGHTS = 31
             "GCN event whose credible region bounds the search, e.g. "
             "2026-09-25T04:20:00. A counterpart filter is a set of cuts and a "
             "patch of sky; without this the cuts run against the whole stream "
-            "and the preview does not match what the filter does.",
+            "and the preview does not match what the filter does. The region is "
+            "that of the event's newest localization, named in event_region.",
         ),
         "credible_level": _prop(
             "integer", "Percentage of the event's credible region (default 90)."
@@ -3303,7 +3491,7 @@ async def run_broker_filter(handler, args):
     if args.get("sort_by"):
         args.setdefault("limit", 50)
         args["pipeline"] = _with_sorted_preview_fields(
-            args.get("pipeline"), args["sort_by"]
+            args.get("pipeline"), args["sort_by"], args.get("dateobs")
         )
     # A window nobody chose is the last day, rather than one guessed from
     # memory: a stale JD is rejected by the broker as an opaque 400, and the

@@ -1,4 +1,4 @@
-import { useTheme } from "@mui/material/styles";
+import { decomposeColor, hslToRgb, useTheme } from "@mui/material/styles";
 import { useGetProfileQuery, useIsReadOnly } from "../../ducks/profile";
 import { useEffect, useMemo, useRef, useState } from "react";
 
@@ -753,9 +753,27 @@ const PhotometryPlot = ({
   // we declared. While it is, the declared ranges are held still.
   const userZoomed = useRef(false);
 
-  const [filter2color, setFilter2Color] = useState<any>(
-    config?.bandpassesColors,
-  );
+  const filter2color = useMemo<any>(() => {
+    if (!config?.bandpassesColors) return null;
+    const frequencies = [
+      ...new Set<number>(
+        Object.values(photometry)
+          .flat()
+          .map((point: any) => point?.altdata?.frequency_ghz)
+          .filter(Boolean),
+      ),
+    ].sort((a, b) => a - b);
+    const hueStep = 280 / Math.max(frequencies.length - 1, 1);
+    return {
+      ...config.bandpassesColors,
+      ...Object.fromEntries(
+        frequencies.map((frequency, i) => [
+          `${frequency}GHz`,
+          decomposeColor(hslToRgb(`hsl(${i * hueStep}, 70%, 42%)`)).values,
+        ]),
+      ),
+    };
+  }, [config, photometry]);
 
   const [layoutReset, setLayoutReset] = useState(false);
 
@@ -858,6 +876,10 @@ const PhotometryPlot = ({
       const newPoint = { ...point };
       const isCorrected =
         showExtinctionCorrectionValue && point.extinction != null;
+      const { frequency_ghz, bandwidth_ghz } = point.altdata ?? {};
+      if (frequency_ghz) {
+        newPoint.filter = `${frequency_ghz}GHz`;
+      }
       if (stats.days_ago) {
         newPoint.days_ago = now - newPoint.mjd;
       } else if (displayXAxisInlog) {
@@ -983,7 +1005,9 @@ const PhotometryPlot = ({
         newPoint.text += `<br>Object: ${newPoint.obj_id}`;
       }
       newPoint.text += `
-        <br>Filter: ${newPoint.filter}
+        <br>Filter: ${newPoint.filter}${
+          bandwidth_ghz ? ` (bandwidth ${bandwidth_ghz} GHz)` : ""
+        }
         <br>Instrument: ${getPhotometryInstrumentLabel(newPoint)}
       `;
       if ([null, undefined, "", "None"].includes(newPoint.origin) === false) {
@@ -1169,7 +1193,8 @@ const PhotometryPlot = ({
     // the page's own source first, then each other object
     const byObject = (a: string, b: string) =>
       Number(groupedPhotometry[a][0].obj_id !== obj_id) -
-        Number(groupedPhotometry[b][0].obj_id !== obj_id) || a.localeCompare(b);
+        Number(groupedPhotometry[b][0].obj_id !== obj_id) ||
+      a.localeCompare(b, undefined, { numeric: true });
     if (plotType === "mag" || plotType === "flux") {
       const newPlotData = Object.keys(groupedPhotometry)
         .sort(byObject)
@@ -1950,12 +1975,6 @@ const PhotometryPlot = ({
     }
     return newLayouts;
   };
-
-  useEffect(() => {
-    if (!filter2color && config?.bandpassesColors) {
-      setFilter2Color(config?.bandpassesColors);
-    }
-  }, [config]);
 
   useEffect(() => {
     // Not a lazy query: it keeps only its last subscription.

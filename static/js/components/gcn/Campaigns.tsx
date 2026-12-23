@@ -1,4 +1,5 @@
 import Alert from "@mui/material/Alert";
+import Chip from "@mui/material/Chip";
 import Stack from "@mui/material/Stack";
 import Typography from "@mui/material/Typography";
 
@@ -30,17 +31,29 @@ const Campaigns = ({ eventId }: { eventId: number }) => {
 
   const submitDecision = async (
     campaignId: number,
-    action: "approve" | "stop",
+    action: "approve" | "stop" | "simulate_execution",
+    options?: {
+      dryRun?: boolean;
+      step?: string;
+      outcome?: "observed" | "failed";
+    },
   ) => {
     if (
       action === "approve" &&
       !window.confirm(
-        "Approve follow-up for this campaign, including automatic facility submissions shown below?",
+        options?.dryRun
+          ? "Approve this rehearsal campaign? Dry-run steps will simulate dispatch without contacting facilities."
+          : "Approve follow-up for this campaign, including automatic facility submissions shown below?",
       )
     ) {
       return;
     }
-    const result = await decide({ campaignId, action });
+    const result = await decide({
+      campaignId,
+      action,
+      ...(options?.step ? { step: options.step } : {}),
+      ...(options?.outcome ? { outcome: options.outcome } : {}),
+    });
     if ("data" in result) {
       refetch();
     }
@@ -52,10 +65,19 @@ const Campaigns = ({ eventId }: { eventId: number }) => {
         <Typography variant="h6">Coordinated observing campaigns</Typography>
         {data.map((campaign) => (
           <Stack key={campaign.id} spacing={1}>
-            <Typography variant="subtitle1">
-              Group {campaign.group_id} · Plan version {campaign.plan_version} ·{" "}
-              {showState(campaign.state)}
-            </Typography>
+            <Stack direction="row" spacing={1} sx={{ alignItems: "center" }}>
+              <Typography variant="subtitle1">
+                Group {campaign.group_id} · Plan version {campaign.plan_version}{" "}
+                · {showState(campaign.state)}
+              </Typography>
+              {campaign.mode === "rehearsal" && (
+                <Chip
+                  size="small"
+                  color="warning"
+                  label={campaign.dry_run ? "Rehearsal (dry run)" : "Rehearsal"}
+                />
+              )}
+            </Stack>
             {campaign.stop_reason && (
               <Typography variant="body2">{campaign.stop_reason}</Typography>
             )}
@@ -82,6 +104,39 @@ const Campaigns = ({ eventId }: { eventId: number }) => {
                 {step.message && (
                   <Typography variant="caption">{step.message}</Typography>
                 )}
+                {campaign.can_manage &&
+                  campaign.mode === "rehearsal" &&
+                  campaign.state === "active" &&
+                  !campaign.stopped_at &&
+                  (step.state === "planned" ||
+                    (campaign.dry_run && step.state === "queued")) && (
+                    <Stack direction="row" spacing={1}>
+                      <Button
+                        size="small"
+                        disabled={isLoading}
+                        onClick={() =>
+                          submitDecision(campaign.id, "simulate_execution", {
+                            step: step.key,
+                            outcome: "observed",
+                          })
+                        }
+                      >
+                        Simulate observed
+                      </Button>
+                      <Button
+                        size="small"
+                        disabled={isLoading}
+                        onClick={() =>
+                          submitDecision(campaign.id, "simulate_execution", {
+                            step: step.key,
+                            outcome: "failed",
+                          })
+                        }
+                      >
+                        Simulate failed
+                      </Button>
+                    </Stack>
+                  )}
               </Stack>
             ))}
             {campaign.can_manage && !campaign.stopped_at && (
@@ -90,7 +145,11 @@ const Campaigns = ({ eventId }: { eventId: number }) => {
                   <Button
                     size="small"
                     disabled={isLoading}
-                    onClick={() => submitDecision(campaign.id, "approve")}
+                    onClick={() =>
+                      submitDecision(campaign.id, "approve", {
+                        dryRun: campaign.dry_run,
+                      })
+                    }
                   >
                     Approve campaign
                   </Button>

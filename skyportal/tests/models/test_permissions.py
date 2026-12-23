@@ -308,6 +308,26 @@ def roman_slitless_exposure(public_source):
     models.DBSession.commit()
 
 
+@pytest.fixture
+def roman_pointing():
+    pointing = models.RomanPointing(
+        obs_id=f"r0104301001001006001_0004_wfi03_f146_{uuid.uuid4().hex[:8]}",
+        program=1043,
+        element="F146",
+        detector="WFI03",
+        t_min=61311.26,
+        t_exptime=60.0,
+        s_ra=294.67,
+        s_dec=46.50,
+        vertices=[[294.6, 46.4], [294.7, 46.4], [294.7, 46.6], [294.6, 46.6]],
+    )
+    models.DBSession.add(pointing)
+    models.DBSession.commit()
+    yield pointing
+    models.DBSession.delete(pointing)
+    models.DBSession.commit()
+
+
 FIXTURE_MODEL = {
     "public_campaign_plan": "CampaignPlan",
     "public_campaign": "Campaign",
@@ -316,6 +336,7 @@ FIXTURE_MODEL = {
     "site_announcement_email": "SiteAnnouncementEmail",
     "track_known_object_check": "TrackKnownObjectCheck",
     "roman_slitless_exposure": "RomanSlitlessExposure",
+    "roman_pointing": "RomanPointing",
     "broker": "Broker",
     "deployment": "Deployment",
     "instance_manager": "InstanceManager",
@@ -521,13 +542,25 @@ CASES = [
     ("user", "track_known_object_check", "update", False),
     ("user", "track_known_object_check", "delete", False),
     ("super_admin_user", "track_known_object_check", "read", True),
+    # RomanSlitlessExposure: read follows its source; writes sysadmin-only.
     ("user", "roman_slitless_exposure", "create", False),
-    ("user", "roman_slitless_exposure", "read", False),
+    ("user", "roman_slitless_exposure", "read", True),
     ("user", "roman_slitless_exposure", "update", False),
     ("user", "roman_slitless_exposure", "delete", False),
-    ("group_admin_user", "roman_slitless_exposure", "read", False),
+    ("user_group2", "roman_slitless_exposure", "read", True),
+    ("group_admin_user", "roman_slitless_exposure", "read", True),
+    ("group_admin_user", "roman_slitless_exposure", "update", False),
     ("super_admin_user", "roman_slitless_exposure", "read", True),
     ("super_admin_user", "roman_slitless_exposure", "update", True),
+    # RomanPointing: public MAST metadata; writes sysadmin-only.
+    ("user", "roman_pointing", "create", False),
+    ("user", "roman_pointing", "read", True),
+    ("user", "roman_pointing", "update", False),
+    ("user", "roman_pointing", "delete", False),
+    ("user_group2", "roman_pointing", "read", True),
+    ("group_admin_user", "roman_pointing", "update", False),
+    ("super_admin_user", "roman_pointing", "create", True),
+    ("super_admin_user", "roman_pointing", "delete", True),
     # --- Broker  (broker): read public, create/update/delete sysadmin-only ---
     ("user", "broker", "create", False),
     ("user", "broker", "read", True),

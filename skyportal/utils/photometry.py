@@ -8,6 +8,9 @@ FORCED_PHOTOMETRY_ORIGINS = frozenset(
 )
 
 
+TOO_FEW_DETECTIONS = "Fewer than two detections"
+
+
 def is_forced_photometry(origin):
     """Whether a photometry point's origin marks it as forced photometry."""
     return str(origin or "").strip().lower() in FORCED_PHOTOMETRY_ORIGINS
