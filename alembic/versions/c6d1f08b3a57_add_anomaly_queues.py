@@ -1,7 +1,7 @@
 """Add anomaly_queues table
 
 Revision ID: c6d1f08b3a57
-Revises: a8c3f51d7e24
+Revises: e5c8a1f7d3b6
 Create Date: 2026-12-23 16:30:00.000000
 
 """
@@ -13,7 +13,7 @@ from alembic import op
 
 # revision identifiers, used by Alembic.
 revision = "c6d1f08b3a57"
-down_revision = "a8c3f51d7e24"
+down_revision = "e5c8a1f7d3b6"
 branch_labels = None
 depends_on = None
 
