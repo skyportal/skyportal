@@ -3,7 +3,6 @@ import {
   DEFAULT_UI_MODE,
   photometryTabToIndex,
   resolveSourceView,
-  uiModeAtLeast,
 } from "./sourcePresets";
 
 describe("sourcePresets", () => {
@@ -12,8 +11,6 @@ describe("sourcePresets", () => {
     expect(view.presetId).toBe(DEFAULT_SCIENCE_PRESET);
     expect(view.uiMode).toBe(DEFAULT_UI_MODE);
     expect(view.defaultPhotometryTab).toBe("mag");
-    expect(view.autoAdapted).toBe(false);
-    expect(view.isUrlOverride).toBe(false);
     expect(view.collapsed.has("forced_photometry")).toBe(true);
     expect(view.collapsed.has("annotations")).toBe(false);
     expect(view.hidden.size).toBe(0);
@@ -36,7 +33,6 @@ describe("sourcePresets", () => {
       isRoid: true,
     });
     expect(view.presetId).toBe("solar_system");
-    expect(view.autoAdapted).toBe(true);
     expect(view.defaultPhotometryTab).toBe("solar_system");
     expect(view.hideExtragalacticHeader).toBe(true);
     expect(view.hidden.has("hr_diagram")).toBe(true);
@@ -50,7 +46,6 @@ describe("sourcePresets", () => {
       isRoid: true,
     });
     expect(view.presetId).toBe("sed");
-    expect(view.autoAdapted).toBe(false);
   });
 
   it("lets a URL ?preset= override both saved preset and auto-adapt", () => {
@@ -61,8 +56,6 @@ describe("sourcePresets", () => {
       isRoid: true,
     });
     expect(view.presetId).toBe("variables");
-    expect(view.isUrlOverride).toBe(true);
-    expect(view.autoAdapted).toBe(false);
     expect(view.defaultPhotometryTab).toBe("period");
   });
 
@@ -108,10 +101,6 @@ describe("sourcePresets", () => {
     expect(view.collapsed.has("observing_run")).toBe(true);
     expect(view.collapsed.has("analysis")).toBe(true);
     expect(view.collapsed.has("notifications")).toBe(true);
-    expect(uiModeAtLeast("guided", "standard")).toBe(false);
-    expect(uiModeAtLeast("standard", "standard")).toBe(true);
-    expect(uiModeAtLeast("expert", "standard")).toBe(true);
-    expect(uiModeAtLeast("standard", "expert")).toBe(false);
   });
 
   it("maps photometry tabs to PhotometryPlot tab indices", () => {

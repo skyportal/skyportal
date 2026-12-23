@@ -11,6 +11,8 @@ import NewTokenForm from "../NewTokenForm";
 import TokenList from "../TokenList";
 import PreferencesPanel, { PreferencesSection } from "./PreferencesPanel";
 import UIPreferences from "./UIPreferences";
+import ModePreferences from "./ModePreferences";
+import SourceViewPreferences from "./SourceViewPreferences";
 import NotificationPreferences from "./NotificationPreferences";
 import OpenAIPreferences from "./OpenAIPreferences";
 import ObservabilityPreferences from "./ObservabilityPreferences";
@@ -42,6 +44,11 @@ const SETTINGS: ProfileTab[] = [
         content: <UIPreferences />,
       },
       {
+        title: "Mode",
+        text: "Guided hides advanced controls, Standard folds secondary panels, Expert shows everything.",
+        content: <ModePreferences />,
+      },
+      {
         title: "Observability",
         text: "Telescopes on observability plots.",
         content: <ObservabilityPreferences />,
@@ -51,6 +58,11 @@ const SETTINGS: ProfileTab[] = [
   {
     title: "Sources",
     sections: [
+      {
+        title: "Default view",
+        text: "Order of the panels on the source page.",
+        content: <SourceViewPreferences />,
+      },
       {
         title: "Classification shortcuts",
         text: "Scanning page buttons that select several classifications.",

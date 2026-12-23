@@ -153,7 +153,7 @@ import {
   type SourceSectionId,
 } from "./sourcePresets";
 import { useSourceViewPrefs } from "./useSourceViewPrefs";
-import SourceViewToolbar from "./SourceViewToolbar";
+import SourceViewMenu from "./SourceViewMenu";
 
 const VegaHR = React.lazy(() => import("../plot/VegaHR"));
 const EpochAstrometryPanel = React.lazy(() => import("./EpochAstrometryPanel"));
@@ -429,12 +429,6 @@ const SourceContent = ({ source }: SourceContentProps) => {
       setSearchParams,
     ],
   );
-
-  const handleClearUrlOverride = useCallback(() => {
-    const next = new URLSearchParams(searchParams);
-    next.delete("preset");
-    setSearchParams(next, { replace: true });
-  }, [searchParams, setSearchParams]);
 
   const groups = ((useGetGroupsQuery().data?.all ?? null) || []).filter(
     (g: any) => !g.single_user_group,
@@ -1402,12 +1396,6 @@ const SourceContent = ({ source }: SourceContentProps) => {
           }}
         >
           <Paper style={{ padding: "0.5rem" }}>
-            <SourceViewToolbar
-              view={view}
-              onSelectPreset={handleSelectPreset}
-              onSelectUiMode={setUiMode}
-              onClearUrlOverride={handleClearUrlOverride}
-            />
             <div className={classes.container}>
               <div className={classes.header}>
                 {!isReadOnly && <FavoritesButton sourceID={source.id} />}
@@ -1880,6 +1868,11 @@ const SourceContent = ({ source }: SourceContentProps) => {
               {isExpert && !view.hideExtragalacticHeader && (
                 <WithholdFromTNS source={source} readOnly={isReadOnly} />
               )}
+              <SourceViewMenu
+                view={view}
+                onSelectPreset={handleSelectPreset}
+                onSelectUiMode={setUiMode}
+              />
             </Box>
             {showStarList && <StarList sourceId={source.id} />}
             {showSummary &&

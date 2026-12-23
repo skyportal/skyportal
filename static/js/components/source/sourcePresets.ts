@@ -1,39 +1,10 @@
 export type UiMode = "guided" | "standard" | "expert";
 
-export const UI_MODE_OPTIONS: readonly {
-  value: UiMode;
-  label: string;
-  tooltip: string;
-}[] = [
-  {
-    value: "guided",
-    label: "Guided",
-    tooltip:
-      "Guided mode: cleaner header, simplified plot toolbar, and operational panels collapsed",
-  },
-  {
-    value: "standard",
-    label: "Standard",
-    tooltip:
-      "Standard mode: everyday science view with core plots and panels open, admin/operational clutter tucked away",
-  },
-  {
-    value: "expert",
-    label: "Expert",
-    tooltip:
-      "Expert mode: all controls, full plot toolbar, and dense metadata expanded",
-  },
+export const UI_MODE_OPTIONS: readonly { value: UiMode; label: string }[] = [
+  { value: "guided", label: "Guided" },
+  { value: "standard", label: "Standard" },
+  { value: "expert", label: "Expert" },
 ];
-
-export const UI_MODE_LEVEL: Record<UiMode, number> = {
-  guided: 0,
-  standard: 1,
-  expert: 2,
-};
-
-export function uiModeAtLeast(mode: UiMode, minimum: UiMode): boolean {
-  return UI_MODE_LEVEL[mode] >= UI_MODE_LEVEL[minimum];
-}
 
 export type SciencePresetId =
   "transients" | "sed" | "solar_system" | "variables";
@@ -62,8 +33,6 @@ export type SourceSectionId =
 export interface SciencePreset {
   id: SciencePresetId;
   label: string;
-  shortLabel: string;
-  description: string;
   defaultPhotometryTab: PhotometryTabName;
   leftOrder: SourceSectionId[];
   rightOrder: SourceSectionId[];
@@ -77,7 +46,7 @@ export interface SciencePreset {
 export const DEFAULT_SCIENCE_PRESET: SciencePresetId = "transients";
 export const DEFAULT_UI_MODE: UiMode = "expert";
 
-export const SCIENCE_PRESET_ORDER: readonly SciencePresetId[] = [
+const SCIENCE_PRESET_ORDER: readonly SciencePresetId[] = [
   "transients",
   "sed",
   "solar_system",
@@ -88,9 +57,6 @@ export const SCIENCE_PRESETS: Record<SciencePresetId, SciencePreset> = {
   transients: {
     id: "transients",
     label: "Transients",
-    shortLabel: "Transients",
-    description:
-      "Time-series light curves, spectroscopy, follow-up requests, and classifications.",
     defaultPhotometryTab: "mag",
     leftOrder: [
       "surveys",
@@ -117,10 +83,7 @@ export const SCIENCE_PRESETS: Record<SciencePresetId, SciencePreset> = {
   },
   sed: {
     id: "sed",
-    label: "Multi-λ / SED",
-    shortLabel: "SED",
-    description:
-      "Spectral energy distribution, multi-band flux, X-ray data, and catalog cross-matches up front.",
+    label: "SED",
     defaultPhotometryTab: "sed",
     leftOrder: [
       "photometry",
@@ -153,9 +116,6 @@ export const SCIENCE_PRESETS: Record<SciencePresetId, SciencePreset> = {
   solar_system: {
     id: "solar_system",
     label: "Solar System",
-    shortLabel: "Solar System",
-    description:
-      "Geometry-corrected light curves, phase curves, epoch astrometry, and MPC links; hides extragalactic panels.",
     defaultPhotometryTab: "solar_system",
     leftOrder: [
       "photometry",
@@ -182,9 +142,6 @@ export const SCIENCE_PRESETS: Record<SciencePresetId, SciencePreset> = {
   variables: {
     id: "variables",
     label: "Variable Stars",
-    shortLabel: "Variables",
-    description:
-      "Phase-folded light curves, HR diagram, periodograms, and stellar catalog cross-matches.",
     defaultPhotometryTab: "period",
     leftOrder: [
       "photometry",
@@ -211,6 +168,11 @@ export const SCIENCE_PRESETS: Record<SciencePresetId, SciencePreset> = {
     homeHiddenWidgets: ["RecentGcnEvents"],
   },
 };
+
+export const SCIENCE_PRESET_OPTIONS = SCIENCE_PRESET_ORDER.map((id) => ({
+  value: id,
+  label: SCIENCE_PRESETS[id].label,
+}));
 
 /**
  * Sections collapsed by default in Guided mode unless promoted to the top of
@@ -296,8 +258,6 @@ export interface ResolvedSourceView {
   presetId: SciencePresetId;
   preset: SciencePreset;
   uiMode: UiMode;
-  autoAdapted: boolean;
-  isUrlOverride: boolean;
   defaultPhotometryTab: PhotometryTabName;
   leftOrder: SourceSectionId[];
   rightOrder: SourceSectionId[];
@@ -319,15 +279,11 @@ export function resolveSourceView({
     : DEFAULT_SCIENCE_PRESET;
 
   let presetId: SciencePresetId = savedPreset;
-  let autoAdapted = false;
-  let isUrlOverride = false;
 
   if (isValidSciencePreset(urlPreset)) {
     presetId = urlPreset;
-    isUrlOverride = true;
-  } else if (autoAdapt && isRoid && savedPreset !== "solar_system") {
+  } else if (autoAdapt && isRoid) {
     presetId = "solar_system";
-    autoAdapted = true;
   }
 
   const preset = SCIENCE_PRESETS[presetId];
@@ -359,8 +315,6 @@ export function resolveSourceView({
     presetId,
     preset,
     uiMode: resolvedMode,
-    autoAdapted,
-    isUrlOverride,
     defaultPhotometryTab,
     leftOrder: preset.leftOrder.filter((id) => !hidden.has(id)),
     rightOrder: preset.rightOrder.filter((id) => !hidden.has(id)),

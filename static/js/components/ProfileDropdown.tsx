@@ -16,16 +16,12 @@ import ChecklistIcon from "@mui/icons-material/Checklist";
 import { useOpenFeedbackCount } from "../ducks/feedback";
 import { useGetProfileQuery } from "../ducks/profile";
 import Button from "./Button";
-import SegmentedControl from "./SegmentedControl";
-import { useSourceViewPrefs } from "./source/useSourceViewPrefs";
-import { UI_MODE_OPTIONS } from "./source/sourcePresets";
 import UserAvatar from "./user/UserAvatar";
 import { GettingStartedDialog } from "./widget/GettingStarted";
 
 const ProfileDropdown = () => {
   const { data: profile } = useGetProfileQuery();
   const openFeedback = useOpenFeedbackCount();
-  const { uiMode, setUiMode } = useSourceViewPrefs();
   const [anchorEl, setAnchorEl] = useState<HTMLElement | null>(null);
   const [gettingStartedOpen, setGettingStartedOpen] = useState(false);
 
@@ -119,31 +115,6 @@ const ProfileDropdown = () => {
           <MenuList
             sx={{ py: 1, "& .MuiMenuItem-root": { gap: 1.5, py: 1, px: 2.5 } }}
           >
-            <Box
-              sx={{
-                display: "flex",
-                alignItems: "center",
-                justifyContent: "space-between",
-                gap: 1,
-                px: 2.5,
-                py: 0.75,
-              }}
-            >
-              <Typography
-                variant="caption"
-                color="text.secondary"
-                sx={{ fontWeight: 600 }}
-              >
-                Mode
-              </Typography>
-              <SegmentedControl
-                size="small"
-                value={uiMode}
-                options={UI_MODE_OPTIONS}
-                onChange={setUiMode}
-              />
-            </Box>
-            <Divider sx={{ my: 0.5 }} />
             <MenuItem
               component={Link}
               to="/profile"

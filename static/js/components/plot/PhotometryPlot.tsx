@@ -18,6 +18,8 @@ import MenuItem from "@mui/material/MenuItem";
 import Menu from "@mui/material/Menu";
 import ChevronLeftIcon from "@mui/icons-material/ChevronLeft";
 import ChevronRightIcon from "@mui/icons-material/ChevronRight";
+import ExpandLessIcon from "@mui/icons-material/ExpandLess";
+import ExpandMoreIcon from "@mui/icons-material/ExpandMore";
 import TextField from "@mui/material/TextField";
 import Tooltip from "@mui/material/Tooltip";
 import Typography from "@mui/material/Typography";
@@ -3158,76 +3160,57 @@ const PhotometryPlot = ({
             ))}
           </Box>
         )}
-      {!needsOpticalForTab &&
-        isLightCurveTab &&
-        guided &&
-        !showGuidedControls && (
-          <Box
-            sx={{
-              display: "flex",
-              flexWrap: "wrap",
-              alignItems: "center",
-              justifyContent: "space-between",
-              gap: 1.5,
-              mx: 2,
-              mt: 1,
-              px: 1.5,
-              py: 0.75,
-              borderRadius: 2,
-              bgcolor: "action.hover",
-            }}
-          >
-            {tabIndex === 2 ? (
-              <Box
-                className={classes.controlRow}
-                sx={{ flex: "1 1 16rem", flexWrap: "wrap" }}
-              >
-                <Typography className={classes.controlLabel}>Period</Typography>
-                <Slider
-                  size="small"
-                  aria-label="Period"
-                  value={Number(period)}
-                  onChange={(_e, newValue) => setPeriod(newValue)}
-                  valueLabelDisplay="auto"
-                  step={0.1}
-                  min={0.1}
-                  max={365}
-                  sx={{ flex: "1 1 10rem", mx: 1 }}
-                />
-                <Typography variant="caption" color="text.secondary">
-                  {period} {periodUnit}
-                </Typography>
-              </Box>
-            ) : (
-              <Typography variant="caption" color="text.secondary">
-                Guided mode hides advanced plot controls.
-              </Typography>
-            )}
-            <Button
-              secondary
-              size="small"
-              data-testid="photometry-toggle-guided-controls"
-              onClick={() => setShowGuidedControls(true)}
+      {!needsOpticalForTab && isLightCurveTab && guided && (
+        <Box
+          sx={(theme) => ({
+            ...softButtonsSx(theme),
+            display: "flex",
+            flexWrap: "wrap",
+            alignItems: "center",
+            gap: 1.5,
+            px: 2,
+            pt: 1,
+          })}
+        >
+          {tabIndex === 2 && !showGuidedControls && (
+            <Box
+              className={classes.controlRow}
+              sx={{ flex: "1 1 16rem", flexWrap: "wrap" }}
             >
-              Plot options
-            </Button>
-          </Box>
-        )}
+              <Typography className={classes.controlLabel}>Period</Typography>
+              <Slider
+                size="small"
+                aria-label="Period"
+                value={Number(period)}
+                onChange={(_e, newValue) => setPeriod(newValue)}
+                valueLabelDisplay="auto"
+                step={0.1}
+                min={0.1}
+                max={365}
+                sx={{ flex: "1 1 10rem", mx: 1 }}
+              />
+              <Typography variant="body2" color="text.secondary">
+                {period} {periodUnit}
+              </Typography>
+            </Box>
+          )}
+          <Button
+            secondary
+            size="small"
+            endIcon={
+              showGuidedControls ? <ExpandLessIcon /> : <ExpandMoreIcon />
+            }
+            aria-expanded={showGuidedControls}
+            onClick={() => setShowGuidedControls(!showGuidedControls)}
+          >
+            Plot options
+          </Button>
+        </Box>
+      )}
       {!needsOpticalForTab &&
         isLightCurveTab &&
         (!guided || showGuidedControls) && (
           <ControlsPanel>
-            {guided && (
-              <Box sx={{ display: "flex", justifyContent: "flex-end" }}>
-                <Button
-                  secondary
-                  size="small"
-                  onClick={() => setShowGuidedControls(false)}
-                >
-                  Hide plot options
-                </Button>
-              </Box>
-            )}
             {tabIndex === 2 && (
               <Box className={classes.controlRow} sx={{ flexWrap: "wrap" }}>
                 <Typography className={classes.controlLabel}>Period</Typography>
