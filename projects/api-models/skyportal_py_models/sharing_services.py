@@ -105,7 +105,7 @@ class SharingServiceResponse(BaseModel):
     enable_sharing_with_mpc: bool | None = None
     tns_bot_name: str | None = None
     tns_bot_id: int | None = None
-    tns_source_group_id: int | None = None
+    tns_reporting_group_id: int | None = None
     publish_existing_tns_objects: bool | None = None
     owner_group_ids: list[int] = Field(default_factory=list)
     groups: list[SharingServiceGroupResponse] = Field(default_factory=list)
@@ -216,7 +216,7 @@ class SharingServicePost(BaseModel):
     enable_sharing_with_mpc: bool | None = None
     tns_bot_name: str | None = None
     tns_bot_id: int | None = None
-    tns_source_group_id: int | None = None
+    tns_reporting_group_id: int | None = None
     tns_altdata: dict[str, Any] | None = Field(default=None, alias="_tns_altdata")
     trove_altdata: dict[str, Any] | None = Field(default=None, alias="_trove_altdata")
     mpc_altdata: dict[str, Any] | None = Field(default=None, alias="_mpc_altdata")
@@ -291,8 +291,8 @@ class SharingServicePutBody(BaseModel):
     )
     tns_bot_name: str | None = Field(default=None, description="Name of the TNS bot.")
     tns_bot_id: int | None = Field(default=None, description="ID of the TNS bot.")
-    tns_source_group_id: int | None = Field(
-        default=None, description="Source group ID of the TNS bot."
+    tns_reporting_group_id: int | None = Field(
+        default=None, description="Reporting group ID of the TNS bot."
     )
     tns_altdata: dict | str | None = Field(
         default=None,

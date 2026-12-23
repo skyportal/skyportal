@@ -2,7 +2,7 @@
 
 To bring a database up to date, run `make db_migrate`. It applies any pending
 migrations, with `PYTHONPATH` and the config flag already set. This is one step
-of [updating an existing checkout](setup).
+of [updating an existing checkout](setup.md).
 
 The rest of this page is about writing migrations, which you need only if you
 are changing the database schema yourself.
