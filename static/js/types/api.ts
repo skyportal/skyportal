@@ -45809,8 +45809,8 @@ export interface components {
             tns_bot_name?: string | null;
             /** @description ID of the TNS bot. */
             tns_bot_id?: number | null;
-            /** @description Source group ID of the TNS bot. */
-            tns_source_group_id?: number | null;
+            /** @description Reporting group ID of the TNS bot. */
+            tns_reporting_group_id?: number | null;
             _tns_altdata?: string | null;
             /** @description Whether to publish objects that already exist in TNS but not reported under this internal name (e.g., reported by another survey). */
             publish_existing_tns_objects?: boolean | null;
@@ -46003,8 +46003,8 @@ export interface components {
             tns_bot_name?: string | null;
             /** @description ID of the TNS bot. */
             tns_bot_id?: number | null;
-            /** @description Source group ID of the TNS bot. */
-            tns_source_group_id?: number | null;
+            /** @description Reporting group ID of the TNS bot. */
+            tns_reporting_group_id?: number | null;
             _tns_altdata?: string | null;
             /** @description Whether to publish objects that already exist in TNS but not reported under this internal name (e.g., reported by another survey). */
             publish_existing_tns_objects?: boolean | null;
@@ -60965,11 +60965,11 @@ export interface components {
              */
             tns_bot_id: number | null;
             /**
-             * Tns Source Group Id
-             * @description Source group ID of the TNS bot.
+             * Tns Reporting Group Id
+             * @description Reporting group ID of the TNS bot.
              * @default null
              */
-            tns_source_group_id: number | null;
+            tns_reporting_group_id: number | null;
             /**
              * Tns Altdata
              * @description TNS altdata (e.g. the API key), as a JSON object or string.
