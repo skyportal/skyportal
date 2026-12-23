@@ -174,7 +174,7 @@ async def first_invalid_user_id(session, user_or_token, user_ids):
     return next((user_id for user_id in user_ids if user_id not in found), None)
 
 
-async def post_spectrum(data, user_id, session):
+async def post_spectrum(data, user_id, session, sync=True):
     """Post spectrum to database.
     data: dict
         Spectrum dictionary
@@ -182,6 +182,8 @@ async def post_spectrum(data, user_id, session):
         SkyPortal ID of User posting the GcnEvent
     session: sqlalchemy.Session
         Database session for this transaction
+    sync: bool
+        False for public spectra, which a linked instance fetches itself
     """
     user = await session.scalar(sa.select(User).where(User.id == user_id))
 
@@ -301,7 +303,8 @@ async def post_spectrum(data, user_id, session):
         spec,
         window_days=cfg.get("assignments.auto_observed_window_days", 1),
     )
-    await enqueue_sync(session, "spectrum", spec, group_ids)
+    if sync:
+        await enqueue_sync(session, "spectrum", spec, group_ids)
 
     await session.commit()
 
