@@ -180,7 +180,6 @@ class ErrorBoundary extends React.Component<
               href="https://github.com/skyportal/skyportal/issues"
               target="_blank"
               rel="noopener noreferrer"
-              style={{ color: "#1976d2" }}
             >
               open an issue on GitHub
             </a>
