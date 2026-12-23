@@ -33,6 +33,7 @@ from skyportal_py_models.brokers import (
 from skyportal_py_models.observations import MAX_AIRMASS_SAMPLES
 from tornado.httpclient import AsyncHTTPClient, HTTPRequest
 from tornado.ioloop import IOLoop
+from tornado.simple_httpclient import HTTPTimeoutError
 
 from baselayer.app.access import auth_or_token
 from baselayer.app.models import Token, new_async_session
@@ -4756,6 +4757,12 @@ class MCPHandler(BaseHandler):
             except ConnectionRefusedError:
                 if url == urls[-1]:
                     raise
+            except HTTPTimeoutError:
+                raise APIError(
+                    504,
+                    f"No answer after {request_timeout} seconds; the request may "
+                    "still be running.",
+                ) from None
         try:
             payload = json.loads(response.body or b"")
         except ValueError:
