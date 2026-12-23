@@ -352,6 +352,18 @@ function microlensingMetric(value: unknown, keys: string[]): number | null {
   return null;
 }
 
+const STACKED_ORDER: Partial<
+  Record<SourceSectionId, number | { xs: number; md: number }>
+> = {
+  comments: 11,
+  annotations: { xs: 100, md: 11 },
+  gcn_notes: { xs: 101, md: 12 },
+  followup: 200,
+  forced_photometry: 201,
+  observing_run: 202,
+  analysis: 203,
+};
+
 const SourceContent = ({ source }: SourceContentProps) => {
   const { classes } = useSourceStyles() as { classes: any };
 
@@ -863,10 +875,8 @@ const SourceContent = ({ source }: SourceContentProps) => {
       : undefined,
   };
 
+  const stacked = downLg || !rightPanelVisible;
   const rightPanelContent = (
-    downLarge: boolean,
-    isRightPanelVisible: boolean,
-  ) => (
     <>
       {view.rightOrder.map((sectionId, idx) => {
         const entry = rightSectionNodes[sectionId];
@@ -876,7 +886,9 @@ const SourceContent = ({ source }: SourceContentProps) => {
             key={sectionId}
             size={entry.fullWidth ? 12 : { xs: 12, lg: 6 }}
             sx={{
-              order: downLarge || !isRightPanelVisible ? 20 + idx : idx + 1,
+              order: stacked
+                ? (STACKED_ORDER[sectionId] ?? 110 + idx)
+                : idx + 1,
             }}
           >
             {entry.node}
@@ -1989,22 +2001,18 @@ const SourceContent = ({ source }: SourceContentProps) => {
               key={sectionId}
               size={12}
               sx={{
-                order: idx + 2,
+                order: (stacked && STACKED_ORDER[sectionId]) || (idx + 1) * 10,
               }}
             >
               {node}
             </Grid>
           );
         })}
-        {downLg || !rightPanelVisible
-          ? rightPanelContent(downLg, rightPanelVisible)
-          : null}
+        {stacked && rightPanelContent}
       </Grid>
       <Grid size={rightPanelVisible && !downLg ? 5 : 12}>
         <Grid container spacing={1.5} columns={{ xs: 6 }}>
-          {rightPanelVisible && !downLg
-            ? rightPanelContent(downLg, rightPanelVisible)
-            : null}
+          {!stacked && rightPanelContent}
         </Grid>
         <PhotometryTable
           obj_id={source.id}
