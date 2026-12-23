@@ -1101,3 +1101,93 @@ def test_bbh_max_has_ns_and_non_overlapping_gold_silver_bronze_tiers():
             criteria=gold if "rubin" in key else bbh_criteria,
         )
         assert parsed.plan_key == key
+
+
+def test_stage1_astroplan_ephemeris_replay_on_real_icecube_events():
+    from skyportal.utils.campaign_rules import (
+        NeutrinoTriggerCriteria,
+        evaluate_neutrino_trigger,
+    )
+    from skyportal.utils.target_visibility import assess_skymap_observability
+
+    cerro_pachon = {"lat": -30.2446, "lon": -70.7494, "elevation": 2647.0}
+    standard = NeutrinoTriggerCriteria(
+        min_p_astro=0.4,
+        p_astro_metric="p_astro",
+        min_observable_probability=0.9,
+        min_galactic_latitude_deg=10.0,
+        max_airmass=2.0,
+        min_observable_duration_minutes=20.0,
+        alert_streams=["ICECUBE_Astrotrack_GOLD"],
+    )
+
+    # 1. Real Dec 23, 2026 event IC-143692_14408804 (RA=225.02, Dec=-23.52) — NO hardcoded airmass!
+    ok_143692, fail_143692 = evaluate_neutrino_trigger(
+        standard,
+        {
+            "ra_deg": 225.02,
+            "dec_deg": -23.52,
+            "event_time_utc": "2026-12-23T06:45:32Z",
+            "alert_stream": "ICECUBE_Astrotrack_GOLD",
+            "p_astro": 0.51,
+            "signalness": 0.53,
+            "observable_probability": 0.94,
+        },
+        site=cerro_pachon,
+        twilight="nautical",
+    )
+    assert not ok_143692
+    assert any("max_airmass" in r for r in fail_143692)
+    assert any("min_observable_duration_minutes" in r for r in fail_143692)
+
+    # 2. Real Nov 13, 2026 event IC-143479_9218586 / IceCube-261113A (RA=165.45, Dec=-14.94)
+    # Passes Stage 1 astroplan observability from Cerro Pachon; fails ONLY on p_astro=0.38 < 0.40
+    ok_143479, fail_143479 = evaluate_neutrino_trigger(
+        standard,
+        {
+            "ra_deg": 165.45,
+            "dec_deg": -14.94,
+            "event_time_utc": "2026-11-13T16:48:28.48Z",
+            "alert_stream": "ICECUBE_Astrotrack_GOLD",
+            "p_astro": 0.38,
+            "signalness": 0.401,
+            "observable_probability": 0.95,
+        },
+        site=cerro_pachon,
+        twilight="nautical",
+    )
+    assert not ok_143479
+    assert len(fail_143479) == 1
+    assert "min_p_astro[p_astro]" in fail_143479[0]
+    assert "signalness=0.401 ignored" in fail_143479[0]
+
+    # 3. Real Jul 8, 2026 positive control IceCube-260708A (RA=292.81, Dec=-15.17) -> PASSES
+    ok_260708a, fail_260708a = evaluate_neutrino_trigger(
+        standard,
+        {
+            "ra_deg": 292.81,
+            "dec_deg": -15.17,
+            "event_time_utc": "2026-07-08T17:17:42.55Z",
+            "alert_stream": "ICECUBE_Astrotrack_GOLD",
+            "p_astro": 0.55,
+            "signalness": 0.58,
+            "observable_probability": 0.98,
+        },
+        site=cerro_pachon,
+        twilight="nautical",
+    )
+    assert ok_260708a and fail_260708a == []
+
+    # 4. Stage 1 vectorized skymap observability (Omega_obs / P_obs) separates observable vs unobservable lobes
+    skymap_vis = assess_skymap_observability(
+        cerro_pachon,
+        ra_deg=[292.81, 225.02],
+        dec_deg=[-15.17, -23.52],
+        prob=[0.7, 0.3],
+        pixel_area_deg2=[10.0, 10.0],
+        start="2026-07-08T17:17:42.55Z",
+        max_airmass=2.0,
+        min_galactic_latitude_deg=10.0,
+    )
+    assert skymap_vis["observable_probability"] >= 0.7
+    assert skymap_vis["observable_area_90_deg2"] >= 10.0

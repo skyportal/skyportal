@@ -388,12 +388,68 @@ def matches_trigger(criteria, area, distance, has_ns, has_grb):
     return passed
 
 
-def evaluate_neutrino_trigger(criteria: NeutrinoTriggerCriteria, alert: dict):
+def evaluate_neutrino_trigger(
+    criteria: NeutrinoTriggerCriteria,
+    alert: dict,
+    *,
+    site: dict | None = None,
+    m4opt_mission: str | None = None,
+    twilight: str = "nautical",
+):
     """Evaluate a high-energy neutrino alert snapshot against criteria, returning (passed, failed_reasons).
 
     Strictly respects ``criteria.p_astro_metric`` so IceCube ``signalness`` is never
     conflated with ``p_astro``.
+
+    Stage 1 observability: if ``site`` is provided and ``alert`` carries ``ra_deg``,
+    ``dec_deg``, and ``event_time_utc`` without pre-computed ``min_airmass`` /
+    ``observable_duration_minutes`` / ``galactic_latitude_deg``, queries the optional
+    remote M4OPT Stage 1 visibility hook and falls back to ``astroplan`` twilight+airmass.
     """
+    effective = dict(alert)
+    if (
+        site is not None
+        and "ra_deg" in alert
+        and "dec_deg" in alert
+        and "event_time_utc" in alert
+        and (
+            "min_airmass" not in alert
+            or "observable_duration_minutes" not in alert
+            or "galactic_latitude_deg" not in alert
+        )
+    ):
+        from .target_visibility import (
+            assess_ground_observability,
+            try_m4opt_visibility,
+        )
+
+        vis = (
+            try_m4opt_visibility(
+                m4opt_mission,
+                alert["ra_deg"],
+                alert["dec_deg"],
+                alert["event_time_utc"],
+                max_airmass=criteria.max_airmass,
+            )
+            if m4opt_mission
+            else None
+        )
+        if vis is None:
+            vis = assess_ground_observability(
+                site,
+                alert["ra_deg"],
+                alert["dec_deg"],
+                alert["event_time_utc"],
+                max_airmass=criteria.max_airmass,
+                twilight=twilight,
+            )
+        effective.setdefault("min_airmass", vis.get("min_airmass"))
+        effective.setdefault(
+            "observable_duration_minutes", vis.get("observable_duration_minutes")
+        )
+        effective.setdefault("galactic_latitude_deg", vis.get("galactic_latitude_deg"))
+    alert = effective
+
     failed = []
     if criteria.require_not_retracted and bool(alert.get("retracted", False)):
         failed.append("not_retracted: alert was retracted")
