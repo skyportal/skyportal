@@ -23,6 +23,7 @@ import GroupShareData from "./GroupShareData";
 import GroupAdmissionRequestsManagement from "./GroupAdmissionRequestsManagement";
 import GroupFiltersStreams from "./GroupFiltersStreams";
 import GroupSources from "./GroupSources";
+import GroupAnomalyQueues from "./GroupAnomalyQueues";
 import GroupSettingsForm from "./GroupSettingsForm";
 import GroupSyncLinks from "./GroupSyncLinks";
 import ValencyReportDialog from "../valency/ValencyReportDialog";
@@ -260,6 +261,7 @@ const Group = () => {
           }}
         >
           <GroupSettingsForm key={groupID} group={group} />
+          {canSync && <GroupAnomalyQueues groupId={Number(id)} />}
           <Paper
             variant="outlined"
             sx={{

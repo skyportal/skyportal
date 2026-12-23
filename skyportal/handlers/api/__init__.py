@@ -21,6 +21,11 @@ from .annotation_services import (
     SpherexQueryHandler,
     VizierQueryHandler,
 )
+from .anomaly_queue import (
+    AnomalyQueueHandler,
+    AnomalyQueuesHandler,
+    AnomalyReviewHandler,
+)
 from .assistant import (
     AssistantConversationHandler,
     AssistantMessageHandler,
