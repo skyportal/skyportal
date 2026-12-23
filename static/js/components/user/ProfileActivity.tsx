@@ -1693,10 +1693,7 @@ export const ActivityFeed = ({
     ) {
       return undefined;
     }
-    if (!richMode || !voiceEnabled || !focusedKey) {
-      window.speechSynthesis.cancel();
-      return undefined;
-    }
+    if (!richMode || !voiceEnabled || !focusedKey) return undefined;
     const group = cardMap.get(focusedKey);
     if (!group) return undefined;
     const obj = group.newest.obj_id ? objs[group.newest.obj_id] : undefined;

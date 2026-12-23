@@ -445,38 +445,53 @@ export const MorningBriefingPlayer = ({
 
   const safeIndex = Math.min(index, Math.max(slides.length - 1, 0));
   const current = slides[safeIndex];
+  const currentKey = current?.key;
+  const narration = current?.narration;
 
   useEffect(() => {
-    if (!active || paused || !current) return undefined;
-    onFocusSlide(current.key);
+    if (!active || paused || !currentKey) return undefined;
+    onFocusSlide(currentKey);
 
+    // Cancelling speech fires the same callback as reaching the end of it
+    let cancelled = false;
     const advance = () => {
-      setIndex((prev) => {
-        if (prev + 1 >= slides.length) {
-          onStop();
-          return 0;
-        }
-        return prev + 1;
-      });
+      if (cancelled) return;
+      if (safeIndex + 1 >= slides.length) {
+        setIndex(0);
+        onStop();
+      } else {
+        setIndex(safeIndex + 1);
+      }
     };
 
     if (
       typeof window !== "undefined" &&
       typeof window.speechSynthesis !== "undefined" &&
-      current.narration
+      narration
     ) {
-      speakBriefing(current.narration, {
+      speakBriefing(narration, {
         voiceName,
         onEnd: advance,
       });
       return () => {
+        cancelled = true;
         window.speechSynthesis.cancel();
       };
     }
 
     const timer = window.setTimeout(advance, 4500);
     return () => window.clearTimeout(timer);
-  }, [active, paused, current, slides.length, voiceName, onFocusSlide, onStop]);
+  }, [
+    active,
+    paused,
+    currentKey,
+    narration,
+    safeIndex,
+    slides.length,
+    voiceName,
+    onFocusSlide,
+    onStop,
+  ]);
 
   if (!active || !current) return null;
 
@@ -523,12 +538,7 @@ export const MorningBriefingPlayer = ({
           <IconButton
             size="small"
             aria-label={paused ? "Resume briefing" : "Pause briefing"}
-            onClick={() => {
-              if (!paused && typeof window.speechSynthesis !== "undefined") {
-                window.speechSynthesis.cancel();
-              }
-              setPaused((prev) => !prev);
-            }}
+            onClick={() => setPaused((prev) => !prev)}
           >
             {paused ? (
               <PlayArrowIcon fontSize="small" />
@@ -550,9 +560,6 @@ export const MorningBriefingPlayer = ({
             size="small"
             aria-label="Stop briefing"
             onClick={() => {
-              if (typeof window.speechSynthesis !== "undefined") {
-                window.speechSynthesis.cancel();
-              }
               setIndex(0);
               setPaused(false);
               onStop();
