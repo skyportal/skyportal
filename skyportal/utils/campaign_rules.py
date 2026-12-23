@@ -145,6 +145,7 @@ class CampaignDecision(CampaignInput):
         "simulate_execution",
         "approve_step",
         "reject_step",
+        "send_step",
         "record_quality",
     ]
     step: str | None = None

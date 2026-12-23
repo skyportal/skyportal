@@ -8401,7 +8401,7 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Approve or stop a campaign, approve/reject a step, record quality, or confirm execution
+         * Approve or stop a campaign, approve, reject, or send a step, record quality, or confirm execution
          * @description <b>Permission(s) required:</b> <em>Manage observation plans (or System admin)</em><br><br>
          */
         post: {
@@ -52595,7 +52595,7 @@ export interface components {
              * Action
              * @enum {string}
              */
-            action: "approve" | "stop" | "confirm_execution" | "simulate_execution" | "approve_step" | "reject_step" | "record_quality";
+            action: "approve" | "stop" | "confirm_execution" | "simulate_execution" | "approve_step" | "reject_step" | "send_step" | "record_quality";
             /**
              * Step
              * @default null

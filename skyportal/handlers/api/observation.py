@@ -2419,26 +2419,33 @@ class ObservationQualityHandler(BaseHandler):
         """
         body = self.parse_body(ObservationQualityInput)
         async with self.AsyncSession() as session:
-            rows = (
-                await session.scalars(
-                    ExecutedObservation.select(
-                        session.user_or_token, mode="update"
-                    ).where(
-                        ExecutedObservation.instrument_id == body.instrument_id,
-                        ExecutedObservation.observation_id.in_(body.observation_ids),
-                    )
+            instrument = await session.scalar(
+                Instrument.select(session.user_or_token).where(
+                    Instrument.id == body.instrument_id
                 )
-            ).all()
-            if not rows:
+            )
+            if instrument is None:
+                return self.error(
+                    f"Missing instrument with ID {body.instrument_id}", status=404
+                )
+            values = {"quality_status": body.quality_status}
+            if body.quality_flags is not None:
+                values["quality_flags"] = body.quality_flags
+            result = await session.execute(
+                sa.update(ExecutedObservation)
+                .where(
+                    ExecutedObservation.instrument_id == body.instrument_id,
+                    ExecutedObservation.observation_id.in_(body.observation_ids),
+                )
+                .values(**values)
+                .execution_options(synchronize_session=False)
+            )
+            if not result.rowcount:
                 return self.error("No matching executed observations found", status=404)
-            for obs in rows:
-                obs.quality_status = body.quality_status
-                if body.quality_flags is not None:
-                    obs.quality_flags = body.quality_flags
             await session.commit()
             return self.success(
                 data={
-                    "updated": len(rows),
+                    "updated": result.rowcount,
                     "quality_status": body.quality_status,
                 }
             )

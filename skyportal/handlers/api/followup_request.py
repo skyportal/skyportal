@@ -523,6 +523,28 @@ def compare_dicts(a, b, ignore_keys=()):
     return True
 
 
+def check_validity_ranges(allocation, start_date=None, end_date=None):
+    ranges = allocation.validity_ranges
+    if not isinstance(ranges, list) or not ranges:
+        return
+    start = arrow.get(start_date) if start_date else arrow.utcnow()
+    for range in ranges:
+        if not range.get("start_date") or not range.get("end_date"):
+            raise ValueError(
+                "Validity ranges must have both start_date and end_date defined."
+            )
+        if arrow.get(range["start_date"]) <= start <= arrow.get(range["end_date"]) and (
+            end_date is None
+            or arrow.get(range["start_date"])
+            <= arrow.get(end_date)
+            <= arrow.get(range["end_date"])
+        ):
+            return
+    raise ValueError(
+        f"{'Provided dates are' if start_date else 'Current date is'} outside allowed validity ranges."
+    )
+
+
 async def post_followup_request_async(
     data, constraints, session, refresh_source=True, refresh_requests=False
 ):
@@ -721,32 +743,11 @@ async def post_followup_request_async(
     if allocation is None:
         raise ValueError(f"Could not find allocation with ID {data['allocation_id']}.")
 
-    # If validity ranges are defined, ensure that the request dates are within one of the ranges
-    ranges = allocation.validity_ranges
-    if isinstance(ranges, list) and ranges:
-        start_date, end_date = (
-            data["payload"].get("start_date"),
-            data["payload"].get("end_date"),
-        )
-        start = arrow.get(start_date) if start_date else arrow.utcnow()
-        for range in ranges:
-            if not range.get("start_date") or not range.get("end_date"):
-                raise ValueError(
-                    "Validity ranges must have both start_date and end_date defined."
-                )
-            if arrow.get(range["start_date"]) <= start <= arrow.get(
-                range["end_date"]
-            ) and (
-                end_date is None
-                or arrow.get(range["start_date"])
-                <= arrow.get(end_date)
-                <= arrow.get(range["end_date"])
-            ):
-                break
-        else:
-            raise ValueError(
-                f"{'Provided dates are' if start_date else 'Current date is'} outside allowed validity ranges."
-            )
+    check_validity_ranges(
+        allocation,
+        data["payload"].get("start_date"),
+        data["payload"].get("end_date"),
+    )
 
     instrument = allocation.instrument
     if instrument is None:

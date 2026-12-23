@@ -158,7 +158,7 @@ class CampaignPlanHandler(BaseHandler):
                     try:
                         jsonschema.validate(
                             followup_payload(
-                                step, now, now + timedelta(hours=1), schema=schema
+                                step, now, now + timedelta(hours=1), api, schema
                             ),
                             schema,
                         )
@@ -335,7 +335,7 @@ class CampaignDecisionHandler(BaseHandler):
     async def post(self, campaign_id: int, *, body: CampaignDecision = None):
         """
         ---
-        summary: Approve or stop a campaign, approve/reject a step, record quality, or confirm execution
+        summary: Approve or stop a campaign, approve, reject, or send a step, record quality, or confirm execution
         tags:
           - gcn events
         responses:
@@ -411,7 +411,7 @@ class CampaignDecisionHandler(BaseHandler):
                 campaign.stopped_by_id = user_id
                 campaign.stopped_at = now
                 campaign.stop_reason = "Stopped by an operator"
-            elif body.action in {"approve_step", "reject_step"}:
+            elif body.action in {"approve_step", "reject_step", "send_step"}:
                 if campaign.state != "active" or campaign.stopped_at:
                     return self.error(
                         "Campaign must be active to decide a step", status=409
@@ -434,6 +434,20 @@ class CampaignDecisionHandler(BaseHandler):
                     step.approved_at = now
                     step.state = "waiting"
                     step.message = None
+                elif body.action == "send_step":
+                    if step.state != "planned" or step.followup_request_id is None:
+                        return self.error(
+                            "Only a planned follow-up request can be sent",
+                            status=409,
+                        )
+                    step.context = {
+                        **(step.context or {}),
+                        "send_requested": {
+                            "by_id": user_id,
+                            "at": now.isoformat(),
+                        },
+                    }
+                    step.message = "Sending to the facility"
                 else:
                     if step.state not in {"waiting", "awaiting_approval"}:
                         return self.error(
