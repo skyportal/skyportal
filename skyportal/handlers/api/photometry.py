@@ -808,13 +808,10 @@ async def standardize_photometry_data(data, session, *, refs=None):
         )
 
     if altdata is not None and len(altdata) > 0:
-        for index, e in enumerate(altdata):
-            altdata[index] = (
-                {k: v for k, v in e.items() if not _blank(v)}
-                if not all(_blank(v) for v in e.values())
-                else None
-            )
-        df["altdata"] = altdata
+        df["altdata"] = [
+            {k: v for k, v in (e or {}).items() if not _blank(v)} or None
+            for e in altdata
+        ]
 
     # `to_numeric` coerces numbers written as strings to numeric types
     #  (int, float)
