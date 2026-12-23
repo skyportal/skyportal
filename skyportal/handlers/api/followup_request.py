@@ -1748,6 +1748,14 @@ class FollowupRequestHandler(BaseHandler):
             return self.error("Request id must be an int.")
 
         async with self.AsyncSession() as session:
+            # Held until commit, so two overlapping edits can't both reach the facility.
+            lock_acquired = await session.scalar(
+                sa.select(
+                    func.pg_try_advisory_xact_lock(
+                        func.hashtextextended(f"followup_request:{request_id}", 0)
+                    )
+                )
+            )
             followup_request = await session.scalar(
                 FollowupRequest.select(session.user_or_token, mode="update")
                 .where(FollowupRequest.id == request_id)
@@ -1795,6 +1803,12 @@ class FollowupRequestHandler(BaseHandler):
                             payload={"request_id": followup_request.id},
                         )
             else:
+                if not lock_acquired:
+                    return self.error(
+                        "This request is already being submitted or updated,"
+                        " please wait for it to finish."
+                    )
+
                 try:
                     data = FollowupRequestPost.load(data)
                 except ValidationError as e:
