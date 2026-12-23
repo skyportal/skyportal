@@ -1,4 +1,4 @@
-## Adding a new type of Comment or Annotation
+# Adding a new type of Comment or Annotation
 
 `Comment`s and `Annotation`s are made by default on `Obj`s.
 Some of the other data models can also be commented on or annotated.

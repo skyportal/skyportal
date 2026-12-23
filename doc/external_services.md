@@ -16,9 +16,9 @@ running.
 **How this differs from other extension mechanisms.** An external service is
 distinct from:
 
-- **[Extensions](extensions)** copy custom handlers/components _into_ the
+- **[Extensions](extensions.md)** copy custom handlers/components _into_ the
   SkyPortal source tree at build time.
-- **[External analysis services](analysis)** receive data over HTTP and
+- **[External analysis services](analysis.md)** receive data over HTTP and
   return results via a webhook.
 
 An **external service** is neither: it is a separate repository that SkyPortal
@@ -151,7 +151,7 @@ operators know what to set.
 ## Disabling a service
 
 Remove the block from `services.external`, or add the service name to
-`services.disabled`, the same list that turns off the built-in [services](services):
+`services.disabled`, the same list that turns off the built-in [services](services.md):
 
 ```yaml
 services:
