@@ -12262,6 +12262,204 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/groups/{group_id}/anomaly_queues": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List a group's anomaly review queues
+         * @description List a group's anomaly review queues, on or off
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    group_id: number;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: never;
+        };
+        put?: never;
+        /**
+         * Create an anomaly review queue
+         * @description Rank the sources recently saved to a group by how unusual their light
+         *     curves are. Group admins only. The queue starts turned on.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    group_id: number;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["AnomalyQueuePostBody"];
+                };
+            };
+            responses: {
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Success"] & {
+                            data?: components["schemas"]["AnomalyQueueResponse"];
+                        };
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/groups/{group_id}/anomaly_queues/{queue_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Delete an anomaly review queue
+         * @description Group admins only. The group's verdicts stay on the sources as annotations.
+         */
+        delete: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    group_id: number;
+                    queue_id: number;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Success"];
+                    };
+                };
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        options?: never;
+        head?: never;
+        /**
+         * Edit an anomaly review queue, or turn it on or off
+         * @description Group admins only. Turning a queue off withdraws its scores and keeps
+         *     the group's verdicts for when it is turned back on.
+         */
+        patch: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    group_id: number;
+                    queue_id: number;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["AnomalyQueuePatchBody"];
+                };
+            };
+            responses: {
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Success"] & {
+                            data?: components["schemas"]["AnomalyQueueResponse"];
+                        };
+                    };
+                };
+            };
+        };
+        trace?: never;
+    };
+    "/api/groups/{group_id}/anomaly_queues/{queue_id}/reviews/{obj_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Record a group's verdict on a source in an anomaly queue
+         * @description <b>Permission(s) required:</b> <em>Annotate (or System admin)</em><br><br>Any group member who can annotate may set or change the verdict. The
+         *     source leaves the ranking at once, and the rest is reranked shortly after.
+         */
+        put: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    group_id: number;
+                    queue_id: number;
+                    obj_id: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["AnomalyReviewPutBody"];
+                };
+            };
+            responses: {
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Success"];
+                    };
+                };
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/groups/{group_id}": {
         parameters: {
             query?: never;
@@ -29783,6 +29981,98 @@ export interface components {
             status: "success";
             message?: string;
             data?: components["schemas"]["AnnotationOnSpectrumNoID"][];
+        };
+        AnomalyQueue: {
+            /** @description The group whose saved sources are ranked. */
+            readonly group?: components["schemas"]["Group"];
+            /** @description The instrument whose photometry is scored. */
+            readonly instrument?: components["schemas"]["Instrument"];
+            /** @description The User who created the queue. */
+            readonly author?: components["schemas"]["User"];
+            /** @description The PriorityMetric publishing the ranking. */
+            readonly metric?: components["schemas"]["PriorityMetric"];
+            /** @description ID of the group whose saved sources are ranked. */
+            group_id: number;
+            /** @description ID of the instrument whose photometry is scored. */
+            instrument_id: number;
+            /** @description ID of the User who created the queue. */
+            author_id: number;
+            /** @description ID of the PriorityMetric publishing the ranking, while the queue is on. */
+            metric_id?: number | null;
+            /** @description Filters whose detections are pooled. */
+            bands: string[];
+            /** @description How many days back to look for saved sources and photometry. */
+            days: number;
+            /** @description Whether the queue is on. */
+            active?: boolean;
+            /**
+             * Format: date-time
+             * @description UTC time of the last scoring run. Empty when a run is due.
+             */
+            last_run?: string | null;
+            /** @description Why the last scoring run failed, if it did. */
+            last_error?: string | null;
+            /** @description Sources ranked by the last successful run. */
+            num_scored?: number | null;
+            /** @description Unique object identifier. */
+            id?: number;
+        };
+        SingleAnomalyQueue: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["AnomalyQueue"];
+        };
+        ArrayOfAnomalyQueues: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["AnomalyQueue"][];
+        };
+        AnomalyQueueNoID: {
+            /** @description The group whose saved sources are ranked. */
+            readonly group?: components["schemas"]["Group"];
+            /** @description The instrument whose photometry is scored. */
+            readonly instrument?: components["schemas"]["Instrument"];
+            /** @description The User who created the queue. */
+            readonly author?: components["schemas"]["User"];
+            /** @description The PriorityMetric publishing the ranking. */
+            readonly metric?: components["schemas"]["PriorityMetric"];
+            /** @description ID of the group whose saved sources are ranked. */
+            group_id: number;
+            /** @description ID of the instrument whose photometry is scored. */
+            instrument_id: number;
+            /** @description ID of the User who created the queue. */
+            author_id: number;
+            /** @description ID of the PriorityMetric publishing the ranking, while the queue is on. */
+            metric_id?: number | null;
+            /** @description Filters whose detections are pooled. */
+            bands: string[];
+            /** @description How many days back to look for saved sources and photometry. */
+            days: number;
+            /** @description Whether the queue is on. */
+            active?: boolean;
+            /**
+             * Format: date-time
+             * @description UTC time of the last scoring run. Empty when a run is due.
+             */
+            last_run?: string | null;
+            /** @description Why the last scoring run failed, if it did. */
+            last_error?: string | null;
+            /** @description Sources ranked by the last successful run. */
+            num_scored?: number | null;
+        };
+        SingleAnomalyQueueNoID: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["AnomalyQueueNoID"];
+        };
+        ArrayOfAnomalyQueueNoIDs: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["AnomalyQueueNoID"][];
         };
         AssignmentSchema: {
             run_id: number;
@@ -53893,6 +54183,111 @@ export interface components {
              * @default null
              */
             fromGroupIDs: number[] | null;
+        };
+        /**
+         * AnomalyQueuePostBody
+         * @description Request body for creating an anomaly review queue.
+         */
+        AnomalyQueuePostBody: {
+            /**
+             * Instrument Id
+             * @description Instrument whose photometry is scored.
+             */
+            instrument_id: number;
+            /**
+             * Bands
+             * @description Filters whose detections are pooled.
+             */
+            bands: string[];
+            /**
+             * Days
+             * @description How many days back to look for saved sources and photometry.
+             * @default 90
+             */
+            days: number;
+        };
+        /**
+         * AnomalyQueueResponse
+         * @description A group's anomaly review queue.
+         */
+        AnomalyQueueResponse: {
+            /** Id */
+            id: number;
+            /** Group Id */
+            group_id: number;
+            /** Instrument Id */
+            instrument_id: number;
+            /** Instrument Name */
+            instrument_name: string;
+            /** Bands */
+            bands: string[];
+            /** Days */
+            days: number;
+            /** Active */
+            active: boolean;
+            /**
+             * Metric Id
+             * @default null
+             */
+            metric_id: number | null;
+            /**
+             * Last Run
+             * Format: date-time
+             * @default null
+             */
+            last_run: string | null;
+            /**
+             * Last Error
+             * @default null
+             */
+            last_error: string | null;
+            /**
+             * Num Scored
+             * @default null
+             */
+            num_scored: number | null;
+        };
+        /**
+         * AnomalyQueuePatchBody
+         * @description Request body for editing a queue, or turning it on or off.
+         */
+        AnomalyQueuePatchBody: {
+            /**
+             * Instrument Id
+             * @description Instrument whose photometry is scored.
+             * @default null
+             */
+            instrument_id: number | null;
+            /**
+             * Bands
+             * @description Filters whose detections are pooled.
+             * @default null
+             */
+            bands: string[] | null;
+            /**
+             * Days
+             * @description How many days back to look for saved sources and photometry.
+             * @default null
+             */
+            days: number | null;
+            /**
+             * Active
+             * @description Whether the queue is on.
+             * @default null
+             */
+            active: boolean | null;
+        };
+        /**
+         * AnomalyReviewPutBody
+         * @description Request body for recording a group's verdict on a source.
+         */
+        AnomalyReviewPutBody: {
+            /**
+             * Verdict
+             * @description Interesting raises similar sources, routine lowers them, and skip only removes this one.
+             * @enum {string}
+             */
+            verdict: "interesting" | "routine" | "skip";
         };
         /**
          * GroupPostBody
