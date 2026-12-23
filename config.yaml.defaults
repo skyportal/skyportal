@@ -1556,6 +1556,133 @@ additional_bandpasses:
     transmission: [0, 1, 1, 0]
     description: "ASKAP tophat centered at 1655 MHz"
     color: "#C62828"
+  - name: "irac-3.6um"
+    filterset: "irac"
+    wavelength: [3.171e+04, 3.186e+04, 3.914e+04, 3.929e+04]
+    transmission: [0, 1, 1, 0]
+    description: "Spitzer IRAC channel 1 tophat, 3.55 micron reference wavelength"
+  - name: "irac-4.5um"
+    filterset: "irac"
+    wavelength: [3.978e+04, 3.998e+04, 4.988e+04, 5.008e+04]
+    transmission: [0, 1, 1, 0]
+    description: "Spitzer IRAC channel 2 tophat, 4.493 micron reference wavelength"
+  - name: "irac-5.8um"
+    filterset: "irac"
+    wavelength: [5.022e+04, 5.049e+04, 6.413e+04, 6.44e+04]
+    transmission: [0, 1, 1, 0]
+    description: "Spitzer IRAC channel 3 tophat, 5.731 micron reference wavelength"
+  - name: "irac-8.0um"
+    filterset: "irac"
+    wavelength: [6.428e+04, 6.485e+04, 9.259e+04, 9.316e+04]
+    transmission: [0, 1, 1, 0]
+    description: "Spitzer IRAC channel 4 tophat, 7.872 micron reference wavelength"
+  - name: "mips-24um"
+    filterset: "mips"
+    wavelength: [2.0964e+05, 2.1071e+05, 2.6289e+05, 2.6396e+05]
+    transmission: [0, 1, 1, 0]
+    description: "Spitzer MIPS 24 micron tophat, 23.68 micron reference wavelength"
+  - name: "mips-70um"
+    filterset: "mips"
+    wavelength: [6.1740e+05, 6.2120e+05, 8.0720e+05, 8.1100e+05]
+    transmission: [0, 1, 1, 0]
+    description: "Spitzer MIPS 70 micron tophat, 71.42 micron reference wavelength"
+    color: "#AD1457"
+  - name: "mips-160um"
+    filterset: "mips"
+    wavelength: [1.3828e+06, 1.3897e+06, 1.7283e+06, 1.7352e+06]
+    transmission: [0, 1, 1, 0]
+    description: "Spitzer MIPS 160 micron tophat, 155.9 micron reference wavelength"
+    color: "#4A148C"
+  - name: "pacs-70um"
+    filterset: "pacs"
+    wavelength: [5.8729e+05, 5.9171e+05, 8.0829e+05, 8.1271e+05]
+    transmission: [0, 1, 1, 0]
+    description: "Herschel PACS blue tophat, 70 micron reference wavelength"
+    color: "#D81B60"
+  - name: "pacs-100um"
+    filterset: "pacs"
+    wavelength: [8.1798e+05, 8.2512e+05, 1.1749e+06, 1.1820e+06]
+    transmission: [0, 1, 1, 0]
+    description: "Herschel PACS green tophat, 100 micron reference wavelength"
+    color: "#8E24AA"
+  - name: "pacs-160um"
+    filterset: "pacs"
+    wavelength: [1.2178e+06, 1.2327e+06, 1.9673e+06, 1.9822e+06]
+    transmission: [0, 1, 1, 0]
+    description: "Herschel PACS red tophat, 160 micron reference wavelength"
+    color: "#5E35B1"
+  - name: "spire-250um"
+    filterset: "spire"
+    wavelength: [2.1037e+06, 2.1193e+06, 2.8807e+06, 2.8963e+06]
+    transmission: [0, 1, 1, 0]
+    description: "Herschel SPIRE PSW tophat, 250 micron reference wavelength"
+    color: "#3949AB"
+  - name: "spire-350um"
+    filterset: "spire"
+    wavelength: [2.9596e+06, 2.9807e+06, 4.0193e+06, 4.0404e+06]
+    transmission: [0, 1, 1, 0]
+    description: "Herschel SPIRE PMW tophat, 350 micron reference wavelength"
+    color: "#1E88E5"
+  - name: "spire-500um"
+    filterset: "spire"
+    wavelength: [3.9807e+06, 4.0207e+06, 5.9793e+06, 6.0193e+06]
+    transmission: [0, 1, 1, 0]
+    description: "Herschel SPIRE PLW tophat, 500 micron reference wavelength"
+    color: "#00ACC1"
+  - name: "alma-band1"
+    filterset: "alma"
+    wavelength: [5.9702e+07, 6.0215e+07, 8.5398e+07, 8.5912e+07]
+    transmission: [0, 1, 1, 0]
+    description: "ALMA Band 1 tophat, 35-50 GHz"
+    color: "#004D40"
+  - name: "alma-band3"
+    filterset: "alma"
+    wavelength: [2.5746e+07, 2.5943e+07, 3.5591e+07, 3.5788e+07]
+    transmission: [0, 1, 1, 0]
+    description: "ALMA Band 3 tophat, 84-116 GHz"
+    color: "#00897B"
+  - name: "alma-band4"
+    filterset: "alma"
+    wavelength: [1.8336e+07, 1.8448e+07, 2.3927e+07, 2.4039e+07]
+    transmission: [0, 1, 1, 0]
+    description: "ALMA Band 4 tophat, 125-163 GHz"
+    color: "#43A047"
+  - name: "alma-band5"
+    filterset: "alma"
+    wavelength: [1.4161e+07, 1.4256e+07, 1.8927e+07, 1.9022e+07]
+    transmission: [0, 1, 1, 0]
+    description: "ALMA Band 5 tophat, 158-211 GHz"
+    color: "#7CB342"
+  - name: "alma-band6"
+    filterset: "alma"
+    wavelength: [1.0868e+07, 1.0935e+07, 1.4175e+07, 1.4241e+07]
+    transmission: [0, 1, 1, 0]
+    description: "ALMA Band 6 tophat, 211-275 GHz"
+    color: "#FDD835"
+  - name: "alma-band7"
+    filterset: "alma"
+    wavelength: [8.0087e+06, 8.0660e+06, 1.0873e+07, 1.0930e+07]
+    transmission: [0, 1, 1, 0]
+    description: "ALMA Band 7 tophat, 275-373 GHz"
+    color: "#FB8C00"
+  - name: "alma-band8"
+    filterset: "alma"
+    wavelength: [5.9779e+06, 6.0138e+06, 7.7689e+06, 7.8047e+06]
+    transmission: [0, 1, 1, 0]
+    description: "ALMA Band 8 tophat, 385-500 GHz"
+    color: "#F4511E"
+  - name: "alma-band9"
+    filterset: "alma"
+    wavelength: [4.1556e+06, 4.1719e+06, 4.9718e+06, 4.9881e+06]
+    transmission: [0, 1, 1, 0]
+    description: "ALMA Band 9 tophat, 602-720 GHz"
+    color: "#6D4C41"
+  - name: "alma-band10"
+    filterset: "alma"
+    wavelength: [3.1492e+06, 3.1622e+06, 3.8028e+06, 3.8158e+06]
+    transmission: [0, 1, 1, 0]
+    description: "ALMA Band 10 tophat, 787-950 GHz"
+    color: "#546E7A"
 
 user:
   default_role: "Full user"

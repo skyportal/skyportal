@@ -92,7 +92,7 @@ MAX_NUMBER_ROWS = 10000
 
 CACHED_WAVELENGTHS = bandpass_wavelengths.load()
 
-RADIO_BAND_PATTERN = re.compile(r"\d[MG]Hz$", re.IGNORECASE)
+RADIO_BAND_PATTERN = re.compile(r"\d[MG]Hz$|^alma-", re.IGNORECASE)
 # Wavelength in angstroms at 1 GHz
 GHZ_ANGSTROM = 2.99792458e9
 

@@ -281,6 +281,26 @@ In the flux view, **Show negative flux** displays signed flux values, including
 the values of bins below the detection threshold. Choose **Off** to return to
 individual measurements. Binning changes only the plot.
 
+## Spectral energy distribution
+
+The **SED** tab of a source's photometry plot shows flux against wavelength,
+one point per source, instrument, filter, and origin. A point is the
+inverse-variance weighted mean of the measured fluxes. Below 3σ it becomes an
+upper limit, drawn 3σ above the mean flux or above zero. A series with no
+measured flux shows its deepest limiting magnitude. Rejected photometry is
+left out.
+
+Use **Time window** to combine only the measurements close in time, which a
+variable source or a transient needs. The window opens on the epoch with the
+most filters, and the slider moves it. **Y axis** switches between the flux
+density F<sub>ν</sub> and νF<sub>ν</sub>.
+
+A point sits at the effective wavelength of its bandpass, or at the exact
+frequency of a radio point uploaded with `frequency_ghz`. The far-infrared and millimeter bands of
+Spitzer (`irac-*`, `mips-*`), Herschel (`pacs-*`, `spire-*`) and ALMA
+(`alma-band*`) are tophats defined under `additional_bandpasses` in the
+config.
+
 ## Important Makefile targets
 
 Run `make` to get a list of Makefile targets. Here are some commonly
