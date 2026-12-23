@@ -3604,7 +3604,7 @@ def test_token_user_big_post(
         "photometry",
         data={
             "obj_id": str(public_source.id),
-            "mjd": [58000 + i for i in range(30000)],
+            "mjd": [30000 + i for i in range(30000)],
             "instrument_id": ztf_camera.id,
             "mag": np.random.uniform(low=18, high=22, size=30000).tolist(),
             "magerr": np.random.uniform(low=0.1, high=0.3, size=30000).tolist(),
