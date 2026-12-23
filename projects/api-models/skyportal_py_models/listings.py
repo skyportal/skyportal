@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -22,7 +21,6 @@ class ListingResponse(BaseModel):
     user_id: int | None = None
     obj_id: str | None = None
     list_name: str | None = None
-    params: dict[str, Any] | None = None
 
 
 class ListingPost(BaseModel):
@@ -33,7 +31,6 @@ class ListingPost(BaseModel):
     obj_id: str
     list_name: str
     user_id: int | None = None
-    params: dict[str, Any] | None = None
 
 
 class UserObjListGetQuery(BaseModel):
@@ -66,10 +63,6 @@ class ListingPostBody(BaseModel):
         default=None,
         description="ID of user that you want to add the listing to. "
         "If not given, will default to the associated user object that is posting.",
-    )
-    params: dict[str, Any] | None = Field(
-        default=None,
-        description="Optional free-form parameters attached to the listing.",
     )
 
 

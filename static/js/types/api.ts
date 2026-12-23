@@ -37219,10 +37219,6 @@ export interface components {
             obj_id: string;
             /** @description Name of the list, e.g., 'favorites'. */
             list_name: string;
-            /** @description Optional free-form parameters attached to the listing. */
-            params?: {
-                [key: string]: unknown;
-            } | null;
             /** @description Unique object identifier. */
             id?: number;
         };
@@ -37249,10 +37245,6 @@ export interface components {
             obj_id: string;
             /** @description Name of the list, e.g., 'favorites'. */
             list_name: string;
-            /** @description Optional free-form parameters attached to the listing. */
-            params?: {
-                [key: string]: unknown;
-            } | null;
         };
         SingleListingNoID: {
             /** @enum {string} */
@@ -54279,14 +54271,6 @@ export interface components {
              * @default null
              */
             user_id: number | null;
-            /**
-             * Params
-             * @description Optional free-form parameters attached to the listing.
-             * @default null
-             */
-            params: {
-                [key: string]: unknown;
-            } | null;
         };
         /**
          * ListingPostResponse

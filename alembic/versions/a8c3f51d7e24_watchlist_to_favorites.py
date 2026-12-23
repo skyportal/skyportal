@@ -1,10 +1,13 @@
-"""Turn watchlist listings into favorites
+"""Turn watchlist listings into favorites and drop listings.params
 
 Revision ID: a8c3f51d7e24
 Revises: d6e0f3a4b5c6
 Create Date: 2026-12-23 22:30:00.000000
 
 """
+
+import sqlalchemy as sa
+from sqlalchemy.dialects import postgresql
 
 from alembic import op
 
@@ -29,7 +32,11 @@ def upgrade():
     op.execute(
         "UPDATE listings SET list_name = 'favorites' WHERE list_name = 'watchlist'"
     )
+    op.drop_column("listings", "params")
 
 
 def downgrade():
-    pass
+    op.add_column(
+        "listings",
+        sa.Column("params", postgresql.JSONB(astext_type=sa.Text()), nullable=True),
+    )
