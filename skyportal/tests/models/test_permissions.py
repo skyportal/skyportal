@@ -133,6 +133,24 @@ def catalog_permission_identifier(catalog_permission_point):
 
 
 @pytest.fixture
+def public_anomaly_queue(public_group, ztf_camera, user_no_groups):
+    queue = models.AnomalyQueue(
+        group=public_group,
+        instrument=ztf_camera,
+        author_id=user_no_groups.id,
+        bands=["ztfr"],
+        days=90,
+    )
+    models.DBSession.add(queue)
+    models.DBSession.commit()
+    yield queue
+    models.DBSession.execute(
+        sa.delete(models.AnomalyQueue).where(models.AnomalyQueue.id == queue.id)
+    )
+    models.DBSession.commit()
+
+
+@pytest.fixture
 def public_priority_metric(public_group, user_no_groups):
     metric = models.PriorityMetric(
         origin=f"al_{uuid.uuid4().hex[:8]}",
@@ -471,6 +489,7 @@ FIXTURE_MODEL = {
     "public_observation_plan_request_target_group": "ObservationPlanRequestTargetGroup",
     "public_photometric_series": "PhotometricSeries",
     "public_photometry_validation": "PhotometryValidation",
+    "public_anomaly_queue": "AnomalyQueue",
     "public_priority_metric": "PriorityMetric",
     "public_obj_priority_score": "ObjPriorityScore",
     "public_reminder_on_earthquake": "ReminderOnEarthquake",
@@ -3841,6 +3860,23 @@ CASES = [
     ("super_admin_user", "public_event_observation_plan", "read", True),
     ("super_admin_user", "public_event_observation_plan", "update", True),
     ("super_admin_user", "public_event_observation_plan", "delete", True),
+    # --- AnomalyQueue  (public_anomaly_queue) ---
+    ("user", "public_anomaly_queue", "create", False),
+    ("user", "public_anomaly_queue", "read", True),
+    ("user", "public_anomaly_queue", "update", False),
+    ("user", "public_anomaly_queue", "delete", False),
+    ("user_group2", "public_anomaly_queue", "create", False),
+    ("user_group2", "public_anomaly_queue", "read", False),
+    ("user_group2", "public_anomaly_queue", "update", False),
+    ("user_group2", "public_anomaly_queue", "delete", False),
+    ("group_admin_user", "public_anomaly_queue", "create", True),
+    ("group_admin_user", "public_anomaly_queue", "read", True),
+    ("group_admin_user", "public_anomaly_queue", "update", True),
+    ("group_admin_user", "public_anomaly_queue", "delete", True),
+    ("super_admin_user", "public_anomaly_queue", "create", True),
+    ("super_admin_user", "public_anomaly_queue", "read", True),
+    ("super_admin_user", "public_anomaly_queue", "update", True),
+    ("super_admin_user", "public_anomaly_queue", "delete", True),
     # --- PriorityMetric  (public_priority_metric) ---
     ("user", "public_priority_metric", "create", True),
     ("user", "public_priority_metric", "read", True),

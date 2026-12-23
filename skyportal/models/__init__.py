@@ -7,6 +7,7 @@ from . import catalog_upload
 from .allocation import *
 from .analysis import *
 from .annotation import *
+from .anomaly_queue import *
 from .assignment import *
 from .assistant import *
 from .broker import *

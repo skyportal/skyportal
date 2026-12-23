@@ -1052,6 +1052,7 @@ server:
 
 services:
   disabled: # UNCOMMENT to disable a service
+    # - anomaly_review
     # - facility_queue
     # - gcn_service
     # - hermes_skyportal_sync
