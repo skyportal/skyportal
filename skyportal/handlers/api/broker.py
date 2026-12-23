@@ -679,6 +679,8 @@ class BrokerCutoutsHandler(BaseHandler):
                 data = broker.broker_class.get_cutouts(
                     broker, alert_id, session, **params
                 )
+            except PermissionError as e:
+                return self.error(str(e))
             except Exception as e:
                 return self.error(f"Error fetching cutouts from {broker.name}: {e}")
             return self.success(data=data)

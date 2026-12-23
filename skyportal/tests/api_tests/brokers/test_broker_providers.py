@@ -498,7 +498,7 @@ def test_boom_get_alert_drops_out_of_scope_history(monkeypatch):
 def test_boom_cutouts_denied_when_alert_out_of_scope(monkeypatch):
     calls = _capture_boom_request(monkeypatch, result=[])
     broker = _MockBroker({"survey": "ZTF"})
-    with pytest.raises(ValueError, match="No accessible alert"):
+    with pytest.raises(PermissionError, match="streams do not include"):
         BOOMBROKER.get_cutouts(
             broker, "1145416792615015000", None, permissions={"ZTF": [1]}
         )
