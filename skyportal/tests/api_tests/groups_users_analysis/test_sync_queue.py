@@ -785,6 +785,7 @@ def test_spectrum_is_queued_and_sent_with_the_partner_instrument(
 def test_received_spectrum_is_stored_once_and_read_only(
     super_admin_token,
     public_source,
+    public_source_group2,
     public_group,
     public_group2,
     lris,
@@ -816,6 +817,15 @@ def test_received_spectrum_is_stored_once_and_read_only(
             assert status == 200, data
             ids.add(data["data"]["id"])
         (copy_id,) = ids
+
+        status, data = api(
+            "POST",
+            "spectrum",
+            data={**copy, "obj_id": str(public_source_group2.id)},
+            token=bot_token,
+        )
+        assert status == 400
+        assert "sync_marker matches a spectrum of" in data["message"]
 
         status, data = api("GET", f"spectrum/{copy_id}", token=super_admin_token)
         assert status == 200, data
@@ -857,9 +867,9 @@ def test_received_spectrum_is_stored_once_and_read_only(
             token=bot_token,
         )
         assert status == 200, data
-        assert data["data"]["id"] == local_id
+        assert data["data"]["id"] != local_id
         status, data = api("GET", f"spectrum/{local_id}", token=super_admin_token)
-        assert public_group2.id in [g["id"] for g in data["data"]["groups"]]
+        assert public_group2.id not in [g["id"] for g in data["data"]["groups"]]
         assert data["data"]["sync_marker"] is None
     finally:
         _cleanup(peer_id, bot_id)

@@ -139,15 +139,15 @@ def parse_string_list(str_list):
         raise TypeError("Must input a string!")
 
 
-async def find_identical_spectrum(session, spec, any_owner=False):
-    stmt = sa.select(Spectrum).where(
-        Spectrum.obj_id == spec.obj_id,
-        Spectrum.instrument_id == spec.instrument_id,
-        Spectrum.observed_at == spec.observed_at,
+async def find_identical_spectrum(session, spec):
+    candidates = await session.scalars(
+        sa.select(Spectrum).where(
+            Spectrum.obj_id == spec.obj_id,
+            Spectrum.instrument_id == spec.instrument_id,
+            Spectrum.observed_at == spec.observed_at,
+            Spectrum.owner_id == spec.owner_id,
+        )
     )
-    if not any_owner:
-        stmt = stmt.where(Spectrum.owner_id == spec.owner_id)
-    candidates = await session.scalars(stmt)
     return next(
         (
             candidate
@@ -256,8 +256,13 @@ async def post_spectrum(data, user_id, session):
     if spec.sync_marker is not None:
         existing = await session.scalar(
             sa.select(Spectrum).where(Spectrum.sync_marker == spec.sync_marker)
-        ) or await find_identical_spectrum(session, spec, any_owner=True)
+        )
         if existing is not None:
+            if existing.obj_id != spec.obj_id:
+                raise ValueError(
+                    f"sync_marker matches a spectrum of {existing.obj_id}, "
+                    f"not {spec.obj_id}."
+                )
             existing_id = existing.id
             await session.execute(
                 pg_insert(GroupSpectrum.__table__)
@@ -271,9 +276,10 @@ async def post_spectrum(data, user_id, session):
             )
             await session.commit()
             return existing_id
-    existing = await find_identical_spectrum(session, spec)
-    if existing is not None:
-        return existing.id
+    else:
+        existing = await find_identical_spectrum(session, spec)
+        if existing is not None:
+            return existing.id
     session.add(spec)
     await session.flush()  # populate spec.id
 
