@@ -767,7 +767,7 @@ app:
     model: ""
     api_key: ""
     # Cap on tool round-trips per question, so a looping model cannot run away.
-    max_tool_calls: 40
+    max_tool_calls: 60
     # Let a reasoning model think before it answers. It roughly doubles how long
     # a question takes, for an answer that is quoting tool results either way.
     thinking: false
@@ -788,6 +788,11 @@ app:
     # Monthly USD budget shown under the chat, estimated from prices (USD per million tokens).
     monthly_limit:
     prices:
+      claude-sonnet-5-6:
+        input: 2
+        output: 10
+        cache_read: 0.1
+        cache_write: 2.5
       claude-sonnet-5-5:
         input: 2
         output: 10
