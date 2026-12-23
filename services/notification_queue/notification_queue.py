@@ -1615,11 +1615,7 @@ def api(queue):
                                 else:
                                     favorite_sources = session.scalars(
                                         sa.select(Listing)
-                                        .where(
-                                            Listing.list_name.in_(
-                                                ["favorites", "watchlist"]
-                                            )
-                                        )
+                                        .where(Listing.list_name == "favorites")
                                         .where(Listing.obj_id == target_data["obj_id"])
                                         .where(Listing.user_id == user.id)
                                     ).all()

@@ -1018,7 +1018,7 @@ def test_mcp_get_tns_submissions_summarizes_a_sources_reports(
             "instrument_ids": [alfosc.id],
             "tns_bot_name": str(uuid.uuid4()),
             "tns_bot_id": 10,
-            "tns_source_group_id": 200,
+            "tns_reporting_group_id": 200,
             "_tns_altdata": '{"api_key": "test_key"}',
         },
         token=super_admin_token,

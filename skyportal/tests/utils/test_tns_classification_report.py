@@ -10,7 +10,7 @@ from skyportal.utils.tns_submission import (
     spectrum_ascii,
 )
 
-SHARING_SERVICE = types.SimpleNamespace(tns_source_group_id=48)
+SHARING_SERVICE = types.SimpleNamespace(tns_reporting_group_id=48)
 
 
 def _spectrum(**overrides):

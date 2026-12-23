@@ -1,7 +1,6 @@
 __all__ = ["Listing"]
 
 import sqlalchemy as sa
-from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import relationship
 
 from baselayer.app.models import AccessibleIfUserMatches, Base
@@ -41,12 +40,6 @@ class Listing(Base):
         index=True,
         nullable=False,
         doc="Name of the list, e.g., 'favorites'. ",
-    )
-
-    params = sa.Column(
-        JSONB,
-        nullable=True,
-        doc="Optional free-form parameters attached to the listing.",
     )
 
 

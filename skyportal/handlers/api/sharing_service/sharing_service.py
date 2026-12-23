@@ -29,10 +29,10 @@ log = make_log("api/sharing_service")
 
 def validate_tns_fields(sharing_service):
     if sharing_service.enable_sharing_with_tns:
-        # tns_source_group_id, tns_bot_id, and tns_api_key are required
-        if sharing_service.tns_source_group_id is None:
+        # tns_reporting_group_id, tns_bot_id, and tns_api_key are required
+        if sharing_service.tns_reporting_group_id is None:
             raise ValueError(
-                "tns_source_group_id must be provided when enable_sharing_with_tns is True"
+                "tns_reporting_group_id must be provided when enable_sharing_with_tns is True"
             )
         if sharing_service.tns_bot_id is None:
             raise ValueError(
@@ -217,7 +217,7 @@ async def update_sharing_service(
         "name",
         "tns_bot_name",
         "tns_bot_id",
-        "tns_source_group_id",
+        "tns_reporting_group_id",
         "_tns_altdata",
         "_trove_altdata",
         "_mpc_altdata",

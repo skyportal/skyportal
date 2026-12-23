@@ -105,8 +105,8 @@ class SharingService(Base):
     # Fields specific to TNS
     tns_bot_name = sa.Column(sa.String, doc="Name of the TNS bot.", nullable=True)
     tns_bot_id = sa.Column(sa.Integer, doc="ID of the TNS bot.", nullable=True)
-    tns_source_group_id = sa.Column(
-        sa.Integer, doc="Source group ID of the TNS bot.", nullable=True
+    tns_reporting_group_id = sa.Column(
+        sa.Integer, doc="Reporting group ID of the TNS bot.", nullable=True
     )
     _tns_altdata = sa.Column(
         StringEncryptedType(JSONType, cfg["app.secret_key"], AesEngine, "pkcs5")
