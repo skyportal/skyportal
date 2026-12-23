@@ -85,7 +85,6 @@ def build_public_campaign_payload(session, campaign):
         quality_state = getattr(row, "quality_state", None) if row else None
         evidence = (row.evidence or {}) if row else {}
         n_obs = len(evidence.get("observations") or [])
-        counterpart = ((row.context or {}).get("counterpart") or {}) if row else {}
         inst = alloc_info.get(step_def.allocation_id) or {}
 
         if state == "observed":
@@ -123,8 +122,6 @@ def build_public_campaign_payload(session, campaign):
                 "quality_state": quality_state,
                 "require_quality_check": step_def.require_quality_check,
                 "n_executed_observations": n_obs,
-                "counterpart_obj_id": counterpart.get("obj_id"),
-                "message": row.message if row else None,
                 "start_after": step_def.start_after,
                 "fallback_for": step_def.fallback_for,
                 "cancel_if_observed": step_def.cancel_if_observed,
@@ -190,7 +187,10 @@ def public_event_extractions(session, dateobs, limit=50):
     """Summarize live circular extractions (e.g., Circex) for a published public event."""
     rows = session.scalars(
         sa.select(GcnEventExtraction)
-        .where(GcnEventExtraction.dateobs == dateobs)
+        .where(
+            GcnEventExtraction.dateobs == dateobs,
+            GcnEventExtraction.circular_id.isnot(None),
+        )
         .order_by(
             GcnEventExtraction.circular_created_at.desc().nullslast(),
             GcnEventExtraction.created_at.desc(),

@@ -89,7 +89,6 @@
             <th>Type</th>
             <th>Execution Status</th>
             <th>Quick-Look Quality</th>
-            <th>Target / Notes</th>
           </tr>
         </thead>
         <tbody>
@@ -112,10 +111,6 @@
               {% else %}
               —
               {% endif %}
-            </td>
-            <td>
-              {% if s.counterpart_obj_id %}Target: {{ s.counterpart_obj_id }}{% endif %}
-              {% if s.message %}<div class="meta">{{ s.message }}</div>{% endif %}
             </td>
           </tr>
           {% endfor %}
@@ -169,10 +164,7 @@
         {% endif %}
         {% if c.acknowledgment.components.brokers %}
         <p class="meta" style="margin-top: 8px">
-          Brokers:
-          {% for b in c.acknowledgment.components.brokers %}
-          {% if b.url %}<a href="{{ b.url }}" rel="noopener noreferrer">{{ b.broker }} ({{ b.filter }})</a>{% else %}{{ b.broker }} ({{ b.filter }}){% endif %}{% if not loop.last %}, {% endif %}
-          {% endfor %}
+          Brokers: {{ c.acknowledgment.components.brokers | map(attribute="broker") | join(", ") }}
         </p>
         {% endif %}
       </div>

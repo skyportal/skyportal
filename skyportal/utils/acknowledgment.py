@@ -12,7 +12,6 @@ import sqlalchemy as sa
 
 from baselayer.app.env import load_env
 
-from ..broker_apis.interface import collect_found_by
 from ..models import (
     Allocation,
     Broker,
@@ -255,8 +254,9 @@ async def build_acknowledgment(
 def build_campaign_acknowledgment(session, campaign):
     """Assemble facility, program, broker, and archive credits for a campaign."""
     step_defs = (campaign.plan.definition or {}).get("steps") or []
+    observed = {step.key for step in campaign.steps if step.state == "observed"}
     allocation_ids = {
-        step["allocation_id"] for step in step_defs if step.get("allocation_id")
+        step["allocation_id"] for step in step_defs if step["key"] in observed
     }
     product_inst_ids = {
         p.instrument_id for p in (campaign.data_products or []) if p.instrument_id
@@ -338,86 +338,22 @@ def build_campaign_acknowledgment(session, campaign):
 
     facilities = sorted(facilities_by_id.values(), key=lambda f: f["instrument"])
 
-    # Collect broker/filter credits from activation, step counterparts, and plan broker filters.
-    matches = []
-    if (campaign.activation or {}).get("broker_match"):
-        matches.append(campaign.activation["broker_match"])
-    for step in campaign.steps or []:
-        cp = (step.context or {}).get("counterpart")
-        if cp:
-            matches.append(cp)
-
-    plan_filter_ids = list(
-        (campaign.plan.definition or {}).get("broker_filter_ids") or []
-    )
-    filter_ids = {m["filter_id"] for m in matches if m.get("filter_id")} | set(
-        plan_filter_ids
-    )
-    filters_by_id = (
-        {
-            f.id: f
-            for f in session.scalars(
-                sa.select(Filter).where(Filter.id.in_(filter_ids))
-            ).all()
-        }
-        if filter_ids
-        else {}
-    )
-    broker_ids = {m["broker_id"] for m in matches if m.get("broker_id")} | {
-        f.broker_id for f in filters_by_id.values() if f.broker_id
-    }
-    brokers_by_id = (
-        {
-            b.id: b
-            for b in session.scalars(
-                sa.select(Broker).where(Broker.id.in_(broker_ids))
-            ).all()
-        }
-        if broker_ids
-        else {}
-    )
-
-    broker_credits = []
-    seen_broker_filters = set()
-    for match in matches:
-        filt = filters_by_id.get(match.get("filter_id"))
-        obj_id = match.get("obj_id") or ""
-        if filt is None:
-            continue
-        for credit in collect_found_by([filt], brokers_by_id, obj_id):
-            key = (credit["broker_id"], credit["filter_id"])
-            if key in seen_broker_filters:
-                continue
-            seen_broker_filters.add(key)
-            broker_obj = brokers_by_id.get(credit["broker_id"])
-            broker_credits.append(
-                {
-                    **credit,
-                    "url": credit.get("url") if obj_id else None,
-                    "acknowledgment": getattr(broker_obj, "acknowledgment", None),
-                }
+    matches = [(campaign.activation or {}).get("broker_match")] + [
+        (step.context or {}).get("counterpart") for step in campaign.steps
+    ]
+    broker_ids = {m["broker_id"] for m in matches if m and m.get("broker_id")}
+    brokers = (
+        [
+            {"id": broker_id, "broker": name, "acknowledgment": acknowledgment}
+            for broker_id, name, acknowledgment in session.execute(
+                sa.select(Broker.id, Broker.name, Broker.acknowledgment)
+                .where(Broker.id.in_(broker_ids))
+                .order_by(Broker.name)
             )
-    for fid in plan_filter_ids:
-        filt = filters_by_id.get(fid)
-        if filt is None or filt.broker_id is None:
-            continue
-        broker_obj = brokers_by_id.get(filt.broker_id)
-        if broker_obj is None:
-            continue
-        key = (broker_obj.id, filt.id)
-        if key in seen_broker_filters:
-            continue
-        seen_broker_filters.add(key)
-        broker_credits.append(
-            {
-                "broker": broker_obj.name,
-                "filter": filt.name,
-                "url": None,
-                "filter_id": filt.id,
-                "broker_id": broker_obj.id,
-                "acknowledgment": broker_obj.acknowledgment,
-            }
-        )
+        ]
+        if broker_ids
+        else []
+    )
 
     archives = []
     dois = []
@@ -434,12 +370,15 @@ def build_campaign_acknowledgment(session, campaign):
     parts = []
     if site:
         parts.append(_sentence(site))
-    if broker_credits:
-        names = ", ".join(f'"{c["filter"]}" ({c["broker"]})' for c in broker_credits)
-        parts.append(_sentence(f"Counterpart candidates were flagged via {names}"))
-        broker_acks = [
-            c["acknowledgment"] for c in broker_credits if c.get("acknowledgment")
-        ]
+    if brokers:
+        names = ", ".join(b["broker"] for b in brokers)
+        plural = "s" if len(brokers) > 1 else ""
+        parts.append(
+            _sentence(
+                f"Counterpart candidates were flagged via the {names} broker{plural}"
+            )
+        )
+        broker_acks = [b["acknowledgment"] for b in brokers if b["acknowledgment"]]
         parts.extend(_sentence(t) for t in dict.fromkeys(broker_acks))
 
     described = [f["acknowledgment"] for f in facilities if f["acknowledgment"]]
@@ -472,7 +411,7 @@ def build_campaign_acknowledgment(session, campaign):
             "site": _sentence(site),
             "facilities": facilities,
             "programs": programs,
-            "brokers": broker_credits,
+            "brokers": brokers,
             "archives": archives,
             "dois": dois,
             "extra_credits": extra_credits,
