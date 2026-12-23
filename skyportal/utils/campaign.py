@@ -85,8 +85,7 @@ FOLLOWUP_FAILED = {
 }
 FOLLOWUP_FAILED_PREFIXES = (
     "rejected",
-    "failed",
-    "error",
+    "failed to submit",
     "not observed",
     "expired",
     "window_expired",
@@ -907,7 +906,9 @@ async def perform_facility_action(action, request_id):
                 )
             )
             if request is not None:
-                await request.allocation.instrument.api_class.get(request, session)
+                await request.allocation.instrument.api_class.get(
+                    request, session, notify=False
+                )
                 await session.commit()
 
 
