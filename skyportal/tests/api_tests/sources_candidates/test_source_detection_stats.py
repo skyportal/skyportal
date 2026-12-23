@@ -73,7 +73,7 @@ def test_sources_include_detection_stats(
         "photometry",
         data={
             "obj_id": obj_id,
-            "mjd": 99999.0,
+            "mjd": 61000.0,
             "instrument_id": instrument_id,
             "mag": None,
             "magerr": None,
@@ -93,7 +93,7 @@ def test_sources_include_detection_stats(
         "photometry",
         data={
             "obj_id": obj_id,
-            "mjd": 99900.0,
+            "mjd": 60990.0,
             "instrument_id": instrument_id,
             "mag": None,
             "magerr": None,
@@ -117,7 +117,7 @@ def test_sources_include_detection_stats(
         "photometry",
         data={
             "obj_id": obj_id,
-            "mjd": 90000.0,
+            "mjd": 60900.0,
             "instrument_id": instrument_id,
             "flux": 12.24,
             "fluxerr": 0.031,
@@ -150,19 +150,19 @@ def test_sources_include_detection_stats(
 
     # Note: 40_587 is the MJD of UNIX time 1970-01-01
     # Because arrow.get views dates as seconds since UNIX time,
-    # s["peak_detected_at"]` is the MJD of 90000 in isodate format.
+    # s["peak_detected_at"]` is the MJD of 60900 in isodate format.
 
     # In summary: arrow.get("1970-01-01") - datetime.timedelta(40587) =>
     # <Arrow [1858-11-17T00:00:00+00:00]>
 
     assert any(
         arrow.get(Time(s["photstats"][-1]["last_detected_mjd"], format="mjd").datetime)
-        == arrow.get((90000.0 - 40_587) * 86400.0)
+        == arrow.get((60900.0 - 40_587) * 86400.0)
         for s in data["data"]["sources"]
     )
     assert any(
         arrow.get(Time(s["photstats"][-1]["peak_mjd_global"], format="mjd").datetime)
-        == arrow.get((90000.0 - 40_587) * 86400.0)
+        == arrow.get((60900.0 - 40_587) * 86400.0)
         for s in data["data"]["sources"]
     )
 
