@@ -26,12 +26,19 @@ _, cfg = load_env()
 NOTICE_TYPES = ("LVC_PRELIMINARY", "LVC_INITIAL", "LVC_UPDATE")
 
 
-def production_notice_properties(notice_type, notice_format, content):
+def gw_notice_properties(notice_type, notice_format, content, mode="production"):
     if notice_type not in NOTICE_TYPES:
         return None
     if notice_format == "json":
         data = json.loads(content)
-        if not str(data.get("superevent_id") or "").startswith("S"):
+        superevent_id = str(data.get("superevent_id") or "")
+        if mode == "production":
+            if not superevent_id.startswith("S"):
+                return None
+        elif mode == "rehearsal":
+            if not superevent_id.startswith("M"):
+                return None
+        else:
             return None
         event = data.get("event") or {}
         if event.get("significant") is False:
@@ -41,16 +48,26 @@ def production_notice_properties(notice_type, notice_format, content):
         root = etree.fromstring(content)
         grace_id = root.find(".//Param[@name='GraceID']")
         significant = root.find(".//Param[@name='Significant']")
-        if (
-            root.get("role") != "observation"
-            or grace_id is None
-            or not grace_id.get("value", "").startswith("S")
-            or (significant is not None and significant.get("value") == "0")
+        if grace_id is None or (
+            significant is not None and significant.get("value") == "0"
         ):
+            return None
+        grace_value = grace_id.get("value", "")
+        if mode == "production":
+            if root.get("role") != "observation" or not grace_value.startswith("S"):
+                return None
+        elif mode == "rehearsal":
+            if root.get("role") != "test" and not grace_value.startswith("M"):
+                return None
+        else:
             return None
         has_ns = root.find(".//Param[@name='HasNS']")
         return {"HasNS": float(has_ns.get("value"))} if has_ns is not None else {}
     return None
+
+
+def production_notice_properties(notice_type, notice_format, content):
+    return gw_notice_properties(notice_type, notice_format, content, mode="production")
 
 
 def has_confirmed_grb(session, event, allowed_groups):
@@ -87,10 +104,11 @@ def discover_gw_campaigns(session, now):
     versions = (
         sa.select(
             CampaignPlan.group_id,
+            CampaignPlan.mode,
             sa.func.max(CampaignPlan.version).label("version"),
         )
         .where(CampaignPlan.trigger_type == "gw")
-        .group_by(CampaignPlan.group_id)
+        .group_by(CampaignPlan.group_id, CampaignPlan.mode)
         .subquery()
     )
     plans = session.scalars(
@@ -99,6 +117,7 @@ def discover_gw_campaigns(session, now):
             versions,
             sa.and_(
                 versions.c.group_id == CampaignPlan.group_id,
+                versions.c.mode == CampaignPlan.mode,
                 versions.c.version == CampaignPlan.version,
             ),
         )
@@ -131,7 +150,10 @@ def discover_gw_campaigns(session, now):
                 GcnEvent.dateobs <= now,
                 GcnEvent.groups.any(Group.id.in_(allowed_groups)),
                 ~GcnEvent.retracted,
-                ~existing.where(Campaign.group_id == plan.group_id).exists(),
+                ~existing.where(
+                    Campaign.group_id == plan.group_id,
+                    Campaign.mode == plan.mode,
+                ).exists(),
                 GcnNotice.notice_type.in_(NOTICE_TYPES),
                 Localization.contour.isnot(None),
             )
@@ -145,8 +167,11 @@ def discover_gw_campaigns(session, now):
         ).all()
         for event, localization, properties, notice in candidate_maps:
             try:
-                gw_properties = production_notice_properties(
-                    notice.notice_type, notice.notice_format, notice.content
+                gw_properties = gw_notice_properties(
+                    notice.notice_type,
+                    notice.notice_format,
+                    notice.content,
+                    mode=plan.mode,
                 )
             except (ValueError, TypeError, etree.XMLSyntaxError):
                 continue
@@ -180,6 +205,10 @@ def discover_gw_campaigns(session, now):
                     group_id=plan.group_id,
                     event_id=event.id,
                     trigger_type=plan.trigger_type,
+                    mode=plan.mode,
+                    is_public=bool(
+                        definition.auto_publish and plan.mode == "production"
+                    ),
                     localization_id=localization.id,
                     activation={
                         "notice_id": notice.id,
@@ -191,7 +220,7 @@ def discover_gw_campaigns(session, now):
                     },
                 )
                 .on_conflict_do_nothing(
-                    index_elements=["event_id", "group_id", "trigger_type"]
+                    index_elements=["event_id", "group_id", "trigger_type", "mode"]
                 )
                 .returning(Campaign.id)
             )

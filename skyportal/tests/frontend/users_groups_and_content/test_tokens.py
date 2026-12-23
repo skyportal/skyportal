@@ -22,7 +22,9 @@ def test_add_token(page, user):
 
 
 @pytest.mark.flaky(reruns=2)
-def test_cannot_create_more_than_one_token(page, user, view_only_token):
+def test_cannot_exceed_token_limit(
+    page, user, view_only_token, annotation_token, classification_token
+):
     token_name = str(uuid.uuid4())
     page.goto(f"/become_user/{user.id}")
     page.goto("/profile")

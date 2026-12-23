@@ -1,13 +1,14 @@
 import asyncio
 import uuid
+from datetime import timedelta
 from unittest.mock import Mock
 
 import pytest
 import sqlalchemy as sa
 from astropy.time import Time
 
-from skyportal.models import FollowupRequest
-from skyportal.tests import api, retry_until
+from skyportal.models import FollowupRequest, init_db
+from skyportal.tests import api, cfg, retry_until
 
 from ....utils.naive_datetime import utcnow_naive
 
@@ -967,13 +968,73 @@ def test_withdrawal_leaves_what_changed_purpose_meanwhile(
 
     monkeypatch.setattr(GENERICAPI, "delete", staticmethod(delete))
 
-    asyncio.run(withdraw_classified_requests([classification_id], user.id))
+    asyncio.run(withdraw_classified_requests([classification_id]))
 
     DBSession().expire_all()
     assert len(withdrawn_ids) == 1
     (kept_id,) = request_ids - set(withdrawn_ids)
     assert DBSession().get(FollowupRequest, kept_id).status == "submitted"
     assert DBSession().get(ClassicalAssignment, assignment_id) is not None
+
+
+def test_failed_withdrawal_is_retried(
+    public_group_generic_allocation,
+    user,
+    public_group,
+    public_taxonomy,
+    public_source,
+    monkeypatch,
+):
+    from services.followup_status_refresh import followup_status_refresh
+    from skyportal.facility_apis import GENERICAPI
+    from skyportal.handlers.api.followup_request import withdraw_classified_requests
+    from skyportal.models import DBSession
+    from skyportal.tests.fixtures import ClassificationFactory, FollowupRequestFactory
+
+    init_db(**cfg["database"])  # undo the service's import-time init_db()
+
+    waiting_id, edited_id = (
+        FollowupRequestFactory(
+            obj=public_source,
+            allocation=public_group_generic_allocation,
+            payload={},
+            purpose="classification",
+            status="submitted",
+            requester=user,
+            last_modified_by=user,
+            target_groups=[public_group],
+            modified=modified,
+        ).id
+        for modified in (utcnow_naive(), utcnow_naive() + timedelta(days=1))
+    )
+    classification_id = ClassificationFactory(
+        obj=public_source,
+        taxonomy=public_taxonomy,
+        classification="Algol",
+        probability=1.0,
+        author=user,
+        groups=[public_group],
+    ).id
+    attempts = []
+
+    async def delete(request, session, **kwargs):
+        attempts.append(request.id)
+        if len(attempts) == 1:
+            raise ConnectionError("Facility unreachable")
+        request.status = "deleted"
+
+    monkeypatch.setattr(GENERICAPI, "delete", staticmethod(delete))
+
+    async def withdraw_then_retry():
+        await withdraw_classified_requests([classification_id])
+        await followup_status_refresh.retry_withdrawals()
+
+    asyncio.run(withdraw_then_retry())
+
+    DBSession().expire_all()
+    assert attempts == [waiting_id, waiting_id]
+    assert DBSession().get(FollowupRequest, waiting_id).status == "deleted"
+    assert DBSession().get(FollowupRequest, edited_id).status == "submitted"
 
 
 def test_followup_request_purpose_and_classification_queue(

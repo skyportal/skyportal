@@ -48,7 +48,7 @@ def test_get_nearby_offset_stars():
 
 DESI_URL = (
     "http://legacysurvey.org/viewer/fits-cutout/"
-    "?ra=123.0&dec=33.0&layer=dr8&pixscale=2.0&bands=r"
+    "?ra=123.0&dec=33.0&layer=ls-dr11&pixscale=2.0&bands=r"
 )
 
 

@@ -7,11 +7,17 @@ from pydantic import ValidationError
 
 from skyportal.utils import campaign as campaign_workflow
 from skyportal.utils.campaign_rules import (
+    CampaignDataProductInput,
+    CampaignDecision,
     CampaignPlanInput,
     GwTriggerCriteria,
     matches_trigger,
+    normalize_doi,
 )
-from skyportal.utils.gw_campaign_trigger import production_notice_properties
+from skyportal.utils.gw_campaign_trigger import (
+    gw_notice_properties,
+    production_notice_properties,
+)
 
 
 def step(key, start=60, end=120, **kwargs):
@@ -75,22 +81,61 @@ def test_campaign_plan_declares_supported_trigger_type():
         )
 
 
-def campaign(rows, definitions, *, state="active", retracted=False):
+def campaign(
+    rows,
+    definitions,
+    *,
+    state="active",
+    retracted=False,
+    mode="production",
+    dry_run=None,
+):
+    if dry_run is None:
+        dry_run = mode == "rehearsal"
     return SimpleNamespace(
         state=state,
         id=1,
+        mode=mode,
         localization_id=2,
         stopped_at=None,
         stop_reason=None,
         event=SimpleNamespace(dateobs=datetime(2027, 1, 1), retracted=retracted),
-        plan=SimpleNamespace(definition={"group_id": 1, "steps": definitions}),
+        plan=SimpleNamespace(
+            definition={
+                "group_id": 1,
+                "mode": mode,
+                "dry_run": dry_run,
+                "steps": definitions,
+            }
+        ),
         steps=rows,
     )
 
 
-def row(key, request=None, state="waiting"):
+def row(
+    key,
+    request=None,
+    state="waiting",
+    *,
+    followup_request=None,
+    quality_state=None,
+    quality_report=None,
+    approved_at=None,
+    approval_requested_at=None,
+):
     return SimpleNamespace(
-        id=1, key=key, state=state, request=request, evidence=None, context=None
+        id=1,
+        key=key,
+        state=state,
+        message=None,
+        request=request,
+        followup_request=followup_request,
+        quality_state=quality_state,
+        quality_report=quality_report,
+        approved_at=approved_at,
+        approval_requested_at=approval_requested_at,
+        evidence=None,
+        context=None,
     )
 
 
@@ -244,3 +289,453 @@ def test_previous_campaign_inputs_are_still_accepted():
     assert plan.broker_filter_ids == [7]
     assert plan.criteria.require_broker_match
     assert plan.steps[0].check_observability
+
+
+def test_rehearsal_mode_and_dry_run_plan_validation():
+    prod = CampaignPlanInput(group_id=1, steps=[step("search")])
+    assert prod.mode == "production"
+    assert prod.dry_run is False
+
+    with pytest.raises(ValidationError, match="dry_run"):
+        CampaignPlanInput(
+            group_id=1, mode="production", dry_run=True, steps=[step("search")]
+        )
+
+    rehearsal = CampaignPlanInput(group_id=1, mode="rehearsal", steps=[step("search")])
+    assert rehearsal.mode == "rehearsal"
+    assert rehearsal.dry_run is True
+
+    live_rehearsal = CampaignPlanInput(
+        group_id=1, mode="rehearsal", dry_run=False, steps=[step("search")]
+    )
+    assert live_rehearsal.dry_run is False
+
+    decision = CampaignDecision(
+        action="simulate_execution", step="search", outcome="failed"
+    )
+    assert decision.outcome == "failed"
+
+
+@pytest.mark.parametrize(
+    "superevent,significant,mode,expected",
+    [
+        ("MS270101a", True, "rehearsal", {"HasNS": 0.9}),
+        ("M270101a", True, "rehearsal", {"HasNS": 0.9}),
+        ("S270101a", True, "rehearsal", None),
+        ("MS270101a", False, "rehearsal", None),
+        ("MS270101a", True, "production", None),
+    ],
+)
+def test_rehearsal_json_notice_matching(superevent, significant, mode, expected):
+    content = json.dumps(
+        {
+            "superevent_id": superevent,
+            "event": {"significant": significant, "properties": {"HasNS": 0.9}},
+        }
+    )
+    assert gw_notice_properties("LVC_INITIAL", "json", content, mode=mode) == expected
+
+
+@pytest.mark.parametrize(
+    "role,grace_id,significant,mode,expected",
+    [
+        ("test", "MS270101a", "1", "rehearsal", {"HasNS": 0.8}),
+        ("test", "S270101a", "1", "rehearsal", {"HasNS": 0.8}),
+        ("observation", "MS270101a", "1", "rehearsal", {"HasNS": 0.8}),
+        ("observation", "S270101a", "1", "rehearsal", None),
+        ("test", "MS270101a", "0", "rehearsal", None),
+        ("test", "MS270101a", "1", "production", None),
+        ("observation", "S270101a", "1", "production", {"HasNS": 0.8}),
+    ],
+)
+def test_rehearsal_voevent_notice_matching(role, grace_id, significant, mode, expected):
+    content = (
+        f'<voe:VOEvent xmlns:voe="http://www.ivoa.net/xml/VOEvent/v2.0" role="{role}">'
+        "<What>"
+        f'<Param name="GraceID" value="{grace_id}"/>'
+        f'<Param name="Significant" value="{significant}"/>'
+        '<Param name="HasNS" value="0.8"/>'
+        "</What></voe:VOEvent>"
+    ).encode()
+    assert (
+        gw_notice_properties("LVC_INITIAL", "voevent", content, mode=mode) == expected
+    )
+
+
+def test_dry_run_rehearsal_simulates_send_and_cancel_without_facility_calls(
+    monkeypatch,
+):
+    complete_req = SimpleNamespace(
+        id=10,
+        status="complete",
+        observation_plans=[SimpleNamespace(planned_observations=[object()])],
+    )
+    run = campaign(
+        [row("primary", complete_req, "planning")],
+        [step("primary", auto_send=True)],
+        mode="rehearsal",
+        dry_run=True,
+    )
+    monkeypatch.setattr(campaign_workflow, "approved_operator", lambda *_: object())
+    monkeypatch.setattr(campaign_workflow, "observation_evidence", lambda *_: [])
+    now = run.event.dateobs + timedelta(minutes=90)
+
+    # Auto-send in dry-run transitions directly to queued without external send.
+    assert campaign_workflow.advance_campaign(None, run, now) is None
+    assert run.steps[0].state == "queued"
+    assert complete_req.status == campaign_workflow.DRY_RUN_SUBMITTED
+    assert "simulated_send_at" in run.steps[0].context["rehearsal"]
+
+    # Retraction in dry-run transitions directly to canceled without external remove.
+    run.event.retracted = True
+    assert campaign_workflow.advance_campaign(None, run, now) is None
+    assert run.steps[0].state == "canceled"
+    assert complete_req.status == campaign_workflow.DRY_RUN_REMOVED
+    assert "simulated_cancel_at" in run.steps[0].context["rehearsal"]
+    assert run.state == "stopped"
+
+
+def test_live_rehearsal_still_dispatches_to_facility(monkeypatch):
+    complete_req = SimpleNamespace(
+        id=11,
+        status="complete",
+        observation_plans=[SimpleNamespace(planned_observations=[object()])],
+    )
+    run = campaign(
+        [row("primary", complete_req, "planning")],
+        [step("primary", auto_send=True)],
+        mode="rehearsal",
+        dry_run=False,
+    )
+    monkeypatch.setattr(campaign_workflow, "approved_operator", lambda *_: object())
+    now = run.event.dateobs + timedelta(minutes=90)
+
+    assert campaign_workflow.advance_campaign(None, run, now) == ("send", 1, 11)
+    assert run.steps[0].state == "sending"
+
+
+def test_followup_step_and_approval_rule_validation():
+    with pytest.raises(ValidationError, match="counterpart"):
+        CampaignPlanInput(
+            group_id=1,
+            broker_filter_ids=[7],
+            steps=[step("swift", request_kind="followup")],
+        )
+    with pytest.raises(ValidationError, match="min_observed_fraction"):
+        CampaignPlanInput(
+            group_id=1,
+            broker_filter_ids=[7],
+            steps=[
+                step(
+                    "swift",
+                    request_kind="followup",
+                    counterpart="confirmed",
+                    min_observed_fraction=0.5,
+                )
+            ],
+        )
+    with pytest.raises(ValidationError, match="require_approval"):
+        CampaignPlanInput(
+            group_id=1,
+            steps=[
+                step(
+                    "prompt",
+                    phase="prompt",
+                    start=0,
+                    end=60,
+                    approval_timeout_minutes=15,
+                )
+            ],
+        )
+    with pytest.raises(ValidationError, match="accepted_quality"):
+        CampaignPlanInput(
+            group_id=1,
+            steps=[
+                step(
+                    "search",
+                    require_quality_check=True,
+                    accepted_quality=[],
+                )
+            ],
+        )
+
+    # Point-target follow-up steps do not require gwemopt tiling.
+    plan = CampaignPlanInput(
+        group_id=1,
+        broker_filter_ids=[7],
+        steps=[
+            step(
+                "swift",
+                request_kind="followup",
+                counterpart="confirmed",
+                check_observability=True,
+                require_approval=True,
+                approval_timeout_minutes=20,
+                require_quality_check=True,
+            )
+        ],
+    )
+    assert plan.steps[0].request_kind == "followup"
+    assert plan.steps[0].require_approval
+    assert plan.steps[0].require_quality_check
+
+
+def test_quality_gate_holds_dependent_and_cancel_until_quality_passes(monkeypatch):
+    primary_req = queued_request()
+    backup_req = queued_request()
+    run = campaign(
+        [
+            row("primary", primary_req, "queued"),
+            row("redundant", backup_req, "queued"),
+            row("followup"),
+        ],
+        [
+            step("primary", require_quality_check=True),
+            step("redundant", cancel_if_observed="primary"),
+            step("followup", start=60, end=180, start_after="primary"),
+        ],
+    )
+    monkeypatch.setattr(campaign_workflow, "approved_operator", lambda *_: object())
+    monkeypatch.setattr(
+        campaign_workflow,
+        "observation_evidence",
+        lambda _, req: (
+            [{"observation_id": 5, "field_id": 2}] if req is primary_req else []
+        ),
+    )
+    from contextlib import nullcontext
+
+    session = SimpleNamespace(begin_nested=nullcontext)
+    monkeypatch.setattr(
+        campaign_workflow,
+        "create_step_request",
+        lambda _, camp, step_row, *args: setattr(step_row, "state", "planning"),
+    )
+    now = run.event.dateobs + timedelta(minutes=90)
+
+    # Execution confirmed, but quality is still pending -> do not cancel or start dependent.
+    assert campaign_workflow.advance_campaign(None, run, now) is None
+    assert run.steps[0].state == "observed"
+    assert run.steps[0].quality_state == "pending"
+    assert run.steps[1].state == "queued"
+    assert run.steps[2].state == "waiting"
+
+    # Once quick-look quality passes, cancel redundant and start dependent step.
+    run.steps[0].quality_state = "pass"
+    run.steps[0].quality_report = {"source": "operator", "status": "pass"}
+    assert campaign_workflow.advance_campaign(session, run, now) == ("cancel", 1, 3)
+    assert run.steps[1].state == "canceling"
+    assert run.steps[2].state == "planning"
+
+
+def test_quality_failure_releases_fallback_and_skips_dependent(monkeypatch):
+    run = campaign(
+        [
+            row(
+                "primary",
+                queued_request(),
+                "observed",
+                quality_state="fail",
+                quality_report={"source": "operator", "status": "fail"},
+            ),
+            row("dependent"),
+            row("backup"),
+        ],
+        [
+            step("primary", require_quality_check=True),
+            step("dependent", start_after="primary"),
+            step("backup", fallback_for="primary"),
+        ],
+    )
+    monkeypatch.setattr(campaign_workflow, "approved_operator", lambda *_: object())
+    monkeypatch.setattr(
+        campaign_workflow,
+        "create_step_request",
+        lambda _, camp, step_row, *args: setattr(step_row, "state", "planning"),
+    )
+    from contextlib import nullcontext
+
+    session = SimpleNamespace(begin_nested=nullcontext)
+    now = run.event.dateobs + timedelta(minutes=90)
+
+    campaign_workflow.advance_campaign(session, run, now)
+    assert run.steps[1].state == "skipped"
+    assert run.steps[2].state == "planning"
+
+
+def test_per_step_approval_pauses_and_times_out_to_fallback(monkeypatch):
+    run = campaign(
+        [row("interrupt"), row("backup")],
+        [
+            step(
+                "interrupt",
+                phase="prompt",
+                start=0,
+                end=60,
+                require_approval=True,
+                approval_timeout_minutes=10,
+            ),
+            step("backup", phase="prompt", start=0, end=60, fallback_for="interrupt"),
+        ],
+    )
+    monkeypatch.setattr(campaign_workflow, "approved_operator", lambda *_: object())
+    monkeypatch.setattr(
+        campaign_workflow,
+        "create_step_request",
+        lambda _, camp, step_row, *args: setattr(step_row, "state", "planning"),
+    )
+    from contextlib import nullcontext
+
+    session = SimpleNamespace(begin_nested=nullcontext)
+    t0 = run.event.dateobs + timedelta(minutes=5)
+
+    # First tick moves interruptive step to awaiting_approval; backup waits.
+    campaign_workflow.advance_campaign(session, run, t0)
+    assert run.steps[0].state == "awaiting_approval"
+    assert run.steps[0].approval_requested_at == t0
+    assert run.steps[1].state == "waiting"
+
+    # Before timeout, still awaiting approval.
+    campaign_workflow.advance_campaign(session, run, t0 + timedelta(minutes=9))
+    assert run.steps[0].state == "awaiting_approval"
+    assert run.steps[1].state == "waiting"
+
+    # At timeout, interrupt expires and backup releases on the same pass.
+    campaign_workflow.advance_campaign(session, run, t0 + timedelta(minutes=10))
+    assert run.steps[0].state == "expired"
+    assert "timed out" in run.steps[0].message.lower()
+    assert run.steps[1].state == "planning"
+
+
+def test_followup_step_lifecycle_and_cancellation(monkeypatch):
+    api = SimpleNamespace(implements=lambda: {"submit": True, "delete": True})
+    inst = SimpleNamespace(api_class=api, api_classname="SWIFTAPI")
+    followup_req = SimpleNamespace(
+        id=42,
+        status="submitted",
+        allocation=SimpleNamespace(instrument=inst),
+    )
+    run = campaign(
+        [
+            row("primary", queued_request(), "queued"),
+            row("swift", followup_request=followup_req, state="queued"),
+        ],
+        [
+            step("primary"),
+            step(
+                "swift",
+                request_kind="followup",
+                counterpart="confirmed",
+                cancel_if_observed="primary",
+            ),
+        ],
+    )
+    run.plan.definition["broker_filter_ids"] = [7]
+    monkeypatch.setattr(campaign_workflow, "approved_operator", lambda *_: object())
+    monkeypatch.setattr(
+        campaign_workflow,
+        "observation_evidence",
+        lambda _, req: [{"observation_id": 9, "field_id": 1}],
+    )
+    now = run.event.dateobs + timedelta(minutes=90)
+
+    assert campaign_workflow.advance_campaign(None, run, now) == (
+        "cancel_followup",
+        1,
+        42,
+    )
+    assert run.steps[1].state == "canceling"
+
+    # When a follow-up request completes, it marks the step observed and awaits quality.
+    followup_req2 = SimpleNamespace(
+        id=43,
+        status="Result posted as comment",
+        allocation=SimpleNamespace(instrument=inst),
+    )
+    run2 = campaign(
+        [row("swift", followup_request=followup_req2, state="queued")],
+        [
+            step(
+                "swift",
+                request_kind="followup",
+                counterpart="confirmed",
+                require_quality_check=True,
+            )
+        ],
+    )
+    run2.plan.definition["broker_filter_ids"] = [7]
+    campaign_workflow.advance_campaign(None, run2, now)
+    assert run2.steps[0].state == "observed"
+    assert run2.steps[0].quality_state == "pending"
+    assert run2.steps[0].evidence["followup_request_id"] == 43
+    assert run2.state == "active"
+
+    # Once quality passes, campaign closes.
+    run2.steps[0].quality_state = "pass"
+    run2.steps[0].quality_report = {"source": "operator", "status": "pass"}
+    campaign_workflow.advance_campaign(None, run2, now)
+    assert run2.state == "closed"
+
+
+def test_auto_publish_and_publish_decisions():
+    with pytest.raises(ValidationError, match="auto_publish"):
+        CampaignPlanInput(
+            group_id=1,
+            mode="rehearsal",
+            auto_publish=True,
+            steps=[step("search")],
+        )
+
+    plan = CampaignPlanInput(
+        group_id=1,
+        mode="production",
+        auto_publish=True,
+        steps=[step("search")],
+    )
+    assert plan.auto_publish is True
+    assert CampaignDecision(action="publish").action == "publish"
+    assert CampaignDecision(action="unpublish").action == "unpublish"
+
+
+def test_campaign_data_product_validation_and_doi_normalization():
+    assert (
+        normalize_doi("https://doi.org/10.5281/zenodo.123456")
+        == "10.5281/zenodo.123456"
+    )
+    assert (
+        normalize_doi("http://dx.doi.org/10.17909/T9-ABCD-EF12")
+        == "10.17909/T9-ABCD-EF12"
+    )
+    assert normalize_doi("doi:10.26131/IRSA539") == "10.26131/IRSA539"
+    assert normalize_doi("   ") is None
+    with pytest.raises(ValueError, match="DOI"):
+        normalize_doi("not-a-doi")
+
+    prod = CampaignDataProductInput(
+        title="MAST HLSP cutout mosaic",
+        product_type="archive_link",
+        url="https://archive.stsci.edu/hlsp/example",
+        doi="https://doi.org/10.17909/example-1",
+        archive_name="MAST",
+    )
+    assert prod.doi == "10.17909/example-1"
+
+    with pytest.raises(ValidationError, match="http"):
+        CampaignDataProductInput(
+            title="Bad URL",
+            url="ftp://archive.example.org/file.fits",
+        )
+    with pytest.raises(ValidationError, match="url or doi"):
+        CampaignDataProductInput(title="Empty link", product_type="archive_link")
+    with pytest.raises(ValidationError, match="attachment"):
+        CampaignDataProductInput(
+            title="Missing quicklook bytes",
+            product_type="quicklook_hosted",
+        )
+    ql = CampaignDataProductInput(
+        title="Quick-look spectrum PNG",
+        product_type="quicklook_hosted",
+        attachment_name="spec.png",
+        attachment_base64="iVBORw0KGgo=",
+    )
+    assert ql.attachment_name == "spec.png"

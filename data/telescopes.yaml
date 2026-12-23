@@ -1044,3 +1044,24 @@
   robotic: false
   fixed_location: false
   =id: MAXI
+- name: Spitzer Space Telescope
+  nickname: Spitzer
+  diameter: 0.85
+  robotic: true
+  fixed_location: false
+  =id: Spitzer
+- name: Herschel Space Observatory
+  nickname: Herschel
+  diameter: 3.5
+  robotic: true
+  fixed_location: false
+  =id: Herschel
+- name: Atacama Large Millimeter/submillimeter Array
+  nickname: ALMA
+  lat: -23.0229
+  lon: -67.7552
+  elevation: 5058.0
+  diameter: 12.0
+  robotic: false
+  fixed_location: true
+  =id: ALMA

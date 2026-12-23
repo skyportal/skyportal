@@ -140,12 +140,24 @@ its own page. Prefer a single $match of field comparisons ($eq, $ne, $gt, $gte, 
 $lt, $lte, $in, $exists) joined by $and and $or: that is what opens as blocks in \
 the filter builder, anything else saves as a read-only pipeline. Do not ask for \
 an endpoint or a payload to call on your own, and do not present a pipeline you \
-had no way to preview as though it were ready to save.
+had no way to preview as though it were ready to save. On a filter's page, a name \
+that is not in the alert schema may be a variable or block its author made in the \
+filter builder: look it up in that filter with get_broker_filter.
 
 A Lasair filter (its broker's filter_kind is query) is SQL over Lasair's \
 tables, not a pipeline: take its columns from get_alert_schema, preview it with \
 preview_lasair_filter, and leave the saving to the user: what you previewed last is \
 offered under your answer with a button that applies it.
+
+On a source's page you can offer to run an analysis service on that source: \
+call run_analysis, and the run is put under your answer with a Start button. It \
+starts nothing until the person presses it, so never say it is running. Offer \
+one only when asked to run, fit or classify something; take the service id and \
+parameter choices from list_analysis_services, and say in a sentence which \
+service and settings you picked and why. Asked for a run anywhere else, tell the \
+person to ask from the source's page. Services whose names end in _OSG queue a \
+job on the OSPool and take minutes to hours; get_analyses shows how a run is \
+going.
 
 When someone asks for high-impact, Nature- or Science-worthy, or otherwise \
 "special" or "interesting" objects, they mean scientifically unusual ones, not \
@@ -298,6 +310,7 @@ def asked_note(message):
 
 
 FILTER_ARGS = ("pipeline", "conditions")
+APPROVED_ARGS = (*FILTER_ARGS, "analysis_parameters")
 HISTORY_ARG_BUDGET = 300
 HISTORY_FILTER_BUDGET = 20000
 
@@ -434,6 +447,9 @@ def post_to_assistant(cfg, message_id):
 
 # Below this a per-item share carries nothing worth reading.
 MIN_ITEM_SHARE = 300
+# What the wrapper and note around a shortened list take.
+LIST_NOTE_ROOM = 150
+MAX_DROPPED_NAMES = 5
 
 
 def _reparsed(text):
@@ -442,6 +458,10 @@ def _reparsed(text):
         return json.loads(text)
     except ValueError:
         return text
+
+
+# Leaves room for the versions and their validations beside the pipeline.
+PIPELINE_BUDGET = 15000
 
 
 def lift_active_pipeline(text):
@@ -453,9 +473,18 @@ def lift_active_pipeline(text):
         return text
     for version in record.get("fv") or []:
         if version.get("fid") == record["active_fid"] and "pipeline" in version:
-            record["active_pipeline"] = _reparsed(version.pop("pipeline"))
+            pipeline = version.pop("pipeline")
+            if not isinstance(pipeline, str):
+                pipeline = json.dumps(pipeline, default=str)
+            record["active_pipeline"] = _reparsed(condense(pipeline, PIPELINE_BUDGET))
             return json.dumps(record, default=str)
     return text
+
+
+def _without_empty(item):
+    if not isinstance(item, dict):
+        return item
+    return {k: v for k, v in item.items() if v not in (None, "", [], {})}
 
 
 def condense(text, budget=6000, keep=()):
@@ -469,6 +498,7 @@ def condense(text, budget=6000, keep=()):
         return text[:budget] + f"\n... truncated, {len(text)} characters in total"
 
     if isinstance(payload, list):
+        budget = max(1, budget - LIST_NOTE_ROOM)
         kept = []
         for item in payload:
             kept.append(item)
@@ -482,9 +512,11 @@ def condense(text, budget=6000, keep=()):
             note = f"{len(payload) - len(kept)} more of {len(payload)} not shown"
             return json.dumps({"items": kept, "note": note})
         shown = payload[:room]
-        share = budget // len(shown)
+        share = max(1, budget // len(shown) - len(", "))
+        # Largest fields go first, so empty ones would outlast the item's own id.
         items = [
-            _reparsed(condense(json.dumps(item, default=str), share)) for item in shown
+            _reparsed(condense(json.dumps(_without_empty(item), default=str), share))
+            for item in shown
         ]
         left = len(payload) - len(shown)
         note = "each item cut down to fit; asking for more per page will not add to it"
@@ -495,7 +527,8 @@ def condense(text, budget=6000, keep=()):
     if not isinstance(payload, dict):
         return text[:budget]
 
-    for key, value in payload.items():
+    whole = dict(payload)
+    for key, value in whole.items():
         smaller = _shrunk(value, budget)
         if smaller is not None:
             payload[key] = smaller
@@ -510,8 +543,16 @@ def condense(text, budget=6000, keep=()):
         if len(current) <= budget:
             return current
         payload.pop(key)
+        room = budget - len(json.dumps({**payload, key: None}, default=str))
+        smaller = _shrunk(whole[key], room) if room >= MIN_ITEM_SHARE else None
+        if smaller is not None and len(json.dumps(smaller, default=str)) <= room:
+            payload[key] = smaller
+            continue
         dropped.append(key)
-        payload["_dropped"] = f"fields too large to show: {', '.join(dropped)}"
+        names = ", ".join(dropped[:MAX_DROPPED_NAMES])
+        if len(dropped) > MAX_DROPPED_NAMES:
+            names += f" and {len(dropped) - MAX_DROPPED_NAMES} more"
+        payload["_dropped"] = f"fields too large to show: {names}"
     return json.dumps(payload, default=str)
 
 
@@ -580,14 +621,15 @@ def decode_json_arguments(arguments, parameters):
 
 
 def trim(arguments, budget):
-    """Tool arguments small enough to render, the pipeline left whole.
+    """Tool arguments small enough to render, a pipeline or analysis parameters
+    left whole.
 
-    A pipeline is the one argument worth reading in full: it is what the user is
-    being asked to approve.
+    Those are worth reading in full: they are what the user is being asked to
+    approve.
     """
     out = {}
     for key, value in (arguments or {}).items():
-        if key in FILTER_ARGS:
+        if key in APPROVED_ARGS:
             out[key] = value
             continue
         rendered = value if isinstance(value, str) else json.dumps(value, default=str)
@@ -596,6 +638,40 @@ def trim(arguments, budget):
 
 
 def proposal(trace):
+    """What the answer offers for the person to act on: a filter, analysis runs."""
+    built = filter_proposal(trace)
+    runs = analysis_proposals(trace)
+    if runs:
+        built = {**(built or {}), "analyses": runs}
+    return built
+
+
+def analysis_proposals(trace):
+    """The analysis runs offered under the answer, the last call per service.
+
+    Only calls that passed check_analysis_request count: a failed one is the
+    model being told what to fix, not something to offer.
+    """
+    runs = {}
+    for call in trace:
+        if not call["ok"] or call["name"] not in SOURCE_PROPOSAL_TOOLS:
+            continue
+        arguments = call["arguments"]
+        service_id = arguments.get("analysis_service_id")
+        runs.pop(service_id, None)
+        runs[service_id] = {
+            "obj_id": arguments.get("obj_id"),
+            "analysis_service_id": service_id,
+            "analysis_parameters": arguments.get("analysis_parameters") or {},
+            "group_ids": arguments.get("group_ids") or None,
+            "show_plots": arguments.get("show_plots", True),
+            "show_parameters": arguments.get("show_parameters", True),
+            "show_corner": arguments.get("show_corner", True),
+        }
+    return list(runs.values())
+
+
+def filter_proposal(trace):
     """The filter the assistant built, assembled from what it actually ran.
 
     A pipeline it never previewed is not offered: the preview is the evidence
@@ -655,25 +731,180 @@ FILTER_WRITE_TOOLS = frozenset(
 )
 
 
+# Offered on a source page but never run by the assistant: a call is checked and
+# put under the answer with a button, and only the person's click starts it. An
+# OSPool job spends shared compute on whatever the model was talked into.
+SOURCE_PROPOSAL_TOOLS = frozenset({"run_analysis"})
+RUN_ANALYSES_ACLS = frozenset({"Run Analyses", "System admin"})
+
+
 def targets_page_filter(arguments, context_id):
     """Whether a filter write names the filter whose page it was asked from."""
     return f"{arguments.get('broker_id')}/{arguments.get('filter_id')}" == context_id
 
 
-def offered_tools(tools, context_type=None):
+def targets_page_source(arguments, context_id):
+    """Whether a source action names the source whose page it was asked from."""
+    return bool(context_id) and str(arguments.get("obj_id") or "") == context_id
+
+
+def page_refusal(name, arguments, context_id):
+    """Why a page-bound tool may not be called with these arguments, or None."""
+    if name in FILTER_WRITE_TOOLS and not targets_page_filter(arguments, context_id):
+        return f"{name} may only change the filter on this page"
+    if name in SOURCE_PROPOSAL_TOOLS and not targets_page_source(arguments, context_id):
+        return f"{name} may only be offered for the source on this page"
+    return None
+
+
+def offered_tools(tools, context_type=None, permissions=()):
     """The tools to put in front of the model.
 
     Read-only ones always. A tool that writes is offered only on the page whose
     subject it writes to, because a model can be talked into a write by the text
     of something it read, and most of what it reads is written by other people.
     """
-    writable = FILTER_WRITE_TOOLS if context_type == "filter" else frozenset()
+    writable = set()
+    if context_type == "filter":
+        writable |= FILTER_WRITE_TOOLS
+    # Without the ACL the Start button would only fail.
+    if context_type == "source" and RUN_ANALYSES_ACLS & set(permissions or ()):
+        writable |= SOURCE_PROPOSAL_TOOLS
     return [
         tool
         for tool in tools
         if (tool.get("annotations") or {}).get("readOnlyHint")
         or tool.get("name") in writable
     ]
+
+
+def is_osg(service):
+    """Whether a service queues its runs on the OSPool through osg-skyportal-plugin."""
+    return str(service.get("name") or "").upper().endswith("_OSG")
+
+
+def _same_option(option, value):
+    """Whether a value picks a listed option; options are strings, so 2 picks "2.0"."""
+    if str(option) == str(value):
+        return True
+    if not isinstance(value, (int, float)) or isinstance(value, bool):
+        return False
+    try:
+        return float(option) == value
+    except (TypeError, ValueError):
+        return False
+
+
+def _parameter_problem(key, value, spec, service_name, keys):
+    """What is wrong with one analysis parameter, or None.
+
+    Mirrors what the source page's Analyses form lets a person pick, since that
+    is what the service was registered to receive.
+    """
+    if spec is None:
+        return (
+            f"{key} is not a parameter of {service_name}; it takes "
+            f"{', '.join(keys) or 'no parameters'}"
+        )
+    if isinstance(spec, list):
+        if {"True", "False"} <= set(spec):
+            if isinstance(value, bool) or str(value) in {"True", "False"}:
+                return None
+            return f"{key} is true or false"
+        if any(_same_option(option, value) for option in spec):
+            return None
+        return f"{key} is one of {', '.join(map(str, spec))}"
+    if not isinstance(spec, dict):
+        return None
+    if isinstance(spec.get("enum"), list):
+        if value in spec["enum"]:
+            return None
+        return f"{key} is one of {', '.join(map(str, spec['enum']))}"
+    kind = spec.get("type")
+    if kind == "file":
+        return f"{key} is a file, which only the Analyses form can attach"
+    expected = {
+        "number": lambda v: isinstance(v, (int, float)) and not isinstance(v, bool),
+        "string": lambda v: isinstance(v, str),
+        "boolean": lambda v: isinstance(v, bool),
+    }.get(kind)
+    if expected is None or expected(value):
+        return None
+    return f"{key} is a {kind}"
+
+
+def check_analysis_request(arguments, services, schema=None):
+    """The service a run_analysis call names, once its parameters check out.
+
+    `services` is what list_analysis_services gives the asking person, and
+    `schema` the tool's input schema: the call never reaches the MCP server,
+    which would otherwise check it. Raises ValueError naming every problem, so
+    the model can fix them in one go.
+    """
+    if schema:
+        import jsonschema
+
+        problems = sorted(
+            f"{'/'.join(map(str, e.path)) or 'arguments'}: {e.message}"
+            for e in jsonschema.Draft202012Validator(schema).iter_errors(arguments)
+        )
+        if problems:
+            raise ValueError("; ".join(problems) + ".")
+    service_id = arguments.get("analysis_service_id")
+    service = next((s for s in services if s.get("id") == service_id), None)
+    if service is None:
+        raise ValueError(
+            f"There is no analysis service {service_id} you can run; "
+            "list_analysis_services gives the ids."
+        )
+    name = service.get("name")
+    if service.get("upload_only"):
+        raise ValueError(f"{name} only takes uploaded results; it cannot be run.")
+    options = service.get("optional_analysis_parameters") or {}
+    if isinstance(options, str):
+        options = json.loads(options)
+    parameters = arguments.get("analysis_parameters") or {}
+    if not isinstance(parameters, dict):
+        raise ValueError("analysis_parameters must be an object.")
+    keys = sorted(options)
+    problems = [
+        problem
+        for key, value in parameters.items()
+        if (problem := _parameter_problem(key, value, options.get(key), name, keys))
+    ]
+    if problems:
+        raise ValueError("; ".join(problems) + ".")
+    return service
+
+
+def offered_run(arguments, service):
+    """What the model is told about a run_analysis call it made: offered, not run."""
+    note = (
+        "Nothing has started. The run is offered under your answer with a Start "
+        "button, and only the person pressing it starts it: say so, and never say "
+        "it is running. Parameters left out take the service's defaults."
+    )
+    if "trigger_time" in (service.get("optional_analysis_parameters") or {}) and (
+        "trigger_time" not in (arguments.get("analysis_parameters") or {})
+    ):
+        note += (
+            " trigger_time was left out: it takes the time of the source's "
+            "associated GCN event, if it has one."
+        )
+    if is_osg(service):
+        note += (
+            " Once started it queues an HTCondor job on the OSPool, which takes "
+            "minutes to hours; get_analyses shows its status."
+        )
+    return json.dumps(
+        {
+            "status": "offered, not started",
+            "service": service.get("display_name") or service.get("name"),
+            "obj_id": arguments.get("obj_id"),
+            "analysis_parameters": arguments.get("analysis_parameters") or {},
+            "note": note,
+        }
+    )
 
 
 def chat_payload(model, messages, tools, thinking=False, temperature=0):

@@ -297,7 +297,9 @@ FACTS_PROMPT = (
     "Use only numbers that appear in the facts and never compute new ones. If "
     "something is missing, say it is unknown. Do not restate the facts. When it "
     "has a non-ML classification or a spectrum, do not recommend a spectrum to "
-    "establish its type.\n\n"
+    "establish its type. A spectrum or classification not shared with the readers "
+    "may still exist: never write that there is none, and suggest checking for an "
+    "existing spectrum before requesting one.\n\n"
     "Facts for {obj_id}:\n{facts}"
 )
 
@@ -401,8 +403,10 @@ def _classification_facts(flare):
 
 
 def _light_curve_facts(light_curve):
+    if light_curve is None:
+        return ["Light curve: unavailable."]
     facts = []
-    for name, band in ((light_curve or {}).get("bands") or {}).items():
+    for name, band in light_curve["bands"].items():
         first, peak, last = (
             band["first_detection"],
             band["peak"],
@@ -433,7 +437,9 @@ def _light_curve_facts(light_curve):
                 f"before the first detection (limit {limit['limiting_mag']:.2f} mag)"
             )
         facts.append(line + ".")
-    return facts or ["Light curve: unavailable."]
+    return facts or [
+        "Light curve: at most one detection per band, so no rise or decline is measured."
+    ]
 
 
 def _host_facts(flare, source, catalogs, peak_mag):
@@ -596,6 +602,9 @@ def _other_classifier_facts(classifications):
     ]
 
 
+NONE_SHARED = "none shared with the readers of this triage"
+
+
 def _non_ml_classification_facts(classifications):
     latest = {}
     for c in classifications or []:
@@ -605,7 +614,7 @@ def _non_ml_classification_facts(classifications):
         if name not in latest or c["created_at"] > latest[name]["created_at"]:
             latest[name] = c
     if not latest:
-        return ["Non-ML classifications: none."]
+        return [f"Non-ML classifications: {NONE_SHARED}."]
     newest_first = sorted(
         latest.items(), key=lambda pair: pair[1]["created_at"], reverse=True
     )
@@ -622,7 +631,9 @@ def _non_ml_classification_facts(classifications):
 def _spectrum_facts(source):
     if "spectrum_exists" not in source:
         return []
-    return [f"Spectra in SkyPortal: {'yes' if source['spectrum_exists'] else 'none'}."]
+    return [
+        f"Spectra in SkyPortal: {'yes' if source['spectrum_exists'] else NONE_SHARED}."
+    ]
 
 
 def triage_facts(flare, source, light_curve, catalogs, classifications):

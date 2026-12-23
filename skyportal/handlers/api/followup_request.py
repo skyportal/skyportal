@@ -523,6 +523,28 @@ def compare_dicts(a, b, ignore_keys=()):
     return True
 
 
+def check_validity_ranges(allocation, start_date=None, end_date=None):
+    ranges = allocation.validity_ranges
+    if not isinstance(ranges, list) or not ranges:
+        return
+    start = arrow.get(start_date) if start_date else arrow.utcnow()
+    for range in ranges:
+        if not range.get("start_date") or not range.get("end_date"):
+            raise ValueError(
+                "Validity ranges must have both start_date and end_date defined."
+            )
+        if arrow.get(range["start_date"]) <= start <= arrow.get(range["end_date"]) and (
+            end_date is None
+            or arrow.get(range["start_date"])
+            <= arrow.get(end_date)
+            <= arrow.get(range["end_date"])
+        ):
+            return
+    raise ValueError(
+        f"{'Provided dates are' if start_date else 'Current date is'} outside allowed validity ranges."
+    )
+
+
 async def post_followup_request_async(
     data, constraints, session, refresh_source=True, refresh_requests=False
 ):
@@ -721,32 +743,11 @@ async def post_followup_request_async(
     if allocation is None:
         raise ValueError(f"Could not find allocation with ID {data['allocation_id']}.")
 
-    # If validity ranges are defined, ensure that the request dates are within one of the ranges
-    ranges = allocation.validity_ranges
-    if isinstance(ranges, list) and ranges:
-        start_date, end_date = (
-            data["payload"].get("start_date"),
-            data["payload"].get("end_date"),
-        )
-        start = arrow.get(start_date) if start_date else arrow.utcnow()
-        for range in ranges:
-            if not range.get("start_date") or not range.get("end_date"):
-                raise ValueError(
-                    "Validity ranges must have both start_date and end_date defined."
-                )
-            if arrow.get(range["start_date"]) <= start <= arrow.get(
-                range["end_date"]
-            ) and (
-                end_date is None
-                or arrow.get(range["start_date"])
-                <= arrow.get(end_date)
-                <= arrow.get(range["end_date"])
-            ):
-                break
-        else:
-            raise ValueError(
-                f"{'Provided dates are' if start_date else 'Current date is'} outside allowed validity ranges."
-            )
+    check_validity_ranges(
+        allocation,
+        data["payload"].get("start_date"),
+        data["payload"].get("end_date"),
+    )
 
     instrument = allocation.instrument
     if instrument is None:
@@ -1192,13 +1193,13 @@ def followup_status_reason_clause(reason):
     return FollowupRequest.status.regexp_match(rf"^\s*{escaped}(\s*$|:\s)")
 
 
-async def withdraw_classified_requests(classification_ids, user_id):
+async def withdraw_classified_requests(classification_ids):
     """Withdraw the follow-up requests and the observing run assignments that
     were only waiting for these classifications.
 
-    One stays in place when its requester cannot see the classification, when
-    its instrument already took a spectrum of the source, or when the facility
-    cannot withdraw it.
+    One stays in place when it was edited since the classification, when its
+    requester cannot see the classification, when its instrument already took a
+    spectrum of the source, or when the facility cannot withdraw it.
     """
     withdrawable = {}
     async with baselayer_models.async_plain_session_factory() as session:
@@ -1238,7 +1239,7 @@ async def withdraw_classified_requests(classification_ids, user_id):
                     .where(
                         model.obj_id == classification.obj_id,
                         model.purpose == "classification",
-                        model.created_at < classification.created_at,
+                        model.modified < classification.created_at,
                         is_open,
                         ~sa.exists().where(
                             Spectrum.obj_id == model.obj_id,
@@ -1287,7 +1288,7 @@ async def withdraw_classified_requests(classification_ids, user_id):
                     api = item.instrument.api_class
                     if not api.implements()["delete"]:
                         continue
-                    item.last_modified_by_id = user_id
+                    item.last_modified_by_id = classification.author_id
                     await session.flush()
                     await api.delete(item, session)
                     await session.commit()

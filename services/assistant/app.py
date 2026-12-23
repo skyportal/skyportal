@@ -42,23 +42,25 @@ from skyportal.models import (
 )
 from skyportal.utils.app import app_worker_urls
 from skyportal.utils.assistant import (
-    FILTER_WRITE_TOOLS,
     SERVICE_TOKEN_PREFIX,
+    SOURCE_PROPOSAL_TOOLS,
     anthropic_reply,
     anthropic_request,
     assistant_endpoint_order,
     assistant_fallbacks,
     build_messages,
     chat_payload,
+    check_analysis_request,
     condense,
     decode_json_arguments,
     is_anthropic,
     lift_active_pipeline,
     merge_deltas,
+    offered_run,
     offered_tools,
+    page_refusal,
     proposal,
     record_call,
-    targets_page_filter,
     without_tool_list,
 )
 from skyportal.utils.assistant_schedule import saved_source, visible_events
@@ -70,6 +72,7 @@ from skyportal.utils.assistant_triage import (
     flare_result,
     triage_facts,
 )
+from skyportal.utils.photometry import TOO_FEW_DETECTIONS
 
 _, cfg = load_env()
 log = make_log("assistant")
@@ -165,9 +168,11 @@ def _rpc(token, method, params, timeout, tool_name=None):
     return payload["result"]
 
 
-def list_tools(token, context_type=None):
+def list_tools(token, context_type=None, permissions=()):
     """The tools to offer, as the chat API wants them."""
-    tools = offered_tools(_rpc(token, "tools/list", {}, 60)["tools"], context_type)
+    tools = offered_tools(
+        _rpc(token, "tools/list", {}, 60)["tools"], context_type, permissions
+    )
     return [
         {
             "type": "function",
@@ -181,7 +186,9 @@ def list_tools(token, context_type=None):
     ]
 
 
-def call_tool(token, name, arguments, offered, context_id=None, timeout=120):
+def call_tool(
+    token, name, arguments, offered, context_id=None, timeout=120, schema=None
+):
     """Run one tool, refusing any that was not offered.
 
     The token carries the user's own permissions, so this is what stops a model
@@ -189,8 +196,15 @@ def call_tool(token, name, arguments, offered, context_id=None, timeout=120):
     """
     if name not in offered:
         raise PermissionError(f"{name} was not offered for this question")
-    if name in FILTER_WRITE_TOOLS and not targets_page_filter(arguments, context_id):
-        raise PermissionError(f"{name} may only change the filter on this page")
+    if refusal := page_refusal(name, arguments, context_id):
+        raise PermissionError(refusal)
+    if name in SOURCE_PROPOSAL_TOOLS:
+        # Checked against what the person may run, then offered; never run here.
+        services = json.loads(
+            call_tool(token, "list_analysis_services", {}, offered, context_id, timeout)
+        )
+        service = check_analysis_request(arguments, services, schema)
+        return offered_run(arguments, service)
     result = _rpc(
         token,
         "tools/call",
@@ -399,8 +413,12 @@ def answer(
     evidence_only=False,
     preferred_model=None,
 ):
-    """The answer, the tools it took, any filter it built and the model that wrote it."""
-    tools = [] if evidence_only else list_tools(token, context_type)
+    """The answer, the tools it took, what it offers and the model that wrote it."""
+    tools = (
+        []
+        if evidence_only
+        else list_tools(token, context_type, (user or {}).get("permissions"))
+    )
     offered = {tool["function"]["name"] for tool in tools}
     parameters = {
         tool["function"]["name"]: tool["function"]["parameters"] for tool in tools
@@ -453,7 +471,13 @@ def answer(
                 arguments = json.loads(call["function"]["arguments"] or "{}")
                 arguments = decode_json_arguments(arguments, parameters.get(name))
                 result = call_tool(
-                    token, name, arguments, offered, context_id, min(120, left)
+                    token,
+                    name,
+                    arguments,
+                    offered,
+                    context_id,
+                    min(120, left),
+                    parameters.get(name),
                 )
             except Exception as exc:
                 ok = False
@@ -467,7 +491,12 @@ def answer(
                     "content": condense(
                         lift_active_pipeline(result),
                         RESULT_BUDGET,
-                        keep=("active_pipeline", "colocated_note", "colocated_records"),
+                        keep=(
+                            "active_pipeline",
+                            "fv",
+                            "colocated_note",
+                            "colocated_records",
+                        ),
                     ),
                 }
             )
@@ -577,6 +606,8 @@ def answer_from_facts(
                 break
     visible = {"visible_to_groups": group_ids} if group_ids else {}
     light_curve = read("analyze_light_curve", obj_id=obj_id, **visible)
+    if light_curve is None and TOO_FEW_DETECTIONS in trace[-1]["summary"]:
+        light_curve = {"bands": {}}
     classifications = read("get_classifications", obj_id=obj_id) or []
     if group_ids:
         readable = readable_by_groups(

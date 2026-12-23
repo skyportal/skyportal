@@ -9,6 +9,7 @@ from skyportal.models.group import (
     accessible_by_groups_members,
 )
 from skyportal.models.obj import Obj
+from skyportal.models.user_token import basic_user_display_info
 
 
 def objtag_access_logic(cls, user_or_token):
@@ -107,6 +108,7 @@ def serialize_obj_tag(tag, user_group_ids):
     return {
         **tag.to_dict(),
         "name": tag.objtagoption.name,
+        "author": basic_user_display_info(tag.author),
         "groups": [
             g.to_dict()
             for g in tag.groups

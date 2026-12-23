@@ -11,7 +11,7 @@ import json
 import os
 import re
 import uuid
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 
 import joblib
@@ -735,13 +735,28 @@ def _detection_since_analysis():
     )
 
 
+OUTAGE_MESSAGES = (
+    "OSG batch submit failed",
+    "Job credentials are not available",
+)
+
+
 def _default_analysis_rerun_blocked(analysis_service_id, obj_id):
+    message = func.coalesce(ObjAnalysis.status_message, "")
+    # Ignored after a day only, so an ongoing outage is not retried every sweep.
+    counted = or_(
+        ObjAnalysis.status != "failure",
+        ObjAnalysis.created_at > utcnow_naive() - timedelta(days=1),
+        sa.and_(*(~message.ilike(f"%{text}%") for text in OUTAGE_MESSAGES)),
+    )
+
     def attempt(column, n):
         return (
             sa.select(column)
             .where(
                 ObjAnalysis.obj_id == obj_id,
                 ObjAnalysis.analysis_service_id == analysis_service_id,
+                counted,
             )
             .order_by(ObjAnalysis.created_at.desc())
             .offset(n)
@@ -756,14 +771,13 @@ def _default_analysis_rerun_blocked(analysis_service_id, obj_id):
             status.is_not_distinct_from("completed"),
         )
 
-    insufficient = func.coalesce(ObjAnalysis.status_message, "").ilike(
-        "%insufficient_data%"
-    )
+    insufficient = message.ilike("%insufficient_data%")
     detection_since = _detection_since_analysis()
     return or_(
         sa.exists().where(
             ObjAnalysis.obj_id == obj_id,
             ObjAnalysis.analysis_service_id == analysis_service_id,
+            counted,
             or_(
                 ObjAnalysis.status.in_(["queued", "pending"]),
                 sa.and_(

@@ -20,7 +20,8 @@ from ..interface import push_followup_refresh
 env, cfg = load_env()
 
 image_source_dict = {
-    "DESI DR8": "desi",
+    "LS DR11": "desi",
+    "DESI DR8": "desi",  # requests saved before DR11
     "ZTF Ref Image": "ztfref",
     "DSS2": "dss",
     "PS1": "ps1",
@@ -488,12 +489,12 @@ mmt_dependencies = {
                         "type": "string",
                         "title": "Primary Image Source",
                         "enum": [
-                            "DESI DR8",
+                            "LS DR11",
                             "ZTF Ref Image",
                             "DSS2",
                             "PS1",
                         ],
-                        "default": "DESI DR8",
+                        "default": "LS DR11",
                     },
                     "offset_position_origin": {
                         "type": "string",

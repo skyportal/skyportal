@@ -129,6 +129,21 @@ last three years. Share the URL to share the settings. The table and plot can la
 new sources and annotations by a few minutes, or longer on the first view after
 a break; **Refresh** reloads them now.
 
+## Source notebooks
+
+**Notebook**, under the photometry plot on a source page, makes a Jupyter
+notebook with the source, its photometry in AB magnitudes and fluxes, its
+spectra and its annotations, limited to what you can access. The notebook plots
+the light curve and spectra and lists the annotations. **Download notebook**
+saves it as an `.ipynb` file. **Open in Colab** copies a cell with the same data
+and opens [tools/source_notebook.ipynb](https://github.com/skyportal/skyportal/blob/main/tools/source_notebook.ipynb)
+in Google Colab; paste the cell over the first code cell, then run all cells.
+Colab runs on Google's servers, so the data goes there with the cell.
+
+Set `REFRESH = True` in the first code cell to reload the data through the API.
+The notebook then reads an API token from the Secrets panel in Colab
+(`SKYPORTAL_TOKEN`), the `SKYPORTAL_TOKEN` environment variable, or a prompt.
+
 ## Observation logs
 
 Use **Observation Log** on a saved source to record achieved exposure, seeing,
@@ -265,6 +280,26 @@ stay at their original times.
 In the flux view, **Show negative flux** displays signed flux values, including
 the values of bins below the detection threshold. Choose **Off** to return to
 individual measurements. Binning changes only the plot.
+
+## Spectral energy distribution
+
+The **SED** tab of a source's photometry plot shows flux against wavelength,
+one point per source, instrument, filter, and origin. A point is the
+inverse-variance weighted mean of the measured fluxes. Below 3σ it becomes an
+upper limit, drawn 3σ above the mean flux or above zero. A series with no
+measured flux shows its deepest limiting magnitude. Rejected photometry is
+left out.
+
+Use **Time window** to combine only the measurements close in time, which a
+variable source or a transient needs. The window opens on the epoch with the
+most filters, and the slider moves it. **Y axis** switches between the flux
+density F<sub>ν</sub> and νF<sub>ν</sub>.
+
+A point sits at the effective wavelength of its bandpass, or at the exact
+frequency of a radio point uploaded with `frequency_ghz`. The far-infrared and millimeter bands of
+Spitzer (`irac-*`, `mips-*`), Herschel (`pacs-*`, `spire-*`) and ALMA
+(`alma-band*`) are tophats defined under `additional_bandpasses` in the
+config.
 
 ## Important Makefile targets
 

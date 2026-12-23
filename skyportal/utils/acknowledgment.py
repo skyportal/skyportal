@@ -40,7 +40,7 @@ async def _filters_used(session, user, obj_id):
     """The filters this object passed, and the brokers behind them."""
     rows = (
         await session.execute(
-            sa.select(Filter.id, Filter.name, Broker.name)
+            sa.select(Filter.id, Filter.name, Broker.name, Broker.acknowledgment)
             .join(Candidate, Candidate.filter_id == Filter.id)
             .outerjoin(Broker, Filter.broker_id == Broker.id)
             .where(
@@ -52,8 +52,13 @@ async def _filters_used(session, user, obj_id):
         )
     ).all()
     return [
-        {"id": filter_id, "filter": name, "broker": broker}
-        for filter_id, name, broker in rows
+        {
+            "id": filter_id,
+            "filter": name,
+            "broker": broker,
+            "broker_acknowledgment": broker_ack,
+        }
+        for filter_id, name, broker, broker_ack in rows
     ]
 
 
@@ -163,6 +168,11 @@ def assemble_text(site, filters, facilities, programs, origin=None):
             clause += "s" if len(brokers) > 1 else ""
         parts.append(_sentence(clause))
 
+    broker_acks = [
+        f["broker_acknowledgment"] for f in filters if f.get("broker_acknowledgment")
+    ]
+    parts.extend(_sentence(text) for text in dict.fromkeys(broker_acks))
+
     # A facility's own sentence is used verbatim; the rest are named together.
     described = [f["acknowledgment"] for f in facilities if f["acknowledgment"]]
     plain = [
@@ -237,5 +247,173 @@ async def build_acknowledgment(
             "filters": filters,
             "facilities": facilities,
             "programs": programs,
+        },
+    }
+
+
+def build_campaign_acknowledgment(session, campaign):
+    """Assemble facility, program, broker, and archive credits for a campaign."""
+    step_defs = (campaign.plan.definition or {}).get("steps") or []
+    observed = {step.key for step in campaign.steps if step.state == "observed"}
+    allocation_ids = {
+        step["allocation_id"] for step in step_defs if step["key"] in observed
+    }
+    product_inst_ids = {
+        p.instrument_id for p in (campaign.data_products or []) if p.instrument_id
+    }
+
+    allocations = (
+        session.execute(
+            sa.select(
+                Allocation.id,
+                Allocation.proposal_id,
+                Allocation.pi,
+                Instrument.id,
+                Instrument.name,
+                Instrument.acknowledgment,
+                Telescope.name,
+                Telescope.nickname,
+                Telescope.acknowledgment,
+            )
+            .join(Instrument, Allocation.instrument_id == Instrument.id)
+            .join(Telescope, Instrument.telescope_id == Telescope.id)
+            .where(Allocation.id.in_(allocation_ids))
+            .order_by(Instrument.name)
+        ).all()
+        if allocation_ids
+        else []
+    )
+
+    facilities_by_id = {}
+    programs = []
+    for (
+        alloc_id,
+        proposal_id,
+        pi,
+        inst_id,
+        inst_name,
+        inst_ack,
+        tel_name,
+        tel_nick,
+        tel_ack,
+    ) in allocations:
+        facilities_by_id[inst_id] = {
+            "id": inst_id,
+            "instrument": inst_name,
+            "telescope": tel_nick or tel_name,
+            "acknowledgment": inst_ack or tel_ack,
+        }
+        if proposal_id or pi:
+            programs.append(
+                {
+                    "id": alloc_id,
+                    "proposal_id": proposal_id,
+                    "pi": pi,
+                    "instrument": inst_name,
+                }
+            )
+
+    extra_inst_ids = product_inst_ids - set(facilities_by_id)
+    if extra_inst_ids:
+        extra_rows = session.execute(
+            sa.select(
+                Instrument.id,
+                Instrument.name,
+                Instrument.acknowledgment,
+                Telescope.name,
+                Telescope.nickname,
+                Telescope.acknowledgment,
+            )
+            .join(Telescope, Instrument.telescope_id == Telescope.id)
+            .where(Instrument.id.in_(extra_inst_ids))
+            .order_by(Instrument.name)
+        ).all()
+        for inst_id, inst_name, inst_ack, tel_name, tel_nick, tel_ack in extra_rows:
+            facilities_by_id[inst_id] = {
+                "id": inst_id,
+                "instrument": inst_name,
+                "telescope": tel_nick or tel_name,
+                "acknowledgment": inst_ack or tel_ack,
+            }
+
+    facilities = sorted(facilities_by_id.values(), key=lambda f: f["instrument"])
+
+    matches = [(campaign.activation or {}).get("broker_match")] + [
+        (step.context or {}).get("counterpart") for step in campaign.steps
+    ]
+    broker_ids = {m["broker_id"] for m in matches if m and m.get("broker_id")}
+    brokers = (
+        [
+            {"id": broker_id, "broker": name, "acknowledgment": acknowledgment}
+            for broker_id, name, acknowledgment in session.execute(
+                sa.select(Broker.id, Broker.name, Broker.acknowledgment)
+                .where(Broker.id.in_(broker_ids))
+                .order_by(Broker.name)
+            )
+        ]
+        if broker_ids
+        else []
+    )
+
+    archives = []
+    dois = []
+    extra_credits = []
+    for prod in campaign.data_products or []:
+        if prod.archive_name and prod.archive_name not in archives:
+            archives.append(prod.archive_name)
+        if prod.doi and prod.doi not in dois:
+            dois.append(prod.doi)
+        if prod.facility_credit and prod.facility_credit not in extra_credits:
+            extra_credits.append(prod.facility_credit)
+
+    site = cfg.get("app.acknowledgment") or ""
+    parts = []
+    if site:
+        parts.append(_sentence(site))
+    if brokers:
+        names = ", ".join(b["broker"] for b in brokers)
+        plural = "s" if len(brokers) > 1 else ""
+        parts.append(
+            _sentence(
+                f"Counterpart candidates were flagged via the {names} broker{plural}"
+            )
+        )
+        broker_acks = [b["acknowledgment"] for b in brokers if b["acknowledgment"]]
+        parts.extend(_sentence(t) for t in dict.fromkeys(broker_acks))
+
+    described = [f["acknowledgment"] for f in facilities if f["acknowledgment"]]
+    plain = [
+        f"{f['instrument']} on the {f['telescope']}"
+        for f in facilities
+        if not f["acknowledgment"]
+    ]
+    parts.extend(_sentence(text) for text in dict.fromkeys(described))
+    if plain:
+        parts.append(_sentence(f"Follow-up observations used {', '.join(plain)}"))
+    for program in programs:
+        clause = "Observations were carried out"
+        if program["proposal_id"]:
+            clause += f" under proposal {program['proposal_id']}"
+        if program["pi"]:
+            clause += f" (PI: {program['pi']})"
+        parts.append(_sentence(clause))
+    parts.extend(_sentence(c) for c in extra_credits)
+    if archives:
+        parts.append(
+            _sentence(f"Released data products are hosted by {', '.join(archives)}")
+        )
+    if dois:
+        parts.append(_sentence(f"Associated DOIs: {', '.join(dois)}"))
+
+    return {
+        "text": " ".join(p for p in parts if p),
+        "components": {
+            "site": _sentence(site),
+            "facilities": facilities,
+            "programs": programs,
+            "brokers": brokers,
+            "archives": archives,
+            "dois": dois,
+            "extra_credits": extra_credits,
         },
     }

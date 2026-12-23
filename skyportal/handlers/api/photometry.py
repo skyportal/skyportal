@@ -1,5 +1,6 @@
 import copy
 import json
+import re
 import traceback
 import uuid
 from collections import defaultdict
@@ -90,6 +91,10 @@ log = make_log("api/photometry")
 MAX_NUMBER_ROWS = 10000
 
 CACHED_WAVELENGTHS = bandpass_wavelengths.load()
+
+RADIO_BAND_PATTERN = re.compile(r"\d[MG]Hz$|^alma-", re.IGNORECASE)
+# Wavelength in angstroms at 1 GHz
+GHZ_ANGSTROM = 2.99792458e9
 
 # Above this many newly-inserted points for one object, recompute its PhotStat
 # from the table (full_update) instead of incrementally adding each point — past
@@ -187,6 +192,10 @@ def get_effective_wavelength(bandpass_name, radius=None):
     """
     if radius is None and bandpass_name in CACHED_WAVELENGTHS:
         return CACHED_WAVELENGTHS[bandpass_name]
+
+    frequency = re.fullmatch(r"radio-([\d.]+)GHz", bandpass_name)
+    if frequency:
+        return GHZ_ANGSTROM / float(frequency[1])
 
     try:
         args = {}
@@ -799,13 +808,24 @@ async def standardize_photometry_data(data, session, *, refs=None):
         )
 
     if altdata is not None and len(altdata) > 0:
-        for index, e in enumerate(altdata):
-            altdata[index] = (
-                {k: v for k, v in e.items() if not _blank(v)}
-                if not all(_blank(v) for v in e.values())
-                else None
+        if not isinstance(altdata, list | tuple):
+            raise ValidationError("altdata must be a dict or a list of dicts/nulls.")
+        if len(altdata) != len(df):
+            raise ValidationError(
+                f"altdata length ({len(altdata)}) does not match number of "
+                f"photometry points ({len(df)})."
             )
-        df["altdata"] = altdata
+        cleaned_altdata = []
+        for e in altdata:
+            if e is None:
+                cleaned_altdata.append(None)
+            elif isinstance(e, dict):
+                cleaned_altdata.append(
+                    {k: v for k, v in e.items() if not _blank(v)} or None
+                )
+            else:
+                raise ValidationError("Each entry in altdata must be a dict or null.")
+        df["altdata"] = cleaned_altdata
 
     # `to_numeric` coerces numbers written as strings to numeric types
     #  (int, float)
@@ -817,6 +837,50 @@ async def standardize_photometry_data(data, session, *, refs=None):
     # (https://stackoverflow.com/questions/34844711/convert-entire-pandas
     # -dataframe-to-integers-in-pandas-0-17-0/34844867
     df = df.apply(to_numeric)
+
+    for field in ["frequency_ghz", "bandwidth_ghz"]:
+        given = df[field].notna()
+        df[field] = pd.to_numeric(df[field], errors="coerce")
+        if not df[field][given].between(0, 1000, inclusive="neither").all():
+            raise ValidationError(f"{field} must be between 0 and 1000 GHz.")
+    has_frequency = df["frequency_ghz"].notna()
+    if (df["bandwidth_ghz"].notna() & ~has_frequency).any():
+        raise ValidationError("bandwidth_ghz requires frequency_ghz.")
+
+    if has_frequency.any():
+        refs = refs or await resolve_photometry_refs(
+            df["instrument_id"].unique(), df["obj_id"].unique(), session
+        )
+        df["filter"] = df["filter"].astype(object)
+        df["altdata"] = df["altdata"].astype(object)
+        for index, row in df[has_frequency].iterrows():
+            instrument = refs[0].get(row["instrument_id"])
+            if instrument is None:
+                raise ValidationError(f"Invalid instrument ID: {row['instrument_id']}")
+            frequency = row["frequency_ghz"]
+            offsets = {
+                band: abs(
+                    np.log(frequency * BANDPASSES_WAVELENGTHS[band] / GHZ_ANGSTROM)
+                )
+                for band in instrument.filters or []
+                if RADIO_BAND_PATTERN.search(band) and band in BANDPASSES_WAVELENGTHS
+            }
+            if not offsets:
+                raise ValidationError(
+                    f"Instrument {instrument.name} has no radio band for "
+                    f"{frequency} GHz."
+                )
+            if pd.isna(row["filter"]):
+                df.at[index, "filter"] = min(offsets, key=offsets.get)
+            elif row["filter"] not in offsets:
+                raise ValidationError(
+                    f"frequency_ghz cannot be used with filter {row['filter']} "
+                    f"of {instrument.name}."
+                )
+            df.at[index, "altdata"] = {
+                **(row["altdata"] if isinstance(row["altdata"], dict) else {}),
+                **row[["frequency_ghz", "bandwidth_ghz"]].dropna().to_dict(),
+            }
 
     # set origin to 'None' where it is None.
     if "origin" in df.columns:
@@ -981,7 +1045,10 @@ async def standardize_photometry_data(data, session, *, refs=None):
         raise ValidationError(f"Error standardizing photometry data: {e}.")
 
     df["standardized_flux"] = standardized.flux
-    df["standardized_fluxerr"] = standardized.fluxerr
+    # The unique index has no frequency: keep equal limits of the same band apart
+    df["standardized_fluxerr"] = standardized.fluxerr * (
+        1 + 1e-12 * df["frequency_ghz"].fillna(0).to_numpy()
+    )
 
     # convert the reference flux to microjanskies, AB
     if ref_phot_table:

@@ -21,7 +21,10 @@ import InfoOutlinedIcon from "@mui/icons-material/InfoOutlined";
 
 import ReactJson from "react-json-view";
 
-import StyledDataGridBase, { DataGridToolbar } from "../StyledDataGrid";
+import StyledDataGridBase, {
+  DataGridToolbar,
+  FULL_PAGE_HEIGHT,
+} from "../StyledDataGrid";
 import Button from "../Button";
 
 import UserAvatar from "../user/UserAvatar";
@@ -370,7 +373,7 @@ const SharingServiceSubmissionsPage = () => {
   return (
     <>
       <StyledDataGrid
-        autoHeight
+        height={FULL_PAGE_HEIGHT}
         loading={loading}
         rows={submissionsData?.submissions ?? []}
         columns={columns}

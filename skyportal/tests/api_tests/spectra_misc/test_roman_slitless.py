@@ -244,6 +244,8 @@ def test_cone_groups_hold_every_footprint():
 def test_the_1022_visit_with_a_bad_wcs_is_excluded():
     ranges = cfg["roman_slitless.exclude_mjd_ranges"]
     assert rs.excluded({"t_min": 61304.39}, ranges)
+    # The visit's last grism exposure, r0102203082*.
+    assert rs.excluded({"t_min": 61304.4200}, ranges)
     assert not rs.excluded({"t_min": 61318.16}, ranges)
 
 

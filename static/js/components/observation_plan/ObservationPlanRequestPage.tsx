@@ -11,6 +11,7 @@ import createPlotlyComponent from "react-plotly.js/factory";
 import StyledDataGrid, { DataGridToolbar } from "../StyledDataGrid";
 import SegmentedControl from "../SegmentedControl";
 import { useGetAllObservationPlanRequestsQuery } from "../../ducks/observationPlans";
+import { PLANNED_STATUSES } from "./planStatuses";
 
 const Plot: any = createPlotlyComponent(Plotly);
 
@@ -25,12 +26,11 @@ const COMPLETED_COLOR = "#2e7d32";
 const ACTIVE_COLOR = "#ed6c02";
 const FAILED_COLOR = "#d32f2f";
 
-const DONE_STATUSES = ["complete", "submitted to telescope queue"];
 const ACTIVE_STATUSES = ["pending submission", "running"];
 
 const statusKind = (status?: string) => {
   if (!status) return "failed";
-  if (DONE_STATUSES.includes(status)) return "done";
+  if (PLANNED_STATUSES.includes(status)) return "done";
   if (ACTIVE_STATUSES.includes(status)) return "active";
   return "failed";
 };
