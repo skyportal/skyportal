@@ -5,11 +5,15 @@ from __future__ import annotations
 import sqlalchemy as sa
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 
+from baselayer.app.env import load_env
 from baselayer.app.models import utcnow
 
+from ..models.group import Group
 from ..models.group_sync_link import GroupSyncLink
 from ..models.source import Source
 from ..models.sync_queue import SYNC_QUEUE_ACTIONS, SYNC_QUEUE_KINDS, SyncQueue
+
+_, cfg = load_env()
 
 # Marker kinds and link data types do not use the same vocabulary.
 _KIND_TO_DATA_TYPE = {
@@ -18,6 +22,7 @@ _KIND_TO_DATA_TYPE = {
     "filter": "filters",
     "source": "saved_sources",
     "photometry": "photometry",
+    "spectrum": "spectra",
 }
 
 
@@ -55,20 +60,15 @@ async def enqueue_sync(
     # for the service to sync. Delivery-time check still runs as a defense
     # against an unsave between enqueue and send.
     if kind == "comment":
-        saved = (
-            (
-                await session.execute(
-                    sa.select(Source.group_id).where(
-                        Source.obj_id == record.obj_id,
-                        Source.group_id.in_(group_ids),
-                        Source.active.is_(True),
-                    )
-                )
-            )
-            .scalars()
-            .all()
+        saved = sa.select(Source.group_id).where(
+            Source.obj_id == record.obj_id, Source.active.is_(True)
         )
-        group_ids = [gid for gid in group_ids if gid in set(saved)]
+        public_group_id = await session.scalar(
+            sa.select(Group.id).where(Group.name == cfg["misc.public_group_name"])
+        )
+        if public_group_id not in group_ids:
+            saved = saved.where(Source.group_id.in_(group_ids))
+        group_ids = (await session.scalars(saved)).all()
         if not group_ids:
             return 0
 

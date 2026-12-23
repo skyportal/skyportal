@@ -7,6 +7,7 @@ import uuid
 from datetime import timedelta
 from threading import Thread
 
+import numpy as np
 import sqlalchemy as sa
 from skyportal_py_models.peer_instances import normalize_peer_url
 from sqlalchemy.exc import IntegrityError
@@ -21,13 +22,17 @@ from skyportal.models import (
     Obj,
     PeerInstance,
     Source,
+    Spectrum,
+    SpectrumObserver,
+    SpectrumPI,
+    SpectrumReducer,
     SyncQueue,
     User,
 )
 from skyportal.models.sync_copy import build_sync_marker
 from skyportal.utils.app import get_app_base_url
 from skyportal.utils.naive_datetime import utcnow_naive
-from skyportal.utils.peer_client import peer_post
+from skyportal.utils.peer_client import peer_get, peer_post
 from skyportal.utils.services import check_loaded
 
 env, cfg = load_env()
@@ -97,20 +102,15 @@ def _this_instance_url():
     return normalize_peer_url(get_app_base_url())
 
 
-def _deliver_comment(session, row):
-    comment = session.scalar(sa.select(Comment).where(Comment.id == row.local_id))
-    if comment is None:
-        log(f"Comment {row.local_id} gone; dropping sync_queue row {row.id}")
-        _delete_row(session, row.id)
-        return
-
+def _active_link(session, row):
+    """The row's link and peer, or None once the row has been dropped."""
     link = session.scalar(
         sa.select(GroupSyncLink).where(GroupSyncLink.id == row.link_id)
     )
     if link is None or link.state != "active" or link.direction != "outgoing":
         log(f"Link {row.link_id} inactive; dropping sync_queue row {row.id}")
         _delete_row(session, row.id)
-        return
+        return None
 
     peer = session.scalar(
         sa.select(PeerInstance).where(PeerInstance.id == link.peer_instance_id)
@@ -118,11 +118,55 @@ def _deliver_comment(session, row):
     if peer is None:
         log(f"Peer gone for link {link.id}; dropping sync_queue row {row.id}")
         _delete_row(session, row.id)
+        return None
+
+    if not link.bot_token:
+        raise RuntimeError("Active link is missing its bot token.")
+    return link, peer
+
+
+def _save_source_on_partner(session, row, link, peer, source_row, author):
+    """False once the row has been dropped: the partner group removed the source."""
+    obj = session.scalar(sa.select(Obj).where(Obj.id == source_row.obj_id))
+    if obj is None:
+        raise RuntimeError(f"Source {source_row.id} references unknown obj.")
+
+    # The response tells us whether it's still active there.
+    source_data = peer_post(
+        peer,
+        "/api/sources",
+        {
+            "id": obj.id,
+            "ra": obj.ra,
+            "dec": obj.dec,
+            "group_ids": [link.partner_group_id],
+            "sync_marker": build_sync_marker(
+                _this_instance_url(), author.username, "source", int(source_row.id)
+            ),
+        },
+        token=link.bot_token,
+    )
+    if source_data is not None and source_data.get("active") is False:
+        log(
+            f"Partner group {link.partner_group_id} on {peer.url} removed "
+            f"{obj.id}; dropping sync_queue row {row.id}"
+        )
+        _delete_row(session, row.id)
+        return False
+    return True
+
+
+def _deliver_comment(session, row):
+    comment = session.scalar(sa.select(Comment).where(Comment.id == row.local_id))
+    if comment is None:
+        log(f"Comment {row.local_id} gone; dropping sync_queue row {row.id}")
+        _delete_row(session, row.id)
         return
 
-    bot_token = link.bot_token
-    if not bot_token:
-        raise RuntimeError("Active link is missing its bot token.")
+    target = _active_link(session, row)
+    if target is None:
+        return
+    link, peer = target
 
     author = session.scalar(sa.select(User).where(User.id == comment.author_id))
     if author is None:
@@ -145,43 +189,24 @@ def _deliver_comment(session, row):
         _delete_row(session, row.id)
         return
 
-    obj = session.scalar(sa.select(Obj).where(Obj.id == comment.obj_id))
-    if obj is None:
-        raise RuntimeError(f"Comment {comment.id} references unknown obj.")
-
-    sender_url = _this_instance_url()
-    source_marker = build_sync_marker(
-        sender_url, author.username, "source", int(source_row.id)
-    )
-    comment_marker = build_sync_marker(
-        sender_url, author.username, "comment", int(comment.id)
-    )
-
-    # Save the source on the partner first; the response tells us whether it's still active there.
-    source_body = {
-        "id": obj.id,
-        "ra": obj.ra,
-        "dec": obj.dec,
-        "group_ids": [link.partner_group_id],
-        "sync_marker": source_marker,
-    }
-    source_data = peer_post(peer, "/api/sources", source_body, token=bot_token)
-    if source_data is not None and source_data.get("active") is False:
-        log(
-            f"Partner group {link.partner_group_id} on {peer.url} removed "
-            f"{obj.id}; dropping sync_queue row {row.id}"
-        )
-        _delete_row(session, row.id)
+    if not _save_source_on_partner(session, row, link, peer, source_row, author):
         return
 
     comment_body = {
         "text": comment.text,
         "group_ids": [link.partner_group_id],
-        "sync_marker": comment_marker,
+        "sync_marker": build_sync_marker(
+            _this_instance_url(), author.username, "comment", int(comment.id)
+        ),
     }
     if comment.origin is not None:
         comment_body["origin"] = comment.origin
-    peer_post(peer, f"/api/sources/{obj.id}/comments", comment_body, token=bot_token)
+    peer_post(
+        peer,
+        f"/api/sources/{comment.obj_id}/comments",
+        comment_body,
+        token=link.bot_token,
+    )
     if comment.attachment_name:
         log(
             f"Comment {comment.id} had attachment {comment.attachment_name!r}; "
@@ -190,8 +215,99 @@ def _deliver_comment(session, row):
     _delete_row(session, row.id)
 
 
+def _deliver_spectrum(session, row):
+    spectrum = session.scalar(sa.select(Spectrum).where(Spectrum.id == row.local_id))
+    if spectrum is None:
+        log(f"Spectrum {row.local_id} gone; dropping sync_queue row {row.id}")
+        _delete_row(session, row.id)
+        return
+
+    target = _active_link(session, row)
+    if target is None:
+        return
+    link, peer = target
+
+    # A group can be given a spectrum of a source that only other groups saved.
+    source_row = session.scalar(
+        sa.select(Source)
+        .where(Source.obj_id == spectrum.obj_id, Source.active.is_(True))
+        .order_by((Source.group_id == link.group_id).desc(), Source.id)
+        .limit(1)
+    )
+    if source_row is None:
+        log(
+            f"Obj {spectrum.obj_id} not saved in any group; "
+            f"dropping sync_queue row {row.id}"
+        )
+        _delete_row(session, row.id)
+        return
+
+    instrument_name = spectrum.instrument.name
+    instruments = peer_get(
+        peer, "/api/instrument", {"name": instrument_name}, token=link.bot_token
+    )
+    if not instruments:
+        raise RuntimeError(f"{peer.url} has no instrument named {instrument_name!r}.")
+
+    if not _save_source_on_partner(
+        session, row, link, peer, source_row, spectrum.owner
+    ):
+        return
+
+    # JSON has no NaN, and the API refuses null points.
+    keep = np.isfinite(spectrum.wavelengths) & np.isfinite(spectrum.fluxes)
+    errors = None if spectrum.errors is None else spectrum.errors[keep]
+    if errors is not None and not np.isfinite(errors).all():
+        errors = None
+
+    body = {
+        "obj_id": spectrum.obj_id,
+        "instrument_id": instruments[0]["id"],
+        "observed_at": spectrum.observed_at.isoformat(),
+        "wavelengths": spectrum.wavelengths[keep].tolist(),
+        "fluxes": spectrum.fluxes[keep].tolist(),
+        "errors": None if errors is None else errors.tolist(),
+        "units": spectrum.units,
+        "origin": spectrum.origin,
+        "type": spectrum.type,
+        "label": spectrum.label,
+        "altdata": spectrum.altdata if isinstance(spectrum.altdata, dict) else None,
+        "group_ids": [link.partner_group_id],
+        "sync_marker": build_sync_marker(
+            _this_instance_url(),
+            spectrum.owner.username,
+            "spectrum",
+            int(spectrum.id),
+        ),
+    }
+    for field, role, people in (
+        ("external_pi", SpectrumPI, spectrum.pis),
+        ("external_reducer", SpectrumReducer, spectrum.reducers),
+        ("external_observer", SpectrumObserver, spectrum.observers),
+    ):
+        external = getattr(role, field)
+        body[field] = session.scalar(
+            sa.select(external)
+            .where(role.spectr_id == spectrum.id, external.is_not(None))
+            .limit(1)
+        ) or ", ".join(
+            f"{person.first_name or ''} {person.last_name or ''}".strip()
+            or person.username
+            for person in people
+        )
+
+    peer_post(
+        peer,
+        "/api/spectrum",
+        {key: value for key, value in body.items() if value not in (None, "")},
+        token=link.bot_token,
+    )
+    _delete_row(session, row.id)
+
+
 DELIVERERS = {
     "comment": _deliver_comment,
+    "spectrum": _deliver_spectrum,
 }
 
 

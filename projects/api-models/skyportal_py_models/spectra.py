@@ -60,6 +60,7 @@ class _SpectrumBaseResponse(BaseModel):
     external_reducer: str | None = None
     external_observer: str | None = None
     auto_report_to_tns: bool | None = None
+    sync_marker: str | None = None
     comments: list[CommentDetailResponse] = Field(default_factory=list)
     annotations: list[AnnotationDetailResponse] = Field(default_factory=list)
 
@@ -335,6 +336,14 @@ class SpectrumPostBody(BaseModel):
     )
     altdata: dict[str, Any] | None = Field(
         default=None, description="Miscellaneous alternative metadata."
+    )
+    sync_marker: str | None = Field(
+        default=None,
+        description=(
+            "Origin marker '<sender_url>|<author>|spectrum|<local_id>' when this "
+            "spectrum is a copy pushed by a group sync bot. Only sync bots may post "
+            "with a sync_marker."
+        ),
     )
 
 

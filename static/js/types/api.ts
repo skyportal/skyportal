@@ -46882,6 +46882,8 @@ export interface components {
             owner_id: number;
             /** @description Unique object identifier. */
             id?: number;
+            /** @description Origin marker '<sender_url>|<author>|<kind>|<local_id>'. NULL on locally-authored records. */
+            sync_marker?: string | null;
         };
         SingleSpectrum: {
             /** @enum {string} */
@@ -47378,6 +47380,8 @@ export interface components {
             original_file_string?: string | null;
             /** @description Original file name that was passed to upload the spectrum. */
             original_file_filename?: string | null;
+            /** @description Origin marker '<sender_url>|<author>|<kind>|<local_id>'. NULL on locally-authored records. */
+            sync_marker?: string | null;
         };
         SingleSpectrumNoID: {
             /** @enum {string} */
@@ -58604,6 +58608,12 @@ export interface components {
             altdata: {
                 [key: string]: unknown;
             } | null;
+            /**
+             * Sync Marker
+             * @description Origin marker '<sender_url>|<author>|spectrum|<local_id>' when this spectrum is a copy pushed by a group sync bot. Only sync bots may post with a sync_marker.
+             * @default null
+             */
+            sync_marker: string | null;
         };
         /**
          * SpectrumPostResponse

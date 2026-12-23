@@ -1,4 +1,9 @@
-import { decomposeColor, hslToRgb, useTheme } from "@mui/material/styles";
+import {
+  alpha,
+  decomposeColor,
+  hslToRgb,
+  useTheme,
+} from "@mui/material/styles";
 import { useGetProfileQuery, useIsReadOnly } from "../../ducks/profile";
 import { useEffect, useMemo, useRef, useState } from "react";
 
@@ -899,6 +904,7 @@ const PhotometryPlot = ({
   // values a magnitude cannot represent.
   const [showNegativeFlux, setShowNegativeFlux] = useState(false);
   const [showOnlyValidated, setShowOnlyValidated] = useState(false);
+  const [showOnlyWithCutouts, setShowOnlyWithCutouts] = useState(false);
 
   const [initialized, setInitialized] = useState(false);
 
@@ -2072,6 +2078,14 @@ const PhotometryPlot = ({
     }
   }, [profile]);
 
+  const cutoutCount = useMemo(
+    () =>
+      [obj_id, ...(selectedDuplicates || [])]
+        .flatMap((id) => photometry?.[id] || [])
+        .filter((point: any) => point.altdata?.candid).length,
+    [photometry, obj_id, selectedDuplicates],
+  );
+
   useEffect(() => {
     if (
       photometry &&
@@ -2099,6 +2113,12 @@ const PhotometryPlot = ({
             point.validations &&
             point.validations.length > 0 &&
             point.validations[0]?.validated === true,
+        );
+      }
+
+      if (showOnlyWithCutouts && cutoutCount > 0) {
+        photometryFiltered = photometryFiltered.filter(
+          (point) => point.altdata?.candid,
         );
       }
 
@@ -2195,6 +2215,8 @@ const PhotometryPlot = ({
     displayFluxAxisInLog,
     fluxUnit,
     showOnlyValidated,
+    showOnlyWithCutouts,
+    cutoutCount,
     timeBinMinutes,
     shownModelFits,
     showLowSignificance,
@@ -2537,6 +2559,8 @@ const PhotometryPlot = ({
       (bandGroups[bandGroup(trace.filter)] ??= []).push(trace);
     }
   });
+  const showBands =
+    isLightCurveTab && (Object.keys(bandGroups).length > 1 || cutoutCount > 0);
   const toggleBandGroup = (traces: any[]) => {
     const visible = traces.some(isTraceShown) ? "legendonly" : true;
     setPlotData(
@@ -2606,7 +2630,7 @@ const PhotometryPlot = ({
           mode={mode}
         />
       )}
-      {isLightCurveTab && Object.keys(bandGroups).length > 1 && (
+      {showBands && (
         <Box
           sx={{
             display: "flex",
@@ -2692,6 +2716,29 @@ const PhotometryPlot = ({
                 </Tooltip>
               );
             })}
+          {cutoutCount > 0 && (
+            <Chip
+              size="small"
+              variant="outlined"
+              color={showOnlyWithCutouts ? "primary" : "default"}
+              aria-pressed={showOnlyWithCutouts}
+              label={
+                <>
+                  Points with cutouts <strong>{cutoutCount}</strong>
+                </>
+              }
+              onClick={() => setShowOnlyWithCutouts(!showOnlyWithCutouts)}
+              sx={(theme) => ({
+                height: 28,
+                ml: { sm: "auto" },
+                fontSize: "0.875rem",
+                "& .MuiChip-label": { px: 1.25 },
+                ...(showOnlyWithCutouts
+                  ? { bgcolor: alpha(theme.palette.primary.main, 0.12) }
+                  : { borderColor: "divider" }),
+              })}
+            />
+          )}
         </Box>
       )}
 
@@ -2854,116 +2901,12 @@ const PhotometryPlot = ({
       />
       <PhotometryCutoutStrip
         pins={cutoutPins}
+        filterColors={filter2color}
         onRemove={(candid) =>
           setCutoutPins((pins) => pins.filter((pin) => pin.candid !== candid))
         }
         onClear={() => setCutoutPins([])}
       />
-      {tabIndex === 0 && (effectiveModelFits.length > 0 || !isReadOnly) && (
-        <Box
-          sx={(theme) => ({
-            ...softButtonsSx(theme),
-            display: "flex",
-            flexWrap: "wrap",
-            gap: "0.4rem",
-            alignItems: "center",
-            py: "0.3rem",
-            px: 2,
-          })}
-        >
-          {effectiveModelFits.length > 0 && (
-            <Typography variant="caption" style={{ marginRight: 4 }}>
-              Model fits:
-            </Typography>
-          )}
-          {modelGroups.map((g) => {
-            const shown = shownModels.has(g.key);
-            const selected = selectedFitFor(g);
-            const multi = g.runs.length > 1;
-            return (
-              <span
-                key={g.key}
-                style={{ display: "inline-flex", alignItems: "center", gap: 1 }}
-              >
-                <Chip
-                  size="small"
-                  clickable
-                  variant={shown ? "filled" : "outlined"}
-                  color={shown ? "primary" : "default"}
-                  label={`${DASH_GLYPH[selected?.dash || "solid"]}  ${g.model}${
-                    multi ? ` · ${runShort(selected)}` : ""
-                  }`}
-                  onClick={() =>
-                    setShownModels((prev) => {
-                      const next = new Set(prev);
-                      if (next.has(g.key)) next.delete(g.key);
-                      else next.add(g.key);
-                      return next;
-                    })
-                  }
-                />
-                {multi && (
-                  <>
-                    <Tooltip title="Previous run">
-                      <IconButton
-                        size="small"
-                        style={{ padding: 0 }}
-                        onClick={() => cycleRun(g, -1)}
-                      >
-                        <ChevronLeftIcon fontSize="small" />
-                      </IconButton>
-                    </Tooltip>
-                    <Tooltip title={`Choose run (${g.runs.length})`}>
-                      <Typography
-                        variant="caption"
-                        onClick={(e) =>
-                          setRunMenu({ anchor: e.currentTarget, key: g.key })
-                        }
-                        style={{
-                          cursor: "pointer",
-                          userSelect: "none",
-                          minWidth: 30,
-                          textAlign: "center",
-                        }}
-                      >
-                        {runIndex(g) + 1}/{g.runs.length}
-                      </Typography>
-                    </Tooltip>
-                    <Tooltip title="Next run">
-                      <IconButton
-                        size="small"
-                        style={{ padding: 0 }}
-                        onClick={() => cycleRun(g, 1)}
-                      >
-                        <ChevronRightIcon fontSize="small" />
-                      </IconButton>
-                    </Tooltip>
-                  </>
-                )}
-                <Tooltip title="Posterior corner plot">
-                  <IconButton
-                    size="small"
-                    style={{ padding: 2 }}
-                    onClick={() => openCorner(selected as any, g.key)}
-                  >
-                    <ScatterPlotIcon fontSize="small" />
-                  </IconButton>
-                </Tooltip>
-              </span>
-            );
-          })}
-          {!isReadOnly && (
-            <Button
-              secondary
-              size="small"
-              onClick={() => setRunFitOpen(true)}
-              data-testid="photometry-run-fit"
-            >
-              Run fit
-            </Button>
-          )}
-        </Box>
-      )}
       <Dialog
         open={runFitOpen}
         onClose={() => setRunFitOpen(false)}
@@ -3361,6 +3304,109 @@ const PhotometryPlot = ({
               </Tooltip>
             )}
           </Box>
+          {tabIndex === 0 && (effectiveModelFits.length > 0 || !isReadOnly) && (
+            <Box
+              className={classes.controlRow}
+              sx={(theme) => ({ ...softButtonsSx(theme), flexWrap: "wrap" })}
+            >
+              <Typography className={classes.controlLabel}>
+                Model fits
+              </Typography>
+              {modelGroups.map((g) => {
+                const shown = shownModels.has(g.key);
+                const selected = selectedFitFor(g);
+                const multi = g.runs.length > 1;
+                return (
+                  <span
+                    key={g.key}
+                    style={{
+                      display: "inline-flex",
+                      alignItems: "center",
+                      gap: 1,
+                    }}
+                  >
+                    <Chip
+                      size="small"
+                      clickable
+                      variant={shown ? "filled" : "outlined"}
+                      color={shown ? "primary" : "default"}
+                      label={`${DASH_GLYPH[selected?.dash || "solid"]}  ${g.model}${
+                        multi ? ` · ${runShort(selected)}` : ""
+                      }`}
+                      onClick={() =>
+                        setShownModels((prev) => {
+                          const next = new Set(prev);
+                          if (next.has(g.key)) next.delete(g.key);
+                          else next.add(g.key);
+                          return next;
+                        })
+                      }
+                    />
+                    {multi && (
+                      <>
+                        <Tooltip title="Previous run">
+                          <IconButton
+                            size="small"
+                            style={{ padding: 0 }}
+                            onClick={() => cycleRun(g, -1)}
+                          >
+                            <ChevronLeftIcon fontSize="small" />
+                          </IconButton>
+                        </Tooltip>
+                        <Tooltip title={`Choose run (${g.runs.length})`}>
+                          <Typography
+                            variant="caption"
+                            onClick={(e) =>
+                              setRunMenu({
+                                anchor: e.currentTarget,
+                                key: g.key,
+                              })
+                            }
+                            style={{
+                              cursor: "pointer",
+                              userSelect: "none",
+                              minWidth: 30,
+                              textAlign: "center",
+                            }}
+                          >
+                            {runIndex(g) + 1}/{g.runs.length}
+                          </Typography>
+                        </Tooltip>
+                        <Tooltip title="Next run">
+                          <IconButton
+                            size="small"
+                            style={{ padding: 0 }}
+                            onClick={() => cycleRun(g, 1)}
+                          >
+                            <ChevronRightIcon fontSize="small" />
+                          </IconButton>
+                        </Tooltip>
+                      </>
+                    )}
+                    <Tooltip title="Posterior corner plot">
+                      <IconButton
+                        size="small"
+                        style={{ padding: 2 }}
+                        onClick={() => openCorner(selected as any, g.key)}
+                      >
+                        <ScatterPlotIcon fontSize="small" />
+                      </IconButton>
+                    </Tooltip>
+                  </span>
+                );
+              })}
+              {!isReadOnly && (
+                <Button
+                  secondary
+                  size="small"
+                  onClick={() => setRunFitOpen(true)}
+                  data-testid="photometry-run-fit"
+                >
+                  Run fit
+                </Button>
+              )}
+            </Box>
+          )}
           {duplicateOptions?.length > 0 && (
             <Box className={classes.controlRow}>
               <Typography className={classes.controlLabel}>
