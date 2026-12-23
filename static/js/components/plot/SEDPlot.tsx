@@ -8,11 +8,13 @@ import MenuItem from "@mui/material/MenuItem";
 import Select from "@mui/material/Select";
 import Slider from "@mui/material/Slider";
 import Switch from "@mui/material/Switch";
+import Tooltip from "@mui/material/Tooltip";
 import Typography from "@mui/material/Typography";
-import { useTheme } from "@mui/material/styles";
+import { decomposeColor, useTheme } from "@mui/material/styles";
 
 import { useGetConfigQuery } from "../../ducks/config";
-import { BASE_LAYOUT, plotAxisTheme, plotCanvasTheme } from "../../utils";
+import { BASE_LAYOUT, plotAxisTheme, plotCanvasTheme, rgba } from "../../utils";
+import { ControlsPanel, MarkerSizeControl } from "./PhotometryControls";
 import {
   bestSampledMjd,
   buildSed,
@@ -51,7 +53,7 @@ const INSTRUMENT_COLORS = {
     "#eb6263",
   ],
 };
-// One fewer than the colors, so a color and symbol pair repeats only after 56.
+// Every instrument is a circle until the colors run out.
 const INSTRUMENT_SYMBOLS = [
   "circle",
   "square",
@@ -73,6 +75,10 @@ interface SEDPlotProps {
   fluxUnit: string;
   onFluxUnitChange: (unit: string) => void;
   showExtinctionCorrection?: boolean;
+  markerSize: any;
+  onMarkerSizeChange: (size: any) => void;
+  rowClassName: string;
+  labelClassName: string;
   height?: string | undefined;
   mode?: string;
 }
@@ -84,6 +90,10 @@ const SEDPlot = ({
   fluxUnit,
   onFluxUnitChange,
   showExtinctionCorrection = false,
+  markerSize,
+  onMarkerSizeChange,
+  rowClassName,
+  labelClassName,
   height = "65vh",
   mode = "desktop",
 }: SEDPlotProps) => {
@@ -157,7 +167,16 @@ const SEDPlot = ({
 
   const colors = INSTRUMENT_COLORS[theme.palette.mode];
   const traces = instruments.flatMap((instrument, index) => {
-    const color = colors[index % colors.length];
+    const { values } = decomposeColor(colors[index % colors.length]!);
+    const symbol =
+      INSTRUMENT_SYMBOLS[
+        Math.floor(index / colors.length) % INSTRUMENT_SYMBOLS.length
+      ];
+    const marker = (opacity: number) => ({
+      color: rgba(values, opacity),
+      size: markerSize,
+      line: { color: rgba(values, 1), width: 1 },
+    });
     const ofInstrument = sed.filter((p) => p.instrument === instrument);
     const detections = ofInstrument.filter((p) => !p.isLimit);
     const limits = showLimits ? ofInstrument.filter((p) => p.isLimit) : [];
@@ -170,6 +189,11 @@ const SEDPlot = ({
       y: points.map((p) => toDisplay(p.flux, p.wavelength)),
       text: points.map(hoverText),
       hovertemplate: "%{text}<extra></extra>",
+      hoverlabel: {
+        bgcolor: theme.palette.background.paper,
+        font: { size: 14 },
+        align: "left",
+      },
     });
     return [
       ...(detections.length > 0
@@ -182,15 +206,11 @@ const SEDPlot = ({
                   toDisplay(p.fluxerr, p.wavelength),
                 ),
                 visible: true,
-                color,
-                thickness: 1.5,
+                color: rgba(values, 0.5),
+                width: 1,
+                thickness: 2,
               },
-              marker: {
-                color,
-                size: 10,
-                symbol: INSTRUMENT_SYMBOLS[index % INSTRUMENT_SYMBOLS.length],
-                line: { color: theme.palette.background.paper, width: 1 },
-              },
+              marker: { ...marker(0.3), symbol },
             },
           ]
         : []),
@@ -200,12 +220,7 @@ const SEDPlot = ({
               ...shared(limits),
               name: `${instrument} (limit)`,
               showlegend: detections.length === 0,
-              marker: {
-                color,
-                size: 10,
-                symbol: "triangle-down-open",
-                line: { width: 1.5 },
-              },
+              marker: { ...marker(0.1), symbol: "triangle-down" },
             },
           ]
         : []),
@@ -218,9 +233,6 @@ const SEDPlot = ({
     type: "log",
     exponentformat: "power",
   };
-  const label = { fontSize: "0.875rem", color: "text.secondary" };
-  const row = { display: "flex", alignItems: "center", gap: 1 };
-  const select = { bgcolor: "background.paper", fontSize: "0.875rem" };
 
   if (instruments.length === 0) {
     return (
@@ -243,20 +255,32 @@ const SEDPlot = ({
             {
               ...plotCanvasTheme(theme),
               autosize: true,
-              margin: { l: 80, r: 30, t: 30, b: 75 },
+              margin: { l: 70, r: 30, t: 30, b: 75 },
               // Kept while the window slides; reset when the y axis changes.
               uirevision: `${showNuFnu}/${fluxUnit}`,
               xaxis: { ...axis, title: { text: "Wavelength (µm)" } },
               yaxis: {
                 ...axis,
                 title: {
-                  text: `${showNuFnu ? "νF<sub>ν</sub>" : "F<sub>ν</sub>"} (${unit})`,
+                  text: `${showNuFnu ? "νF<sub>ν</sub>" : "F<sub>ν</sub>"}${showExtinctionCorrection ? " (Extinction-Corrected)" : ""} (${unit})`,
                 },
               },
+              shapes: [
+                {
+                  type: "rect",
+                  xref: "paper",
+                  yref: "paper",
+                  x0: 0,
+                  y0: 0,
+                  x1: 1,
+                  y1: 1,
+                  line: { color: theme.palette.text.secondary, width: 1 },
+                },
+              ],
               showlegend: true,
               legend:
                 mode === "desktop"
-                  ? { x: 1, y: 1, yanchor: "top", font: { size: 14 } }
+                  ? { x: 1.01, y: 1, yanchor: "top", font: { size: 14 } }
                   : { orientation: "h", x: 0, y: -0.25, yanchor: "top" },
             } as any
           }
@@ -265,110 +289,115 @@ const SEDPlot = ({
           style={{ width: "100%", height }}
         />
       )}
-      <Box
-        sx={{
-          display: "flex",
-          flexWrap: "wrap",
-          alignItems: "center",
-          columnGap: 4,
-          rowGap: 1.5,
-          mx: 2,
-          mt: 1,
-          px: 2,
-          py: 1.5,
-          borderRadius: 2,
-          bgcolor: "action.hover",
-          "& .MuiFormControlLabel-label": { fontSize: "0.875rem" },
-          "& .MuiOutlinedInput-input": { py: 0.75 },
-        }}
-      >
-        <Box sx={row}>
-          <Typography sx={label}>Y axis</Typography>
-          <Select
-            size="small"
-            sx={select}
-            value={showNuFnu ? "nuFnu" : "Fnu"}
-            onChange={(e) => setShowNuFnu(e.target.value === "nuFnu")}
-            inputProps={{ "aria-label": "SED y axis" }}
-          >
-            <MenuItem value="Fnu">
-              <span>
-                F<sub>ν</sub>
-              </span>
-            </MenuItem>
-            <MenuItem value="nuFnu">
-              <span>
-                νF<sub>ν</sub>
-              </span>
-            </MenuItem>
-          </Select>
-        </Box>
-        {!showNuFnu && (
-          <Box sx={row}>
-            <Typography sx={label}>Flux unit</Typography>
+      <ControlsPanel>
+        <Box
+          sx={{
+            display: "flex",
+            flexWrap: "wrap",
+            alignItems: "center",
+            columnGap: 4,
+            rowGap: 1.5,
+          }}
+        >
+          <Box className={rowClassName}>
+            <Typography className={labelClassName}>Y axis</Typography>
             <Select
               size="small"
-              sx={select}
-              value={fluxUnit}
-              onChange={(e) => onFluxUnitChange(e.target.value)}
-              inputProps={{ "aria-label": "SED flux unit" }}
+              sx={{ bgcolor: "background.paper" }}
+              value={showNuFnu ? "nuFnu" : "Fnu"}
+              onChange={(e) => setShowNuFnu(e.target.value === "nuFnu")}
+              inputProps={{ "aria-label": "SED y axis" }}
             >
-              {Object.keys(FLUX_UNIT_FACTORS).map((option) => (
-                <MenuItem key={option} value={option}>
-                  {option}
+              <MenuItem value="Fnu">
+                <span>
+                  F<sub>ν</sub>
+                </span>
+              </MenuItem>
+              <MenuItem value="nuFnu">
+                <span>
+                  νF<sub>ν</sub>
+                </span>
+              </MenuItem>
+            </Select>
+          </Box>
+          {!showNuFnu && (
+            <Box className={rowClassName}>
+              <Typography className={labelClassName}>Flux unit</Typography>
+              <Select
+                size="small"
+                sx={{ bgcolor: "background.paper" }}
+                value={fluxUnit}
+                onChange={(e) => onFluxUnitChange(e.target.value)}
+                inputProps={{ "aria-label": "SED flux unit" }}
+              >
+                {Object.keys(FLUX_UNIT_FACTORS).map((option) => (
+                  <MenuItem key={option} value={option}>
+                    {option}
+                  </MenuItem>
+                ))}
+              </Select>
+            </Box>
+          )}
+          <Box className={rowClassName}>
+            <Typography className={labelClassName}>Time window</Typography>
+            <Select
+              size="small"
+              sx={{ bgcolor: "background.paper" }}
+              value={epochWidth}
+              onChange={(e) => setEpochWidth(Number(e.target.value))}
+              inputProps={{ "aria-label": "SED time window" }}
+            >
+              <MenuItem value={ALL_EPOCHS}>All epochs</MenuItem>
+              {EPOCH_WIDTHS_DAYS.map((days) => (
+                <MenuItem key={days} value={days}>
+                  {days === 1 ? "1 day" : `${days} days`}
                 </MenuItem>
               ))}
             </Select>
           </Box>
-        )}
-        <Box sx={row}>
-          <Typography sx={label}>Time window</Typography>
-          <Select
-            size="small"
-            sx={select}
-            value={epochWidth}
-            onChange={(e) => setEpochWidth(Number(e.target.value))}
-            inputProps={{ "aria-label": "SED time window" }}
-          >
-            <MenuItem value={ALL_EPOCHS}>All epochs</MenuItem>
-            {EPOCH_WIDTHS_DAYS.map((days) => (
-              <MenuItem key={days} value={days}>
-                {days === 1 ? "1 day" : `${days} days`}
-              </MenuItem>
-            ))}
-          </Select>
+          {epochWidth !== ALL_EPOCHS && (
+            <Box
+              className={rowClassName}
+              sx={{ gap: 2, flex: "1 1 18rem", maxWidth: "32rem" }}
+            >
+              <Slider
+                size="small"
+                aria-label="SED window center"
+                value={center}
+                min={mjdMin}
+                max={mjdMax}
+                step={epochWidth / 10}
+                onChange={(_e, value) => setEpochMjd(value as number)}
+              />
+              <Typography className={labelClassName}>
+                MJD {center.toFixed(2)}
+              </Typography>
+            </Box>
+          )}
+          <MarkerSizeControl
+            markerSize={markerSize}
+            onMarkerSizeChange={onMarkerSizeChange}
+            rowClassName={rowClassName}
+            labelClassName={labelClassName}
+          />
         </Box>
-        {epochWidth !== ALL_EPOCHS && (
-          <Box sx={{ ...row, gap: 2, flex: "1 1 18rem", maxWidth: "32rem" }}>
-            <Slider
-              size="small"
-              aria-label="SED window center"
-              value={center}
-              min={mjdMin}
-              max={mjdMax}
-              step={epochWidth / 10}
-              onChange={(_e, value) => setEpochMjd(value as number)}
-            />
-            <Typography sx={{ ...label, whiteSpace: "nowrap" }}>
-              MJD {center.toFixed(2)}
-            </Typography>
-          </Box>
-        )}
-        <FormControlLabel
-          control={
-            <Switch
-              size="small"
-              checked={showLimits}
-              onChange={() => setShowLimits(!showLimits)}
-            />
-          }
-          label="Upper limits"
-        />
-        <Typography variant="caption" color="text.secondary">
-          Each point is the weighted mean flux of one band in the time window;
-          below 3σ it becomes an upper limit.
-        </Typography>
-      </Box>
+        <Tooltip
+          describeChild
+          title="Each point is the weighted mean flux of one band in the time window. Below 3σ it is drawn as an upper limit."
+        >
+          <FormControlLabel
+            sx={{ alignSelf: "flex-start" }}
+            control={
+              <Switch
+                size="small"
+                checked={showLimits}
+                onChange={() => setShowLimits(!showLimits)}
+              />
+            }
+            label="Upper limits"
+          />
+        </Tooltip>
+      </ControlsPanel>
     </Box>
   );
 };

@@ -18,12 +18,9 @@ import Tooltip from "@mui/material/Tooltip";
 import Typography from "@mui/material/Typography";
 import SaveAsIcon from "@mui/icons-material/SaveAs";
 import IconButton from "@mui/material/IconButton";
-import RemoveIcon from "@mui/icons-material/Remove";
 import Chip from "@mui/material/Chip";
-import AddIcon from "@mui/icons-material/Add";
 import Switch from "@mui/material/Switch";
 import FormControlLabel from "@mui/material/FormControlLabel";
-import InputBase from "@mui/material/InputBase";
 import Tabs from "@mui/material/Tabs";
 import Tab from "@mui/material/Tab";
 import Checkbox from "@mui/material/Checkbox";
@@ -90,6 +87,7 @@ import {
   withLogTimeSinceT0,
   type PlotAxesState,
 } from "./plotAxes";
+import { ControlsPanel, MarkerSizeControl } from "./PhotometryControls";
 import PhotometryTimeBinControl from "./PhotometryTimeBinControl";
 import { getValidationStatus } from "../photometry/PhotometryValidation";
 import SEDPlot from "./SEDPlot";
@@ -2510,6 +2508,10 @@ const PhotometryPlot = ({
           fluxUnit={fluxUnit}
           onFluxUnitChange={setFluxUnit}
           showExtinctionCorrection={showExtinctionCorrection}
+          markerSize={markerSize}
+          onMarkerSizeChange={setMarkerSize}
+          rowClassName={classes.controlRow}
+          labelClassName={classes.controlLabel}
           height={plotStyle?.height}
           mode={mode}
         />
@@ -2948,23 +2950,7 @@ const PhotometryPlot = ({
         </Box>
       )}
       {isLightCurveTab && (
-        <Box
-          sx={{
-            display: "flex",
-            flexDirection: "column",
-            gap: 1.5,
-            mx: 2,
-            mt: 1,
-            px: 2,
-            py: 1.5,
-            borderRadius: 2,
-            bgcolor: "action.hover",
-            "& .MuiFormControlLabel-root": { ml: -0.5, mr: 0 },
-            "& .MuiFormControlLabel-label": { fontSize: "0.875rem" },
-            "& .MuiOutlinedInput-root": { fontSize: "0.875rem" },
-            "& .MuiOutlinedInput-input": { py: 0.75 },
-          }}
-        >
+        <ControlsPanel>
           {tabIndex === 2 && (
             <Box className={classes.controlRow} sx={{ flexWrap: "wrap" }}>
               <Typography className={classes.controlLabel}>Period</Typography>
@@ -3099,56 +3085,12 @@ const PhotometryPlot = ({
                 labelClassName={classes.controlLabel}
               />
             )}
-            <Box className={classes.controlRow}>
-              <Typography className={classes.controlLabel}>
-                Marker size
-              </Typography>
-              <Box
-                sx={{
-                  display: "flex",
-                  alignItems: "center",
-                  border: 1,
-                  borderColor: "divider",
-                  borderRadius: 1,
-                  bgcolor: "background.paper",
-                }}
-              >
-                <IconButton
-                  size="small"
-                  aria-label="Smaller markers"
-                  onClick={() =>
-                    setMarkerSize(markerSize - 1 < 1 ? 1 : markerSize - 1)
-                  }
-                >
-                  <RemoveIcon fontSize="small" />
-                </IconButton>
-                <InputBase
-                  value={markerSize}
-                  onChange={(e) => {
-                    const newValue = parseInt(e.target.value, 10);
-                    if (!Number.isNaN(newValue)) {
-                      setMarkerSize(Math.max(Math.min(20, newValue), 1));
-                    } else {
-                      setMarkerSize(e.target.value);
-                    }
-                  }}
-                  sx={{
-                    width: "2rem",
-                    fontSize: "0.875rem",
-                    "& input": { textAlign: "center", p: 0 },
-                  }}
-                />
-                <IconButton
-                  size="small"
-                  aria-label="Larger markers"
-                  onClick={() =>
-                    setMarkerSize(markerSize + 1 > 20 ? 20 : markerSize + 1)
-                  }
-                >
-                  <AddIcon fontSize="small" />
-                </IconButton>
-              </Box>
-            </Box>
+            <MarkerSizeControl
+              markerSize={markerSize}
+              onMarkerSizeChange={setMarkerSize}
+              rowClassName={classes.controlRow}
+              labelClassName={classes.controlLabel}
+            />
             {(tabToPlotType(tabIndex) === "flux" ||
               (tabToPlotType(tabIndex) === "mag" && photStats?.hasRadio)) && (
               <Box className={classes.controlRow}>
@@ -3408,7 +3350,7 @@ const PhotometryPlot = ({
               </Select>
             </Box>
           )}
-        </Box>
+        </ControlsPanel>
       )}
     </div>
   );
