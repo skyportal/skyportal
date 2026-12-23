@@ -2767,7 +2767,7 @@ const PhotometryPlot = ({
         }
         onClear={() => setCutoutPins([])}
       />
-      {(effectiveModelFits.length > 0 || !isReadOnly) && (
+      {tabIndex === 0 && (effectiveModelFits.length > 0 || !isReadOnly) && (
         <Box
           sx={(theme) => ({
             ...softButtonsSx(theme),
