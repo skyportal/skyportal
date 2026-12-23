@@ -529,6 +529,42 @@ def discussion_notification_text(content, escape, bold="*", sep=": "):
     return f"{author} {verb} {where}{sep}{snippet}"
 
 
+def campaign_evaluation_notification_content(evaluation):
+    plan = evaluation.plan
+    event = evaluation.event
+    group_name = (
+        plan.group.name
+        if getattr(plan, "group", None) is not None
+        else f"Group {plan.group_id}"
+    )
+    plan_key = getattr(plan, "plan_key", "default")
+    key_part = f" {plan_key}" if plan_key and plan_key != "default" else ""
+    plan_label = f"{group_name}{key_part} {plan.trigger_type.upper()} {plan.mode} v{plan.version}"
+    event_label = (
+        event.aliases[0] if getattr(event, "aliases", None) else None
+    ) or event.dateobs.isoformat()
+    return {
+        "plan_label": plan_label,
+        "event_label": event_label,
+        "outcome": evaluation.outcome,
+        "failed_gates": list(evaluation.failed_gates or []),
+    }
+
+
+def campaign_evaluation_notification_text(content, escape=str, bold="*"):
+    outcome = (content.get("outcome") or "").lower()
+    plan_label = escape(content["plan_label"])
+    event_label = f"{bold}{escape(content['event_label'])}{bold}"
+    if outcome == "pass":
+        return f"Campaign trigger {bold}PASSED{bold} ({plan_label}) for {event_label}."
+    reasons = content.get("failed_gates") or []
+    reason_str = "; ".join(reasons) if reasons else "trigger criteria not met"
+    return (
+        f"Campaign trigger {bold}FAILED{bold} ({plan_label}) for "
+        f"{event_label}: {escape(reason_str)}."
+    )
+
+
 _notification_executor = ThreadPoolExecutor(max_workers=4)
 
 

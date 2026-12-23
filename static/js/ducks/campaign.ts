@@ -3,6 +3,18 @@ import { skyportalApi } from "../api/skyportalApi";
 export type QualityStatus = "pass" | "warn" | "fail";
 export type NotificationOutcome = "pass" | "fail" | "both";
 
+export interface CampaignPlanSubscriptionSummary {
+  plan_id: number;
+  group_id: number;
+  group_name: string;
+  trigger_type: string;
+  mode: "production" | "rehearsal";
+  plan_key: string;
+  version: number;
+  enabled: boolean;
+  notify_on: NotificationOutcome | null;
+}
+
 export interface CampaignDataProduct {
   id: number;
   campaign_id: number;
@@ -86,12 +98,24 @@ export type CampaignDecisionAction =
 export const {
   useGetCampaignsQuery,
   useDecideCampaignMutation,
+  useGetCampaignPlanSubscriptionsQuery,
   useUpdateCampaignPlanSubscriptionMutation,
   useDeleteCampaignPlanSubscriptionMutation,
 } = skyportalApi.injectEndpoints({
   endpoints: (build) => ({
     getCampaigns: build.query<Campaign[], number>({
       query: (eventId) => `api/campaigns/event/${eventId}`,
+      providesTags: ["CampaignPlanSubscription"],
+    }),
+    getCampaignPlanSubscriptions: build.query<
+      CampaignPlanSubscriptionSummary[],
+      number | void
+    >({
+      query: (userId) =>
+        userId != null
+          ? `api/campaign_plans/subscriptions?user_id=${userId}`
+          : "api/campaign_plans/subscriptions",
+      providesTags: ["CampaignPlanSubscription"],
     }),
     decideCampaign: build.mutation<
       unknown,
@@ -116,22 +140,38 @@ export const {
     }),
     updateCampaignPlanSubscription: build.mutation<
       { plan_id: number; notify_on: NotificationOutcome },
-      { planId: number; notify_on: NotificationOutcome }
+      {
+        planId: number;
+        notify_on: NotificationOutcome;
+        userId?: number | undefined;
+      }
     >({
-      query: ({ planId, notify_on }) => ({
-        url: `api/campaign_plans/${planId}/subscriptions`,
+      query: ({ planId, notify_on, userId }) => ({
+        url:
+          userId != null
+            ? `api/campaign_plans/${planId}/subscriptions?user_id=${userId}`
+            : `api/campaign_plans/${planId}/subscriptions`,
         method: "PUT",
         body: { notify_on },
       }),
+      invalidatesTags: ["CampaignPlanSubscription"],
     }),
     deleteCampaignPlanSubscription: build.mutation<
       { plan_id: number; notify_on: null },
-      number
+      number | { planId: number; userId?: number | undefined }
     >({
-      query: (planId) => ({
-        url: `api/campaign_plans/${planId}/subscriptions`,
-        method: "DELETE",
-      }),
+      query: (arg) => {
+        const planId = typeof arg === "number" ? arg : arg.planId;
+        const userId = typeof arg === "number" ? undefined : arg.userId;
+        return {
+          url:
+            userId != null
+              ? `api/campaign_plans/${planId}/subscriptions?user_id=${userId}`
+              : `api/campaign_plans/${planId}/subscriptions`,
+          method: "DELETE",
+        };
+      },
+      invalidatesTags: ["CampaignPlanSubscription"],
     }),
   }),
 });

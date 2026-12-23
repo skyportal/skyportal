@@ -12,7 +12,6 @@ from ..models import (
     Campaign,
     CampaignEvaluation,
     CampaignPlan,
-    CampaignPlanSubscription,
     CampaignStep,
     GcnEvent,
     GcnEventAssociation,
@@ -20,7 +19,6 @@ from ..models import (
     Group,
     Localization,
     LocalizationProperty,
-    UserNotification,
 )
 from .campaign_counterpart import broker_counterpart
 from .campaign_rules import CampaignPlanInput, evaluate_gw_trigger, finite_number
@@ -127,7 +125,7 @@ def record_and_notify_campaign_evaluation(
     notice_id: int | None = None,
     details: dict | None = None,
 ):
-    """Record a deduped pass/fail evaluation and notify subscribed users for this plan."""
+    """Record a deduped pass/fail evaluation; after-insert dispatches notifications via notification_queue."""
     outcome = "pass" if passed else "fail"
     reasons = list(failed_reasons or [])
 
@@ -142,55 +140,18 @@ def record_and_notify_campaign_evaluation(
         )
     )
     if existing_eval is not None:
-        return []
+        return None
 
-    session.add(
-        CampaignEvaluation(
-            plan_id=plan.id,
-            event_id=event.id,
-            notice_id=notice_id,
-            outcome=outcome,
-            failed_gates=reasons,
-            details=details,
-        )
+    evaluation = CampaignEvaluation(
+        plan_id=plan.id,
+        event_id=event.id,
+        notice_id=notice_id,
+        outcome=outcome,
+        failed_gates=reasons,
+        details=details,
     )
-
-    matching_modes = ("pass", "both") if passed else ("fail", "both")
-    subscriptions = session.scalars(
-        sa.select(CampaignPlanSubscription).where(
-            CampaignPlanSubscription.plan_id == plan.id,
-            CampaignPlanSubscription.notify_on.in_(matching_modes),
-        )
-    ).all()
-    if not subscriptions:
-        return []
-
-    event_label = (
-        event.aliases[0] if getattr(event, "aliases", None) else None
-    ) or event.dateobs.isoformat()
-    plan_label = (
-        f"Group {plan.group_id} {plan.trigger_type.upper()} {plan.mode} v{plan.version}"
-    )
-    if passed:
-        text = f"Campaign trigger PASSED ({plan_label}) for {event_label}."
-    else:
-        reason_str = "; ".join(reasons) if reasons else "trigger criteria not met"
-        text = (
-            f"Campaign trigger FAILED ({plan_label}) for {event_label}: {reason_str}."
-        )
-    url = f"/gcn_events/{event.dateobs.isoformat()}"
-
-    notifications = [
-        UserNotification(
-            user_id=sub.user_id,
-            text=text,
-            notification_type="campaign_evaluation",
-            url=url,
-        )
-        for sub in subscriptions
-    ]
-    session.add_all(notifications)
-    return notifications
+    session.add(evaluation)
+    return evaluation
 
 
 def discover_gw_campaigns(session, now):

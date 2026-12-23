@@ -2,6 +2,10 @@ import { ReactNode, useEffect, useMemo, useState } from "react";
 import { showNotification } from "baselayer/components/Notifications";
 
 import Box from "@mui/material/Box";
+import Chip from "@mui/material/Chip";
+import ToggleButton from "@mui/material/ToggleButton";
+import ToggleButtonGroup from "@mui/material/ToggleButtonGroup";
+import Typography from "@mui/material/Typography";
 
 import { useAppDispatch } from "../../../types/hooks";
 import Button from "../../Button";
@@ -18,6 +22,12 @@ import { useGetFiltersQuery } from "../../../ducks/filter";
 import { useGetGroupsQuery } from "../../../ducks/groups";
 import { useNotificationTarget } from "../../notifications/target";
 import { useGetAllocationsApiClassnameQuery } from "../../../ducks/allocations";
+import {
+  type NotificationOutcome,
+  useDeleteCampaignPlanSubscriptionMutation,
+  useGetCampaignPlanSubscriptionsQuery,
+  useUpdateCampaignPlanSubscriptionMutation,
+} from "../../../ducks/campaign";
 import { useGetConfigQuery } from "../../../ducks/config";
 
 interface Option {
@@ -277,6 +287,144 @@ const GcnMatchOptions = () => {
   );
 };
 
+const CampaignOptions = () => {
+  const dispatch = useAppDispatch();
+  const { profile, isSelf } = useNotificationTarget();
+  const targetUserId = isSelf ? undefined : profile?.id;
+  const { data: plans, isLoading } = useGetCampaignPlanSubscriptionsQuery(
+    targetUserId,
+    { skip: !profile },
+  );
+  const [updateSubscription, { isLoading: isSaving }] =
+    useUpdateCampaignPlanSubscriptionMutation();
+  const [deleteSubscription, { isLoading: isDeleting }] =
+    useDeleteCampaignPlanSubscriptionMutation();
+
+  const handleOutcomeChange = async (
+    planId: number,
+    nextValue: NotificationOutcome | "off" | null,
+  ) => {
+    if (!nextValue) return;
+    if (nextValue === "off") {
+      const res = await deleteSubscription(
+        targetUserId != null ? { planId, userId: targetUserId } : planId,
+      );
+      if ("data" in res) {
+        dispatch(showNotification("Campaign notification unsubscribed"));
+      }
+    } else {
+      const res = await updateSubscription({
+        planId,
+        notify_on: nextValue,
+        userId: targetUserId,
+      });
+      if ("data" in res) {
+        dispatch(
+          showNotification(`Campaign notifications set to ${nextValue}`),
+        );
+      }
+    }
+  };
+
+  if (isLoading) {
+    return (
+      <Typography variant="body2" color="textSecondary">
+        Loading coordinated observing plans…
+      </Typography>
+    );
+  }
+
+  if (!plans?.length) {
+    return (
+      <Typography variant="body2" color="textSecondary">
+        No coordinated observing plans are configured in your groups yet.
+      </Typography>
+    );
+  }
+
+  return (
+    <Box
+      data-testid="campaign-plan-subscriptions"
+      sx={{ display: "flex", flexDirection: "column", gap: 1 }}
+    >
+      <Typography variant="caption" color="textSecondary">
+        Choose pass, fail, or both trigger alerts for each plan in your groups:
+      </Typography>
+      {plans.map((plan) => (
+        <Box
+          key={plan.plan_id}
+          data-testid={`campaign-plan-sub-row-${plan.plan_id}`}
+          sx={{
+            display: "flex",
+            flexWrap: "wrap",
+            alignItems: "center",
+            justifyContent: "space-between",
+            gap: 1,
+            padding: "0.5rem 0.75rem",
+            border: 1,
+            borderColor: "divider",
+            borderRadius: 1.5,
+            backgroundColor: "background.paper",
+          }}
+        >
+          <Box
+            sx={{
+              display: "flex",
+              flexWrap: "wrap",
+              alignItems: "center",
+              gap: 0.75,
+            }}
+          >
+            <Typography variant="body2" sx={{ fontWeight: 600 }}>
+              {plan.group_name}
+              {plan.plan_key && plan.plan_key !== "default"
+                ? ` · ${plan.plan_key}`
+                : ""}
+            </Typography>
+            <Chip
+              size="small"
+              variant="outlined"
+              label={plan.trigger_type.toUpperCase()}
+            />
+            <Chip
+              size="small"
+              variant="outlined"
+              color={plan.mode === "rehearsal" ? "warning" : "default"}
+              label={plan.mode}
+            />
+            <Chip size="small" variant="outlined" label={`v${plan.version}`} />
+            {!plan.enabled && (
+              <Chip size="small" variant="outlined" label="disabled" />
+            )}
+          </Box>
+          <ToggleButtonGroup
+            size="small"
+            exclusive
+            value={plan.notify_on || "off"}
+            disabled={isSaving || isDeleting}
+            onChange={(_event, next) => handleOutcomeChange(plan.plan_id, next)}
+            aria-label={`Trigger alert notifications for ${plan.group_name} ${plan.plan_key}`}
+            data-testid={`profile-campaign-notify-${plan.plan_id}`}
+          >
+            <ToggleButton value="off" sx={{ py: 0.25, px: 1 }}>
+              Off
+            </ToggleButton>
+            <ToggleButton value="pass" sx={{ py: 0.25, px: 1 }}>
+              Pass
+            </ToggleButton>
+            <ToggleButton value="fail" sx={{ py: 0.25, px: 1 }}>
+              Fail
+            </ToggleButton>
+            <ToggleButton value="both" sx={{ py: 0.25, px: 1 }}>
+              Both
+            </ToggleButton>
+          </ToggleButtonGroup>
+        </Box>
+      ))}
+    </Box>
+  );
+};
+
 const FavoriteSourcesOptions = () => {
   const { profile } = useNotificationTarget();
   const prefs =
@@ -378,6 +526,12 @@ const NOTIFICATIONS: {
     key: "observation_plans",
     title: "Observation plans",
     text: "Completed observation plans on allocations you administer.",
+  },
+  {
+    key: "campaigns",
+    title: "Coordinated observing campaigns",
+    text: "When a campaign trigger passes or fails for a GCN event.",
+    options: <CampaignOptions />,
   },
   {
     key: "reminders",

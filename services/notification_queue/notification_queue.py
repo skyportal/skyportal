@@ -24,6 +24,9 @@ from baselayer.log import make_log
 from skyportal.models import (
     Allocation,
     AnalysisService,
+    CampaignEvaluation,
+    CampaignPlan,
+    CampaignPlanSubscription,
     Classification,
     Comment,
     DBSession,
@@ -67,6 +70,8 @@ from skyportal.utils.gcn_extraction_tags import (
     wants_classification,
 )
 from skyportal.utils.notifications import (
+    campaign_evaluation_notification_content,
+    campaign_evaluation_notification_text,
     discussion_notification_text,
     escape_markdown,
     escape_slack,
@@ -203,6 +208,7 @@ def user_preferences(target, notification_setting, resource_type):
             "mention",
             "analysis_services",
             "observation_plans",
+            "campaigns",
             "deployments",
             "feedback",
             "direct_messages",
@@ -272,6 +278,13 @@ def send_slack_notification(target):
             data = json.dumps(
                 {"url": integration_url, "text": f"{text} ({app_url}{target['url']})"}
             )
+        elif resource_type == "campaigns" and target.get("content"):
+            text = campaign_evaluation_notification_text(
+                target["content"], escape_slack
+            )
+            data = json.dumps(
+                {"url": integration_url, "text": f"{text} ({app_url}{target['url']})"}
+            )
         else:
             data = json.dumps(
                 {
@@ -324,6 +337,19 @@ def send_email_notification(target):
 
         elif resource_type == "observation_plans":
             subject = f"{cfg['app.title']} - New observation plans"
+
+        elif resource_type == "campaigns":
+            content = target.get("content") or {}
+            outcome_label = (content.get("outcome") or "update").upper()
+            event_label = content.get("event_label") or ""
+            subject = f"{cfg['app.title']} - Campaign trigger {outcome_label}" + (
+                f": {event_label}" if event_label else ""
+            )
+            if content:
+                text = campaign_evaluation_notification_text(
+                    content, html.escape, bold=""
+                )
+                body = f"<p>{text}</p>"
 
         elif resource_type == "analysis_services":
             subject = f"{cfg['app.title']} - New completed analysis service"
@@ -418,6 +444,8 @@ def plain_text(target):
         return group_admission_request_notification_text(
             content, str, bold="", sep=":\n"
         )
+    if content and resource_type == "campaigns":
+        return campaign_evaluation_notification_text(content, str, bold="")
     return target["text"].replace("*", "")
 
 
@@ -709,6 +737,7 @@ def api(queue):
             # its linked pull requests are deployed: tell the author, not the admins
             is_feedback_deployed = is_feedback and bool(data.get("deployed"))
             is_discussion_message = target_class_name == "DiscussionMessage"
+            is_campaign_evaluation = target_class_name == "CampaignEvaluation"
 
             with DBSession() as session:
                 try:
@@ -991,6 +1020,45 @@ def api(queue):
 
                                 if group_admin is not None:
                                     users.append(group_admin)
+                    elif is_campaign_evaluation:
+                        target_class = CampaignEvaluation
+                        evaluation = session.scalar(
+                            sa.select(CampaignEvaluation)
+                            .where(CampaignEvaluation.id == target_id)
+                            .options(
+                                sa.orm.selectinload(
+                                    CampaignEvaluation.plan
+                                ).selectinload(CampaignPlan.group),
+                                sa.orm.selectinload(CampaignEvaluation.event),
+                            )
+                        )
+                        if (
+                            evaluation is None
+                            or evaluation.plan is None
+                            or evaluation.event is None
+                        ):
+                            return
+                        matching_modes = (
+                            ("pass", "both")
+                            if evaluation.outcome == "pass"
+                            else ("fail", "both")
+                        )
+                        subscriber_ids = sa.select(
+                            CampaignPlanSubscription.user_id
+                        ).where(
+                            CampaignPlanSubscription.plan_id == evaluation.plan_id,
+                            CampaignPlanSubscription.notify_on.in_(matching_modes),
+                        )
+                        users = session.scalars(
+                            sa.select(User).where(User.id.in_(subscriber_ids))
+                        ).all()
+                        target_content = campaign_evaluation_notification_content(
+                            evaluation
+                        )
+                        target_data = {
+                            **evaluation.to_dict(),
+                            "url": f"/gcn_events/{evaluation.event.dateobs.isoformat()}",
+                        }
                     else:
                         if is_classification:
                             users = session.scalars(
@@ -1610,6 +1678,23 @@ def api(queue):
                                             "group_admission_request",
                                             f"/group/{group_from_request.id}?tab=admissions",
                                             content,
+                                        )
+                                    )
+                                elif is_campaign_evaluation:
+                                    if (pref or {}).get("campaigns", {}).get(
+                                        "active"
+                                    ) is False:
+                                        continue
+                                    queue.append(
+                                        user_notification_target(
+                                            session,
+                                            user,
+                                            campaign_evaluation_notification_text(
+                                                target_content, escape_markdown
+                                            ),
+                                            "campaigns",
+                                            target_data["url"],
+                                            target_content,
                                         )
                                     )
                                 else:

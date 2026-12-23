@@ -1,6 +1,7 @@
 import base64
 import binascii
 import os
+from copy import deepcopy
 from datetime import timedelta
 
 import jsonschema
@@ -23,6 +24,7 @@ from ...models import (
     GcnEvent,
     Group,
     Instrument,
+    User,
 )
 from ...utils.campaign import (
     MANAGE,
@@ -226,13 +228,16 @@ class CampaignPlanHandler(BaseHandler):
             await session.scalar(
                 sa.select(Group.id).where(Group.id == group.id).with_for_update()
             )
-            latest_version = await session.scalar(
-                sa.select(sa.func.max(CampaignPlan.version)).where(
+            prev_plan = await session.scalar(
+                sa.select(CampaignPlan)
+                .where(
                     CampaignPlan.group_id == group.id,
                     CampaignPlan.trigger_type == body.trigger_type,
                     CampaignPlan.mode == body.mode,
                     CampaignPlan.plan_key == body.plan_key,
                 )
+                .order_by(CampaignPlan.version.desc())
+                .limit(1)
             )
             plan = CampaignPlan(
                 group_id=group.id,
@@ -240,10 +245,27 @@ class CampaignPlanHandler(BaseHandler):
                 trigger_type=body.trigger_type,
                 mode=body.mode,
                 plan_key=body.plan_key,
-                version=(latest_version or 0) + 1,
+                version=(prev_plan.version if prev_plan is not None else 0) + 1,
                 definition=body.model_dump(mode="json"),
             )
             session.add(plan)
+            if prev_plan is not None:
+                await session.flush()
+                prev_subs = (
+                    await session.scalars(
+                        sa.select(CampaignPlanSubscription).where(
+                            CampaignPlanSubscription.plan_id == prev_plan.id
+                        )
+                    )
+                ).all()
+                for prev_sub in prev_subs:
+                    session.add(
+                        CampaignPlanSubscription(
+                            plan_id=plan.id,
+                            user_id=prev_sub.user_id,
+                            notify_on=prev_sub.notify_on,
+                        )
+                    )
             await session.commit()
             return self.success(data=plan)
 
@@ -896,6 +918,107 @@ class CampaignDataProductHandler(BaseHandler):
             return self.success(data={"id": pid})
 
 
+async def _resolve_target_user(session, actor, raw_user_id):
+    actor_user_id = UserAccessControl.user_id_from_user_or_token(actor)
+    if raw_user_id is None or str(raw_user_id) == "":
+        target_id = actor_user_id
+        own = True
+    else:
+        try:
+            target_id = int(raw_user_id)
+        except (TypeError, ValueError):
+            return None, False, "Invalid user_id"
+        own = target_id == actor_user_id
+    if target_id is None:
+        return None, False, "User authentication required"
+    stmt = User.select(actor, mode="read" if own else "update").where(
+        User.id == target_id
+    )
+    user = await session.scalar(stmt)
+    if user is None:
+        return None, own, "User not found or access denied"
+    return user, own, None
+
+
+class CampaignPlanSubscriptionListHandler(BaseHandler):
+    @auth_or_token
+    async def get(self):
+        """
+        ---
+        summary: List latest accessible campaign plans and the user's pass/fail notification subscriptions
+        tags:
+          - gcn events
+        responses:
+          200:
+            description: Accessible campaign plans with current subscription state
+        """
+        raw_user_id = self.get_query_argument("user_id", None)
+        async with self.AsyncSession() as session:
+            target_user, _, err = await _resolve_target_user(
+                session, session.user_or_token, raw_user_id
+            )
+            if err is not None:
+                return self.error(err, status=403)
+            visible_plans = (
+                (
+                    await session.scalars(
+                        CampaignPlan.select(target_user)
+                        .options(selectinload(CampaignPlan.group))
+                        .order_by(CampaignPlan.version.desc())
+                    )
+                )
+                .unique()
+                .all()
+            )
+            latest_by_key = {}
+            for plan in visible_plans:
+                key = (plan.group_id, plan.trigger_type, plan.mode, plan.plan_key)
+                if key not in latest_by_key:
+                    latest_by_key[key] = plan
+            latest_plans = list(latest_by_key.values())
+            subs_by_plan = {}
+            if latest_plans:
+                sub_rows = (
+                    await session.scalars(
+                        sa.select(CampaignPlanSubscription).where(
+                            CampaignPlanSubscription.user_id == target_user.id,
+                            CampaignPlanSubscription.plan_id.in_(
+                                [plan.id for plan in latest_plans]
+                            ),
+                        )
+                    )
+                ).all()
+                subs_by_plan = {sub.plan_id: sub.notify_on for sub in sub_rows}
+            items = [
+                {
+                    "plan_id": plan.id,
+                    "group_id": plan.group_id,
+                    "group_name": (
+                        plan.group.name
+                        if plan.group is not None
+                        else f"Group {plan.group_id}"
+                    ),
+                    "trigger_type": plan.trigger_type,
+                    "mode": plan.mode,
+                    "plan_key": plan.plan_key,
+                    "version": plan.version,
+                    "enabled": plan.enabled,
+                    "notify_on": subs_by_plan.get(plan.id),
+                }
+                for plan in latest_plans
+            ]
+            items.sort(
+                key=lambda item: (
+                    not item["enabled"],
+                    item["group_name"].lower(),
+                    item["trigger_type"],
+                    item["mode"],
+                    item["plan_key"],
+                )
+            )
+            return self.success(data=items)
+
+
 class CampaignPlanSubscriptionHandler(BaseHandler):
     @auth_or_token
     async def get(self, plan_id: int):
@@ -908,14 +1031,18 @@ class CampaignPlanSubscriptionHandler(BaseHandler):
           200:
             description: Subscription state and subscriber counts by outcome mode
         """
+        raw_user_id = self.get_query_argument("user_id", None)
         async with self.AsyncSession() as session:
-            actor = session.user_or_token
+            target_user, _, err = await _resolve_target_user(
+                session, session.user_or_token, raw_user_id
+            )
+            if err is not None:
+                return self.error(err, status=403)
             plan = await session.scalar(
-                CampaignPlan.select(actor).where(CampaignPlan.id == int(plan_id))
+                CampaignPlan.select(target_user).where(CampaignPlan.id == int(plan_id))
             )
             if plan is None:
                 return self.error("Campaign plan not found", status=404)
-            user_id = UserAccessControl.user_id_from_user_or_token(actor)
             rows = (
                 await session.scalars(
                     sa.select(CampaignPlanSubscription).where(
@@ -928,7 +1055,7 @@ class CampaignPlanSubscriptionHandler(BaseHandler):
             for row in rows:
                 if row.notify_on in counts:
                     counts[row.notify_on] += 1
-                if row.user_id == user_id:
+                if row.user_id == target_user.id:
                     mine = row.notify_on
             return self.success(
                 data={
@@ -950,33 +1077,47 @@ class CampaignPlanSubscriptionHandler(BaseHandler):
             description: Updated subscription preference
         """
         body = self.parse_body(CampaignPlanSubscriptionInput)
+        raw_user_id = self.get_query_argument("user_id", None)
         async with self.AsyncSession() as session:
-            actor = session.user_or_token
+            target_user, own, err = await _resolve_target_user(
+                session, session.user_or_token, raw_user_id
+            )
+            if err is not None:
+                return self.error(err, status=403)
             plan = await session.scalar(
-                CampaignPlan.select(actor).where(CampaignPlan.id == int(plan_id))
+                CampaignPlan.select(target_user).where(CampaignPlan.id == int(plan_id))
             )
             if plan is None:
                 return self.error("Campaign plan not found", status=404)
-            user_id = UserAccessControl.user_id_from_user_or_token(actor)
-            if user_id is None:
-                return self.error("User authentication required", status=403)
             sub = await session.scalar(
                 sa.select(CampaignPlanSubscription).where(
                     CampaignPlanSubscription.plan_id == plan.id,
-                    CampaignPlanSubscription.user_id == user_id,
+                    CampaignPlanSubscription.user_id == target_user.id,
                 )
             )
             if sub is None:
                 sub = CampaignPlanSubscription(
                     plan_id=plan.id,
-                    user_id=user_id,
+                    user_id=target_user.id,
                     notify_on=body.notify_on,
                 )
                 session.add(sub)
             else:
                 sub.notify_on = body.notify_on
+            user_prefs = deepcopy(target_user.preferences or {})
+            campaigns_prefs = user_prefs.setdefault("notifications", {}).setdefault(
+                "campaigns", {}
+            )
+            if campaigns_prefs.get("active") is not True:
+                campaigns_prefs["active"] = True
+                target_user.preferences = user_prefs
             await session.commit()
-            return self.success(data={"plan_id": plan.id, "notify_on": sub.notify_on})
+            if not own:
+                self.flow.push(target_user.id, "skyportal/FETCH_USER_PROFILE", {})
+            return self.success(
+                data={"plan_id": plan.id, "notify_on": sub.notify_on},
+                action="skyportal/FETCH_USER_PROFILE" if own else None,
+            )
 
     @auth_or_token
     async def delete(self, plan_id: int):
@@ -989,18 +1130,22 @@ class CampaignPlanSubscriptionHandler(BaseHandler):
           200:
             description: Unsubscribed
         """
+        raw_user_id = self.get_query_argument("user_id", None)
         async with self.AsyncSession() as session:
-            actor = session.user_or_token
+            target_user, _, err = await _resolve_target_user(
+                session, session.user_or_token, raw_user_id
+            )
+            if err is not None:
+                return self.error(err, status=403)
             plan = await session.scalar(
-                CampaignPlan.select(actor).where(CampaignPlan.id == int(plan_id))
+                CampaignPlan.select(target_user).where(CampaignPlan.id == int(plan_id))
             )
             if plan is None:
                 return self.error("Campaign plan not found", status=404)
-            user_id = UserAccessControl.user_id_from_user_or_token(actor)
             sub = await session.scalar(
                 sa.select(CampaignPlanSubscription).where(
                     CampaignPlanSubscription.plan_id == plan.id,
-                    CampaignPlanSubscription.user_id == user_id,
+                    CampaignPlanSubscription.user_id == target_user.id,
                 )
             )
             if sub is not None:

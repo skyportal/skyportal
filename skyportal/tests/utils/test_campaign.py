@@ -916,6 +916,12 @@ def test_evaluate_gw_trigger_and_pass_fail_both_notifications():
     from skyportal.utils.gw_campaign_trigger import (
         record_and_notify_campaign_evaluation,
     )
+    from skyportal.utils.notifications import (
+        campaign_evaluation_notification_content,
+        campaign_evaluation_notification_text,
+        escape_markdown,
+        escape_slack,
+    )
 
     assert CampaignPlanSubscriptionInput(notify_on="both").notify_on == "both"
     with pytest.raises(ValidationError):
@@ -929,37 +935,27 @@ def test_evaluate_gw_trigger_and_pass_fail_both_notifications():
     assert len(reasons) == 3
 
     class FakeSession:
-        def __init__(self, subs):
-            self.subs = subs
+        def __init__(self):
             self.evals = []
-            self.notifications = []
 
         def scalar(self, query):
-            # Deduplication check against self.evals by (plan_id, event_id, notice_id, outcome)
             text = str(query)
             if "campaignevaluations" in text:
                 return getattr(self, "_seen_outcome", None)
             return None
 
-        def scalars(self, query):
-            class _Res:
-                def __init__(self, items):
-                    self._items = items
-
-                def all(self):
-                    return self._items
-
-            return _Res(self.subs)
-
         def add(self, obj):
             self.evals.append(obj)
             self._seen_outcome = obj.outcome
 
-        def add_all(self, objs):
-            self.notifications.extend(objs)
-
     plan = SimpleNamespace(
-        id=7, group_id=5, trigger_type="gw", mode="production", version=1
+        id=7,
+        group_id=5,
+        group=SimpleNamespace(name="ZTF-GW"),
+        plan_key="rubin-gw-bns-ir1-gold",
+        trigger_type="gw",
+        mode="production",
+        version=1,
     )
     event = SimpleNamespace(
         id=99,
@@ -967,13 +963,9 @@ def test_evaluate_gw_trigger_and_pass_fail_both_notifications():
         dateobs=datetime(2027, 1, 15, 4, 12, 0),
     )
 
-    # Failure notifies 'fail' (user 2) and 'both' (user 3), NOT 'pass' (user 1)
-    subs_for_fail = [
-        SimpleNamespace(user_id=2, notify_on="fail"),
-        SimpleNamespace(user_id=3, notify_on="both"),
-    ]
-    sess = FakeSession(subs_for_fail)
-    notifs = record_and_notify_campaign_evaluation(
+    # Failure records a CampaignEvaluation row (after-insert dispatches to notification_queue)
+    sess = FakeSession()
+    ev_fail = record_and_notify_campaign_evaluation(
         sess,
         plan,
         event,
@@ -981,10 +973,20 @@ def test_evaluate_gw_trigger_and_pass_fail_both_notifications():
         failed_reasons=["max_area_deg2: area=850.0 > 300.0"],
         notice_id=12,
     )
-    assert {n.user_id for n in notifs} == {2, 3}
-    assert all("FAILED" in n.text and "area=850.0 > 300.0" in n.text for n in notifs)
+    assert ev_fail is not None
+    assert ev_fail.outcome == "fail"
+    assert ev_fail.failed_gates == ["max_area_deg2: area=850.0 > 300.0"]
 
-    # Second identical evaluation is deduplicated (zero duplicate notifications)
+    ev_fail.plan = plan
+    ev_fail.event = event
+    fail_content = campaign_evaluation_notification_content(ev_fail)
+    fail_md = campaign_evaluation_notification_text(fail_content, escape_markdown)
+    fail_slack = campaign_evaluation_notification_text(fail_content, escape_slack)
+    assert "FAILED" in fail_md and "ZTF\\-GW" in fail_md
+    assert "rubin-gw-bns-ir1-gold" in fail_slack
+    assert "area=850.0 &gt; 300.0" in fail_slack
+
+    # Second identical evaluation is deduplicated (returns None)
     dup = record_and_notify_campaign_evaluation(
         sess,
         plan,
@@ -993,24 +995,24 @@ def test_evaluate_gw_trigger_and_pass_fail_both_notifications():
         failed_reasons=["max_area_deg2: area=850.0 > 300.0"],
         notice_id=12,
     )
-    assert dup == []
+    assert dup is None
 
-    # Pass notifies 'pass' (user 1) and 'both' (user 3)
-    sess_pass = FakeSession(
-        [
-            SimpleNamespace(user_id=1, notify_on="pass"),
-            SimpleNamespace(user_id=3, notify_on="both"),
-        ]
-    )
-    pass_notifs = record_and_notify_campaign_evaluation(
+    # Pass records a pass evaluation with clean text formatting
+    sess_pass = FakeSession()
+    ev_pass = record_and_notify_campaign_evaluation(
         sess_pass,
         plan,
         event,
         passed=True,
         notice_id=13,
     )
-    assert {n.user_id for n in pass_notifs} == {1, 3}
-    assert all("PASSED" in n.text for n in pass_notifs)
+    assert ev_pass is not None and ev_pass.outcome == "pass"
+    ev_pass.plan = plan
+    ev_pass.event = event
+    pass_text = campaign_evaluation_notification_text(
+        campaign_evaluation_notification_content(ev_pass), str, bold=""
+    )
+    assert "PASSED" in pass_text and "IGWN#S270115a" in pass_text
 
 
 def test_bbh_max_has_ns_and_non_overlapping_gold_silver_bronze_tiers():
