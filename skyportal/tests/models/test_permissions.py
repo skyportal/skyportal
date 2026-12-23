@@ -262,6 +262,35 @@ def public_campaign_data_product(public_campaign):
     models.DBSession.commit()
 
 
+@pytest.fixture
+def public_campaign_plan_subscription(public_campaign_plan, user):
+    sub = models.CampaignPlanSubscription(
+        plan=public_campaign_plan,
+        user=user,
+        notify_on="both",
+    )
+    models.DBSession.add(sub)
+    models.DBSession.commit()
+    yield sub
+    models.DBSession.delete(sub)
+    models.DBSession.commit()
+
+
+@pytest.fixture
+def public_campaign_evaluation(public_campaign_plan, public_gcnevent):
+    evaluation = models.CampaignEvaluation(
+        plan=public_campaign_plan,
+        event=public_gcnevent,
+        outcome="fail",
+        failed_gates=["max_area_deg2: area=500 > 300"],
+    )
+    models.DBSession.add(evaluation)
+    models.DBSession.commit()
+    yield evaluation
+    models.DBSession.delete(evaluation)
+    models.DBSession.commit()
+
+
 # Object fixture -> the model class it instantiates, verified at runtime rather
 # than guessed (e.g. ``public_source_object`` is a GroupObj and
 # ``public_candidate_object`` is a Candidate). Drives the coverage ratchet.
@@ -348,6 +377,8 @@ FIXTURE_MODEL = {
     "public_campaign": "Campaign",
     "public_campaign_step": "CampaignStep",
     "public_campaign_data_product": "CampaignDataProduct",
+    "public_campaign_plan_subscription": "CampaignPlanSubscription",
+    "public_campaign_evaluation": "CampaignEvaluation",
     "site_announcement": "SiteAnnouncement",
     "site_announcement_email": "SiteAnnouncementEmail",
     "track_known_object_check": "TrackKnownObjectCheck",
@@ -3905,6 +3936,40 @@ CASES = [
     ("super_admin_user", "public_campaign_data_product", "read", True),
     ("super_admin_user", "public_campaign_data_product", "update", True),
     ("super_admin_user", "public_campaign_data_product", "delete", True),
+    # --- CampaignPlanSubscription  (public_campaign_plan_subscription) ---
+    ("user", "public_campaign_plan_subscription", "create", True),
+    ("user", "public_campaign_plan_subscription", "read", True),
+    ("user", "public_campaign_plan_subscription", "update", True),
+    ("user", "public_campaign_plan_subscription", "delete", True),
+    ("user_group2", "public_campaign_plan_subscription", "create", False),
+    ("user_group2", "public_campaign_plan_subscription", "read", False),
+    ("user_group2", "public_campaign_plan_subscription", "update", False),
+    ("user_group2", "public_campaign_plan_subscription", "delete", False),
+    ("group_admin_user", "public_campaign_plan_subscription", "create", False),
+    ("group_admin_user", "public_campaign_plan_subscription", "read", True),
+    ("group_admin_user", "public_campaign_plan_subscription", "update", False),
+    ("group_admin_user", "public_campaign_plan_subscription", "delete", False),
+    ("super_admin_user", "public_campaign_plan_subscription", "create", True),
+    ("super_admin_user", "public_campaign_plan_subscription", "read", True),
+    ("super_admin_user", "public_campaign_plan_subscription", "update", True),
+    ("super_admin_user", "public_campaign_plan_subscription", "delete", True),
+    # --- CampaignEvaluation  (public_campaign_evaluation) ---
+    ("user", "public_campaign_evaluation", "create", False),
+    ("user", "public_campaign_evaluation", "read", True),
+    ("user", "public_campaign_evaluation", "update", False),
+    ("user", "public_campaign_evaluation", "delete", False),
+    ("user_group2", "public_campaign_evaluation", "create", False),
+    ("user_group2", "public_campaign_evaluation", "read", False),
+    ("user_group2", "public_campaign_evaluation", "update", False),
+    ("user_group2", "public_campaign_evaluation", "delete", False),
+    ("group_admin_user", "public_campaign_evaluation", "create", False),
+    ("group_admin_user", "public_campaign_evaluation", "read", True),
+    ("group_admin_user", "public_campaign_evaluation", "update", False),
+    ("group_admin_user", "public_campaign_evaluation", "delete", False),
+    ("super_admin_user", "public_campaign_evaluation", "create", True),
+    ("super_admin_user", "public_campaign_evaluation", "read", True),
+    ("super_admin_user", "public_campaign_evaluation", "update", True),
+    ("super_admin_user", "public_campaign_evaluation", "delete", True),
 ]
 
 
