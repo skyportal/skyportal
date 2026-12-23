@@ -10,7 +10,9 @@ from baselayer.app.env import load_env
 
 from ..models import (
     Campaign,
+    CampaignEvaluation,
     CampaignPlan,
+    CampaignPlanSubscription,
     CampaignStep,
     GcnEvent,
     GcnEventAssociation,
@@ -18,9 +20,10 @@ from ..models import (
     Group,
     Localization,
     LocalizationProperty,
+    UserNotification,
 )
 from .campaign_counterpart import broker_counterpart
-from .campaign_rules import CampaignPlanInput, finite_number, matches_trigger
+from .campaign_rules import CampaignPlanInput, evaluate_gw_trigger, finite_number
 
 _, cfg = load_env()
 NOTICE_TYPES = ("LVC_PRELIMINARY", "LVC_INITIAL", "LVC_UPDATE")
@@ -98,6 +101,82 @@ def has_confirmed_grb(session, event, allowed_groups):
         ):
             return True
     return False
+
+
+def record_and_notify_campaign_evaluation(
+    session,
+    plan,
+    event,
+    passed: bool,
+    failed_reasons: list[str] | None = None,
+    *,
+    notice_id: int | None = None,
+    details: dict | None = None,
+):
+    """Record a deduped pass/fail evaluation and notify subscribed users for this plan."""
+    outcome = "pass" if passed else "fail"
+    reasons = list(failed_reasons or [])
+
+    existing_eval = session.scalar(
+        sa.select(CampaignEvaluation.id).where(
+            CampaignEvaluation.plan_id == plan.id,
+            CampaignEvaluation.event_id == event.id,
+            CampaignEvaluation.notice_id == notice_id
+            if notice_id is not None
+            else CampaignEvaluation.notice_id.is_(None),
+            CampaignEvaluation.outcome == outcome,
+        )
+    )
+    if existing_eval is not None:
+        return []
+
+    session.add(
+        CampaignEvaluation(
+            plan_id=plan.id,
+            event_id=event.id,
+            notice_id=notice_id,
+            outcome=outcome,
+            failed_gates=reasons,
+            details=details,
+        )
+    )
+
+    matching_modes = ("pass", "both") if passed else ("fail", "both")
+    subscriptions = session.scalars(
+        sa.select(CampaignPlanSubscription).where(
+            CampaignPlanSubscription.plan_id == plan.id,
+            CampaignPlanSubscription.notify_on.in_(matching_modes),
+        )
+    ).all()
+    if not subscriptions:
+        return []
+
+    event_label = (
+        event.aliases[0] if getattr(event, "aliases", None) else None
+    ) or event.dateobs.isoformat()
+    plan_label = (
+        f"Group {plan.group_id} {plan.trigger_type.upper()} {plan.mode} v{plan.version}"
+    )
+    if passed:
+        text = f"Campaign trigger PASSED ({plan_label}) for {event_label}."
+    else:
+        reason_str = "; ".join(reasons) if reasons else "trigger criteria not met"
+        text = (
+            f"Campaign trigger FAILED ({plan_label}) for {event_label}: {reason_str}."
+        )
+    url = f"/gcn_events/{event.dateobs.isoformat()}"
+
+    notifications = [
+        UserNotification(
+            user_id=sub.user_id,
+            text=text,
+            notification_type="campaign_evaluation",
+            url=url,
+        )
+        for sub in subscriptions
+    ]
+    session.add_all(notifications)
+    return notifications
 
 
 def discover_gw_campaigns(session, now):
@@ -183,9 +262,24 @@ def discover_gw_campaigns(session, now):
                 distance = finite_number(localization.marginal_moments[0])
             has_ns = finite_number(gw_properties.get("HasNS"))
             has_grb = has_confirmed_grb(session, event, allowed_groups)
-            if not matches_trigger(
+            passed, failed_reasons = evaluate_gw_trigger(
                 definition.criteria, area, distance, has_ns, has_grb
-            ):
+            )
+            if not passed:
+                record_and_notify_campaign_evaluation(
+                    session,
+                    plan,
+                    event,
+                    passed=False,
+                    failed_reasons=failed_reasons,
+                    notice_id=notice.id,
+                    details={
+                        "area_90_deg2": area,
+                        "distance_mpc": distance,
+                        "has_ns": has_ns,
+                        "confirmed_grb": has_grb,
+                    },
+                )
                 continue
             counterpart = None
             if definition.criteria.require_broker_match:
@@ -197,6 +291,22 @@ def discover_gw_campaigns(session, now):
                     localization.id,
                 )
                 if counterpart is None:
+                    record_and_notify_campaign_evaluation(
+                        session,
+                        plan,
+                        event,
+                        passed=False,
+                        failed_reasons=[
+                            "require_broker_match: no matching broker candidate in localization"
+                        ],
+                        notice_id=notice.id,
+                        details={
+                            "area_90_deg2": area,
+                            "distance_mpc": distance,
+                            "has_ns": has_ns,
+                            "confirmed_grb": has_grb,
+                        },
+                    )
                     continue
             campaign_id = session.scalar(
                 insert(Campaign)
@@ -228,4 +338,18 @@ def discover_gw_campaigns(session, now):
                 session.add_all(
                     CampaignStep(campaign_id=campaign_id, key=step.key)
                     for step in definition.steps
+                )
+                record_and_notify_campaign_evaluation(
+                    session,
+                    plan,
+                    event,
+                    passed=True,
+                    notice_id=notice.id,
+                    details={
+                        "campaign_id": campaign_id,
+                        "area_90_deg2": area,
+                        "distance_mpc": distance,
+                        "has_ns": has_ns,
+                        "confirmed_grb": has_grb,
+                    },
                 )

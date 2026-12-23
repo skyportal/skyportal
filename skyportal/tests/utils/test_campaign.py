@@ -812,3 +812,202 @@ def test_render_campaign_flow_svg_edges_states_escaping_and_privacy():
     assert "camp_7_arr_cancel" in svg
     assert 'stroke="#16a34a"' in svg  # observed/pass green
     assert 'stroke="#7c3aed"' in svg  # awaiting_approval purple
+
+
+def test_replay_real_icecube_events_fail_and_pass():
+    from skyportal.utils.campaign_rules import (
+        NeutrinoTriggerCriteria,
+        evaluate_neutrino_trigger,
+    )
+
+    standard = NeutrinoTriggerCriteria(
+        min_p_astro=0.4,
+        p_astro_metric="p_astro",
+        min_observable_probability=0.9,
+        min_galactic_latitude_deg=10.0,
+        max_airmass=2.0,
+        min_observable_duration_minutes=20.0,
+        alert_streams=["ICECUBE_Astrotrack_GOLD"],
+    )
+    ehe = NeutrinoTriggerCriteria(
+        min_p_astro=0.5,
+        p_astro_metric="p_astro",
+        min_energy_tev=1000.0,
+        min_observable_probability=0.9,
+        min_galactic_latitude_deg=10.0,
+        max_airmass=2.0,
+        min_observable_duration_minutes=20.0,
+        alert_streams=["ICECUBE_Astrotrack_GOLD"],
+    )
+
+    # Real Nov 13-14, 2026 event IC-143479_9218586 (IceCube-261113A):
+    # 8 PeV downgoing, signalness=0.401 vs p_astro=0.38 -> MUST FAIL both EHE and standard
+    ic_143479 = {
+        "retracted": False,
+        "has_data_quality_issues": False,
+        "alert_stream": "ICECUBE_Astrotrack_GOLD",
+        "p_astro": 0.38,
+        "signalness": 0.401,
+        "energy_tev": 8000.0,
+        "observable_probability": 0.95,
+        "galactic_latitude_deg": 40.5,
+        "min_airmass": 1.45,
+        "observable_duration_minutes": 180.0,
+    }
+    ok_ehe, fail_ehe = evaluate_neutrino_trigger(ehe, ic_143479)
+    assert not ok_ehe
+    assert any(
+        "min_p_astro[p_astro]" in r and "signalness=0.401 ignored" in r
+        for r in fail_ehe
+    )
+    ok_std, fail_std = evaluate_neutrino_trigger(standard, ic_143479)
+    assert not ok_std
+    assert any(
+        "min_p_astro[p_astro]" in r
+        and "0.38 < 0.4" in r
+        and "signalness=0.401 ignored" in r
+        for r in fail_std
+    )
+
+    # Real Dec 23, 2026 event IC-143692_14408804:
+    # Gold southern alert, never below airmass 2.3 -> MUST FAIL max_airmass & duration
+    ic_143692 = {
+        "retracted": False,
+        "has_data_quality_issues": False,
+        "alert_stream": "ICECUBE_Astrotrack_GOLD",
+        "p_astro": 0.51,
+        "signalness": 0.53,
+        "energy_tev": 190.0,
+        "observable_probability": 0.94,
+        "galactic_latitude_deg": -22.5,
+        "min_airmass": 2.3,
+        "observable_duration_minutes": 0.0,
+    }
+    ok_am, fail_am = evaluate_neutrino_trigger(standard, ic_143692)
+    assert not ok_am
+    assert any("max_airmass" in r and "2.3 >= 2" in r for r in fail_am)
+    assert any("min_observable_duration_minutes" in r for r in fail_am)
+
+    # Real Jul 8, 2026 positive control IceCube-260708A (GCN 45120/45134) -> PASSES standard
+    ic_260708a = {
+        "retracted": False,
+        "has_data_quality_issues": False,
+        "alert_stream": "ICECUBE_Astrotrack_GOLD",
+        "p_astro": 0.55,
+        "signalness": 0.58,
+        "energy_tev": 210.0,
+        "observable_probability": 0.98,
+        "galactic_latitude_deg": -15.8,
+        "min_airmass": 1.04,
+        "observable_duration_minutes": 360.0,
+    }
+    ok_pos, fail_pos = evaluate_neutrino_trigger(standard, ic_260708a)
+    assert ok_pos and fail_pos == []
+
+
+def test_evaluate_gw_trigger_and_pass_fail_both_notifications():
+    from types import SimpleNamespace
+
+    from skyportal.utils.campaign_rules import (
+        CampaignPlanSubscriptionInput,
+        GwTriggerCriteria,
+        evaluate_gw_trigger,
+    )
+    from skyportal.utils.gw_campaign_trigger import (
+        record_and_notify_campaign_evaluation,
+    )
+
+    assert CampaignPlanSubscriptionInput(notify_on="both").notify_on == "both"
+    with pytest.raises(ValidationError):
+        CampaignPlanSubscriptionInput(notify_on="invalid")
+
+    criteria = GwTriggerCriteria(
+        max_area_deg2=300, max_distance_mpc=250, min_has_ns=0.5
+    )
+    passed, reasons = evaluate_gw_trigger(criteria, 850.0, 420.0, 0.2, False)
+    assert not passed
+    assert len(reasons) == 3
+
+    class FakeSession:
+        def __init__(self, subs):
+            self.subs = subs
+            self.evals = []
+            self.notifications = []
+
+        def scalar(self, query):
+            # Deduplication check against self.evals by (plan_id, event_id, notice_id, outcome)
+            text = str(query)
+            if "campaignevaluations" in text:
+                return getattr(self, "_seen_outcome", None)
+            return None
+
+        def scalars(self, query):
+            class _Res:
+                def __init__(self, items):
+                    self._items = items
+
+                def all(self):
+                    return self._items
+
+            return _Res(self.subs)
+
+        def add(self, obj):
+            self.evals.append(obj)
+            self._seen_outcome = obj.outcome
+
+        def add_all(self, objs):
+            self.notifications.extend(objs)
+
+    plan = SimpleNamespace(
+        id=7, group_id=5, trigger_type="gw", mode="production", version=1
+    )
+    event = SimpleNamespace(
+        id=99,
+        aliases=["IGWN#S270115a"],
+        dateobs=datetime(2027, 1, 15, 4, 12, 0),
+    )
+
+    # Failure notifies 'fail' (user 2) and 'both' (user 3), NOT 'pass' (user 1)
+    subs_for_fail = [
+        SimpleNamespace(user_id=2, notify_on="fail"),
+        SimpleNamespace(user_id=3, notify_on="both"),
+    ]
+    sess = FakeSession(subs_for_fail)
+    notifs = record_and_notify_campaign_evaluation(
+        sess,
+        plan,
+        event,
+        passed=False,
+        failed_reasons=["max_area_deg2: area=850.0 > 300.0"],
+        notice_id=12,
+    )
+    assert {n.user_id for n in notifs} == {2, 3}
+    assert all("FAILED" in n.text and "area=850.0 > 300.0" in n.text for n in notifs)
+
+    # Second identical evaluation is deduplicated (zero duplicate notifications)
+    dup = record_and_notify_campaign_evaluation(
+        sess,
+        plan,
+        event,
+        passed=False,
+        failed_reasons=["max_area_deg2: area=850.0 > 300.0"],
+        notice_id=12,
+    )
+    assert dup == []
+
+    # Pass notifies 'pass' (user 1) and 'both' (user 3)
+    sess_pass = FakeSession(
+        [
+            SimpleNamespace(user_id=1, notify_on="pass"),
+            SimpleNamespace(user_id=3, notify_on="both"),
+        ]
+    )
+    pass_notifs = record_and_notify_campaign_evaluation(
+        sess_pass,
+        plan,
+        event,
+        passed=True,
+        notice_id=13,
+    )
+    assert {n.user_id for n in pass_notifs} == {1, 3}
+    assert all("PASSED" in n.text for n in pass_notifs)

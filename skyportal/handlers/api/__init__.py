@@ -57,6 +57,7 @@ from .campaign import (
     CampaignDecisionHandler,
     CampaignHandler,
     CampaignPlanHandler,
+    CampaignPlanSubscriptionHandler,
 )
 from .candidate.candidate import BulkDeleteCandidatesHandler, CandidateHandler
 from .candidate.candidate_filter import CandidateFilterHandler

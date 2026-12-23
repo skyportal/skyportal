@@ -48,6 +48,26 @@ class GwTriggerCriteria(CampaignInput):
 
 
 QualityStatus = Literal["pass", "warn", "fail"]
+NotificationOutcome = Literal["pass", "fail", "both"]
+
+
+class CampaignPlanSubscriptionInput(CampaignInput):
+    notify_on: NotificationOutcome = "pass"
+
+
+class NeutrinoTriggerCriteria(CampaignInput):
+    min_p_astro: float = Field(default=0.4, ge=0, le=1)
+    p_astro_metric: Literal["p_astro", "signalness"] = "p_astro"
+    min_energy_tev: float | None = Field(default=None, gt=0, allow_inf_nan=False)
+    min_observable_probability: float = Field(default=0.9, gt=0, le=1)
+    min_galactic_latitude_deg: float = Field(default=10.0, ge=0, le=90)
+    max_airmass: float = Field(default=2.0, ge=1.0, le=5.0)
+    min_observable_duration_minutes: float | None = Field(
+        default=20.0, gt=0, allow_inf_nan=False
+    )
+    alert_streams: list[str] = Field(default_factory=list)
+    exclude_data_quality_issues: bool = True
+    require_not_retracted: bool = True
 
 
 class CampaignStepInput(CampaignInput):
@@ -237,19 +257,93 @@ def finite_number(value):
     return None
 
 
-def matches_trigger(criteria, area, distance, has_ns, has_grb):
+def evaluate_gw_trigger(criteria, area, distance, has_ns, has_grb):
+    """Evaluate GW trigger criteria, returning (passed, failed_reasons)."""
     area, distance, has_ns = map(finite_number, (area, distance, has_ns))
-    return (
-        area is not None
-        and 0 < area <= criteria.max_area_deg2
-        and has_ns is not None
-        and criteria.min_has_ns <= has_ns <= 1
-        and (
-            criteria.max_distance_mpc is None
-            or (distance is not None and 0 < distance <= criteria.max_distance_mpc)
+    failed = []
+    if area is None or not (0 < area <= criteria.max_area_deg2):
+        failed.append(f"max_area_deg2: area={area} > {criteria.max_area_deg2}")
+    if has_ns is None or not (criteria.min_has_ns <= has_ns <= 1):
+        failed.append(f"min_has_ns: HasNS={has_ns} < {criteria.min_has_ns}")
+    if criteria.max_distance_mpc is not None and (
+        distance is None or not (0 < distance <= criteria.max_distance_mpc)
+    ):
+        failed.append(
+            f"max_distance_mpc: distance={distance} > {criteria.max_distance_mpc}"
         )
-        and (not criteria.require_grb or has_grb)
+    if criteria.require_grb and not has_grb:
+        failed.append("require_grb: no confirmed coincident GRB")
+    return (not failed), failed
+
+
+def matches_trigger(criteria, area, distance, has_ns, has_grb):
+    passed, _ = evaluate_gw_trigger(criteria, area, distance, has_ns, has_grb)
+    return passed
+
+
+def evaluate_neutrino_trigger(criteria: NeutrinoTriggerCriteria, alert: dict):
+    """Evaluate a high-energy neutrino alert snapshot against criteria, returning (passed, failed_reasons).
+
+    Strictly respects ``criteria.p_astro_metric`` so IceCube ``signalness`` is never
+    conflated with ``p_astro``.
+    """
+    failed = []
+    if criteria.require_not_retracted and bool(alert.get("retracted", False)):
+        failed.append("not_retracted: alert was retracted")
+    if criteria.exclude_data_quality_issues and bool(
+        alert.get("has_data_quality_issues", False)
+    ):
+        failed.append("data_quality: alert flagged with data-quality issues")
+    if criteria.alert_streams and "alert_stream" in alert:
+        stream = alert["alert_stream"]
+        if stream not in criteria.alert_streams:
+            failed.append(f"alert_stream: {stream} not in {criteria.alert_streams}")
+
+    metric = criteria.p_astro_metric
+    other_metric = "signalness" if metric == "p_astro" else "p_astro"
+    val = finite_number(alert.get(metric))
+    other_val = finite_number(alert.get(other_metric))
+    note = (
+        f" ({other_metric}={other_val:g} ignored per p_astro_metric='{metric}')"
+        if other_val is not None
+        else ""
     )
+    if val is None or val < criteria.min_p_astro:
+        failed.append(
+            f"min_p_astro[{metric}]: {metric}={val} < {criteria.min_p_astro:g}{note}"
+        )
+
+    if criteria.min_energy_tev is not None:
+        energy = finite_number(alert.get("energy_tev"))
+        if energy is None or energy < criteria.min_energy_tev:
+            failed.append(
+                f"min_energy_tev: energy={energy} TeV < {criteria.min_energy_tev:g} TeV"
+            )
+
+    p_obs = finite_number(alert.get("observable_probability"))
+    if p_obs is None or p_obs < criteria.min_observable_probability:
+        failed.append(
+            f"min_observable_probability: P_obs={p_obs} < {criteria.min_observable_probability:g}"
+        )
+
+    b_gal = finite_number(alert.get("galactic_latitude_deg"))
+    if b_gal is None or abs(b_gal) <= criteria.min_galactic_latitude_deg:
+        failed.append(
+            f"min_galactic_latitude_deg: |b|={abs(b_gal) if b_gal is not None else None} <= {criteria.min_galactic_latitude_deg:g}"
+        )
+
+    min_am = finite_number(alert.get("min_airmass"))
+    if min_am is None or min_am >= criteria.max_airmass:
+        failed.append(f"max_airmass: min_airmass={min_am} >= {criteria.max_airmass:g}")
+
+    if criteria.min_observable_duration_minutes is not None:
+        dur = finite_number(alert.get("observable_duration_minutes"))
+        if dur is None or dur < criteria.min_observable_duration_minutes:
+            failed.append(
+                f"min_observable_duration_minutes: duration={dur} min < {criteria.min_observable_duration_minutes:g} min"
+            )
+
+    return (not failed), failed
 
 
 TERMINAL_STEPS = frozenset({"observed", "skipped", "expired", "failed", "canceled"})

@@ -57,6 +57,7 @@ from skyportal.handlers.api import (
     CampaignDecisionHandler,
     CampaignHandler,
     CampaignPlanHandler,
+    CampaignPlanSubscriptionHandler,
     CandidateFilterHandler,
     CandidateHandler,
     CatalogQueryHandler,
@@ -571,6 +572,10 @@ skyportal_handlers = [
     (r"/api/gcn_event(/.*)/alias", GcnEventAliasesHandler),
     (r"/api/gcn_event(/[^/]+)/associations(?:/([0-9]+))?", GcnEventAssociationsHandler),
     (r"/api/campaign_plans/([0-9]+)", CampaignPlanHandler),
+    (
+        r"/api/campaign_plans/([0-9]+)/subscriptions",
+        CampaignPlanSubscriptionHandler,
+    ),
     (r"/api/campaigns/event/([0-9]+)", CampaignHandler),
     (r"/api/campaigns/([0-9]+)/decision", CampaignDecisionHandler),
     (r"/api/campaigns/([0-9]+)/products(/[0-9]+)?", CampaignDataProductHandler),

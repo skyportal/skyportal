@@ -1,10 +1,22 @@
-__all__ = ["Campaign", "CampaignDataProduct", "CampaignPlan", "CampaignStep"]
+__all__ = [
+    "Campaign",
+    "CampaignDataProduct",
+    "CampaignEvaluation",
+    "CampaignPlan",
+    "CampaignPlanSubscription",
+    "CampaignStep",
+]
 
 import sqlalchemy as sa
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import deferred, relationship
 
-from baselayer.app.models import AccessibleIfRelatedRowsAreAccessible, Base, restricted
+from baselayer.app.models import (
+    AccessibleIfRelatedRowsAreAccessible,
+    AccessibleIfUserMatches,
+    Base,
+    restricted,
+)
 
 from ..utils.naive_datetime import utcnow_naive
 from .group import accessible_by_group_admins, accessible_by_group_members
@@ -155,4 +167,67 @@ class CampaignDataProduct(Base):
         sa.ForeignKey("users.id", ondelete="SET NULL"),
         nullable=True,
         index=True,
+    )
+
+
+class CampaignPlanSubscription(Base):
+    """Per-user opt-in notification preference for pass, fail, or both outcomes on a campaign plan."""
+
+    read = AccessibleIfRelatedRowsAreAccessible(plan="read")
+    create = update = delete = AccessibleIfUserMatches(
+        "user"
+    ) & AccessibleIfRelatedRowsAreAccessible(plan="read")
+
+    plan_id = sa.Column(
+        sa.ForeignKey("campaignplans.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    plan = relationship("CampaignPlan")
+    user_id = sa.Column(
+        sa.ForeignKey("users.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    user = relationship("User")
+    notify_on = sa.Column(
+        sa.String,
+        nullable=False,
+        default="pass",
+        server_default="pass",
+        index=True,
+    )
+
+    __table_args__ = (sa.UniqueConstraint("plan_id", "user_id"),)
+
+
+class CampaignEvaluation(Base):
+    """Audit record of a campaign plan's trigger pass/fail evaluation for a GCN event."""
+
+    read = AccessibleIfRelatedRowsAreAccessible(plan="read", event="read")
+    create = update = delete = restricted
+
+    plan_id = sa.Column(
+        sa.ForeignKey("campaignplans.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    plan = relationship("CampaignPlan")
+    event_id = sa.Column(
+        sa.ForeignKey("gcnevents.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    event = relationship("GcnEvent")
+    notice_id = sa.Column(
+        sa.ForeignKey("gcnnotices.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
+    outcome = sa.Column(sa.String, nullable=False, index=True)
+    failed_gates = sa.Column(JSONB, nullable=False, default=list)
+    details = sa.Column(JSONB, nullable=True)
+
+    __table_args__ = (
+        sa.UniqueConstraint("plan_id", "event_id", "notice_id", "outcome"),
     )

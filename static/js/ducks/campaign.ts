@@ -1,6 +1,7 @@
 import { skyportalApi } from "../api/skyportalApi";
 
 export type QualityStatus = "pass" | "warn" | "fail";
+export type NotificationOutcome = "pass" | "fail" | "both";
 
 export interface CampaignDataProduct {
   id: number;
@@ -24,6 +25,7 @@ export interface CampaignDataProduct {
 
 export interface Campaign {
   id: number;
+  plan_id: number;
   group_id: number;
   plan_version: number;
   mode: "production" | "rehearsal";
@@ -31,6 +33,7 @@ export interface Campaign {
   is_public: boolean;
   public_url: string | null;
   public_event_url: string | null;
+  my_notification_subscription?: NotificationOutcome | null;
   data_products: CampaignDataProduct[];
   state: string;
   stopped_at: string | null;
@@ -80,32 +83,55 @@ export type CampaignDecisionAction =
   | "publish"
   | "unpublish";
 
-export const { useGetCampaignsQuery, useDecideCampaignMutation } =
-  skyportalApi.injectEndpoints({
-    endpoints: (build) => ({
-      getCampaigns: build.query<Campaign[], number>({
-        query: (eventId) => `api/campaigns/event/${eventId}`,
-      }),
-      decideCampaign: build.mutation<
-        unknown,
-        {
-          campaignId: number;
-          action: CampaignDecisionAction;
-          step?: string;
-          outcome?: "observed" | "failed";
-          quality_status?: QualityStatus;
-        }
-      >({
-        query: ({ campaignId, action, step, outcome, quality_status }) => ({
-          url: `api/campaigns/${campaignId}/decision`,
-          method: "POST",
-          body: {
-            action,
-            ...(step ? { step } : {}),
-            ...(outcome ? { outcome } : {}),
-            ...(quality_status ? { quality_status } : {}),
-          },
-        }),
+export const {
+  useGetCampaignsQuery,
+  useDecideCampaignMutation,
+  useUpdateCampaignPlanSubscriptionMutation,
+  useDeleteCampaignPlanSubscriptionMutation,
+} = skyportalApi.injectEndpoints({
+  endpoints: (build) => ({
+    getCampaigns: build.query<Campaign[], number>({
+      query: (eventId) => `api/campaigns/event/${eventId}`,
+    }),
+    decideCampaign: build.mutation<
+      unknown,
+      {
+        campaignId: number;
+        action: CampaignDecisionAction;
+        step?: string;
+        outcome?: "observed" | "failed";
+        quality_status?: QualityStatus;
+      }
+    >({
+      query: ({ campaignId, action, step, outcome, quality_status }) => ({
+        url: `api/campaigns/${campaignId}/decision`,
+        method: "POST",
+        body: {
+          action,
+          ...(step ? { step } : {}),
+          ...(outcome ? { outcome } : {}),
+          ...(quality_status ? { quality_status } : {}),
+        },
       }),
     }),
-  });
+    updateCampaignPlanSubscription: build.mutation<
+      { plan_id: number; notify_on: NotificationOutcome },
+      { planId: number; notify_on: NotificationOutcome }
+    >({
+      query: ({ planId, notify_on }) => ({
+        url: `api/campaign_plans/${planId}/subscriptions`,
+        method: "PUT",
+        body: { notify_on },
+      }),
+    }),
+    deleteCampaignPlanSubscription: build.mutation<
+      { plan_id: number; notify_on: null },
+      number
+    >({
+      query: (planId) => ({
+        url: `api/campaign_plans/${planId}/subscriptions`,
+        method: "DELETE",
+      }),
+    }),
+  }),
+});
