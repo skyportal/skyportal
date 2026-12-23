@@ -2634,7 +2634,7 @@ const PhotometryPlot = ({
               aria-pressed={showOnlyWithCutouts}
               label={
                 <>
-                  Only points with cutouts <strong>{cutoutCount}</strong>
+                  Points with cutouts <strong>{cutoutCount}</strong>
                 </>
               }
               onClick={() => setShowOnlyWithCutouts(!showOnlyWithCutouts)}
