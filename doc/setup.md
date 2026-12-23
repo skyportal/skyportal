@@ -18,7 +18,7 @@ When installing SkyPortal on Debian-based systems, 2 additional packages are req
 - libcurl4-gnutls-dev
 - libgnutls28-dev
 
-If you use [Nix](https://nixos.org/), the repository ships a flake that provides the language toolchain (Python, Node.js, `uv`) — see [Nix + direnv](#nix-direnv) below. You will still need to install the system services (PostgreSQL, NGINX, Supervisor) following the platform instructions.
+If you use [Nix](https://nixos.org/), the repository ships a flake that provides the language toolchain (Python, Node.js, `uv`) — see [Nix + direnv](#nix--direnv-optional) below. You will still need to install the system services (PostgreSQL, NGINX, Supervisor) following the platform instructions.
 
 ## Source download, Python environment
 
@@ -54,8 +54,6 @@ source .venv/bin/activate
 ```
 
 If you are using Windows Subsystem for Linux (WSL) be sure you clone the repository onto a location on the virtual machine, not the mounted Windows drive. Additionally, we recommend that you use WSL 2, and not WSL 1, in order to avoid complications in interfacing with the Linux image's `localhost` network.
-
-<a name="nix-direnv"></a>
 
 ## Nix + direnv (optional)
 
@@ -111,7 +109,7 @@ Finally, install these compression libraries. These are needed in order to insta
 brew install hdf5 c-blosc lzo bzip2
 ```
 
-After installing each package, Homebrew will print out the installation paths. You should add these paths to your `.zshrc` file to ensure SkyPortal can locate these libraries. Instructions for this can be found in the [Configuring Shell Environment for Development](#configure-shell-mac) section below.
+After installing each package, Homebrew will print out the installation paths. You should add these paths to your `.zshrc` file to ensure SkyPortal can locate these libraries. Instructions for this can be found in the [Configuring Shell Environment for Development](#configuring-shell-environment-for-development) section below.
 
 2. Start the PostgreSQL server:
 
@@ -139,8 +137,6 @@ If `createuser` is not found in your `PATH`, locate it via `brew info postgresql
    ```
    brew install graphviz
    ```
-
-<a name="configure-shell-mac"></a>
 
 ### Configuring Shell Environment for Development
 
@@ -353,7 +349,7 @@ The resulting errors do not usually name the step that was skipped:
 - Database errors about missing columns or tables mean the migrations have not
   been applied. Run `make db_migrate`. If it reports nothing to do, the recorded
   revision is ahead of the schema, which
-  [Database migrations](migrations) covers.
+  [Database migrations](migrations.md) covers.
 - Front-end errors about a module that cannot be found, or that do not match
   the code you have checked out, mean the Javascript bundle is stale. It is
   rebuilt when the app starts, so restart the app. Then reload the browser with
@@ -361,7 +357,7 @@ The resulting errors do not usually name the step that was skipped:
 - An import error for `baselayer` when running a tool directly usually means it
   was run without `PYTHONPATH=.`, or outside the environment, rather than the
   submodules being missing. The `make` targets set both.
-- If alembic reports more than one head, see [Database migrations](migrations).
+- If alembic reports more than one head, see [Database migrations](migrations.md).
 - A migration that stops on the `vector` type means that database has no
   pgvector. Installing an extension takes a superuser, so `make db_init` does
   it; where the application role may not, an administrator runs

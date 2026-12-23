@@ -244,7 +244,7 @@ def build_tns_report(
     at_report = {
         "ra": {"value": obj.ra},
         "dec": {"value": obj.dec},
-        "reporting_group_id": sharing_service.tns_source_group_id,
+        "reporting_group_id": sharing_service.tns_reporting_group_id,
         "discovery_data_source_id": tns_data_source_id,
         "internal_name_format": {
             "prefix": phot_first["instrument_value"],
@@ -257,7 +257,7 @@ def build_tns_report(
             "%Y-%m-%d %H:%M:%S.%f"
         ),
         "at_type": 1,  # allow other options?
-        "proprietary_period_groups": [sharing_service.tns_source_group_id],
+        "proprietary_period_groups": [sharing_service.tns_reporting_group_id],
         "proprietary_period": proprietary_period,
         "non_detection": non_detection,
         "photometry": {"photometry_group": {"0": phot_first}},
@@ -420,7 +420,7 @@ def build_tns_classification_report(
         "classifier": classifiers,
         "objtypeid": objtypeid,
         "redshift": redshift if redshift is not None else "",
-        "groupid": sharing_service.tns_source_group_id,
+        "groupid": sharing_service.tns_reporting_group_id,
         "remarks": remarks or "",
         "spectra": {"spectra-group": {"0": spectrum_entry}},
     }
