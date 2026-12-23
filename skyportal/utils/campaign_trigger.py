@@ -24,11 +24,21 @@ from .campaign_counterpart import broker_counterpart
 from .campaign_rules import CampaignPlanInput, evaluate_gw_trigger, finite_number
 
 _, cfg = load_env()
-NOTICE_TYPES = ("LVC_PRELIMINARY", "LVC_INITIAL", "LVC_UPDATE")
+GW_NOTICE_TYPES = ("LVC_PRELIMINARY", "LVC_INITIAL", "LVC_UPDATE")
+NEUTRINO_NOTICE_TYPES = (
+    "ICECUBE_ASTROTRACK_GOLD",
+    "ICECUBE_ASTROTRACK_BRONZE",
+    "ICECUBE_CASCADE",
+)
+NOTICE_TYPES = GW_NOTICE_TYPES
+NOTICE_TYPES_BY_TRIGGER = {
+    "gw": GW_NOTICE_TYPES,
+    "neutrino": NEUTRINO_NOTICE_TYPES,
+}
 
 
 def gw_notice_properties(notice_type, notice_format, content, mode="production"):
-    if notice_type not in NOTICE_TYPES:
+    if notice_type not in GW_NOTICE_TYPES:
         return None
     if notice_format == "json":
         data = json.loads(content)
@@ -154,7 +164,8 @@ def record_and_notify_campaign_evaluation(
     return evaluation
 
 
-def discover_gw_campaigns(session, now):
+def latest_active_plans(session, trigger_type):
+    """Return the latest enabled CampaignPlan per (group_id, mode, plan_key) for a trigger type."""
     versions = (
         sa.select(
             CampaignPlan.group_id,
@@ -162,11 +173,11 @@ def discover_gw_campaigns(session, now):
             CampaignPlan.plan_key,
             sa.func.max(CampaignPlan.version).label("version"),
         )
-        .where(CampaignPlan.trigger_type == "gw")
+        .where(CampaignPlan.trigger_type == trigger_type)
         .group_by(CampaignPlan.group_id, CampaignPlan.mode, CampaignPlan.plan_key)
         .subquery()
     )
-    plans = session.scalars(
+    return session.scalars(
         sa.select(CampaignPlan)
         .join(
             versions,
@@ -177,8 +188,12 @@ def discover_gw_campaigns(session, now):
                 versions.c.version == CampaignPlan.version,
             ),
         )
-        .where(CampaignPlan.enabled, CampaignPlan.trigger_type == "gw")
+        .where(CampaignPlan.enabled, CampaignPlan.trigger_type == trigger_type)
     ).all()
+
+
+def discover_gw_campaigns(session, now):
+    plans = latest_active_plans(session, "gw")
     if not plans:
         return
 
@@ -211,7 +226,7 @@ def discover_gw_campaigns(session, now):
                     Campaign.mode == plan.mode,
                     Campaign.plan_key == plan.plan_key,
                 ).exists(),
-                GcnNotice.notice_type.in_(NOTICE_TYPES),
+                GcnNotice.notice_type.in_(GW_NOTICE_TYPES),
                 Localization.contour.isnot(None),
             )
             .distinct(GcnEvent.id)
@@ -350,3 +365,8 @@ def discover_gw_campaigns(session, now):
                         "confirmed_grb": has_grb,
                     },
                 )
+
+
+def discover_campaigns(session, now):
+    """Discover and instantiate campaigns across all supported trigger types."""
+    discover_gw_campaigns(session, now)

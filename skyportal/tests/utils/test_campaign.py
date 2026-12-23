@@ -14,7 +14,7 @@ from skyportal.utils.campaign_rules import (
     matches_trigger,
     normalize_doi,
 )
-from skyportal.utils.gw_campaign_trigger import (
+from skyportal.utils.campaign_trigger import (
     gw_notice_properties,
     production_notice_properties,
 )
@@ -913,7 +913,7 @@ def test_evaluate_gw_trigger_and_pass_fail_both_notifications():
         GwTriggerCriteria,
         evaluate_gw_trigger,
     )
-    from skyportal.utils.gw_campaign_trigger import (
+    from skyportal.utils.campaign_trigger import (
         record_and_notify_campaign_evaluation,
     )
     from skyportal.utils.notifications import (
