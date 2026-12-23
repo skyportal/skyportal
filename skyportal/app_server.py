@@ -53,6 +53,7 @@ from skyportal.handlers.api import (
     BulkDeleteCandidatesHandler,
     BulkDeletePhotometryHandler,
     BulkSpectraHandler,
+    CampaignDataProductHandler,
     CampaignDecisionHandler,
     CampaignHandler,
     CampaignPlanHandler,
@@ -366,6 +367,9 @@ from skyportal.handlers.mcp import MCPHandler
 from skyportal.handlers.public import (
     ApplyPageHandler,
     CachedSourceFinderHandler,
+    PublicCampaignPageHandler,
+    PublicCampaignProductDownloadHandler,
+    PublicGcnEventPageHandler,
     ReleaseHandler,
     ReleaseSourcePageHandler,
     ReportHandler,
@@ -569,6 +573,7 @@ skyportal_handlers = [
     (r"/api/campaign_plans/([0-9]+)", CampaignPlanHandler),
     (r"/api/campaigns/event/([0-9]+)", CampaignHandler),
     (r"/api/campaigns/([0-9]+)/decision", CampaignDecisionHandler),
+    (r"/api/campaigns/([0-9]+)/products(/[0-9]+)?", CampaignDataProductHandler),
     (r"/api/gcn_association_rules(/[0-9]+)?", GcnAssociationRuleHandler),
     (r"/api/gcn_event(/.*)/triggered(/.*)?", GcnEventTriggerHandler),
     (r"/api/gcn_event(/.*)/gracedb", GcnGraceDBHandler),
@@ -996,6 +1001,12 @@ skyportal_handlers = [
     ),
     (r"/public/releases(?:/)?([0-9A-Za-z-_\.\+]+)?", ReleaseHandler),
     (r"/public/reports/(gcn)(/[0-9]+)?(/.*)?", ReportHandler),
+    (
+        r"/public/campaigns/([0-9]+)/products/([0-9]+)/download",
+        PublicCampaignProductDownloadHandler,
+    ),
+    (r"/public/campaigns(/[0-9]+)?", PublicCampaignPageHandler),
+    (r"/public/gcn/([^/]+)", PublicGcnEventPageHandler),
     (r"/public/finding_charts(?:/)?(.*)?", CachedSourceFinderHandler),
     (r"/public/.*", InvalidEndpointHandler),
     # Account application form, for people who do not have an account yet.

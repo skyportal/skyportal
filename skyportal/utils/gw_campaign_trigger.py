@@ -206,6 +206,9 @@ def discover_gw_campaigns(session, now):
                     event_id=event.id,
                     trigger_type=plan.trigger_type,
                     mode=plan.mode,
+                    is_public=bool(
+                        definition.auto_publish and plan.mode == "production"
+                    ),
                     localization_id=localization.id,
                     activation={
                         "notice_id": notice.id,

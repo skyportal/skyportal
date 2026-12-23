@@ -218,6 +218,7 @@ def broker_to_dict(broker, include_altdata=False):
     data = {
         "id": broker.id,
         "name": broker.name,
+        "acknowledgment": broker.acknowledgment,
         "broker_classname": broker.broker_classname,
         "active": broker.active,
         "ingest": broker.ingest,
@@ -282,6 +283,7 @@ class BrokerHandler(BaseHandler):
         async with self.AsyncSession() as session:
             broker = Broker(
                 name=name,
+                acknowledgment=body.acknowledgment,
                 broker_classname=broker_classname,
                 active=body.active,
                 ingest=body.ingest,
@@ -398,6 +400,8 @@ class BrokerHandler(BaseHandler):
             fields_set = body.model_fields_set
             if "name" in fields_set:
                 broker.name = body.name
+            if "acknowledgment" in fields_set:
+                broker.acknowledgment = body.acknowledgment
             if "altdata" in fields_set:
                 altdata = merge_altdata(broker.altdata, body.altdata)
                 if broker.broker_class.implements()["validate_config"]:

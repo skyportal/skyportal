@@ -35,6 +35,12 @@ class Broker(Base):
         sa.String, unique=True, nullable=False, doc="Unique name of the broker."
     )
 
+    acknowledgment = sa.Column(
+        sa.String,
+        nullable=True,
+        doc="Acknowledgment sentence for papers citing this broker.",
+    )
+
     broker_classname = sa.Column(
         broker_classnames,
         nullable=False,
