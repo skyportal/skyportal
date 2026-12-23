@@ -59,7 +59,12 @@ import {
   useUpdateUserPreferencesMutation,
 } from "../../ducks/profile";
 import { useActiveTeam } from "../../ducks/teams";
-import type { ActivityKind, SourceReactionKind } from "../../ducks/users";
+import {
+  ActivityKind,
+  SourceReactionKind,
+  useGetUserPublicProfileQuery,
+} from "../../ducks/users";
+import { userLabel } from "../../utils/format";
 import {
   ChocolateBetsRailCard,
   EarlySpotterCard,
@@ -282,6 +287,17 @@ const TopHighlightedRail = ({
     )}
   </Paper>
 );
+
+const MutedAuthorChip = ({
+  authorId,
+  onDelete,
+}: {
+  authorId: number;
+  onDelete: () => void;
+}) => {
+  const { data: author } = useGetUserPublicProfileQuery(authorId);
+  return <Chip size="small" label={userLabel(author)} onDelete={onDelete} />;
+};
 
 const NewsFeedPage = () => {
   const { activeTeam } = useActiveTeam();
@@ -531,6 +547,13 @@ const NewsFeedPage = () => {
     });
   };
 
+  const handleUnmuteAuthor = (authorId: number) => {
+    patchSignals((prev) => ({
+      ...prev,
+      muted_authors: (prev.muted_authors ?? []).filter((id) => id !== authorId),
+    }));
+  };
+
   const handleHideObj = (objId: string) => {
     patchSignals((prev) => {
       const cur = prev.hidden_objs ?? [];
@@ -572,7 +595,17 @@ const NewsFeedPage = () => {
       mutedOrigins,
     });
 
-  const firstPage = data?.pages[0];
+  const pages = useMemo(() => {
+    const hidden = new Set(signals.hidden_objs ?? []);
+    return data?.pages.map((page) => ({
+      ...page,
+      items: page.items.filter(
+        (item) => !item.obj_id || !hidden.has(item.obj_id),
+      ),
+    }));
+  }, [data, signals.hidden_objs]);
+
+  const firstPage = pages?.[0];
   const highlightBudget = firstPage?.highlight_budget;
   const topHighlighted = firstPage?.top_highlighted ?? [];
   const stories = firstPage?.stories ?? [];
@@ -593,6 +626,11 @@ const NewsFeedPage = () => {
     }));
   }, [firstPage]);
 
+  const handleStopBriefing = useCallback(() => {
+    setBriefingActive(false);
+    setBriefingFocusKey(null);
+  }, []);
+
   const activeFilterCount =
     (selectedKinds.length < ALL_KINDS.length ? 1 : 0) +
     Object.values(autoOptions).filter(Boolean).length +
@@ -601,6 +639,7 @@ const NewsFeedPage = () => {
     (groupIDs.length > 0 ? 1 : 0) +
     (mutedOrigins.length > 0 ? 1 : 0) +
     ((signals.muted_classes?.length ?? 0) > 0 ? 1 : 0) +
+    ((signals.muted_authors?.length ?? 0) > 0 ? 1 : 0) +
     ((signals.hidden_objs?.length ?? 0) > 0 ? 1 : 0);
 
   return (
@@ -940,10 +979,7 @@ const NewsFeedPage = () => {
             slides={briefingSlides}
             active={briefingActive}
             voiceName={voiceName || null}
-            onStop={() => {
-              setBriefingActive(false);
-              setBriefingFocusKey(null);
-            }}
+            onStop={handleStopBriefing}
             onFocusSlide={setBriefingFocusKey}
           />
 
@@ -1151,6 +1187,26 @@ const NewsFeedPage = () => {
                   </Box>
                 </Box>
               )}
+              {(signals.muted_authors?.length ?? 0) > 0 && (
+                <Box>
+                  <Typography
+                    variant="caption"
+                    color="textSecondary"
+                    sx={{ display: "block", mb: 0.5 }}
+                  >
+                    Demoted authors
+                  </Typography>
+                  <Box sx={{ display: "flex", flexWrap: "wrap", gap: 0.5 }}>
+                    {signals.muted_authors!.map((authorId) => (
+                      <MutedAuthorChip
+                        key={authorId}
+                        authorId={authorId}
+                        onDelete={() => handleUnmuteAuthor(authorId)}
+                      />
+                    ))}
+                  </Box>
+                </Box>
+              )}
               {(signals.hidden_objs?.length ?? 0) > 0 && (
                 <Box>
                   <Typography
@@ -1176,7 +1232,7 @@ const NewsFeedPage = () => {
           </Popover>
 
           <ActivityFeed
-            pages={data?.pages}
+            pages={pages}
             linkAuthor
             richMode
             voiceEnabled={voiceEnabled && !briefingActive}
