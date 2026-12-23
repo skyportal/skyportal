@@ -27,6 +27,7 @@ import KeyboardArrowDownIcon from "@mui/icons-material/KeyboardArrowDown";
 import KeyboardArrowRightIcon from "@mui/icons-material/KeyboardArrowRight";
 import Select from "@mui/material/Select";
 import MenuItem from "@mui/material/MenuItem";
+import MuiLink from "@mui/material/Link";
 import Divider from "@mui/material/Divider";
 import TextField from "@mui/material/TextField";
 import Box from "@mui/material/Box";
@@ -911,24 +912,15 @@ const SourceTable = ({
         headerName: "Source ID",
         minWidth: 190,
         renderCell: ({ value }: any) => (
-          <Link
+          <MuiLink
+            component={Link}
             to={`/source/${value}`}
             data-testid={value}
             target="_blank"
             rel="noopener noreferrer"
           >
-            <Box
-              component="span"
-              sx={(theme) => ({
-                color:
-                  theme.palette.mode === "dark"
-                    ? theme.palette.secondary.main
-                    : theme.palette.primary.main,
-              })}
-            >
-              {value}
-            </Box>
-          </Link>
+            {value}
+          </MuiLink>
         ),
       },
       ...(priorityMetricId != null

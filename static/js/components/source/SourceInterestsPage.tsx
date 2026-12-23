@@ -33,7 +33,9 @@ const COLUMNS: GridColDef<SourceInterestRow>[] = [
     sortable: false,
     renderCell: ({ row }) => (
       <Box sx={{ overflowWrap: "anywhere" }}>
-        <Link to={`/source/${row.obj_id}`}>{row.obj_id}</Link>
+        <MuiLink component={Link} to={`/source/${row.obj_id}`}>
+          {row.obj_id}
+        </MuiLink>
       </Box>
     ),
   },
