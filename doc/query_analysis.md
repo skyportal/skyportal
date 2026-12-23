@@ -6,7 +6,7 @@ analyzing and fixing these queries.
 
 ## SQLAlchemy
 
-As described in the [Database Schema](database) section, SkyPortal communicates with the
+As described in the [Database Schema](database.rst) section, SkyPortal communicates with the
 PostgreSQL database via the [SQLAlchemy](http://sqlalchemy.org) ORM. More specifically, most
 of this is done through the SQLAlchemy `Query` object API, found [here](https://docs.sqlalchemy.org/en/14/orm/query.html).
 Database queries are built via the methods in this `Query` API, and compiled into SQL queries

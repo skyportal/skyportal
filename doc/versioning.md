@@ -12,4 +12,4 @@ We aim to make releases monthly. New features are added earlier in the release c
 
 The SkyPortal version number is accessible as `skyportal.__version__`.
 
-Please refer to the [Development Guide](dev)'s [Making a release](dev.html#making-a-release) section for instructions on how to create and publish a new release.
+Please refer to the [Development Guide](dev.md)'s [Making a release](dev.md#making-a-release) section for instructions on how to create and publish a new release.
