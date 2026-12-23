@@ -1615,7 +1615,7 @@ const PhotometryPlot = ({
             yaxis: "y2",
             hoverinfo: "skip",
           };
-          if (plotType === "mag" && dm && photometryStats) {
+          if (inMag && dm && photometryStats) {
             secondaryAxisY.y = [
               photometryStats.mag.max - dm,
               photometryStats.mag.min - dm,
@@ -1626,9 +1626,7 @@ const PhotometryPlot = ({
             detectionsTrace,
             upperLimitsTrace,
             ...(secondaryAxisX ? [secondaryAxisX] : []),
-            ...(photometryStats && plotType === "mag" && dm
-              ? [secondaryAxisY]
-              : []),
+            ...(photometryStats && inMag && dm ? [secondaryAxisY] : []),
           ];
         })
         .flat();
@@ -1908,10 +1906,7 @@ const PhotometryPlot = ({
   ): any => {
     const photStats_value =
       plotType === "mag" ? withModelFitRanges(photStatsArg) : photStatsArg;
-    const radioOnly =
-      photStats_value.hasRadio &&
-      !photStats_value.hasOptical &&
-      !photStats_value.hasXray;
+    const radioOnly = photStats_value.hasRadio && !photStats_value.hasOptical;
     const xrayOnly =
       photStats_value.hasXray &&
       !photStats_value.hasOptical &&
@@ -1933,7 +1928,7 @@ const PhotometryPlot = ({
       for (const trace of traces) {
         if (
           !["detections", "upperLimits"].includes(trace.dataType) ||
-          trace.yaxis === "y3" ||
+          ["y3", "y4"].includes(trace.yaxis) ||
           trace.visible === false
         )
           continue;
