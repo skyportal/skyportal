@@ -491,7 +491,12 @@ def answer(
                     "content": condense(
                         lift_active_pipeline(result),
                         RESULT_BUDGET,
-                        keep=("active_pipeline", "colocated_note", "colocated_records"),
+                        keep=(
+                            "active_pipeline",
+                            "fv",
+                            "colocated_note",
+                            "colocated_records",
+                        ),
                     ),
                 }
             )
