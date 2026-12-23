@@ -129,7 +129,7 @@ It will print a command that you can use to SSH into the runner.
 
 ## Making a release
 
-**Please also see [versioning](versioning).**
+**Please also see [versioning](versioning.md).**
 
 1. Update the version number in `skyportal/__init__.py`.
 2. Commit the changes:

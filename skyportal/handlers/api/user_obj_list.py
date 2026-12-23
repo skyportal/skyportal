@@ -111,8 +111,6 @@ class UserObjListHandler(BaseHandler):
                 "Input `list_name` must begin with alphanumeric/underscore"
             )
 
-        params = body.params
-
         async with self.AsyncSession() as session:
             stmt = Listing.select(self.current_user).where(
                 Listing.user_id == user_id,
@@ -128,9 +126,7 @@ class UserObjListHandler(BaseHandler):
                     f"obj_id={obj_id} and list_name={list_name}"
                 )
 
-            listing = Listing(
-                user_id=user_id, obj_id=obj_id, list_name=list_name, params=params
-            )
+            listing = Listing(user_id=user_id, obj_id=obj_id, list_name=list_name)
 
             session.add(listing)
 

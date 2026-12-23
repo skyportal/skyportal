@@ -43,7 +43,7 @@ def test_post_and_delete_sharing_service(
         "owner_group_ids": [private_group_id],
         "tns_bot_name": str(uuid.uuid4()),
         "tns_bot_id": 10,
-        "tns_source_group_id": 200,
+        "tns_reporting_group_id": 200,
         "_tns_altdata": '{"api_key": "test_key"}',
     }
 
@@ -507,7 +507,7 @@ def test_classification_report_names_its_spectrum_and_classification(
             "instrument_ids": [alfosc.id],
             "tns_bot_name": str(uuid.uuid4()),
             "tns_bot_id": 10,
-            "tns_source_group_id": 200,
+            "tns_reporting_group_id": 200,
             "_tns_altdata": {"api_key": "test_key"},
         },
         token=super_admin_token,
@@ -623,7 +623,7 @@ def _post_tns_sharing_service(group_id, instrument_id, token):
             "instrument_ids": [instrument_id],
             "tns_bot_name": str(uuid.uuid4()),
             "tns_bot_id": 10,
-            "tns_source_group_id": 200,
+            "tns_reporting_group_id": 200,
             "_tns_altdata": '{"api_key": "test_key"}',
         },
         token=token,
