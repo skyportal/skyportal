@@ -2,9 +2,10 @@ import uuid
 
 import sqlalchemy as sa
 
+from baselayer.app.models import init_db
 from skyportal import models
 from skyportal.model_util import create_token
-from skyportal.tests import api
+from skyportal.tests import api, cfg
 from skyportal.tests.api_tests.groups_users_analysis.test_sync_copy_marker import (
     _marker_for_bot,
 )
@@ -752,3 +753,171 @@ def test_non_owner_bot_cannot_change_copy_text(
         _cleanup(peer_id, bot2)
         GroupFactory.teardown(partner_a.id)
         GroupFactory.teardown(partner_b.id)
+
+
+def test_spectrum_is_queued_and_sent_with_the_partner_instrument(
+    super_admin_token,
+    super_admin_user,
+    public_source,
+    public_group,
+    public_group2,
+    lris,
+    monkeypatch,
+):
+    peer_id = _plug_self(super_admin_token)
+    outgoing_id, _, bot_id = _propose_and_accept(
+        super_admin_token,
+        peer_id,
+        public_group.id,
+        public_group2.id,
+        data_types=["spectra"],
+    )
+    from services.group_sync import group_sync
+
+    init_db(**cfg["database"])
+
+    try:
+        status, data = api(
+            "POST",
+            "spectrum/ascii",
+            data={
+                "obj_id": str(public_source.id),
+                "observed_at": "2020-02-03T00:00:00",
+                "instrument_id": lris.id,
+                "group_ids": [public_group.id],
+                "reduced_by": [super_admin_user.id],
+                "external_reducer": "Ada Lovelace",
+                "ascii": "4000 0.01 0.1\n4500 nan 0.1\n5000 0.005 0.2\n",
+                "fluxerr_column": 2,
+                "filename": "spectrum.ascii",
+            },
+            token=super_admin_token,
+        )
+        assert status == 200, data
+        spectrum_id = data["data"]["id"]
+
+        (row,) = _queue_rows_for_link(outgoing_id)
+        assert (row.kind, row.local_id) == ("spectrum", spectrum_id)
+
+        posted = {}
+        monkeypatch.setattr(
+            group_sync,
+            "peer_get",
+            lambda peer, path, params, token: (
+                [{"id": 303}] if params == {"name": lris.name} else []
+            ),
+        )
+        monkeypatch.setattr(
+            group_sync,
+            "peer_post",
+            lambda peer, path, body, token: posted.update({path: body}),
+        )
+        group_sync._deliver_spectrum(models.DBSession(), row)
+
+        assert posted["/api/sources"]["group_ids"] == [public_group2.id]
+        body = posted["/api/spectrum"]
+        assert body["instrument_id"] == 303
+        assert body["group_ids"] == [public_group2.id]
+        assert body["wavelengths"] == [4000, 5000]
+        assert body["fluxes"] == [0.01, 0.005]
+        assert body["errors"] == [0.1, 0.2]
+        assert body["external_reducer"] == "Ada Lovelace"
+        assert body["sync_marker"].endswith(
+            f"|{super_admin_user.username}|spectrum|{spectrum_id}"
+        )
+        assert _queue_rows_for_link(outgoing_id) == []
+    finally:
+        _cleanup(peer_id, bot_id)
+
+
+def test_received_spectrum_is_stored_once_and_read_only(
+    super_admin_token,
+    public_source,
+    public_source_group2,
+    public_group,
+    public_group2,
+    lris,
+):
+    peer_id = _plug_self(super_admin_token)
+    _, _, bot_id = _propose_and_accept_rewriting_peer(
+        super_admin_token,
+        peer_id,
+        public_group.id,
+        public_group2.id,
+        data_types=["spectra"],
+    )
+    bot_token = _bot_token(bot_id, ["Upload data"])
+    copy = {
+        "obj_id": str(public_source.id),
+        "observed_at": "2020-02-04T00:00:00",
+        "instrument_id": lris.id,
+        "wavelengths": [664, 665, 666],
+        "fluxes": [234.2, 232.1, 235.3],
+        "external_reducer": "Ada Lovelace",
+        "group_ids": [public_group2.id],
+        "sync_marker": _marker_for_bot(bot_id, "spectrum", 777),
+    }
+
+    try:
+        ids = set()
+        for _ in range(2):
+            status, data = api("POST", "spectrum", data=copy, token=bot_token)
+            assert status == 200, data
+            ids.add(data["data"]["id"])
+        (copy_id,) = ids
+
+        status, data = api(
+            "POST",
+            "spectrum",
+            data={**copy, "obj_id": str(public_source_group2.id)},
+            token=bot_token,
+        )
+        assert status == 400
+        assert "sync_marker matches a spectrum of" in data["message"]
+
+        status, data = api("GET", f"spectrum/{copy_id}", token=super_admin_token)
+        assert status == 200, data
+        assert data["data"]["external_reducer"] == "Ada Lovelace"
+        assert [g["id"] for g in data["data"]["groups"]] == [public_group2.id]
+
+        status, _ = api(
+            "PUT", f"spectrum/{copy_id}", data={"label": "x"}, token=super_admin_token
+        )
+        assert status == 403
+        status, _ = api("DELETE", f"spectrum/{copy_id}", token=super_admin_token)
+        assert status == 403
+        status, data = api(
+            "POST",
+            "sharing",
+            data={"spectrumIDs": [copy_id], "groupIDs": [public_group.id]},
+            token=super_admin_token,
+        )
+        assert status == 400
+        assert "sync copies" in data["message"]
+
+        local = {
+            **copy,
+            "observed_at": "2020-02-05T00:00:00",
+            "group_ids": [public_group.id],
+        }
+        del local["sync_marker"], local["external_reducer"]
+        status, data = api("POST", "spectrum", data=local, token=super_admin_token)
+        assert status == 200, data
+        local_id = data["data"]["id"]
+        status, data = api(
+            "POST",
+            "spectrum",
+            data={
+                **local,
+                "group_ids": [public_group2.id],
+                "sync_marker": _marker_for_bot(bot_id, "spectrum", 778),
+            },
+            token=bot_token,
+        )
+        assert status == 200, data
+        assert data["data"]["id"] != local_id
+        status, data = api("GET", f"spectrum/{local_id}", token=super_admin_token)
+        assert public_group2.id not in [g["id"] for g in data["data"]["groups"]]
+        assert data["data"]["sync_marker"] is None
+    finally:
+        _cleanup(peer_id, bot_id)

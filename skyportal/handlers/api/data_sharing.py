@@ -221,18 +221,18 @@ class BulkDataShareHandler(BaseHandler):
                 assoc, col, data_table = DATA_TYPES[data_type]
                 # "add" paths only: a sync copy stays visible solely to the
                 # group it arrived in; never share it to another local group.
-                copy_exclusion = (
-                    "AND NOT EXISTS (SELECT 1 FROM photometry_sync_copies c "
-                    "WHERE c.photometry_id = d.id)"
-                    if data_type == "photometry"
-                    else ""
-                )
-                src_copy_exclusion = (
-                    "AND NOT EXISTS (SELECT 1 FROM photometry_sync_copies c "
-                    f"WHERE c.photometry_id = src.{col})"
-                    if data_type == "photometry"
-                    else ""
-                )
+                copies = {
+                    "photometry": "SELECT 1 FROM photometry_sync_copies c "
+                    "WHERE c.photometry_id = {id}",
+                    "spectra": "SELECT 1 FROM spectra c "
+                    "WHERE c.sync_marker IS NOT NULL AND c.id = {id}",
+                }.get(data_type)
+                copy_exclusion = src_copy_exclusion = ""
+                if copies:
+                    copy_exclusion = f"AND NOT EXISTS ({copies.format(id='d.id')})"
+                    src_copy_exclusion = (
+                        f"AND NOT EXISTS ({copies.format(id=f'src.{col}')})"
+                    )
                 total_rows = 0
                 for to_gid in target_group_ids:
                     if scope_by_objs and body.action == "add":

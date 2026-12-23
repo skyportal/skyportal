@@ -175,6 +175,13 @@ class SharingHandler(BaseHandler):
                         f"Cannot share spectrum IDs {invalid_spec_ids}: not found or you are not the owner."
                     )
 
+                copy_ids = [spec.id for spec in valid_spec if spec.sync_marker]
+                if copy_ids:
+                    return self.error(
+                        f"Cannot share sync copies with other local groups: "
+                        f"spectrum IDs {sorted(copy_ids)} are copies."
+                    )
+
                 for spec in valid_spec:
                     existing_group_ids = {g.id for g in spec.groups}
                     for group in groups:
