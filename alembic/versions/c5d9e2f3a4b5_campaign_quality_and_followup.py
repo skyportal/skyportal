@@ -6,7 +6,7 @@ from sqlalchemy.dialects.postgresql import JSONB
 from alembic import op
 
 revision = "c5d9e2f3a4b5"
-down_revision = "ddf78e7698ca"
+down_revision = "c4a91e7d2b58"
 branch_labels = None
 depends_on = None
 
