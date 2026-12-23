@@ -227,6 +227,7 @@ from .observation import (
     ObservationASCIIFileHandler,
     ObservationExternalAPIHandler,
     ObservationHandler,
+    ObservationQualityHandler,
     ObservationSimSurveyHandler,
     ObservationSimSurveyPlotHandler,
     ObservationTreasureMapHandler,

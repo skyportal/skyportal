@@ -8401,7 +8401,7 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Approve or stop a coordinated campaign, or confirm a facility execution
+         * Approve or stop a campaign, approve, reject, or send a step, record quality, or confirm execution
          * @description <b>Permission(s) required:</b> <em>Manage observation plans (or System admin)</em><br><br>
          */
         post: {
@@ -14652,6 +14652,47 @@ export interface paths {
                     content: {
                         "application/json": components["schemas"]["Error"];
                     };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/observation/quality": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Record quick-look quality flags for executed observations
+         * @description <b>Permission(s) required:</b> <em>Upload data (or System admin)</em><br><br>
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["ObservationQualityInput"];
+                };
+            };
+            responses: {
+                /** @description Updated observation count */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
                 };
             };
         };
@@ -30110,11 +30151,22 @@ export interface components {
         CampaignStep: {
             readonly campaign?: components["schemas"]["Campaign"];
             readonly request?: components["schemas"]["ObservationPlanRequest"];
+            readonly followup_request?: components["schemas"]["FollowupRequest"];
             campaign_id: number;
             key: string;
             state?: string;
             message?: string | null;
             request_id?: number | null;
+            followup_request_id?: number | null;
+            quality_state?: string | null;
+            quality_report?: {
+                [key: string]: unknown;
+            } | null;
+            approved_by_id?: number | null;
+            /** Format: date-time */
+            approved_at?: string | null;
+            /** Format: date-time */
+            approval_requested_at?: string | null;
             evidence?: {
                 [key: string]: unknown;
             } | null;
@@ -30139,11 +30191,22 @@ export interface components {
         CampaignStepNoID: {
             readonly campaign?: components["schemas"]["Campaign"];
             readonly request?: components["schemas"]["ObservationPlanRequest"];
+            readonly followup_request?: components["schemas"]["FollowupRequest"];
             campaign_id: number;
             key: string;
             state?: string;
             message?: string | null;
             request_id?: number | null;
+            followup_request_id?: number | null;
+            quality_state?: string | null;
+            quality_report?: {
+                [key: string]: unknown;
+            } | null;
+            approved_by_id?: number | null;
+            /** Format: date-time */
+            approved_at?: string | null;
+            /** Format: date-time */
+            approval_requested_at?: string | null;
             evidence?: {
                 [key: string]: unknown;
             } | null;
@@ -32406,6 +32469,12 @@ export interface components {
             target_name?: string | null;
             processed_fraction: number;
             processed_quadrants?: number[] | null;
+            /** @description Quick-look pipeline quality status (pass, warn, fail) */
+            quality_status?: string | null;
+            /** @description Structured quick-look quality flags and pipeline metadata */
+            quality_flags?: {
+                [key: string]: unknown;
+            } | null;
             /** @description Unique object identifier. */
             id?: number;
             /** @description Geometric estimate for rows without measured airmass. */
@@ -32452,6 +32521,12 @@ export interface components {
             target_name?: string | null;
             processed_fraction: number;
             processed_quadrants?: number[] | null;
+            /** @description Quick-look pipeline quality status (pass, warn, fail) */
+            quality_status?: string | null;
+            /** @description Structured quick-look quality flags and pipeline metadata */
+            quality_flags?: {
+                [key: string]: unknown;
+            } | null;
         };
         SingleExecutedObservationNoID: {
             /** @enum {string} */
@@ -52386,6 +52461,12 @@ export interface components {
             phase: string;
             /** Allocation Id */
             allocation_id: number;
+            /**
+             * Request Kind
+             * @default observation_plan
+             * @enum {string}
+             */
+            request_kind: "observation_plan" | "followup";
             /** Start Minute */
             start_minute: number;
             /** End Minute */
@@ -52400,6 +52481,16 @@ export interface components {
              */
             auto_send: boolean;
             /**
+             * Require Approval
+             * @default false
+             */
+            require_approval: boolean;
+            /**
+             * Approval Timeout Minutes
+             * @default null
+             */
+            approval_timeout_minutes: number | null;
+            /**
              * Counterpart
              * @default null
              * @enum {string|null}
@@ -52410,6 +52501,18 @@ export interface components {
              * @default false
              */
             check_observability: boolean;
+            /**
+             * Min Observed Fraction
+             * @default null
+             */
+            min_observed_fraction: number | null;
+            /**
+             * Require Quality Check
+             * @default false
+             */
+            require_quality_check: boolean;
+            /** Accepted Quality */
+            accepted_quality?: ("pass" | "warn")[];
             /**
              * Start After
              * @default null
@@ -52492,7 +52595,7 @@ export interface components {
              * Action
              * @enum {string}
              */
-            action: "approve" | "stop" | "confirm_execution" | "simulate_execution";
+            action: "approve" | "stop" | "confirm_execution" | "simulate_execution" | "approve_step" | "reject_step" | "send_step" | "record_quality";
             /**
              * Step
              * @default null
@@ -52506,6 +52609,19 @@ export interface components {
              * @enum {string}
              */
             outcome: "observed" | "failed";
+            /**
+             * Quality Status
+             * @default null
+             * @enum {string|null}
+             */
+            quality_status: "pass" | "warn" | "fail" | null;
+            /**
+             * Quality Flags
+             * @default null
+             */
+            quality_flags: {
+                [key: string]: unknown;
+            } | null;
         };
         /**
          * GcnAssociationRuleBody
@@ -54555,6 +54671,25 @@ export interface components {
              * @default null
              */
             queueName: string | null;
+        };
+        /** ObservationQualityInput */
+        ObservationQualityInput: {
+            /** Instrument Id */
+            instrument_id: number;
+            /** Observation Ids */
+            observation_ids: number[];
+            /**
+             * Quality Status
+             * @enum {string}
+             */
+            quality_status: "pass" | "warn" | "fail";
+            /**
+             * Quality Flags
+             * @default null
+             */
+            quality_flags: {
+                [key: string]: unknown;
+            } | null;
         };
         /**
          * ObservingRunBulkEditBody

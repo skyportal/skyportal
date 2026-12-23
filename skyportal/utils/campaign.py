@@ -16,11 +16,13 @@ from ..models import (
     CampaignStep,
     DBSession,
     ExecutedObservation,
+    FollowupRequest,
     GcnEvent,
     GcnEventObj,
     GcnNotice,
     Group,
     Localization,
+    Obj,
     ObservationPlanRequest,
     User,
 )
@@ -28,6 +30,8 @@ from .campaign_counterpart import broker_counterpart, fields_covering_counterpar
 from .campaign_rules import (
     TERMINAL_STEPS,
     CampaignStepInput,
+    step_dependency_outcome,
+    step_is_complete,
     waiting_step_state,
 )
 from .gw_campaign_trigger import NOTICE_TYPES, discover_gw_campaigns
@@ -39,6 +43,22 @@ DRY_RUN_SUBMITTED = "submitted to telescope queue (rehearsal)"
 DRY_RUN_REMOVED = "deleted from telescope queue (rehearsal)"
 SUBMITTED = {"submitted", "submitted to telescope queue", DRY_RUN_SUBMITTED}
 REMOVED = {"deleted", "deleted from telescope queue", DRY_RUN_REMOVED}
+FOLLOWUP_SUBMITTED_PREFIXES = (
+    "submitted",
+    "queued",
+    "running",
+    "in progress",
+    "pending:",
+)
+FOLLOWUP_REMOVED = {"deleted", "canceled", "cancelled", "withdrawn", DRY_RUN_REMOVED}
+FOLLOWUP_OBSERVED_PREFIXES = ("complete", "observed", "photometry committed")
+FOLLOWUP_FAILED_PREFIXES = (
+    "rejected",
+    "failed to submit",
+    "not observed",
+    "expired",
+    "window_expired",
+)
 MANAGE = "Manage observation plans"
 
 
@@ -63,7 +83,21 @@ def record_dry_run_action(step, request, kind, now):
     step.context = {**(step.context or {}), "rehearsal": rehearsal}
 
 
-def observation_evidence(session, request, observation_ids=None):
+def aggregate_quality_status(statuses):
+    if not statuses:
+        return None
+    if any(status == "fail" for status in statuses):
+        return "fail"
+    if any(status is None for status in statuses):
+        return "pending"
+    if any(status == "warn" for status in statuses):
+        return "warn"
+    return "pass"
+
+
+def observation_evidence(
+    session, request, observation_ids=None, min_observed_fraction=None
+):
     start = datetime.fromisoformat(request.payload["start_date"])
     end = datetime.fromisoformat(request.payload["end_date"])
     planned = {
@@ -90,6 +124,15 @@ def observation_evidence(session, request, observation_ids=None):
         )
         if session.scalar(named.limit(1)) is not None:
             query = named
+            if min_observed_fraction is not None:
+                covered = session.execute(
+                    query.with_only_columns(
+                        ExecutedObservation.instrument_field_id,
+                        ExecutedObservation.filt,
+                    ).distinct()
+                ).all()
+                if len(covered) / len(planned) < min_observed_fraction:
+                    return []
         else:
             query = query.where(ExecutedObservation.target_name.is_(None))
             covered = session.execute(
@@ -97,15 +140,63 @@ def observation_evidence(session, request, observation_ids=None):
                     ExecutedObservation.instrument_field_id, ExecutedObservation.filt
                 ).distinct()
             ).all()
-            if len(covered) < len(planned):
+            threshold = 1.0 if min_observed_fraction is None else min_observed_fraction
+            if len(covered) / len(planned) < threshold:
                 return []
     return [
         {
             "observation_id": exposure.observation_id,
             "field_id": exposure.instrument_field_id,
+            **(
+                {"quality_status": exposure.quality_status}
+                if getattr(exposure, "quality_status", None)
+                else {}
+            ),
         }
         for exposure in session.scalars(query.limit(100))
     ]
+
+
+def sync_step_quality(session, step_def, row):
+    if row.state != "observed":
+        return
+    report = getattr(row, "quality_report", None) or {}
+    if report.get("source") == "operator":
+        return
+    observations = (row.evidence or {}).get("observations") or []
+    if observations and session is not None and row.request is not None:
+        obs_ids = [item["observation_id"] for item in observations]
+        rows = session.scalars(
+            sa.select(ExecutedObservation).where(
+                ExecutedObservation.instrument_id
+                == row.request.allocation.instrument_id,
+                ExecutedObservation.observation_id.in_(obs_ids),
+            )
+        ).all()
+        if rows:
+            statuses = [obs.quality_status for obs in rows]
+            if any(status is not None for status in statuses):
+                quality = aggregate_quality_status(statuses)
+                row.quality_state = quality
+                row.quality_report = {
+                    "source": "facility",
+                    "status": quality,
+                    "flags": {
+                        str(obs.observation_id): obs.quality_flags
+                        for obs in rows
+                        if obs.quality_flags is not None
+                    },
+                }
+                return
+    elif observations:
+        statuses = [item.get("quality_status") for item in observations]
+        if any(status is not None for status in statuses):
+            quality = aggregate_quality_status(statuses)
+            row.quality_state = quality
+            row.quality_report = {"source": "facility", "status": quality}
+            return
+    if step_def.require_quality_check and getattr(row, "quality_state", None) is None:
+        row.quality_state = "pending"
 
 
 def plan_payload(step, start, end, queue):
@@ -115,6 +206,32 @@ def plan_payload(step, start, end, queue):
         "start_date": start.isoformat(sep=" ", timespec="seconds"),
         "end_date": end.isoformat(sep=" ", timespec="seconds"),
     }
+
+
+def followup_was_observed(status):
+    return status.startswith(FOLLOWUP_OBSERVED_PREFIXES) or status.endswith(
+        "posted as comment"
+    )
+
+
+def followup_payload(step, start, end, api, schema):
+    payload = dict(step.payload)
+    props = (schema or {}).get("properties") or {}
+    last_day = end + timedelta(days=1) - timedelta(microseconds=1)
+    for key, value, day in (
+        ("start_date", start, start),
+        ("end_date", end, last_day),
+    ):
+        if key not in props or key in payload:
+            continue
+        if props[key].get("format") == "date":
+            payload[key] = day.date().isoformat()
+        else:
+            sep = "T" if "T" in str(props[key].get("default")) else " "
+            payload[key] = value.isoformat(sep=sep, timespec="seconds")
+    if api.implements().get("prepare_payload"):
+        payload = api.prepare_payload(payload)
+    return payload
 
 
 def approved_operator(session, campaign):
@@ -140,6 +257,19 @@ def approved_operator(session, campaign):
     return operator
 
 
+def _step_window(campaign, row, step, now):
+    end = campaign.event.dateobs + timedelta(minutes=step.end_minute)
+    context = row.context or {}
+    start = now
+    window = (context.get("visibility") or context.get("across") or {}).get("window")
+    if window:
+        start = max(now, datetime.fromisoformat(window[0]))
+        end = min(end, datetime.fromisoformat(window[1]))
+        if end <= start:
+            raise ValueError("Observing window ended")
+    return start, end
+
+
 def create_step_request(session, campaign, row, step, operator, now):
     from ..handlers.api.observation_plan import build_observation_plan
 
@@ -151,15 +281,8 @@ def create_step_request(session, campaign, row, step, operator, now):
     )
     if allocation is None:
         raise ValueError("Allocation is no longer accessible in the campaign group")
-    end = campaign.event.dateobs + timedelta(minutes=step.end_minute)
+    start, end = _step_window(campaign, row, step, now)
     context = row.context or {}
-    start = now
-    window = (context.get("visibility") or context.get("across") or {}).get("window")
-    if window:
-        start = max(now, datetime.fromisoformat(window[0]))
-        end = min(end, datetime.fromisoformat(window[1]))
-        if end <= start:
-            raise ValueError("Observing window ended")
     payload = plan_payload(step, start, end, f"campaign-{campaign.id}-{step.key}")
     if "field_ids" in context:
         payload["field_ids"] = context["field_ids"]
@@ -177,17 +300,71 @@ def create_step_request(session, campaign, row, step, operator, now):
     row.state = "planning"
 
 
-def prepare_counterpart(session, campaign, row, step, now, allow_check):
-    counterpart = broker_counterpart(
-        session,
-        campaign.plan.definition.get(
-            "broker_filter_ids", campaign.plan.definition.get("boom_filter_ids")
-        ),
-        campaign.group_id,
-        campaign.event.dateobs,
-        campaign.localization_id,
-        confirmed=step.counterpart == "confirmed",
+def create_followup_step_request(session, campaign, row, step, operator, now, dry_run):
+    from ..handlers.api.followup_request import check_validity_ranges
+
+    allocation = session.scalar(
+        Allocation.select(operator).where(
+            Allocation.id == step.allocation_id,
+            Allocation.group_id == campaign.group_id,
+        )
     )
+    if allocation is None:
+        raise ValueError("Allocation is no longer accessible in the campaign group")
+    counterpart = (row.context or {}).get("counterpart")
+    if not counterpart:
+        raise ValueError("Follow-up step requires a counterpart target")
+    obj = session.get(Obj, counterpart["obj_id"])
+    if obj is None:
+        raise ValueError("Counterpart object is no longer available")
+    group = session.get(Group, campaign.group_id)
+    start, end = _step_window(campaign, row, step, now)
+    check_validity_ranges(allocation, start, end)
+    instrument = allocation.instrument
+    if not instrument.api_classname:
+        raise ValueError("Instrument has no remote API")
+    api = instrument.api_class
+    try:
+        schema = api.custom_json_schema(instrument, operator)
+    except AttributeError:
+        schema = api.form_json_schema
+    payload = followup_payload(step, start, end, api, schema)
+    followup_request = FollowupRequest(
+        obj_id=obj.id,
+        allocation_id=allocation.id,
+        requester_id=operator.id,
+        last_modified_by_id=operator.id,
+        payload=payload,
+        status="pending",
+        target_groups=[group] if group is not None else [],
+    )
+    session.add(followup_request)
+    session.flush()
+    row.followup_request = followup_request
+    if step.auto_send:
+        if dry_run:
+            record_dry_run_action(row, followup_request, "send", now)
+            return None
+        row.state = "sending"
+        return ("send_followup", row.id, followup_request.id)
+    row.state = "planned"
+    return None
+
+
+def prepare_counterpart(session, campaign, row, step, now, allow_check):
+    if row.approval_requested_at:
+        counterpart = row.context["counterpart"]
+    else:
+        counterpart = broker_counterpart(
+            session,
+            campaign.plan.definition.get(
+                "broker_filter_ids", campaign.plan.definition.get("boom_filter_ids")
+            ),
+            campaign.group_id,
+            campaign.event.dateobs,
+            campaign.localization_id,
+            confirmed=step.counterpart == "confirmed",
+        )
     if counterpart is None:
         row.message = "Waiting for a broker counterpart match"
         return False, None
@@ -196,18 +373,21 @@ def prepare_counterpart(session, campaign, row, step, now, allow_check):
     if allocation is None or allocation.group_id != campaign.group_id:
         row.state, row.message = "failed", "Campaign allocation is no longer available"
         return False, None
-    field_ids = fields_covering_counterpart(
-        session,
-        allocation.instrument_id,
-        counterpart["healpix"],
-        step.payload.get("field_ids"),
-    )
-    if not field_ids:
-        row.state, row.message = (
-            "failed",
-            "No allowed instrument field covers the counterpart",
+
+    field_ids = None
+    if step.request_kind == "observation_plan":
+        field_ids = fields_covering_counterpart(
+            session,
+            allocation.instrument_id,
+            counterpart["healpix"],
+            step.payload.get("field_ids"),
         )
-        return False, None
+        if not field_ids:
+            row.state, row.message = (
+                "failed",
+                "No allowed instrument field covers the counterpart",
+            )
+            return False, None
 
     context = row.context or {}
     previous = context.get("counterpart", {})
@@ -218,11 +398,14 @@ def prepare_counterpart(session, campaign, row, step, now, allow_check):
         == (counterpart["ra"], counterpart["dec"])
         else {}
     )
-    row.context = {
+    new_context = {
+        **context,
         "counterpart": counterpart,
-        "field_ids": field_ids,
         "visibility": check,
     }
+    if field_ids is not None:
+        new_context["field_ids"] = field_ids
+    row.context = new_context
     if not step.check_observability:
         row.message = None
         return True, None
@@ -307,11 +490,79 @@ def finish_visibility_check(session, row_id, params, window, failed):
         row.message = None
 
 
+def _sync_step_execution(session, step_def, row):
+    followup_req = getattr(row, "followup_request", None)
+    if row.state == "observed":
+        sync_step_quality(session, step_def, row)
+        return
+    if row.state in TERMINAL_STEPS - {"expired"}:
+        return
+    if followup_req is not None:
+        status = (followup_req.status or "").strip().lower()
+        if status in FOLLOWUP_REMOVED:
+            row.state = "canceled"
+        elif followup_was_observed(status):
+            row.state = "observed"
+            row.evidence = {
+                "followup_request_id": followup_req.id,
+                "status": followup_req.status,
+                "source": "facility",
+            }
+            sync_step_quality(session, step_def, row)
+        elif status.startswith(FOLLOWUP_FAILED_PREFIXES):
+            row.state = "failed"
+            row.message = followup_req.status
+        elif status.startswith(FOLLOWUP_SUBMITTED_PREFIXES) and row.state not in {
+            "canceling",
+            "review_cancel",
+            "expired",
+        }:
+            row.state = "queued"
+        return
+
+    if row.request is None:
+        return
+    status = row.request.status
+    if status in REMOVED:
+        row.state = "canceled"
+    elif status in SUBMITTED or row.state in {
+        "queued",
+        "canceling",
+        "review_cancel",
+    }:
+        evidence = (
+            observation_evidence(
+                session,
+                row.request,
+                min_observed_fraction=step_def.min_observed_fraction,
+            )
+            if step_def.min_observed_fraction is not None
+            else observation_evidence(session, row.request)
+        )
+        if evidence:
+            row.state = "observed"
+            row.evidence = {"observations": evidence, "source": "facility"}
+            sync_step_quality(session, step_def, row)
+        elif status in SUBMITTED and row.state not in {
+            "canceling",
+            "review_cancel",
+            "expired",
+        }:
+            row.state = "queued"
+    elif status == "failed to process" or (
+        status == "complete"
+        and not any(plan.planned_observations for plan in row.request.observation_plans)
+    ):
+        row.state = "failed"
+        row.message = "Planner failed or produced no exposures"
+
+
 def advance_campaign(session, campaign, now):
     settings = [
         CampaignStepInput.model_validate(step)
         for step in campaign.plan.definition["steps"]
     ]
+    settings_by_key = {step.key: step for step in settings}
     minute = (now - campaign.event.dateobs).total_seconds() / 60
     if campaign.event.retracted or campaign.localization_id is None:
         campaign.stop_reason = (
@@ -332,44 +583,27 @@ def advance_campaign(session, campaign, now):
 
     steps = {row.key: row for row in campaign.steps}
     for row in steps.values():
-        if row.state in TERMINAL_STEPS - {"expired"} or row.request is None:
-            continue
-        status = row.request.status
-        if status in REMOVED:
-            row.state = "canceled"
-        elif status in SUBMITTED or row.state in {
-            "queued",
-            "canceling",
-            "review_cancel",
-        }:
-            evidence = observation_evidence(session, row.request)
-            if evidence:
-                row.state = "observed"
-                row.evidence = {"observations": evidence, "source": "facility"}
-            elif status in SUBMITTED and row.state not in {
-                "canceling",
-                "review_cancel",
-                "expired",
-            }:
-                row.state = "queued"
-        elif status == "failed to process" or (
-            status == "complete"
-            and not any(
-                plan.planned_observations for plan in row.request.observation_plans
-            )
-        ):
-            row.state = "failed"
-            row.message = "Planner failed or produced no exposures"
+        _sync_step_execution(session, settings_by_key[row.key], row)
 
     dry_run = is_dry_run(campaign)
     action = None
     for step in settings:
+        outcomes = {
+            s.key: step_dependency_outcome(
+                s, steps[s.key].state, getattr(steps[s.key], "quality_state", None)
+            )
+            for s in settings
+        }
         row = steps[step.key]
         if row.state in TERMINAL_STEPS:
             continue
         request = row.request
+        followup_req = getattr(row, "followup_request", None)
+        linked_request = followup_req if step.request_kind == "followup" else request
         counterpart = (
-            (row.context or {}).get("counterpart") if request is not None else None
+            (row.context or {}).get("counterpart")
+            if linked_request is not None or row.approval_requested_at
+            else None
         )
         withdrawn = False
         if counterpart:
@@ -380,7 +614,12 @@ def advance_campaign(session, campaign, now):
                 else {"pending", "confirmed"}
             )
             withdrawn = match is None or match.status not in allowed
-            if withdrawn:
+            if withdrawn and row.state in {"waiting", "awaiting_approval"}:
+                withdrawn = False
+                row.state, row.message, row.context = "waiting", None, None
+                row.approval_requested_at = row.approved_at = None
+                row.approved_by_id = None
+            elif withdrawn:
                 row.message = (
                     "Counterpart association no longer meets the campaign rule"
                 )
@@ -389,9 +628,9 @@ def advance_campaign(session, campaign, now):
             or campaign.stopped_at
             or (
                 step.cancel_if_observed
-                and steps[step.cancel_if_observed].state == "observed"
+                and outcomes[step.cancel_if_observed] == "satisfied"
             )
-            or (step.fallback_for and steps[step.fallback_for].state == "observed")
+            or (step.fallback_for and outcomes[step.fallback_for] == "satisfied")
         )
         if row.state in {"sending", "canceling"} and now - row.modified > timedelta(
             minutes=2
@@ -400,35 +639,66 @@ def advance_campaign(session, campaign, now):
             row.message = "Verify request status with the facility"
         if row.state in {"sending", "canceling", "review_send", "review_cancel"}:
             continue
-        if request is not None and row.state == "queued":
+        if linked_request is not None and row.state == "queued":
             if stop_step:
                 if dry_run:
-                    record_dry_run_action(row, request, "cancel", now)
+                    record_dry_run_action(row, linked_request, "cancel", now)
                 elif action is None:
-                    api = (
-                        request.instrument.api_class_obsplan
-                        if request.instrument.api_classname_obsplan
-                        else None
-                    )
-                    if api is None or not api.implements().get("remove"):
-                        row.state = "review_cancel"
-                        row.message = "Facility queue requires manual cancellation"
+                    if step.request_kind == "followup":
+                        inst = linked_request.allocation.instrument
+                        api = inst.api_class if inst.api_classname else None
+                        if api is None or not api.implements().get("delete"):
+                            row.state = "review_cancel"
+                            row.message = "Facility queue requires manual cancellation"
+                        else:
+                            row.state = "canceling"
+                            action = ("cancel_followup", row.id, linked_request.id)
                     else:
-                        row.state = "canceling"
-                        action = ("cancel", row.id, request.id)
+                        api = (
+                            linked_request.instrument.api_class_obsplan
+                            if linked_request.instrument.api_classname_obsplan
+                            else None
+                        )
+                        if api is None or not api.implements().get("remove"):
+                            row.state = "review_cancel"
+                            row.message = "Facility queue requires manual cancellation"
+                        else:
+                            row.state = "canceling"
+                            action = ("cancel", row.id, linked_request.id)
             elif minute >= step.end_minute:
                 row.state = "expired"
             continue
         if stop_step or minute >= step.end_minute:
             row.state = "canceled" if stop_step else "expired"
             continue
-        if request is None and row.state != "waiting":
+        if linked_request is None and row.state not in {"waiting", "awaiting_approval"}:
             row.state = "failed"
-            row.message = "Observation plan request was removed"
+            row.message = (
+                "Follow-up request was removed"
+                if step.request_kind == "followup"
+                else "Observation plan request was removed"
+            )
             continue
-        if request is None:
+        if linked_request is None:
+            if row.state == "awaiting_approval":
+                if getattr(row, "approved_at", None) is None:
+                    requested_at = getattr(row, "approval_requested_at", None)
+                    if (
+                        step.approval_timeout_minutes is not None
+                        and requested_at is not None
+                        and now - requested_at
+                        >= timedelta(minutes=step.approval_timeout_minutes)
+                    ):
+                        row.state = "expired"
+                        row.message = "Trigger advocate approval timed out"
+                    continue
+                row.state = "waiting"
+                row.message = None
             state = waiting_step_state(
-                step, {key: other.state for key, other in steps.items()}, minute
+                step,
+                {key: other.state for key, other in steps.items()},
+                minute,
+                outcomes=outcomes,
             )
             if state == "ready":
                 if step.counterpart:
@@ -439,9 +709,27 @@ def advance_campaign(session, campaign, now):
                         action = check_action
                     if not ready:
                         continue
+                if step.require_approval and getattr(row, "approved_at", None) is None:
+                    row.state = "awaiting_approval"
+                    row.approval_requested_at = (
+                        getattr(row, "approval_requested_at", None) or now
+                    )
+                    row.message = "Waiting for trigger advocate approval"
+                    continue
                 try:
                     with session.begin_nested():
-                        create_step_request(session, campaign, row, step, operator, now)
+                        if step.request_kind == "followup":
+                            if step.auto_send and not dry_run and action is not None:
+                                continue
+                            dispatch = create_followup_step_request(
+                                session, campaign, row, step, operator, now, dry_run
+                            )
+                            if dispatch is not None:
+                                action = dispatch
+                        else:
+                            create_step_request(
+                                session, campaign, row, step, operator, now
+                            )
                 except (
                     AttributeError,
                     ValueError,
@@ -450,12 +738,23 @@ def advance_campaign(session, campaign, now):
                     PlanValidationError,
                 ) as exc:
                     row.state = "failed"
-                    row.message = "Observation plan could not be created"
+                    row.message = (
+                        "Follow-up request could not be created"
+                        if step.request_kind == "followup"
+                        else "Observation plan could not be created"
+                    )
                     log(
                         f"Campaign {campaign.id} step {row.key} could not be created: {type(exc).__name__}"
                     )
             else:
                 row.state = state
+        elif step.request_kind == "followup":
+            if (row.context or {}).get("send_requested"):
+                if dry_run:
+                    record_dry_run_action(row, followup_req, "send", now)
+                elif action is None:
+                    row.state, row.message = "sending", None
+                    action = ("send_followup", row.id, followup_req.id)
         elif request.status == "complete":
             row.state = "planned"
             if step.auto_send:
@@ -465,7 +764,12 @@ def advance_campaign(session, campaign, now):
                     row.state = "sending"
                     action = ("send", row.id, request.id)
 
-    if all(row.state in TERMINAL_STEPS for row in steps.values()):
+    if all(
+        step_is_complete(
+            s, steps[s.key].state, getattr(steps[s.key], "quality_state", None), minute
+        )
+        for s in settings
+    ):
         campaign.state = "stopped" if campaign.stopped_at else "closed"
     return action
 
@@ -480,7 +784,7 @@ async def perform_facility_action(action, request_id):
             )
             if isinstance(result, Exception):
                 raise result
-        else:
+        elif action == "cancel":
             request = await session.scalar(
                 sa.select(ObservationPlanRequest)
                 .where(ObservationPlanRequest.id == request_id)
@@ -492,6 +796,34 @@ async def perform_facility_action(action, request_id):
             )
             if request is not None and request.status in SUBMITTED:
                 await request.instrument.api_class_obsplan.remove(request)
+                await session.commit()
+        elif action == "send_followup":
+            request = await session.scalar(
+                sa.select(FollowupRequest)
+                .where(FollowupRequest.id == request_id)
+                .options(
+                    selectinload(FollowupRequest.allocation).selectinload(
+                        Allocation.instrument
+                    ),
+                    selectinload(FollowupRequest.obj),
+                )
+            )
+            if request is not None:
+                await request.allocation.instrument.api_class.submit(request, session)
+                await session.commit()
+        elif action == "cancel_followup":
+            request = await session.scalar(
+                sa.select(FollowupRequest)
+                .where(FollowupRequest.id == request_id)
+                .options(
+                    selectinload(FollowupRequest.allocation).selectinload(
+                        Allocation.instrument
+                    ),
+                    selectinload(FollowupRequest.obj),
+                )
+            )
+            if request is not None:
+                await request.allocation.instrument.api_class.delete(request, session)
                 await session.commit()
 
 
@@ -572,19 +904,36 @@ def run_campaigns(runner):
                         .with_for_update()
                     )
                     row = session.get(CampaignStep, row_id)
-                    expected = "sending" if kind == "send" else "canceling"
+                    is_send = kind in {"send", "send_followup"}
+                    expected = "sending" if is_send else "canceling"
                     if row is None or row.state != expected:
                         continue
-                    status = row.request.status if row.request else None
-                    if kind == "send" and status in SUBMITTED:
-                        row.state = "queued"
-                    elif kind == "cancel" and (
-                        status in REMOVED or row.request is None
-                    ):
-                        row.state = "canceled"
+                    if kind in {"send_followup", "cancel_followup"}:
+                        fstatus = (
+                            (row.followup_request.status or "").strip().lower()
+                            if row.followup_request
+                            else ""
+                        )
+                        if is_send and fstatus.startswith(FOLLOWUP_SUBMITTED_PREFIXES):
+                            row.state = "queued"
+                        elif is_send and followup_was_observed(fstatus):
+                            row.state = "observed"
+                        elif not is_send and (
+                            fstatus in FOLLOWUP_REMOVED or row.followup_request is None
+                        ):
+                            row.state = "canceled"
+                        else:
+                            row.state = "review_send" if is_send else "review_cancel"
+                            row.message = "Verify request status with the facility"
                     else:
-                        row.state = f"review_{kind}"
-                        row.message = "Verify request status with the facility"
+                        status = row.request.status if row.request else None
+                        if is_send and status in SUBMITTED:
+                            row.state = "queued"
+                        elif not is_send and (status in REMOVED or row.request is None):
+                            row.state = "canceled"
+                        else:
+                            row.state = "review_send" if is_send else "review_cancel"
+                            row.message = "Verify request status with the facility"
                     session.commit()
         except Exception as exc:  # noqa: BLE001
             log(f"Could not advance campaign {campaign_id}: {type(exc).__name__}")
