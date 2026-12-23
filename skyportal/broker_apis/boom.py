@@ -1291,7 +1291,7 @@ class BOOMBROKER(BrokerAPI):
                 },
             )
             if not visible:
-                raise ValueError(f"No accessible alert with candid {alert_id}")
+                raise PermissionError("Your streams do not include this alert.")
 
         # Reached only once the scope check above has passed, so the cache
         # serves nobody the images they were just denied.
@@ -1303,12 +1303,17 @@ class BOOMBROKER(BrokerAPI):
             except Exception:
                 log(f"unreadable cutout cache entry for {key}, refetching")
 
-        cutouts = _request(
-            broker,
-            "GET",
-            f"surveys/{survey}/cutouts",
-            params={"candid": alert_id},
-        )
+        try:
+            cutouts = _request(
+                broker,
+                "GET",
+                f"surveys/{survey}/cutouts",
+                params={"candid": alert_id},
+            )
+        except requests.HTTPError as e:
+            if e.response is not None and e.response.status_code == 404:
+                return None
+            raise
         if cutouts:
             cutouts_cache[key] = dict_to_bytes({"cutouts": cutouts})
         return cutouts
