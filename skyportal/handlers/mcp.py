@@ -3332,7 +3332,7 @@ MAX_PROBED_NIGHTS = 31
             "array",
             "The aggregation pipeline to run, as a list of stages with at least "
             "one $match. It runs on each alert alone: $group, $unwind and "
-            "$lookup are rejected.",
+            "$lookup are rejected, and so is a $project that excludes _id.",
             items={"type": "object"},
         ),
         "sort_by": _prop(
@@ -3375,7 +3375,8 @@ MAX_PROBED_NIGHTS = 31
             "GCN event whose credible region bounds the search, e.g. "
             "2026-09-25T04:20:00. A counterpart filter is a set of cuts and a "
             "patch of sky; without this the cuts run against the whole stream "
-            "and the preview does not match what the filter does.",
+            "and the preview does not match what the filter does. The region is "
+            "that of the event's newest localization, named in event_region.",
         ),
         "credible_level": _prop(
             "integer", "Percentage of the event's credible region (default 90)."
