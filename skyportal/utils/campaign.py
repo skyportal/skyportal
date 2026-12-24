@@ -22,6 +22,7 @@ from ..models import (
     GcnEventObj,
     GcnNotice,
     Group,
+    InstrumentField,
     Localization,
     Obj,
     ObservationPlanRequest,
@@ -330,6 +331,39 @@ def _step_window(campaign, row, step, now):
     return start, end
 
 
+def unobserved_field_ids_for_step(session, campaign, allocation, step):
+    """Return (remaining_field_ids, observed_count) excluding fields observed since T0."""
+    observed = set(
+        session.scalars(
+            sa.select(InstrumentField.field_id)
+            .join(
+                ExecutedObservation,
+                ExecutedObservation.instrument_field_id == InstrumentField.id,
+            )
+            .where(
+                ExecutedObservation.instrument_id == allocation.instrument_id,
+                ExecutedObservation.obstime >= campaign.event.dateobs,
+            )
+            .distinct()
+        ).all()
+    )
+    if not observed:
+        return None, 0
+    explicit = step.payload.get("field_ids")
+    if explicit:
+        candidates = [int(f) for f in explicit]
+    else:
+        candidates = list(
+            session.scalars(
+                sa.select(InstrumentField.field_id)
+                .where(InstrumentField.instrument_id == allocation.instrument_id)
+                .distinct()
+            ).all()
+        )
+    remaining = sorted(set(candidates) - observed)
+    return remaining, len(observed)
+
+
 def create_step_request(session, campaign, row, step, operator, now):
     from ..handlers.api.observation_plan import build_observation_plan
 
@@ -342,10 +376,28 @@ def create_step_request(session, campaign, row, step, operator, now):
     if allocation is None:
         raise ValueError("Allocation is no longer accessible in the campaign group")
     start, end = _step_window(campaign, row, step, now)
-    context = row.context or {}
-    payload = plan_payload(step, start, end, f"campaign-{campaign.id}-{step.key}")
+    context = dict(row.context or {})
+    adapted_loc = context.get("adapted_localization_id")
+    queue_suffix = f"-loc{adapted_loc}" if adapted_loc is not None else ""
+    payload = plan_payload(
+        step, start, end, f"campaign-{campaign.id}-{step.key}{queue_suffix}"
+    )
     if "field_ids" in context:
         payload["field_ids"] = context["field_ids"]
+    elif context.get("exclude_observed_since_t0"):
+        remaining, n_obs = unobserved_field_ids_for_step(
+            session, campaign, allocation, step
+        )
+        if n_obs > 0 and remaining:
+            payload["field_ids"] = remaining
+            context["skipped_observed_fields"] = n_obs
+            row.context = context
+        elif n_obs > 0 and remaining == []:
+            row.state = "observed"
+            row.message = (
+                f"All candidate fields already observed ({n_obs} fields since T0)"
+            )
+            return
     request = build_observation_plan(
         {
             "gcnevent_id": campaign.event_id,
@@ -1016,6 +1068,14 @@ def advance_campaign(session, campaign, now):
         if row.state in {"sending", "canceling", "review_send", "review_cancel"}:
             continue
         if linked_request is not None and row.state == "queued":
+            skymap_updated = (
+                step.adapt_on_skymap_update
+                and step.request_kind == "observation_plan"
+                and not stop_step
+                and minute < step.end_minute
+                and campaign.localization_id is not None
+                and linked_request.localization_id != campaign.localization_id
+            )
             if stop_step:
                 if dry_run:
                     record_dry_run_action(row, linked_request, "cancel", now)
@@ -1041,6 +1101,37 @@ def advance_campaign(session, campaign, now):
                         else:
                             row.state = "canceling"
                             action = ("cancel", row.id, linked_request.id)
+            elif skymap_updated:
+                if dry_run:
+                    linked_request.status = DRY_RUN_REMOVED
+                    prev = list((row.context or {}).get("previous_request_ids") or [])
+                    if linked_request.id not in prev:
+                        prev.append(linked_request.id)
+                    row.context = {
+                        **(row.context or {}),
+                        "previous_request_ids": prev,
+                        "exclude_observed_since_t0": True,
+                        "adapted_localization_id": campaign.localization_id,
+                    }
+                    row.request = None
+                    row.state = "waiting"
+                    row.message = "Adapting plan to updated skymap (skipping already-observed fields)"
+                elif action is None:
+                    api = (
+                        linked_request.instrument.api_class_obsplan
+                        if linked_request.instrument.api_classname_obsplan
+                        else None
+                    )
+                    if api is not None and api.implements().get("remove"):
+                        row.context = {
+                            **(row.context or {}),
+                            "replan_for_localization_id": campaign.localization_id,
+                        }
+                        row.state = "canceling"
+                        row.message = (
+                            "Canceling previous queue to adapt to updated skymap"
+                        )
+                        action = ("cancel", row.id, linked_request.id)
             elif minute >= step.end_minute:
                 row.state = "expired"
             elif step.request_kind == "followup" and not dry_run and action is None:
@@ -1148,13 +1239,33 @@ def advance_campaign(session, campaign, now):
                     row.state, row.message = "sending", None
                     action = ("send_followup", row.id, followup_req.id)
         elif request.status == "complete":
-            row.state = "planned"
-            if step.auto_send:
-                if dry_run:
-                    record_dry_run_action(row, request, "send", now)
-                elif action is None:
-                    row.state = "sending"
-                    action = ("send", row.id, request.id)
+            if (
+                step.adapt_on_skymap_update
+                and campaign.localization_id is not None
+                and request.localization_id != campaign.localization_id
+            ):
+                prev = list((row.context or {}).get("previous_request_ids") or [])
+                if request.id not in prev:
+                    prev.append(request.id)
+                row.context = {
+                    **(row.context or {}),
+                    "previous_request_ids": prev,
+                    "exclude_observed_since_t0": True,
+                    "adapted_localization_id": campaign.localization_id,
+                }
+                row.request = None
+                row.state = "waiting"
+                row.message = (
+                    "Re-planning on updated skymap (skipping already-observed fields)"
+                )
+            else:
+                row.state = "planned"
+                if step.auto_send:
+                    if dry_run:
+                        record_dry_run_action(row, request, "send", now)
+                    elif action is None:
+                        row.state = "sending"
+                        action = ("send", row.id, request.id)
 
     if all(
         step_is_complete(
@@ -1423,7 +1534,37 @@ def run_campaigns(runner):
                         if is_send and status in SUBMITTED:
                             row.state = "queued"
                         elif not is_send and (status in REMOVED or row.request is None):
-                            row.state = "canceled"
+                            replan_loc = (row.context or {}).get(
+                                "replan_for_localization_id"
+                            )
+                            camp = session.get(Campaign, campaign_id)
+                            if (
+                                replan_loc is not None
+                                and camp is not None
+                                and not camp.stopped_at
+                            ):
+                                prev = list(
+                                    (row.context or {}).get("previous_request_ids")
+                                    or []
+                                )
+                                if (
+                                    row.request_id is not None
+                                    and row.request_id not in prev
+                                ):
+                                    prev.append(row.request_id)
+                                ctx = {
+                                    **(row.context or {}),
+                                    "previous_request_ids": prev,
+                                    "exclude_observed_since_t0": True,
+                                    "adapted_localization_id": replan_loc,
+                                }
+                                ctx.pop("replan_for_localization_id", None)
+                                row.context = ctx
+                                row.request_id = None
+                                row.state = "waiting"
+                                row.message = "Adapting plan to updated skymap (skipping already-observed fields)"
+                            else:
+                                row.state = "canceled"
                         else:
                             row.state = "review_send" if is_send else "review_cancel"
                             row.message = "Verify request status with the facility"

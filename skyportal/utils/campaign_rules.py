@@ -6,15 +6,37 @@ from urllib.parse import urlparse
 
 from pydantic import AliasChoices, BaseModel, ConfigDict, Field, model_validator
 
-GW_PHASES = {"prompt": (0, 60), "search": (60, 1440), "characterization": (1440, 20160)}
+GW_PHASES = {
+    "prompt": (0, 60),
+    "search": (60, 1440),
+    "characterization": (1440, 20160),
+    "monitoring": (1440, 86400),
+}
 NEUTRINO_PHASES = {
     "prompt": (0, 1440),
     "search": (0, 14400),
+    "early_followup": (0, 4320),
+    "characterization": (0, 43200),
+    "monitoring": (0, 43200),
+}
+GRB_PHASES = {
+    "prompt": (0, 1440),
+    "search": (0, 2880),
+    "early_followup": (0, 4320),
+    "characterization": (0, 10080),
+    "monitoring": (0, 43200),
+    "late_time": (0, 262800),
+}
+GALACTIC_SN_PHASES = {
+    "prompt": (0, 1440),
+    "search": (0, 4320),
     "characterization": (0, 43200),
 }
 PHASES_BY_TRIGGER = {
     "gw": GW_PHASES,
     "neutrino": NEUTRINO_PHASES,
+    "grb": GRB_PHASES,
+    "galactic_sn": GALACTIC_SN_PHASES,
 }
 DOI_PATTERN = re.compile(r"^10\.\d{4,9}/\S+$")
 MAX_QUICKLOOK_BYTES = 10 * 1024 * 1024
@@ -58,16 +80,26 @@ class ChirpMassRange(CampaignInput):
 
 
 class GwTriggerCriteria(CampaignInput):
+    area_metric: Literal["full_90", "observable_90", "full_50", "observable_50"] = (
+        "full_90"
+    )
     min_area_deg2: float | None = Field(default=None, ge=0, allow_inf_nan=False)
     max_area_deg2: float = Field(default=300, gt=0, allow_inf_nan=False)
+    min_observable_probability: float | None = Field(default=None, gt=0, le=1)
     max_distance_mpc: float | None = Field(default=300, gt=0, allow_inf_nan=False)
     min_has_ns: float | None = Field(default=0.5, ge=0, le=1)
     max_has_ns: float | None = Field(default=None, ge=0, le=1)
     max_far_hz: float | None = Field(default=None, gt=0, allow_inf_nan=False)
     min_bns_nsbh_prob: float | None = Field(default=None, ge=0, le=1)
     min_has_remnant: float | None = Field(default=None, ge=0, le=1)
+    min_has_ssm: float | None = Field(default=None, ge=0, le=1)
+    min_has_mass_gap: float | None = Field(default=None, ge=0, le=1)
+    max_nsbh_prob: float | None = Field(default=None, ge=0, le=1)
     min_galactic_latitude_deg: float | None = Field(default=None, ge=0, le=90)
     chirp_mass_solar: ChirpMassRange | None = None
+    notice_stage: list[Literal["early_warning", "preliminary", "initial", "update"]] = (
+        Field(default_factory=list)
+    )
     require_grb: bool = False
     require_broker_match: bool = Field(
         default=False,
@@ -96,6 +128,27 @@ class CampaignPlanSubscriptionInput(CampaignInput):
     notify_on: NotificationOutcome = "pass"
 
 
+class DurationRange(CampaignInput):
+    min: float | None = Field(default=None, ge=0, allow_inf_nan=False)
+    max: float | None = Field(default=None, gt=0, allow_inf_nan=False)
+
+    @model_validator(mode="after")
+    def validate_bounds(self):
+        if self.min is not None and self.max is not None and self.min >= self.max:
+            raise ValueError("duration_t90_sec.min must be less than max")
+        return self
+
+
+class MultiMessengerCoincidenceCriteria(CampaignInput):
+    required: bool = False
+    partner_messengers: list[str] = Field(default_factory=list)
+    max_dt_seconds: float | None = Field(default=None, gt=0, allow_inf_nan=False)
+    require_spatial_overlap: bool = True
+    min_overlap_sigma: float | None = Field(default=None, gt=0, allow_inf_nan=False)
+    max_joint_far_hz: float | None = Field(default=None, gt=0, allow_inf_nan=False)
+    exclude_if_arcmin_localized: bool = False
+
+
 class NeutrinoTriggerCriteria(CampaignInput):
     min_p_astro: float = Field(default=0.4, ge=0, le=1)
     p_astro_metric: Literal["p_astro", "signalness"] = "p_astro"
@@ -108,6 +161,49 @@ class NeutrinoTriggerCriteria(CampaignInput):
     )
     alert_streams: list[str] = Field(default_factory=list)
     exclude_data_quality_issues: bool = True
+    require_not_retracted: bool = True
+    multi_messenger_coincidence: MultiMessengerCoincidenceCriteria | None = None
+
+
+class GrbTriggerCriteria(CampaignInput):
+    area_metric: Literal["full_90", "observable_90", "full_50", "observable_50"] = (
+        "full_50"
+    )
+    min_area_deg2: float | None = Field(default=None, ge=0, allow_inf_nan=False)
+    max_area_deg2: float | None = Field(default=None, gt=0, allow_inf_nan=False)
+    min_observable_probability: float | None = Field(default=None, gt=0, le=1)
+    min_galactic_latitude_deg: float | None = Field(default=None, ge=0, le=90)
+    max_airmass: float | None = Field(default=None, ge=1.0, le=5.0)
+    max_moon_illumination: float | None = Field(default=None, ge=0, le=1)
+    max_extinction_av_mag: float | None = Field(default=None, gt=0, allow_inf_nan=False)
+    max_redshift: float | None = Field(default=None, gt=0, allow_inf_nan=False)
+    observable_within_hours: float | None = Field(
+        default=None, gt=0, allow_inf_nan=False
+    )
+    duration_t90_sec: DurationRange | None = None
+    min_ep_z_mev: float | None = Field(default=None, gt=0, allow_inf_nan=False)
+    min_ml_merger_probability: float | None = Field(default=None, ge=0, le=1)
+    require_high_polarization_flag: bool = False
+    require_repeated_flaring: bool = False
+    min_cluster_overlap_fraction: float | None = Field(default=None, gt=0, le=1)
+    min_local_galaxy_overlap_fraction: float | None = Field(default=None, gt=0, le=1)
+    multi_messenger_coincidence: MultiMessengerCoincidenceCriteria | None = None
+    require_not_retracted: bool = True
+
+    @model_validator(mode="after")
+    def validate_ranges(self):
+        if (
+            self.min_area_deg2 is not None
+            and self.max_area_deg2 is not None
+            and self.min_area_deg2 >= self.max_area_deg2
+        ):
+            raise ValueError("min_area_deg2 must be less than max_area_deg2")
+        return self
+
+
+class GalacticSnTriggerCriteria(CampaignInput):
+    max_galactic_latitude_deg: float | None = Field(default=None, ge=0, le=90)
+    max_airmass: float | None = Field(default=2.5, ge=1.0, le=5.0)
     require_not_retracted: bool = True
 
 
@@ -128,6 +224,7 @@ class CampaignStepInput(CampaignInput):
         "most_recent"
     )
     cancel_on_confirmed_counterpart: bool = False
+    adapt_on_skymap_update: bool = False
     check_observability: bool = Field(
         default=False,
         validation_alias=AliasChoices("check_observability", "across_visibility"),
@@ -175,6 +272,10 @@ class CampaignStepInput(CampaignInput):
             raise ValueError(
                 "max_candidates > 1 requires a candidate or saved-source follow-up step"
             )
+        if self.adapt_on_skymap_update and self.request_kind != "observation_plan":
+            raise ValueError(
+                "adapt_on_skymap_update applies only to observation_plan steps"
+            )
         if self.start_after and self.fallback_for:
             raise ValueError("Use either start_after or fallback_for")
         return self
@@ -184,13 +285,16 @@ class CampaignPlanInput(CampaignInput):
     group_id: int = Field(gt=0)
     plan_key: str = Field(default="default", pattern=r"^[a-z0-9][a-z0-9_-]{0,63}$")
     enabled: bool = True
-    trigger_type: Literal["gw", "neutrino"] = "gw"
+    trigger_type: Literal["gw", "neutrino", "grb", "galactic_sn"] = "gw"
     mode: Literal["production", "rehearsal"] = "production"
     dry_run: bool | None = None
     auto_publish: bool = False
-    criteria: GwTriggerCriteria | NeutrinoTriggerCriteria = Field(
-        default_factory=GwTriggerCriteria
-    )
+    criteria: (
+        GwTriggerCriteria
+        | NeutrinoTriggerCriteria
+        | GrbTriggerCriteria
+        | GalacticSnTriggerCriteria
+    ) = Field(default_factory=GwTriggerCriteria)
     broker_filter_ids: list[Annotated[int, Field(gt=0)]] = Field(
         default_factory=list,
         max_length=30,
@@ -205,31 +309,35 @@ class CampaignPlanInput(CampaignInput):
             return data
         trigger_type = data.get("trigger_type", "gw")
         raw_criteria = data.get("criteria")
-        if trigger_type == "neutrino":
+        criteria_cls_map = {
+            "gw": GwTriggerCriteria,
+            "neutrino": NeutrinoTriggerCriteria,
+            "grb": GrbTriggerCriteria,
+            "galactic_sn": GalacticSnTriggerCriteria,
+        }
+        criteria_cls = criteria_cls_map.get(trigger_type)
+        if criteria_cls is not None:
             if raw_criteria is None:
-                return {**data, "criteria": NeutrinoTriggerCriteria()}
+                return {**data, "criteria": criteria_cls()}
             if isinstance(raw_criteria, dict):
                 return {
                     **data,
-                    "criteria": NeutrinoTriggerCriteria.model_validate(raw_criteria),
+                    "criteria": criteria_cls.model_validate(raw_criteria),
                 }
-        elif trigger_type == "gw" and isinstance(raw_criteria, dict):
-            return {
-                **data,
-                "criteria": GwTriggerCriteria.model_validate(raw_criteria),
-            }
         return data
 
     @model_validator(mode="after")
     def validate_steps(self):
-        if self.trigger_type == "gw" and not isinstance(
-            self.criteria, GwTriggerCriteria
-        ):
-            raise ValueError("GW plans require GwTriggerCriteria")
-        if self.trigger_type == "neutrino" and not isinstance(
-            self.criteria, NeutrinoTriggerCriteria
-        ):
-            raise ValueError("Neutrino plans require NeutrinoTriggerCriteria")
+        expected_cls = {
+            "gw": GwTriggerCriteria,
+            "neutrino": NeutrinoTriggerCriteria,
+            "grb": GrbTriggerCriteria,
+            "galactic_sn": GalacticSnTriggerCriteria,
+        }[self.trigger_type]
+        if not isinstance(self.criteria, expected_cls):
+            raise ValueError(
+                f"{self.trigger_type} plans require {expected_cls.__name__}"
+            )
         if self.mode == "production":
             if self.dry_run is True:
                 raise ValueError("Production plans cannot enable dry_run")
@@ -361,8 +469,13 @@ def evaluate_gw_trigger(
     far_hz=None,
     bns_nsbh_prob=None,
     has_remnant=None,
+    has_ssm=None,
+    has_mass_gap=None,
+    nsbh_prob=None,
     galactic_latitude_deg=None,
     chirp_mass_prob=None,
+    observable_probability=None,
+    notice_stage=None,
 ):
     """Evaluate GW trigger criteria, returning (passed, failed_reasons)."""
     (
@@ -372,7 +485,11 @@ def evaluate_gw_trigger(
         far_hz,
         bns_nsbh_prob,
         has_remnant,
+        has_ssm,
+        has_mass_gap,
+        nsbh_prob,
         galactic_latitude_deg,
+        observable_probability,
     ) = map(
         finite_number,
         (
@@ -382,16 +499,36 @@ def evaluate_gw_trigger(
             far_hz,
             bns_nsbh_prob,
             has_remnant,
+            has_ssm,
+            has_mass_gap,
+            nsbh_prob,
             galactic_latitude_deg,
+            observable_probability,
         ),
     )
     chirp_mass_prob = finite_number(chirp_mass_prob)
     failed = []
+    allowed_stages = getattr(criteria, "notice_stage", None) or []
+    if (
+        allowed_stages
+        and notice_stage is not None
+        and notice_stage not in allowed_stages
+    ):
+        failed.append(f"notice_stage: stage={notice_stage} not in {allowed_stages}")
+
     min_area = getattr(criteria, "min_area_deg2", None)
     if area is None or not (0 < area <= criteria.max_area_deg2):
         failed.append(f"max_area_deg2: area={area} > {criteria.max_area_deg2}")
     elif min_area is not None and not (area > min_area):
         failed.append(f"min_area_deg2: area={area} <= {min_area}")
+
+    min_pobs = getattr(criteria, "min_observable_probability", None)
+    if min_pobs is not None and (
+        observable_probability is None or observable_probability < min_pobs
+    ):
+        failed.append(
+            f"min_observable_probability: P_obs={observable_probability} < {min_pobs}"
+        )
 
     if criteria.min_has_ns is not None and (
         has_ns is None or not (criteria.min_has_ns <= has_ns <= 1)
@@ -423,6 +560,20 @@ def evaluate_gw_trigger(
     min_remnant = getattr(criteria, "min_has_remnant", None)
     if min_remnant is not None and (has_remnant is None or has_remnant < min_remnant):
         failed.append(f"min_has_remnant: HasRemnant={has_remnant} < {min_remnant}")
+
+    min_ssm = getattr(criteria, "min_has_ssm", None)
+    if min_ssm is not None and (has_ssm is None or has_ssm < min_ssm):
+        failed.append(f"min_has_ssm: HasSSM={has_ssm} < {min_ssm}")
+
+    min_mass_gap = getattr(criteria, "min_has_mass_gap", None)
+    if min_mass_gap is not None and (
+        has_mass_gap is None or has_mass_gap < min_mass_gap
+    ):
+        failed.append(f"min_has_mass_gap: HasMassGap={has_mass_gap} < {min_mass_gap}")
+
+    max_nsbh = getattr(criteria, "max_nsbh_prob", None)
+    if max_nsbh is not None and (nsbh_prob is None or nsbh_prob > max_nsbh):
+        failed.append(f"max_nsbh_prob: P(NSBH)={nsbh_prob} > {max_nsbh}")
 
     min_b = getattr(criteria, "min_galactic_latitude_deg", None)
     if min_b is not None and (
@@ -595,6 +746,267 @@ def evaluate_neutrino_trigger(
                 f"min_observable_duration_minutes: duration={dur} min < {criteria.min_observable_duration_minutes:g} min"
             )
 
+    mm = getattr(criteria, "multi_messenger_coincidence", None)
+    if mm is not None and mm.required:
+        coinc = alert.get("coincident_trigger")
+        if not isinstance(coinc, dict):
+            failed.append(
+                "multi_messenger_coincidence: no coincident external trigger present"
+            )
+        else:
+            if (
+                mm.partner_messengers
+                and coinc.get("messenger") not in mm.partner_messengers
+            ):
+                failed.append(
+                    f"multi_messenger_coincidence: partner={coinc.get('messenger')} not in {mm.partner_messengers}"
+                )
+            dt = finite_number(coinc.get("dt_seconds"))
+            if mm.max_dt_seconds is not None and (
+                dt is None or abs(dt) > mm.max_dt_seconds
+            ):
+                failed.append(
+                    f"multi_messenger_coincidence: |dt|={abs(dt) if dt is not None else None}s > {mm.max_dt_seconds:g}s"
+                )
+            if mm.require_spatial_overlap and not bool(
+                coinc.get("spatial_overlap_90", False)
+            ):
+                failed.append(
+                    "multi_messenger_coincidence: 90% contours do not overlap"
+                )
+            if mm.exclude_if_arcmin_localized and bool(
+                coinc.get("arcmin_localized", False)
+            ):
+                failed.append(
+                    "multi_messenger_coincidence: counterpart already arcmin-localized"
+                )
+
+    return (not failed), failed
+
+
+def _enrich_point_observability(
+    alert, site, max_airmass, twilight="nautical", window_hours=24.0
+):
+    effective = dict(alert)
+    if (
+        site is not None
+        and "ra_deg" in alert
+        and "dec_deg" in alert
+        and "event_time_utc" in alert
+        and (
+            "min_airmass" not in alert
+            or "observable_duration_minutes" not in alert
+            or "galactic_latitude_deg" not in alert
+        )
+    ):
+        from .target_visibility import assess_ground_observability
+
+        vis = assess_ground_observability(
+            site,
+            alert["ra_deg"],
+            alert["dec_deg"],
+            alert["event_time_utc"],
+            max_airmass=float(max_airmass or 2.0),
+            twilight=twilight,
+            window_hours=float(window_hours or 24.0),
+        )
+        effective.setdefault("min_airmass", vis.get("min_airmass"))
+        effective.setdefault(
+            "observable_duration_minutes", vis.get("observable_duration_minutes")
+        )
+        effective.setdefault("galactic_latitude_deg", vis.get("galactic_latitude_deg"))
+        if effective.get("observable_probability") is None:
+            vis_dur = finite_number(vis.get("observable_duration_minutes"))
+            vis_am = finite_number(vis.get("min_airmass"))
+            limit_am = float(max_airmass or 2.0)
+            effective["observable_probability"] = (
+                1.0
+                if (
+                    vis_dur is not None
+                    and vis_dur > 0.0
+                    and vis_am is not None
+                    and vis_am < limit_am
+                )
+                else 0.0
+            )
+    return effective
+
+
+def evaluate_grb_trigger(
+    criteria: GrbTriggerCriteria,
+    alert: dict,
+    *,
+    site: dict | None = None,
+    twilight: str = "nautical",
+):
+    """Evaluate a GRB alert snapshot against GrbTriggerCriteria, returning (passed, failed_reasons)."""
+    alert = _enrich_point_observability(
+        alert,
+        site,
+        criteria.max_airmass or 2.0,
+        twilight=twilight,
+        window_hours=criteria.observable_within_hours or 24.0,
+    )
+    failed = []
+    if criteria.require_not_retracted and bool(alert.get("retracted", False)):
+        failed.append("not_retracted: alert was retracted")
+
+    area = finite_number(alert.get("area_deg2"))
+    if criteria.min_area_deg2 is not None and (
+        area is None or area < criteria.min_area_deg2
+    ):
+        failed.append(f"min_area_deg2: area={area} < {criteria.min_area_deg2}")
+    if criteria.max_area_deg2 is not None and (
+        area is None or area > criteria.max_area_deg2
+    ):
+        failed.append(f"max_area_deg2: area={area} > {criteria.max_area_deg2}")
+
+    if criteria.min_observable_probability is not None:
+        p_obs = finite_number(alert.get("observable_probability"))
+        if p_obs is None or p_obs < criteria.min_observable_probability:
+            failed.append(
+                f"min_observable_probability: P_obs={p_obs} < {criteria.min_observable_probability:g}"
+            )
+
+    if criteria.min_galactic_latitude_deg is not None:
+        b_gal = finite_number(alert.get("galactic_latitude_deg"))
+        if b_gal is None or abs(b_gal) <= criteria.min_galactic_latitude_deg:
+            failed.append(
+                f"min_galactic_latitude_deg: |b|={abs(b_gal) if b_gal is not None else None} <= {criteria.min_galactic_latitude_deg:g}"
+            )
+
+    if criteria.max_airmass is not None:
+        min_am = finite_number(alert.get("min_airmass"))
+        if min_am is None or min_am >= criteria.max_airmass:
+            failed.append(
+                f"max_airmass: min_airmass={min_am} >= {criteria.max_airmass:g}"
+            )
+
+    if criteria.max_moon_illumination is not None:
+        moon = finite_number(alert.get("moon_illumination"))
+        if moon is None or moon > criteria.max_moon_illumination:
+            failed.append(
+                f"max_moon_illumination: moon={moon} > {criteria.max_moon_illumination:g}"
+            )
+
+    if criteria.max_extinction_av_mag is not None:
+        av = finite_number(alert.get("extinction_av_mag"))
+        if av is None or av >= criteria.max_extinction_av_mag:
+            failed.append(
+                f"max_extinction_av_mag: A_V={av} >= {criteria.max_extinction_av_mag:g}"
+            )
+
+    if criteria.max_redshift is not None:
+        z = finite_number(alert.get("redshift"))
+        if z is None or z > criteria.max_redshift:
+            failed.append(f"max_redshift: z={z} > {criteria.max_redshift:g}")
+
+    t90 = finite_number(alert.get("duration_t90_sec"))
+    repeated = bool(alert.get("repeated_flaring", False))
+    if criteria.duration_t90_sec is not None:
+        t90_ok = True
+        if criteria.duration_t90_sec.min is not None and (
+            t90 is None or t90 < criteria.duration_t90_sec.min
+        ):
+            t90_ok = False
+        if criteria.duration_t90_sec.max is not None and (
+            t90 is None or t90 > criteria.duration_t90_sec.max
+        ):
+            t90_ok = False
+        if not t90_ok and not (criteria.require_repeated_flaring and repeated):
+            failed.append(
+                f"duration_t90_sec: T90={t90}s outside [{criteria.duration_t90_sec.min}, {criteria.duration_t90_sec.max}]"
+            )
+    elif criteria.require_repeated_flaring and not repeated:
+        failed.append("require_repeated_flaring: no repeated flaring overlap")
+
+    if criteria.min_ep_z_mev is not None:
+        ep_z = finite_number(alert.get("ep_z_mev"))
+        if ep_z is None or ep_z < criteria.min_ep_z_mev:
+            failed.append(f"min_ep_z_mev: E_p,z={ep_z} < {criteria.min_ep_z_mev:g} MeV")
+
+    if criteria.min_ml_merger_probability is not None:
+        ml_p = finite_number(alert.get("ml_merger_probability"))
+        if ml_p is None or ml_p < criteria.min_ml_merger_probability:
+            failed.append(
+                f"min_ml_merger_probability: P_merger={ml_p} < {criteria.min_ml_merger_probability:g}"
+            )
+
+    if criteria.require_high_polarization_flag and not bool(
+        alert.get("high_polarization_flag", False)
+    ):
+        failed.append("require_high_polarization_flag: high-polarization flag not set")
+
+    if (
+        criteria.min_cluster_overlap_fraction is not None
+        or criteria.min_local_galaxy_overlap_fraction is not None
+    ):
+        c_ov = finite_number(alert.get("cluster_overlap_fraction"))
+        g_ov = finite_number(alert.get("local_galaxy_overlap_fraction"))
+        c_ok = (
+            criteria.min_cluster_overlap_fraction is not None
+            and c_ov is not None
+            and c_ov >= criteria.min_cluster_overlap_fraction
+        )
+        g_ok = (
+            criteria.min_local_galaxy_overlap_fraction is not None
+            and g_ov is not None
+            and g_ov >= criteria.min_local_galaxy_overlap_fraction
+        )
+        if not (c_ok or g_ok):
+            failed.append(
+                f"local_overlap: cluster_overlap={c_ov}, galaxy_overlap={g_ov}"
+            )
+
+    mm = criteria.multi_messenger_coincidence
+    if mm is not None and mm.required:
+        coinc = alert.get("coincident_trigger")
+        if not isinstance(coinc, dict):
+            failed.append("multi_messenger_coincidence: no coincident trigger present")
+        else:
+            if mm.min_overlap_sigma is not None and (
+                finite_number(coinc.get("overlap_sigma")) is None
+                or finite_number(coinc.get("overlap_sigma")) < mm.min_overlap_sigma
+            ):
+                failed.append(
+                    f"multi_messenger_coincidence: overlap_sigma={coinc.get('overlap_sigma')} < {mm.min_overlap_sigma:g}"
+                )
+            if mm.exclude_if_arcmin_localized and bool(
+                coinc.get("arcmin_localized", False)
+            ):
+                failed.append(
+                    "multi_messenger_coincidence: already arcmin-localized by X-ray mission"
+                )
+
+    return (not failed), failed
+
+
+def evaluate_galactic_sn_trigger(
+    criteria: GalacticSnTriggerCriteria,
+    alert: dict,
+    *,
+    site: dict | None = None,
+    twilight: str = "nautical",
+):
+    """Evaluate a Galactic supernova (SNEWS) alert against GalacticSnTriggerCriteria."""
+    alert = _enrich_point_observability(
+        alert, site, criteria.max_airmass or 2.5, twilight=twilight
+    )
+    failed = []
+    if criteria.require_not_retracted and bool(alert.get("retracted", False)):
+        failed.append("not_retracted: SNEWS alert was retracted")
+    if criteria.max_galactic_latitude_deg is not None:
+        b_gal = finite_number(alert.get("galactic_latitude_deg"))
+        if b_gal is not None and abs(b_gal) > criteria.max_galactic_latitude_deg:
+            failed.append(
+                f"max_galactic_latitude_deg: |b|={abs(b_gal):.2f} > {criteria.max_galactic_latitude_deg:g}"
+            )
+    if criteria.max_airmass is not None:
+        min_am = finite_number(alert.get("min_airmass"))
+        if min_am is not None and min_am >= criteria.max_airmass:
+            failed.append(
+                f"max_airmass: min_airmass={min_am} >= {criteria.max_airmass:g}"
+            )
     return (not failed), failed
 
 

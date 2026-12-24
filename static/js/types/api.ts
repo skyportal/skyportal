@@ -53402,6 +53402,11 @@ export interface components {
              */
             cancel_on_confirmed_counterpart: boolean;
             /**
+             * Adapt On Skymap Update
+             * @default false
+             */
+            adapt_on_skymap_update: boolean;
+            /**
              * Check Observability
              * @default false
              */
@@ -53452,8 +53457,138 @@ export interface components {
              */
             min_probability: number;
         };
+        /** DurationRange */
+        DurationRange: {
+            /**
+             * Min
+             * @default null
+             */
+            min: number | null;
+            /**
+             * Max
+             * @default null
+             */
+            max: number | null;
+        };
+        /** GalacticSnTriggerCriteria */
+        GalacticSnTriggerCriteria: {
+            /**
+             * Max Galactic Latitude Deg
+             * @default null
+             */
+            max_galactic_latitude_deg: number | null;
+            /**
+             * Max Airmass
+             * @default 2.5
+             */
+            max_airmass: number | null;
+            /**
+             * Require Not Retracted
+             * @default true
+             */
+            require_not_retracted: boolean;
+        };
+        /** GrbTriggerCriteria */
+        GrbTriggerCriteria: {
+            /**
+             * Area Metric
+             * @default full_50
+             * @enum {string}
+             */
+            area_metric: "full_90" | "observable_90" | "full_50" | "observable_50";
+            /**
+             * Min Area Deg2
+             * @default null
+             */
+            min_area_deg2: number | null;
+            /**
+             * Max Area Deg2
+             * @default null
+             */
+            max_area_deg2: number | null;
+            /**
+             * Min Observable Probability
+             * @default null
+             */
+            min_observable_probability: number | null;
+            /**
+             * Min Galactic Latitude Deg
+             * @default null
+             */
+            min_galactic_latitude_deg: number | null;
+            /**
+             * Max Airmass
+             * @default null
+             */
+            max_airmass: number | null;
+            /**
+             * Max Moon Illumination
+             * @default null
+             */
+            max_moon_illumination: number | null;
+            /**
+             * Max Extinction Av Mag
+             * @default null
+             */
+            max_extinction_av_mag: number | null;
+            /**
+             * Max Redshift
+             * @default null
+             */
+            max_redshift: number | null;
+            /**
+             * Observable Within Hours
+             * @default null
+             */
+            observable_within_hours: number | null;
+            /** @default null */
+            duration_t90_sec: components["schemas"]["DurationRange"];
+            /**
+             * Min Ep Z Mev
+             * @default null
+             */
+            min_ep_z_mev: number | null;
+            /**
+             * Min Ml Merger Probability
+             * @default null
+             */
+            min_ml_merger_probability: number | null;
+            /**
+             * Require High Polarization Flag
+             * @default false
+             */
+            require_high_polarization_flag: boolean;
+            /**
+             * Require Repeated Flaring
+             * @default false
+             */
+            require_repeated_flaring: boolean;
+            /**
+             * Min Cluster Overlap Fraction
+             * @default null
+             */
+            min_cluster_overlap_fraction: number | null;
+            /**
+             * Min Local Galaxy Overlap Fraction
+             * @default null
+             */
+            min_local_galaxy_overlap_fraction: number | null;
+            /** @default null */
+            multi_messenger_coincidence: components["schemas"]["MultiMessengerCoincidenceCriteria"];
+            /**
+             * Require Not Retracted
+             * @default true
+             */
+            require_not_retracted: boolean;
+        };
         /** GwTriggerCriteria */
         GwTriggerCriteria: {
+            /**
+             * Area Metric
+             * @default full_90
+             * @enum {string}
+             */
+            area_metric: "full_90" | "observable_90" | "full_50" | "observable_50";
             /**
              * Min Area Deg2
              * @default null
@@ -53464,6 +53599,11 @@ export interface components {
              * @default 300
              */
             max_area_deg2: number;
+            /**
+             * Min Observable Probability
+             * @default null
+             */
+            min_observable_probability: number | null;
             /**
              * Max Distance Mpc
              * @default 300
@@ -53495,12 +53635,29 @@ export interface components {
              */
             min_has_remnant: number | null;
             /**
+             * Min Has Ssm
+             * @default null
+             */
+            min_has_ssm: number | null;
+            /**
+             * Min Has Mass Gap
+             * @default null
+             */
+            min_has_mass_gap: number | null;
+            /**
+             * Max Nsbh Prob
+             * @default null
+             */
+            max_nsbh_prob: number | null;
+            /**
              * Min Galactic Latitude Deg
              * @default null
              */
             min_galactic_latitude_deg: number | null;
             /** @default null */
             chirp_mass_solar: components["schemas"]["ChirpMassRange"];
+            /** Notice Stage */
+            notice_stage?: ("early_warning" | "preliminary" | "initial" | "update")[];
             /**
              * Require Grb
              * @default false
@@ -53516,6 +53673,41 @@ export interface components {
              * @default false
              */
             require_confirmed_counterpart: boolean;
+        };
+        /** MultiMessengerCoincidenceCriteria */
+        MultiMessengerCoincidenceCriteria: {
+            /**
+             * Required
+             * @default false
+             */
+            required: boolean;
+            /** Partner Messengers */
+            partner_messengers?: string[];
+            /**
+             * Max Dt Seconds
+             * @default null
+             */
+            max_dt_seconds: number | null;
+            /**
+             * Require Spatial Overlap
+             * @default true
+             */
+            require_spatial_overlap: boolean;
+            /**
+             * Min Overlap Sigma
+             * @default null
+             */
+            min_overlap_sigma: number | null;
+            /**
+             * Max Joint Far Hz
+             * @default null
+             */
+            max_joint_far_hz: number | null;
+            /**
+             * Exclude If Arcmin Localized
+             * @default false
+             */
+            exclude_if_arcmin_localized: boolean;
         };
         /** NeutrinoTriggerCriteria */
         NeutrinoTriggerCriteria: {
@@ -53567,6 +53759,8 @@ export interface components {
              * @default true
              */
             require_not_retracted: boolean;
+            /** @default null */
+            multi_messenger_coincidence: components["schemas"]["MultiMessengerCoincidenceCriteria"];
         };
         /** CampaignPlanInput */
         CampaignPlanInput: {
@@ -53587,7 +53781,7 @@ export interface components {
              * @default gw
              * @enum {string}
              */
-            trigger_type: "gw" | "neutrino";
+            trigger_type: "gw" | "neutrino" | "grb" | "galactic_sn";
             /**
              * Mode
              * @default production
@@ -53605,7 +53799,7 @@ export interface components {
              */
             auto_publish: boolean;
             /** Criteria */
-            criteria?: components["schemas"]["GwTriggerCriteria"] | components["schemas"]["NeutrinoTriggerCriteria"];
+            criteria?: components["schemas"]["GwTriggerCriteria"] | components["schemas"]["NeutrinoTriggerCriteria"] | components["schemas"]["GrbTriggerCriteria"] | components["schemas"]["GalacticSnTriggerCriteria"];
             /** Broker Filter Ids */
             broker_filter_ids?: number[];
             /** Steps */

@@ -1689,3 +1689,217 @@ def test_saved_counterpart_tier_credible_level_ranking_and_mcp_tools():
 
     assert "get_gcn_counterparts" in TOOLS
     assert "set_gcn_counterpart_status" in TOOLS
+
+
+def test_adaptive_skymap_retiling_and_rubin_gw_grb_snews_criteria(monkeypatch):
+    from types import SimpleNamespace
+
+    from skyportal.utils import campaign as campaign_utils
+    from skyportal.utils.campaign_rules import (
+        CampaignPlanInput,
+        GalacticSnTriggerCriteria,
+        GrbTriggerCriteria,
+        GwTriggerCriteria,
+        evaluate_galactic_sn_trigger,
+        evaluate_grb_trigger,
+        evaluate_gw_trigger,
+    )
+
+    # 1. ZTF adaptive skymap re-tiling: does not re-submit on same localization,
+    # cancels and re-plans when a newer localization arrives (skipping observed fields)
+    event_time = datetime(2027, 2, 1, 2, 0, 0)
+    plan_def = CampaignPlanInput.model_validate(
+        {
+            "group_id": 1,
+            "plan_key": "ztf-ir1-search",
+            "mode": "rehearsal",
+            "dry_run": True,
+            "criteria": {
+                "max_area_deg2": 2000,
+                "max_distance_mpc": None,
+                "max_far_hz": 3.858e-7,
+                "min_has_ns": 0.01,
+            },
+            "steps": [
+                {
+                    "key": "ztf_search",
+                    "phase": "search",
+                    "request_kind": "observation_plan",
+                    "allocation_id": 1,
+                    "start_minute": 60,
+                    "end_minute": 1440,
+                    "payload": {
+                        "program_id": "Partnership",
+                        "subprogram_name": "GW",
+                        "filters": "ztfg,ztfr",
+                        "exposure_time": 300,
+                    },
+                    "auto_send": True,
+                    "adapt_on_skymap_update": True,
+                }
+            ],
+        }
+    )
+    old_req = SimpleNamespace(
+        id=101,
+        localization_id=10,
+        status=campaign_utils.DRY_RUN_SUBMITTED,
+        payload={},
+        observation_plans=[],
+    )
+    step_row = SimpleNamespace(
+        id=1,
+        key="ztf_search",
+        state="queued",
+        request=old_req,
+        request_id=101,
+        followup_request=None,
+        followup_request_id=None,
+        followups=[],
+        context={},
+        message=None,
+        evidence=None,
+        quality_state=None,
+        approval_requested_at=None,
+        approved_at=None,
+        approved_by_id=None,
+        modified=event_time + timedelta(minutes=70),
+    )
+    campaign = SimpleNamespace(
+        id=99,
+        group_id=1,
+        event_id=50,
+        state="active",
+        mode="rehearsal",
+        localization_id=10,
+        stopped_at=None,
+        stop_reason=None,
+        approved_by_id=1,
+        event=SimpleNamespace(dateobs=event_time, retracted=False),
+        plan=SimpleNamespace(definition=plan_def.model_dump(mode="json")),
+        steps=[step_row],
+    )
+    monkeypatch.setattr(
+        campaign_utils, "approved_operator", lambda s, c: SimpleNamespace(id=1)
+    )
+    monkeypatch.setattr(campaign_utils, "_sync_step_execution", lambda s, sd, r: None)
+
+    # Same localization -> stays queued, never double-submits
+    campaign_utils.advance_campaign(None, campaign, event_time + timedelta(minutes=80))
+    assert step_row.state == "queued"
+    assert step_row.request is old_req
+
+    # Updated localization -> dry-run cancels old request and marks exclude_observed_since_t0
+    campaign.localization_id = 11
+    campaign_utils.advance_campaign(None, campaign, event_time + timedelta(minutes=90))
+    assert old_req.status == campaign_utils.DRY_RUN_REMOVED
+    assert step_row.state == "waiting"
+    assert step_row.request is None
+    assert step_row.context["exclude_observed_since_t0"] is True
+    assert step_row.context["adapted_localization_id"] == 11
+    assert step_row.context["previous_request_ids"] == [101]
+
+    # unobserved_field_ids_for_step subtracts ExecutedObservation fields
+    class FakeObsSession:
+        def __init__(self):
+            self.calls = 0
+
+        def scalars(self, stmt):
+            self.calls += 1
+            vals = [699, 700] if self.calls == 1 else [699, 700, 701, 702]
+            return SimpleNamespace(all=lambda: vals)
+
+    rem, n_obs = campaign_utils.unobserved_field_ids_for_step(
+        FakeObsSession(),
+        campaign,
+        SimpleNamespace(instrument_id=5),
+        plan_def.steps[0],
+    )
+    assert n_obs == 2
+    assert rem == [701, 702]
+
+    # 2. Rubin GW criteria: SSM, Lensed BNS, Initial-only stage, BBH monitoring phase
+    ssm_crit = GwTriggerCriteria(
+        max_area_deg2=500,
+        max_distance_mpc=None,
+        min_has_ns=None,
+        max_far_hz=1.1e-8,
+        min_has_ssm=0.5,
+        notice_stage=["initial"],
+    )
+    ok_prelim, reasons_prelim = evaluate_gw_trigger(
+        ssm_crit,
+        200,
+        None,
+        0.0,
+        False,
+        far_hz=5e-9,
+        has_ssm=0.8,
+        notice_stage="preliminary",
+    )
+    assert not ok_prelim and any("notice_stage" in r for r in reasons_prelim)
+    ok_init, reasons_init = evaluate_gw_trigger(
+        ssm_crit,
+        200,
+        None,
+        0.0,
+        False,
+        far_hz=5e-9,
+        has_ssm=0.8,
+        notice_stage="initial",
+    )
+    assert ok_init and not reasons_init
+
+    lensed_crit = GwTriggerCriteria(
+        max_area_deg2=1800,
+        max_distance_mpc=None,
+        min_has_ns=None,
+        min_has_mass_gap=0.9,
+        max_nsbh_prob=0.1,
+    )
+    assert evaluate_gw_trigger(
+        lensed_crit, 150, None, 0.0, False, has_mass_gap=0.95, nsbh_prob=0.02
+    )[0]
+    assert not evaluate_gw_trigger(
+        lensed_crit, 150, None, 0.0, False, has_mass_gap=0.95, nsbh_prob=0.4
+    )[0]
+
+    # 3. Rubin GRB & Galactic SN criteria
+    sgrb_crit = GrbTriggerCriteria(
+        min_area_deg2=1.0,
+        max_area_deg2=360.0,
+        min_observable_probability=0.5,
+        min_galactic_latitude_deg=10.0,
+        max_airmass=2.0,
+        duration_t90_sec={"max": 2.0},
+    )
+    assert evaluate_grb_trigger(
+        sgrb_crit,
+        {
+            "area_deg2": 45.0,
+            "observable_probability": 0.9,
+            "galactic_latitude_deg": -35.0,
+            "min_airmass": 1.3,
+            "duration_t90_sec": 0.8,
+        },
+    )[0]
+    assert not evaluate_grb_trigger(
+        sgrb_crit,
+        {
+            "area_deg2": 45.0,
+            "observable_probability": 0.9,
+            "galactic_latitude_deg": -35.0,
+            "min_airmass": 1.3,
+            "duration_t90_sec": 12.0,
+        },
+    )[0]
+
+    snews_crit = GalacticSnTriggerCriteria(
+        max_galactic_latitude_deg=20.0, max_airmass=2.5
+    )
+    assert evaluate_galactic_sn_trigger(
+        snews_crit, {"galactic_latitude_deg": 4.0, "min_airmass": 1.4}
+    )[0]
+    assert not evaluate_galactic_sn_trigger(
+        snews_crit, {"galactic_latitude_deg": 65.0, "min_airmass": 1.4}
+    )[0]
