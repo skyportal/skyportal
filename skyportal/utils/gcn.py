@@ -352,8 +352,7 @@ def get_tags(root, notice_type):
     elif notice_type == "ICECUBE_ASTROTRACK_BRONZE":
         yield "Bronze"
 
-    # Is this a retracted LIGO/Virgo event?
-    if notice_type == "LVC_RETRACTION":
+    if notice_type == "LVC_RETRACTION" or is_retraction(root):
         yield "retracted"
 
     # Is this a short GRB, or a long GRB?
@@ -545,11 +544,9 @@ def is_retraction(root):
         if str(root.get("alert_type", "")).lower() == "retraction":
             return True
     else:
-        retraction = root.find("./What/Param[@name='Retraction']")
+        retraction = root.find(".//Param[@name='Retraction']")
         if retraction is not None:
-            retraction = int(retraction.attrib["value"])
-            if retraction == 1:
-                return True
+            return retraction.attrib["value"].strip().lower() in {"1", "true"}
 
     return False
 
