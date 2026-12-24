@@ -875,13 +875,6 @@ const SourceContent = ({ source }: SourceContentProps) => {
   const stacked = downLg || !rightPanelVisible;
   const rightPanelContent = (
     <>
-      <Grid size={stacked ? 12 : 6} sx={{ order: 0 }}>
-        <SourceViewBar
-          view={view}
-          onSelectPreset={handleSelectPreset}
-          onSelectUiMode={setUiMode}
-        />
-      </Grid>
       {view.rightOrder.map((sectionId, idx) => {
         const entry = rightSectionNodes[sectionId];
         if (!entry) return null;
@@ -1429,6 +1422,13 @@ const SourceContent = ({ source }: SourceContentProps) => {
 
   return (
     <Grid container spacing={1.5}>
+      <Grid size={12}>
+        <SourceViewBar
+          view={view}
+          onSelectPreset={handleSelectPreset}
+          onSelectUiMode={setUiMode}
+        />
+      </Grid>
       <Grid
         container
         size={{ xs: 12, lg: rightPanelVisible && !downLg ? 7 : 12 }}

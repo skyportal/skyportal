@@ -64,10 +64,11 @@ const SourceViewBar = ({
           flex: 1,
           minWidth: 0,
           "& .MuiTabs-indicator": { height: 3 },
+          minHeight: 40,
           "& .MuiTab-root": {
-            flex: "1 0 auto",
             minWidth: 0,
-            px: 1.5,
+            minHeight: 40,
+            px: 2,
             fontSize: "0.9rem",
             fontWeight: 500,
             textTransform: "none",
