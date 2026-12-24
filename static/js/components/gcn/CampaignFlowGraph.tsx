@@ -6,12 +6,6 @@ import type { Campaign } from "../../ducks/campaign";
 
 type CampaignStep = Campaign["steps"][number];
 
-const PHASE_LABELS: Record<string, string> = {
-  prompt: "Prompt (0–1h)",
-  search: "Search (1–24h)",
-  characterization: "Characterization (1–14d)",
-};
-
 const NODE_W = 236;
 const NODE_H = 76;
 const COL_PAD_X = 16;
@@ -352,9 +346,9 @@ const CampaignFlowGraph = ({
 
         {phaseOrder.map((phase, colIdx) => {
           const colX = MARGIN_X + colIdx * (colW + COL_GAP);
-          const label =
-            PHASE_LABELS[phase] ||
-            phase.replaceAll("_", " ").replace(/^\w/, (c) => c.toUpperCase());
+          const label = phase
+            .replaceAll("_", " ")
+            .replace(/^\w/, (c) => c.toUpperCase());
           return (
             <g key={phase}>
               <rect

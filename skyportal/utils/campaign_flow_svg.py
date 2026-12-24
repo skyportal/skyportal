@@ -2,12 +2,6 @@
 
 from html import escape
 
-PHASE_LABELS = {
-    "prompt": "Prompt (0–1h)",
-    "search": "Search (1–24h)",
-    "characterization": "Characterization (1–14d)",
-}
-
 NODE_W = 236
 NODE_H = 74
 COL_PAD_X = 16
@@ -124,7 +118,7 @@ def render_campaign_flow_svg(steps, *, svg_id="campaign_flow"):
     # Phase containers and step boxes.
     for col_idx, phase in enumerate(phase_order):
         col_x = MARGIN_X + col_idx * (col_w + COL_GAP)
-        phase_title = PHASE_LABELS.get(phase, phase.replace("_", " ").title())
+        phase_title = phase.replace("_", " ").title()
         parts.append(
             f'<rect x="{col_x}" y="{phase_top}" width="{col_w}" height="{col_h}" '
             'rx="10" fill="#f8fafc" stroke="#e2e8f0" stroke-width="1"/>'
