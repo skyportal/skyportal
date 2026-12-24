@@ -32546,6 +32546,8 @@ export interface components {
             readonly requester?: components["schemas"]["User"];
             readonly allocation?: components["schemas"]["Allocation"];
             readonly target_groups?: components["schemas"]["Group"][];
+            /** @description Optional CampaignPlan associated with this default observation plan. */
+            readonly campaign_plan?: components["schemas"]["CampaignPlan"];
             readonly default_survey_efficiencies?: components["schemas"]["DefaultSurveyEfficiencyRequest"][];
             /** @description ID of the User who requested the default observation plan request. */
             requester_id?: number | null;
@@ -32562,6 +32564,8 @@ export interface components {
             default_plan_name: string;
             /** @description Automatically send to telescope queue? */
             auto_send?: boolean | null;
+            /** @description Optional CampaignPlan that triggers this default observation plan instead of standalone GCN filters. */
+            campaign_plan_id?: number | null;
             /** @description Unique object identifier. */
             id?: number;
         };
@@ -32582,6 +32586,8 @@ export interface components {
             readonly requester?: components["schemas"]["User"];
             readonly allocation?: components["schemas"]["Allocation"];
             readonly target_groups?: components["schemas"]["Group"][];
+            /** @description Optional CampaignPlan associated with this default observation plan. */
+            readonly campaign_plan?: components["schemas"]["CampaignPlan"];
             readonly default_survey_efficiencies?: components["schemas"]["DefaultSurveyEfficiencyRequest"][];
             /** @description ID of the User who requested the default observation plan request. */
             requester_id?: number | null;
@@ -32598,6 +32604,8 @@ export interface components {
             default_plan_name: string;
             /** @description Automatically send to telescope queue? */
             auto_send?: boolean | null;
+            /** @description Optional CampaignPlan that triggers this default observation plan instead of standalone GCN filters. */
+            campaign_plan_id?: number | null;
         };
         SingleDefaultObservationPlanRequestNoID: {
             /** @enum {string} */
@@ -52095,6 +52103,12 @@ export interface components {
              * @default null
              */
             requester_id: number | null;
+            /**
+             * Campaign Plan Id
+             * @description Optional CampaignPlan ID that triggers this default observation plan instead of standalone GCN filters.
+             * @default null
+             */
+            campaign_plan_id: number | null;
         };
         /**
          * DefaultObservationPlanPostResponse
@@ -53300,8 +53314,16 @@ export interface components {
             key: string;
             /** Phase */
             phase: string;
-            /** Allocation Id */
-            allocation_id: number;
+            /**
+             * Allocation Id
+             * @default null
+             */
+            allocation_id: number | null;
+            /**
+             * Default Observation Plan Id
+             * @default null
+             */
+            default_observation_plan_id: number | null;
             /**
              * Request Kind
              * @default observation_plan
@@ -53313,7 +53335,7 @@ export interface components {
             /** End Minute */
             end_minute: number;
             /** Payload */
-            payload: {
+            payload?: {
                 [key: string]: unknown;
             };
             /**

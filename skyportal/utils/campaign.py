@@ -15,6 +15,7 @@ from ..models import (
     Campaign,
     CampaignStep,
     DBSession,
+    DefaultObservationPlanRequest,
     ExecutedObservation,
     FollowupRequest,
     GcnEvent,
@@ -326,9 +327,29 @@ def _step_window(campaign, row, step, now):
 def create_step_request(session, campaign, row, step, operator, now):
     from ..handlers.api.observation_plan import build_observation_plan
 
+    allocation_id = step.allocation_id
+    merged_payload = dict(step.payload)
+    if step.default_observation_plan_id is not None:
+        default_plan = session.scalar(
+            DefaultObservationPlanRequest.select(operator).where(
+                DefaultObservationPlanRequest.id == step.default_observation_plan_id
+            )
+        )
+        if default_plan is not None:
+            if allocation_id is None:
+                allocation_id = default_plan.allocation_id
+            base_payload = {
+                key: val
+                for key, val in (default_plan.payload or {}).items()
+                if key not in {"start_date", "end_date", "queue_name", "default"}
+            }
+            merged_payload = {**base_payload, **merged_payload}
+        elif allocation_id is None:
+            raise ValueError("Default observation plan is no longer accessible")
+
     allocation = session.scalar(
         Allocation.select(operator).where(
-            Allocation.id == step.allocation_id,
+            Allocation.id == allocation_id,
             Allocation.group_id == campaign.group_id,
         )
     )
@@ -336,7 +357,12 @@ def create_step_request(session, campaign, row, step, operator, now):
         raise ValueError("Allocation is no longer accessible in the campaign group")
     start, end = _step_window(campaign, row, step, now)
     context = row.context or {}
-    payload = plan_payload(step, start, end, f"campaign-{campaign.id}-{step.key}")
+    payload = {
+        **merged_payload,
+        "queue_name": f"campaign-{campaign.id}-{step.key}",
+        "start_date": start.isoformat(sep=" ", timespec="seconds"),
+        "end_date": end.isoformat(sep=" ", timespec="seconds"),
+    }
     if "field_ids" in context:
         payload["field_ids"] = context["field_ids"]
     request = build_observation_plan(

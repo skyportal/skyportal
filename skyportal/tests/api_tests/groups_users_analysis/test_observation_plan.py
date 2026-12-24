@@ -606,7 +606,7 @@ def test_observation_plan_geojson_field_ids_delete_fields(
 def test_get_observation_plans_returns_newest_first(
     super_admin_token, public_group, gcn_GW190814
 ):
-    telescope_id, instrument_id = add_telescope_and_instrument(
+    telescope_id, instrument_id, _, _ = add_telescope_and_instrument(
         "ZTF", super_admin_token, [200, 201]
     )
     request_data = {
@@ -614,8 +614,12 @@ def test_get_observation_plans_returns_newest_first(
         "instrument_id": instrument_id,
         "pi": "Shri Kulkarni",
         "hours_allocated": 200,
-        "start_date": "3021-02-27T00:00:00",
-        "end_date": "3021-07-20T00:00:00",
+        "validity_ranges": [
+            {
+                "start_date": "2021-02-27T00:00:00.000Z",
+                "end_date": "3021-07-20T00:00:00.000Z",
+            }
+        ],
         "proposal_id": "COO-2020A-P01",
         "types": ["observation_plan"],
     }
@@ -652,4 +656,151 @@ def test_get_observation_plans_returns_newest_first(
 
     for request_id in created_ids:
         api("DELETE", f"observation_plan/{request_id}", token=super_admin_token)
+    remove_telescope_and_instrument(telescope_id, instrument_id, super_admin_token)
+
+
+def test_default_observation_plan_campaign_link(super_admin_token, public_group):
+    telescope_id, instrument_id, _, _ = add_telescope_and_instrument(
+        "ZTF", super_admin_token, [200, 201]
+    )
+    status, data = api(
+        "POST",
+        "allocation",
+        data={
+            "group_id": public_group.id,
+            "instrument_id": instrument_id,
+            "pi": "Shri Kulkarni",
+            "hours_allocated": 200,
+            "validity_ranges": [
+                {
+                    "start_date": "2021-02-27T00:00:00.000Z",
+                    "end_date": "3021-07-20T00:00:00.000Z",
+                }
+            ],
+            "proposal_id": "COO-2020A-P01",
+            "types": ["observation_plan"],
+        },
+        token=super_admin_token,
+    )
+    assert status == 200, data
+    allocation_id = data["data"]["id"]
+
+    base_payload = {
+        "filter_strategy": "block",
+        "schedule_strategy": "tiling",
+        "schedule_type": "greedy_slew",
+        "exposure_time": 300,
+        "filters": "ztfr",
+        "maximum_airmass": 2.0,
+        "integrated_probability": 100,
+        "minimum_time_difference": 30,
+        "program_id": "Partnership",
+        "subprogram_name": "GW",
+    }
+
+    # 1. Standalone default observation plan (no campaign_plan_id) still works unchanged
+    standalone_name = f"standalone-{uuid.uuid4()}"
+    status, data = api(
+        "POST",
+        "default_observation_plan",
+        data={
+            "allocation_id": allocation_id,
+            "default_plan_name": standalone_name,
+            "payload": dict(base_payload),
+        },
+        token=super_admin_token,
+    )
+    assert status == 200, data
+    standalone_id = data["data"]["id"]
+
+    status, data = api(
+        "GET", f"default_observation_plan/{standalone_id}", token=super_admin_token
+    )
+    assert status == 200, data
+    assert data["data"]["campaign_plan_id"] is None
+    assert data["data"]["campaign_plan"] is None
+
+    # 2. Publish a campaign plan and link a new default observation plan to it
+    plan_key = f"ztf-gw-{uuid.uuid4().hex[:8]}"
+    status, data = api(
+        "POST",
+        f"campaign_plans/{public_group.id}",
+        data={
+            "group_id": public_group.id,
+            "plan_key": plan_key,
+            "trigger_type": "gw",
+            "mode": "rehearsal",
+            "dry_run": True,
+            "steps": [
+                {
+                    "key": "ztf-search",
+                    "phase": "search",
+                    "allocation_id": allocation_id,
+                    "start_minute": 60,
+                    "end_minute": 1440,
+                    "payload": dict(base_payload),
+                }
+            ],
+        },
+        token=super_admin_token,
+    )
+    assert status == 200, data
+    campaign_plan_id = data["data"]["id"]
+
+    # Linked plan can enable auto_send without standalone GCN filters (campaign gates it)
+    linked_name = f"campaign-linked-{uuid.uuid4()}"
+    status, data = api(
+        "POST",
+        "default_observation_plan",
+        data={
+            "allocation_id": allocation_id,
+            "default_plan_name": linked_name,
+            "payload": dict(base_payload),
+            "auto_send": True,
+            "campaign_plan_id": campaign_plan_id,
+        },
+        token=super_admin_token,
+    )
+    assert status == 200, data
+    linked_id = data["data"]["id"]
+
+    status, data = api(
+        "GET", f"default_observation_plan/{linked_id}", token=super_admin_token
+    )
+    assert status == 200, data
+    assert data["data"]["campaign_plan_id"] == campaign_plan_id
+    assert data["data"]["campaign_plan"]["plan_key"] == plan_key
+
+    # 3. A campaign plan step can reference default_observation_plan_id and omit allocation_id
+    status, data = api(
+        "POST",
+        f"campaign_plans/{public_group.id}",
+        data={
+            "group_id": public_group.id,
+            "plan_key": plan_key,
+            "trigger_type": "gw",
+            "mode": "rehearsal",
+            "dry_run": True,
+            "steps": [
+                {
+                    "key": "ztf-from-default",
+                    "phase": "search",
+                    "default_observation_plan_id": linked_id,
+                    "start_minute": 60,
+                    "end_minute": 1440,
+                    "payload": {"exposure_time": 180},
+                }
+            ],
+        },
+        token=super_admin_token,
+    )
+    assert status == 200, data
+    saved_step = data["data"]["definition"]["steps"][0]
+    assert saved_step["allocation_id"] == allocation_id
+    assert saved_step["default_observation_plan_id"] == linked_id
+    assert saved_step["payload"]["exposure_time"] == 180
+    assert saved_step["payload"]["filters"] == "ztfr"
+
+    api("DELETE", f"default_observation_plan/{standalone_id}", token=super_admin_token)
+    api("DELETE", f"default_observation_plan/{linked_id}", token=super_admin_token)
     remove_telescope_and_instrument(telescope_id, instrument_id, super_admin_token)

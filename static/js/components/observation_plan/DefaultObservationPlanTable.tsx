@@ -91,6 +91,26 @@ const DefaultObservationPlanTable = ({
     return <Chip label="Yes" color="success" />;
   };
 
+  const formatCampaignPlan = (campaignPlan: any) => {
+    if (!campaignPlan) return "Standalone";
+    return `${campaignPlan.plan_key} (${campaignPlan.trigger_type}/${campaignPlan.mode} v${campaignPlan.version})`;
+  };
+
+  const renderCampaignPlan = (params: any) => {
+    const campaignPlan = params.row?.campaign_plan;
+    if (!campaignPlan) {
+      return <Chip label="Standalone" size="small" variant="outlined" />;
+    }
+    return (
+      <Chip
+        label={formatCampaignPlan(campaignPlan)}
+        size="small"
+        color="primary"
+        variant="outlined"
+      />
+    );
+  };
+
   const renderDelete = (params: any) => {
     if (!managePermission) return null;
     return (
@@ -130,6 +150,16 @@ const DefaultObservationPlanTable = ({
       sortable: false,
       filterable: false,
       renderCell: renderPayload,
+    },
+    {
+      field: "campaignPlan",
+      headerName: "Campaign Plan",
+      flex: 1,
+      minWidth: 180,
+      filterable: false,
+      valueGetter: (_value: any, row: any) =>
+        formatCampaignPlan(row.campaign_plan),
+      renderCell: renderCampaignPlan,
     },
     {
       field: "auto_send",

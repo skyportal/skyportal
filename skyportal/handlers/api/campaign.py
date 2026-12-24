@@ -20,6 +20,7 @@ from ...models import (
     CampaignPlan,
     CampaignPlanSubscription,
     CampaignStep,
+    DefaultObservationPlanRequest,
     Filter,
     GcnEvent,
     Group,
@@ -116,6 +117,30 @@ class CampaignPlanHandler(BaseHandler):
 
             is_rehearsal_dry_run = body.mode == "rehearsal" and body.dry_run
             for step in body.steps:
+                if step.default_observation_plan_id is not None:
+                    default_plan = await session.scalar(
+                        DefaultObservationPlanRequest.select(actor).where(
+                            DefaultObservationPlanRequest.id
+                            == step.default_observation_plan_id
+                        )
+                    )
+                    if default_plan is None:
+                        return self.error(
+                            f"{step.key} references an inaccessible or unknown default observation plan"
+                        )
+                    if step.allocation_id is None:
+                        step.allocation_id = default_plan.allocation_id
+                    elif step.allocation_id != default_plan.allocation_id:
+                        return self.error(
+                            f"{step.key} allocation_id must match default observation plan {default_plan.id}"
+                        )
+                    base_payload = {
+                        key: val
+                        for key, val in (default_plan.payload or {}).items()
+                        if key
+                        not in {"start_date", "end_date", "queue_name", "default"}
+                    }
+                    step.payload = {**base_payload, **step.payload}
                 allocation = await session.scalar(
                     Allocation.select(actor)
                     .where(
@@ -417,6 +442,7 @@ class CampaignHandler(BaseHandler):
                                         "start_minute",
                                         "end_minute",
                                         "allocation_id",
+                                        "default_observation_plan_id",
                                         "start_after",
                                         "fallback_for",
                                         "cancel_if_observed",

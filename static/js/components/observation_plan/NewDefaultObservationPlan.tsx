@@ -18,6 +18,7 @@ import LocalizationPropertiesSelect from "../localization/LocalizationProperties
 import PlanPropertiesSelect from "./PlanPropertiesSelect";
 
 import { useSubmitDefaultObservationPlanMutation } from "../../ducks/default_observation_plans";
+import { useGetCampaignPlanSubscriptionsQuery } from "../../ducks/campaign";
 import { useGetAllocationsApiObsplanQuery } from "../../ducks/allocations";
 import {
   useGetInstrumentsQuery,
@@ -72,9 +73,13 @@ const NewDefaultObservationPlan = ({
   const { data: telescopeList = [] } = useGetTelescopesQuery();
   const { data: allocationListApiObsplan = [] } =
     useGetAllocationsApiObsplanQuery();
+  const { data: campaignPlans = [] } = useGetCampaignPlanSubscriptionsQuery();
   const allGroups = useGetGroupsQuery().data?.all ?? null;
   const [selectedAllocationId, setSelectedAllocationId] = useState<any>(null);
   const [selectedGroupIds, setSelectedGroupIds] = useState<any[]>([]);
+  const [selectedCampaignPlanId, setSelectedCampaignPlanId] = useState<
+    number | null
+  >(null);
 
   const { data: instrumentList = [] } = useGetInstrumentsQuery();
   const { data: instrumentObsplanFormParams = {} } =
@@ -137,13 +142,19 @@ const NewDefaultObservationPlan = ({
       localization_properties: selectedLocalizationProperties,
       plan_properties: selectedPlanProperties,
     };
+    const hasAnyFilter = Object.values(filters).some(
+      (list) => Array.isArray(list) && list.length > 0,
+    );
     const json = {
       allocation_id: selectedAllocationId,
       target_group_ids: selectedGroupIds,
       payload: formData,
-      filters,
       default_plan_name,
       auto_send,
+      ...(hasAnyFilter || selectedCampaignPlanId === null ? { filters } : {}),
+      ...(selectedCampaignPlanId !== null
+        ? { campaign_plan_id: selectedCampaignPlanId }
+        : {}),
     };
 
     try {
@@ -212,6 +223,25 @@ const NewDefaultObservationPlan = ({
           groupIDs={selectedGroupIds}
         />
       </div>
+      <Box>
+        <SearchableValueSelect
+          id="defaultObsplanCampaignPlanSelect"
+          label="Campaign Plan (optional)"
+          options={campaignPlans}
+          getOptionLabel={(plan: any) =>
+            `${plan.group_name} — ${plan.plan_key} (${plan.trigger_type}/${plan.mode} v${plan.version})`
+          }
+          getOptionValue={(plan: any) => plan.plan_id}
+          value={selectedCampaignPlanId}
+          onChange={setSelectedCampaignPlanId}
+          fullWidth
+        />
+        <Typography variant="caption" color="text.secondary">
+          Leave blank for a standalone default plan triggered directly by GCN
+          filters. When linked to a campaign plan, this template is gated by
+          that campaign&apos;s trigger criteria instead.
+        </Typography>
+      </Box>
       <Typography variant="h6">Event Filtering</Typography>
       <Box sx={{ display: "flex", gap: "0.2rem" }}>
         <GcnNoticeTypesSelect
