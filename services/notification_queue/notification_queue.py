@@ -66,6 +66,7 @@ from skyportal.utils.gcn import get_skymap_properties
 from skyportal.utils.gcn_extraction_tags import (
     apply_tags,
     classification_of,
+    confirm_counterpart_from_extraction,
     tag_event,
     wants_classification,
 )
@@ -1182,6 +1183,9 @@ def api(queue):
                             event_tag = tag_event(
                                 session, extraction, extraction.sent_by_id
                             )
+                            confirmed_obj = confirm_counterpart_from_extraction(
+                                session, extraction, extraction.sent_by_id
+                            )
                             # also saves groups given to existing group-less tags
                             session.commit()
                             if tagged:
@@ -1192,6 +1196,11 @@ def api(queue):
                                 log(
                                     f"tagged event {extraction.dateobs} "
                                     f"{event_tag} from extraction {target_id}"
+                                )
+                            if confirmed_obj:
+                                log(
+                                    f"confirmed counterpart {confirmed_obj} for "
+                                    f"event {extraction.dateobs} from extraction {target_id}"
                                 )
 
                     users = [

@@ -1593,3 +1593,153 @@ def test_multi_candidate_triage_and_confirmed_counterpart_pivot(monkeypatch):
     )
     assert search_step_row.state == "canceled"
     assert search_step_row.request.status == campaign_utils.DRY_RUN_REMOVED
+
+
+def test_saved_counterpart_tier_credible_level_ranking_and_circular_confirmation(
+    monkeypatch,
+):
+    from types import SimpleNamespace
+
+    from skyportal.utils import gcn_extraction_tags as ext_tags
+    from skyportal.utils.campaign_counterpart import (
+        _annotation_credible_level,
+        _rank_by_credible_level,
+    )
+    from skyportal.utils.campaign_rules import CampaignPlanInput
+
+    # 1. Saved-source triage plan needs NO broker_filter_ids and supports max_candidates > 1
+    saved_plan = CampaignPlanInput.model_validate(
+        {
+            "group_id": 5,
+            "plan_key": "soar-vetted-triage",
+            "criteria": {"max_area_deg2": 2000, "min_has_ns": 0.01},
+            "steps": [
+                {
+                    "key": "soar_saved",
+                    "phase": "search",
+                    "request_kind": "followup",
+                    "allocation_id": 3,
+                    "start_minute": 60,
+                    "end_minute": 1440,
+                    "payload": {"exposure_time": 600},
+                    "counterpart": "saved",
+                    "max_candidates": 5,
+                    "candidate_ranking": "skymap_probability",
+                    "cancel_on_confirmed_counterpart": True,
+                }
+            ],
+        }
+    )
+    assert saved_plan.broker_filter_ids == []
+    assert saved_plan.steps[0].counterpart == "saved"
+
+    # 2. GCN-crossmatch credible_level annotation ranking picks tightest contour first
+    dateobs = datetime(2027, 1, 15, 4, 12, 0)
+    assert (
+        _annotation_credible_level(
+            {"S270115a": {"dateobs": "2027-01-15T04:12:00", "credible_level": 12.5}},
+            dateobs,
+        )
+        == 12.5
+    )
+
+    class FakeAnnotSession:
+        def execute(self, stmt):
+            class _Res:
+                def all(self):
+                    return [
+                        (
+                            "ZTF27outer",
+                            {
+                                "S270115a": {
+                                    "dateobs": "2027-01-15T04:12:00",
+                                    "credible_level": 88.0,
+                                }
+                            },
+                        ),
+                        (
+                            "ZTF27tight",
+                            {
+                                "S270115a": {
+                                    "dateobs": "2027-01-15T04:12:00",
+                                    "credible_level": 12.0,
+                                }
+                            },
+                        ),
+                        (
+                            "ZTF27mid",
+                            {
+                                "S270115a": {
+                                    "dateobs": "2027-01-15T04:12:00",
+                                    "credible_level": 45.0,
+                                }
+                            },
+                        ),
+                    ]
+
+            return _Res()
+
+    matches = [
+        {"obj_id": "ZTF27outer", "status": "pending"},
+        {"obj_id": "ZTF27mid", "status": "pending"},
+        {"obj_id": "ZTF27tight", "status": "pending"},
+        {"obj_id": "ZTF27none", "status": "pending"},
+    ]
+    ranked = _rank_by_credible_level(FakeAnnotSession(), matches, dateobs, limit=3)
+    assert [m["obj_id"] for m in ranked] == ["ZTF27tight", "ZTF27mid", "ZTF27outer"]
+    assert ranked[0]["credible_level"] == 12.0
+
+    # 3. Circular extraction auto-confirmation is strictly opt-in via config
+    extraction = SimpleNamespace(
+        dateobs=dateobs,
+        circular_id=45123,
+        data={
+            "classification": {"classification": "Kilonova"},
+            "counterpart_obj_id": "ZTF27tight",
+        },
+    )
+
+    class FakeConfirmSession:
+        def __init__(self):
+            self.existing = SimpleNamespace(
+                obj_id="ZTF27tight",
+                status="pending",
+                confirmer_id=None,
+                explanation=None,
+            )
+
+        def scalar(self, stmt):
+            sql = str(stmt)
+            if "FROM objs" in sql:
+                return SimpleNamespace(id="ZTF27tight")
+            if "FROM gcneventobjs" in sql:
+                return self.existing
+            return None
+
+    # Disabled by default
+    monkeypatch.setitem(ext_tags.cfg["app"], "gcn_extraction_confirm_classes", [])
+    sess_disabled = FakeConfirmSession()
+    assert (
+        ext_tags.confirm_counterpart_from_extraction(sess_disabled, extraction, 1)
+        is None
+    )
+    assert sess_disabled.existing.status == "pending"
+
+    # Opt-in confirms the named counterpart and records circular provenance
+    monkeypatch.setitem(
+        ext_tags.cfg["app"], "gcn_extraction_confirm_classes", ["Kilonova"]
+    )
+    sess_enabled = FakeConfirmSession()
+    assert (
+        ext_tags.confirm_counterpart_from_extraction(sess_enabled, extraction, 7)
+        == "ZTF27tight"
+    )
+    assert sess_enabled.existing.status == "confirmed"
+    assert sess_enabled.existing.confirmer_id == 7
+    assert "45123" in sess_enabled.existing.explanation
+
+    # 4. MCP counterpart confirmation tools are registered
+    from skyportal.handlers.mcp import TOOLS
+
+    assert "get_gcn_counterparts" in TOOLS
+    assert "set_gcn_counterpart_status" in TOOLS

@@ -32,6 +32,7 @@ from .campaign_counterpart import (
     broker_counterparts,
     confirmed_counterpart_for_event,
     fields_covering_counterpart,
+    saved_counterparts,
 )
 from .campaign_rules import (
     TERMINAL_STEPS,
@@ -561,19 +562,30 @@ def _advance_multi_candidate_step(
     remaining_slots = step.max_candidates - len(children)
     if remaining_slots > 0:
         existing_objs = {c.obj_id for c in children}
-        new_candidates = broker_counterparts(
-            session,
-            campaign.plan.definition.get(
-                "broker_filter_ids", campaign.plan.definition.get("boom_filter_ids")
-            ),
-            campaign.group_id,
-            campaign.event.dateobs,
-            campaign.localization_id,
-            confirmed=False,
-            limit=remaining_slots,
-            exclude_obj_ids=existing_objs,
-            ranking=step.candidate_ranking,
-        )
+        if step.counterpart == "saved":
+            new_candidates = saved_counterparts(
+                session,
+                campaign.group_id,
+                campaign.event.dateobs,
+                campaign.localization_id,
+                limit=remaining_slots,
+                exclude_obj_ids=existing_objs,
+                ranking=step.candidate_ranking,
+            )
+        else:
+            new_candidates = broker_counterparts(
+                session,
+                campaign.plan.definition.get(
+                    "broker_filter_ids", campaign.plan.definition.get("boom_filter_ids")
+                ),
+                campaign.group_id,
+                campaign.event.dateobs,
+                campaign.localization_id,
+                confirmed=False,
+                limit=remaining_slots,
+                exclude_obj_ids=existing_objs,
+                ranking=step.candidate_ranking,
+            )
         if new_candidates:
             if step.require_approval and getattr(row, "approved_at", None) is None:
                 row.context = {
@@ -659,6 +671,16 @@ def _advance_multi_candidate_step(
 def prepare_counterpart(session, campaign, row, step, now, allow_check):
     if row.approval_requested_at:
         counterpart = row.context["counterpart"]
+    elif step.counterpart == "saved":
+        matches = saved_counterparts(
+            session,
+            campaign.group_id,
+            campaign.event.dateobs,
+            campaign.localization_id,
+            limit=1,
+            ranking=step.candidate_ranking,
+        )
+        counterpart = matches[0] if matches else None
     else:
         counterpart = broker_counterpart(
             session,
@@ -671,7 +693,11 @@ def prepare_counterpart(session, campaign, row, step, now, allow_check):
             confirmed=step.counterpart == "confirmed",
         )
     if counterpart is None:
-        row.message = "Waiting for a broker counterpart match"
+        row.message = (
+            "Waiting for a saved source match in this group"
+            if step.counterpart == "saved"
+            else "Waiting for a broker counterpart match"
+        )
         return False, None
 
     allocation = session.get(Allocation, step.allocation_id)

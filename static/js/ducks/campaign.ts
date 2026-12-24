@@ -80,7 +80,7 @@ export interface Campaign {
     auto_send: boolean;
     require_approval: boolean;
     approval_timeout_minutes: number | null;
-    counterpart: "candidate" | "confirmed" | null;
+    counterpart: "candidate" | "saved" | "confirmed" | null;
     max_candidates?: number;
     candidate_ranking?: "most_recent" | "skymap_probability" | "brightest";
     cancel_on_confirmed_counterpart?: boolean;

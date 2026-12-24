@@ -240,7 +240,13 @@ const Campaigns = ({ eventId }: { eventId: number }) => {
                   {step.approval_timeout_minutes &&
                     ` (${step.approval_timeout_minutes}m timeout)`}
                   {step.counterpart &&
-                    ` · ${step.counterpart === "confirmed" ? "Confirmed counterpart" : "Broker candidate"} required`}
+                    ` · ${
+                      step.counterpart === "confirmed"
+                        ? "Confirmed counterpart"
+                        : step.counterpart === "saved"
+                          ? "Saved source"
+                          : "Broker candidate"
+                    } required`}
                   {(step.max_candidates ?? 1) > 1 &&
                     ` · Up to ${step.max_candidates} candidates (${step.followups?.length ?? 0} dispatched)`}
                   {step.cancel_on_confirmed_counterpart &&

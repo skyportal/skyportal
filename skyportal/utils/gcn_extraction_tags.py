@@ -9,7 +9,15 @@ import sqlalchemy as sa
 from baselayer.app.env import load_env
 from baselayer.log import make_log
 
-from ..models import GcnEvent, GcnEventObj, GcnTag, ObjTag, ObjTagOption
+from ..models import (
+    GcnEvent,
+    GcnEventObj,
+    GcnTag,
+    Localization,
+    Obj,
+    ObjTag,
+    ObjTagOption,
+)
 
 env, cfg = load_env()
 log = make_log("gcn_extraction_tags")
@@ -120,3 +128,102 @@ def apply_tags(session, extraction, author_id):
         )
         tagged.append(obj_id)
     return tagged
+
+
+def _extraction_counterpart_names(extraction_data):
+    """Extract candidate object identifiers/TNS names reported in a circular extraction."""
+    if not isinstance(extraction_data, dict):
+        return []
+    names = []
+    for key in ("counterpart_obj_id", "obj_id", "source_id", "tns_name"):
+        val = extraction_data.get(key)
+        if isinstance(val, str) and val.strip():
+            names.append(val.strip())
+    for key in ("counterparts", "objects", "sources"):
+        items = extraction_data.get(key)
+        if isinstance(items, list):
+            for item in items:
+                if isinstance(item, str) and item.strip():
+                    names.append(item.strip())
+                elif isinstance(item, dict):
+                    for subkey in ("obj_id", "id", "name", "tns_name"):
+                        val = item.get(subkey)
+                        if isinstance(val, str) and val.strip():
+                            names.append(val.strip())
+    seen = set()
+    ordered = []
+    for name in names:
+        if name not in seen:
+            seen.add(name)
+            ordered.append(name)
+    return ordered
+
+
+def confirm_counterpart_from_extraction(session, extraction, author_id):
+    """Auto-confirm a named counterpart on GcnEventObj when configured for that extraction class.
+
+    Controlled by ``app.gcn_extraction_confirm_classes`` (a list of taxonomy class or
+    subtype labels, empty by default so confirmation is strictly opt-in per instance).
+    Returns the confirmed ``obj_id`` or ``None``.
+    """
+    allowed_classes = {
+        str(c).strip().lower()
+        for c in (cfg.get("app.gcn_extraction_confirm_classes") or [])
+        if str(c).strip()
+    }
+    if not allowed_classes:
+        return None
+    label = subtype_of(extraction.data) or classification_of(extraction.data)
+    if not label or str(label).strip().lower() not in allowed_classes:
+        return None
+
+    names = _extraction_counterpart_names(extraction.data)
+    if not names:
+        return None
+
+    obj = session.scalar(
+        sa.select(Obj)
+        .where(sa.or_(Obj.id.in_(names), Obj.tns_name.in_(names)))
+        .limit(1)
+    )
+    if obj is None:
+        return None
+
+    explanation = (
+        f"Confirmed from GCN Circular {extraction.circular_id} ({label})"
+        if getattr(extraction, "circular_id", None)
+        else f"Confirmed from GCN extraction ({label})"
+    )
+    existing = session.scalar(
+        sa.select(GcnEventObj).where(
+            GcnEventObj.dateobs == extraction.dateobs,
+            GcnEventObj.obj_id == obj.id,
+        )
+    )
+    if existing is not None:
+        if existing.status == "confirmed":
+            return None
+        existing.status = "confirmed"
+        existing.confirmer_id = author_id
+        existing.explanation = explanation
+        return obj.id
+
+    localization_id = session.scalar(
+        sa.select(Localization.id)
+        .where(Localization.dateobs == extraction.dateobs)
+        .order_by(Localization.created_at.desc(), Localization.id.desc())
+        .limit(1)
+    )
+    if localization_id is None:
+        return None
+    session.add(
+        GcnEventObj(
+            obj_id=obj.id,
+            dateobs=extraction.dateobs,
+            localization_id=localization_id,
+            status="confirmed",
+            confirmer_id=author_id,
+            explanation=explanation,
+        )
+    )
+    return obj.id

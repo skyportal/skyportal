@@ -53384,7 +53384,7 @@ export interface components {
              * @default null
              * @enum {string|null}
              */
-            counterpart: "candidate" | "confirmed" | null;
+            counterpart: "candidate" | "saved" | "confirmed" | null;
             /**
              * Max Candidates
              * @default 1

@@ -122,7 +122,7 @@ class CampaignStepInput(CampaignInput):
     auto_send: bool = False
     require_approval: bool = False
     approval_timeout_minutes: int | None = Field(default=None, gt=0)
-    counterpart: Literal["candidate", "confirmed"] | None = None
+    counterpart: Literal["candidate", "saved", "confirmed"] | None = None
     max_candidates: int = Field(default=1, ge=1, le=50)
     candidate_ranking: Literal["most_recent", "skymap_probability", "brightest"] = (
         "most_recent"
@@ -169,9 +169,12 @@ class CampaignStepInput(CampaignInput):
         if self.check_observability and not self.counterpart:
             raise ValueError("Observability checks require a counterpart target")
         if self.max_candidates > 1 and (
-            self.request_kind != "followup" or self.counterpart != "candidate"
+            self.request_kind != "followup"
+            or self.counterpart not in {"candidate", "saved"}
         ):
-            raise ValueError("max_candidates > 1 requires a candidate follow-up step")
+            raise ValueError(
+                "max_candidates > 1 requires a candidate or saved-source follow-up step"
+            )
         if self.start_after and self.fallback_for:
             raise ValueError("Use either start_after or fallback_for")
         return self
@@ -243,7 +246,7 @@ class CampaignPlanInput(CampaignInput):
             or any(step.counterpart == "candidate" for step in self.steps)
             or (
                 not getattr(self.criteria, "require_confirmed_counterpart", False)
-                and any(step.counterpart for step in self.steps)
+                and any(step.counterpart == "confirmed" for step in self.steps)
             )
         )
         if needs_broker_filters and not self.broker_filter_ids:
