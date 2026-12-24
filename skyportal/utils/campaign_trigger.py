@@ -1,7 +1,10 @@
 import json
 from datetime import timedelta
+from functools import lru_cache
 
+import requests
 import sqlalchemy as sa
+from astropy.coordinates import SkyCoord
 from lxml import etree
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import selectinload
@@ -25,6 +28,7 @@ from ..models import (
 from .campaign_counterpart import broker_counterpart
 from .campaign_rules import (
     CampaignPlanInput,
+    chirp_mass_probability,
     evaluate_gw_trigger,
     evaluate_neutrino_trigger,
     finite_number,
@@ -47,8 +51,8 @@ _ICECUBE_STREAM_NAMES = {
     "ICECUBE_ASTROTRACK_GOLD": "ICECUBE_Astrotrack_GOLD",
     "ICECUBE_ASTROTRACK_BRONZE": "ICECUBE_Astrotrack_BRONZE",
     "ICECUBE_CASCADE": "ICECUBE_Cascade",
-    "icecube.lvk_nu_track_search": "icecube.lvk_nu_track_search",
 }
+CHIRP_MASS_WAIT_MINUTES = 60
 
 
 def gw_notice_properties(notice_type, notice_format, content, mode="production"):
@@ -287,6 +291,21 @@ def has_confirmed_grb(session, event, allowed_groups):
     return False
 
 
+@lru_cache(maxsize=512)
+def fetch_chirp_mass_bins(superevent_id, _notice_id, _minute):
+    """LVK's binned chirp mass estimate from GraceDB, or None while it is not there."""
+    try:
+        response = requests.get(
+            f"{cfg['app.gracedb_endpoint']}superevents/{superevent_id}/files/mchirp_source.json",
+            timeout=5,
+        )
+        response.raise_for_status()
+        data = response.json()
+        return data["bin_edges"], data["probabilities"]
+    except (requests.RequestException, KeyError, ValueError):
+        return None
+
+
 def record_and_notify_campaign_evaluation(
     session,
     plan,
@@ -419,8 +438,36 @@ def discover_gw_campaigns(session, now):
             has_remnant = finite_number(gw_properties.get("HasRemnant"))
             far_hz = finite_number(gw_properties.get("FAR"))
             bns_nsbh_prob = finite_number(gw_properties.get("BNS_NSBH"))
-            gal_lat = finite_number(properties.data.get("galactic_latitude_deg"))
             has_grb = has_confirmed_grb(session, event, allowed_groups)
+            waiting_for = {"require_grb"}
+            gal_lat = None
+            if definition.criteria.min_galactic_latitude_deg is not None:
+                ra, dec = localization.contour["features"][0]["geometry"]["coordinates"]
+                gal_lat = float(SkyCoord(ra, dec, unit="deg").galactic.b.deg)
+            chirp_mass_prob = None
+            if definition.criteria.chirp_mass_solar is not None:
+                minute = min(
+                    int((now - notice.date).total_seconds() // 60),
+                    CHIRP_MASS_WAIT_MINUTES,
+                )
+                bins = fetch_chirp_mass_bins(
+                    next(
+                        (
+                            alias.removeprefix("IGWN#")
+                            for alias in event.aliases or []
+                            if alias.startswith("IGWN#")
+                        ),
+                        None,
+                    ),
+                    notice.id,
+                    minute,
+                )
+                if bins is not None:
+                    chirp_mass_prob = chirp_mass_probability(
+                        *bins, definition.criteria.chirp_mass_solar
+                    )
+                elif minute < CHIRP_MASS_WAIT_MINUTES:
+                    waiting_for.add("chirp_mass_solar")
             passed, failed_reasons = evaluate_gw_trigger(
                 definition.criteria,
                 area,
@@ -431,8 +478,13 @@ def discover_gw_campaigns(session, now):
                 bns_nsbh_prob=bns_nsbh_prob,
                 has_remnant=has_remnant,
                 galactic_latitude_deg=gal_lat,
+                chirp_mass_prob=chirp_mass_prob,
             )
             if not passed:
+                if all(
+                    reason.partition(":")[0] in waiting_for for reason in failed_reasons
+                ):
+                    continue
                 record_and_notify_campaign_evaluation(
                     session,
                     plan,
@@ -458,22 +510,6 @@ def discover_gw_campaigns(session, now):
                     localization.id,
                 )
                 if counterpart is None:
-                    record_and_notify_campaign_evaluation(
-                        session,
-                        plan,
-                        event,
-                        passed=False,
-                        failed_reasons=[
-                            "require_broker_match: no matching broker candidate in localization"
-                        ],
-                        notice_id=notice.id,
-                        details={
-                            "area_90_deg2": area,
-                            "distance_mpc": distance,
-                            "has_ns": has_ns,
-                            "confirmed_grb": has_grb,
-                        },
-                    )
                     continue
             campaign_id = session.scalar(
                 insert(Campaign)

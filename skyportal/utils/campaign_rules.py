@@ -1,6 +1,6 @@
 import re
 from datetime import datetime
-from math import isfinite
+from math import inf, isfinite
 from typing import Annotated, Literal
 from urllib.parse import urlparse
 
@@ -425,6 +425,16 @@ def evaluate_gw_trigger(
     if criteria.require_grb and not has_grb:
         failed.append("require_grb: no confirmed coincident GRB")
     return (not failed), failed
+
+
+def chirp_mass_probability(bin_edges, probabilities, mass_range):
+    """Probability that the chirp mass is within the range, from LVK's binned estimate."""
+    low = mass_range.min or 0
+    high = mass_range.max or inf
+    return sum(
+        probability * max(0, min(high, right) - max(low, left)) / (right - left)
+        for left, right, probability in zip(bin_edges, bin_edges[1:], probabilities)
+    )
 
 
 def matches_trigger(criteria, area, distance, has_ns, has_grb):
