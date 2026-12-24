@@ -21,6 +21,7 @@ import numpy as np
 import requests
 import scipy
 from astropy.coordinates import ICRS, Angle, Latitude, Longitude, SkyCoord
+from astropy.io import fits
 from astropy.table import Table
 from astropy.time import Time
 from astropy_healpix import HEALPix, nside_to_level, pixel_resolution_to_nside
@@ -884,10 +885,18 @@ def _read_skymap(path, localization_name):
         else:
             return col.tolist()
 
-    skymap = ligo.skymap.io.read_sky_map(path, moc=True)
+    with fits.open(path, cache=False) as hdus:
+        header = hdus[1].header
+        # ligo.skymap rejects the lower-case "c" of IceCube maps
+        if "COORDSYS" in header:
+            header["COORDSYS"] = header["COORDSYS"].upper()
+        skymap = ligo.skymap.io.read_sky_map(hdus, moc=True)
     properties_dict, tags_list = properties_tags_from_meta(skymap.meta)
 
-    idx = np.where(skymap["PROBDENSITY"] < SKYMAP_MIN)[0]
+    skymap["PROBDENSITY"] = np.ma.filled(skymap["PROBDENSITY"], 0)
+    idx = np.where(
+        ~np.isfinite(skymap["PROBDENSITY"]) | (skymap["PROBDENSITY"] < SKYMAP_MIN)
+    )[0]
     skymap["PROBDENSITY"][idx] = 0
 
     nside = 128
