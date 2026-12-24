@@ -5,6 +5,7 @@ __all__ = [
     "CampaignPlan",
     "CampaignPlanSubscription",
     "CampaignStep",
+    "CampaignStepFollowup",
 ]
 
 import sqlalchemy as sa
@@ -133,8 +134,46 @@ class CampaignStep(Base):
     approval_requested_at = sa.Column(sa.DateTime)
     evidence = sa.Column(JSONB)
     context = sa.Column(JSONB)
+    followups = relationship(
+        "CampaignStepFollowup",
+        order_by="CampaignStepFollowup.id",
+        passive_deletes=True,
+    )
 
     __table_args__ = (sa.UniqueConstraint("campaign_id", "key"),)
+
+
+class CampaignStepFollowup(Base):
+    """Individual candidate FollowupRequest tracked under a multi-candidate campaign triage step."""
+
+    read = AccessibleIfRelatedRowsAreAccessible(step="read")
+    update = AccessibleIfRelatedRowsAreAccessible(step="update")
+    create = delete = restricted
+
+    step_id = sa.Column(
+        sa.ForeignKey("campaignsteps.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    step = relationship("CampaignStep", overlaps="followups")
+    obj_id = sa.Column(
+        sa.ForeignKey("objs.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    obj = relationship("Obj")
+    followup_request_id = sa.Column(
+        sa.ForeignKey("followuprequests.id", ondelete="SET NULL"),
+        unique=True,
+        nullable=True,
+    )
+    followup_request = relationship("FollowupRequest")
+    state = sa.Column(
+        sa.String, nullable=False, default="planned", server_default="planned"
+    )
+    message = sa.Column(sa.String)
+
+    __table_args__ = (sa.UniqueConstraint("step_id", "obj_id"),)
 
 
 class CampaignDataProduct(Base):

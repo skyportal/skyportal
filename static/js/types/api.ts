@@ -30985,6 +30985,7 @@ export interface components {
             readonly campaign?: components["schemas"]["Campaign"];
             readonly request?: components["schemas"]["ObservationPlanRequest"];
             readonly followup_request?: components["schemas"]["FollowupRequest"];
+            readonly followups?: components["schemas"]["CampaignStepFollowup"][];
             campaign_id: number;
             key: string;
             state?: string;
@@ -31021,10 +31022,57 @@ export interface components {
             message?: string;
             data?: components["schemas"]["CampaignStep"][];
         };
+        CampaignStepFollowup: {
+            readonly step?: components["schemas"]["CampaignStep"];
+            readonly obj?: components["schemas"]["Obj"];
+            readonly followup_request?: components["schemas"]["FollowupRequest"];
+            step_id: number;
+            obj_id: string;
+            followup_request_id?: number | null;
+            state?: string;
+            message?: string | null;
+            /** @description Unique object identifier. */
+            id?: number;
+        };
+        SingleCampaignStepFollowup: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["CampaignStepFollowup"];
+        };
+        ArrayOfCampaignStepFollowups: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["CampaignStepFollowup"][];
+        };
+        CampaignStepFollowupNoID: {
+            readonly step?: components["schemas"]["CampaignStep"];
+            readonly obj?: components["schemas"]["Obj"];
+            readonly followup_request?: components["schemas"]["FollowupRequest"];
+            step_id: number;
+            obj_id: string;
+            followup_request_id?: number | null;
+            state?: string;
+            message?: string | null;
+        };
+        SingleCampaignStepFollowupNoID: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["CampaignStepFollowupNoID"];
+        };
+        ArrayOfCampaignStepFollowupNoIDs: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["CampaignStepFollowupNoID"][];
+        };
         CampaignStepNoID: {
             readonly campaign?: components["schemas"]["Campaign"];
             readonly request?: components["schemas"]["ObservationPlanRequest"];
             readonly followup_request?: components["schemas"]["FollowupRequest"];
+            readonly followups?: components["schemas"]["CampaignStepFollowup"][];
             campaign_id: number;
             key: string;
             state?: string;
@@ -53338,6 +53386,22 @@ export interface components {
              */
             counterpart: "candidate" | "confirmed" | null;
             /**
+             * Max Candidates
+             * @default 1
+             */
+            max_candidates: number;
+            /**
+             * Candidate Ranking
+             * @default most_recent
+             * @enum {string}
+             */
+            candidate_ranking: "most_recent" | "skymap_probability" | "brightest";
+            /**
+             * Cancel On Confirmed Counterpart
+             * @default false
+             */
+            cancel_on_confirmed_counterpart: boolean;
+            /**
              * Check Observability
              * @default false
              */
@@ -53447,6 +53511,11 @@ export interface components {
              * @default false
              */
             require_broker_match: boolean;
+            /**
+             * Require Confirmed Counterpart
+             * @default false
+             */
+            require_confirmed_counterpart: boolean;
         };
         /** NeutrinoTriggerCriteria */
         NeutrinoTriggerCriteria: {

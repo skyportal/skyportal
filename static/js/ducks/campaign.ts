@@ -43,6 +43,15 @@ export interface CampaignDataProduct {
   meta: Record<string, unknown> | null;
 }
 
+export interface CampaignStepFollowup {
+  id: number;
+  obj_id: string;
+  followup_request_id: number | null;
+  state: string;
+  status: string | null;
+  message: string | null;
+}
+
 export interface Campaign {
   id: number;
   plan_id: number;
@@ -72,6 +81,10 @@ export interface Campaign {
     require_approval: boolean;
     approval_timeout_minutes: number | null;
     counterpart: "candidate" | "confirmed" | null;
+    max_candidates?: number;
+    candidate_ranking?: "most_recent" | "skymap_probability" | "brightest";
+    cancel_on_confirmed_counterpart?: boolean;
+    followups?: CampaignStepFollowup[];
     check_observability: boolean;
     min_observed_fraction: number | null;
     require_quality_check: boolean;

@@ -241,7 +241,12 @@ const Campaigns = ({ eventId }: { eventId: number }) => {
                     ` (${step.approval_timeout_minutes}m timeout)`}
                   {step.counterpart &&
                     ` · ${step.counterpart === "confirmed" ? "Confirmed counterpart" : "Broker candidate"} required`}
+                  {(step.max_candidates ?? 1) > 1 &&
+                    ` · Up to ${step.max_candidates} candidates (${step.followups?.length ?? 0} dispatched)`}
+                  {step.cancel_on_confirmed_counterpart &&
+                    " · Auto-halts on confirmed counterpart"}
                   {step.context?.counterpart &&
+                    (step.max_candidates ?? 1) <= 1 &&
                     ` · Target ${step.context.counterpart.obj_id}`}
                   {step.check_observability && " · Observability check"}
                   {step.require_quality_check && " · Quality gate"}
@@ -250,6 +255,35 @@ const Campaigns = ({ eventId }: { eventId: number }) => {
                   {step.cancel_if_observed &&
                     ` · Cancel if ${step.cancel_if_observed} observes`}
                 </Typography>
+                {step.followups && step.followups.length > 0 && (
+                  <Stack
+                    direction="row"
+                    spacing={0.75}
+                    useFlexGap
+                    sx={{ mt: 0.5, flexWrap: "wrap" }}
+                  >
+                    {step.followups.map((child) => (
+                      <Chip
+                        key={child.id}
+                        size="small"
+                        variant="outlined"
+                        component={Link}
+                        clickable
+                        href={`/source/${encodeURIComponent(child.obj_id)}`}
+                        label={`${child.obj_id} · ${showState(child.state)}`}
+                        color={
+                          child.state === "observed"
+                            ? "success"
+                            : child.state === "failed"
+                              ? "error"
+                              : child.state === "canceled"
+                                ? "default"
+                                : "primary"
+                        }
+                      />
+                    ))}
+                  </Stack>
+                )}
                 {step.message && (
                   <Typography variant="caption">{step.message}</Typography>
                 )}

@@ -25,7 +25,7 @@ from ..models import (
     Localization,
     LocalizationProperty,
 )
-from .campaign_counterpart import broker_counterpart
+from .campaign_counterpart import broker_counterpart, confirmed_counterpart_for_event
 from .campaign_rules import (
     CampaignPlanInput,
     chirp_mass_probability,
@@ -485,7 +485,29 @@ def discover_gw_campaigns(session, now):
                 )
                 continue
             counterpart = None
-            if definition.criteria.require_broker_match:
+            if definition.criteria.require_confirmed_counterpart:
+                counterpart = confirmed_counterpart_for_event(
+                    session, event.dateobs, plan.group_id
+                )
+                if counterpart is None:
+                    record_and_notify_campaign_evaluation(
+                        session,
+                        plan,
+                        event,
+                        passed=False,
+                        failed_reasons=[
+                            "require_confirmed_counterpart: no confirmed counterpart on event yet"
+                        ],
+                        notice_id=notice.id,
+                        details={
+                            "area_90_deg2": area,
+                            "distance_mpc": distance,
+                            "has_ns": has_ns,
+                            "confirmed_grb": has_grb,
+                        },
+                    )
+                    continue
+            elif definition.criteria.require_broker_match:
                 counterpart = broker_counterpart(
                     session,
                     definition.broker_filter_ids,

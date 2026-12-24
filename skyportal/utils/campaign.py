@@ -14,6 +14,7 @@ from ..models import (
     Allocation,
     Campaign,
     CampaignStep,
+    CampaignStepFollowup,
     DBSession,
     ExecutedObservation,
     FollowupRequest,
@@ -26,7 +27,12 @@ from ..models import (
     ObservationPlanRequest,
     User,
 )
-from .campaign_counterpart import broker_counterpart, fields_covering_counterpart
+from .campaign_counterpart import (
+    broker_counterpart,
+    broker_counterparts,
+    confirmed_counterpart_for_event,
+    fields_covering_counterpart,
+)
 from .campaign_rules import (
     TERMINAL_STEPS,
     CampaignStepInput,
@@ -353,7 +359,7 @@ def create_step_request(session, campaign, row, step, operator, now):
     row.state = "planning"
 
 
-def create_followup_step_request(session, campaign, row, step, operator, now, dry_run):
+def _create_followup_for_obj(session, campaign, row, step, operator, now, obj_id):
     from ..handlers.api.followup_request import check_validity_ranges
 
     allocation = session.scalar(
@@ -364,10 +370,7 @@ def create_followup_step_request(session, campaign, row, step, operator, now, dr
     )
     if allocation is None:
         raise ValueError("Allocation is no longer accessible in the campaign group")
-    counterpart = (row.context or {}).get("counterpart")
-    if not counterpart:
-        raise ValueError("Follow-up step requires a counterpart target")
-    obj = session.get(Obj, counterpart["obj_id"])
+    obj = session.get(Obj, obj_id)
     if obj is None:
         raise ValueError("Counterpart object is no longer available")
     group = session.get(Group, campaign.group_id)
@@ -393,6 +396,16 @@ def create_followup_step_request(session, campaign, row, step, operator, now, dr
     )
     session.add(followup_request)
     session.flush()
+    return followup_request
+
+
+def create_followup_step_request(session, campaign, row, step, operator, now, dry_run):
+    counterpart = (row.context or {}).get("counterpart")
+    if not counterpart:
+        raise ValueError("Follow-up step requires a counterpart target")
+    followup_request = _create_followup_for_obj(
+        session, campaign, row, step, operator, now, counterpart["obj_id"]
+    )
     row.followup_request = followup_request
     if step.auto_send:
         if dry_run:
@@ -402,6 +415,245 @@ def create_followup_step_request(session, campaign, row, step, operator, now, dr
         return ("send_followup", row.id, followup_request.id)
     row.state = "planned"
     return None
+
+
+def _sync_multi_candidate_followups(row):
+    for child in getattr(row, "followups", None) or []:
+        req = getattr(child, "followup_request", None)
+        if req is None or child.state in TERMINAL_STEPS:
+            continue
+        kind = classify_followup_status(req.status)
+        if kind == "canceled":
+            child.state = "canceled"
+        elif kind == "observed":
+            child.state = "observed"
+        elif kind == "failed":
+            child.state = "failed"
+            child.message = req.status
+        elif kind == "queued" and child.state not in {"canceling", "review_cancel"}:
+            child.state = "queued"
+
+
+def _advance_multi_candidate_step(
+    session,
+    campaign,
+    row,
+    step,
+    operator,
+    now,
+    minute,
+    dry_run,
+    stop_step,
+    confirmed_cp,
+    outcomes,
+    steps,
+    action,
+):
+    """Advance a multi-candidate triage follow-up step (max_candidates > 1)."""
+    children = list(getattr(row, "followups", None) or [])
+    _sync_multi_candidate_followups(row)
+
+    confirmed_obj_id = (
+        confirmed_cp["obj_id"]
+        if step.cancel_on_confirmed_counterpart and confirmed_cp is not None
+        else None
+    )
+    halt_unconfirmed = bool(stop_step or confirmed_obj_id is not None)
+
+    if halt_unconfirmed:
+        for child in children:
+            if not stop_step and confirmed_obj_id and child.obj_id == confirmed_obj_id:
+                continue
+            if child.state in TERMINAL_STEPS or child.state in {
+                "sending",
+                "canceling",
+                "review_send",
+                "review_cancel",
+            }:
+                continue
+            req = getattr(child, "followup_request", None)
+            if child.state == "queued" and req is not None:
+                if dry_run:
+                    req.status = DRY_RUN_REMOVED
+                    child.state = "canceled"
+                    child.message = (
+                        f"Canceled: counterpart {confirmed_obj_id} confirmed"
+                        if confirmed_obj_id and not stop_step
+                        else "Canceled (rehearsal)"
+                    )
+                elif action is None:
+                    inst = getattr(getattr(req, "allocation", None), "instrument", None)
+                    api = inst.api_class if inst and inst.api_classname else None
+                    if api is None or not api.implements().get("delete"):
+                        child.state = "review_cancel"
+                        child.message = "Facility queue requires manual cancellation"
+                    else:
+                        child.state = "canceling"
+                        action = ("cancel_step_followup", child.id, req.id)
+            else:
+                child.state = "canceled"
+                if confirmed_obj_id and not stop_step:
+                    child.message = (
+                        f"Canceled: counterpart {confirmed_obj_id} confirmed"
+                    )
+
+        active_children = [
+            c
+            for c in children
+            if c.state not in TERMINAL_STEPS
+            and not (
+                not stop_step and confirmed_obj_id and c.obj_id == confirmed_obj_id
+            )
+        ]
+        if not active_children:
+            if any(c.state == "observed" for c in children):
+                row.state = "observed"
+            elif (
+                not stop_step
+                and confirmed_obj_id
+                and any(
+                    c.obj_id == confirmed_obj_id and c.state not in TERMINAL_STEPS
+                    for c in children
+                )
+            ):
+                row.state = "queued"
+                row.message = (
+                    f"Halted unconfirmed candidates; continuing {confirmed_obj_id}"
+                )
+            else:
+                row.state = "canceled"
+                if confirmed_obj_id and not stop_step:
+                    row.message = f"Canceled: counterpart {confirmed_obj_id} confirmed"
+        return action
+
+    if minute >= step.end_minute:
+        row.state = (
+            "observed" if any(c.state == "observed" for c in children) else "expired"
+        )
+        return action
+
+    if row.state == "awaiting_approval":
+        if getattr(row, "approved_at", None) is None:
+            requested_at = getattr(row, "approval_requested_at", None)
+            if (
+                step.approval_timeout_minutes is not None
+                and requested_at is not None
+                and now - requested_at
+                >= timedelta(minutes=step.approval_timeout_minutes)
+            ):
+                row.state = "expired"
+                row.message = "Trigger advocate approval timed out"
+            return action
+        row.state = "waiting"
+        row.message = None
+
+    dep_state = waiting_step_state(
+        step,
+        {key: other.state for key, other in steps.items()},
+        minute,
+        outcomes=outcomes,
+    )
+    if dep_state != "ready":
+        if not children:
+            row.state = dep_state
+        return action
+
+    remaining_slots = step.max_candidates - len(children)
+    if remaining_slots > 0:
+        existing_objs = {c.obj_id for c in children}
+        new_candidates = broker_counterparts(
+            session,
+            campaign.plan.definition.get(
+                "broker_filter_ids", campaign.plan.definition.get("boom_filter_ids")
+            ),
+            campaign.group_id,
+            campaign.event.dateobs,
+            campaign.localization_id,
+            confirmed=False,
+            limit=remaining_slots,
+            exclude_obj_ids=existing_objs,
+            ranking=step.candidate_ranking,
+        )
+        if new_candidates:
+            if step.require_approval and getattr(row, "approved_at", None) is None:
+                row.context = {
+                    **(row.context or {}),
+                    "counterpart": new_candidates[0],
+                    "candidates": [c["obj_id"] for c in new_candidates],
+                }
+                row.state = "awaiting_approval"
+                row.approval_requested_at = (
+                    getattr(row, "approval_requested_at", None) or now
+                )
+                row.message = "Waiting for trigger advocate approval"
+                return action
+            for cand in new_candidates:
+                try:
+                    with session.begin_nested():
+                        req = _create_followup_for_obj(
+                            session,
+                            campaign,
+                            row,
+                            step,
+                            operator,
+                            now,
+                            cand["obj_id"],
+                        )
+                        child = CampaignStepFollowup(
+                            step_id=row.id,
+                            obj_id=cand["obj_id"],
+                            followup_request_id=req.id,
+                            followup_request=req,
+                            state="planned",
+                        )
+                        session.add(child)
+                        session.flush()
+                        children.append(child)
+                        if row.followup_request_id is None:
+                            row.followup_request = req
+                except (
+                    AttributeError,
+                    ValueError,
+                    TypeError,
+                    PayloadValidationError,
+                    PlanValidationError,
+                ) as exc:
+                    log(
+                        f"Campaign {campaign.id} step {row.key} candidate {cand['obj_id']} failed: {type(exc).__name__}"
+                    )
+            row.context = {
+                **(row.context or {}),
+                "counterpart": (row.context or {}).get("counterpart")
+                or new_candidates[0],
+                "candidates": [c.obj_id for c in children],
+            }
+
+    for child in children:
+        if child.state == "planned" and step.auto_send and child.followup_request:
+            if dry_run:
+                child.followup_request.status = DRY_RUN_SUBMITTED
+                child.state = "queued"
+                child.message = "Dry-run dispatch recorded (not sent to facility)"
+            elif action is None:
+                child.state = "sending"
+                action = ("send_step_followup", child.id, child.followup_request_id)
+                break
+
+    if not children:
+        row.state = "waiting"
+        row.message = "Waiting for broker candidate matches"
+    elif any(c.state in {"queued", "sending"} for c in children):
+        row.state = "queued"
+        row.message = f"{len(children)}/{step.max_candidates} candidates dispatched"
+    elif any(c.state == "planned" for c in children):
+        row.state = "planned"
+        row.message = f"{len(children)}/{step.max_candidates} candidates planned"
+    elif any(c.state == "observed" for c in children):
+        row.state = "observed"
+        row.message = f"{sum(1 for c in children if c.state == 'observed')}/{len(children)} candidates observed"
+    elif len(children) >= step.max_candidates:
+        row.state = "failed"
+    return action
 
 
 def prepare_counterpart(session, campaign, row, step, now, allow_check):
@@ -639,6 +891,13 @@ def advance_campaign(session, campaign, now):
         _sync_step_execution(session, settings_by_key[row.key], row)
 
     dry_run = is_dry_run(campaign)
+    confirmed_cp = (
+        confirmed_counterpart_for_event(
+            session, campaign.event.dateobs, campaign.group_id
+        )
+        if any(s.cancel_on_confirmed_counterpart for s in settings)
+        else None
+    )
     action = None
     for step in settings:
         outcomes = {
@@ -649,6 +908,33 @@ def advance_campaign(session, campaign, now):
         }
         row = steps[step.key]
         if row.state in TERMINAL_STEPS:
+            continue
+        if step.max_candidates > 1:
+            base_stop = (
+                bool(campaign.stopped_at)
+                or bool(
+                    step.cancel_if_observed
+                    and outcomes[step.cancel_if_observed] == "satisfied"
+                )
+                or bool(
+                    step.fallback_for and outcomes[step.fallback_for] == "satisfied"
+                )
+            )
+            action = _advance_multi_candidate_step(
+                session,
+                campaign,
+                row,
+                step,
+                operator,
+                now,
+                minute,
+                dry_run,
+                base_stop,
+                confirmed_cp,
+                outcomes,
+                steps,
+                action,
+            )
             continue
         request = row.request
         followup_req = getattr(row, "followup_request", None)
@@ -676,8 +962,19 @@ def advance_campaign(session, campaign, now):
                 row.message = (
                     "Counterpart association no longer meets the campaign rule"
                 )
+        confirmed_pivot = (
+            step.cancel_on_confirmed_counterpart
+            and confirmed_cp is not None
+            and (
+                step.request_kind == "observation_plan"
+                or (counterpart or {}).get("obj_id") != confirmed_cp["obj_id"]
+            )
+        )
+        if confirmed_pivot:
+            row.message = f"Canceled: counterpart {confirmed_cp['obj_id']} confirmed"
         stop_step = (
             withdrawn
+            or confirmed_pivot
             or campaign.stopped_at
             or (
                 step.cancel_if_observed
@@ -866,7 +1163,7 @@ async def perform_facility_action(action, request_id):
             if request is not None and request.status in SUBMITTED:
                 await request.instrument.api_class_obsplan.remove(request)
                 await session.commit()
-        elif action == "send_followup":
+        elif action in {"send_followup", "send_step_followup"}:
             request = await session.scalar(
                 sa.select(FollowupRequest)
                 .where(FollowupRequest.id == request_id)
@@ -880,7 +1177,7 @@ async def perform_facility_action(action, request_id):
             if request is not None:
                 await request.allocation.instrument.api_class.submit(request, session)
                 await session.commit()
-        elif action == "cancel_followup":
+        elif action in {"cancel_followup", "cancel_step_followup"}:
             request = await session.scalar(
                 sa.select(FollowupRequest)
                 .where(FollowupRequest.id == request_id)
@@ -1020,7 +1317,10 @@ def run_campaigns(runner):
                         asyncio.wait_for(perform_facility_action(kind, request_id), 45)
                     )
                 except NotImplementedError:
-                    cancel_not_supported = kind == "cancel_followup"
+                    cancel_not_supported = kind in {
+                        "cancel_followup",
+                        "cancel_step_followup",
+                    }
                     log(f"Campaign {campaign_id} {kind} requires manual cancellation")
                 except Exception as exc:  # noqa: BLE001
                     log(
@@ -1032,6 +1332,37 @@ def run_campaigns(runner):
                         .where(Campaign.id == campaign_id)
                         .with_for_update()
                     )
+                    if kind in {"send_step_followup", "cancel_step_followup"}:
+                        child = session.get(CampaignStepFollowup, row_id)
+                        is_send = kind == "send_step_followup"
+                        expected = "sending" if is_send else "canceling"
+                        if child is None or child.state != expected:
+                            continue
+                        fkind = (
+                            classify_followup_status(child.followup_request.status)
+                            if child.followup_request
+                            else ""
+                        )
+                        if is_send and fkind == "queued":
+                            child.state = "queued"
+                        elif is_send and fkind == "observed":
+                            child.state = "observed"
+                        elif is_send and fkind == "failed":
+                            child.state = "failed"
+                            child.message = child.followup_request.status
+                        elif not is_send and (
+                            fkind == "canceled" or child.followup_request is None
+                        ):
+                            child.state = "canceled"
+                        else:
+                            child.state = "review_send" if is_send else "review_cancel"
+                            child.message = (
+                                "Facility queue requires manual cancellation"
+                                if cancel_not_supported
+                                else "Verify request status with the facility"
+                            )
+                        session.commit()
+                        continue
                     row = session.get(CampaignStep, row_id)
                     is_send = kind in {"send", "send_followup"}
                     expected = "sending" if is_send else "canceling"

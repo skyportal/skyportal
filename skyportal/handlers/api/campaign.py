@@ -20,6 +20,7 @@ from ...models import (
     CampaignPlan,
     CampaignPlanSubscription,
     CampaignStep,
+    CampaignStepFollowup,
     Filter,
     GcnEvent,
     Group,
@@ -325,6 +326,9 @@ class CampaignHandler(BaseHandler):
                     selectinload(Campaign.steps).selectinload(
                         CampaignStep.followup_request
                     ),
+                    selectinload(Campaign.steps)
+                    .selectinload(CampaignStep.followups)
+                    .selectinload(CampaignStepFollowup.followup_request),
                     selectinload(Campaign.data_products).selectinload(
                         CampaignDataProduct.instrument
                     ),
@@ -424,6 +428,9 @@ class CampaignHandler(BaseHandler):
                                         "require_approval",
                                         "approval_timeout_minutes",
                                         "counterpart",
+                                        "max_candidates",
+                                        "candidate_ranking",
+                                        "cancel_on_confirmed_counterpart",
                                         "check_observability",
                                         "min_observed_fraction",
                                         "require_quality_check",
@@ -441,6 +448,21 @@ class CampaignHandler(BaseHandler):
                                     if step.followup_request
                                     else None
                                 ),
+                                "followups": [
+                                    {
+                                        "id": child.id,
+                                        "obj_id": child.obj_id,
+                                        "followup_request_id": child.followup_request_id,
+                                        "state": child.state,
+                                        "status": (
+                                            child.followup_request.status
+                                            if child.followup_request
+                                            else None
+                                        ),
+                                        "message": child.message,
+                                    }
+                                    for child in step.followups
+                                ],
                             }
                             for step, settings in zip(
                                 campaign.steps,
