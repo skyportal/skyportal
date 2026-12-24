@@ -33,6 +33,7 @@ from .campaign_rules import (
     evaluate_neutrino_trigger,
     finite_number,
 )
+from .gcn import is_retraction
 
 _, cfg = load_env()
 GW_NOTICE_TYPES = ("LVC_PRELIMINARY", "LVC_INITIAL", "LVC_UPDATE")
@@ -40,7 +41,6 @@ NEUTRINO_NOTICE_TYPES = (
     "ICECUBE_ASTROTRACK_GOLD",
     "ICECUBE_ASTROTRACK_BRONZE",
     "ICECUBE_CASCADE",
-    "icecube.lvk_nu_track_search",
 )
 NOTICE_TYPES = GW_NOTICE_TYPES
 NOTICE_TYPES_BY_TRIGGER = {
@@ -149,26 +149,18 @@ def neutrino_notice_properties(notice_type, notice_format, content, mode="produc
     stream_default = _ICECUBE_STREAM_NAMES.get(notice_type, notice_type)
     if notice_format == "json":
         data = json.loads(content)
-        tense = str(data.get("alert_tense") or "observation").lower()
-        if mode == "production" and tense == "test":
+        simulated = data.get("alert_tense") in {"test", "injection"}
+        if mode == "production" and simulated:
             return None
-        if mode == "rehearsal" and tense != "test":
+        if mode == "rehearsal" and not simulated:
             return None
         if mode not in ("production", "rehearsal"):
             return None
         ra = _parse_float(data.get("ra"))
         dec = _parse_float(data.get("dec"))
-        if (ra is None or dec is None) and isinstance(
-            data.get("most_probable_direction"), dict
-        ):
-            mpd = data["most_probable_direction"]
-            ra = _parse_float(mpd.get("ra"))
-            dec = _parse_float(mpd.get("dec"))
         props = {
-            "alert_stream": str(
-                data.get("alert_stream") or data.get("stream") or stream_default
-            ),
-            "retracted": bool(data.get("retracted", False)),
+            "alert_stream": stream_default,
+            "retracted": is_retraction(data),
             "has_data_quality_issues": bool(data.get("has_data_quality_issues", False)),
         }
         if ra is not None:
@@ -181,13 +173,7 @@ def neutrino_notice_properties(notice_type, notice_format, content, mode="produc
             props["p_astro"] = p_astro
         if (sig := _parse_float(data.get("signalness"))) is not None:
             props["signalness"] = sig
-        energy_tev = _energy_to_tev(
-            data.get("energy_tev")
-            if data.get("energy_tev") is not None
-            else data.get("energy"),
-            unit=data.get("energy_unit"),
-        )
-        if energy_tev is not None:
+        if (energy_tev := _parse_float(data.get("nu_energy"))) is not None:
             props["energy_tev"] = energy_tev
         if (p_obs := _parse_float(data.get("observable_probability"))) is not None:
             props["observable_probability"] = p_obs
@@ -206,7 +192,7 @@ def neutrino_notice_properties(notice_type, notice_format, content, mode="produc
             return None
         props = {
             "alert_stream": stream_default,
-            "retracted": False,
+            "retracted": is_retraction(root),
             "has_data_quality_issues": False,
         }
         loc = root.find("./WhereWhen/ObsDataLocation/ObservationLocation")
@@ -244,8 +230,6 @@ def neutrino_notice_properties(notice_type, notice_format, content, mode="produc
                 num = _energy_to_tev(val, unit=param.get("unit"))
                 if num is not None:
                     props["energy_tev"] = num
-            elif low == "retracted":
-                props["retracted"] = str(val).strip().lower() in {"1", "true", "yes"}
             elif low in {"has_data_quality_issues", "data_quality_issue"}:
                 props["has_data_quality_issues"] = str(val).strip().lower() in {
                     "1",
@@ -630,6 +614,7 @@ def discover_neutrino_campaigns(session, now):
                     Campaign.plan_key == plan.plan_key,
                 ).exists(),
                 GcnNotice.notice_type.in_(NEUTRINO_NOTICE_TYPES),
+                GcnEvent.localizations.any(Localization.contour.isnot(None)),
             )
             .distinct(GcnEvent.id)
             .order_by(

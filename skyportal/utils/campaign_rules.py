@@ -452,8 +452,9 @@ def evaluate_neutrino_trigger(
 ):
     """Evaluate a high-energy neutrino alert snapshot against criteria, returning (passed, failed_reasons).
 
-    Strictly respects ``criteria.p_astro_metric`` so IceCube ``signalness`` is never
-    conflated with ``p_astro``.
+    ``criteria.p_astro_metric`` picks between ``p_astro`` and ``signalness`` when an
+    alert carries both. GCN Classic notices only carry ``signalness``, the former name
+    of ``p_astro``, so an alert with a single value is judged on that one.
 
     Stage 1 observability: if ``site`` is provided and ``alert`` carries ``ra_deg``,
     ``dec_deg``, and ``event_time_utc`` without pre-computed ``min_airmass`` /
@@ -534,6 +535,8 @@ def evaluate_neutrino_trigger(
     other_metric = "signalness" if metric == "p_astro" else "p_astro"
     val = finite_number(alert.get(metric))
     other_val = finite_number(alert.get(other_metric))
+    if val is None and other_val is not None:
+        metric, val, other_val = other_metric, other_val, None
     note = (
         f" ({other_metric}={other_val:g} ignored per p_astro_metric='{metric}')"
         if other_val is not None

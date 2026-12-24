@@ -841,23 +841,23 @@ def test_replay_real_icecube_events_fail_and_pass():
     )
 
     # Real Nov 13-14, 2026 event IC-143479_9218586 (IceCube-261113A):
-    # 8 PeV downgoing, signalness=0.401 vs p_astro=0.38 -> MUST FAIL both EHE and standard
+    # 8 PeV downgoing, signalness=0.4018 vs p_astro=0.38 -> MUST FAIL both EHE and standard
     ic_143479 = {
         "retracted": False,
         "has_data_quality_issues": False,
         "alert_stream": "ICECUBE_Astrotrack_GOLD",
         "p_astro": 0.38,
-        "signalness": 0.401,
-        "energy_tev": 8000.0,
-        "observable_probability": 0.95,
-        "galactic_latitude_deg": 40.5,
-        "min_airmass": 1.45,
-        "observable_duration_minutes": 180.0,
+        "signalness": 0.4018,
+        "energy_tev": 7906.7863,
+        "observable_probability": 1.0,
+        "galactic_latitude_deg": 40.2,
+        "min_airmass": 1.59,
+        "observable_duration_minutes": 45.0,
     }
     ok_ehe, fail_ehe = evaluate_neutrino_trigger(ehe, ic_143479)
     assert not ok_ehe
     assert any(
-        "min_p_astro[p_astro]" in r and "signalness=0.401 ignored" in r
+        "min_p_astro[p_astro]" in r and "signalness=0.4018 ignored" in r
         for r in fail_ehe
     )
     ok_std, fail_std = evaluate_neutrino_trigger(standard, ic_143479)
@@ -865,27 +865,27 @@ def test_replay_real_icecube_events_fail_and_pass():
     assert any(
         "min_p_astro[p_astro]" in r
         and "0.38 < 0.4" in r
-        and "signalness=0.401 ignored" in r
+        and "signalness=0.4018 ignored" in r
         for r in fail_std
     )
 
     # Real Dec 23, 2026 event IC-143692_14408804:
-    # Gold southern alert, never below airmass 2.3 -> MUST FAIL max_airmass & duration
+    # Gold southern alert, never below airmass 2.4 -> MUST FAIL max_airmass & duration
     ic_143692 = {
         "retracted": False,
         "has_data_quality_issues": False,
         "alert_stream": "ICECUBE_Astrotrack_GOLD",
-        "p_astro": 0.51,
-        "signalness": 0.53,
-        "energy_tev": 190.0,
-        "observable_probability": 0.94,
-        "galactic_latitude_deg": -22.5,
-        "min_airmass": 2.3,
+        "p_astro": 0.4394,
+        "signalness": 0.4395,
+        "energy_tev": 33044.562,
+        "observable_probability": 0.0,
+        "galactic_latitude_deg": 30.6,
+        "min_airmass": 2.49,
         "observable_duration_minutes": 0.0,
     }
     ok_am, fail_am = evaluate_neutrino_trigger(standard, ic_143692)
     assert not ok_am
-    assert any("max_airmass" in r and "2.3 >= 2" in r for r in fail_am)
+    assert any("max_airmass" in r and "2.49 >= 2" in r for r in fail_am)
     assert any("min_observable_duration_minutes" in r for r in fail_am)
 
     # Real Jul 8, 2026 positive control IceCube-260708A (GCN 45120/45134) -> PASSES standard
@@ -893,13 +893,12 @@ def test_replay_real_icecube_events_fail_and_pass():
         "retracted": False,
         "has_data_quality_issues": False,
         "alert_stream": "ICECUBE_Astrotrack_GOLD",
-        "p_astro": 0.55,
-        "signalness": 0.58,
-        "energy_tev": 210.0,
-        "observable_probability": 0.98,
-        "galactic_latitude_deg": -15.8,
+        "signalness": 0.8251,
+        "energy_tev": 2292.9786,
+        "observable_probability": 1.0,
+        "galactic_latitude_deg": -15.5,
         "min_airmass": 1.04,
-        "observable_duration_minutes": 360.0,
+        "observable_duration_minutes": 505.0,
     }
     ok_pos, fail_pos = evaluate_neutrino_trigger(standard, ic_260708a)
     assert ok_pos and fail_pos == []
@@ -1131,9 +1130,8 @@ def test_stage1_astroplan_ephemeris_replay_on_real_icecube_events():
             "dec_deg": -23.52,
             "event_time_utc": "2026-12-23T06:45:32Z",
             "alert_stream": "ICECUBE_Astrotrack_GOLD",
-            "p_astro": 0.51,
-            "signalness": 0.53,
-            "observable_probability": 0.94,
+            "p_astro": 0.4394,
+            "signalness": 0.4395,
         },
         site=cerro_pachon,
         twilight="nautical",
@@ -1152,8 +1150,7 @@ def test_stage1_astroplan_ephemeris_replay_on_real_icecube_events():
             "event_time_utc": "2026-11-13T16:48:28.48Z",
             "alert_stream": "ICECUBE_Astrotrack_GOLD",
             "p_astro": 0.38,
-            "signalness": 0.401,
-            "observable_probability": 0.95,
+            "signalness": 0.4018,
         },
         site=cerro_pachon,
         twilight="nautical",
@@ -1161,7 +1158,7 @@ def test_stage1_astroplan_ephemeris_replay_on_real_icecube_events():
     assert not ok_143479
     assert len(fail_143479) == 1
     assert "min_p_astro[p_astro]" in fail_143479[0]
-    assert "signalness=0.401 ignored" in fail_143479[0]
+    assert "signalness=0.4018 ignored" in fail_143479[0]
 
     # 3. Real Jul 8, 2026 positive control IceCube-260708A (RA=292.81, Dec=-15.17) -> PASSES
     ok_260708a, fail_260708a = evaluate_neutrino_trigger(
@@ -1171,9 +1168,7 @@ def test_stage1_astroplan_ephemeris_replay_on_real_icecube_events():
             "dec_deg": -15.17,
             "event_time_utc": "2026-07-08T17:17:42.55Z",
             "alert_stream": "ICECUBE_Astrotrack_GOLD",
-            "p_astro": 0.55,
-            "signalness": 0.58,
-            "observable_probability": 0.98,
+            "signalness": 0.8251,
         },
         site=cerro_pachon,
         twilight="nautical",
@@ -1248,18 +1243,21 @@ def test_neutrino_plan_input_and_icecube_notice_parsing():
     voevent_260708a = b"""<?xml version="1.0" encoding="UTF-8"?>
 <voe:VOEvent xmlns:voe="http://www.ivoa.net/xml/VOEvent/v2.0" role="observation">
   <What>
-    <Param name="signalness" value="0.58" />
-    <Param name="p_astro" value="0.55" />
-    <Param name="energy" value="210.0" unit="TeV" />
-    <Param name="stream" value="24" />
+    <Param name="Stream" value="24" />
+    <Param name="Rev" value="1" />
+    <Param name="signalness" value="0.8251" />
+    <Param name="energy" value="2292.9786" unit="TeV" />
+    <Group name="Trigger_ID">
+      <Param name="Retraction" value="false" />
+    </Group>
   </What>
   <WhereWhen>
     <ObsDataLocation>
       <ObservationLocation>
         <AstroCoords>
           <Position2D>
-            <Value2><C1>292.81</C1><C2>-15.17</C2></Value2>
-            <Error2Radius>0.42</Error2Radius>
+            <Value2><C1>292.8100</C1><C2>-15.1699</C2></Value2>
+            <Error2Radius>0.4699</Error2Radius>
           </Position2D>
         </AstroCoords>
       </ObservationLocation>
@@ -1273,10 +1271,17 @@ def test_neutrino_plan_input_and_icecube_notice_parsing():
     assert props is not None
     assert props["alert_stream"] == "ICECUBE_Astrotrack_GOLD"
     assert props["ra_deg"] == pytest.approx(292.81)
-    assert props["dec_deg"] == pytest.approx(-15.17)
-    assert props["signalness"] == pytest.approx(0.58)
-    assert props["p_astro"] == pytest.approx(0.55)
-    assert props["energy_tev"] == pytest.approx(210.0)
+    assert props["dec_deg"] == pytest.approx(-15.1699)
+    assert props["signalness"] == pytest.approx(0.8251)
+    assert "p_astro" not in props
+    assert props["energy_tev"] == pytest.approx(2292.9786)
+    assert props["retracted"] is False
+    retraction = voevent_260708a.replace(
+        b'"Retraction" value="false"', b'"Retraction" value="true"'
+    )
+    assert neutrino_notice_properties("ICECUBE_ASTROTRACK_GOLD", "voevent", retraction)[
+        "retracted"
+    ]
     # Test mode skips observation VOEvent
     assert (
         neutrino_notice_properties(
@@ -1293,28 +1298,37 @@ def test_neutrino_plan_input_and_icecube_notice_parsing():
     )
     assert ok and failed == []
 
-    # 3. JSON IceCube notice parsing (PeV energy unit conversion + p_astro/signalness separation)
-    json_ic143479 = json.dumps(
-        {
-            "alert_tense": "observation",
-            "ra": 165.45,
-            "dec": -14.94,
-            "p_astro": 0.38,
-            "signalness": 0.401,
-            "energy": 8.0,
-            "energy_unit": "PeV",
-            "alert_stream": "ICECUBE_ASTROTRACK_GOLD",
-        }
-    ).encode()
+    # 3. JSON IceCube notice of IceCube-261223A
+    notice_261223a = {
+        "mission": "IceCube",
+        "pipeline": "Gold Track Alert",
+        "record_number": 0,
+        "alert_type": "initial",
+        "alert_tense": "current",
+        "ra": 225.02,
+        "dec": -23.53,
+        "ra_dec_error": 0.71,
+        "containment_probability": 0.9,
+        "trigger_time": "2026-12-23T06:45:32.2Z",
+        "nu_energy": 33051.36,
+        "p_astro": 0.4394,
+        "far": 4.6684e-09,
+    }
     jprops = neutrino_notice_properties(
-        "ICECUBE_ASTROTRACK_GOLD", "json", json_ic143479, mode="production"
+        "ICECUBE_ASTROTRACK_GOLD", "json", json.dumps(notice_261223a)
     )
-    assert jprops is not None
-    assert jprops["energy_tev"] == pytest.approx(8000.0)
-    jprops["event_time_utc"] = "2026-11-13T16:48:28.48Z"
+    assert jprops["p_astro"] == pytest.approx(0.4394)
+    assert jprops["energy_tev"] == pytest.approx(33051.36)
+    assert jprops["retracted"] is False
+    jprops["event_time_utc"] = notice_261223a["trigger_time"]
     ok_j, failed_j = evaluate_neutrino_trigger(
         plan.criteria, jprops, site=cerro_pachon, twilight="nautical"
     )
     assert not ok_j
-    assert len(failed_j) == 1
-    assert "min_p_astro[p_astro]" in failed_j[0]
+    assert not any("p_astro" in reason for reason in failed_j)
+    assert any("max_airmass" in reason for reason in failed_j)
+    assert neutrino_notice_properties(
+        "ICECUBE_ASTROTRACK_GOLD",
+        "json",
+        json.dumps({**notice_261223a, "alert_type": "retraction"}),
+    )["retracted"]
