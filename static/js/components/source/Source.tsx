@@ -254,13 +254,6 @@ export const useSourceStyles = makeStyles()((theme) => ({
     height: "100%",
     paddingBottom: "0.75rem",
   },
-  panelButton: {
-    backgroundColor: theme.palette.primary.main,
-    color: theme.palette.primary.contrastText,
-    "&:hover": {
-      color: theme.palette.primary.main,
-    },
-  },
   container: {
     display: "flex",
     justifyContent: "space-between",
@@ -1468,7 +1461,6 @@ const SourceContent = ({ source }: SourceContentProps) => {
                   <IconButton
                     onClick={() => setShowSourceViews(!showSourceViews)}
                     size="small"
-                    className={classes.panelButton}
                   >
                     <DisplaySettingsIcon />
                   </IconButton>
@@ -1482,7 +1474,6 @@ const SourceContent = ({ source }: SourceContentProps) => {
                     <IconButton
                       onClick={() => setRightPanelVisible(!rightPanelVisible)}
                       size="small"
-                      className={classes.panelButton}
                     >
                       {rightPanelVisible ? (
                         <KeyboardArrowRightIcon />
