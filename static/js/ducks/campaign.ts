@@ -2,6 +2,14 @@ import { skyportalApi } from "../api/skyportalApi";
 
 export type QualityStatus = "pass" | "warn" | "fail";
 export type NotificationOutcome = "pass" | "fail" | "both";
+export type NotifyOn = NotificationOutcome | "off";
+
+export const NOTIFY_ON_OPTIONS: { value: NotifyOn; label: string }[] = [
+  { value: "off", label: "Off" },
+  { value: "pass", label: "Pass" },
+  { value: "fail", label: "Fail" },
+  { value: "both", label: "Both" },
+];
 
 export interface CampaignPlanSubscriptionSummary {
   plan_id: number;

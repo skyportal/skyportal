@@ -4,13 +4,12 @@ import Alert from "@mui/material/Alert";
 import Chip from "@mui/material/Chip";
 import Link from "@mui/material/Link";
 import Stack from "@mui/material/Stack";
-import ToggleButton from "@mui/material/ToggleButton";
-import ToggleButtonGroup from "@mui/material/ToggleButtonGroup";
 import Typography from "@mui/material/Typography";
 
 import {
   type CampaignDecisionAction,
-  type NotificationOutcome,
+  NOTIFY_ON_OPTIONS,
+  type NotifyOn,
   type QualityStatus,
   useDecideCampaignMutation,
   useDeleteCampaignPlanSubscriptionMutation,
@@ -19,6 +18,7 @@ import {
 } from "../../ducks/campaign";
 import Button from "../Button";
 import Paper from "../Paper";
+import SegmentedControl from "../SegmentedControl";
 import CampaignFlowGraph from "./CampaignFlowGraph";
 
 const showState = (state: string) => state.replaceAll("_", " ");
@@ -37,17 +37,14 @@ const Campaigns = ({ eventId }: { eventId: number }) => {
     pollingInterval: 15_000,
   });
   const [decide, { isLoading }] = useDecideCampaignMutation();
-  const [updateSubscription, { isLoading: isSavingSub }] =
-    useUpdateCampaignPlanSubscriptionMutation();
-  const [deleteSubscription, { isLoading: isDeletingSub }] =
-    useDeleteCampaignPlanSubscriptionMutation();
+  const [updateSubscription] = useUpdateCampaignPlanSubscriptionMutation();
+  const [deleteSubscription] = useDeleteCampaignPlanSubscriptionMutation();
   const [selectedStep, setSelectedStep] = useState<Record<number, string>>({});
 
   const updateNotifyPreference = async (
     planId: number,
-    nextValue: NotificationOutcome | "off" | null,
+    nextValue: NotifyOn,
   ) => {
-    if (!nextValue) return;
     if (nextValue === "off") {
       const result = await deleteSubscription(planId);
       if ("data" in result) refetch();
@@ -165,41 +162,14 @@ const Campaigns = ({ eventId }: { eventId: number }) => {
                 <Typography variant="caption" color="text.secondary">
                   Trigger alerts:
                 </Typography>
-                <ToggleButtonGroup
+                <SegmentedControl<NotifyOn>
                   size="small"
-                  exclusive
-                  disabled={isSavingSub || isDeletingSub}
                   value={campaign.my_notification_subscription ?? "off"}
-                  onChange={(_, val: NotificationOutcome | "off" | null) =>
-                    updateNotifyPreference(campaign.plan_id, val)
+                  options={NOTIFY_ON_OPTIONS}
+                  onChange={(value) =>
+                    updateNotifyPreference(campaign.plan_id, value)
                   }
-                  aria-label={`Trigger notification preference for plan ${campaign.plan_id}`}
-                >
-                  <ToggleButton
-                    value="off"
-                    sx={{ py: 0.25, px: 0.8, fontSize: "0.7rem" }}
-                  >
-                    Off
-                  </ToggleButton>
-                  <ToggleButton
-                    value="pass"
-                    sx={{ py: 0.25, px: 0.8, fontSize: "0.7rem" }}
-                  >
-                    Pass
-                  </ToggleButton>
-                  <ToggleButton
-                    value="fail"
-                    sx={{ py: 0.25, px: 0.8, fontSize: "0.7rem" }}
-                  >
-                    Fail
-                  </ToggleButton>
-                  <ToggleButton
-                    value="both"
-                    sx={{ py: 0.25, px: 0.8, fontSize: "0.7rem" }}
-                  >
-                    Both
-                  </ToggleButton>
-                </ToggleButtonGroup>
+                />
               </Stack>
             </Stack>
             {campaign.stop_reason && (

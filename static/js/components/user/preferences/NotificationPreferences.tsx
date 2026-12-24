@@ -3,12 +3,11 @@ import { showNotification } from "baselayer/components/Notifications";
 
 import Box from "@mui/material/Box";
 import Chip from "@mui/material/Chip";
-import ToggleButton from "@mui/material/ToggleButton";
-import ToggleButtonGroup from "@mui/material/ToggleButtonGroup";
 import Typography from "@mui/material/Typography";
 
 import { useAppDispatch } from "../../../types/hooks";
 import Button from "../../Button";
+import SegmentedControl from "../../SegmentedControl";
 import ClassificationSelect from "../../classification/ClassificationSelect";
 import { SelectLabelWithChips } from "../../SelectWithChips";
 import DeliveryChannels from "../../notifications/DeliveryChannels";
@@ -23,7 +22,8 @@ import { useGetGroupsQuery } from "../../../ducks/groups";
 import { useNotificationTarget } from "../../notifications/target";
 import { useGetAllocationsApiClassnameQuery } from "../../../ducks/allocations";
 import {
-  type NotificationOutcome,
+  NOTIFY_ON_OPTIONS,
+  type NotifyOn,
   useDeleteCampaignPlanSubscriptionMutation,
   useGetCampaignPlanSubscriptionsQuery,
   useUpdateCampaignPlanSubscriptionMutation,
@@ -295,16 +295,10 @@ const CampaignOptions = () => {
     targetUserId,
     { skip: !profile },
   );
-  const [updateSubscription, { isLoading: isSaving }] =
-    useUpdateCampaignPlanSubscriptionMutation();
-  const [deleteSubscription, { isLoading: isDeleting }] =
-    useDeleteCampaignPlanSubscriptionMutation();
+  const [updateSubscription] = useUpdateCampaignPlanSubscriptionMutation();
+  const [deleteSubscription] = useDeleteCampaignPlanSubscriptionMutation();
 
-  const handleOutcomeChange = async (
-    planId: number,
-    nextValue: NotificationOutcome | "off" | null,
-  ) => {
-    if (!nextValue) return;
+  const handleOutcomeChange = async (planId: number, nextValue: NotifyOn) => {
     if (nextValue === "off") {
       const res = await deleteSubscription(
         targetUserId != null ? { planId, userId: targetUserId } : planId,
@@ -343,17 +337,13 @@ const CampaignOptions = () => {
   }
 
   return (
-    <Box
-      data-testid="campaign-plan-subscriptions"
-      sx={{ display: "flex", flexDirection: "column", gap: 1 }}
-    >
+    <Box sx={{ display: "flex", flexDirection: "column", gap: 1 }}>
       <Typography variant="caption" color="textSecondary">
         Choose pass, fail, or both trigger alerts for each plan in your groups:
       </Typography>
       {plans.map((plan) => (
         <Box
           key={plan.plan_id}
-          data-testid={`campaign-plan-sub-row-${plan.plan_id}`}
           sx={{
             display: "flex",
             flexWrap: "wrap",
@@ -397,28 +387,12 @@ const CampaignOptions = () => {
               <Chip size="small" variant="outlined" label="disabled" />
             )}
           </Box>
-          <ToggleButtonGroup
+          <SegmentedControl<NotifyOn>
             size="small"
-            exclusive
             value={plan.notify_on || "off"}
-            disabled={isSaving || isDeleting}
-            onChange={(_event, next) => handleOutcomeChange(plan.plan_id, next)}
-            aria-label={`Trigger alert notifications for ${plan.group_name} ${plan.plan_key}`}
-            data-testid={`profile-campaign-notify-${plan.plan_id}`}
-          >
-            <ToggleButton value="off" sx={{ py: 0.25, px: 1 }}>
-              Off
-            </ToggleButton>
-            <ToggleButton value="pass" sx={{ py: 0.25, px: 1 }}>
-              Pass
-            </ToggleButton>
-            <ToggleButton value="fail" sx={{ py: 0.25, px: 1 }}>
-              Fail
-            </ToggleButton>
-            <ToggleButton value="both" sx={{ py: 0.25, px: 1 }}>
-              Both
-            </ToggleButton>
-          </ToggleButtonGroup>
+            options={NOTIFY_ON_OPTIONS}
+            onChange={(value) => handleOutcomeChange(plan.plan_id, value)}
+          />
         </Box>
       ))}
     </Box>
