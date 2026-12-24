@@ -106,13 +106,13 @@ async def run():
     while True:
         session_context_id.set(uuid.uuid4().hex)
         try:
-            await retry_withdrawals()
-        except Exception as e:
-            log(f"Error retrying withdrawals: {e}")
-        try:
             await refresh_all()
         except Exception as e:
             log(f"Error refreshing follow-up requests: {e}")
+        try:
+            await retry_withdrawals()
+        except Exception as e:
+            log(f"Error retrying withdrawals: {e}")
         await asyncio.sleep(INTERVAL_SECONDS)
 
 
