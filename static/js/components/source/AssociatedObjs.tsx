@@ -146,21 +146,7 @@ export const MatchingSourceWarning = ({
 export const MATCHING_ROW_CLASS = "matching-source-row";
 
 export const matchingTableSx = (theme: Theme) => ({
-  "& .MuiDataGrid-cell a:not(.MuiLink-root):not(.MuiButtonBase-root)": {
-    color: "inherit",
-    fontWeight: "inherit",
-    transition: theme.transitions.create("color", {
-      duration: theme.transitions.duration.short,
-    }),
-    "&:hover": {
-      color:
-        theme.palette.mode === "dark"
-          ? theme.palette.secondary.main
-          : theme.palette.primary.main,
-    },
-  },
-  "& .MuiDataGrid-cell[data-field='instrument'] a:not(.MuiLink-root):not(.MuiButtonBase-root)":
-    { fontWeight: 600 },
+  "& .MuiDataGrid-cell[data-field='instrument'] a": { fontWeight: 600 },
   [`& .${MATCHING_ROW_CLASS}`]: {
     backgroundColor: alpha(theme.palette.warning.main, 0.08),
     "&:hover": { backgroundColor: alpha(theme.palette.warning.main, 0.14) },

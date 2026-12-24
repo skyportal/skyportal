@@ -2,10 +2,12 @@ import { useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import Box from "@mui/material/Box";
 import Chip from "@mui/material/Chip";
+import IconButton from "@mui/material/IconButton";
 import MuiLink from "@mui/material/Link";
 import Stack from "@mui/material/Stack";
 import Tooltip from "@mui/material/Tooltip";
 import Typography from "@mui/material/Typography";
+import OpenInNewIcon from "@mui/icons-material/OpenInNew";
 import WorkspacesIcon from "@mui/icons-material/Workspaces";
 import { GridColDef, GridSortModel, ToolbarButton } from "@mui/x-data-grid";
 import dayjs from "dayjs";
@@ -33,7 +35,9 @@ const COLUMNS: GridColDef<SourceInterestRow>[] = [
     sortable: false,
     renderCell: ({ row }) => (
       <Box sx={{ overflowWrap: "anywhere" }}>
-        <Link to={`/source/${row.obj_id}`}>{row.obj_id}</Link>
+        <MuiLink component={Link} to={`/source/${row.obj_id}`}>
+          {row.obj_id}
+        </MuiLink>
       </Box>
     ),
   },
@@ -80,31 +84,6 @@ const COLUMNS: GridColDef<SourceInterestRow>[] = [
     ),
   },
   {
-    field: "link",
-    headerName: "Link",
-    flex: 1,
-    minWidth: 140,
-    sortable: false,
-    rowSpanValueGetter: () => null,
-    renderCell: ({ row }) =>
-      row.link && (
-        <MuiLink
-          href={row.link}
-          target="_blank"
-          rel="noreferrer"
-          title={row.link}
-          sx={{
-            display: "block",
-            overflow: "hidden",
-            textOverflow: "ellipsis",
-            whiteSpace: "nowrap",
-          }}
-        >
-          {row.link}
-        </MuiLink>
-      ),
-  },
-  {
     field: "user",
     headerName: "User",
     flex: 1,
@@ -129,6 +108,28 @@ const COLUMNS: GridColDef<SourceInterestRow>[] = [
     minWidth: 150,
     valueGetter: (value) => dayjs.utc(value).format("YYYY-MM-DD HH:mm"),
     rowSpanValueGetter: () => null,
+  },
+  {
+    field: "link",
+    headerName: "Link",
+    width: 70,
+    align: "center",
+    headerAlign: "center",
+    sortable: false,
+    rowSpanValueGetter: () => null,
+    renderCell: ({ row }) =>
+      row.link && (
+        <Tooltip title={row.link}>
+          <IconButton
+            size="small"
+            href={row.link}
+            target="_blank"
+            rel="noreferrer"
+          >
+            <OpenInNewIcon fontSize="small" />
+          </IconButton>
+        </Tooltip>
+      ),
   },
 ];
 
