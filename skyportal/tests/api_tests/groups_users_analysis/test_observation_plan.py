@@ -601,3 +601,55 @@ def test_observation_plan_geojson_field_ids_delete_fields(
     assert status == 200, data
 
     remove_telescope_and_instrument(telescope_id, instrument_id, super_admin_token)
+
+
+def test_get_observation_plans_returns_newest_first(
+    super_admin_token, public_group, gcn_GW190814
+):
+    telescope_id, instrument_id = add_telescope_and_instrument(
+        "ZTF", super_admin_token, [200, 201]
+    )
+    request_data = {
+        "group_id": public_group.id,
+        "instrument_id": instrument_id,
+        "pi": "Shri Kulkarni",
+        "hours_allocated": 200,
+        "start_date": "3021-02-27T00:00:00",
+        "end_date": "3021-07-20T00:00:00",
+        "proposal_id": "COO-2020A-P01",
+        "types": ["observation_plan"],
+    }
+    status, data = api("POST", "allocation", data=request_data, token=super_admin_token)
+    assert status == 200, data
+    allocation_id = data["data"]["id"]
+
+    created_ids = []
+    for _ in range(2):
+        manual_plan = {
+            "gcnevent_id": gcn_GW190814.id,
+            "localization_id": gcn_GW190814.localizations[0].id,
+            "allocation_id": allocation_id,
+            "status": "complete",
+            "payload": {"scheduler": "m4opt"},
+            "plan_name": str(uuid.uuid4()),
+            "observation_plans": [],
+        }
+        status, data = api(
+            "POST", "observation_plan/manual", data=manual_plan, token=super_admin_token
+        )
+        assert status == 200, data
+        created_ids.append(data["data"]["id"])
+
+    status, data = api(
+        "GET",
+        "observation_plan",
+        params={"numPerPage": 1, "pageNumber": 1},
+        token=super_admin_token,
+    )
+    assert status == 200, data
+    assert len(data["data"]["requests"]) == 1
+    assert data["data"]["requests"][0]["id"] == created_ids[-1]
+
+    for request_id in created_ids:
+        api("DELETE", f"observation_plan/{request_id}", token=super_admin_token)
+    remove_telescope_and_instrument(telescope_id, instrument_id, super_admin_token)

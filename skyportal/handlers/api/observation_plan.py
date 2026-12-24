@@ -1323,6 +1323,10 @@ class ObservationPlanRequestHandler(BaseHandler):
 
             count_stmt = sa.select(func.count()).select_from(observation_plan_requests)
             total_matches = await session.scalar(count_stmt)
+            observation_plan_requests = observation_plan_requests.order_by(
+                ObservationPlanRequest.created_at.desc(),
+                ObservationPlanRequest.id.desc(),
+            )
             if n_per_page is not None:
                 observation_plan_requests = (
                     observation_plan_requests.distinct()
