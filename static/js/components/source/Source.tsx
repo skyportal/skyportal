@@ -44,6 +44,7 @@ import DialogTitle from "@mui/material/DialogTitle";
 import useMediaQuery from "@mui/material/useMediaQuery";
 import KeyboardArrowLeftIcon from "@mui/icons-material/KeyboardArrowLeft";
 import KeyboardArrowRightIcon from "@mui/icons-material/KeyboardArrowRight";
+import ViewQuiltIcon from "@mui/icons-material/ViewQuilt";
 
 import withRouter from "../withRouter";
 
@@ -377,8 +378,10 @@ const SourceContent = ({ source }: SourceContentProps) => {
     sciencePreset,
     uiMode,
     autoAdaptSourcePreset,
+    showSourceViews,
     setSciencePreset,
     setUiMode,
+    setShowSourceViews,
   } = useSourceViewPrefs();
   const { data: photometry } = useFetchSourcePhotometryQuery({ id: source.id });
   // photometry_exists counts stored points only, not those the broker serves.
@@ -1422,13 +1425,15 @@ const SourceContent = ({ source }: SourceContentProps) => {
 
   return (
     <Grid container spacing={1.5}>
-      <Grid size={12}>
-        <SourceViewBar
-          view={view}
-          onSelectPreset={handleSelectPreset}
-          onSelectUiMode={setUiMode}
-        />
-      </Grid>
+      {showSourceViews && (
+        <Grid size={12}>
+          <SourceViewBar
+            view={view}
+            onSelectPreset={handleSelectPreset}
+            onSelectUiMode={setUiMode}
+          />
+        </Grid>
+      )}
       <Grid
         container
         size={{ xs: 12, lg: rightPanelVisible && !downLg ? 7 : 12 }}
@@ -1458,8 +1463,17 @@ const SourceContent = ({ source }: SourceContentProps) => {
                   </Box>
                 )}
               </div>
-              {!downLg && (
-                <div className={classes.container}>
+              <div className={classes.container}>
+                <Tooltip title={showSourceViews ? "Hide views" : "Show views"}>
+                  <IconButton
+                    onClick={() => setShowSourceViews(!showSourceViews)}
+                    size="small"
+                    className={classes.panelButton}
+                  >
+                    <ViewQuiltIcon />
+                  </IconButton>
+                </Tooltip>
+                {!downLg && (
                   <Tooltip
                     title={
                       rightPanelVisible ? "Hide side panel" : "Show side panel"
@@ -1477,8 +1491,8 @@ const SourceContent = ({ source }: SourceContentProps) => {
                       )}
                     </IconButton>
                   </Tooltip>
-                </div>
-              )}
+                )}
+              </div>
             </div>
             {source.classifications?.length > 0 && (
               <Box sx={{ mb: 0.5 }}>

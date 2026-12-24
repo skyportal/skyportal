@@ -25,6 +25,7 @@ export function useSourceViewPrefs() {
   const [localPreset, setLocalPreset] = useState<SciencePresetId | null>(null);
   const [localMode, setLocalMode] = useState<UiMode | null>(null);
   const [localAutoAdapt, setLocalAutoAdapt] = useState<boolean | null>(null);
+  const [localShowViews, setLocalShowViews] = useState(false);
 
   const canPersist = Boolean(profile?.id) && !profile?.is_anonymous;
   const prefs = profile?.preferences ?? {};
@@ -43,6 +44,10 @@ export function useSourceViewPrefs() {
     !canPersist && localAutoAdapt !== null
       ? localAutoAdapt
       : prefs["autoAdaptSourcePreset"] !== false;
+
+  const showSourceViews: boolean = canPersist
+    ? prefs["showSourceViews"] === true
+    : localShowViews;
 
   const setSciencePreset = useCallback(
     (preset: SciencePresetId) => {
@@ -77,12 +82,25 @@ export function useSourceViewPrefs() {
     [canPersist, updateUserPreferences],
   );
 
+  const setShowSourceViews = useCallback(
+    (enabled: boolean) => {
+      if (canPersist) {
+        updateUserPreferences({ showSourceViews: enabled });
+      } else {
+        setLocalShowViews(enabled);
+      }
+    },
+    [canPersist, updateUserPreferences],
+  );
+
   return {
     sciencePreset,
     uiMode,
     autoAdaptSourcePreset,
+    showSourceViews,
     setSciencePreset,
     setUiMode,
     setAutoAdaptSourcePreset,
+    setShowSourceViews,
   };
 }
