@@ -129,9 +129,11 @@ from ...models import (
 )
 from ...utils.crossmatch import skymap_overlap_integral
 from ...utils.gcn import (
+    ICECUBE_PIPELINE_TO_NOTICE_TYPE,
     from_bytes,
     from_cone,
     from_ellipse,
+    from_icecube_track_alert,
     from_igwn_gwalert,
     from_polygon,
     from_url,
@@ -1001,6 +1003,8 @@ async def post_gcnevent_from_json(
     # from_igwn_gwalert is idempotent, so this is safe if already normalized.
     if payload.get("superevent_id") is not None and payload.get("alert_type"):
         payload = from_igwn_gwalert(payload)
+    elif payload.get("pipeline") in ICECUBE_PIPELINE_TO_NOTICE_TYPE:
+        payload = from_icecube_track_alert(payload)
     content = json.dumps(payload).encode("utf-8")
 
     user = await session.get(User, user_id)
