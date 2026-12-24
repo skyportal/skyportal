@@ -21,6 +21,7 @@ from ...models import (
 )
 from ...utils.acknowledgment import build_campaign_acknowledgment
 from ...utils.campaign import is_dry_run
+from ...utils.campaign_flow_svg import render_campaign_flow_svg
 from ...utils.campaign_rules import CampaignStepInput
 from ...utils.naive_datetime import utcnow_naive
 from ..api.campaign import serialize_data_product
@@ -38,6 +39,7 @@ def _jinja_env():
         loader=jinja2.FileSystemLoader(TEMPLATE_DIR),
     )
     env.policies["json.dumps_function"] = to_json
+    env.globals["render_campaign_flow_svg"] = render_campaign_flow_svg
     return env
 
 

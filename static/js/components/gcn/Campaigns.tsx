@@ -1,3 +1,5 @@
+import { useState } from "react";
+
 import Alert from "@mui/material/Alert";
 import Chip from "@mui/material/Chip";
 import Link from "@mui/material/Link";
@@ -6,12 +8,18 @@ import Typography from "@mui/material/Typography";
 
 import {
   type CampaignDecisionAction,
+  NOTIFY_ON_OPTIONS,
+  type NotifyOn,
   type QualityStatus,
   useDecideCampaignMutation,
+  useDeleteCampaignPlanSubscriptionMutation,
   useGetCampaignsQuery,
+  useUpdateCampaignPlanSubscriptionMutation,
 } from "../../ducks/campaign";
 import Button from "../Button";
 import Paper from "../Paper";
+import SegmentedControl from "../SegmentedControl";
+import CampaignFlowGraph from "./CampaignFlowGraph";
 
 const showState = (state: string) => state.replaceAll("_", " ");
 
@@ -29,6 +37,22 @@ const Campaigns = ({ eventId }: { eventId: number }) => {
     pollingInterval: 15_000,
   });
   const [decide, { isLoading }] = useDecideCampaignMutation();
+  const [updateSubscription] = useUpdateCampaignPlanSubscriptionMutation();
+  const [deleteSubscription] = useDeleteCampaignPlanSubscriptionMutation();
+  const [selectedStep, setSelectedStep] = useState<Record<number, string>>({});
+
+  const updateNotifyPreference = async (
+    planId: number,
+    nextValue: NotifyOn,
+  ) => {
+    if (nextValue === "off") {
+      const result = await deleteSubscription(planId);
+      if ("data" in result) refetch();
+    } else {
+      const result = await updateSubscription({ planId, notify_on: nextValue });
+      if ("data" in result) refetch();
+    }
+  };
 
   if (isError) {
     return (
@@ -97,8 +121,12 @@ const Campaigns = ({ eventId }: { eventId: number }) => {
               sx={{ alignItems: "center", flexWrap: "wrap" }}
             >
               <Typography variant="subtitle1">
-                Group {campaign.group_id} · Plan version {campaign.plan_version}{" "}
-                · {showState(campaign.state)}
+                Group {campaign.group_id}
+                {campaign.plan_key === "default"
+                  ? ""
+                  : ` · ${campaign.plan_key}`}{" "}
+                · Plan version {campaign.plan_version} ·{" "}
+                {showState(campaign.state)}
               </Typography>
               {campaign.mode === "rehearsal" && (
                 <Chip
@@ -130,12 +158,56 @@ const Campaigns = ({ eventId }: { eventId: number }) => {
                   Public event page
                 </Link>
               )}
+              <Stack
+                direction="row"
+                spacing={0.75}
+                sx={{ alignItems: "center", ml: "auto" }}
+              >
+                <Typography variant="caption" color="text.secondary">
+                  Trigger alerts:
+                </Typography>
+                <SegmentedControl<NotifyOn>
+                  size="small"
+                  value={campaign.my_notification_subscription ?? "off"}
+                  options={NOTIFY_ON_OPTIONS}
+                  onChange={(value) =>
+                    updateNotifyPreference(campaign.plan_id, value)
+                  }
+                />
+              </Stack>
             </Stack>
             {campaign.stop_reason && (
               <Typography variant="body2">{campaign.stop_reason}</Typography>
             )}
+            <CampaignFlowGraph
+              campaignId={campaign.id}
+              steps={campaign.steps}
+              selectedStepKey={selectedStep[campaign.id] ?? null}
+              onSelectStep={(stepKey) => {
+                setSelectedStep((prev) => ({
+                  ...prev,
+                  [campaign.id]: stepKey,
+                }));
+                document
+                  .getElementById(`campaign-${campaign.id}-step-${stepKey}`)
+                  ?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+              }}
+            />
             {campaign.steps.map((step) => (
-              <Stack key={step.key} spacing={0.25}>
+              <Stack
+                key={step.key}
+                id={`campaign-${campaign.id}-step-${step.key}`}
+                spacing={0.25}
+                sx={
+                  selectedStep[campaign.id] === step.key
+                    ? {
+                        p: 1,
+                        borderRadius: 1,
+                        bgcolor: "action.selected",
+                      }
+                    : undefined
+                }
+              >
                 <Stack
                   direction="row"
                   spacing={1}
@@ -146,7 +218,9 @@ const Campaigns = ({ eventId }: { eventId: number }) => {
                     {step.request_kind === "followup"
                       ? "Follow-up"
                       : "Obs plan"}{" "}
-                    · Allocation {step.allocation_id} · {showState(step.state)}
+                    ·{" "}
+                    {step.instrument_name || `Allocation ${step.allocation_id}`}{" "}
+                    · {showState(step.state)}
                     {step.request_id && ` · Plan ${step.request_id}`}
                     {step.followup_request_id &&
                       ` · Request ${step.followup_request_id}`}

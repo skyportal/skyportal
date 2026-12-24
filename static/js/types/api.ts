@@ -8292,6 +8292,40 @@ export interface paths {
         };
         trace?: never;
     };
+    "/api/campaign_plans/subscriptions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List latest accessible campaign plans and the user's pass/fail notification subscriptions */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Accessible campaign plans with current subscription state */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/campaign_plans/{group_id}": {
         parameters: {
             query?: never;
@@ -8350,6 +8384,86 @@ export interface paths {
             };
         };
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/campaign_plans/{plan_id}/subscriptions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get the current user's pass/fail notification subscription for a campaign plan */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    plan_id: number;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Subscription state and subscriber counts by outcome mode */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        /** Subscribe to pass, fail, or both trigger notifications for a campaign plan */
+        put: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    plan_id: number;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["CampaignPlanSubscriptionInput"];
+                };
+            };
+            responses: {
+                /** @description Updated subscription preference */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        post?: never;
+        /** Unsubscribe from trigger notifications for a campaign plan */
+        delete: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    plan_id: number;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Unsubscribed */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
         options?: never;
         head?: never;
         patch?: never;
@@ -30587,6 +30701,7 @@ export interface components {
             localization_id?: number | null;
             trigger_type: string;
             mode?: string;
+            plan_key?: string;
             activation: {
                 [key: string]: unknown;
             };
@@ -30684,6 +30799,60 @@ export interface components {
             message?: string;
             data?: components["schemas"]["CampaignDataProductNoID"][];
         };
+        CampaignEvaluation: {
+            readonly plan?: components["schemas"]["CampaignPlan"];
+            readonly event?: components["schemas"]["GcnEvent"];
+            plan_id: number;
+            event_id: number;
+            notice_id?: number | null;
+            outcome: string;
+            failed_gates?: {
+                [key: string]: unknown;
+            };
+            details?: {
+                [key: string]: unknown;
+            } | null;
+            /** @description Unique object identifier. */
+            id?: number;
+        };
+        SingleCampaignEvaluation: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["CampaignEvaluation"];
+        };
+        ArrayOfCampaignEvaluations: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["CampaignEvaluation"][];
+        };
+        CampaignEvaluationNoID: {
+            readonly plan?: components["schemas"]["CampaignPlan"];
+            readonly event?: components["schemas"]["GcnEvent"];
+            plan_id: number;
+            event_id: number;
+            notice_id?: number | null;
+            outcome: string;
+            failed_gates?: {
+                [key: string]: unknown;
+            };
+            details?: {
+                [key: string]: unknown;
+            } | null;
+        };
+        SingleCampaignEvaluationNoID: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["CampaignEvaluationNoID"];
+        };
+        ArrayOfCampaignEvaluationNoIDs: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["CampaignEvaluationNoID"][];
+        };
         CampaignNoID: {
             readonly plan?: components["schemas"]["CampaignPlan"];
             readonly group?: components["schemas"]["Group"];
@@ -30696,6 +30865,7 @@ export interface components {
             localization_id?: number | null;
             trigger_type: string;
             mode?: string;
+            plan_key?: string;
             activation: {
                 [key: string]: unknown;
             };
@@ -30726,6 +30896,7 @@ export interface components {
             group_id: number;
             trigger_type: string;
             mode?: string;
+            plan_key?: string;
             version: number;
             enabled: boolean;
             definition: {
@@ -30751,6 +30922,7 @@ export interface components {
             group_id: number;
             trigger_type: string;
             mode?: string;
+            plan_key?: string;
             version: number;
             enabled: boolean;
             definition: {
@@ -30768,6 +30940,46 @@ export interface components {
             status: "success";
             message?: string;
             data?: components["schemas"]["CampaignPlanNoID"][];
+        };
+        CampaignPlanSubscription: {
+            readonly plan?: components["schemas"]["CampaignPlan"];
+            readonly user?: components["schemas"]["User"];
+            plan_id: number;
+            user_id: number;
+            notify_on?: string;
+            /** @description Unique object identifier. */
+            id?: number;
+        };
+        SingleCampaignPlanSubscription: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["CampaignPlanSubscription"];
+        };
+        ArrayOfCampaignPlanSubscriptions: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["CampaignPlanSubscription"][];
+        };
+        CampaignPlanSubscriptionNoID: {
+            readonly plan?: components["schemas"]["CampaignPlan"];
+            readonly user?: components["schemas"]["User"];
+            plan_id: number;
+            user_id: number;
+            notify_on?: string;
+        };
+        SingleCampaignPlanSubscriptionNoID: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["CampaignPlanSubscriptionNoID"];
+        };
+        ArrayOfCampaignPlanSubscriptionNoIDs: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["CampaignPlanSubscriptionNoID"][];
         };
         CampaignStep: {
             readonly campaign?: components["schemas"]["Campaign"];
@@ -53158,8 +53370,31 @@ export interface components {
              */
             fallback_for: string | null;
         };
+        /** ChirpMassRange */
+        ChirpMassRange: {
+            /**
+             * Min
+             * @default null
+             */
+            min: number | null;
+            /**
+             * Max
+             * @default null
+             */
+            max: number | null;
+            /**
+             * Min Probability
+             * @default 0.9
+             */
+            min_probability: number;
+        };
         /** GwTriggerCriteria */
         GwTriggerCriteria: {
+            /**
+             * Min Area Deg2
+             * @default null
+             */
+            min_area_deg2: number | null;
             /**
              * Max Area Deg2
              * @default 300
@@ -53174,7 +53409,34 @@ export interface components {
              * Min Has Ns
              * @default 0.5
              */
-            min_has_ns: number;
+            min_has_ns: number | null;
+            /**
+             * Max Has Ns
+             * @default null
+             */
+            max_has_ns: number | null;
+            /**
+             * Max Far Hz
+             * @default null
+             */
+            max_far_hz: number | null;
+            /**
+             * Min Bns Nsbh Prob
+             * @default null
+             */
+            min_bns_nsbh_prob: number | null;
+            /**
+             * Min Has Remnant
+             * @default null
+             */
+            min_has_remnant: number | null;
+            /**
+             * Min Galactic Latitude Deg
+             * @default null
+             */
+            min_galactic_latitude_deg: number | null;
+            /** @default null */
+            chirp_mass_solar: components["schemas"]["ChirpMassRange"];
             /**
              * Require Grb
              * @default false
@@ -53186,10 +53448,66 @@ export interface components {
              */
             require_broker_match: boolean;
         };
+        /** NeutrinoTriggerCriteria */
+        NeutrinoTriggerCriteria: {
+            /**
+             * Min P Astro
+             * @default 0.4
+             */
+            min_p_astro: number;
+            /**
+             * P Astro Metric
+             * @default p_astro
+             * @enum {string}
+             */
+            p_astro_metric: "p_astro" | "signalness";
+            /**
+             * Min Energy Tev
+             * @default null
+             */
+            min_energy_tev: number | null;
+            /**
+             * Min Observable Probability
+             * @default 0.9
+             */
+            min_observable_probability: number;
+            /**
+             * Min Galactic Latitude Deg
+             * @default 10
+             */
+            min_galactic_latitude_deg: number;
+            /**
+             * Max Airmass
+             * @default 2
+             */
+            max_airmass: number;
+            /**
+             * Min Observable Duration Minutes
+             * @default 20
+             */
+            min_observable_duration_minutes: number | null;
+            /** Alert Streams */
+            alert_streams?: string[];
+            /**
+             * Exclude Data Quality Issues
+             * @default true
+             */
+            exclude_data_quality_issues: boolean;
+            /**
+             * Require Not Retracted
+             * @default true
+             */
+            require_not_retracted: boolean;
+        };
         /** CampaignPlanInput */
         CampaignPlanInput: {
             /** Group Id */
             group_id: number;
+            /**
+             * Plan Key
+             * @default default
+             */
+            plan_key: string;
             /**
              * Enabled
              * @default true
@@ -53198,9 +53516,9 @@ export interface components {
             /**
              * Trigger Type
              * @default gw
-             * @constant
+             * @enum {string}
              */
-            trigger_type: "gw";
+            trigger_type: "gw" | "neutrino";
             /**
              * Mode
              * @default production
@@ -53217,11 +53535,21 @@ export interface components {
              * @default false
              */
             auto_publish: boolean;
-            criteria?: components["schemas"]["GwTriggerCriteria"];
+            /** Criteria */
+            criteria?: components["schemas"]["GwTriggerCriteria"] | components["schemas"]["NeutrinoTriggerCriteria"];
             /** Broker Filter Ids */
             broker_filter_ids?: number[];
             /** Steps */
             steps?: components["schemas"]["CampaignStepInput"][];
+        };
+        /** CampaignPlanSubscriptionInput */
+        CampaignPlanSubscriptionInput: {
+            /**
+             * Notify On
+             * @default pass
+             * @enum {string}
+             */
+            notify_on: "pass" | "fail" | "both";
         };
         /** CampaignDecision */
         CampaignDecision: {

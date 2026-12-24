@@ -297,7 +297,9 @@ def poll_events(*args, **kwargs):
                                 return
 
                         # skip a VOEvent retraction if the event does not exist
-                        if alert_type == "voevent" and notice_type == "LVC_RETRACTION":
+                        if alert_type == "voevent" and (
+                            notice_type == "LVC_RETRACTION" or is_retraction(root)
+                        ):
                             dateobs = get_dateobs(root)
                             trigger_id = get_trigger(root)
                             existing_event = None

@@ -34,7 +34,7 @@ from .campaign_rules import (
     step_is_complete,
     waiting_step_state,
 )
-from .gw_campaign_trigger import NOTICE_TYPES, discover_gw_campaigns
+from .campaign_trigger import NOTICE_TYPES_BY_TRIGGER, discover_campaigns
 from .naive_datetime import utcnow_naive
 from .target_visibility import observability_inputs, observability_window
 
@@ -914,7 +914,7 @@ async def perform_facility_action(action, request_id):
 
 def run_campaigns(runner):
     with DBSession() as session:
-        discover_gw_campaigns(session, utcnow_naive())
+        discover_campaigns(session, utcnow_naive())
         session.commit()
         campaign_ids = session.scalars(
             sa.select(Campaign.id).where(Campaign.state.in_(["pending", "active"]))
@@ -932,17 +932,22 @@ def run_campaigns(runner):
                 )
                 if campaign is None:
                     continue
+                notice_types = NOTICE_TYPES_BY_TRIGGER.get(campaign.trigger_type)
+                loc_stmt = (
+                    sa.select(Localization.id)
+                    .join(GcnNotice, Localization.notice_id == GcnNotice.id)
+                    .where(
+                        Localization.dateobs == campaign.event.dateobs,
+                        Localization.contour.isnot(None),
+                    )
+                )
+                if notice_types:
+                    loc_stmt = loc_stmt.where(GcnNotice.notice_type.in_(notice_types))
                 campaign.localization_id = (
                     session.scalar(
-                        sa.select(Localization.id)
-                        .join(GcnNotice, Localization.notice_id == GcnNotice.id)
-                        .where(
-                            Localization.dateobs == campaign.event.dateobs,
-                            Localization.contour.isnot(None),
-                            GcnNotice.notice_type.in_(NOTICE_TYPES),
-                        )
-                        .order_by(GcnNotice.date.desc(), Localization.id.desc())
-                        .limit(1)
+                        loc_stmt.order_by(
+                            GcnNotice.date.desc(), Localization.id.desc()
+                        ).limit(1)
                     )
                     or campaign.localization_id
                 )
