@@ -1,7 +1,8 @@
 import { skyportalApi } from "../api/skyportalApi";
 
 export type QualityStatus = "pass" | "warn" | "fail";
-export type NotificationOutcome = "pass" | "fail" | "both";
+export type NotificationOutcome = "pass" | "notify" | "fail" | "both";
+export type CampaignDecisionMode = "execute" | "advisory" | "notify_only";
 export type NotifyOn = NotificationOutcome | "off";
 
 export const NOTIFY_ON_OPTIONS: { value: NotifyOn; label: string }[] = [
@@ -10,6 +11,41 @@ export const NOTIFY_ON_OPTIONS: { value: NotifyOn; label: string }[] = [
   { value: "fail", label: "Fail" },
   { value: "both", label: "Both" },
 ];
+
+export const ADVISORY_NOTIFY_ON_OPTIONS: { value: NotifyOn; label: string }[] =
+  [
+    { value: "off", label: "Off" },
+    { value: "notify", label: "Notify" },
+    { value: "fail", label: "Fail" },
+    { value: "both", label: "All" },
+  ];
+
+export const notifyOnOptionsForPlan = (
+  decisionMode?: CampaignDecisionMode | null,
+) =>
+  decisionMode === "advisory" || decisionMode === "notify_only"
+    ? ADVISORY_NOTIFY_ON_OPTIONS
+    : NOTIFY_ON_OPTIONS;
+
+export const normalizeNotifyOnForPlan = (
+  value: NotificationOutcome | null | undefined,
+  decisionMode?: CampaignDecisionMode | null,
+): NotifyOn => {
+  if (!value) return "off";
+  const isAdvisory =
+    decisionMode === "advisory" || decisionMode === "notify_only";
+  if (isAdvisory && value === "pass") return "notify";
+  if (!isAdvisory && value === "notify") return "pass";
+  return value;
+};
+
+export const formatDecisionMode = (
+  decisionMode?: CampaignDecisionMode | null,
+): string | null => {
+  if (decisionMode === "advisory") return "Advisory";
+  if (decisionMode === "notify_only") return "Notify only";
+  return null;
+};
 
 export interface CampaignPlanSubscriptionSummary {
   plan_id: number;
@@ -20,6 +56,7 @@ export interface CampaignPlanSubscriptionSummary {
   plan_key: string;
   version: number;
   enabled: boolean;
+  decision_mode?: CampaignDecisionMode;
   dry_run?: boolean;
   step_count?: number;
   criteria?: Record<string, unknown>;
@@ -68,6 +105,7 @@ export interface Campaign {
   plan_key: string;
   plan_version: number;
   mode: "production" | "rehearsal";
+  decision_mode?: CampaignDecisionMode;
   dry_run: boolean;
   is_public: boolean;
   public_url: string | null;

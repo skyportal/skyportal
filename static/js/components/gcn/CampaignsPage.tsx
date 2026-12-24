@@ -20,7 +20,9 @@ import OpenInNewIcon from "@mui/icons-material/OpenInNew";
 
 import {
   type Campaign,
-  NOTIFY_ON_OPTIONS,
+  formatDecisionMode,
+  normalizeNotifyOnForPlan,
+  notifyOnOptionsForPlan,
   type NotifyOn,
   useDeleteCampaignPlanSubscriptionMutation,
   useGetAllCampaignsQuery,
@@ -384,21 +386,34 @@ const CampaignsPage = () => {
     {
       field: "mode",
       headerName: "Mode",
-      width: 145,
-      renderCell: ({ row }: any) => (
-        <Chip
-          size="small"
-          variant="outlined"
-          color={row.mode === "rehearsal" ? "warning" : "default"}
-          label={
-            row.mode === "rehearsal"
-              ? row.dry_run
-                ? "Rehearsal (dry)"
-                : "Rehearsal"
-              : "Production"
-          }
-        />
-      ),
+      width: 205,
+      renderCell: ({ row }: any) => {
+        const decisionLabel = formatDecisionMode(row.decision_mode);
+        return (
+          <Stack direction="row" spacing={0.5} sx={{ alignItems: "center" }}>
+            <Chip
+              size="small"
+              variant="outlined"
+              color={row.mode === "rehearsal" ? "warning" : "default"}
+              label={
+                row.mode === "rehearsal"
+                  ? row.dry_run
+                    ? "Rehearsal (dry)"
+                    : "Rehearsal"
+                  : "Production"
+              }
+            />
+            {decisionLabel && (
+              <Chip
+                size="small"
+                variant="outlined"
+                color="warning"
+                label={decisionLabel}
+              />
+            )}
+          </Stack>
+        );
+      },
     },
     {
       field: "enabled",
@@ -442,14 +457,14 @@ const CampaignsPage = () => {
     {
       field: "notify_on",
       headerName: "Trigger Alerts",
-      width: 225,
+      width: 235,
       sortable: false,
       filterable: false,
       renderCell: ({ row }: any) => (
         <SegmentedControl<NotifyOn>
           size="small"
-          value={row.notify_on ?? "off"}
-          options={NOTIFY_ON_OPTIONS}
+          value={normalizeNotifyOnForPlan(row.notify_on, row.decision_mode)}
+          options={notifyOnOptionsForPlan(row.decision_mode)}
           onChange={(value) => updateNotifyPreference(row.plan_id, value)}
         />
       ),

@@ -428,6 +428,9 @@ class CampaignHandler(BaseHandler):
                         ),
                         "plan_key": campaign.plan.plan_key,
                         "plan_version": campaign.plan.version,
+                        "decision_mode": (campaign.plan.definition or {}).get(
+                            "decision_mode", "execute"
+                        ),
                         "dry_run": is_dry_run(campaign),
                         "can_manage": campaign.group_id in admin_groups,
                         "my_notification_subscription": my_subscriptions.get(
@@ -1071,6 +1074,9 @@ class CampaignPlanSubscriptionListHandler(BaseHandler):
                     "plan_key": plan.plan_key,
                     "version": plan.version,
                     "enabled": plan.enabled,
+                    "decision_mode": (plan.definition or {}).get(
+                        "decision_mode", "execute"
+                    ),
                     "dry_run": bool((plan.definition or {}).get("dry_run")),
                     "step_count": len((plan.definition or {}).get("steps") or []),
                     "criteria": (plan.definition or {}).get("criteria") or {},
@@ -1121,7 +1127,7 @@ class CampaignPlanSubscriptionHandler(BaseHandler):
                     )
                 )
             ).all()
-            counts = {"pass": 0, "fail": 0, "both": 0}
+            counts = {"pass": 0, "notify": 0, "fail": 0, "both": 0}
             mine = None
             for row in rows:
                 if row.notify_on in counts:

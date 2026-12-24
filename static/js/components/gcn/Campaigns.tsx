@@ -15,7 +15,9 @@ import OpenInNewIcon from "@mui/icons-material/OpenInNew";
 import {
   type Campaign,
   type CampaignDecisionAction,
-  NOTIFY_ON_OPTIONS,
+  formatDecisionMode,
+  normalizeNotifyOnForPlan,
+  notifyOnOptionsForPlan,
   type NotifyOn,
   type QualityStatus,
   useDecideCampaignMutation,
@@ -162,6 +164,14 @@ export const CampaignCardContent = ({
           color={campaignStateColor(campaign.state)}
           label={showCampaignState(campaign.state)}
         />
+        {formatDecisionMode(campaign.decision_mode) && (
+          <Chip
+            size="small"
+            variant="outlined"
+            color="warning"
+            label={formatDecisionMode(campaign.decision_mode)}
+          />
+        )}
         {campaign.mode === "rehearsal" && (
           <Chip
             size="small"
@@ -207,8 +217,11 @@ export const CampaignCardContent = ({
           </Typography>
           <SegmentedControl<NotifyOn>
             size="small"
-            value={campaign.my_notification_subscription ?? "off"}
-            options={NOTIFY_ON_OPTIONS}
+            value={normalizeNotifyOnForPlan(
+              campaign.my_notification_subscription,
+              campaign.decision_mode,
+            )}
+            options={notifyOnOptionsForPlan(campaign.decision_mode)}
             onChange={(value) =>
               updateNotifyPreference(campaign.plan_id, value)
             }

@@ -121,7 +121,8 @@ class GwTriggerCriteria(CampaignInput):
 
 
 QualityStatus = Literal["pass", "warn", "fail"]
-NotificationOutcome = Literal["pass", "fail", "both"]
+NotificationOutcome = Literal["pass", "notify", "fail", "both"]
+CampaignDecisionMode = Literal["execute", "advisory", "notify_only"]
 
 
 class CampaignPlanSubscriptionInput(CampaignInput):
@@ -287,6 +288,7 @@ class CampaignPlanInput(CampaignInput):
     enabled: bool = True
     trigger_type: Literal["gw", "neutrino", "grb", "galactic_sn"] = "gw"
     mode: Literal["production", "rehearsal"] = "production"
+    decision_mode: CampaignDecisionMode = "execute"
     dry_run: bool | None = None
     auto_publish: bool = False
     criteria: (
@@ -347,8 +349,10 @@ class CampaignPlanInput(CampaignInput):
                 self.dry_run = True
             if self.auto_publish:
                 raise ValueError("Rehearsal plans cannot enable auto_publish")
-        if self.enabled and not self.steps:
-            raise ValueError("An enabled plan requires at least one step")
+        if self.enabled and self.decision_mode != "notify_only" and not self.steps:
+            raise ValueError(
+                "An enabled plan requires at least one step unless decision_mode is notify_only"
+            )
         needs_broker_filters = (
             getattr(self.criteria, "require_broker_match", False)
             or any(step.counterpart == "candidate" for step in self.steps)

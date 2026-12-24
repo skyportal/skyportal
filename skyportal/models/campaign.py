@@ -216,7 +216,7 @@ class CampaignDataProduct(Base):
 
 
 class CampaignPlanSubscription(Base):
-    """Per-user opt-in notification preference for pass, fail, or both outcomes on a campaign plan."""
+    """Per-user opt-in notification preference for pass, notify (human decision), fail, or both outcomes on a campaign plan."""
 
     read = AccessibleIfRelatedRowsAreAccessible(plan="read")
     create = update = delete = AccessibleIfUserMatches(
@@ -247,7 +247,7 @@ class CampaignPlanSubscription(Base):
 
 
 class CampaignEvaluation(Base):
-    """Audit record of a campaign plan's trigger pass/fail evaluation for a GCN event."""
+    """Audit record of a campaign plan's trigger pass/notify/fail evaluation for a GCN event."""
 
     read = AccessibleIfRelatedRowsAreAccessible(plan="read", event="read")
     create = update = delete = restricted

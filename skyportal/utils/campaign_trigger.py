@@ -332,6 +332,19 @@ def fetch_chirp_mass_bins(superevent_id, _notice_id, _minute):
         return None
 
 
+def _plan_max_minutes(definition):
+    return max((step.end_minute for step in definition.steps), default=1440)
+
+
+def _passed_outcome_for_definition(definition):
+    return (
+        "notify"
+        if getattr(definition, "decision_mode", "execute")
+        in {"advisory", "notify_only"}
+        else "pass"
+    )
+
+
 def record_and_notify_campaign_evaluation(
     session,
     plan,
@@ -339,11 +352,16 @@ def record_and_notify_campaign_evaluation(
     passed: bool,
     failed_reasons: list[str] | None = None,
     *,
+    outcome: str | None = None,
     notice_id: int | None = None,
     details: dict | None = None,
 ):
-    """Record a deduped pass/fail evaluation; after-insert dispatches notifications via notification_queue."""
-    outcome = "pass" if passed else "fail"
+    """Record a deduped pass/notify/fail evaluation; after-insert dispatches notifications via notification_queue."""
+    resolved_outcome = (
+        outcome
+        if outcome in {"pass", "notify", "fail"}
+        else ("pass" if passed else "fail")
+    )
     reasons = list(failed_reasons or [])
 
     existing_eval = session.scalar(
@@ -353,7 +371,7 @@ def record_and_notify_campaign_evaluation(
             CampaignEvaluation.notice_id == notice_id
             if notice_id is not None
             else CampaignEvaluation.notice_id.is_(None),
-            CampaignEvaluation.outcome == outcome,
+            CampaignEvaluation.outcome == resolved_outcome,
         )
     )
     if existing_eval is not None:
@@ -363,7 +381,7 @@ def record_and_notify_campaign_evaluation(
         plan_id=plan.id,
         event_id=event.id,
         notice_id=notice_id,
-        outcome=outcome,
+        outcome=resolved_outcome,
         failed_gates=reasons,
         details=details,
     )
@@ -412,7 +430,7 @@ def discover_gw_campaigns(session, now):
     )
     for plan in plans:
         definition = CampaignPlanInput.model_validate(plan.definition)
-        max_minutes = max(step.end_minute for step in definition.steps)
+        max_minutes = _plan_max_minutes(definition)
         allowed_groups = {plan.group_id, public_group_id} - {None}
         candidate_maps = session.execute(
             sa.select(GcnEvent, Localization, LocalizationProperty, GcnNotice)
@@ -613,6 +631,24 @@ def discover_gw_campaigns(session, now):
                 )
                 if counterpart is None:
                     continue
+            pass_outcome = _passed_outcome_for_definition(definition)
+            if definition.decision_mode == "notify_only":
+                record_and_notify_campaign_evaluation(
+                    session,
+                    plan,
+                    event,
+                    passed=True,
+                    outcome="notify",
+                    notice_id=notice.id,
+                    details={
+                        "decision_mode": "notify_only",
+                        "area_90_deg2": area,
+                        "distance_mpc": distance,
+                        "has_ns": has_ns,
+                        "confirmed_grb": has_grb,
+                    },
+                )
+                continue
             campaign_id = session.scalar(
                 insert(Campaign)
                 .values(
@@ -632,6 +668,11 @@ def discover_gw_campaigns(session, now):
                         "distance_mpc": distance,
                         "has_ns": has_ns,
                         "confirmed_grb": has_grb,
+                        **(
+                            {"decision_mode": definition.decision_mode}
+                            if definition.decision_mode != "execute"
+                            else {}
+                        ),
                         **({"broker_match": counterpart} if counterpart else {}),
                     },
                 )
@@ -656,9 +697,11 @@ def discover_gw_campaigns(session, now):
                     plan,
                     event,
                     passed=True,
+                    outcome=pass_outcome,
                     notice_id=notice.id,
                     details={
                         "campaign_id": campaign_id,
+                        "decision_mode": definition.decision_mode,
                         "area_90_deg2": area,
                         "distance_mpc": distance,
                         "has_ns": has_ns,
@@ -713,7 +756,7 @@ def discover_neutrino_campaigns(session, now):
     )
     for plan in plans:
         definition = CampaignPlanInput.model_validate(plan.definition)
-        max_minutes = max(step.end_minute for step in definition.steps)
+        max_minutes = _plan_max_minutes(definition)
         allowed_groups = {plan.group_id, public_group_id} - {None}
         site = _plan_observatory_site(session, definition)
         candidates = session.execute(
@@ -780,6 +823,26 @@ def discover_neutrino_campaigns(session, now):
                     },
                 )
                 continue
+            pass_outcome = _passed_outcome_for_definition(definition)
+            if definition.decision_mode == "notify_only":
+                record_and_notify_campaign_evaluation(
+                    session,
+                    plan,
+                    event,
+                    passed=True,
+                    outcome="notify",
+                    notice_id=notice.id,
+                    details={
+                        "decision_mode": "notify_only",
+                        "alert_stream": alert.get("alert_stream"),
+                        "p_astro": alert.get("p_astro"),
+                        "signalness": alert.get("signalness"),
+                        "energy_tev": alert.get("energy_tev"),
+                        "ra_deg": alert.get("ra_deg"),
+                        "dec_deg": alert.get("dec_deg"),
+                    },
+                )
+                continue
             campaign_id = session.scalar(
                 insert(Campaign)
                 .values(
@@ -801,6 +864,11 @@ def discover_neutrino_campaigns(session, now):
                         "energy_tev": alert.get("energy_tev"),
                         "ra_deg": alert.get("ra_deg"),
                         "dec_deg": alert.get("dec_deg"),
+                        **(
+                            {"decision_mode": definition.decision_mode}
+                            if definition.decision_mode != "execute"
+                            else {}
+                        ),
                     },
                 )
                 .on_conflict_do_nothing(
@@ -824,9 +892,11 @@ def discover_neutrino_campaigns(session, now):
                     plan,
                     event,
                     passed=True,
+                    outcome=pass_outcome,
                     notice_id=notice.id,
                     details={
                         "campaign_id": campaign_id,
+                        "decision_mode": definition.decision_mode,
                         "alert_stream": alert.get("alert_stream"),
                         "p_astro": alert.get("p_astro"),
                         "signalness": alert.get("signalness"),
@@ -986,7 +1056,7 @@ def discover_grb_campaigns(session, now):
     )
     for plan in plans:
         definition = CampaignPlanInput.model_validate(plan.definition)
-        max_minutes = max(step.end_minute for step in definition.steps)
+        max_minutes = _plan_max_minutes(definition)
         allowed_groups = {plan.group_id, public_group_id} - {None}
         site = _plan_observatory_site(session, definition)
         candidates = session.execute(
@@ -1072,6 +1142,23 @@ def discover_grb_campaigns(session, now):
                     },
                 )
                 continue
+            pass_outcome = _passed_outcome_for_definition(definition)
+            if definition.decision_mode == "notify_only":
+                record_and_notify_campaign_evaluation(
+                    session,
+                    plan,
+                    event,
+                    passed=True,
+                    outcome="notify",
+                    notice_id=notice.id,
+                    details={
+                        "decision_mode": "notify_only",
+                        "notice_type": notice.notice_type,
+                        "area_deg2": alert.get("area_deg2"),
+                        "duration_t90_sec": alert.get("duration_t90_sec"),
+                    },
+                )
+                continue
             campaign_id = session.scalar(
                 insert(Campaign)
                 .values(
@@ -1090,6 +1177,11 @@ def discover_grb_campaigns(session, now):
                         "notice_type": notice.notice_type,
                         "area_deg2": alert.get("area_deg2"),
                         "duration_t90_sec": alert.get("duration_t90_sec"),
+                        **(
+                            {"decision_mode": definition.decision_mode}
+                            if definition.decision_mode != "execute"
+                            else {}
+                        ),
                     },
                 )
                 .on_conflict_do_nothing(
@@ -1113,9 +1205,11 @@ def discover_grb_campaigns(session, now):
                     plan,
                     event,
                     passed=True,
+                    outcome=pass_outcome,
                     notice_id=notice.id,
                     details={
                         "campaign_id": campaign_id,
+                        "decision_mode": definition.decision_mode,
                         "notice_type": notice.notice_type,
                         "area_deg2": alert.get("area_deg2"),
                     },
@@ -1136,7 +1230,7 @@ def discover_galactic_sn_campaigns(session, now):
     )
     for plan in plans:
         definition = CampaignPlanInput.model_validate(plan.definition)
-        max_minutes = max(step.end_minute for step in definition.steps)
+        max_minutes = _plan_max_minutes(definition)
         allowed_groups = {plan.group_id, public_group_id} - {None}
         site = _plan_observatory_site(session, definition)
         candidates = session.execute(
@@ -1188,6 +1282,21 @@ def discover_galactic_sn_campaigns(session, now):
                     details={"notice_type": notice.notice_type},
                 )
                 continue
+            pass_outcome = _passed_outcome_for_definition(definition)
+            if definition.decision_mode == "notify_only":
+                record_and_notify_campaign_evaluation(
+                    session,
+                    plan,
+                    event,
+                    passed=True,
+                    outcome="notify",
+                    notice_id=notice.id,
+                    details={
+                        "decision_mode": "notify_only",
+                        "notice_type": notice.notice_type,
+                    },
+                )
+                continue
             campaign_id = session.scalar(
                 insert(Campaign)
                 .values(
@@ -1204,6 +1313,11 @@ def discover_galactic_sn_campaigns(session, now):
                     activation={
                         "notice_id": notice.id,
                         "notice_type": notice.notice_type,
+                        **(
+                            {"decision_mode": definition.decision_mode}
+                            if definition.decision_mode != "execute"
+                            else {}
+                        ),
                     },
                 )
                 .on_conflict_do_nothing(
@@ -1227,9 +1341,11 @@ def discover_galactic_sn_campaigns(session, now):
                     plan,
                     event,
                     passed=True,
+                    outcome=pass_outcome,
                     notice_id=notice.id,
                     details={
                         "campaign_id": campaign_id,
+                        "decision_mode": definition.decision_mode,
                         "notice_type": notice.notice_type,
                     },
                 )

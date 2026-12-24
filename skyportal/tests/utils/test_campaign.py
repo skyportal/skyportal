@@ -1903,3 +1903,93 @@ def test_adaptive_skymap_retiling_and_rubin_gw_grb_snews_criteria(monkeypatch):
     assert not evaluate_galactic_sn_trigger(
         snews_crit, {"galactic_latitude_deg": 65.0, "min_airmass": 1.4}
     )[0]
+
+
+def test_advisory_and_notify_only_campaign_decision_modes():
+    from types import SimpleNamespace
+
+    from skyportal.utils.campaign_rules import (
+        CampaignPlanInput,
+        CampaignPlanSubscriptionInput,
+    )
+    from skyportal.utils.campaign_trigger import (
+        _passed_outcome_for_definition,
+        _plan_max_minutes,
+    )
+    from skyportal.utils.notifications import (
+        campaign_evaluation_notification_content,
+        campaign_evaluation_notification_text,
+    )
+
+    # notify_only plans may omit steps and still validate
+    notify_plan = CampaignPlanInput(
+        group_id=1,
+        plan_key="rubin-advisory-notify",
+        enabled=True,
+        trigger_type="gw",
+        mode="production",
+        decision_mode="notify_only",
+        steps=[],
+    )
+    assert _plan_max_minutes(notify_plan) == 1440
+    assert _passed_outcome_for_definition(notify_plan) == "notify"
+
+    # Non-notify_only enabled plans still require at least one step
+    with pytest.raises(ValidationError, match="requires at least one step"):
+        CampaignPlanInput(
+            group_id=1,
+            plan_key="rubin-advisory-empty",
+            enabled=True,
+            trigger_type="gw",
+            mode="production",
+            decision_mode="advisory",
+            steps=[],
+        )
+
+    # Advisory plan with steps also emits outcome='notify'
+    advisory_plan = CampaignPlanInput(
+        group_id=1,
+        plan_key="rubin-burst-advisory",
+        enabled=True,
+        trigger_type="gw",
+        mode="production",
+        decision_mode="advisory",
+        steps=[
+            {
+                "key": "rubin_n0",
+                "phase": "search",
+                "allocation_id": 1,
+                "start_minute": 60,
+                "end_minute": 720,
+                "payload": {},
+            }
+        ],
+    )
+    assert _plan_max_minutes(advisory_plan) == 720
+    assert _passed_outcome_for_definition(advisory_plan) == "notify"
+
+    # Subscription input accepts notify_on='notify'
+    sub_in = CampaignPlanSubscriptionInput(notify_on="notify")
+    assert sub_in.notify_on == "notify"
+
+    # Notification text clearly distinguishes NOTIFY (decision requested) from PASSED/FAILED
+    fake_eval = SimpleNamespace(
+        outcome="notify",
+        failed_gates=[],
+        plan=SimpleNamespace(
+            group_id=1,
+            group=SimpleNamespace(name="Rubin ToO Board"),
+            plan_key="rubin-advisory-notify",
+            trigger_type="gw",
+            mode="production",
+            version=1,
+            definition={"decision_mode": "notify_only"},
+        ),
+        event=SimpleNamespace(aliases=["S260701burst"], dateobs=datetime(2026, 7, 1)),
+    )
+    content = campaign_evaluation_notification_content(fake_eval)
+    assert content["outcome"] == "notify"
+    assert content["decision_mode"] == "notify_only"
+    text = campaign_evaluation_notification_text(content, str, bold="")
+    assert "NOTIFY (decision requested)" in text
+    assert "S260701burst" in text

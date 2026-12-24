@@ -1038,11 +1038,12 @@ def api(queue):
                             or evaluation.event is None
                         ):
                             return
-                        matching_modes = (
-                            ("pass", "both")
-                            if evaluation.outcome == "pass"
-                            else ("fail", "both")
-                        )
+                        if evaluation.outcome == "pass":
+                            matching_modes = ("pass", "both")
+                        elif evaluation.outcome == "notify":
+                            matching_modes = ("notify", "pass", "both")
+                        else:
+                            matching_modes = ("fail", "both")
                         subscriber_ids = sa.select(
                             CampaignPlanSubscription.user_id
                         ).where(

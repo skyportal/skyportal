@@ -53839,6 +53839,12 @@ export interface components {
              */
             mode: "production" | "rehearsal";
             /**
+             * Decision Mode
+             * @default execute
+             * @enum {string}
+             */
+            decision_mode: "execute" | "advisory" | "notify_only";
+            /**
              * Dry Run
              * @default null
              */
@@ -53862,7 +53868,7 @@ export interface components {
              * @default pass
              * @enum {string}
              */
-            notify_on: "pass" | "fail" | "both";
+            notify_on: "pass" | "notify" | "fail" | "both";
         };
         /** CampaignDecision */
         CampaignDecision: {
