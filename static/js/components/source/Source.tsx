@@ -44,7 +44,7 @@ import DialogTitle from "@mui/material/DialogTitle";
 import useMediaQuery from "@mui/material/useMediaQuery";
 import KeyboardArrowLeftIcon from "@mui/icons-material/KeyboardArrowLeft";
 import KeyboardArrowRightIcon from "@mui/icons-material/KeyboardArrowRight";
-import ViewQuiltIcon from "@mui/icons-material/ViewQuilt";
+import TuneIcon from "@mui/icons-material/Tune";
 
 import withRouter from "../withRouter";
 
@@ -1470,7 +1470,7 @@ const SourceContent = ({ source }: SourceContentProps) => {
                     size="small"
                     className={classes.panelButton}
                   >
-                    <ViewQuiltIcon />
+                    <TuneIcon />
                   </IconButton>
                 </Tooltip>
                 {!downLg && (
