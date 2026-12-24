@@ -14,6 +14,7 @@ import Tab from "@mui/material/Tab";
 import Tabs from "@mui/material/Tabs";
 import TextField from "@mui/material/TextField";
 import Tooltip from "@mui/material/Tooltip";
+import MuiLink from "@mui/material/Link";
 import Typography from "@mui/material/Typography";
 import ArrowBackIcon from "@mui/icons-material/ArrowBack";
 import { Controller, useForm } from "react-hook-form";
@@ -332,12 +333,14 @@ const UploadPhotometryForm = () => {
   return (
     <Box sx={{ display: "flex", flexDirection: "column", gap: 2 }}>
       <Box>
-        <Link
+        <MuiLink
+          component={Link}
           to={`/source/${id}`}
-          style={{ display: "inline-flex", alignItems: "center", gap: "4px" }}
+          color="text.secondary"
+          sx={{ display: "inline-flex", alignItems: "center", gap: "4px" }}
         >
           <ArrowBackIcon fontSize="small" /> Back to source
-        </Link>
+        </MuiLink>
         <Typography variant="h5" sx={{ mt: 1 }}>
           Upload photometry for{" "}
           <Link to={`/source/${id}`} role="link">

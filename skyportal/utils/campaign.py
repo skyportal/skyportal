@@ -43,23 +43,82 @@ DRY_RUN_SUBMITTED = "submitted to telescope queue (rehearsal)"
 DRY_RUN_REMOVED = "deleted from telescope queue (rehearsal)"
 SUBMITTED = {"submitted", "submitted to telescope queue", DRY_RUN_SUBMITTED}
 REMOVED = {"deleted", "deleted from telescope queue", DRY_RUN_REMOVED}
+FOLLOWUP_POLL_INTERVAL = timedelta(minutes=5)
+FOLLOWUP_SUBMITTED = {
+    "submitted",
+    "queued",
+    "running",
+    "in progress",
+    "approved",
+    "scheduled",
+    "active",
+    DRY_RUN_SUBMITTED,
+}
 FOLLOWUP_SUBMITTED_PREFIXES = (
     "submitted",
     "queued",
     "running",
     "in progress",
     "pending:",
+    "number of observations:",
 )
 FOLLOWUP_REMOVED = {"deleted", "canceled", "cancelled", "withdrawn", DRY_RUN_REMOVED}
+FOLLOWUP_REMOVED_PREFIXES = ("deleted:", "canceled:", "cancelled:")
+FOLLOWUP_OBSERVED = {
+    "complete",
+    "completed",
+    "observed",
+    "result posted as comment",
+    "photometry committed to database",
+}
 FOLLOWUP_OBSERVED_PREFIXES = ("complete", "observed", "photometry committed")
+FOLLOWUP_FAILED = {
+    "not observed",
+    "expired",
+    "window_expired",
+    "unschedulable",
+    "failure_limit_reached",
+    "aborted",
+    "inactive",
+    "not approved",
+    "denied",
+}
 FOLLOWUP_FAILED_PREFIXES = (
     "rejected",
     "failed to submit",
     "not observed",
     "expired",
     "window_expired",
+    "no photometry to commit",
 )
 MANAGE = "Manage observation plans"
+
+
+def followup_was_observed(status):
+    raw = (status or "").strip().lower()
+    return (
+        raw in FOLLOWUP_OBSERVED
+        or raw.startswith(FOLLOWUP_OBSERVED_PREFIXES)
+        or raw.endswith("posted as comment")
+    )
+
+
+def classify_followup_status(status):
+    """Map facility FollowupRequest.status strings into campaign lifecycle buckets."""
+    raw = (status or "").strip().lower()
+    if not raw:
+        return "unknown"
+    if raw == "pending":
+        return "pending"
+    if raw in FOLLOWUP_REMOVED or raw.startswith(FOLLOWUP_REMOVED_PREFIXES):
+        return "canceled"
+    if followup_was_observed(raw):
+        return "observed"
+    if raw in FOLLOWUP_FAILED or raw.startswith(FOLLOWUP_FAILED_PREFIXES):
+        return "failed"
+    if raw in FOLLOWUP_SUBMITTED or raw.startswith(FOLLOWUP_SUBMITTED_PREFIXES):
+        return "queued"
+    return "unknown"
 
 
 def is_dry_run(campaign):
@@ -206,12 +265,6 @@ def plan_payload(step, start, end, queue):
         "start_date": start.isoformat(sep=" ", timespec="seconds"),
         "end_date": end.isoformat(sep=" ", timespec="seconds"),
     }
-
-
-def followup_was_observed(status):
-    return status.startswith(FOLLOWUP_OBSERVED_PREFIXES) or status.endswith(
-        "posted as comment"
-    )
 
 
 def followup_payload(step, start, end, api, schema):
@@ -498,10 +551,10 @@ def _sync_step_execution(session, step_def, row):
     if row.state in TERMINAL_STEPS - {"expired"}:
         return
     if followup_req is not None:
-        status = (followup_req.status or "").strip().lower()
-        if status in FOLLOWUP_REMOVED:
+        kind = classify_followup_status(followup_req.status)
+        if kind == "canceled":
             row.state = "canceled"
-        elif followup_was_observed(status):
+        elif kind == "observed":
             row.state = "observed"
             row.evidence = {
                 "followup_request_id": followup_req.id,
@@ -509,10 +562,10 @@ def _sync_step_execution(session, step_def, row):
                 "source": "facility",
             }
             sync_step_quality(session, step_def, row)
-        elif status.startswith(FOLLOWUP_FAILED_PREFIXES):
+        elif kind == "failed":
             row.state = "failed"
             row.message = followup_req.status
-        elif status.startswith(FOLLOWUP_SUBMITTED_PREFIXES) and row.state not in {
+        elif kind == "queued" and row.state not in {
             "canceling",
             "review_cancel",
             "expired",
@@ -667,6 +720,22 @@ def advance_campaign(session, campaign, now):
                             action = ("cancel", row.id, linked_request.id)
             elif minute >= step.end_minute:
                 row.state = "expired"
+            elif step.request_kind == "followup" and not dry_run and action is None:
+                inst = getattr(
+                    getattr(linked_request, "allocation", None), "instrument", None
+                )
+                api = (
+                    inst.api_class
+                    if inst is not None and getattr(inst, "api_classname", None)
+                    else None
+                )
+                if api is not None and api.implements().get("get"):
+                    last_polled = (row.context or {}).get("last_polled_at")
+                    if last_polled is None or (
+                        now - datetime.fromisoformat(last_polled)
+                        >= FOLLOWUP_POLL_INTERVAL
+                    ):
+                        action = ("poll_followup", row.id, linked_request.id)
             continue
         if stop_step or minute >= step.end_minute:
             row.state = "canceled" if stop_step else "expired"
@@ -825,6 +894,22 @@ async def perform_facility_action(action, request_id):
             if request is not None:
                 await request.allocation.instrument.api_class.delete(request, session)
                 await session.commit()
+        elif action == "poll_followup":
+            request = await session.scalar(
+                sa.select(FollowupRequest)
+                .where(FollowupRequest.id == request_id)
+                .options(
+                    selectinload(FollowupRequest.allocation).selectinload(
+                        Allocation.instrument
+                    ),
+                    selectinload(FollowupRequest.obj),
+                )
+            )
+            if request is not None:
+                await request.allocation.instrument.api_class.get(
+                    request, session, notify=False
+                )
+                await session.commit()
 
 
 def run_campaigns(runner):
@@ -894,10 +979,49 @@ def run_campaigns(runner):
                         )
                         session.commit()
                     continue
+                if kind == "poll_followup":
+                    try:
+                        runner.run(
+                            asyncio.wait_for(
+                                perform_facility_action(kind, request_id), 45
+                            )
+                        )
+                    except Exception as exc:  # noqa: BLE001
+                        log(
+                            f"Campaign {campaign_id} follow-up status poll failed: {type(exc).__name__}"
+                        )
+                    with DBSession() as session:
+                        camp = session.scalar(
+                            sa.select(Campaign)
+                            .where(Campaign.id == campaign_id)
+                            .with_for_update()
+                        )
+                        row = session.get(CampaignStep, row_id)
+                        if camp is not None and row is not None:
+                            row.context = {
+                                **(row.context or {}),
+                                "last_polled_at": utcnow_naive().isoformat(),
+                            }
+                            step_def = next(
+                                (
+                                    CampaignStepInput.model_validate(s)
+                                    for s in camp.plan.definition.get("steps", [])
+                                    if s.get("key") == row.key
+                                ),
+                                None,
+                            )
+                            if step_def is not None:
+                                _sync_step_execution(session, step_def, row)
+                            session.commit()
+                    continue
+                cancel_not_supported = False
                 try:
                     runner.run(
                         asyncio.wait_for(perform_facility_action(kind, request_id), 45)
                     )
+                except NotImplementedError:
+                    cancel_not_supported = kind == "cancel_followup"
+                    log(f"Campaign {campaign_id} {kind} requires manual cancellation")
                 except Exception as exc:  # noqa: BLE001
                     log(
                         f"Campaign {campaign_id} {kind} outcome requires review: {type(exc).__name__}"
@@ -914,22 +1038,29 @@ def run_campaigns(runner):
                     if row is None or row.state != expected:
                         continue
                     if kind in {"send_followup", "cancel_followup"}:
-                        fstatus = (
-                            (row.followup_request.status or "").strip().lower()
+                        fkind = (
+                            classify_followup_status(row.followup_request.status)
                             if row.followup_request
                             else ""
                         )
-                        if is_send and fstatus.startswith(FOLLOWUP_SUBMITTED_PREFIXES):
+                        if is_send and fkind == "queued":
                             row.state = "queued"
-                        elif is_send and followup_was_observed(fstatus):
+                        elif is_send and fkind == "observed":
                             row.state = "observed"
+                        elif is_send and fkind == "failed":
+                            row.state = "failed"
+                            row.message = row.followup_request.status
                         elif not is_send and (
-                            fstatus in FOLLOWUP_REMOVED or row.followup_request is None
+                            fkind == "canceled" or row.followup_request is None
                         ):
                             row.state = "canceled"
                         else:
                             row.state = "review_send" if is_send else "review_cancel"
-                            row.message = "Verify request status with the facility"
+                            row.message = (
+                                "Facility queue requires manual cancellation"
+                                if cancel_not_supported
+                                else "Verify request status with the facility"
+                            )
                     else:
                         status = row.request.status if row.request else None
                         if is_send and status in SUBMITTED:

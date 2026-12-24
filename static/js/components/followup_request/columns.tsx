@@ -14,14 +14,6 @@ import { statusColor } from "./status";
 dayjs.extend(relativeTime);
 dayjs.extend(utc);
 
-export const PLAIN_LINKS_SX = {
-  "& .MuiDataGrid-cell a:not(.MuiLink-root):not(.MuiButtonBase-root)": {
-    color: "inherit",
-    fontWeight: "inherit",
-    "&:hover": { textDecoration: "underline" },
-  },
-};
-
 const linkColumn = (
   field: string,
   headerName: string,

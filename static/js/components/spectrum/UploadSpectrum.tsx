@@ -6,6 +6,7 @@ import StyledDataGrid from "../StyledDataGrid";
 import Form from "@rjsf/mui";
 import validator from "@rjsf/validator-ajv8";
 import { dataUriToBuffer } from "data-uri-to-buffer";
+import MuiLink from "@mui/material/Link";
 import Typography from "@mui/material/Typography";
 import Accordion from "@mui/material/Accordion";
 import Grid from "@mui/material/Grid";
@@ -500,17 +501,19 @@ const UploadSpectrumForm = ({ route }: UploadSpectrumFormProps) => {
     <Grid container spacing={3}>
       <Grid size={{ md: 4, sm: 12 }}>
         <Paper sx={{ position: "relative" }}>
-          <Link
+          <MuiLink
+            component={Link}
             to={`/source/${route.id}`}
-            style={{
+            color="text.secondary"
+            sx={{
               display: "inline-flex",
               alignItems: "center",
               gap: "4px",
-              marginBottom: "0.5rem",
+              mb: "0.5rem",
             }}
           >
             <ArrowBackIcon fontSize="small" /> Back to source
-          </Link>
+          </MuiLink>
           <Typography variant="h6">
             Upload Spectrum ASCII File for&nbsp;
             <Link to={`/source/${route.id}`}>{route.id}</Link>
