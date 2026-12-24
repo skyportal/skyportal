@@ -1,7 +1,7 @@
 """Add source_highlights table
 
 Revision ID: e7b4c2d9a103
-Revises: c6d1f08b3a57
+Revises: e7f1a2b3c4d5
 Create Date: 2026-12-18 19:52:00.000000
 
 """
@@ -12,7 +12,7 @@ from alembic import op
 
 # revision identifiers, used by Alembic.
 revision = "e7b4c2d9a103"
-down_revision = "c6d1f08b3a57"
+down_revision = "e7f1a2b3c4d5"
 branch_labels = None
 depends_on = None
 
