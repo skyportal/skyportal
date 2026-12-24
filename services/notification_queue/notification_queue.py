@@ -1049,9 +1049,13 @@ def api(queue):
                             CampaignPlanSubscription.plan_id == evaluation.plan_id,
                             CampaignPlanSubscription.notify_on.in_(matching_modes),
                         )
-                        users = session.scalars(
-                            sa.select(User).where(User.id.in_(subscriber_ids))
-                        ).all()
+                        users = [
+                            user
+                            for user in session.scalars(
+                                sa.select(User).where(User.id.in_(subscriber_ids))
+                            )
+                            if evaluation.is_accessible_by(user)
+                        ]
                         target_content = campaign_evaluation_notification_content(
                             evaluation
                         )
