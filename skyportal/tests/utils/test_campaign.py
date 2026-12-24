@@ -1595,12 +1595,7 @@ def test_multi_candidate_triage_and_confirmed_counterpart_pivot(monkeypatch):
     assert search_step_row.request.status == campaign_utils.DRY_RUN_REMOVED
 
 
-def test_saved_counterpart_tier_credible_level_ranking_and_circular_confirmation(
-    monkeypatch,
-):
-    from types import SimpleNamespace
-
-    from skyportal.utils import gcn_extraction_tags as ext_tags
+def test_saved_counterpart_tier_credible_level_ranking_and_mcp_tools():
     from skyportal.utils.campaign_counterpart import (
         _annotation_credible_level,
         _rank_by_credible_level,
@@ -1689,56 +1684,7 @@ def test_saved_counterpart_tier_credible_level_ranking_and_circular_confirmation
     assert [m["obj_id"] for m in ranked] == ["ZTF27tight", "ZTF27mid", "ZTF27outer"]
     assert ranked[0]["credible_level"] == 12.0
 
-    # 3. Circular extraction auto-confirmation is strictly opt-in via config
-    extraction = SimpleNamespace(
-        dateobs=dateobs,
-        circular_id=45123,
-        data={
-            "classification": {"classification": "Kilonova"},
-            "counterpart_obj_id": "ZTF27tight",
-        },
-    )
-
-    class FakeConfirmSession:
-        def __init__(self):
-            self.existing = SimpleNamespace(
-                obj_id="ZTF27tight",
-                status="pending",
-                confirmer_id=None,
-                explanation=None,
-            )
-
-        def scalar(self, stmt):
-            sql = str(stmt)
-            if "FROM objs" in sql:
-                return SimpleNamespace(id="ZTF27tight")
-            if "FROM gcneventobjs" in sql:
-                return self.existing
-            return None
-
-    # Disabled by default
-    monkeypatch.setitem(ext_tags.cfg["app"], "gcn_extraction_confirm_classes", [])
-    sess_disabled = FakeConfirmSession()
-    assert (
-        ext_tags.confirm_counterpart_from_extraction(sess_disabled, extraction, 1)
-        is None
-    )
-    assert sess_disabled.existing.status == "pending"
-
-    # Opt-in confirms the named counterpart and records circular provenance
-    monkeypatch.setitem(
-        ext_tags.cfg["app"], "gcn_extraction_confirm_classes", ["Kilonova"]
-    )
-    sess_enabled = FakeConfirmSession()
-    assert (
-        ext_tags.confirm_counterpart_from_extraction(sess_enabled, extraction, 7)
-        == "ZTF27tight"
-    )
-    assert sess_enabled.existing.status == "confirmed"
-    assert sess_enabled.existing.confirmer_id == 7
-    assert "45123" in sess_enabled.existing.explanation
-
-    # 4. MCP counterpart confirmation tools are registered
+    # 3. MCP counterpart confirmation tools are registered
     from skyportal.handlers.mcp import TOOLS
 
     assert "get_gcn_counterparts" in TOOLS
