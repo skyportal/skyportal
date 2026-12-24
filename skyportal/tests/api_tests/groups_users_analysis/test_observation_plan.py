@@ -636,7 +636,24 @@ def test_get_observation_plans_returns_newest_first(
             "status": "complete",
             "payload": {"scheduler": "m4opt"},
             "plan_name": str(uuid.uuid4()),
-            "observation_plans": [],
+            "observation_plans": [
+                {
+                    "validity_window_start": "2019-08-14T21:00:00",
+                    "validity_window_end": "2019-08-15T21:00:00",
+                    "status": "complete",
+                    "planned_observations": [
+                        {
+                            "dateobs": "2019-08-14T22:00:00",
+                            "field_id": 200,
+                            "exposure_time": 30,
+                            "weight": 1.0,
+                            "filt": "ztfr",
+                            "planned_observation_id": 0,
+                            "overhead_per_exposure": 10,
+                        }
+                    ],
+                }
+            ],
         }
         status, data = api(
             "POST", "observation_plan/manual", data=manual_plan, token=super_admin_token

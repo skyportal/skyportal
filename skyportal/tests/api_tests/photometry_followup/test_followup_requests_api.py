@@ -1218,21 +1218,19 @@ def test_default_followup_request_purpose(
 
 
 def test_default_followup_request_campaign_link(
-    public_group_sedm_allocation, public_group, super_admin_token
+    public_group_sedm_allocation,
+    public_group,
+    public_stream,
+    broker,
+    super_admin_token,
 ):
-    from skyportal.models import Broker, DBSession, Filter
+    from skyportal.models import DBSession, Filter
 
     # Create a broker filter so a counterpart-targeted campaign plan can be published
-    broker = Broker(
-        name=f"test-broker-{uuid.uuid4().hex[:8]}",
-        url="https://example.org",
-        active=True,
-    )
-    DBSession().add(broker)
-    DBSession().flush()
     broker_filter = Filter(
         name=f"test-filter-{uuid.uuid4().hex[:8]}",
         group_id=public_group.id,
+        stream_id=public_stream.id,
         broker_id=broker.id,
     )
     DBSession().add(broker_filter)
