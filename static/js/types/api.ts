@@ -32362,6 +32362,8 @@ export interface components {
             readonly requester?: components["schemas"]["User"];
             readonly allocation?: components["schemas"]["Allocation"];
             readonly target_groups?: components["schemas"]["Group"][];
+            /** @description Optional CampaignPlan associated with this default follow-up request. */
+            readonly campaign_plan?: components["schemas"]["CampaignPlan"];
             /** @description ID of the User who requested the default follow-up. */
             requester_id?: number | null;
             /** @description Content of the default follow-up request. */
@@ -32391,6 +32393,8 @@ export interface components {
             implements_update?: boolean | null;
             /** @description Purpose of the default follow-up request [classification, follow-up]. */
             purpose?: string | null;
+            /** @description Optional CampaignPlan that triggers this default follow-up request instead of standalone source filters. */
+            campaign_plan_id?: number | null;
             /** @description Unique object identifier. */
             id?: number;
         };
@@ -32411,6 +32415,8 @@ export interface components {
             readonly requester?: components["schemas"]["User"];
             readonly allocation?: components["schemas"]["Allocation"];
             readonly target_groups?: components["schemas"]["Group"][];
+            /** @description Optional CampaignPlan associated with this default follow-up request. */
+            readonly campaign_plan?: components["schemas"]["CampaignPlan"];
             /** @description ID of the User who requested the default follow-up. */
             requester_id?: number | null;
             /** @description Content of the default follow-up request. */
@@ -32440,6 +32446,8 @@ export interface components {
             implements_update?: boolean | null;
             /** @description Purpose of the default follow-up request [classification, follow-up]. */
             purpose?: string | null;
+            /** @description Optional CampaignPlan that triggers this default follow-up request instead of standalone source filters. */
+            campaign_plan_id?: number | null;
         };
         SingleDefaultFollowupRequestNoID: {
             /** @enum {string} */
@@ -51786,11 +51794,12 @@ export interface components {
             default_followup_name: string;
             /**
              * Source Filter
-             * @description Source filter used to decide which saved sources this default follow-up request applies to (keys: name, group_id, origin, classification).
+             * @description Source filter used to decide which saved sources this default follow-up request applies to (keys: name, group_id, origin, classification). Optional when campaign_plan_id is set.
+             * @default null
              */
-            source_filter: {
+            source_filter: ({
                 [key: string]: unknown;
-            } | string;
+            } | string) | null;
             /**
              * Not If Duplicates
              * @description If true, the request will not be submitted if the object already has a pending or completed request of the same allocation.
@@ -51888,6 +51897,12 @@ export interface components {
              * @default true
              */
             active: boolean;
+            /**
+             * Campaign Plan Id
+             * @description Optional CampaignPlan ID that triggers this default follow-up request instead of standalone source filters.
+             * @default null
+             */
+            campaign_plan_id: number | null;
         };
         /**
          * DefaultFollowupRequestPostResponse
@@ -52026,6 +52041,12 @@ export interface components {
              * @default null
              */
             active: boolean | null;
+            /**
+             * Campaign Plan Id
+             * @description Optional CampaignPlan ID that triggers this default follow-up request instead of standalone source filters.
+             * @default null
+             */
+            campaign_plan_id: number | null;
         };
         /** DefaultGcnTagPostBody */
         DefaultGcnTagPostBody: {
@@ -53324,6 +53345,11 @@ export interface components {
              * @default null
              */
             default_observation_plan_id: number | null;
+            /**
+             * Default Followup Request Id
+             * @default null
+             */
+            default_followup_request_id: number | null;
             /**
              * Request Kind
              * @default observation_plan

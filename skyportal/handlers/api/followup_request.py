@@ -70,6 +70,7 @@ from baselayer.log import make_log
 from ...enum_types import ASSIGNMENT_PURPOSES, FOLLOWUP_STATUS_CATEGORIES
 from ...models import (
     Allocation,
+    CampaignPlan,
     ClassicalAssignment,
     Classification,
     Comment,
@@ -2942,6 +2943,19 @@ class DefaultFollowupRequestHandler(BaseHandler):
                         f"name must be unique."
                     )
 
+            campaign_plan_id = data.get("campaign_plan_id")
+            if campaign_plan_id is not None:
+                campaign_plan = await session.scalar(
+                    CampaignPlan.select(session.user_or_token).where(
+                        CampaignPlan.id == campaign_plan_id
+                    )
+                )
+                if campaign_plan is None:
+                    return self.error(
+                        f"Cannot access campaign plan with ID: {campaign_plan_id}",
+                        status=403,
+                    )
+
             target_group_ids = data.pop("target_group_ids", [])
             stmt = Group.select(session.user_or_token).where(
                 Group.id.in_(target_group_ids)
@@ -2992,7 +3006,7 @@ class DefaultFollowupRequestHandler(BaseHandler):
             except jsonschema.exceptions.ValidationError as e:
                 return self.error(f"Payload failed to validate: {e}", status=403)
 
-            if "source_filter" in data:
+            if data.get("source_filter") is not None:
                 if not isinstance(data["source_filter"], dict):
                     try:
                         data["source_filter"] = load_source_filter(
@@ -3002,6 +3016,8 @@ class DefaultFollowupRequestHandler(BaseHandler):
                         return self.error(
                             f"Incorrect format for source_filter. Must be a valid json string: {e}",
                         )
+            elif campaign_plan_id is not None:
+                data["source_filter"] = {}
             else:
                 return self.error("source_filter is required")
 
@@ -3041,6 +3057,7 @@ class DefaultFollowupRequestHandler(BaseHandler):
                 purpose=infer_followup_purpose(data.get("purpose"), payload),
                 implements_update=data.get("implements_update", True),
                 active=data.get("active", True),
+                campaign_plan_id=campaign_plan_id,
             )
             default_followup_request.target_groups = target_groups
 
@@ -3236,6 +3253,21 @@ class DefaultFollowupRequestHandler(BaseHandler):
             if data.get("active") is not None:
                 default_followup_request.active = data["active"]
 
+            if "campaign_plan_id" in data:
+                new_campaign_plan_id = data["campaign_plan_id"]
+                if new_campaign_plan_id is not None:
+                    campaign_plan = await session.scalar(
+                        CampaignPlan.select(session.user_or_token).where(
+                            CampaignPlan.id == new_campaign_plan_id
+                        )
+                    )
+                    if campaign_plan is None:
+                        return self.error(
+                            f"Cannot access campaign plan with ID: {new_campaign_plan_id}",
+                            status=403,
+                        )
+                default_followup_request.campaign_plan_id = new_campaign_plan_id
+
             if "target_group_ids" in data:
                 target_groups = (
                     await session.scalars(
@@ -3292,6 +3324,19 @@ class DefaultFollowupRequestHandler(BaseHandler):
                   schema: Error
         """
 
+        def _campaign_plan_summary(plan):
+            if plan is None:
+                return None
+            return {
+                "id": plan.id,
+                "group_id": plan.group_id,
+                "trigger_type": plan.trigger_type,
+                "mode": plan.mode,
+                "plan_key": plan.plan_key,
+                "version": plan.version,
+                "enabled": plan.enabled,
+            }
+
         async with self.AsyncSession() as session:
             if default_followup_request_id is not None:
                 default_followup_request = await session.scalar(
@@ -3305,7 +3350,23 @@ class DefaultFollowupRequestHandler(BaseHandler):
                     return self.error(
                         f"Cannot find DefaultFollowupRequestRequest with ID {default_followup_request_id}"
                     )
-                return self.success(data=default_followup_request)
+                accessible_plan = None
+                if default_followup_request.campaign_plan_id is not None:
+                    accessible_plan = await session.scalar(
+                        CampaignPlan.select(session.user_or_token).where(
+                            CampaignPlan.id == default_followup_request.campaign_plan_id
+                        )
+                    )
+                return self.success(
+                    data={
+                        **default_followup_request.to_dict(),
+                        "source_filter": load_source_filter(
+                            default_followup_request.source_filter
+                        ),
+                        "allocation": default_followup_request.allocation.to_dict(),
+                        "campaign_plan": _campaign_plan_summary(accessible_plan),
+                    }
+                )
 
             result = await session.scalars(
                 DefaultFollowupRequest.select(
@@ -3315,6 +3376,20 @@ class DefaultFollowupRequestHandler(BaseHandler):
             )
             default_followup_requests = result.unique().all()
 
+            linked_plan_ids = {
+                req.campaign_plan_id
+                for req in default_followup_requests
+                if req.campaign_plan_id is not None
+            }
+            accessible_plans = {}
+            if linked_plan_ids:
+                plan_rows = await session.scalars(
+                    CampaignPlan.select(session.user_or_token).where(
+                        CampaignPlan.id.in_(linked_plan_ids)
+                    )
+                )
+                accessible_plans = {plan.id: plan for plan in plan_rows.unique().all()}
+
             default_followup_request_data = []
             for request in default_followup_requests:
                 default_followup_request_data.append(
@@ -3322,6 +3397,9 @@ class DefaultFollowupRequestHandler(BaseHandler):
                         **request.to_dict(),
                         "source_filter": load_source_filter(request.source_filter),
                         "allocation": request.allocation.to_dict(),
+                        "campaign_plan": _campaign_plan_summary(
+                            accessible_plans.get(request.campaign_plan_id)
+                        ),
                     }
                 )
 

@@ -15,6 +15,7 @@ from ..models import (
     Campaign,
     CampaignStep,
     DBSession,
+    DefaultFollowupRequest,
     DefaultObservationPlanRequest,
     ExecutedObservation,
     FollowupRequest,
@@ -382,9 +383,34 @@ def create_step_request(session, campaign, row, step, operator, now):
 def create_followup_step_request(session, campaign, row, step, operator, now, dry_run):
     from ..handlers.api.followup_request import check_validity_ranges
 
+    allocation_id = step.allocation_id
+    merged_step = step
+    if step.default_followup_request_id is not None:
+        default_followup = session.scalar(
+            DefaultFollowupRequest.select(operator).where(
+                DefaultFollowupRequest.id == step.default_followup_request_id
+            )
+        )
+        if default_followup is not None:
+            if allocation_id is None:
+                allocation_id = default_followup.allocation_id
+            base_payload = {
+                key: val
+                for key, val in (default_followup.payload or {}).items()
+                if key not in {"start_date", "end_date"}
+            }
+            merged_step = step.model_copy(
+                update={
+                    "allocation_id": allocation_id,
+                    "payload": {**base_payload, **step.payload},
+                }
+            )
+        elif allocation_id is None:
+            raise ValueError("Default follow-up request is no longer accessible")
+
     allocation = session.scalar(
         Allocation.select(operator).where(
-            Allocation.id == step.allocation_id,
+            Allocation.id == allocation_id,
             Allocation.group_id == campaign.group_id,
         )
     )
@@ -397,7 +423,7 @@ def create_followup_step_request(session, campaign, row, step, operator, now, dr
     if obj is None:
         raise ValueError("Counterpart object is no longer available")
     group = session.get(Group, campaign.group_id)
-    start, end = _step_window(campaign, row, step, now)
+    start, end = _step_window(campaign, row, merged_step, now)
     check_validity_ranges(allocation, start, end)
     instrument = allocation.instrument
     if not instrument.api_classname:
@@ -407,7 +433,7 @@ def create_followup_step_request(session, campaign, row, step, operator, now, dr
         schema = api.custom_json_schema(instrument, operator)
     except AttributeError:
         schema = api.form_json_schema
-    payload = followup_payload(step, start, end, api, schema)
+    payload = followup_payload(merged_step, start, end, api, schema)
     followup_request = FollowupRequest(
         obj_id=obj.id,
         allocation_id=allocation.id,

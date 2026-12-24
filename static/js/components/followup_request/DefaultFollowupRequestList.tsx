@@ -93,6 +93,11 @@ const DefaultFollowupRequestList = ({
   const instrumentOf = (allocation: any) =>
     instrumentList.find(({ id }) => id === allocation.instrument_id);
 
+  const formatCampaignPlan = (campaignPlan: any) => {
+    if (!campaignPlan) return "Standalone";
+    return `${campaignPlan.plan_key} (${campaignPlan.trigger_type}/${campaignPlan.mode} v${campaignPlan.version})`;
+  };
+
   const columns: any[] = [
     {
       field: "active",
@@ -179,6 +184,28 @@ const DefaultFollowupRequestList = ({
             clickable
           />
         ) : null;
+      },
+    },
+    {
+      field: "campaignPlan",
+      headerName: "Campaign Plan",
+      flex: 1,
+      minWidth: 160,
+      valueGetter: (_value: any, row: any) =>
+        formatCampaignPlan(row.campaign_plan),
+      renderCell: ({ row }: any) => {
+        const campaignPlan = row?.campaign_plan;
+        if (!campaignPlan) {
+          return <Chip label="Standalone" size="small" variant="outlined" />;
+        }
+        return (
+          <Chip
+            label={formatCampaignPlan(campaignPlan)}
+            size="small"
+            color="primary"
+            variant="outlined"
+          />
+        );
       },
     },
     {

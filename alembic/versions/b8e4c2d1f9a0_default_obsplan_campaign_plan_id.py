@@ -1,4 +1,4 @@
-"""Add optional campaign_plan_id to defaultobservationplanrequests.
+"""Add optional campaign_plan_id to default observation plan and follow-up requests.
 
 Revision ID: b8e4c2d1f9a0
 Revises: e7f1a2b3c4d5
@@ -16,26 +16,28 @@ depends_on = None
 
 
 def upgrade():
-    op.add_column(
-        "defaultobservationplanrequests",
-        sa.Column(
-            "campaign_plan_id",
-            sa.Integer(),
-            sa.ForeignKey("campaignplans.id", ondelete="SET NULL"),
-            nullable=True,
-        ),
-    )
-    op.create_index(
-        op.f("ix_defaultobservationplanrequests_campaign_plan_id"),
-        "defaultobservationplanrequests",
-        ["campaign_plan_id"],
-        unique=False,
-    )
+    for table in ("defaultobservationplanrequests", "defaultfollowuprequests"):
+        op.add_column(
+            table,
+            sa.Column(
+                "campaign_plan_id",
+                sa.Integer(),
+                sa.ForeignKey("campaignplans.id", ondelete="SET NULL"),
+                nullable=True,
+            ),
+        )
+        op.create_index(
+            op.f(f"ix_{table}_campaign_plan_id"),
+            table,
+            ["campaign_plan_id"],
+            unique=False,
+        )
 
 
 def downgrade():
-    op.drop_index(
-        op.f("ix_defaultobservationplanrequests_campaign_plan_id"),
-        table_name="defaultobservationplanrequests",
-    )
-    op.drop_column("defaultobservationplanrequests", "campaign_plan_id")
+    for table in ("defaultfollowuprequests", "defaultobservationplanrequests"):
+        op.drop_index(
+            op.f(f"ix_{table}_campaign_plan_id"),
+            table_name=table,
+        )
+        op.drop_column(table, "campaign_plan_id")

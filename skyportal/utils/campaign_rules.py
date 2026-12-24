@@ -115,6 +115,7 @@ class CampaignStepInput(CampaignInput):
     phase: str = Field(min_length=1, max_length=40)
     allocation_id: int | None = Field(default=None, gt=0)
     default_observation_plan_id: int | None = Field(default=None, gt=0)
+    default_followup_request_id: int | None = Field(default=None, gt=0)
     request_kind: Literal["observation_plan", "followup"] = "observation_plan"
     start_minute: int
     end_minute: int
@@ -159,9 +160,18 @@ class CampaignStepInput(CampaignInput):
                 raise ValueError(
                     "min_observed_fraction applies only to observation_plan steps"
                 )
-        if self.allocation_id is None and self.default_observation_plan_id is None:
+        else:
+            if self.default_followup_request_id is not None:
+                raise ValueError(
+                    "default_followup_request_id applies only to followup steps"
+                )
+        if (
+            self.allocation_id is None
+            and self.default_observation_plan_id is None
+            and self.default_followup_request_id is None
+        ):
             raise ValueError(
-                "allocation_id is required unless default_observation_plan_id is set"
+                "allocation_id is required unless default_observation_plan_id or default_followup_request_id is set"
             )
         if self.request_kind != "followup":
             if self.counterpart and (

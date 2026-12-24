@@ -1438,3 +1438,120 @@ def test_campaign_step_default_observation_plan_validation_and_resolution(monkey
     assert built_payload["exposure_time"] == 180  # step override wins
     assert built_payload["queue_name"] == "campaign-7-ztf-default"
     assert "default" not in built_payload
+
+
+def test_campaign_step_default_followup_request_validation_and_resolution(monkeypatch):
+    from types import SimpleNamespace
+
+    from pydantic import ValidationError
+
+    from skyportal.models import User
+    from skyportal.utils.campaign import create_followup_step_request
+    from skyportal.utils.campaign_rules import CampaignStepInput
+
+    # Follow-up step referencing a default follow-up request can omit allocation_id
+    step = CampaignStepInput.model_validate(
+        {
+            "key": "sedm-default",
+            "phase": "characterization",
+            "request_kind": "followup",
+            "counterpart": "confirmed",
+            "default_followup_request_id": 55,
+            "start_minute": 1440,
+            "end_minute": 4320,
+            "payload": {"priority": 5},
+        }
+    )
+    assert step.allocation_id is None
+    assert step.default_followup_request_id == 55
+
+    # default_followup_request_id is rejected on observation_plan steps
+    with pytest.raises(ValidationError, match="followup steps"):
+        CampaignStepInput.model_validate(
+            {
+                "key": "bad-obsplan",
+                "phase": "search",
+                "request_kind": "observation_plan",
+                "allocation_id": 7,
+                "default_followup_request_id": 55,
+                "start_minute": 60,
+                "end_minute": 1440,
+                "payload": {},
+            }
+        )
+
+    default_followup = SimpleNamespace(
+        id=55,
+        allocation_id=88,
+        payload={
+            "observation_type": "IFU",
+            "priority": 3,
+            "start_date": "2020-01-01",
+            "end_date": "2020-01-08",
+        },
+    )
+
+    class FakeApi:
+        form_json_schema = {
+            "type": "object",
+            "properties": {
+                "observation_type": {"type": "string"},
+                "priority": {"type": "integer"},
+                "start_date": {"type": "string", "format": "date"},
+                "end_date": {"type": "string", "format": "date"},
+            },
+        }
+
+        @staticmethod
+        def implements():
+            return {"submit": True, "delete": True}
+
+    instrument = SimpleNamespace(api_classname="SEDMAPI", api_class=FakeApi)
+    allocation = SimpleNamespace(id=88, group_id=5, instrument=instrument)
+    calls = {"scalar": 0, "added": []}
+
+    class FakeSession:
+        def scalar(self, _stmt):
+            calls["scalar"] += 1
+            return default_followup if calls["scalar"] == 1 else allocation
+
+        def get(self, _model, pk):
+            return SimpleNamespace(id=pk)
+
+        def add(self, obj):
+            calls["added"].append(obj)
+
+        def flush(self):
+            pass
+
+    monkeypatch.setattr(
+        "skyportal.handlers.api.followup_request.check_validity_ranges",
+        lambda *_args, **_kwargs: None,
+    )
+    now = datetime(2026, 7, 1, 12, 0, 0)
+    campaign = SimpleNamespace(
+        id=7,
+        group_id=5,
+        event_id=11,
+        localization_id=13,
+        event=SimpleNamespace(dateobs=now - timedelta(hours=25)),
+    )
+    row = SimpleNamespace(
+        id=9,
+        context={"counterpart": {"obj_id": "ZTF26aaaa"}},
+        followup_request=None,
+        state="queued",
+    )
+    operator = User(id=1, username="test_operator")
+
+    action = create_followup_step_request(
+        FakeSession(), campaign, row, step, operator, now, dry_run=False
+    )
+    assert action is None
+    assert row.state == "planned"
+    assert len(calls["added"]) == 1
+    req = calls["added"][0]
+    assert req.allocation_id == 88
+    assert req.payload["observation_type"] == "IFU"
+    assert req.payload["priority"] == 5  # step override wins
+    assert req.payload["start_date"] == "2026-07-01"

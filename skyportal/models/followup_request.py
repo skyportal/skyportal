@@ -198,6 +198,18 @@ class DefaultFollowupRequest(Base):
         doc="Purpose of the default follow-up request [classification, follow-up].",
     )
 
+    campaign_plan_id = sa.Column(
+        sa.ForeignKey("campaignplans.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+        doc="Optional CampaignPlan that triggers this default follow-up request instead of standalone source filters.",
+    )
+    campaign_plan = relationship(
+        "CampaignPlan",
+        foreign_keys=[campaign_plan_id],
+        doc="Optional CampaignPlan associated with this default follow-up request.",
+    )
+
 
 DefaultFollowupRequestTargetGroup = join_model(
     "default_followup_groups",
@@ -409,7 +421,8 @@ def add_followup(mapper, connection, target):
             return
 
         requests_query = sa.select(DefaultFollowupRequest).where(
-            DefaultFollowupRequest.active.is_(True)
+            DefaultFollowupRequest.active.is_(True),
+            DefaultFollowupRequest.campaign_plan_id.is_(None),
         )
         target_class_name = target.__class__.__name__
 
