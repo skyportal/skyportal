@@ -14,6 +14,7 @@ export type PhotometryTabName =
 
 export type SourceSectionId =
   | "surveys"
+  | "cutouts"
   | "photometry"
   | "epoch_astrometry"
   | "spectroscopy"
@@ -34,6 +35,7 @@ export interface SciencePreset {
   id: SciencePresetId;
   label: string;
   defaultPhotometryTab: PhotometryTabName;
+  /** Cutouts stay in the header card unless listed here. */
   leftOrder: SourceSectionId[];
   rightOrder: SourceSectionId[];
   collapsed: SourceSectionId[];
@@ -87,6 +89,7 @@ export const SCIENCE_PRESETS: Record<SciencePresetId, SciencePreset> = {
     defaultPhotometryTab: "sed",
     leftOrder: [
       "photometry",
+      "cutouts",
       "spectroscopy",
       "surveys",
       "analysis",
@@ -119,23 +122,19 @@ export const SCIENCE_PRESETS: Record<SciencePresetId, SciencePreset> = {
     defaultPhotometryTab: "solar_system",
     leftOrder: [
       "photometry",
+      "cutouts",
       "epoch_astrometry",
-      "surveys",
       "followup",
       "observing_run",
+      "surveys",
       "forced_photometry",
       "spectroscopy",
       "analysis",
     ],
-    rightOrder: [
-      "centroid",
-      "annotations",
-      "comments",
-      "classifications",
-      "notifications",
-    ],
+    rightOrder: ["annotations", "comments", "classifications", "notifications"],
     collapsed: ["spectroscopy", "forced_photometry", "analysis"],
-    hidden: ["hr_diagram", "gcn_notes", "similar_objects"],
+    // The centroid plot needs a fixed position.
+    hidden: ["centroid", "hr_diagram", "gcn_notes", "similar_objects"],
     hideExtragalacticHeader: true,
     homeHiddenWidgets: ["RecentGcnEvents"],
   },
@@ -145,6 +144,7 @@ export const SCIENCE_PRESETS: Record<SciencePresetId, SciencePreset> = {
     defaultPhotometryTab: "period",
     leftOrder: [
       "photometry",
+      "cutouts",
       "spectroscopy",
       "surveys",
       "analysis",
@@ -294,7 +294,7 @@ export function resolveSourceView({
     const featuredRight = preset.rightOrder.find((id) => !hidden.has(id));
     for (const sectionId of GUIDED_COLLAPSED_SECTIONS) {
       // Keep the preset's #1 right-column spotlight open (e.g. Centroid/Catalogs
-      // in SED & Solar System, HR Diagram in Variables), unless it's raw annotations.
+      // in SED, HR Diagram in Variables), unless it's raw annotations.
       if (sectionId === featuredRight && sectionId !== "annotations") {
         continue;
       }

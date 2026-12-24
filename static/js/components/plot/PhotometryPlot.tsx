@@ -734,14 +734,39 @@ const PhotometryPlot = ({
     [xrayDatasets, displayedXrayQuantity],
   );
 
-  const [tabIndex, setTabIndex] = useState(() =>
-    photometryTabToIndex(defaultTab, is_roid),
+  const solarSystemPoints = useMemo<SsoPoint[]>(
+    () =>
+      (mainPhotometry || [])
+        .filter(
+          (p: any) =>
+            p?.mag != null &&
+            p?.altdata?.rh != null &&
+            p?.altdata?.delta != null &&
+            p?.altdata?.phase != null,
+        )
+        .map((p: any) => ({
+          time: p.mjd,
+          mag: p.mag,
+          magerr: p.magerr ?? 0,
+          band: (p.filter || "").replace(/^ztf/i, "") || p.filter,
+          rh: p.altdata.rh,
+          delta: p.altdata.delta,
+          phase: p.altdata.phase,
+          // Validation doubles as masking: shown on the plot, never fitted.
+          rejected: getValidationStatus(p) === "rejected",
+        })),
+    [mainPhotometry],
   );
+  const defaultTabIndex = photometryTabToIndex(
+    defaultTab,
+    is_roid && solarSystemPoints.length > 0,
+  );
+  const [tabIndex, setTabIndex] = useState(defaultTabIndex);
   const [showGuidedControls, setShowGuidedControls] = useState(false);
 
   useEffect(() => {
-    setTabIndex(photometryTabToIndex(defaultTab, is_roid));
-  }, [defaultTab, is_roid]);
+    setTabIndex(defaultTabIndex);
+  }, [defaultTabIndex]);
 
   useEffect(() => {
     if (!guided) setShowGuidedControls(false);
@@ -774,29 +799,6 @@ const PhotometryPlot = ({
             .filter((p: any) => getValidationStatus(p) !== "rejected")
         : [],
     [isSedTab, obj_id, selectedDuplicates, photometry],
-  );
-  const solarSystemPoints = useMemo<SsoPoint[]>(
-    () =>
-      (mainPhotometry || [])
-        .filter(
-          (p: any) =>
-            p?.mag != null &&
-            p?.altdata?.rh != null &&
-            p?.altdata?.delta != null &&
-            p?.altdata?.phase != null,
-        )
-        .map((p: any) => ({
-          time: p.mjd,
-          mag: p.mag,
-          magerr: p.magerr ?? 0,
-          band: (p.filter || "").replace(/^ztf/i, "") || p.filter,
-          rh: p.altdata.rh,
-          delta: p.altdata.delta,
-          phase: p.altdata.phase,
-          // Validation doubles as masking: shown on the plot, never fitted.
-          rejected: getValidationStatus(p) === "rejected",
-        })),
-    [mainPhotometry],
   );
   // The outburst statistic is the broker's, not ours: it is computed against the
   // object's fitted phase curve over the whole archive and stored on the

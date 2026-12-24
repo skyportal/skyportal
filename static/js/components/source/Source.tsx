@@ -355,6 +355,7 @@ function microlensingMetric(value: unknown, keys: string[]): number | null {
 const STACKED_ORDER: Partial<
   Record<SourceSectionId, number | { xs: number; md: number }>
 > = {
+  cutouts: 10,
   comments: 11,
   annotations: { xs: 100, md: 11 },
   gcn_notes: { xs: 101, md: 12 },
@@ -892,7 +893,26 @@ const SourceContent = ({ source }: SourceContentProps) => {
     </>
   );
 
+  const cutoutsBelow = view.leftOrder.includes("cutouts");
+  const cutouts = (
+    <ThumbnailList
+      ra={source.ra}
+      dec={source.dec}
+      thumbnails={source.thumbnails}
+      show2Mass={
+        !view.hideExtragalacticHeader && teamFeatures.includes("2mass")
+      }
+      objID={source.id}
+      size="100%"
+      minSize={rightPanelVisible || downLg ? "6rem" : "10rem"}
+      titleSize={downSm ? "0.55rem" : undefined}
+      useGrid={false}
+      columns={rightPanelVisible || downLg ? 3 : 6}
+      noMargin
+    />
+  );
   const leftSectionNodes: Partial<Record<SourceSectionId, React.ReactNode>> = {
+    cutouts: <Paper sx={{ p: 1 }}>{cutouts}</Paper>,
     surveys: (
       <>
         <Paper>
@@ -1412,8 +1432,20 @@ const SourceContent = ({ source }: SourceContentProps) => {
                   </Box>
                 )}
               </div>
-              {!downLg && (
-                <div className={classes.container}>
+              <Box
+                className={classes.container}
+                sx={(theme) => ({
+                  ...softButtonsSx(theme),
+                  flexShrink: 0,
+                  alignSelf: "flex-start",
+                })}
+              >
+                <SourceViewMenu
+                  view={view}
+                  onSelectPreset={handleSelectPreset}
+                  onSelectUiMode={setUiMode}
+                />
+                {!downLg && (
                   <Tooltip
                     title={
                       rightPanelVisible ? "Hide side panel" : "Show side panel"
@@ -1431,8 +1463,8 @@ const SourceContent = ({ source }: SourceContentProps) => {
                       )}
                     </IconButton>
                   </Tooltip>
-                </div>
-              )}
+                )}
+              </Box>
             </div>
             {source.classifications?.length > 0 && (
               <Box sx={{ mb: 0.5 }}>
@@ -1868,11 +1900,6 @@ const SourceContent = ({ source }: SourceContentProps) => {
               {isExpert && !view.hideExtragalacticHeader && (
                 <WithholdFromTNS source={source} readOnly={isReadOnly} />
               )}
-              <SourceViewMenu
-                view={view}
-                onSelectPreset={handleSelectPreset}
-                onSelectUiMode={setUiMode}
-              />
             </Box>
             {showStarList && <StarList sourceId={source.id} />}
             {showSummary &&
@@ -1969,21 +1996,7 @@ const SourceContent = ({ source }: SourceContentProps) => {
               )}
               {isExpert && <SourceSaveHistory groups={source.groups} />}
             </Box>
-            <ThumbnailList
-              ra={source.ra}
-              dec={source.dec}
-              thumbnails={source.thumbnails}
-              show2Mass={
-                !view.hideExtragalacticHeader && teamFeatures.includes("2mass")
-              }
-              objID={source.id}
-              size="100%"
-              minSize={rightPanelVisible || downLg ? "6rem" : "10rem"}
-              titleSize={downSm ? "0.55rem" : undefined}
-              useGrid={false}
-              columns={rightPanelVisible || downLg ? 3 : 6}
-              noMargin
-            />
+            {!cutoutsBelow && cutouts}
           </Paper>
         </Grid>
         {view.leftOrder.map((sectionId, idx) => {

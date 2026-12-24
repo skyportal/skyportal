@@ -43,7 +43,7 @@ const SourceViewMenu = ({
   return (
     <>
       <Button
-        secondary
+        primary
         size="small"
         endIcon={<ExpandMoreIcon />}
         aria-haspopup="true"
