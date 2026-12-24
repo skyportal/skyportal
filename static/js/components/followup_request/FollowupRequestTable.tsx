@@ -157,10 +157,7 @@ const FollowupRequestTableToolbar = ({
       <Tooltip
         title={Object.entries(objectClashLabels).map(([objId, labels]) => (
           <div key={objId}>
-            <Link to={`/source/${objId}`} style={{ color: "inherit" }}>
-              {objId}
-            </Link>
-            : {labels.join("; ")}
+            <Link to={`/source/${objId}`}>{objId}</Link>: {labels.join("; ")}
           </div>
         ))}
       >
