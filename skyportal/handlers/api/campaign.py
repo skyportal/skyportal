@@ -305,38 +305,62 @@ def serialize_data_product(product, is_public=False):
 
 class CampaignHandler(BaseHandler):
     @auth_or_token
-    async def get(self, event_id: int):
+    async def get(self, event_id: int | None = None):
         """
         ---
-        summary: List coordinated campaigns for an event
+        summary: List coordinated observing campaigns
+        description: List visible coordinated observing campaigns across all events or for a specific GCN event
         tags:
           - gcn events
+        parameters:
+          - in: query
+            name: state
+            nullable: true
+            schema:
+              type: string
+            description: Optional campaign state filter (e.g. pending, active, completed, stopped)
+          - in: query
+            name: trigger_type
+            nullable: true
+            schema:
+              type: string
+            description: Optional trigger type filter (e.g. gw, neutrino, grb, galactic_sn)
         responses:
           200:
             description: Visible campaigns and their facility steps
         """
+        state_filter = self.get_query_argument("state", None)
+        trigger_type_filter = self.get_query_argument("trigger_type", None)
         async with self.AsyncSession() as session:
-            result = await session.scalars(
-                Campaign.select(session.user_or_token)
-                .where(Campaign.event_id == int(event_id))
-                .options(
-                    selectinload(Campaign.event),
-                    selectinload(Campaign.plan),
-                    selectinload(Campaign.steps).selectinload(CampaignStep.request),
-                    selectinload(Campaign.steps).selectinload(
-                        CampaignStep.followup_request
-                    ),
-                    selectinload(Campaign.steps)
-                    .selectinload(CampaignStep.followups)
-                    .selectinload(CampaignStepFollowup.followup_request),
-                    selectinload(Campaign.data_products).selectinload(
-                        CampaignDataProduct.instrument
-                    ),
-                    selectinload(Campaign.data_products).selectinload(
-                        CampaignDataProduct.step
-                    ),
-                )
+            stmt = Campaign.select(session.user_or_token).options(
+                selectinload(Campaign.event),
+                selectinload(Campaign.group),
+                selectinload(Campaign.plan),
+                selectinload(Campaign.steps).selectinload(CampaignStep.request),
+                selectinload(Campaign.steps).selectinload(
+                    CampaignStep.followup_request
+                ),
+                selectinload(Campaign.steps)
+                .selectinload(CampaignStep.followups)
+                .selectinload(CampaignStepFollowup.followup_request),
+                selectinload(Campaign.data_products).selectinload(
+                    CampaignDataProduct.instrument
+                ),
+                selectinload(Campaign.data_products).selectinload(
+                    CampaignDataProduct.step
+                ),
             )
+            if event_id is not None:
+                stmt = stmt.where(Campaign.event_id == int(event_id))
+            else:
+                stmt = stmt.order_by(
+                    Campaign.created_at.desc(), Campaign.id.desc()
+                ).limit(200)
+            if state_filter:
+                stmt = stmt.where(Campaign.state == state_filter)
+            if trigger_type_filter:
+                stmt = stmt.where(Campaign.trigger_type == trigger_type_filter)
+            result = await session.scalars(stmt)
             campaigns = result.unique().all()
             actor = session.user_or_token
             admin_groups = set()
@@ -387,6 +411,21 @@ class CampaignHandler(BaseHandler):
                 data=[
                     {
                         **campaign.to_dict(),
+                        "group_name": (
+                            campaign.group.name
+                            if campaign.group is not None
+                            else f"Group {campaign.group_id}"
+                        ),
+                        "event_dateobs": (
+                            campaign.event.dateobs.isoformat()
+                            if campaign.event is not None
+                            else None
+                        ),
+                        "event_aliases": (
+                            list(campaign.event.aliases or [])
+                            if campaign.event is not None
+                            else []
+                        ),
                         "plan_key": campaign.plan.plan_key,
                         "plan_version": campaign.plan.version,
                         "dry_run": is_dry_run(campaign),
@@ -1032,6 +1071,9 @@ class CampaignPlanSubscriptionListHandler(BaseHandler):
                     "plan_key": plan.plan_key,
                     "version": plan.version,
                     "enabled": plan.enabled,
+                    "dry_run": bool((plan.definition or {}).get("dry_run")),
+                    "step_count": len((plan.definition or {}).get("steps") or []),
+                    "criteria": (plan.definition or {}).get("criteria") or {},
                     "notify_on": subs_by_plan.get(plan.id),
                 }
                 for plan in latest_plans

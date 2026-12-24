@@ -488,6 +488,8 @@ app:
       component: analysis/AnalysisRequestPage
     - path: "/observation_plan_requests"
       component: observation_plan/ObservationPlanRequestPage
+    - path: "/campaigns"
+      component: gcn/CampaignsPage
     - path: "/recurring_apis"
       component: RecurringAPIPage
     - path: "/assistant_queries"
@@ -579,6 +581,10 @@ app:
         - name: Observation Plans
           icon: Assignment
           url: /observation_plan_requests
+
+        - name: Campaigns
+          icon: AltRoute
+          url: /campaigns
 
         - name: Data Requests
           icon: LockOpen

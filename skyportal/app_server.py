@@ -584,6 +584,7 @@ skyportal_handlers = [
         r"/api/campaign_plans/([0-9]+)/subscriptions",
         CampaignPlanSubscriptionHandler,
     ),
+    (r"/api/campaigns", CampaignHandler),
     (r"/api/campaigns/event/([0-9]+)", CampaignHandler),
     (r"/api/campaigns/([0-9]+)/decision", CampaignDecisionHandler),
     (r"/api/campaigns/([0-9]+)/products(/[0-9]+)?", CampaignDataProductHandler),

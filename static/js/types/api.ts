@@ -8469,6 +8469,48 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/campaigns": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List coordinated observing campaigns
+         * @description List visible coordinated observing campaigns across all events or for a specific GCN event
+         */
+        get: {
+            parameters: {
+                query?: {
+                    /** @description Optional campaign state filter (e.g. pending, active, completed, stopped) */
+                    state?: string;
+                    /** @description Optional trigger type filter (e.g. gw, neutrino, grb, galactic_sn) */
+                    trigger_type?: string;
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Visible campaigns and their facility steps */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/campaigns/event/{event_id}": {
         parameters: {
             query?: never;
@@ -8476,10 +8518,18 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** List coordinated campaigns for an event */
+        /**
+         * List coordinated observing campaigns
+         * @description List visible coordinated observing campaigns across all events or for a specific GCN event
+         */
         get: {
             parameters: {
-                query?: never;
+                query?: {
+                    /** @description Optional campaign state filter (e.g. pending, active, completed, stopped) */
+                    state?: string;
+                    /** @description Optional trigger type filter (e.g. gw, neutrino, grb, galactic_sn) */
+                    trigger_type?: string;
+                };
                 header?: never;
                 path: {
                     event_id: number;

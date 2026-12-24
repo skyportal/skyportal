@@ -20,6 +20,9 @@ export interface CampaignPlanSubscriptionSummary {
   plan_key: string;
   version: number;
   enabled: boolean;
+  dry_run?: boolean;
+  step_count?: number;
+  criteria?: Record<string, unknown>;
   notify_on: NotificationOutcome | null;
 }
 
@@ -56,6 +59,12 @@ export interface Campaign {
   id: number;
   plan_id: number;
   group_id: number;
+  group_name?: string | null;
+  event_id?: number;
+  event_dateobs?: string | null;
+  event_aliases?: string[];
+  trigger_type?: string;
+  created_at?: string | null;
   plan_key: string;
   plan_version: number;
   mode: "production" | "rehearsal";
@@ -119,6 +128,7 @@ export type CampaignDecisionAction =
 
 export const {
   useGetCampaignsQuery,
+  useGetAllCampaignsQuery,
   useDecideCampaignMutation,
   useGetCampaignPlanSubscriptionsQuery,
   useUpdateCampaignPlanSubscriptionMutation,
@@ -127,6 +137,14 @@ export const {
   endpoints: (build) => ({
     getCampaigns: build.query<Campaign[], number>({
       query: (eventId) => `api/campaigns/event/${eventId}`,
+      providesTags: ["CampaignPlanSubscription"],
+    }),
+    getAllCampaigns: build.query<
+      Campaign[],
+      { state?: string; trigger_type?: string } | void
+    >({
+      query: (params) =>
+        params ? { url: "api/campaigns", params } : "api/campaigns",
       providesTags: ["CampaignPlanSubscription"],
     }),
     getCampaignPlanSubscriptions: build.query<
