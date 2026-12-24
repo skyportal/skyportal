@@ -121,8 +121,12 @@ const Campaigns = ({ eventId }: { eventId: number }) => {
               sx={{ alignItems: "center", flexWrap: "wrap" }}
             >
               <Typography variant="subtitle1">
-                Group {campaign.group_id} · Plan version {campaign.plan_version}{" "}
-                · {showState(campaign.state)}
+                Group {campaign.group_id}
+                {campaign.plan_key === "default"
+                  ? ""
+                  : ` · ${campaign.plan_key}`}{" "}
+                · Plan version {campaign.plan_version} ·{" "}
+                {showState(campaign.state)}
               </Typography>
               {campaign.mode === "rehearsal" && (
                 <Chip

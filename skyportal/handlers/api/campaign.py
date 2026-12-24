@@ -383,6 +383,7 @@ class CampaignHandler(BaseHandler):
                 data=[
                     {
                         **campaign.to_dict(),
+                        "plan_key": campaign.plan.plan_key,
                         "plan_version": campaign.plan.version,
                         "dry_run": is_dry_run(campaign),
                         "can_manage": campaign.group_id in admin_groups,

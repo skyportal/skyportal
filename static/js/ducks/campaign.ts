@@ -47,6 +47,7 @@ export interface Campaign {
   id: number;
   plan_id: number;
   group_id: number;
+  plan_key: string;
   plan_version: number;
   mode: "production" | "rehearsal";
   dry_run: boolean;
