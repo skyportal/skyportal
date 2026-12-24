@@ -388,6 +388,7 @@ interface PhotometryPlotProps {
   defaultTab?: PhotometryTabName;
   // Guided mode collapses dense plot options behind a toggle.
   guided?: boolean;
+  showSed?: boolean;
   // X-ray photometry datasets stacked alongside Optical and Radio on the shared time axis.
   xrayDatasets?: XrayDataset[];
   // Set false when the source only has X-ray datasets and no optical/radio photometry.
@@ -414,6 +415,7 @@ const PhotometryPlot = ({
   axes,
   defaultTab,
   guided = false,
+  showSed = true,
   xrayDatasets = EMPTY_XRAY_DATASETS,
   hasOpticalPhotometry = true,
 }: PhotometryPlotProps) => {
@@ -2744,7 +2746,7 @@ const PhotometryPlot = ({
         <Tab value={0} label="Mag" />
         <Tab value={1} label="Flux" />
         <Tab value={2} label="Period" />
-        <Tab value={3} label="SED" />
+        {showSed && <Tab value={3} label="SED" />}
         {is_roid && <Tab value={4} label="Solar System" />}
       </Tabs>
 

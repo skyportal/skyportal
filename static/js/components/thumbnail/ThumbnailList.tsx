@@ -250,6 +250,7 @@ interface ThumbnailListProps {
   columns?: number | undefined;
   footer?: ReactNode;
   show2Mass?: boolean;
+  archival?: boolean;
 }
 
 const ThumbnailList = ({
@@ -267,6 +268,7 @@ const ThumbnailList = ({
   columns = undefined,
   footer,
   show2Mass = false,
+  archival = true,
 }: ThumbnailListProps) => {
   const [pageIndex, setPageIndex] = useState(0);
   const [sameScale, setSameScale] = useState(false);
@@ -278,8 +280,8 @@ const ThumbnailList = ({
     .filter((t) => displayTypes.includes(t.type))
     .sort((a, b) => dayjs(b.created_at).diff(a.created_at));
 
-  const latestArchival = ARCHIVAL_THUMBNAIL_TYPES.flatMap((type) =>
-    sortedThumbnails.filter((t) => t.type === type).slice(0, 1),
+  const latestArchival = (archival ? ARCHIVAL_THUMBNAIL_TYPES : []).flatMap(
+    (type) => sortedThumbnails.filter((t) => t.type === type).slice(0, 1),
   );
   const fetched = useFetchedCutouts(latestArchival);
   const archivalTiles = latestArchival.flatMap((t): Tile[] => {
@@ -379,7 +381,8 @@ const ThumbnailList = ({
     );
   const missingPS1 = dec > PS1_MIN_DEC && !hasArchival(["ps1"]);
   const missingOnDemand = !hasArchival(ON_DEMAND_TYPES);
-  const showOnDemandButton = Boolean(objID) && (missingPS1 || missingOnDemand);
+  const showOnDemandButton =
+    archival && Boolean(objID) && (missingPS1 || missingOnDemand);
   const requestedSurveys = [
     ...(missingPS1 ? ["PS1"] : []),
     ...(missingOnDemand ? ["SkyMapper", "HST", "Chandra", "JWST"] : []),

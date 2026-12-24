@@ -127,14 +127,19 @@ export const SCIENCE_PRESETS: Record<SciencePresetId, SciencePreset> = {
       "followup",
       "observing_run",
       "surveys",
-      "forced_photometry",
       "spectroscopy",
       "analysis",
     ],
     rightOrder: ["annotations", "comments", "classifications", "notifications"],
-    collapsed: ["spectroscopy", "forced_photometry", "analysis"],
-    // The centroid plot needs a fixed position.
-    hidden: ["centroid", "hr_diagram", "gcn_notes", "similar_objects"],
+    collapsed: ["spectroscopy", "analysis"],
+    // The centroid plot and forced photometry need a fixed position.
+    hidden: [
+      "centroid",
+      "forced_photometry",
+      "hr_diagram",
+      "gcn_notes",
+      "similar_objects",
+    ],
     hideExtragalacticHeader: true,
     homeHiddenWidgets: ["RecentGcnEvents"],
   },

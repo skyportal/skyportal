@@ -153,7 +153,7 @@ import {
   type SourceSectionId,
 } from "./sourcePresets";
 import { useSourceViewPrefs } from "./useSourceViewPrefs";
-import SourceViewMenu from "./SourceViewMenu";
+import SourceViewBar from "./SourceViewBar";
 
 const VegaHR = React.lazy(() => import("../plot/VegaHR"));
 const EpochAstrometryPanel = React.lazy(() => import("./EpochAstrometryPanel"));
@@ -406,6 +406,8 @@ const SourceContent = ({ source }: SourceContentProps) => {
   );
   const isGuided = view.uiMode === "guided";
   const isExpert = view.uiMode === "expert";
+  const isSolarSystem = view.presetId === "solar_system";
+  const isVariables = view.presetId === "variables";
   const viewKey = `${view.presetId}-${view.uiMode}`;
   const showXrayUpload = canUploadXray && !view.hideExtragalacticHeader;
   const hasAnyPhotometry = hasPhotometry || xrayDatasets.length > 0;
@@ -633,7 +635,7 @@ const SourceContent = ({ source }: SourceContentProps) => {
                 )}
                 spectrumAnnotations={spectrumAnnotations}
               />
-              {!isReadOnly && isExpert && (
+              {!isReadOnly && isExpert && !isSolarSystem && (
                 <div style={{ padding: "0.25rem 1rem 1rem" }}>
                   <SourceAnnotationButtons source={source} />
                 </div>
@@ -873,6 +875,13 @@ const SourceContent = ({ source }: SourceContentProps) => {
   const stacked = downLg || !rightPanelVisible;
   const rightPanelContent = (
     <>
+      <Grid size={stacked ? 12 : 6} sx={{ order: 0 }}>
+        <SourceViewBar
+          view={view}
+          onSelectPreset={handleSelectPreset}
+          onSelectUiMode={setUiMode}
+        />
+      </Grid>
       {view.rightOrder.map((sectionId, idx) => {
         const entry = rightSectionNodes[sectionId];
         if (!entry) return null;
@@ -909,10 +918,16 @@ const SourceContent = ({ source }: SourceContentProps) => {
       useGrid={false}
       columns={rightPanelVisible || downLg ? 3 : 6}
       noMargin
+      archival={!isSolarSystem}
     />
   );
+  const hasAlertCutouts = source.thumbnails?.some(({ type }: any) =>
+    ["new", "ref", "sub", "cutout"].includes(type),
+  );
   const leftSectionNodes: Partial<Record<SourceSectionId, React.ReactNode>> = {
-    cutouts: <Paper sx={{ p: 1 }}>{cutouts}</Paper>,
+    cutouts: (!isSolarSystem || hasAlertCutouts) && (
+      <Paper sx={{ p: 1 }}>{cutouts}</Paper>
+    ),
     surveys: (
       <>
         <Paper>
@@ -923,7 +938,13 @@ const SourceContent = ({ source }: SourceContentProps) => {
             Surveys
           </Typography>
           <div style={{ padding: "0.5rem 1rem 1rem" }}>
-            <SurveyLinkList id={source.id} ra={source.ra} dec={source.dec} />
+            <SurveyLinkList
+              id={source.id}
+              ra={source.ra}
+              dec={source.dec}
+              solarSystem={isSolarSystem}
+              mpcName={source.mpc_name}
+            />
           </div>
         </Paper>
         {!isReadOnly && teamFeatures.includes("observation_log") && (
@@ -973,36 +994,38 @@ const SourceContent = ({ source }: SourceContentProps) => {
               {(!isGuided || view.presetId === "sed") && (
                 <>
                   <PhotometryMagsys magsys={magsys} setMagsys={setMagsys} />
-                  <div
-                    style={{
-                      display: "flex",
-                      gap: "0.25rem",
-                      alignItems: "center",
-                    }}
-                  >
-                    <Tooltip
-                      title={`On click, correct photometry for extinction, using G23 extinction law with Rv=3.1 (currently ${
-                        showExtinctionCorrection ? "" : "NOT"
-                      } corrected)`}
+                  {!isSolarSystem && (
+                    <div
+                      style={{
+                        display: "flex",
+                        gap: "0.25rem",
+                        alignItems: "center",
+                      }}
                     >
-                      <div className={classes.switchContainer}>
-                        <Button
-                          primary={showExtinctionCorrection}
-                          secondary={!showExtinctionCorrection}
-                          size="small"
-                          sx={{ height: "1.75rem" }}
-                          onClick={(e: any) => {
-                            e.stopPropagation();
-                            setShowExtinctionCorrection(
-                              !showExtinctionCorrection,
-                            );
-                          }}
-                        >
-                          Extinction
-                        </Button>
-                      </div>
-                    </Tooltip>
-                  </div>
+                      <Tooltip
+                        title={`On click, correct photometry for extinction, using G23 extinction law with Rv=3.1 (currently ${
+                          showExtinctionCorrection ? "" : "NOT"
+                        } corrected)`}
+                      >
+                        <div className={classes.switchContainer}>
+                          <Button
+                            primary={showExtinctionCorrection}
+                            secondary={!showExtinctionCorrection}
+                            size="small"
+                            sx={{ height: "1.75rem" }}
+                            onClick={(e: any) => {
+                              e.stopPropagation();
+                              setShowExtinctionCorrection(
+                                !showExtinctionCorrection,
+                              );
+                            }}
+                          >
+                            Extinction
+                          </Button>
+                        </div>
+                      </Tooltip>
+                    </div>
+                  )}
                 </>
               )}
             </div>
@@ -1028,8 +1051,11 @@ const SourceContent = ({ source }: SourceContentProps) => {
                   mode={downMd ? "mobile" : "desktop"}
                   t0={source.t0}
                   axes={plotAxes}
-                  showExtinctionCorrection={showExtinctionCorrection}
+                  showExtinctionCorrection={
+                    showExtinctionCorrection && !isSolarSystem
+                  }
                   is_roid={source.is_roid}
+                  showSed={!isSolarSystem}
                   defaultTab={view.defaultPhotometryTab}
                   guided={isGuided}
                   xrayDatasets={xrayDatasets}
@@ -1432,20 +1458,8 @@ const SourceContent = ({ source }: SourceContentProps) => {
                   </Box>
                 )}
               </div>
-              <Box
-                className={classes.container}
-                sx={(theme) => ({
-                  ...softButtonsSx(theme),
-                  flexShrink: 0,
-                  alignSelf: "flex-start",
-                })}
-              >
-                <SourceViewMenu
-                  view={view}
-                  onSelectPreset={handleSelectPreset}
-                  onSelectUiMode={setUiMode}
-                />
-                {!downLg && (
+              {!downLg && (
+                <div className={classes.container}>
                   <Tooltip
                     title={
                       rightPanelVisible ? "Hide side panel" : "Show side panel"
@@ -1463,8 +1477,8 @@ const SourceContent = ({ source }: SourceContentProps) => {
                       )}
                     </IconButton>
                   </Tooltip>
-                )}
-              </Box>
+                </div>
+              )}
             </div>
             {source.classifications?.length > 0 && (
               <Box sx={{ mb: 0.5 }}>
@@ -1476,7 +1490,10 @@ const SourceContent = ({ source }: SourceContentProps) => {
                 />
               </Box>
             )}
-            <SourceCoordinates source={sourceWithPosition} />
+            <SourceCoordinates
+              source={sourceWithPosition}
+              showExtinction={!isSolarSystem}
+            />
             <Box
               sx={{
                 display: "flex",
@@ -1488,15 +1505,17 @@ const SourceContent = ({ source }: SourceContentProps) => {
                   alignItems: "center",
                   minHeight: 32,
                 },
+                "& > div:empty": { display: "none" },
               }}
             >
               {/* Meaningless for a solar-system object or in Solar System view. */}
-              {!view.hideExtragalacticHeader && (
-                <div>
-                  <FieldLabel>Redshift</FieldLabel>
-                  <SourceRedshift source={source} readOnly={isReadOnly} />
-                </div>
-              )}
+              {!view.hideExtragalacticHeader &&
+                (!isVariables || source.redshift != null) && (
+                  <div>
+                    <FieldLabel>Redshift</FieldLabel>
+                    <SourceRedshift source={source} readOnly={isReadOnly} />
+                  </div>
+                )}
               <div className={classes.dmdlInfo}>
                 {!view.hideExtragalacticHeader && source.dm && (
                   <div>
@@ -1514,7 +1533,9 @@ const SourceContent = ({ source }: SourceContentProps) => {
                       {source.luminosity_distance.toFixed(2)} Mpc
                     </div>
                   )}
-                {(!isGuided || source.t0 != null || annotatedT0 != null) && (
+                {((!isGuided && !isSolarSystem) ||
+                  source.t0 != null ||
+                  annotatedT0 != null) && (
                   <div>
                     <FieldLabel>T0</FieldLabel>
                     <UpdateSourceT0
@@ -1560,17 +1581,22 @@ const SourceContent = ({ source }: SourceContentProps) => {
                   />
                 </Box>
               )}
-              <Box className={classes.rowInfo} sx={{ position: "relative" }}>
-                <FieldLabel>MPC</FieldLabel>
-                <SourceMPCAssociation
-                  sourceId={source.id}
-                  name={source.mpc_name}
-                  firstDetected={source.first_detected}
-                  readOnly={isReadOnly}
-                />
-              </Box>
+              {(source.mpc_name ||
+                isSolarSystem ||
+                view.presetId === "transients") && (
+                <Box className={classes.rowInfo} sx={{ position: "relative" }}>
+                  <FieldLabel>MPC</FieldLabel>
+                  <SourceMPCAssociation
+                    sourceId={source.id}
+                    name={source.mpc_name}
+                    firstDetected={source.first_detected}
+                    readOnly={isReadOnly}
+                  />
+                </Box>
+              )}
               {!view.hideExtragalacticHeader &&
-                (!isGuided || source.gcn_crossmatch?.length > 0) && (
+                ((!isGuided && !isVariables) ||
+                  source.gcn_crossmatch?.length > 0) && (
                   <Box
                     className={classes.rowInfo}
                     sx={{ position: "relative" }}
@@ -1619,7 +1645,7 @@ const SourceContent = ({ source }: SourceContentProps) => {
                 showTitle
               />
             )}
-            {!view.hideExtragalacticHeader && (
+            {!view.hideExtragalacticHeader && (!isVariables || source.host) && (
               <SourceHost
                 source={source}
                 brokerHosts={brokerHosts}

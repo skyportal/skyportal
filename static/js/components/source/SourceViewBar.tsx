@@ -1,14 +1,18 @@
 import { useState } from "react";
 
 import Divider from "@mui/material/Divider";
-import ListSubheader from "@mui/material/ListSubheader";
 import Menu from "@mui/material/Menu";
 import MenuItem from "@mui/material/MenuItem";
+import Paper from "@mui/material/Paper";
+import Tab from "@mui/material/Tab";
+import Tabs from "@mui/material/Tabs";
+import { alpha } from "@mui/material/styles";
 import ExpandMoreIcon from "@mui/icons-material/ExpandMore";
 import { showNotification } from "baselayer/components/Notifications";
 
 import { useAppDispatch } from "../../types/hooks";
 import Button from "../Button";
+import softButtonsSx from "../softButtons";
 import {
   SCIENCE_PRESET_OPTIONS,
   UI_MODE_OPTIONS,
@@ -17,17 +21,17 @@ import {
   type UiMode,
 } from "./sourcePresets";
 
-interface SourceViewMenuProps {
+interface SourceViewBarProps {
   view: ResolvedSourceView;
   onSelectPreset: (preset: SciencePresetId) => void;
   onSelectUiMode: (mode: UiMode) => void;
 }
 
-const SourceViewMenu = ({
+const SourceViewBar = ({
   view,
   onSelectPreset,
   onSelectUiMode,
-}: SourceViewMenuProps) => {
+}: SourceViewBarProps) => {
   const dispatch = useAppDispatch();
   const [anchorEl, setAnchorEl] = useState<HTMLElement | null>(null);
   const close = () => setAnchorEl(null);
@@ -41,16 +45,51 @@ const SourceViewMenu = ({
   };
 
   return (
-    <>
+    <Paper
+      sx={(theme) => ({
+        ...softButtonsSx(theme),
+        display: "flex",
+        alignItems: "center",
+        gap: 1,
+        pr: 1,
+      })}
+    >
+      <Tabs
+        value={view.presetId}
+        onChange={(_, value) => onSelectPreset(value)}
+        variant="scrollable"
+        scrollButtons={false}
+        aria-label="Source page view"
+        sx={(theme) => ({
+          flex: 1,
+          minWidth: 0,
+          "& .MuiTabs-indicator": { height: 3 },
+          "& .MuiTab-root": {
+            flex: "1 0 auto",
+            minWidth: 0,
+            px: 1.5,
+            fontSize: "0.9rem",
+            fontWeight: 500,
+            textTransform: "none",
+          },
+          "& .Mui-selected": {
+            bgcolor: alpha(theme.palette.primary.main, 0.1),
+          },
+        })}
+      >
+        {SCIENCE_PRESET_OPTIONS.map(({ value, label }) => (
+          <Tab key={value} value={value} label={label} />
+        ))}
+      </Tabs>
       <Button
-        primary
+        secondary
         size="small"
         endIcon={<ExpandMoreIcon />}
         aria-haspopup="true"
         aria-expanded={Boolean(anchorEl)}
         onClick={(e: any) => setAnchorEl(e.currentTarget)}
       >
-        View: {view.preset.label}
+        {UI_MODE_OPTIONS.find(({ value }) => value === view.uiMode)?.label}
       </Button>
       <Menu
         transitionDuration={50}
@@ -59,20 +98,6 @@ const SourceViewMenu = ({
         onClose={close}
         slotProps={{ list: { dense: true } }}
       >
-        {SCIENCE_PRESET_OPTIONS.map(({ value, label }) => (
-          <MenuItem
-            key={value}
-            selected={value === view.presetId}
-            onClick={() => {
-              onSelectPreset(value);
-              close();
-            }}
-          >
-            {label}
-          </MenuItem>
-        ))}
-        <Divider />
-        <ListSubheader sx={{ lineHeight: "2rem" }}>Mode</ListSubheader>
         {UI_MODE_OPTIONS.map(({ value, label }) => (
           <MenuItem
             key={value}
@@ -88,8 +113,8 @@ const SourceViewMenu = ({
         <Divider />
         <MenuItem onClick={copyLink}>Copy link to this view</MenuItem>
       </Menu>
-    </>
+    </Paper>
   );
 };
 
-export default SourceViewMenu;
+export default SourceViewBar;
