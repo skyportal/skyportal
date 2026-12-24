@@ -2,6 +2,8 @@ import { useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import Box from "@mui/material/Box";
 import Paper from "@mui/material/Paper";
+import Tab from "@mui/material/Tab";
+import Tabs from "@mui/material/Tabs";
 import Typography from "@mui/material/Typography";
 import Chip from "@mui/material/Chip";
 import Tooltip from "@mui/material/Tooltip";
@@ -10,7 +12,12 @@ import createPlotlyComponent from "react-plotly.js/factory";
 
 import StyledDataGrid, { DataGridToolbar } from "../StyledDataGrid";
 import SegmentedControl from "../SegmentedControl";
+import { useGetDefaultObservationPlansQuery } from "../../ducks/default_observation_plans";
+import { useGetInstrumentsQuery } from "../../ducks/instruments";
 import { useGetAllObservationPlanRequestsQuery } from "../../ducks/observationPlans";
+import { useGetProfileQuery } from "../../ducks/profile";
+import { useGetTelescopesQuery } from "../../ducks/telescopes";
+import DefaultObservationPlanTable from "./DefaultObservationPlanTable";
 import { PLANNED_STATUSES } from "./planStatuses";
 
 const Plot: any = createPlotlyComponent(Plotly);
@@ -173,8 +180,18 @@ const ObservationPlanRequestsToolbar = () => (
 );
 
 const ObservationPlanRequestPage = () => {
+  const [tabIndex, setTabIndex] = useState(0);
   const { data } = useGetAllObservationPlanRequestsQuery({ numPerPage: 500 });
+  const { data: defaultObservationPlanList = [] } =
+    useGetDefaultObservationPlansQuery();
+  const { data: instrumentList = [] } = useGetInstrumentsQuery();
+  const { data: telescopeList = [] } = useGetTelescopesQuery();
+  const { data: currentUser } = useGetProfileQuery();
   const requests = useMemo(() => (data?.requests as any[]) || [], [data]);
+  const managePermission =
+    currentUser?.permissions?.includes("System admin") ||
+    currentUser?.permissions?.includes("Manage observation plans") ||
+    false;
 
   const rows = useMemo(
     () =>
@@ -240,18 +257,38 @@ const ObservationPlanRequestPage = () => {
 
   return (
     <Box sx={{ display: "flex", flexDirection: "column", gap: 2 }}>
-      <ObservationPlanHealth requests={requests} />
-      <StyledDataGrid
-        autoHeight
-        rows={rows}
-        columns={columns}
-        getRowId={(row: any) => row.id}
-        showToolbar
-        slots={{ toolbar: ObservationPlanRequestsToolbar }}
-        initialState={{
-          sorting: { sortModel: [{ field: "created_at", sort: "desc" }] },
-        }}
-      />
+      <Tabs
+        value={tabIndex}
+        onChange={(_event, value) => setTabIndex(value)}
+        sx={{ borderBottom: 1, borderColor: "divider" }}
+      >
+        <Tab label="Observation Plan Requests" />
+        <Tab label="Default Observation Plans" />
+      </Tabs>
+      {tabIndex === 0 && (
+        <>
+          <ObservationPlanHealth requests={requests} />
+          <StyledDataGrid
+            autoHeight
+            rows={rows}
+            columns={columns}
+            getRowId={(row: any) => row.id}
+            showToolbar
+            slots={{ toolbar: ObservationPlanRequestsToolbar }}
+            initialState={{
+              sorting: { sortModel: [{ field: "created_at", sort: "desc" }] },
+            }}
+          />
+        </>
+      )}
+      {tabIndex === 1 && (
+        <DefaultObservationPlanTable
+          default_observation_plans={defaultObservationPlanList}
+          instruments={instrumentList}
+          telescopes={telescopeList}
+          managePermission={managePermission}
+        />
+      )}
     </Box>
   );
 };
