@@ -1332,3 +1332,664 @@ def test_neutrino_plan_input_and_icecube_notice_parsing():
         "json",
         json.dumps({**notice_261223a, "alert_type": "retraction"}),
     )["retracted"]
+
+
+def test_multi_candidate_triage_and_confirmed_counterpart_pivot(monkeypatch):
+    from contextlib import nullcontext
+    from types import SimpleNamespace
+
+    from skyportal.utils import campaign as campaign_utils
+    from skyportal.utils.campaign_rules import CampaignPlanInput
+
+    # 1. Schema validation: layered ZTF search, multi-candidate triage, and standalone characterization
+    search_plan = CampaignPlanInput.model_validate(
+        {
+            "group_id": 5,
+            "plan_key": "ztf-gw-bns-nsbh-search",
+            "mode": "rehearsal",
+            "criteria": {
+                "max_area_deg2": 2000,
+                "max_distance_mpc": None,
+                "min_has_ns": 0.01,
+            },
+            "steps": [
+                {
+                    "key": "ztf_search",
+                    "phase": "search",
+                    "allocation_id": 1,
+                    "start_minute": 60,
+                    "end_minute": 1440,
+                    "payload": {"filters": "g,r"},
+                    "auto_send": True,
+                    "cancel_on_confirmed_counterpart": True,
+                }
+            ],
+        }
+    )
+    assert search_plan.steps[0].cancel_on_confirmed_counterpart is True
+
+    triage_plan = CampaignPlanInput.model_validate(
+        {
+            "group_id": 5,
+            "plan_key": "gw-candidate-triage",
+            "mode": "rehearsal",
+            "criteria": {
+                "max_area_deg2": 2000,
+                "min_has_ns": 0.01,
+                "require_broker_match": True,
+            },
+            "broker_filter_ids": [10],
+            "steps": [
+                {
+                    "key": "lco_triage",
+                    "phase": "search",
+                    "request_kind": "followup",
+                    "allocation_id": 2,
+                    "start_minute": 60,
+                    "end_minute": 1440,
+                    "payload": {"observation_choices": ["gp", "rp"]},
+                    "counterpart": "candidate",
+                    "max_candidates": 3,
+                    "candidate_ranking": "skymap_probability",
+                    "cancel_on_confirmed_counterpart": True,
+                    "auto_send": True,
+                }
+            ],
+        }
+    )
+    assert triage_plan.steps[0].max_candidates == 3
+    assert triage_plan.steps[0].candidate_ranking == "skymap_probability"
+
+    # Confirmed-only characterization plan needs NO broker_filter_ids
+    char_plan = CampaignPlanInput.model_validate(
+        {
+            "group_id": 5,
+            "plan_key": "gw-counterpart-characterization",
+            "criteria": {
+                "max_area_deg2": 10000,
+                "max_distance_mpc": None,
+                "min_has_ns": 0.01,
+                "require_confirmed_counterpart": True,
+            },
+            "steps": [
+                {
+                    "key": "soar_char",
+                    "phase": "characterization",
+                    "request_kind": "followup",
+                    "allocation_id": 3,
+                    "start_minute": 1440,
+                    "end_minute": 7200,
+                    "payload": {"exposure_time": 900},
+                    "counterpart": "confirmed",
+                }
+            ],
+        }
+    )
+    assert char_plan.criteria.require_confirmed_counterpart is True
+    assert char_plan.broker_filter_ids == []
+
+    # max_candidates > 1 rejected on non-candidate or observation_plan steps
+    with pytest.raises(ValidationError):
+        CampaignPlanInput.model_validate(
+            {
+                "group_id": 5,
+                "criteria": {"max_area_deg2": 2000},
+                "steps": [
+                    {
+                        "key": "bad_triage",
+                        "phase": "search",
+                        "request_kind": "observation_plan",
+                        "allocation_id": 1,
+                        "start_minute": 60,
+                        "end_minute": 1440,
+                        "payload": {"filters": "g,r"},
+                        "max_candidates": 5,
+                    }
+                ],
+            }
+        )
+
+    # 2. Multi-candidate fan-out (max_candidates=3) + confirmed-counterpart pivot
+    class DummySession:
+        def __init__(self):
+            self.added = []
+
+        def begin_nested(self):
+            return nullcontext()
+
+        def add(self, obj):
+            self.added.append(obj)
+
+        def flush(self):
+            pass
+
+    cand_pool = [
+        {"obj_id": f"ZTF27cand{i}", "ra": 150.0 + i, "dec": -10.0, "healpix": i}
+        for i in range(1, 6)
+    ]
+    next_req_id = iter(range(101, 200))
+
+    def fake_broker_counterparts(
+        session,
+        filter_ids,
+        group_id,
+        dateobs,
+        localization_id,
+        *,
+        confirmed=False,
+        limit=1,
+        exclude_obj_ids=None,
+        ranking="most_recent",
+    ):
+        excluded = set(exclude_obj_ids or ())
+        return [c for c in cand_pool if c["obj_id"] not in excluded][:limit]
+
+    def fake_create_followup(session, campaign, row, step, operator, now, obj_id):
+        return SimpleNamespace(id=next(next_req_id), obj_id=obj_id, status="pending")
+
+    confirmed_state = {"value": None}
+    monkeypatch.setattr(campaign_utils, "broker_counterparts", fake_broker_counterparts)
+    monkeypatch.setattr(
+        campaign_utils, "_create_followup_for_obj", fake_create_followup
+    )
+    monkeypatch.setattr(
+        campaign_utils,
+        "confirmed_counterpart_for_event",
+        lambda session, dateobs, group_id=None: confirmed_state["value"],
+    )
+    monkeypatch.setattr(
+        campaign_utils,
+        "approved_operator",
+        lambda session, campaign: SimpleNamespace(id=1),
+    )
+    monkeypatch.setattr(
+        campaign_utils,
+        "observation_evidence",
+        lambda *args, **kwargs: [],
+    )
+
+    event_time = datetime(2027, 1, 15, 4, 0, 0)
+    t0_plus_2h = event_time + timedelta(hours=2)
+
+    triage_step_row = SimpleNamespace(
+        id=10,
+        key="lco_triage",
+        state="waiting",
+        message=None,
+        request=None,
+        followup_request=None,
+        followup_request_id=None,
+        followups=[],
+        quality_state=None,
+        context=None,
+        approved_at=None,
+        approval_requested_at=None,
+        modified=t0_plus_2h,
+    )
+    triage_campaign = SimpleNamespace(
+        id=50,
+        group_id=5,
+        mode="rehearsal",
+        state="active",
+        stopped_at=None,
+        stop_reason=None,
+        localization_id=9,
+        event=SimpleNamespace(dateobs=event_time, retracted=False),
+        plan=SimpleNamespace(definition=triage_plan.model_dump(mode="json")),
+        steps=[triage_step_row],
+    )
+
+    sess = DummySession()
+    campaign_utils.advance_campaign(sess, triage_campaign, t0_plus_2h)
+    # Only up to max_candidates=3 dispatched (not all 5), all queued in rehearsal dry-run
+    dispatched = [obj for obj in sess.added if hasattr(obj, "obj_id")]
+    assert len(dispatched) == 3
+    assert [c.obj_id for c in dispatched] == ["ZTF27cand1", "ZTF27cand2", "ZTF27cand3"]
+    assert all(c.state == "queued" for c in dispatched)
+    assert triage_step_row.state == "queued"
+    triage_step_row.followups = dispatched
+
+    # Now ZTF27cand2 is confirmed! Triage cancels unconfirmed cand1 & cand3 while keeping cand2 alive
+    confirmed_state["value"] = {"obj_id": "ZTF27cand2", "status": "confirmed"}
+    campaign_utils.advance_campaign(
+        sess, triage_campaign, t0_plus_2h + timedelta(minutes=10)
+    )
+    by_obj = {c.obj_id: c for c in triage_step_row.followups}
+    assert by_obj["ZTF27cand1"].state == "canceled"
+    assert by_obj["ZTF27cand3"].state == "canceled"
+    assert by_obj["ZTF27cand2"].state == "queued"
+    assert "ZTF27cand2" in (triage_step_row.message or "")
+
+    # Wide-field ZTF search step with cancel_on_confirmed_counterpart=True also halts immediately
+    search_step_row = SimpleNamespace(
+        id=20,
+        key="ztf_search",
+        state="queued",
+        message=None,
+        request=SimpleNamespace(id=301, status=campaign_utils.DRY_RUN_SUBMITTED),
+        followup_request=None,
+        followup_request_id=None,
+        followups=[],
+        quality_state=None,
+        context=None,
+        approved_at=None,
+        approval_requested_at=None,
+        modified=t0_plus_2h,
+    )
+    search_campaign = SimpleNamespace(
+        id=51,
+        group_id=5,
+        mode="rehearsal",
+        state="active",
+        stopped_at=None,
+        stop_reason=None,
+        localization_id=9,
+        event=SimpleNamespace(dateobs=event_time, retracted=False),
+        plan=SimpleNamespace(definition=search_plan.model_dump(mode="json")),
+        steps=[search_step_row],
+    )
+    campaign_utils.advance_campaign(
+        sess, search_campaign, t0_plus_2h + timedelta(minutes=10)
+    )
+    assert search_step_row.state == "canceled"
+    assert search_step_row.request.status == campaign_utils.DRY_RUN_REMOVED
+
+
+def test_saved_counterpart_tier_credible_level_ranking_and_mcp_tools():
+    from skyportal.utils.campaign_counterpart import (
+        _annotation_credible_level,
+        _rank_by_credible_level,
+    )
+    from skyportal.utils.campaign_rules import CampaignPlanInput
+
+    # 1. Saved-source triage plan needs NO broker_filter_ids and supports max_candidates > 1
+    saved_plan = CampaignPlanInput.model_validate(
+        {
+            "group_id": 5,
+            "plan_key": "soar-vetted-triage",
+            "criteria": {"max_area_deg2": 2000, "min_has_ns": 0.01},
+            "steps": [
+                {
+                    "key": "soar_saved",
+                    "phase": "search",
+                    "request_kind": "followup",
+                    "allocation_id": 3,
+                    "start_minute": 60,
+                    "end_minute": 1440,
+                    "payload": {"exposure_time": 600},
+                    "counterpart": "saved",
+                    "max_candidates": 5,
+                    "candidate_ranking": "skymap_probability",
+                    "cancel_on_confirmed_counterpart": True,
+                }
+            ],
+        }
+    )
+    assert saved_plan.broker_filter_ids == []
+    assert saved_plan.steps[0].counterpart == "saved"
+
+    # 2. GCN-crossmatch credible_level annotation ranking picks tightest contour first
+    dateobs = datetime(2027, 1, 15, 4, 12, 0)
+    assert (
+        _annotation_credible_level(
+            {"S270115a": {"dateobs": "2027-01-15T04:12:00", "credible_level": 12.5}},
+            dateobs,
+        )
+        == 12.5
+    )
+
+    class FakeAnnotSession:
+        def execute(self, stmt):
+            class _Res:
+                def all(self):
+                    return [
+                        (
+                            "ZTF27outer",
+                            {
+                                "S270115a": {
+                                    "dateobs": "2027-01-15T04:12:00",
+                                    "credible_level": 88.0,
+                                }
+                            },
+                        ),
+                        (
+                            "ZTF27tight",
+                            {
+                                "S270115a": {
+                                    "dateobs": "2027-01-15T04:12:00",
+                                    "credible_level": 12.0,
+                                }
+                            },
+                        ),
+                        (
+                            "ZTF27mid",
+                            {
+                                "S270115a": {
+                                    "dateobs": "2027-01-15T04:12:00",
+                                    "credible_level": 45.0,
+                                }
+                            },
+                        ),
+                    ]
+
+            return _Res()
+
+    matches = [
+        {"obj_id": "ZTF27outer", "status": "pending"},
+        {"obj_id": "ZTF27mid", "status": "pending"},
+        {"obj_id": "ZTF27tight", "status": "pending"},
+        {"obj_id": "ZTF27none", "status": "pending"},
+    ]
+    ranked = _rank_by_credible_level(FakeAnnotSession(), matches, dateobs, limit=3)
+    assert [m["obj_id"] for m in ranked] == ["ZTF27tight", "ZTF27mid", "ZTF27outer"]
+    assert ranked[0]["credible_level"] == 12.0
+
+    # 3. MCP counterpart confirmation tools are registered
+    from skyportal.handlers.mcp import TOOLS
+
+    assert "get_gcn_counterparts" in TOOLS
+    assert "set_gcn_counterpart_status" in TOOLS
+
+
+def test_adaptive_skymap_retiling_and_rubin_gw_grb_snews_criteria(monkeypatch):
+    from types import SimpleNamespace
+
+    from skyportal.utils import campaign as campaign_utils
+    from skyportal.utils.campaign_rules import (
+        CampaignPlanInput,
+        GalacticSnTriggerCriteria,
+        GrbTriggerCriteria,
+        GwTriggerCriteria,
+        evaluate_galactic_sn_trigger,
+        evaluate_grb_trigger,
+        evaluate_gw_trigger,
+    )
+
+    # 1. ZTF adaptive skymap re-tiling: does not re-submit on same localization,
+    # cancels and re-plans when a newer localization arrives (skipping observed fields)
+    event_time = datetime(2027, 2, 1, 2, 0, 0)
+    plan_def = CampaignPlanInput.model_validate(
+        {
+            "group_id": 1,
+            "plan_key": "ztf-ir1-search",
+            "mode": "rehearsal",
+            "dry_run": True,
+            "criteria": {
+                "max_area_deg2": 2000,
+                "max_distance_mpc": None,
+                "max_far_hz": 3.858e-7,
+                "min_has_ns": 0.01,
+            },
+            "steps": [
+                {
+                    "key": "ztf_search",
+                    "phase": "search",
+                    "request_kind": "observation_plan",
+                    "allocation_id": 1,
+                    "start_minute": 60,
+                    "end_minute": 1440,
+                    "payload": {
+                        "program_id": "Partnership",
+                        "subprogram_name": "GW",
+                        "filters": "ztfg,ztfr",
+                        "exposure_time": 300,
+                    },
+                    "auto_send": True,
+                    "adapt_on_skymap_update": True,
+                }
+            ],
+        }
+    )
+    old_req = SimpleNamespace(
+        id=101,
+        localization_id=10,
+        status=campaign_utils.DRY_RUN_SUBMITTED,
+        payload={},
+        observation_plans=[],
+    )
+    step_row = SimpleNamespace(
+        id=1,
+        key="ztf_search",
+        state="queued",
+        request=old_req,
+        request_id=101,
+        followup_request=None,
+        followup_request_id=None,
+        followups=[],
+        context={},
+        message=None,
+        evidence=None,
+        quality_state=None,
+        approval_requested_at=None,
+        approved_at=None,
+        approved_by_id=None,
+        modified=event_time + timedelta(minutes=70),
+    )
+    campaign = SimpleNamespace(
+        id=99,
+        group_id=1,
+        event_id=50,
+        state="active",
+        mode="rehearsal",
+        localization_id=10,
+        stopped_at=None,
+        stop_reason=None,
+        approved_by_id=1,
+        event=SimpleNamespace(dateobs=event_time, retracted=False),
+        plan=SimpleNamespace(definition=plan_def.model_dump(mode="json")),
+        steps=[step_row],
+    )
+    monkeypatch.setattr(
+        campaign_utils, "approved_operator", lambda s, c: SimpleNamespace(id=1)
+    )
+    monkeypatch.setattr(campaign_utils, "_sync_step_execution", lambda s, sd, r: None)
+
+    # Same localization -> stays queued, never double-submits
+    campaign_utils.advance_campaign(None, campaign, event_time + timedelta(minutes=80))
+    assert step_row.state == "queued"
+    assert step_row.request is old_req
+
+    # Updated localization -> dry-run cancels old request and marks exclude_observed_since_t0
+    campaign.localization_id = 11
+    campaign_utils.advance_campaign(None, campaign, event_time + timedelta(minutes=90))
+    assert old_req.status == campaign_utils.DRY_RUN_REMOVED
+    assert step_row.state == "waiting"
+    assert step_row.request is None
+    assert step_row.context["exclude_observed_since_t0"] is True
+    assert step_row.context["adapted_localization_id"] == 11
+    assert step_row.context["previous_request_ids"] == [101]
+
+    # unobserved_field_ids_for_step subtracts ExecutedObservation fields
+    class FakeObsSession:
+        def __init__(self):
+            self.calls = 0
+
+        def scalars(self, stmt):
+            self.calls += 1
+            vals = [699, 700] if self.calls == 1 else [699, 700, 701, 702]
+            return SimpleNamespace(all=lambda: vals)
+
+    rem, n_obs = campaign_utils.unobserved_field_ids_for_step(
+        FakeObsSession(),
+        campaign,
+        SimpleNamespace(instrument_id=5),
+        plan_def.steps[0],
+    )
+    assert n_obs == 2
+    assert rem == [701, 702]
+
+    # 2. Rubin GW criteria: SSM, Lensed BNS, Initial-only stage, BBH monitoring phase
+    ssm_crit = GwTriggerCriteria(
+        max_area_deg2=500,
+        max_distance_mpc=None,
+        min_has_ns=None,
+        max_far_hz=1.1e-8,
+        min_has_ssm=0.5,
+        notice_stage=["initial"],
+    )
+    ok_prelim, reasons_prelim = evaluate_gw_trigger(
+        ssm_crit,
+        200,
+        None,
+        0.0,
+        False,
+        far_hz=5e-9,
+        has_ssm=0.8,
+        notice_stage="preliminary",
+    )
+    assert not ok_prelim and any("notice_stage" in r for r in reasons_prelim)
+    ok_init, reasons_init = evaluate_gw_trigger(
+        ssm_crit,
+        200,
+        None,
+        0.0,
+        False,
+        far_hz=5e-9,
+        has_ssm=0.8,
+        notice_stage="initial",
+    )
+    assert ok_init and not reasons_init
+
+    lensed_crit = GwTriggerCriteria(
+        max_area_deg2=1800,
+        max_distance_mpc=None,
+        min_has_ns=None,
+        min_has_mass_gap=0.9,
+        max_nsbh_prob=0.1,
+    )
+    assert evaluate_gw_trigger(
+        lensed_crit, 150, None, 0.0, False, has_mass_gap=0.95, nsbh_prob=0.02
+    )[0]
+    assert not evaluate_gw_trigger(
+        lensed_crit, 150, None, 0.0, False, has_mass_gap=0.95, nsbh_prob=0.4
+    )[0]
+
+    # 3. Rubin GRB & Galactic SN criteria
+    sgrb_crit = GrbTriggerCriteria(
+        min_area_deg2=1.0,
+        max_area_deg2=360.0,
+        min_observable_probability=0.5,
+        min_galactic_latitude_deg=10.0,
+        max_airmass=2.0,
+        duration_t90_sec={"max": 2.0},
+    )
+    assert evaluate_grb_trigger(
+        sgrb_crit,
+        {
+            "area_deg2": 45.0,
+            "observable_probability": 0.9,
+            "galactic_latitude_deg": -35.0,
+            "min_airmass": 1.3,
+            "duration_t90_sec": 0.8,
+        },
+    )[0]
+    assert not evaluate_grb_trigger(
+        sgrb_crit,
+        {
+            "area_deg2": 45.0,
+            "observable_probability": 0.9,
+            "galactic_latitude_deg": -35.0,
+            "min_airmass": 1.3,
+            "duration_t90_sec": 12.0,
+        },
+    )[0]
+
+    snews_crit = GalacticSnTriggerCriteria(
+        max_galactic_latitude_deg=20.0, max_airmass=2.5
+    )
+    assert evaluate_galactic_sn_trigger(
+        snews_crit, {"galactic_latitude_deg": 4.0, "min_airmass": 1.4}
+    )[0]
+    assert not evaluate_galactic_sn_trigger(
+        snews_crit, {"galactic_latitude_deg": 65.0, "min_airmass": 1.4}
+    )[0]
+
+
+def test_advisory_and_notify_only_campaign_decision_modes():
+    from types import SimpleNamespace
+
+    from skyportal.utils.campaign_rules import (
+        CampaignPlanInput,
+        CampaignPlanSubscriptionInput,
+    )
+    from skyportal.utils.campaign_trigger import (
+        _passed_outcome_for_definition,
+        _plan_max_minutes,
+    )
+    from skyportal.utils.notifications import (
+        campaign_evaluation_notification_content,
+        campaign_evaluation_notification_text,
+    )
+
+    # notify_only plans may omit steps and still validate
+    notify_plan = CampaignPlanInput(
+        group_id=1,
+        plan_key="rubin-advisory-notify",
+        enabled=True,
+        trigger_type="gw",
+        mode="production",
+        decision_mode="notify_only",
+        steps=[],
+    )
+    assert _plan_max_minutes(notify_plan) == 1440
+    assert _passed_outcome_for_definition(notify_plan) == "notify"
+
+    # Non-notify_only enabled plans still require at least one step
+    with pytest.raises(ValidationError, match="requires at least one step"):
+        CampaignPlanInput(
+            group_id=1,
+            plan_key="rubin-advisory-empty",
+            enabled=True,
+            trigger_type="gw",
+            mode="production",
+            decision_mode="advisory",
+            steps=[],
+        )
+
+    # Advisory plan with steps also emits outcome='notify'
+    advisory_plan = CampaignPlanInput(
+        group_id=1,
+        plan_key="rubin-burst-advisory",
+        enabled=True,
+        trigger_type="gw",
+        mode="production",
+        decision_mode="advisory",
+        steps=[
+            {
+                "key": "rubin_n0",
+                "phase": "search",
+                "allocation_id": 1,
+                "start_minute": 60,
+                "end_minute": 720,
+                "payload": {},
+            }
+        ],
+    )
+    assert _plan_max_minutes(advisory_plan) == 720
+    assert _passed_outcome_for_definition(advisory_plan) == "notify"
+
+    # Subscription input accepts notify_on='notify'
+    sub_in = CampaignPlanSubscriptionInput(notify_on="notify")
+    assert sub_in.notify_on == "notify"
+
+    # Notification text clearly distinguishes NOTIFY (decision requested) from PASSED/FAILED
+    fake_eval = SimpleNamespace(
+        outcome="notify",
+        failed_gates=[],
+        plan=SimpleNamespace(
+            group_id=1,
+            group=SimpleNamespace(name="Rubin ToO Board"),
+            plan_key="rubin-advisory-notify",
+            trigger_type="gw",
+            mode="production",
+            version=1,
+            definition={"decision_mode": "notify_only"},
+        ),
+        event=SimpleNamespace(aliases=["S260701burst"], dateobs=datetime(2026, 7, 1)),
+    )
+    content = campaign_evaluation_notification_content(fake_eval)
+    assert content["outcome"] == "notify"
+    assert content["decision_mode"] == "notify_only"
+    text = campaign_evaluation_notification_text(content, str, bold="")
+    assert "NOTIFY (decision requested)" in text
+    assert "S260701burst" in text

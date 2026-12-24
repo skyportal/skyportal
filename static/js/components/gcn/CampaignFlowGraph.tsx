@@ -1,6 +1,6 @@
 import Box from "@mui/material/Box";
 import Typography from "@mui/material/Typography";
-import { useTheme } from "@mui/material/styles";
+import { alpha, type Theme, useTheme } from "@mui/material/styles";
 
 import type { Campaign } from "../../ducks/campaign";
 
@@ -30,68 +30,49 @@ const fmtMin = (minutes: number): string => {
 const truncate = (text: string, limit: number): string =>
   text.length <= limit ? text : `${text.slice(0, limit - 1)}…`;
 
-const statePalette = (state: string, qualityState: string | null) => {
+const statePalette = (
+  theme: Theme,
+  state: string,
+  qualityState: string | null,
+) => {
+  const isDark = theme.palette.mode === "dark";
+  const tone = (
+    color: { main: string; light: string; dark: string },
+    fillAlpha = isDark ? 0.18 : 0.08,
+  ) => ({
+    fill: alpha(color.main, fillAlpha),
+    stroke: isDark ? color.light : color.main,
+    badgeBg: alpha(color.main, isDark ? 0.28 : 0.14),
+    badgeFg: isDark ? color.light : color.dark,
+  });
+
   if (state === "observed") {
-    if (qualityState === "fail") {
-      return {
-        fill: "#fef2f2",
-        stroke: "#dc2626",
-        badgeBg: "#fee2e2",
-        badgeFg: "#991b1b",
-      };
-    }
-    if (qualityState === "warn") {
-      return {
-        fill: "#fffbeb",
-        stroke: "#d97706",
-        badgeBg: "#fef3c7",
-        badgeFg: "#92400e",
-      };
-    }
-    return {
-      fill: "#f0fdf4",
-      stroke: "#16a34a",
-      badgeBg: "#dcfce7",
-      badgeFg: "#166534",
-    };
+    if (qualityState === "fail") return tone(theme.palette.error);
+    if (qualityState === "warn") return tone(theme.palette.warning);
+    return tone(theme.palette.success);
   }
   if (state === "awaiting_approval") {
-    return {
-      fill: "#f5f3ff",
-      stroke: "#7c3aed",
-      badgeBg: "#ede9fe",
-      badgeFg: "#5b21b6",
-    };
+    return tone(theme.palette.secondary);
   }
   if (["queued", "sending", "planned", "planning"].includes(state)) {
-    return {
-      fill: "#eff6ff",
-      stroke: "#2563eb",
-      badgeBg: "#dbeafe",
-      badgeFg: "#1e40af",
-    };
+    return tone(theme.palette.primary);
   }
   if (["failed", "expired", "review_send", "review_cancel"].includes(state)) {
-    return {
-      fill: "#fef2f2",
-      stroke: "#dc2626",
-      badgeBg: "#fee2e2",
-      badgeFg: "#991b1b",
-    };
+    return tone(theme.palette.error);
   }
   if (["skipped", "canceled", "canceling"].includes(state)) {
     return {
-      fill: "#f9fafb",
-      stroke: "#9ca3af",
-      badgeBg: "#e5e7eb",
-      badgeFg: "#4b5563",
+      fill: alpha(theme.palette.text.primary, isDark ? 0.06 : 0.03),
+      stroke: theme.palette.divider,
+      badgeBg: alpha(theme.palette.text.primary, isDark ? 0.14 : 0.08),
+      badgeFg: theme.palette.text.secondary,
     };
   }
   return {
-    fill: "#f8fafc",
-    stroke: "#64748b",
-    badgeBg: "#e2e8f0",
-    badgeFg: "#334155",
+    fill: isDark ? theme.palette.background.paper : theme.palette.common.white,
+    stroke: alpha(theme.palette.text.primary, isDark ? 0.24 : 0.22),
+    badgeBg: alpha(theme.palette.text.primary, isDark ? 0.12 : 0.07),
+    badgeFg: theme.palette.text.secondary,
   };
 };
 
@@ -141,6 +122,16 @@ const CampaignFlowGraph = ({
   const phaseTop = MARGIN_TOP + LEGEND_H;
   const prefix = `camp_flow_${campaignId}`;
 
+  const afterColor = isDark
+    ? theme.palette.primary.light
+    : theme.palette.primary.main;
+  const fallbackColor = isDark
+    ? theme.palette.warning.light
+    : theme.palette.warning.main;
+  const cancelColor = isDark
+    ? theme.palette.error.light
+    : theme.palette.error.main;
+
   const positions: Record<
     string,
     { colIdx: number; rowIdx: number; x: number; y: number }
@@ -180,20 +171,20 @@ const CampaignFlowGraph = ({
       {
         srcKey: step.start_after,
         kind: "after",
-        color: "#1d4ed8",
+        color: afterColor,
         marker: `url(#${prefix}_arr_after)`,
       },
       {
         srcKey: step.fallback_for,
         kind: "fallback",
-        color: "#d97706",
+        color: fallbackColor,
         dash: "5,3",
         marker: `url(#${prefix}_arr_fallback)`,
       },
       {
         srcKey: step.cancel_if_observed,
         kind: "cancel",
-        color: "#dc2626",
+        color: cancelColor,
         dash: "2,3",
         marker: `url(#${prefix}_arr_cancel)`,
       },
@@ -227,10 +218,13 @@ const CampaignFlowGraph = ({
     }
   }
 
-  const colBg = isDark ? "#1e293b" : "#f8fafc";
-  const colBorder = isDark ? "#334155" : "#e2e8f0";
-  const colHeader = isDark ? "#cbd5e1" : "#475569";
-  const legendText = isDark ? "#cbd5e1" : "#334155";
+  const colBg = alpha(theme.palette.text.primary, isDark ? 0.04 : 0.025);
+  const colBorder = theme.palette.divider;
+  const colHeader = theme.palette.text.secondary;
+  const legendText = theme.palette.text.secondary;
+  const nodeTitleColor = theme.palette.text.primary;
+  const nodeSubtitleColor = theme.palette.text.secondary;
+  const nodeMetaColor = alpha(theme.palette.text.secondary, 0.85);
   const ly = MARGIN_TOP + 14;
 
   return (
@@ -239,15 +233,17 @@ const CampaignFlowGraph = ({
         overflowX: "auto",
         border: 1,
         borderColor: "divider",
-        borderRadius: 1.5,
-        p: 1,
-        bgcolor: isDark ? "background.default" : "#ffffff",
+        borderRadius: 2,
+        p: 1.5,
+        bgcolor: isDark
+          ? alpha(theme.palette.background.default, 0.45)
+          : "common.white",
       }}
     >
       <Typography
         variant="caption"
         color="text.secondary"
-        sx={{ display: "block", mb: 0.5 }}
+        sx={{ display: "block", mb: 0.75 }}
       >
         Live workflow graph (click a step to highlight its details below)
       </Typography>
@@ -261,7 +257,7 @@ const CampaignFlowGraph = ({
           maxWidth: "100%",
           height: "auto",
           display: "block",
-          fontFamily: "system-ui, -apple-system, sans-serif",
+          fontFamily: theme.typography.fontFamily,
         }}
       >
         <defs>
@@ -274,7 +270,7 @@ const CampaignFlowGraph = ({
             markerHeight="6"
             orient="auto-start-reverse"
           >
-            <path d="M 0 1 L 10 5 L 0 9 z" fill="#1d4ed8" />
+            <path d="M 0 1 L 10 5 L 0 9 z" fill={afterColor} />
           </marker>
           <marker
             id={`${prefix}_arr_fallback`}
@@ -285,7 +281,7 @@ const CampaignFlowGraph = ({
             markerHeight="6"
             orient="auto-start-reverse"
           >
-            <path d="M 0 1 L 10 5 L 0 9 z" fill="#d97706" />
+            <path d="M 0 1 L 10 5 L 0 9 z" fill={fallbackColor} />
           </marker>
           <marker
             id={`${prefix}_arr_cancel`}
@@ -298,7 +294,7 @@ const CampaignFlowGraph = ({
           >
             <path
               d="M 1 1 L 9 9 M 9 1 L 1 9"
-              stroke="#dc2626"
+              stroke={cancelColor}
               strokeWidth="2"
               fill="none"
             />
@@ -310,7 +306,7 @@ const CampaignFlowGraph = ({
           y1={ly}
           x2={MARGIN_X + 24}
           y2={ly}
-          stroke="#1d4ed8"
+          stroke={afterColor}
           strokeWidth={2}
           markerEnd={`url(#${prefix}_arr_after)`}
         />
@@ -322,7 +318,7 @@ const CampaignFlowGraph = ({
           y1={ly}
           x2={MARGIN_X + 124}
           y2={ly}
-          stroke="#d97706"
+          stroke={fallbackColor}
           strokeWidth={2}
           strokeDasharray="5,3"
           markerEnd={`url(#${prefix}_arr_fallback)`}
@@ -335,7 +331,7 @@ const CampaignFlowGraph = ({
           y1={ly}
           x2={MARGIN_X + 230}
           y2={ly}
-          stroke="#dc2626"
+          stroke={cancelColor}
           strokeWidth={2}
           strokeDasharray="2,3"
           markerEnd={`url(#${prefix}_arr_cancel)`}
@@ -377,7 +373,7 @@ const CampaignFlowGraph = ({
         {steps.map((step) => {
           const pos = positions[step.key];
           if (!pos) return null;
-          const palette = statePalette(step.state, step.quality_state);
+          const palette = statePalette(theme, step.state, step.quality_state);
           const stateText = step.state.replaceAll("_", " ");
           const badgeW = Math.min(114, Math.max(48, stateText.length * 6 + 14));
           const badgeX = pos.x + NODE_W - badgeW - 8;
@@ -427,15 +423,15 @@ const CampaignFlowGraph = ({
                 height={NODE_H}
                 rx={8}
                 fill={palette.fill}
-                stroke={isSelected ? "#0f172a" : palette.stroke}
-                strokeWidth={isSelected ? 2.6 : 1.6}
+                stroke={isSelected ? nodeTitleColor : palette.stroke}
+                strokeWidth={isSelected ? 2.4 : 1.5}
               />
               <text
                 x={pos.x + 10}
                 y={pos.y + 22}
                 fontSize={12}
                 fontWeight={700}
-                fill="#0f172a"
+                fill={nodeTitleColor}
               >
                 {truncate(step.key, 18)}
               </text>
@@ -457,14 +453,19 @@ const CampaignFlowGraph = ({
               >
                 {truncate(stateText, 18)}
               </text>
-              <text x={pos.x + 10} y={pos.y + 44} fontSize={11} fill="#334155">
+              <text
+                x={pos.x + 10}
+                y={pos.y + 44}
+                fontSize={11}
+                fill={nodeSubtitleColor}
+              >
                 {truncate(`${fac} · ${kind}`, 30)}
               </text>
               <text
                 x={pos.x + 10}
                 y={pos.y + 62}
                 fontSize={10.5}
-                fill="#64748b"
+                fill={nodeMetaColor}
               >
                 {truncate(metaBits.join(" · "), 32)}
               </text>

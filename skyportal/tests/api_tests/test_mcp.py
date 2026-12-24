@@ -157,6 +157,8 @@ def test_mcp_tools_list(view_only_token):
         "get_gcn_event_extractions",
         "get_gcn_event_comments",
         "post_gcn_event_comment",
+        "get_gcn_counterparts",
+        "set_gcn_counterpart_status",
         "get_publication_reports",
         "get_curated_references",
         "check_publication_draft",

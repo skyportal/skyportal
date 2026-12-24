@@ -1,7 +1,8 @@
 import { skyportalApi } from "../api/skyportalApi";
 
 export type QualityStatus = "pass" | "warn" | "fail";
-export type NotificationOutcome = "pass" | "fail" | "both";
+export type NotificationOutcome = "pass" | "notify" | "fail" | "both";
+export type CampaignDecisionMode = "execute" | "advisory" | "notify_only";
 export type NotifyOn = NotificationOutcome | "off";
 
 export const NOTIFY_ON_OPTIONS: { value: NotifyOn; label: string }[] = [
@@ -10,6 +11,41 @@ export const NOTIFY_ON_OPTIONS: { value: NotifyOn; label: string }[] = [
   { value: "fail", label: "Fail" },
   { value: "both", label: "Both" },
 ];
+
+export const ADVISORY_NOTIFY_ON_OPTIONS: { value: NotifyOn; label: string }[] =
+  [
+    { value: "off", label: "Off" },
+    { value: "notify", label: "Notify" },
+    { value: "fail", label: "Fail" },
+    { value: "both", label: "All" },
+  ];
+
+export const notifyOnOptionsForPlan = (
+  decisionMode?: CampaignDecisionMode | null,
+) =>
+  decisionMode === "advisory" || decisionMode === "notify_only"
+    ? ADVISORY_NOTIFY_ON_OPTIONS
+    : NOTIFY_ON_OPTIONS;
+
+export const normalizeNotifyOnForPlan = (
+  value: NotificationOutcome | null | undefined,
+  decisionMode?: CampaignDecisionMode | null,
+): NotifyOn => {
+  if (!value) return "off";
+  const isAdvisory =
+    decisionMode === "advisory" || decisionMode === "notify_only";
+  if (isAdvisory && value === "pass") return "notify";
+  if (!isAdvisory && value === "notify") return "pass";
+  return value;
+};
+
+export const formatDecisionMode = (
+  decisionMode?: CampaignDecisionMode | null,
+): string | null => {
+  if (decisionMode === "advisory") return "Advisory";
+  if (decisionMode === "notify_only") return "Notify only";
+  return null;
+};
 
 export interface CampaignPlanSubscriptionSummary {
   plan_id: number;
@@ -20,6 +56,10 @@ export interface CampaignPlanSubscriptionSummary {
   plan_key: string;
   version: number;
   enabled: boolean;
+  decision_mode?: CampaignDecisionMode;
+  dry_run?: boolean;
+  step_count?: number;
+  criteria?: Record<string, unknown>;
   notify_on: NotificationOutcome | null;
 }
 
@@ -43,13 +83,29 @@ export interface CampaignDataProduct {
   meta: Record<string, unknown> | null;
 }
 
+export interface CampaignStepFollowup {
+  id: number;
+  obj_id: string;
+  followup_request_id: number | null;
+  state: string;
+  status: string | null;
+  message: string | null;
+}
+
 export interface Campaign {
   id: number;
   plan_id: number;
   group_id: number;
+  group_name?: string | null;
+  event_id?: number;
+  event_dateobs?: string | null;
+  event_aliases?: string[];
+  trigger_type?: string;
+  created_at?: string | null;
   plan_key: string;
   plan_version: number;
   mode: "production" | "rehearsal";
+  decision_mode?: CampaignDecisionMode;
   dry_run: boolean;
   is_public: boolean;
   public_url: string | null;
@@ -71,7 +127,11 @@ export interface Campaign {
     auto_send: boolean;
     require_approval: boolean;
     approval_timeout_minutes: number | null;
-    counterpart: "candidate" | "confirmed" | null;
+    counterpart: "candidate" | "saved" | "confirmed" | null;
+    max_candidates?: number;
+    candidate_ranking?: "most_recent" | "skymap_probability" | "brightest";
+    cancel_on_confirmed_counterpart?: boolean;
+    followups?: CampaignStepFollowup[];
     check_observability: boolean;
     min_observed_fraction: number | null;
     require_quality_check: boolean;
@@ -106,6 +166,7 @@ export type CampaignDecisionAction =
 
 export const {
   useGetCampaignsQuery,
+  useGetAllCampaignsQuery,
   useDecideCampaignMutation,
   useGetCampaignPlanSubscriptionsQuery,
   useUpdateCampaignPlanSubscriptionMutation,
@@ -114,6 +175,14 @@ export const {
   endpoints: (build) => ({
     getCampaigns: build.query<Campaign[], number>({
       query: (eventId) => `api/campaigns/event/${eventId}`,
+      providesTags: ["CampaignPlanSubscription"],
+    }),
+    getAllCampaigns: build.query<
+      Campaign[],
+      { state?: string; trigger_type?: string } | void
+    >({
+      query: (params) =>
+        params ? { url: "api/campaigns", params } : "api/campaigns",
       providesTags: ["CampaignPlanSubscription"],
     }),
     getCampaignPlanSubscriptions: build.query<

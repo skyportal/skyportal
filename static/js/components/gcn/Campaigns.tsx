@@ -1,14 +1,23 @@
 import { useState } from "react";
+import { Link as RouterLink } from "react-router-dom";
 
 import Alert from "@mui/material/Alert";
+import Box from "@mui/material/Box";
 import Chip from "@mui/material/Chip";
+import Divider from "@mui/material/Divider";
 import Link from "@mui/material/Link";
+import Paper from "@mui/material/Paper";
 import Stack from "@mui/material/Stack";
 import Typography from "@mui/material/Typography";
+import { alpha } from "@mui/material/styles";
+import OpenInNewIcon from "@mui/icons-material/OpenInNew";
 
 import {
+  type Campaign,
   type CampaignDecisionAction,
-  NOTIFY_ON_OPTIONS,
+  formatDecisionMode,
+  normalizeNotifyOnForPlan,
+  notifyOnOptionsForPlan,
   type NotifyOn,
   type QualityStatus,
   useDecideCampaignMutation,
@@ -17,11 +26,32 @@ import {
   useUpdateCampaignPlanSubscriptionMutation,
 } from "../../ducks/campaign";
 import Button from "../Button";
-import Paper from "../Paper";
 import SegmentedControl from "../SegmentedControl";
 import CampaignFlowGraph from "./CampaignFlowGraph";
 
-const showState = (state: string) => state.replaceAll("_", " ");
+export const showCampaignState = (state: string) => state.replaceAll("_", " ");
+
+export const campaignStateColor = (
+  state: string,
+): "success" | "warning" | "error" | "primary" | "default" => {
+  if (state === "completed") return "success";
+  if (state === "active") return "primary";
+  if (state === "pending") return "warning";
+  if (state === "failed") return "error";
+  return "default";
+};
+
+export const stepStateColor = (
+  state: string,
+): "success" | "warning" | "error" | "primary" | "secondary" | "default" => {
+  if (state === "observed") return "success";
+  if (state === "awaiting_approval") return "secondary";
+  if (["queued", "sending", "planned", "planning"].includes(state))
+    return "primary";
+  if (["failed", "expired", "review_send", "review_cancel"].includes(state))
+    return "error";
+  return "default";
+};
 
 const qualityChipColor = (
   qualityState: string,
@@ -32,14 +62,17 @@ const qualityChipColor = (
   return "default";
 };
 
-const Campaigns = ({ eventId }: { eventId: number }) => {
-  const { data, isError, refetch } = useGetCampaignsQuery(eventId, {
-    pollingInterval: 15_000,
-  });
+export const CampaignCardContent = ({
+  campaign,
+  onMutated,
+}: {
+  campaign: Campaign;
+  onMutated?: () => void;
+}) => {
   const [decide, { isLoading }] = useDecideCampaignMutation();
   const [updateSubscription] = useUpdateCampaignPlanSubscriptionMutation();
   const [deleteSubscription] = useDeleteCampaignPlanSubscriptionMutation();
-  const [selectedStep, setSelectedStep] = useState<Record<number, string>>({});
+  const [selectedStepKey, setSelectedStepKey] = useState<string | null>(null);
 
   const updateNotifyPreference = async (
     planId: number,
@@ -47,26 +80,14 @@ const Campaigns = ({ eventId }: { eventId: number }) => {
   ) => {
     if (nextValue === "off") {
       const result = await deleteSubscription(planId);
-      if ("data" in result) refetch();
+      if ("data" in result) onMutated?.();
     } else {
       const result = await updateSubscription({ planId, notify_on: nextValue });
-      if ("data" in result) refetch();
+      if ("data" in result) onMutated?.();
     }
   };
 
-  if (isError) {
-    return (
-      <Alert severity="error">
-        Could not load coordinated observing campaigns.
-      </Alert>
-    );
-  }
-  if (!data?.length) {
-    return null;
-  }
-
   const submitDecision = async (
-    campaignId: number,
     action: CampaignDecisionAction,
     options?: {
       dryRun?: boolean;
@@ -96,7 +117,7 @@ const Campaigns = ({ eventId }: { eventId: number }) => {
       return;
     }
     const result = await decide({
-      campaignId,
+      campaignId: campaign.id,
       action,
       ...(options?.step ? { step: options.step } : {}),
       ...(options?.outcome ? { outcome: options.outcome } : {}),
@@ -105,354 +126,514 @@ const Campaigns = ({ eventId }: { eventId: number }) => {
         : {}),
     });
     if ("data" in result) {
-      refetch();
+      onMutated?.();
     }
   };
 
   return (
-    <Paper>
-      <Stack spacing={2}>
-        <Typography variant="h6">Coordinated observing campaigns</Typography>
-        {data.map((campaign) => (
-          <Stack key={campaign.id} spacing={1}>
-            <Stack
-              direction="row"
-              spacing={1}
-              sx={{ alignItems: "center", flexWrap: "wrap" }}
-            >
-              <Typography variant="subtitle1">
-                Group {campaign.group_id}
-                {campaign.plan_key === "default"
-                  ? ""
-                  : ` · ${campaign.plan_key}`}{" "}
-                · Plan version {campaign.plan_version} ·{" "}
-                {showState(campaign.state)}
-              </Typography>
-              {campaign.mode === "rehearsal" && (
-                <Chip
-                  size="small"
-                  color="warning"
-                  label={campaign.dry_run ? "Rehearsal (dry run)" : "Rehearsal"}
-                />
-              )}
-              {campaign.is_public && (
-                <Chip size="small" color="info" label="Public" />
-              )}
-              {campaign.public_url && (
-                <Link
-                  href={campaign.public_url}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  variant="body2"
-                >
-                  Public campaign page
-                </Link>
-              )}
-              {campaign.public_event_url && (
-                <Link
-                  href={campaign.public_event_url}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  variant="body2"
-                >
-                  Public event page
-                </Link>
-              )}
-              <Stack
-                direction="row"
-                spacing={0.75}
-                sx={{ alignItems: "center", ml: "auto" }}
-              >
-                <Typography variant="caption" color="text.secondary">
-                  Trigger alerts:
-                </Typography>
-                <SegmentedControl<NotifyOn>
-                  size="small"
-                  value={campaign.my_notification_subscription ?? "off"}
-                  options={NOTIFY_ON_OPTIONS}
-                  onChange={(value) =>
-                    updateNotifyPreference(campaign.plan_id, value)
-                  }
-                />
-              </Stack>
-            </Stack>
-            {campaign.stop_reason && (
-              <Typography variant="body2">{campaign.stop_reason}</Typography>
+    <Stack spacing={1.5}>
+      <Stack
+        direction="row"
+        spacing={1}
+        useFlexGap
+        sx={{ alignItems: "center", flexWrap: "wrap" }}
+      >
+        <Typography variant="subtitle1" sx={{ fontWeight: 600 }}>
+          <Link
+            component={RouterLink}
+            to={`/group/${campaign.group_id}`}
+            underline="hover"
+            color="inherit"
+          >
+            {campaign.group_name || `Group ${campaign.group_id}`}
+          </Link>
+          {campaign.plan_key && campaign.plan_key !== "default"
+            ? ` · ${campaign.plan_key}`
+            : ""}
+        </Typography>
+        <Typography
+          variant="caption"
+          color="text.secondary"
+          sx={{ fontVariantNumeric: "tabular-nums" }}
+        >
+          v{campaign.plan_version}
+        </Typography>
+        <Chip
+          size="small"
+          variant="outlined"
+          color={campaignStateColor(campaign.state)}
+          label={showCampaignState(campaign.state)}
+        />
+        {formatDecisionMode(campaign.decision_mode) && (
+          <Chip
+            size="small"
+            variant="outlined"
+            color="warning"
+            label={formatDecisionMode(campaign.decision_mode)}
+          />
+        )}
+        {campaign.mode === "rehearsal" && (
+          <Chip
+            size="small"
+            variant="outlined"
+            color="warning"
+            label={campaign.dry_run ? "Rehearsal (dry run)" : "Rehearsal"}
+          />
+        )}
+        {campaign.is_public && (
+          <Chip size="small" variant="outlined" color="info" label="Public" />
+        )}
+        {campaign.public_url && (
+          <Link
+            href={campaign.public_url}
+            target="_blank"
+            rel="noopener noreferrer"
+            variant="caption"
+            sx={{ display: "inline-flex", alignItems: "center", gap: 0.25 }}
+          >
+            Public campaign
+            <OpenInNewIcon sx={{ fontSize: 13 }} />
+          </Link>
+        )}
+        {campaign.public_event_url && (
+          <Link
+            href={campaign.public_event_url}
+            target="_blank"
+            rel="noopener noreferrer"
+            variant="caption"
+            sx={{ display: "inline-flex", alignItems: "center", gap: 0.25 }}
+          >
+            Public event
+            <OpenInNewIcon sx={{ fontSize: 13 }} />
+          </Link>
+        )}
+        <Stack
+          direction="row"
+          spacing={0.75}
+          sx={{ alignItems: "center", ml: "auto" }}
+        >
+          <Typography variant="caption" color="text.secondary">
+            Trigger alerts:
+          </Typography>
+          <SegmentedControl<NotifyOn>
+            size="small"
+            value={normalizeNotifyOnForPlan(
+              campaign.my_notification_subscription,
+              campaign.decision_mode,
             )}
-            <CampaignFlowGraph
-              campaignId={campaign.id}
-              steps={campaign.steps}
-              selectedStepKey={selectedStep[campaign.id] ?? null}
-              onSelectStep={(stepKey) => {
-                setSelectedStep((prev) => ({
-                  ...prev,
-                  [campaign.id]: stepKey,
-                }));
-                document
-                  .getElementById(`campaign-${campaign.id}-step-${stepKey}`)
-                  ?.scrollIntoView({ behavior: "smooth", block: "nearest" });
-              }}
-            />
-            {campaign.steps.map((step) => (
+            options={notifyOnOptionsForPlan(campaign.decision_mode)}
+            onChange={(value) =>
+              updateNotifyPreference(campaign.plan_id, value)
+            }
+          />
+        </Stack>
+      </Stack>
+
+      {campaign.stop_reason && (
+        <Alert severity="info" variant="outlined" sx={{ py: 0.25 }}>
+          {campaign.stop_reason}
+        </Alert>
+      )}
+
+      <CampaignFlowGraph
+        campaignId={campaign.id}
+        steps={campaign.steps}
+        selectedStepKey={selectedStepKey}
+        onSelectStep={(stepKey) => {
+          setSelectedStepKey(stepKey);
+          document
+            .getElementById(`campaign-${campaign.id}-step-${stepKey}`)
+            ?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+        }}
+      />
+
+      <Stack spacing={1}>
+        {campaign.steps.map((step) => {
+          const isSelected = selectedStepKey === step.key;
+          return (
+            <Box
+              key={step.key}
+              id={`campaign-${campaign.id}-step-${step.key}`}
+              onClick={() => setSelectedStepKey(step.key)}
+              sx={(theme) => ({
+                p: 1.25,
+                borderRadius: 2,
+                border: 1,
+                borderColor: isSelected ? "primary.main" : "divider",
+                bgcolor: isSelected
+                  ? alpha(
+                      theme.palette.primary.main,
+                      theme.palette.mode === "dark" ? 0.14 : 0.05,
+                    )
+                  : "transparent",
+                transition:
+                  "border-color 120ms ease, background-color 120ms ease",
+              })}
+            >
               <Stack
-                key={step.key}
-                id={`campaign-${campaign.id}-step-${step.key}`}
-                spacing={0.25}
-                sx={
-                  selectedStep[campaign.id] === step.key
-                    ? {
-                        p: 1,
-                        borderRadius: 1,
-                        bgcolor: "action.selected",
-                      }
-                    : undefined
-                }
+                direction={{ xs: "column", sm: "row" }}
+                spacing={1}
+                sx={{
+                  justifyContent: "space-between",
+                  alignItems: { xs: "flex-start", sm: "center" },
+                }}
               >
-                <Stack
-                  direction="row"
-                  spacing={1}
-                  sx={{ alignItems: "center", flexWrap: "wrap" }}
-                >
-                  <Typography variant="body2">
-                    <strong>{step.key}</strong> · {step.phase} ·{" "}
-                    {step.request_kind === "followup"
-                      ? "Follow-up"
-                      : "Obs plan"}{" "}
-                    ·{" "}
-                    {step.instrument_name || `Allocation ${step.allocation_id}`}{" "}
-                    · {showState(step.state)}
-                    {step.request_id && ` · Plan ${step.request_id}`}
-                    {step.followup_request_id &&
-                      ` · Request ${step.followup_request_id}`}
-                  </Typography>
-                  {step.quality_state && (
+                <Stack spacing={0.25} sx={{ minWidth: 0 }}>
+                  <Stack
+                    direction="row"
+                    spacing={0.75}
+                    useFlexGap
+                    sx={{ alignItems: "center", flexWrap: "wrap" }}
+                  >
+                    <Typography variant="body2" sx={{ fontWeight: 600 }}>
+                      {step.key}
+                    </Typography>
+                    <Typography variant="caption" color="text.secondary">
+                      {step.phase} ·{" "}
+                      {step.request_kind === "followup"
+                        ? "Follow-up"
+                        : "Obs plan"}{" "}
+                      ·{" "}
+                      {step.instrument_name ||
+                        `Allocation ${step.allocation_id}`}
+                      {step.request_id && ` · Plan #${step.request_id}`}
+                      {step.followup_request_id &&
+                        ` · Request #${step.followup_request_id}`}
+                    </Typography>
                     <Chip
                       size="small"
-                      color={qualityChipColor(step.quality_state)}
-                      label={`Quality: ${step.quality_state}`}
+                      variant="outlined"
+                      color={stepStateColor(step.state)}
+                      label={showCampaignState(step.state)}
                     />
+                    {step.quality_state && (
+                      <Chip
+                        size="small"
+                        color={qualityChipColor(step.quality_state)}
+                        label={`Quality: ${step.quality_state}`}
+                      />
+                    )}
+                  </Stack>
+
+                  <Typography
+                    variant="caption"
+                    color="text.secondary"
+                    sx={{ fontVariantNumeric: "tabular-nums" }}
+                  >
+                    T0 + {step.start_minute}–{step.end_minute} min
+                    {step.auto_send && " · Automatic facility submission"}
+                    {step.require_approval && " · Trigger advocate approval"}
+                    {step.approval_timeout_minutes &&
+                      ` (${step.approval_timeout_minutes}m timeout)`}
+                    {step.counterpart &&
+                      ` · ${
+                        step.counterpart === "confirmed"
+                          ? "Confirmed counterpart"
+                          : step.counterpart === "saved"
+                            ? "Saved source"
+                            : "Broker candidate"
+                      } required`}
+                    {(step.max_candidates ?? 1) > 1 &&
+                      ` · Up to ${step.max_candidates} candidates (${step.followups?.length ?? 0} dispatched)`}
+                    {step.cancel_on_confirmed_counterpart &&
+                      " · Auto-halts on confirmed counterpart"}
+                    {step.context?.counterpart &&
+                      (step.max_candidates ?? 1) <= 1 &&
+                      ` · Target ${step.context.counterpart.obj_id}`}
+                    {step.check_observability && " · Observability check"}
+                    {step.require_quality_check && " · Quality gate"}
+                    {step.start_after &&
+                      ` · After ${step.start_after} observes`}
+                    {step.fallback_for &&
+                      ` · Fallback for ${step.fallback_for}`}
+                    {step.cancel_if_observed &&
+                      ` · Cancel if ${step.cancel_if_observed} observes`}
+                  </Typography>
+
+                  {step.message && (
+                    <Typography variant="caption" color="text.primary">
+                      {step.message}
+                    </Typography>
                   )}
-                </Stack>
-                <Typography variant="caption" color="text.secondary">
-                  T0 + {step.start_minute}–{step.end_minute} min
-                  {step.auto_send && " · Automatic facility submission"}
-                  {step.require_approval && " · Trigger advocate approval"}
-                  {step.approval_timeout_minutes &&
-                    ` (${step.approval_timeout_minutes}m timeout)`}
-                  {step.counterpart &&
-                    ` · ${step.counterpart === "confirmed" ? "Confirmed counterpart" : "Broker candidate"} required`}
-                  {step.context?.counterpart &&
-                    ` · Target ${step.context.counterpart.obj_id}`}
-                  {step.check_observability && " · Observability check"}
-                  {step.require_quality_check && " · Quality gate"}
-                  {step.start_after && ` · After ${step.start_after} observes`}
-                  {step.fallback_for && ` · Fallback for ${step.fallback_for}`}
-                  {step.cancel_if_observed &&
-                    ` · Cancel if ${step.cancel_if_observed} observes`}
-                </Typography>
-                {step.message && (
-                  <Typography variant="caption">{step.message}</Typography>
-                )}
-                {campaign.can_manage &&
-                  campaign.state === "active" &&
-                  !campaign.stopped_at &&
-                  step.state === "awaiting_approval" && (
-                    <Stack direction="row" spacing={1}>
-                      <Button
-                        size="small"
-                        disabled={isLoading}
-                        onClick={() =>
-                          submitDecision(campaign.id, "approve_step", {
-                            step: step.key,
-                          })
-                        }
-                      >
-                        Approve step
-                      </Button>
-                      <Button
-                        size="small"
-                        disabled={isLoading}
-                        onClick={() =>
-                          submitDecision(campaign.id, "reject_step", {
-                            step: step.key,
-                          })
-                        }
-                      >
-                        Reject step
-                      </Button>
+
+                  {step.followups && step.followups.length > 0 && (
+                    <Stack
+                      direction="row"
+                      spacing={0.75}
+                      useFlexGap
+                      sx={{ pt: 0.5, flexWrap: "wrap" }}
+                    >
+                      {step.followups.map((child) => (
+                        <Chip
+                          key={child.id}
+                          size="small"
+                          variant="outlined"
+                          component={RouterLink}
+                          clickable
+                          to={`/source/${encodeURIComponent(child.obj_id)}`}
+                          label={`${child.obj_id} · ${showCampaignState(child.state)}`}
+                          color={
+                            child.state === "observed"
+                              ? "success"
+                              : child.state === "failed"
+                                ? "error"
+                                : child.state === "canceled"
+                                  ? "default"
+                                  : "primary"
+                          }
+                        />
+                      ))}
                     </Stack>
                   )}
-                {campaign.can_manage &&
-                  campaign.state === "active" &&
-                  !campaign.stopped_at &&
-                  step.request_kind === "followup" &&
-                  step.state === "planned" && (
-                    <Stack direction="row" spacing={1}>
+                </Stack>
+
+                <Stack
+                  direction="row"
+                  spacing={0.75}
+                  useFlexGap
+                  sx={{ flexWrap: "wrap", flexShrink: 0 }}
+                >
+                  {campaign.can_manage &&
+                    campaign.state === "active" &&
+                    !campaign.stopped_at &&
+                    step.state === "awaiting_approval" && (
+                      <>
+                        <Button
+                          size="small"
+                          secondary
+                          disabled={isLoading}
+                          onClick={() =>
+                            submitDecision("approve_step", { step: step.key })
+                          }
+                        >
+                          Approve
+                        </Button>
+                        <Button
+                          size="small"
+                          secondary
+                          disabled={isLoading}
+                          onClick={() =>
+                            submitDecision("reject_step", { step: step.key })
+                          }
+                        >
+                          Reject
+                        </Button>
+                      </>
+                    )}
+                  {campaign.can_manage &&
+                    campaign.state === "active" &&
+                    !campaign.stopped_at &&
+                    step.request_kind === "followup" &&
+                    step.state === "planned" && (
                       <Button
                         size="small"
+                        secondary
                         disabled={
                           isLoading || Boolean(step.context?.send_requested)
                         }
                         onClick={() =>
-                          submitDecision(campaign.id, "send_step", {
-                            step: step.key,
-                          })
+                          submitDecision("send_step", { step: step.key })
                         }
                       >
                         Send request
                       </Button>
-                    </Stack>
-                  )}
-                {campaign.can_manage &&
-                  campaign.mode === "rehearsal" &&
-                  campaign.state === "active" &&
-                  !campaign.stopped_at &&
-                  (step.state === "planned" ||
-                    (campaign.dry_run && step.state === "queued")) && (
-                    <Stack direction="row" spacing={1}>
-                      <Button
-                        size="small"
-                        disabled={isLoading}
-                        onClick={() =>
-                          submitDecision(campaign.id, "simulate_execution", {
-                            step: step.key,
-                            outcome: "observed",
-                          })
-                        }
-                      >
-                        Simulate observed
-                      </Button>
-                      <Button
-                        size="small"
-                        disabled={isLoading}
-                        onClick={() =>
-                          submitDecision(campaign.id, "simulate_execution", {
-                            step: step.key,
-                            outcome: "failed",
-                          })
-                        }
-                      >
-                        Simulate failed
-                      </Button>
-                    </Stack>
-                  )}
-                {campaign.can_manage &&
-                  step.state === "observed" &&
-                  (step.require_quality_check ||
-                    step.quality_state === "pending") && (
-                    <Stack direction="row" spacing={1}>
-                      {(["pass", "warn", "fail"] as const).map((status) => (
+                    )}
+                  {campaign.can_manage &&
+                    campaign.mode === "rehearsal" &&
+                    campaign.state === "active" &&
+                    !campaign.stopped_at &&
+                    (step.state === "planned" ||
+                      (campaign.dry_run && step.state === "queued")) && (
+                      <>
                         <Button
-                          key={status}
                           size="small"
+                          secondary
                           disabled={isLoading}
                           onClick={() =>
-                            submitDecision(campaign.id, "record_quality", {
+                            submitDecision("simulate_execution", {
                               step: step.key,
-                              qualityStatus: status,
+                              outcome: "observed",
                             })
                           }
                         >
-                          Quality: {status}
+                          Simulate observed
                         </Button>
-                      ))}
-                    </Stack>
-                  )}
+                        <Button
+                          size="small"
+                          secondary
+                          disabled={isLoading}
+                          onClick={() =>
+                            submitDecision("simulate_execution", {
+                              step: step.key,
+                              outcome: "failed",
+                            })
+                          }
+                        >
+                          Simulate failed
+                        </Button>
+                      </>
+                    )}
+                  {campaign.can_manage &&
+                    step.state === "observed" &&
+                    (step.require_quality_check ||
+                      step.quality_state === "pending") && (
+                      <SegmentedControl<QualityStatus>
+                        size="small"
+                        value={
+                          step.quality_state && step.quality_state !== "pending"
+                            ? step.quality_state
+                            : ("pass" as QualityStatus)
+                        }
+                        options={[
+                          { value: "pass", label: "QA Pass" },
+                          { value: "warn", label: "QA Warn" },
+                          { value: "fail", label: "QA Fail" },
+                        ]}
+                        onChange={(status) =>
+                          submitDecision("record_quality", {
+                            step: step.key,
+                            qualityStatus: status,
+                          })
+                        }
+                      />
+                    )}
+                </Stack>
               </Stack>
-            ))}
-            {campaign.data_products.length > 0 && (
-              <Stack spacing={0.5}>
-                <Typography variant="subtitle2">
-                  Released data products
-                </Typography>
-                {campaign.data_products.map((product) => (
-                  <Stack
-                    key={product.id}
-                    direction="row"
-                    spacing={1}
-                    sx={{ alignItems: "center", flexWrap: "wrap" }}
-                  >
-                    <Typography variant="body2">
-                      <strong>{product.title}</strong>
-                      {product.archive_name && ` · ${product.archive_name}`}
-                      {product.instrument_name &&
-                        ` · ${product.instrument_name}`}
-                    </Typography>
-                    {product.url && (
-                      <Link
-                        href={product.url}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        variant="body2"
-                      >
-                        Archive link
-                      </Link>
-                    )}
-                    {product.doi && product.doi_url && (
-                      <Link
-                        href={product.doi_url}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        variant="body2"
-                      >
-                        DOI: {product.doi}
-                      </Link>
-                    )}
-                    {product.download_url && (
-                      <Link
-                        href={product.download_url}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        variant="body2"
-                      >
-                        Quick-look ({product.attachment_name})
-                      </Link>
-                    )}
-                  </Stack>
-                ))}
-              </Stack>
-            )}
-            {campaign.can_manage && (
-              <Stack direction="row" spacing={1} sx={{ flexWrap: "wrap" }}>
-                {!campaign.stopped_at && campaign.state === "pending" && (
-                  <Button
-                    size="small"
-                    disabled={isLoading}
-                    onClick={() =>
-                      submitDecision(campaign.id, "approve", {
-                        dryRun: campaign.dry_run,
-                      })
-                    }
-                  >
-                    Approve campaign
-                  </Button>
-                )}
-                {!campaign.stopped_at &&
-                  ["pending", "active"].includes(campaign.state) && (
-                    <Button
-                      size="small"
-                      disabled={isLoading}
-                      onClick={() => submitDecision(campaign.id, "stop")}
-                    >
-                      Stop campaign
-                    </Button>
-                  )}
-                <Button
-                  size="small"
-                  disabled={isLoading}
-                  onClick={() =>
-                    submitDecision(
-                      campaign.id,
-                      campaign.is_public ? "unpublish" : "publish",
-                      { dryRun: campaign.dry_run },
-                    )
-                  }
+            </Box>
+          );
+        })}
+      </Stack>
+
+      {campaign.data_products.length > 0 && (
+        <Stack spacing={0.5}>
+          <Typography variant="subtitle2">Released data products</Typography>
+          {campaign.data_products.map((product) => (
+            <Stack
+              key={product.id}
+              direction="row"
+              spacing={1}
+              sx={{ alignItems: "center", flexWrap: "wrap" }}
+            >
+              <Typography variant="body2">
+                <strong>{product.title}</strong>
+                {product.archive_name && ` · ${product.archive_name}`}
+                {product.instrument_name && ` · ${product.instrument_name}`}
+              </Typography>
+              {product.url && (
+                <Link
+                  href={product.url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  variant="body2"
                 >
-                  {campaign.is_public ? "Unpublish" : "Publish public page"}
-                </Button>
-              </Stack>
+                  Archive link
+                </Link>
+              )}
+              {product.doi && product.doi_url && (
+                <Link
+                  href={product.doi_url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  variant="body2"
+                >
+                  DOI: {product.doi}
+                </Link>
+              )}
+              {product.download_url && (
+                <Link
+                  href={product.download_url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  variant="body2"
+                >
+                  Quick-look ({product.attachment_name})
+                </Link>
+              )}
+            </Stack>
+          ))}
+        </Stack>
+      )}
+
+      {campaign.can_manage && (
+        <Stack direction="row" spacing={1} useFlexGap sx={{ flexWrap: "wrap" }}>
+          {!campaign.stopped_at && campaign.state === "pending" && (
+            <Button
+              size="small"
+              primary
+              disabled={isLoading}
+              onClick={() =>
+                submitDecision("approve", { dryRun: campaign.dry_run })
+              }
+            >
+              Approve campaign
+            </Button>
+          )}
+          {!campaign.stopped_at &&
+            ["pending", "active"].includes(campaign.state) && (
+              <Button
+                size="small"
+                secondary
+                disabled={isLoading}
+                onClick={() => submitDecision("stop")}
+              >
+                Stop campaign
+              </Button>
             )}
-          </Stack>
+          <Button
+            size="small"
+            secondary
+            disabled={isLoading}
+            onClick={() =>
+              submitDecision(campaign.is_public ? "unpublish" : "publish", {
+                dryRun: campaign.dry_run,
+              })
+            }
+          >
+            {campaign.is_public ? "Unpublish" : "Publish public page"}
+          </Button>
+        </Stack>
+      )}
+    </Stack>
+  );
+};
+
+const Campaigns = ({ eventId }: { eventId: number }) => {
+  const { data, isError, refetch } = useGetCampaignsQuery(eventId, {
+    pollingInterval: 15_000,
+  });
+
+  if (isError) {
+    return (
+      <Alert severity="error">
+        Could not load coordinated observing campaigns.
+      </Alert>
+    );
+  }
+  if (!data?.length) {
+    return null;
+  }
+
+  return (
+    <Paper
+      elevation={0}
+      sx={{
+        p: 2,
+        borderRadius: 3,
+        border: 1,
+        borderColor: "divider",
+        bgcolor: (theme) =>
+          theme.palette.mode === "light" ? "common.white" : "background.paper",
+        boxShadow: "0 1px 2px rgba(16, 24, 40, 0.05)",
+      }}
+    >
+      <Stack spacing={2} divider={<Divider flexItem />}>
+        <Typography variant="h6">Coordinated observing campaigns</Typography>
+        {data.map((campaign) => (
+          <CampaignCardContent
+            key={campaign.id}
+            campaign={campaign}
+            onMutated={refetch}
+          />
         ))}
       </Stack>
     </Paper>
