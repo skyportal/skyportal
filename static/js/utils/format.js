@@ -91,3 +91,21 @@ export const statusMessageSummary = (message) => {
     ? `${lines[0]} ${last}`
     : last;
 };
+
+/**
+ * Return a duration in seconds as its largest fitting unit.
+ *
+ * Examples:
+ *  formatDuration(32) => "32 s"
+ *  formatDuration(5400) => "1.5 h"
+ */
+export const formatDuration = (seconds) => {
+  if (seconds == null) return "";
+  const [size, unit] = [
+    [86400, "d"],
+    [3600, "h"],
+    [60, "min"],
+  ].find(([unitSize]) => seconds >= unitSize) ?? [1, "s"];
+  const value = seconds / size;
+  return `${value < 10 && size > 1 ? Number(value.toFixed(1)) : Math.round(value)} ${unit}`;
+};

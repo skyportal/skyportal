@@ -355,9 +355,9 @@ def run_m4opt(
         table = largest_feasible_schedule(logged_attempt, requested_fields)
         if table is None:
             raise M4OPTError(
-                "M4OPT could not observe even one field between "
-                f"{start_time.iso} and {end_time.iso}. The localization is "
-                "likely outside the field of regard for the whole window."
+                "M4OPT could not observe even one field: the localization is "
+                "likely outside the field of regard for the whole window, "
+                f"{start_time.iso} to {end_time.iso}."
             )
         return table
 

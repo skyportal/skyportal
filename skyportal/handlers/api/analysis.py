@@ -1464,6 +1464,7 @@ ANALYSIS_SORT_COLUMNS = {
     "created_at": ObjAnalysis.created_at,
     "status": ObjAnalysis.status,
     "obj_id": ObjAnalysis.obj_id,
+    "duration": ObjAnalysis.duration,
 }
 
 
@@ -1776,18 +1777,32 @@ class AnalysisHandler(BaseHandler):
                     matched = stmt.subquery()
                     rows = await session.execute(
                         sa.select(
-                            matched.c.status, matched.c.status_message, func.count()
+                            matched.c.status,
+                            matched.c.status_message,
+                            func.count(),
+                            func.max(matched.c.duration),
                         ).group_by(matched.c.status, matched.c.status_message)
                     )
                     counts = {}
-                    for status, message, count in rows:
+                    for status, message, count, slowest in rows:
                         key = (status, status_message_summary(message))
-                        counts[key] = counts.get(key, 0) + count
+                        total, longest = counts.get(key, (0, None))
+                        counts[key] = (
+                            total + count,
+                            max(filter(None, (longest, slowest)), default=None),
+                        )
                     return self.success(
                         data={
                             "statusCounts": [
-                                {"status": status, "message": message, "count": count}
-                                for (status, message), count in counts.items()
+                                {
+                                    "status": status,
+                                    "message": message,
+                                    "count": count,
+                                    "slowest": slowest,
+                                }
+                                for (status, message), (count, slowest) in (
+                                    counts.items()
+                                )
                             ]
                         }
                     )
@@ -1827,11 +1842,11 @@ class AnalysisHandler(BaseHandler):
                         sa.select(func.count()).select_from(stmt.subquery())
                     )
                     column = ANALYSIS_SORT_COLUMNS[query.sortBy]
+                    order = column.asc() if query.sortOrder == "asc" else column.desc()
+                    if query.sortBy == "duration":
+                        order = order.nulls_last()
                     stmt = (
-                        stmt.order_by(
-                            column.asc() if query.sortOrder == "asc" else column.desc(),
-                            ObjAnalysis.id.desc(),
-                        )
+                        stmt.order_by(order, ObjAnalysis.id.desc())
                         .limit(n_per_page)
                         .offset((page_number - 1) * n_per_page)
                     )
@@ -1923,6 +1938,7 @@ class AnalysisHandler(BaseHandler):
                             "status_message": a.status_message,
                             "created_at": a.created_at,
                             "last_activity": a.last_activity,
+                            "duration": a.duration,
                             "analysis_service_id": a.analysis_service_id,
                         }
 

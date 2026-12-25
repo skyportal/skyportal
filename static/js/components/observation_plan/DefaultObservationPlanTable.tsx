@@ -24,6 +24,7 @@ interface DefaultObservationPlanTableProps {
   telescopes: any[];
   default_observation_plans: any[];
   managePermission?: boolean;
+  loading?: boolean;
 }
 
 const DefaultObservationPlanTable = ({
@@ -31,6 +32,7 @@ const DefaultObservationPlanTable = ({
   telescopes,
   default_observation_plans,
   managePermission = false,
+  loading = false,
 }: DefaultObservationPlanTableProps) => {
   const dispatch = useAppDispatch();
   const [deleteDefaultObservationPlanMutation] =
@@ -166,6 +168,7 @@ const DefaultObservationPlanTable = ({
         height={FULL_PAGE_HEIGHT_WITH_TABS}
         rows={default_observation_plans || []}
         columns={columns}
+        loading={loading}
         getRowId={(row: any) => row.id}
         getRowHeight={() => "auto"}
         pageSizeOptions={[25, 50, 100, { value: -1, label: "All" }]}

@@ -17,6 +17,7 @@ import {
   TimeWindowControl,
   windowMs,
 } from "../StatusSummary";
+import { durationColumn } from "../followup_request/columns";
 import DefaultAnalysesTable from "./DefaultAnalysesTable";
 import { useGetAnalysesQuery } from "../../ducks/source";
 import { statusMessageSummary } from "../../utils/format";
@@ -56,6 +57,7 @@ interface StatusCount {
   status: string;
   message: string;
   count: number;
+  slowest: number | null;
 }
 
 interface AnalysisHealthProps {
@@ -134,6 +136,7 @@ const AnalysisHealth = ({
           selected={status}
           onSelect={onStatusChange}
           failed={["failure", "timed_out"]}
+          slowest={Math.max(0, ...statusCounts.map((row) => row.slowest ?? 0))}
           emptyLabel="No analyses in this window."
           breakdown={
             DETAILED_STATUSES.includes(status) || breakdown.length > 1
@@ -274,6 +277,7 @@ const AnalysisRequestList = () => {
       valueFormatter: (value: string) =>
         dayjs.utc(value).format("YYYY-MM-DD HH:mm"),
     },
+    durationColumn,
     {
       field: "link",
       headerName: " ",
