@@ -384,6 +384,9 @@ def test_group_candidates_tab(page, user, public_group, public_candidate):
     page.goto(f"/become_user/{user.id}")
     page.goto(f"/group/{public_group.id}")
     expect(page.get_by_role("heading", name=public_group.name).first).to_be_visible()
+    expect(page.get_by_test_id("valency-group-report-button")).to_have_text(
+        "Group Report"
+    )
 
     candidates_tab = page.get_by_test_id("groupCandidatesTab")
     expect(candidates_tab).to_be_visible()

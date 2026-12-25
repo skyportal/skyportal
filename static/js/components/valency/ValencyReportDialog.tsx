@@ -245,8 +245,7 @@ const ValencyReportDialog = ({
   };
 
   const buttonLabel =
-    label ??
-    (scope === "gcn" ? "Draft GCN Circular / Report" : "Valency Sample Digest");
+    label ?? (scope === "gcn" ? "Draft GCN Circular / Report" : "Group Report");
 
   return (
     <>
@@ -267,7 +266,7 @@ const ValencyReportDialog = ({
         <DialogTitle>
           {scope === "gcn"
             ? `Multi-Messenger Publication Report — ${resourceId}`
-            : `Valency Sample Digest — ${String(statusData?.group_name ?? `Group ${resourceId}`)}`}
+            : `Group Report — ${String(statusData?.group_name ?? `Group ${resourceId}`)}`}
         </DialogTitle>
         <DialogContent dividers>
           <Tabs value={tab} onChange={(_e, v) => setTab(v)} sx={{ mb: 2 }}>
@@ -287,7 +286,7 @@ const ValencyReportDialog = ({
               <Typography variant="body2" color="text.secondary">
                 {scope === "gcn"
                   ? "Drafts a multi-messenger follow-up report (GCN Circular, Astronomer's Telegram (ATel), or Valency Hub note) summarizing localizations, executed follow-up coverage, prior GCN circulars/extractions, and vetted optical candidates."
-                  : "Drafts a public sample digest summarizing population demographics, individual catalog entries, and a comparative multi-object light-curve grid."}
+                  : "Drafts a group report summarizing population demographics, individual catalog entries, and a comparative multi-object light-curve grid."}
               </Typography>
 
               <Box sx={{ display: "flex", flexWrap: "wrap", gap: 1 }}>
@@ -471,7 +470,7 @@ const ValencyReportDialog = ({
                   {isRunning ? (
                     <CircularProgress size={18} color="inherit" />
                   ) : (
-                    "Generate Valency Draft"
+                    "Generate Draft"
                   )}
                 </Button>
               </Box>
@@ -655,7 +654,7 @@ const ValencyReportDialog = ({
                   endIcon={<DownloadIcon />}
                   onClick={() => runAction("export", true)}
                 >
-                  Download Valency Bundle (.zip)
+                  Download Report Bundle (.zip)
                 </Button>
                 <Button
                   secondary
