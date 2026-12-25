@@ -1332,3 +1332,98 @@ def test_neutrino_plan_input_and_icecube_notice_parsing():
         "json",
         json.dumps({**notice_261223a, "alert_type": "retraction"}),
     )["retracted"]
+
+
+def test_default_observation_plan_copy_and_adopt_request_rules():
+    from types import SimpleNamespace
+
+    from skyportal.utils.campaign import _parse_naive_iso
+    from skyportal.utils.campaign_rules import (
+        CampaignDecision,
+        CampaignPlanFromDefaultInput,
+        CampaignPlanInput,
+        default_observation_plan_to_campaign_plan_payload,
+        slugify_campaign_key,
+    )
+
+    assert slugify_campaign_key("ZTF IR1 BNS/NSBH Search!") == "ztf-ir1-bns-nsbh-search"
+    assert slugify_campaign_key("!!!") == "default"
+
+    default_gw = SimpleNamespace(
+        id=42,
+        allocation_id=7,
+        default_plan_name="ZTF IR1 BNS Partnership",
+        auto_send=True,
+        payload={
+            "filters": "ztfg,ztfr",
+            "exposure_time": 300,
+            "schedule_type": "greedy_slew",
+            "schedule_strategy": "tiling",
+            "filter_strategy": "block",
+            "queue_name": "stale-queue",
+            "start_date": "2026-01-01 00:00:00",
+            "end_date": "2026-01-02 00:00:00",
+            "default": 42,
+        },
+        filters={
+            "gcn_tags": ["BNS"],
+            "gcn_properties": ["HasNS:0.5:ge", "HasRemnant:0.1:ge", "FAR:3.858e-7:le"],
+            "localization_properties": ["area_90:1000:le", "distmean:400:le"],
+        },
+    )
+
+    raw_gw = default_observation_plan_to_campaign_plan_payload(default_gw, group_id=3)
+    plan_gw = CampaignPlanInput.model_validate(raw_gw)
+    assert plan_gw.group_id == 3
+    assert plan_gw.plan_key == "ztf-ir1-bns-partnership"
+    assert plan_gw.trigger_type == "gw"
+    assert plan_gw.mode == "rehearsal"
+    assert plan_gw.dry_run is True
+    assert plan_gw.criteria.min_has_ns == pytest.approx(0.5)
+    assert plan_gw.criteria.min_has_remnant == pytest.approx(0.1)
+    assert plan_gw.criteria.max_far_hz == pytest.approx(3.858e-7)
+    assert plan_gw.criteria.max_area_deg2 == pytest.approx(1000.0)
+    assert plan_gw.criteria.max_distance_mpc == pytest.approx(400.0)
+    assert len(plan_gw.steps) == 1
+    step = plan_gw.steps[0]
+    assert step.allocation_id == 7
+    assert step.auto_send is True
+    assert "queue_name" not in step.payload
+    assert "start_date" not in step.payload
+    assert "end_date" not in step.payload
+    assert "default" not in step.payload
+    assert step.payload["filters"] == "ztfg,ztfr"
+
+    # IceCube default filters auto-infer neutrino trigger type
+    default_nu = SimpleNamespace(
+        id=43,
+        allocation_id=9,
+        default_plan_name="ZTF IceCube Gold",
+        auto_send=False,
+        payload={"filters": "ztfg,ztfr", "exposure_time": 300},
+        filters={"notice_types": ["ICECUBE_ASTROTRACK_GOLD"]},
+    )
+    plan_nu = CampaignPlanInput.model_validate(
+        default_observation_plan_to_campaign_plan_payload(default_nu, group_id=3)
+    )
+    assert plan_nu.trigger_type == "neutrino"
+    assert plan_nu.criteria.alert_streams == ["ICECUBE_ASTROTRACK_GOLD"]
+    assert plan_nu.steps[0].start_minute == 0
+
+    # Input validation for API payloads
+    from_default_in = CampaignPlanFromDefaultInput(
+        default_observation_plan_id=42, mode="rehearsal"
+    )
+    assert from_default_in.default_observation_plan_id == 42
+
+    adopt_obs = CampaignDecision(action="adopt_request", step="ztf_n0", request_id=99)
+    assert adopt_obs.request_id == 99
+    adopt_fup = CampaignDecision(
+        action="adopt_request", step="soar_spec", followup_request_id=101
+    )
+    assert adopt_fup.followup_request_id == 101
+
+    # Naive ISO parsing handles trailing Z and offsets cleanly for adopted plans
+    assert _parse_naive_iso("2026-07-08T17:17:42Z") == datetime(2026, 7, 8, 17, 17, 42)
+    assert _parse_naive_iso("2026-07-08 17:17:42") == datetime(2026, 7, 8, 17, 17, 42)
+    assert _parse_naive_iso(None) is None

@@ -3,7 +3,9 @@ import { useState } from "react";
 import Alert from "@mui/material/Alert";
 import Chip from "@mui/material/Chip";
 import Link from "@mui/material/Link";
+import MenuItem from "@mui/material/MenuItem";
 import Stack from "@mui/material/Stack";
+import TextField from "@mui/material/TextField";
 import Typography from "@mui/material/Typography";
 
 import {
@@ -40,6 +42,9 @@ const Campaigns = ({ eventId }: { eventId: number }) => {
   const [updateSubscription] = useUpdateCampaignPlanSubscriptionMutation();
   const [deleteSubscription] = useDeleteCampaignPlanSubscriptionMutation();
   const [selectedStep, setSelectedStep] = useState<Record<number, string>>({});
+  const [selectedAdoptRequest, setSelectedAdoptRequest] = useState<
+    Record<string, number>
+  >({});
 
   const updateNotifyPreference = async (
     planId: number,
@@ -71,6 +76,8 @@ const Campaigns = ({ eventId }: { eventId: number }) => {
     options?: {
       dryRun?: boolean;
       step?: string;
+      requestId?: number;
+      followupRequestId?: number;
       outcome?: "observed" | "failed";
       qualityStatus?: QualityStatus;
     },
@@ -99,6 +106,10 @@ const Campaigns = ({ eventId }: { eventId: number }) => {
       campaignId,
       action,
       ...(options?.step ? { step: options.step } : {}),
+      ...(options?.requestId != null ? { request_id: options.requestId } : {}),
+      ...(options?.followupRequestId != null
+        ? { followup_request_id: options.followupRequestId }
+        : {}),
       ...(options?.outcome ? { outcome: options.outcome } : {}),
       ...(options?.qualityStatus
         ? { quality_status: options.qualityStatus }
@@ -225,6 +236,14 @@ const Campaigns = ({ eventId }: { eventId: number }) => {
                     {step.followup_request_id &&
                       ` · Request ${step.followup_request_id}`}
                   </Typography>
+                  {step.context?.adopted_request && (
+                    <Chip
+                      size="small"
+                      variant="outlined"
+                      color="info"
+                      label="Adopted"
+                    />
+                  )}
                   {step.quality_state && (
                     <Chip
                       size="small"
@@ -253,6 +272,69 @@ const Campaigns = ({ eventId }: { eventId: number }) => {
                 {step.message && (
                   <Typography variant="caption">{step.message}</Typography>
                 )}
+                {campaign.can_manage &&
+                  !campaign.stopped_at &&
+                  ["pending", "active"].includes(campaign.state) &&
+                  step.request_kind === "observation_plan" &&
+                  !step.request_id &&
+                  ["waiting", "awaiting_approval"].includes(step.state) &&
+                  (() => {
+                    const adoptable = (
+                      campaign.adoptable_observation_plans ?? []
+                    ).filter(
+                      (req) =>
+                        step.instrument_id == null ||
+                        req.instrument_id === step.instrument_id,
+                    );
+                    if (!adoptable.length) return null;
+                    const selectKey = `${campaign.id}:${step.key}`;
+                    const chosenId =
+                      selectedAdoptRequest[selectKey] ?? adoptable[0]?.id;
+                    return (
+                      <Stack
+                        direction="row"
+                        spacing={1}
+                        sx={{ alignItems: "center", flexWrap: "wrap", pt: 0.5 }}
+                      >
+                        <TextField
+                          select
+                          size="small"
+                          label="Adopt existing observation plan"
+                          value={chosenId ?? ""}
+                          onChange={(e) =>
+                            setSelectedAdoptRequest((prev) => ({
+                              ...prev,
+                              [selectKey]: Number(e.target.value),
+                            }))
+                          }
+                          sx={{ minWidth: 260 }}
+                        >
+                          {adoptable.map((req) => (
+                            <MenuItem key={req.id} value={req.id}>
+                              #{req.id} · {req.instrument_name || "Plan"}
+                              {req.queue_name
+                                ? ` (${req.queue_name})`
+                                : ""} · {req.status}
+                            </MenuItem>
+                          ))}
+                        </TextField>
+                        <Button
+                          size="small"
+                          disabled={isLoading || chosenId == null}
+                          onClick={() => {
+                            if (chosenId != null) {
+                              submitDecision(campaign.id, "adopt_request", {
+                                step: step.key,
+                                requestId: chosenId,
+                              });
+                            }
+                          }}
+                        >
+                          Adopt plan
+                        </Button>
+                      </Stack>
+                    );
+                  })()}
                 {campaign.can_manage &&
                   campaign.state === "active" &&
                   !campaign.stopped_at &&

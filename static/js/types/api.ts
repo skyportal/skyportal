@@ -866,10 +866,10 @@ export interface paths {
                     status?: string | null;
                     /** @description Keep analyses whose summarized status message is this reason, or starts with it followed by ": ". */
                     statusReason?: string | null;
-                    /** @description Return the number of matching analyses for each status and summarized status message, with their longest duration in seconds, instead of the analyses. */
+                    /** @description Return the number of matching analyses for each status and summarized status message, instead of the analyses. */
                     statusCounts?: boolean;
                     /** @description Field to sort paginated results by. Defaults to created_at. */
-                    sortBy?: "created_at" | "status" | "obj_id" | "duration";
+                    sortBy?: "created_at" | "status" | "obj_id";
                     /** @description Sort order of paginated results. Defaults to desc. */
                     sortOrder?: "asc" | "desc";
                     /** @description Page number for paginated query results. Defaults to 1. */
@@ -1141,10 +1141,10 @@ export interface paths {
                     status?: string | null;
                     /** @description Keep analyses whose summarized status message is this reason, or starts with it followed by ": ". */
                     statusReason?: string | null;
-                    /** @description Return the number of matching analyses for each status and summarized status message, with their longest duration in seconds, instead of the analyses. */
+                    /** @description Return the number of matching analyses for each status and summarized status message, instead of the analyses. */
                     statusCounts?: boolean;
                     /** @description Field to sort paginated results by. Defaults to created_at. */
-                    sortBy?: "created_at" | "status" | "obj_id" | "duration";
+                    sortBy?: "created_at" | "status" | "obj_id";
                     /** @description Sort order of paginated results. Defaults to desc. */
                     sortOrder?: "asc" | "desc";
                     /** @description Page number for paginated query results. Defaults to 1. */
@@ -6147,14 +6147,14 @@ export interface paths {
                     status?: string | null;
                     /** @description Purpose of the follow-up request to filter on (classification or follow-up). */
                     purpose?: "classification" | "follow-up" | null;
-                    /** @description Keep requests whose status is this reason, or starts with it followed by ": " (e.g. "rejected" matches "rejected: invalid token"), ignoring a leading "failed: ". */
+                    /** @description Keep requests whose status is this reason, or starts with it followed by ": " (e.g. "rejected" matches "rejected: invalid token"). */
                     statusReason?: string | null;
-                    /** @description Return the number of matching requests for each status, with the status's category and longest duration in seconds, instead of the requests. */
+                    /** @description Return the number of matching requests for each status, with the status's category, instead of the requests. */
                     statusCounts?: boolean;
                     /** @description Boolean indicating whether to include associated thumbnails. Defaults to True. */
                     includeObjThumbnails?: boolean;
                     /** @description Field to sort by. Defaults to created_at. */
-                    sortBy?: "created_at" | "modified" | "status" | "obj" | "duration";
+                    sortBy?: "created_at" | "modified" | "status" | "obj";
                     /** @description Sort order. Defaults to asc. */
                     sortOrder?: "asc" | "desc";
                     /** @description Page number for paginated query results. Defaults to 1. */
@@ -8375,6 +8375,49 @@ export interface paths {
             };
             responses: {
                 /** @description Saved plan version */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/campaign_plans/{group_id}/from_default": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Create a coordinated campaign plan by copying an existing default observation plan
+         * @description <b>Permission(s) required:</b> <em>Manage observation plans (or System admin)</em><br><br>
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    group_id: number;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["CampaignPlanFromDefaultInput"];
+                };
+            };
+            responses: {
+                /** @description Saved campaign plan version copied from the default observation plan */
                 200: {
                     headers: {
                         [name: string]: unknown;
@@ -15471,16 +15514,8 @@ export interface paths {
                     startDate?: string | null;
                     /** @description Arrow-parseable date string (e.g. 2020-01-01). If provided, filter by created_at <= endDate */
                     endDate?: string | null;
-                    /** @description Status category to filter by (complete, submitted, pending, failed, deleted or other), or any other string to match the status against. */
+                    /** @description String to match status of request against */
                     status?: string | null;
-                    /** @description Keep requests whose status is this reason, or starts with it followed by ": ", ignoring a leading "failed: ". */
-                    statusReason?: string | null;
-                    /** @description Return the number of matching requests for each status, with the status's category and longest duration in seconds, instead of the requests. */
-                    statusCounts?: boolean;
-                    /** @description Field to sort by. Defaults to created_at. */
-                    sortBy?: "created_at" | "status" | "duration";
-                    /** @description Sort order. Defaults to desc. */
-                    sortOrder?: "asc" | "desc";
                     /** @description Number of observation plan requests to return per paginated request. Defaults to 100. Can be no larger than 1000. */
                     numPerPage?: number;
                     /** @description Page number for paginated query results. Defaults to 1 */
@@ -53550,6 +53585,70 @@ export interface components {
             /** Steps */
             steps?: components["schemas"]["CampaignStepInput"][];
         };
+        /** CampaignPlanFromDefaultInput */
+        CampaignPlanFromDefaultInput: {
+            /** Default Observation Plan Id */
+            default_observation_plan_id: number;
+            /**
+             * Plan Key
+             * @default null
+             */
+            plan_key: string | null;
+            /**
+             * Trigger Type
+             * @default null
+             * @enum {string|null}
+             */
+            trigger_type: "gw" | "neutrino" | null;
+            /**
+             * Mode
+             * @default rehearsal
+             * @enum {string}
+             */
+            mode: "production" | "rehearsal";
+            /**
+             * Dry Run
+             * @default null
+             */
+            dry_run: boolean | null;
+            /**
+             * Enabled
+             * @default true
+             */
+            enabled: boolean;
+            /**
+             * Phase
+             * @default search
+             */
+            phase: string;
+            /**
+             * Start Minute
+             * @default null
+             */
+            start_minute: number | null;
+            /**
+             * End Minute
+             * @default null
+             */
+            end_minute: number | null;
+            /**
+             * Step Key
+             * @default null
+             */
+            step_key: string | null;
+            /**
+             * Auto Send
+             * @default null
+             */
+            auto_send: boolean | null;
+            /**
+             * Criteria
+             * @default null
+             */
+            criteria: {
+                [key: string]: unknown;
+            } | null;
+        };
         /** CampaignPlanSubscriptionInput */
         CampaignPlanSubscriptionInput: {
             /**
@@ -53565,12 +53664,22 @@ export interface components {
              * Action
              * @enum {string}
              */
-            action: "approve" | "stop" | "confirm_execution" | "simulate_execution" | "approve_step" | "reject_step" | "send_step" | "record_quality" | "publish" | "unpublish";
+            action: "approve" | "stop" | "confirm_execution" | "simulate_execution" | "approve_step" | "reject_step" | "send_step" | "adopt_request" | "record_quality" | "publish" | "unpublish";
             /**
              * Step
              * @default null
              */
             step: string | null;
+            /**
+             * Request Id
+             * @default null
+             */
+            request_id: number | null;
+            /**
+             * Followup Request Id
+             * @default null
+             */
+            followup_request_id: number | null;
             /** Observation Ids */
             observation_ids?: number[];
             /**

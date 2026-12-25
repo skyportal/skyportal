@@ -61,6 +61,7 @@ from .campaign import (
     CampaignDataProductHandler,
     CampaignDecisionHandler,
     CampaignHandler,
+    CampaignPlanFromDefaultHandler,
     CampaignPlanHandler,
     CampaignPlanSubscriptionHandler,
     CampaignPlanSubscriptionListHandler,
