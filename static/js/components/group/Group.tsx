@@ -1,5 +1,5 @@
-import { useState } from "react";
-import { Link, useNavigate, useParams } from "react-router-dom";
+import { Suspense, lazy, useState } from "react";
+import { useNavigate, useParams } from "react-router-dom";
 import useTabParam from "../../hooks/useTabParam";
 
 import Box from "@mui/material/Box";
@@ -26,7 +26,7 @@ import GroupSources from "./GroupSources";
 import GroupAnomalyQueues from "./GroupAnomalyQueues";
 import GroupSettingsForm from "./GroupSettingsForm";
 import GroupSyncLinks from "./GroupSyncLinks";
-import ValencyReportDialog from "../valency/ValencyReportDialog";
+import ReportDialog from "../sharing_service/ReportDialog";
 
 import { useGetProfileQuery } from "../../ducks/profile";
 import { useGetGroupQuery } from "../../ducks/group";
@@ -37,6 +37,8 @@ import {
 } from "../../ducks/groups";
 import { useGetStreamsQuery } from "../../ducks/streams";
 import { useGetConfigQuery } from "../../ducks/config";
+
+const CandidateList = lazy(() => import("../candidate/CandidateList"));
 
 const Group = () => {
   const [deleteGroup, { isLoading: isDeleting, isSuccess: isDeleted }] =
@@ -76,10 +78,17 @@ const Group = () => {
     canManage &&
     (!group?.auto_accept_requests ||
       admissionRequests?.some((r: any) => r.status === "pending"));
+  const groupUsers: any[] = group?.["users"] ?? [];
+  const membership =
+    currentUser != null
+      ? groupUsers.find((u) => u.id === currentUser.id)
+      : undefined;
+  const canScan = membership != null && !group?.["single_user_group"];
   const tabNames = [
     "members",
     ...(showAdmissions ? ["admissions"] : []),
     "sources",
+    ...(canScan ? ["candidates"] : []),
     "filters",
     ...(canSync ? ["sync_links"] : []),
     ...(canManage ? ["settings"] : []),
@@ -99,9 +108,6 @@ const Group = () => {
     if (!error) navigate("/groups");
   };
 
-  const groupUsers: any[] = group["users"] ?? [];
-  const membership = groupUsers.find((u) => u.id === currentUser.id);
-  const canScan = membership != null && !group["single_user_group"];
   const canLeave = canScan && group["name"] !== config?.["publicGroupName"];
   const isLastAdmin =
     membership?.admin && groupUsers.filter((u) => u.admin).length === 1;
@@ -173,21 +179,7 @@ const Group = () => {
         {(canScan || canManage) && (
           <Box sx={{ display: "flex", alignItems: "center", gap: 0.5, mr: 1 }}>
             {canScan && (
-              <>
-                <Button
-                  primary
-                  size="small"
-                  component={Link}
-                  to={`/candidates?groupIDs=${groupID}`}
-                  data-testid="scanGroupCandidatesButton"
-                >
-                  Candidates
-                </Button>
-                <ValencyReportDialog
-                  scope="group"
-                  resourceId={String(groupID)}
-                />
-              </>
+              <ReportDialog scope="group" resourceId={String(groupID)} />
             )}
             {canShareData && (
               <GroupShareData groupID={groupID} groupName={group["name"]} />
@@ -224,6 +216,7 @@ const Group = () => {
         <Tab label="Members" data-testid="tour-group-members" />
         {showAdmissions && <Tab label="Admissions" />}
         <Tab label="Sources" />
+        {canScan && <Tab label="Candidates" data-testid="groupCandidatesTab" />}
         <Tab label="Streams and filters" data-testid="tour-group-filters" />
         {canSync && <Tab label="Sync with other groups" />}
         {canManage && <Tab label="Settings" />}
@@ -239,6 +232,13 @@ const Group = () => {
       {/* key: remounts on group -> group navigation to reset queries and table state */}
       {tabName === "sources" && (
         <GroupSources key={id} route={{ id: id as string }} />
+      )}
+      {tabName === "candidates" && canScan && (
+        <Box sx={{ p: 1.5 }}>
+          <Suspense fallback={<Spinner />}>
+            <CandidateList key={groupID} defaultGroupIDs={[groupID]} embedded />
+          </Suspense>
+        </Box>
       )}
       {tabName === "filters" && (
         <GroupFiltersStreams

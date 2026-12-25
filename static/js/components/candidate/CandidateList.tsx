@@ -696,7 +696,15 @@ const Candidate = ({
   );
 };
 
-const CandidateList = () => {
+interface CandidateListProps {
+  defaultGroupIDs?: number[] | undefined;
+  embedded?: boolean | undefined;
+}
+
+const CandidateList = ({
+  defaultGroupIDs,
+  embedded = false,
+}: CandidateListProps = {}) => {
   const dispatch = useAppDispatch();
   const [scanMode, setScanMode] = useState<ScanView>("objects");
   const [filterGroups, setFilterGroups] = useState<Group[]>([]);
@@ -740,8 +748,10 @@ const CandidateList = () => {
     skip: candidateIds.length === 0 || scanMode === "moving",
   });
 
+  const hasDefaultGroups = Boolean(defaultGroupIDs?.length);
+
   useEffect(() => {
-    if (!defaultScanningProfile?.sortingOrder) return;
+    if (hasDefaultGroups || !defaultScanningProfile?.sortingOrder) return;
     dispatch(
       setCandidatesAnnotationSortOptions({
         origin: defaultScanningProfile.sortingOrigin,
@@ -749,7 +759,7 @@ const CandidateList = () => {
         order: defaultScanningProfile.sortingOrder,
       }),
     );
-  }, [dispatch, defaultScanningProfile]);
+  }, [dispatch, hasDefaultGroups, defaultScanningProfile]);
 
   useEffect(() => {
     dispatch(photometryMinimalApi.util.invalidateTags(["Photometry"]));
@@ -787,21 +797,54 @@ const CandidateList = () => {
     });
   };
 
+  const fullPageParams = new URLSearchParams();
+  const activeGroupIDs = searchParams?.["groupIDs"]?.length
+    ? searchParams["groupIDs"]
+    : filterGroups.length > 0
+      ? filterGroups.map((g) => g.id)
+      : defaultGroupIDs;
+  if (activeGroupIDs?.length) {
+    fullPageParams.set("groupIDs", activeGroupIDs.join(","));
+  }
+  if (searchParams?.["filterIDs"]?.length) {
+    fullPageParams.set("filterIDs", searchParams["filterIDs"].join(","));
+  }
+  const fullPageQuery = fullPageParams.toString();
+  const fullPageUrl = fullPageQuery
+    ? `/candidates?${fullPageQuery}`
+    : "/candidates";
+
   return (
-    <Box data-testid="tour-candidates-page">
+    <Box data-testid={embedded ? undefined : "tour-candidates-page"}>
       <Box
         sx={{
           display: "flex",
           flexWrap: "wrap",
           alignItems: "center",
           gap: 2,
-          mb: 1.5,
+          mb: embedded ? 1 : 1.5,
         }}
       >
-        <Typography variant="h5" sx={{ fontWeight: "bold" }}>
-          Scan candidates
-        </Typography>
-        <Box sx={{ ml: "auto", display: "flex", gap: 1 }}>
+        {!embedded && (
+          <Typography variant="h5" sx={{ fontWeight: "bold" }}>
+            Scan candidates
+          </Typography>
+        )}
+        <Box sx={{ ml: "auto", display: "flex", flexWrap: "wrap", gap: 1 }}>
+          {embedded && (
+            <Tooltip title="Open in full Candidates page">
+              <Button
+                secondary
+                size="small"
+                component={Link}
+                to={fullPageUrl}
+                endIcon={<OpenInNewIcon />}
+                data-testid="scanGroupCandidatesButton"
+              >
+                Open full page
+              </Button>
+            </Tooltip>
+          )}
           <Tooltip title="Generate a report of saved candidates">
             <Button
               secondary
@@ -827,12 +870,13 @@ const CandidateList = () => {
           setDialogOpen={setReportDialogOpen}
         />
       </Box>
-      <Box data-testid="tour-candidates-filter">
+      <Box data-testid={embedded ? undefined : "tour-candidates-filter"}>
         <FilterCandidateList
           setFilterGroups={setFilterGroups}
           numPerPage={numPerPage}
           setSearchParams={setSearchParams}
           setScanView={changeScanMode}
+          defaultGroupIDs={defaultGroupIDs}
         />
         {searchParams ? (
           <Box ref={resultsRef} sx={{ mt: 1.5, scrollMarginTop: appBarHeight }}>
