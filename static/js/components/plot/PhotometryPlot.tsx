@@ -2665,6 +2665,10 @@ const PhotometryPlot = ({
     : [];
 
   const hasAnyTimeSeries = hasOpticalPhotometry || xrayDatasets.length > 0;
+  const showModelFits =
+    tabIndex === 0 &&
+    (!guided || showGuidedControls) &&
+    (effectiveModelFits.length > 0 || !isReadOnly);
   const needsOpticalForTab =
     !hasOpticalPhotometry && (tabIndex === 2 || isSedTab || isSolarSystemTab);
   const opticalReady = Boolean(
@@ -3041,7 +3045,54 @@ const PhotometryPlot = ({
           style={{ width: "100%", height: "100%" }}
         />
       </div>
-      {tabIndex === 0 && (effectiveModelFits.length > 0 || !isReadOnly) && (
+      {!needsOpticalForTab && isLightCurveTab && guided && (
+        <Box
+          sx={(theme) => ({
+            ...softButtonsSx(theme),
+            display: "flex",
+            flexWrap: "wrap",
+            alignItems: "center",
+            gap: 1.5,
+            px: 2,
+            pt: 1,
+          })}
+        >
+          {tabIndex === 2 && !showGuidedControls && (
+            <Box
+              className={classes.controlRow}
+              sx={{ flex: "1 1 16rem", flexWrap: "wrap" }}
+            >
+              <Typography className={classes.controlLabel}>Period</Typography>
+              <Slider
+                size="small"
+                aria-label="Period"
+                value={Number(period)}
+                onChange={(_e, newValue) => setPeriod(newValue)}
+                valueLabelDisplay="auto"
+                step={0.1}
+                min={0.1}
+                max={365}
+                sx={{ flex: "1 1 10rem", mx: 1 }}
+              />
+              <Typography variant="body2" color="text.secondary">
+                {period} {periodUnit}
+              </Typography>
+            </Box>
+          )}
+          <Button
+            secondary
+            size="small"
+            endIcon={
+              showGuidedControls ? <ExpandLessIcon /> : <ExpandMoreIcon />
+            }
+            aria-expanded={showGuidedControls}
+            onClick={() => setShowGuidedControls(!showGuidedControls)}
+          >
+            Plot options
+          </Button>
+        </Box>
+      )}
+      {showModelFits && (
         <Box
           className={classes.controlRow}
           sx={(theme) => ({ ...softButtonsSx(theme), mx: 2, mt: 1 })}
@@ -3328,53 +3379,6 @@ const PhotometryPlot = ({
             ))}
           </Box>
         )}
-      {!needsOpticalForTab && isLightCurveTab && guided && (
-        <Box
-          sx={(theme) => ({
-            ...softButtonsSx(theme),
-            display: "flex",
-            flexWrap: "wrap",
-            alignItems: "center",
-            gap: 1.5,
-            px: 2,
-            pt: 1,
-          })}
-        >
-          {tabIndex === 2 && !showGuidedControls && (
-            <Box
-              className={classes.controlRow}
-              sx={{ flex: "1 1 16rem", flexWrap: "wrap" }}
-            >
-              <Typography className={classes.controlLabel}>Period</Typography>
-              <Slider
-                size="small"
-                aria-label="Period"
-                value={Number(period)}
-                onChange={(_e, newValue) => setPeriod(newValue)}
-                valueLabelDisplay="auto"
-                step={0.1}
-                min={0.1}
-                max={365}
-                sx={{ flex: "1 1 10rem", mx: 1 }}
-              />
-              <Typography variant="body2" color="text.secondary">
-                {period} {periodUnit}
-              </Typography>
-            </Box>
-          )}
-          <Button
-            secondary
-            size="small"
-            endIcon={
-              showGuidedControls ? <ExpandLessIcon /> : <ExpandMoreIcon />
-            }
-            aria-expanded={showGuidedControls}
-            onClick={() => setShowGuidedControls(!showGuidedControls)}
-          >
-            Plot options
-          </Button>
-        </Box>
-      )}
       {!needsOpticalForTab &&
         isLightCurveTab &&
         (!guided || showGuidedControls) && (
