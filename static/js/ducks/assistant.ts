@@ -37,6 +37,13 @@ export const isFilterProposal = (
 ): offer is AssistantProposal & AssistantOffer =>
   Array.isArray(offer.pipeline) || offer.lasair != null;
 
+export interface ArtifactProvenance {
+  trace_id: string;
+  status: string;
+  stale_reason?: string | null;
+  stale_at?: string | null;
+}
+
 export interface AssistantMessage {
   id: number;
   text: string;
@@ -46,6 +53,7 @@ export interface AssistantMessage {
   tool_calls?: AssistantToolCall[] | null;
   proposal?: AssistantOffer | null;
   model?: string | null;
+  provenance?: ArtifactProvenance | null;
 }
 
 export interface AssistantUsage {

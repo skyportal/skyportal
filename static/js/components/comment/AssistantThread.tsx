@@ -368,7 +368,10 @@ const AssistantThread = ({ channel, target }: AssistantThreadProps) => {
                   <ModelDot model={message.model} main={usage?.model} />
                 )}
               </Box>
-              <AssistantToolTrace calls={message.tool_calls ?? []} />
+              <AssistantToolTrace
+                calls={message.tool_calls ?? []}
+                provenance={message.provenance ?? null}
+              />
               <Box sx={markdownSx}>
                 <ReactMarkdown remarkPlugins={[remarkGfm]}>
                   {message.text}

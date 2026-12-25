@@ -25620,6 +25620,58 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/reasoning_ledger/{artifact_type}/{artifact_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Retrieve provenance trace for an agent-generated artifact
+         * @description Return the hash-chained reasoning steps, propagated access policy, and staleness status for an AssistantMessage, Comment, or CommentOnGCN, filtered by the caller's read permissions on that artifact. Pass format=prov for W3C PROV JSON-LD export.
+         */
+        get: {
+            parameters: {
+                query?: {
+                    /** @description Response format: 'json' (summary + steps) or 'prov' (W3C PROV JSON-LD). */
+                    format?: "json" | "prov";
+                };
+                header?: never;
+                path: {
+                    artifact_type: string;
+                    artifact_id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Success"];
+                    };
+                };
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/assistant_queries/{query_id}": {
         parameters: {
             query?: never;

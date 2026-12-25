@@ -73,6 +73,10 @@ from skyportal.utils.assistant_triage import (
     triage_facts,
 )
 from skyportal.utils.photometry import TOO_FEW_DETECTIONS
+from skyportal.utils.reasoning_ledger_db import (
+    enforce_triage_groups_sync,
+    record_artifact_link_sync,
+)
 
 _, cfg = load_env()
 log = make_log("assistant")
@@ -125,7 +129,7 @@ OUT_OF_TIME = (
 )
 
 
-def _rpc(token, method, params, timeout, tool_name=None):
+def _rpc(token, method, params, timeout, tool_name=None, trace_id=None):
     headers = {
         "Authorization": f"token {token}",
         "Content-Type": "application/json",
@@ -135,16 +139,19 @@ def _rpc(token, method, params, timeout, tool_name=None):
     }
     if tool_name is not None:
         headers["Mcp-Name"] = tool_name
+    meta = {
+        f"{META}protocolVersion": PROTOCOL_VERSION,
+        f"{META}clientCapabilities": {},
+    }
+    if trace_id is not None:
+        meta["skyportal/traceId"] = str(trace_id)
     body = {
         "jsonrpc": "2.0",
         "id": 1,
         "method": method,
         "params": {
             **params,
-            "_meta": {
-                f"{META}protocolVersion": PROTOCOL_VERSION,
-                f"{META}clientCapabilities": {},
-            },
+            "_meta": meta,
         },
     }
     urls = app_worker_urls("/mcp")
@@ -187,7 +194,14 @@ def list_tools(token, context_type=None, permissions=()):
 
 
 def call_tool(
-    token, name, arguments, offered, context_id=None, timeout=120, schema=None
+    token,
+    name,
+    arguments,
+    offered,
+    context_id=None,
+    timeout=120,
+    schema=None,
+    trace_id=None,
 ):
     """Run one tool, refusing any that was not offered.
 
@@ -201,7 +215,15 @@ def call_tool(
     if name in SOURCE_PROPOSAL_TOOLS:
         # Checked against what the person may run, then offered; never run here.
         services = json.loads(
-            call_tool(token, "list_analysis_services", {}, offered, context_id, timeout)
+            call_tool(
+                token,
+                "list_analysis_services",
+                {},
+                offered,
+                context_id,
+                timeout,
+                trace_id=trace_id,
+            )
         )
         service = check_analysis_request(arguments, services, schema)
         return offered_run(arguments, service)
@@ -211,6 +233,7 @@ def call_tool(
         {"name": name, "arguments": arguments},
         timeout,
         tool_name=name,
+        trace_id=trace_id,
     )
     text = "\n".join(
         block.get("text", "")
@@ -412,6 +435,7 @@ def answer(
     *,
     evidence_only=False,
     preferred_model=None,
+    trace_id=None,
 ):
     """The answer, the tools it took, what it offers and the model that wrote it."""
     tools = (
@@ -478,6 +502,7 @@ def answer(
                     context_id,
                     min(120, left),
                     parameters.get(name),
+                    trace_id=trace_id,
                 )
             except Exception as exc:
                 ok = False
@@ -553,7 +578,7 @@ def readable_by_groups(join, key, ids, group_ids):
 
 
 def answer_from_facts(
-    obj_id, analysis_id, token, group_ids=None, *, preferred_model=None
+    obj_id, analysis_id, token, group_ids=None, *, preferred_model=None, trace_id=None
 ):
     """A FLARE triage the model only interprets, or None when the analysis is not one.
 
@@ -564,7 +589,7 @@ def answer_from_facts(
 
     def read(name, **arguments):
         try:
-            result = call_tool(token, name, arguments, {name})
+            result = call_tool(token, name, arguments, {name}, trace_id=trace_id)
             value, ok = json.loads(result), True
         except Exception as exc:
             result, value, ok = f"tool {name} failed: {exc}", None, False
@@ -821,7 +846,9 @@ def _parse_urgency(answer):
     return is_urgent, (text[: match.start()] + text[match.end() :]).strip()
 
 
-def post_triage_comment(session, author_id, notify, context_type, context_id, answer):
+def post_triage_comment(
+    session, author_id, notify, context_type, context_id, answer, trace_id=None
+):
     """Post a triage comment with the visibility of the saved query."""
     if not isinstance(notify, dict):
         return
@@ -830,6 +857,15 @@ def post_triage_comment(session, author_id, notify, context_type, context_id, an
     if not (
         group_ids and context_type in {"source", "gcn_event"} and context_id and text
     ):
+        return
+    group_ids = enforce_triage_groups_sync(
+        session,
+        trace_id,
+        group_ids,
+        public_group_name=cfg.get("misc.public_group_name"),
+    )
+    if not group_ids:
+        log(f"triage comment blocked by reasoning ledger policy for trace {trace_id}")
         return
     author = session.scalar(sa.select(User).where(User.id == author_id))
     groups = [group for group in author.accessible_groups if group.id in group_ids]
@@ -842,8 +878,12 @@ def post_triage_comment(session, author_id, notify, context_type, context_id, an
         "bot": True,
         "origin": "skybot",
     }
+    created = None
+    artifact_type = None
     if context_type == "source":
-        session.add(Comment(obj_id=context_id, **fields))
+        created = Comment(obj_id=context_id, **fields)
+        artifact_type = "comment"
+        session.add(created)
     else:
         gcn_id = session.scalar(
             sa.select(GcnEvent.id).where(
@@ -851,7 +891,21 @@ def post_triage_comment(session, author_id, notify, context_type, context_id, an
             )
         )
         if gcn_id is not None:
-            session.add(CommentOnGCN(gcn_id=gcn_id, **fields))
+            created = CommentOnGCN(gcn_id=gcn_id, **fields)
+            artifact_type = "comment_on_gcn"
+            session.add(created)
+    if created is not None and trace_id:
+        session.flush()
+        record_artifact_link_sync(
+            session,
+            trace_id=trace_id,
+            user_id=author_id,
+            tool_name="post_triage_comment",
+            artifact_type=artifact_type,
+            artifact_id=created.id,
+            metadata={"context_type": context_type, "context_id": context_id},
+            public_group_name=cfg.get("misc.public_group_name"),
+        )
 
 
 def deliver_notifications(session, author_id, notify, context_type, context_id, answer):
@@ -1014,6 +1068,7 @@ def answer_message(message_id):
             analysis_id = None if task else triggering_analysis(session, message, user)
 
         # Answering takes minutes, so no connection is held while it runs.
+        trace_id = f"assistant-msg-{message_id}"
         trace, built, model = [], None, None
         failed = False
         try:
@@ -1025,6 +1080,7 @@ def answer_message(message_id):
                     token_id,
                     (notify or {}).get("comment_groups"),
                     preferred_model=preferred_model,
+                    trace_id=trace_id,
                 )
             if reply is None:
                 reply = answer(
@@ -1036,6 +1092,7 @@ def answer_message(message_id):
                     detail,
                     evidence_only=task,
                     preferred_model=preferred_model,
+                    trace_id=trace_id,
                 )
             text, trace, built, model = reply
             failed = not text or text == OUT_OF_TIME
@@ -1106,22 +1163,38 @@ def answer_message(message_id):
                                 )
                             ),
                         }
-                session.add(
-                    AssistantMessage(
-                        user_id=user_id,
-                        channel=asked.channel,
-                        text=text or "I could not find an answer to that.",
-                        system=True,
-                        tool_calls=trace or None,
-                        proposal=built,
-                        model=model,
-                    )
+                reply_msg = AssistantMessage(
+                    user_id=user_id,
+                    channel=asked.channel,
+                    text=text or "I could not find an answer to that.",
+                    system=True,
+                    tool_calls=trace or None,
+                    proposal=built,
+                    model=model,
+                )
+                session.add(reply_msg)
+                session.flush()
+                record_artifact_link_sync(
+                    session,
+                    trace_id=trace_id,
+                    user_id=user_id,
+                    tool_name="assistant_reply",
+                    artifact_type="assistant_message",
+                    artifact_id=reply_msg.id,
+                    metadata={"message_id": message_id, "model": model},
+                    public_group_name=cfg.get("misc.public_group_name"),
                 )
                 if notify and not failed:
                     # The bot comment is the durable record; a notification only
                     # fires when the triage flagged itself urgent, to avoid spam.
                     post_triage_comment(
-                        session, user_id, notify, context_type, context_id, text
+                        session,
+                        user_id,
+                        notify,
+                        context_type,
+                        context_id,
+                        text,
+                        trace_id=trace_id,
                     )
                     if is_urgent:
                         deliver_notifications(

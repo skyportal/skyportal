@@ -244,6 +244,7 @@ from skyportal.handlers.api import (
     PublicGroupHandler,
     PublicReleaseHandler,
     PublicSourcePageHandler,
+    ReasoningLedgerHandler,
     RecurringAPIHandler,
     ReminderHandler,
     RoleHandler,
@@ -902,6 +903,7 @@ skyportal_handlers = [
     (r"/api/assistant/conversations", AssistantConversationHandler),
     (r"/api/assistant/messages", AssistantMessageHandler),
     (r"/api/assistant/usage", AssistantUsageHandler),
+    (r"/api/reasoning_ledger/([a-z_]+)/([^/]+)", ReasoningLedgerHandler),
     (r"/api/assistant_queries(/[0-9]+)?", AssistantQueryHandler),
     (r"/api/assistant_queries/([0-9]+)/runs", AssistantQueryRunHandler),
     (
