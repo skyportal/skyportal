@@ -3215,96 +3215,142 @@ const PhotometryPlot = ({
             )}
           </Box>
           {tabIndex === 0 && (effectiveModelFits.length > 0 || !isReadOnly) && (
-            <Box
-              className={classes.controlRow}
-              sx={(theme) => ({ ...softButtonsSx(theme), flexWrap: "wrap" })}
-            >
+            <Box className={classes.controlRow} sx={softButtonsSx}>
               <Typography className={classes.controlLabel}>
                 Model fits
               </Typography>
-              {modelGroups.map((g) => {
-                const shown = shownModels.has(g.key);
-                const selected = selectedFitFor(g);
-                const multi = g.runs.length > 1;
-                return (
-                  <span
-                    key={g.key}
-                    style={{
-                      display: "inline-flex",
-                      alignItems: "center",
-                      gap: 1,
-                    }}
-                  >
-                    <Chip
-                      size="small"
-                      clickable
-                      variant={shown ? "filled" : "outlined"}
-                      color={shown ? "primary" : "default"}
-                      label={`${DASH_GLYPH[selected?.dash || "solid"]}  ${g.model}${
-                        multi ? ` · ${runShort(selected)}` : ""
-                      }`}
-                      onClick={() =>
-                        setShownModels((prev) => {
-                          const next = new Set(prev);
-                          if (next.has(g.key)) next.delete(g.key);
-                          else next.add(g.key);
-                          return next;
-                        })
-                      }
-                    />
-                    {multi && (
-                      <>
-                        <Tooltip title="Previous run">
-                          <IconButton
-                            size="small"
-                            style={{ padding: 0 }}
-                            onClick={() => cycleRun(g, -1)}
-                          >
-                            <ChevronLeftIcon fontSize="small" />
-                          </IconButton>
-                        </Tooltip>
-                        <Tooltip title={`Choose run (${g.runs.length})`}>
-                          <Typography
-                            variant="caption"
-                            onClick={(e) =>
-                              setRunMenu({
-                                anchor: e.currentTarget,
-                                key: g.key,
-                              })
-                            }
-                            style={{
-                              cursor: "pointer",
-                              userSelect: "none",
-                              minWidth: 30,
-                              textAlign: "center",
-                            }}
-                          >
-                            {runIndex(g) + 1}/{g.runs.length}
-                          </Typography>
-                        </Tooltip>
-                        <Tooltip title="Next run">
-                          <IconButton
-                            size="small"
-                            style={{ padding: 0 }}
-                            onClick={() => cycleRun(g, 1)}
-                          >
-                            <ChevronRightIcon fontSize="small" />
-                          </IconButton>
-                        </Tooltip>
-                      </>
-                    )}
-                    <Tooltip title="Posterior corner plot">
-                      <IconButton
-                        size="small"
-                        style={{ padding: 2 }}
-                        onClick={() => openCorner(selected as any, g.key)}
+              {modelGroups.length > 0 && (
+                <Select
+                  value={modelGroups
+                    .filter((g) => shownModels.has(g.key))
+                    .map((g) => g.key)}
+                  onChange={(e) =>
+                    setShownModels(new Set(e.target.value as string[]))
+                  }
+                  size="small"
+                  multiple
+                  displayEmpty
+                  inputProps={{ "aria-label": "Model fits" }}
+                  sx={{
+                    flex: 1,
+                    minWidth: 0,
+                    maxWidth: "40rem",
+                    bgcolor: "background.paper",
+                  }}
+                  renderValue={(selected) =>
+                    selected.length === 0 ? (
+                      <Typography variant="body2" color="text.secondary">
+                        {modelGroups.length} available
+                      </Typography>
+                    ) : (
+                      <Box sx={{ display: "flex", flexWrap: "wrap", gap: 0.5 }}>
+                        {modelGroups
+                          .filter((g) => selected.includes(g.key))
+                          .map((g) => (
+                            <RemovableChip
+                              key={g.key}
+                              size="small"
+                              label={`${DASH_GLYPH[selectedFitFor(g).dash || "solid"]}  ${g.model}`}
+                              onDelete={() =>
+                                setShownModels(
+                                  new Set(selected.filter((k) => k !== g.key)),
+                                )
+                              }
+                            />
+                          ))}
+                      </Box>
+                    )
+                  }
+                >
+                  {modelGroups.map((g) => {
+                    const selected = selectedFitFor(g);
+                    const multi = g.runs.length > 1;
+                    return (
+                      <MenuItem
+                        key={g.key}
+                        value={g.key}
+                        dense
+                        sx={{ flexWrap: "wrap", py: 0 }}
                       >
-                        <ScatterPlotIcon fontSize="small" />
-                      </IconButton>
-                    </Tooltip>
-                  </span>
-                );
-              })}
+                        <Checkbox
+                          size="small"
+                          checked={shownModels.has(g.key)}
+                        />
+                        <Box component="span" sx={{ width: "2.5rem" }}>
+                          {DASH_GLYPH[selected.dash || "solid"]}
+                        </Box>
+                        {g.model}
+                        <Box
+                          onClick={(e) => e.stopPropagation()}
+                          onMouseDown={(e) => e.stopPropagation()}
+                          sx={{
+                            display: "flex",
+                            alignItems: "center",
+                            ml: "auto",
+                            pl: 3,
+                            cursor: "default",
+                          }}
+                        >
+                          {multi && (
+                            <Tooltip title="Previous run">
+                              <IconButton
+                                size="small"
+                                sx={{ p: 0 }}
+                                onClick={() => cycleRun(g, -1)}
+                              >
+                                <ChevronLeftIcon fontSize="small" />
+                              </IconButton>
+                            </Tooltip>
+                          )}
+                          <Tooltip
+                            title={
+                              multi
+                                ? `Run ${runIndex(g) + 1} of ${g.runs.length}`
+                                : ""
+                            }
+                          >
+                            <Typography
+                              variant="caption"
+                              color="text.secondary"
+                              onClick={(e) => {
+                                if (multi) {
+                                  setRunMenu({
+                                    anchor: e.currentTarget,
+                                    key: g.key,
+                                  });
+                                }
+                              }}
+                              sx={multi ? { cursor: "pointer" } : { mr: 2.5 }}
+                            >
+                              {runShort(selected)}
+                            </Typography>
+                          </Tooltip>
+                          {multi && (
+                            <Tooltip title="Next run">
+                              <IconButton
+                                size="small"
+                                sx={{ p: 0 }}
+                                onClick={() => cycleRun(g, 1)}
+                              >
+                                <ChevronRightIcon fontSize="small" />
+                              </IconButton>
+                            </Tooltip>
+                          )}
+                          <Tooltip title="Posterior corner plot">
+                            <IconButton
+                              size="small"
+                              sx={{ p: 0.25, ml: 1 }}
+                              onClick={() => openCorner(selected, g.key)}
+                            >
+                              <ScatterPlotIcon fontSize="small" />
+                            </IconButton>
+                          </Tooltip>
+                        </Box>
+                      </MenuItem>
+                    );
+                  })}
+                </Select>
+              )}
               {!isReadOnly && (
                 <Button
                   secondary
