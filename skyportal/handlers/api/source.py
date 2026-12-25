@@ -15,7 +15,6 @@ import arrow
 import astropy
 import astropy.units as u
 import conesearch_alchemy as ca
-import healpix_alchemy as ha
 import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
@@ -145,7 +144,7 @@ from ..base import BaseHandler
 from .broker import get_gaia_broker
 from .candidate.candidate import (
     serialize_comment,
-    update_healpix_if_relevant,
+    update_healpix,
     update_redshift_history_if_relevant,
     update_summary_history_if_relevant,
     update_withhold_from_tns_if_relevant,
@@ -1229,8 +1228,7 @@ async def post_source_async(data, user_id, session, refresh_source=True):
     else:
         obj = existing_obj
 
-    if ra is not None and dec is not None:
-        obj.healpix = ha.constants.HPX.lonlat_to_healpix(ra * u.deg, dec * u.deg)
+    update_healpix(obj)
 
     groups_result = await session.scalars(
         Group.select(user).where(Group.id.in_(group_ids))
@@ -1515,9 +1513,7 @@ def post_source(data, user_id, session, refresh_source=True):
     else:
         obj = existing_obj
 
-    if ra is not None and dec is not None:
-        # This adds a healpix index for a new object being created
-        obj.healpix = ha.constants.HPX.lonlat_to_healpix(ra * u.deg, dec * u.deg)
+    update_healpix(obj)
 
     groups = session.scalars(Group.select(user).where(Group.id.in_(group_ids))).all()
     if not groups:
@@ -2150,7 +2146,7 @@ class SourceHandler(BaseHandler):
                 # The stored vector describes the summary it was made from.
                 await session.execute(delete_embedding(obj.id))
 
-            update_healpix_if_relevant(data, obj)
+            update_healpix(obj)
 
             await session.merge(obj)
             await session.commit()
