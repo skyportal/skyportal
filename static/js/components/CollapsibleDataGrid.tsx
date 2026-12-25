@@ -1,9 +1,9 @@
-import { type ComponentProps, useState } from "react";
+import { type ComponentProps, type ReactNode, useState } from "react";
 
 import StyledDataGrid, { DataGridToolbar } from "./StyledDataGrid";
 
 interface CollapsibleDataGridProps {
-  title: string;
+  title: ReactNode;
   defaultOpen?: boolean;
   toolbar?: ComponentProps<typeof DataGridToolbar>;
   [key: string]: any;

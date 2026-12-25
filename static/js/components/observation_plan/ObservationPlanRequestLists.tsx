@@ -630,14 +630,28 @@ const ObservationPlanRequestLists = ({
             data-testid={`${name}_observationplanRequestsTable`}
           >
             <CollapsibleDataGrid
-              title={`${name} (${requests.length} request${requests.length > 1 ? "s" : ""})`}
+              title={
+                <>
+                  {name}
+                  <Typography
+                    component="span"
+                    variant="body2"
+                    sx={{ color: "text.secondary", ml: 1 }}
+                  >
+                    {requests.length} request{requests.length > 1 ? "s" : ""}
+                  </Typography>
+                </>
+              }
               toolbar={{ showExpandAll: true, showQuickFilter: false }}
               getRowHeight={() => "auto"}
               rows={requests}
               columns={getDataTableColumns(instrument_id)}
               disableColumnFilter
               hideFooter={requests.length <= 25}
-              sx={{ "& .MuiDataGrid-cell": { py: 1 } }}
+              sx={{
+                "& .MuiTypography-h6": { fontSize: "1rem", fontWeight: 400 },
+                "& .MuiDataGrid-cell": { py: 1 },
+              }}
             />
           </Box>
         );
