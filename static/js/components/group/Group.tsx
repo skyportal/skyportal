@@ -178,10 +178,7 @@ const Group = () => {
         {(canScan || canManage) && (
           <Box sx={{ display: "flex", alignItems: "center", gap: 0.5, mr: 1 }}>
             {canScan && (
-              <ValencyReportDialog
-                scope="group"
-                resourceId={String(groupID)}
-              />
+              <ValencyReportDialog scope="group" resourceId={String(groupID)} />
             )}
             {canShareData && (
               <GroupShareData groupID={groupID} groupName={group["name"]} />
@@ -238,11 +235,7 @@ const Group = () => {
       {tabName === "candidates" && canScan && (
         <Box sx={{ p: 1.5 }}>
           <Suspense fallback={<Spinner />}>
-            <CandidateList
-              key={groupID}
-              defaultGroupIDs={[groupID]}
-              embedded
-            />
+            <CandidateList key={groupID} defaultGroupIDs={[groupID]} embedded />
           </Suspense>
         </Box>
       )}
