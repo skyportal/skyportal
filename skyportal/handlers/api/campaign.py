@@ -20,8 +20,6 @@ from ...models import (
     CampaignPlan,
     CampaignPlanSubscription,
     CampaignStep,
-    DefaultFollowupRequest,
-    DefaultObservationPlanRequest,
     Filter,
     GcnEvent,
     Group,
@@ -118,53 +116,6 @@ class CampaignPlanHandler(BaseHandler):
 
             is_rehearsal_dry_run = body.mode == "rehearsal" and body.dry_run
             for step in body.steps:
-                if step.default_observation_plan_id is not None:
-                    default_plan = await session.scalar(
-                        DefaultObservationPlanRequest.select(actor).where(
-                            DefaultObservationPlanRequest.id
-                            == step.default_observation_plan_id
-                        )
-                    )
-                    if default_plan is None:
-                        return self.error(
-                            f"{step.key} references an inaccessible or unknown default observation plan"
-                        )
-                    if step.allocation_id is None:
-                        step.allocation_id = default_plan.allocation_id
-                    elif step.allocation_id != default_plan.allocation_id:
-                        return self.error(
-                            f"{step.key} allocation_id must match default observation plan {default_plan.id}"
-                        )
-                    base_payload = {
-                        key: val
-                        for key, val in (default_plan.payload or {}).items()
-                        if key
-                        not in {"start_date", "end_date", "queue_name", "default"}
-                    }
-                    step.payload = {**base_payload, **step.payload}
-                if step.default_followup_request_id is not None:
-                    default_followup = await session.scalar(
-                        DefaultFollowupRequest.select(actor).where(
-                            DefaultFollowupRequest.id
-                            == step.default_followup_request_id
-                        )
-                    )
-                    if default_followup is None:
-                        return self.error(
-                            f"{step.key} references an inaccessible or unknown default follow-up request"
-                        )
-                    if step.allocation_id is None:
-                        step.allocation_id = default_followup.allocation_id
-                    elif step.allocation_id != default_followup.allocation_id:
-                        return self.error(
-                            f"{step.key} allocation_id must match default follow-up request {default_followup.id}"
-                        )
-                    base_payload = {
-                        key: val
-                        for key, val in (default_followup.payload or {}).items()
-                        if key not in {"start_date", "end_date"}
-                    }
-                    step.payload = {**base_payload, **step.payload}
                 allocation = await session.scalar(
                     Allocation.select(actor)
                     .where(
@@ -466,8 +417,6 @@ class CampaignHandler(BaseHandler):
                                         "start_minute",
                                         "end_minute",
                                         "allocation_id",
-                                        "default_observation_plan_id",
-                                        "default_followup_request_id",
                                         "start_after",
                                         "fallback_for",
                                         "cancel_if_observed",

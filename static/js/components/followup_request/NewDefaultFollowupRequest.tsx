@@ -6,12 +6,10 @@ import FormHelperText from "@mui/material/FormHelperText";
 import InputLabel from "@mui/material/InputLabel";
 import MenuItem from "@mui/material/MenuItem";
 import Select from "@mui/material/Select";
-import Typography from "@mui/material/Typography";
 import Form from "@rjsf/mui";
 import validator from "@rjsf/validator-ajv8";
 
 import { useGetGroupsQuery } from "../../ducks/groups";
-import { useGetCampaignPlanSubscriptionsQuery } from "../../ducks/campaign";
 import { useSubmitDefaultFollowupRequestMutation } from "../../ducks/default_followup_requests";
 import { useGetAllocationsApiClassnameQuery } from "../../ducks/allocations";
 import { useGetTelescopesQuery } from "../../ducks/telescopes";
@@ -34,14 +32,10 @@ const NewDefaultFollowupRequest = () => {
   const { data: instrumentList = [] } = useGetInstrumentsQuery();
   const { data: instrumentFormParams = {} } = useGetInstrumentFormsQuery();
   const allGroups = useGetGroupsQuery().data?.all;
-  const { data: campaignPlans = [] } = useGetCampaignPlanSubscriptionsQuery();
   const [submitDefaultFollowupRequest] =
     useSubmitDefaultFollowupRequestMutation();
   const [selectedAllocationId, setSelectedAllocationId] = useState<any>(null);
   const [selectedGroupIds, setSelectedGroupIds] = useState<any[] | null>(null);
-  const [selectedCampaignPlanId, setSelectedCampaignPlanId] = useState<
-    number | null
-  >(null);
   const [purpose, setPurpose] = useState("");
 
   const allocations = allocationListApiClassname.filter(
@@ -66,22 +60,13 @@ const NewDefaultFollowupRequest = () => {
 
   const handleSubmit = ({ formData }: { formData?: any }) => {
     const { default_followup_name, source_filter, ...payload } = formData;
-    const effectiveSourceFilter =
-      source_filter !== undefined && String(source_filter).trim() !== ""
-        ? source_filter
-        : selectedCampaignPlanId !== null
-          ? {}
-          : source_filter;
     submitDefaultFollowupRequest({
       allocation_id: allocation.id,
       target_group_ids: groupIds,
       ...(showPurposeSelect && { purpose: purpose || null }),
-      ...(selectedCampaignPlanId !== null
-        ? { campaign_plan_id: selectedCampaignPlanId }
-        : {}),
       payload,
       default_followup_name,
-      source_filter: effectiveSourceFilter,
+      source_filter,
     });
   };
   const schema = structuredClone(formSchema);
@@ -122,25 +107,6 @@ const NewDefaultFollowupRequest = () => {
         setGroupIDs={setSelectedGroupIds}
         groupIDs={groupIds}
       />
-      <Box>
-        <SearchableValueSelect
-          id="defaultFollowupCampaignPlanSelect"
-          label="Campaign Plan (optional)"
-          options={campaignPlans}
-          getOptionLabel={(plan: any) =>
-            `${plan.group_name} — ${plan.plan_key} (${plan.trigger_type}/${plan.mode} v${plan.version})`
-          }
-          getOptionValue={(plan: any) => plan.plan_id}
-          value={selectedCampaignPlanId}
-          onChange={setSelectedCampaignPlanId}
-          fullWidth
-        />
-        <Typography variant="caption" color="text.secondary">
-          Leave blank for a standalone default follow-up request triggered by
-          source filters. When linked to a campaign plan, this template is gated
-          by that campaign&apos;s steps instead.
-        </Typography>
-      </Box>
       {showPurposeSelect && (
         <FormControl
           size="small"

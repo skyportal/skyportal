@@ -113,13 +113,11 @@ class NeutrinoTriggerCriteria(CampaignInput):
 class CampaignStepInput(CampaignInput):
     key: str = Field(pattern=r"^[a-z0-9][a-z0-9_-]{0,23}$")
     phase: str = Field(min_length=1, max_length=40)
-    allocation_id: int | None = Field(default=None, gt=0)
-    default_observation_plan_id: int | None = Field(default=None, gt=0)
-    default_followup_request_id: int | None = Field(default=None, gt=0)
+    allocation_id: int = Field(gt=0)
     request_kind: Literal["observation_plan", "followup"] = "observation_plan"
     start_minute: int
     end_minute: int
-    payload: dict = Field(default_factory=dict)
+    payload: dict
     auto_send: bool = False
     require_approval: bool = False
     approval_timeout_minutes: int | None = Field(default=None, gt=0)
@@ -150,10 +148,6 @@ class CampaignStepInput(CampaignInput):
                 "require_quality_check requires at least one accepted_quality status"
             )
         if self.request_kind == "followup":
-            if self.default_observation_plan_id is not None:
-                raise ValueError(
-                    "default_observation_plan_id applies only to observation_plan steps"
-                )
             if not self.counterpart:
                 raise ValueError("Follow-up steps require a counterpart target")
             if self.min_observed_fraction is not None:
@@ -161,19 +155,6 @@ class CampaignStepInput(CampaignInput):
                     "min_observed_fraction applies only to observation_plan steps"
                 )
         else:
-            if self.default_followup_request_id is not None:
-                raise ValueError(
-                    "default_followup_request_id applies only to followup steps"
-                )
-        if (
-            self.allocation_id is None
-            and self.default_observation_plan_id is None
-            and self.default_followup_request_id is None
-        ):
-            raise ValueError(
-                "allocation_id is required unless default_observation_plan_id or default_followup_request_id is set"
-            )
-        if self.request_kind != "followup":
             if self.counterpart and (
                 self.payload.get("scheduler", "gwemopt") != "gwemopt"
                 or self.payload.get("schedule_strategy") != "tiling"

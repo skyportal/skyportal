@@ -95,8 +95,6 @@ class DefaultObservationPlanRequestResponse(BaseModel):
     allocation_id: int | None = None
     default_plan_name: str | None = None
     auto_send: bool | None = None
-    campaign_plan_id: int | None = None
-    campaign_plan: dict[str, Any] | None = None
     allocation: AllocationResponse | None = None
     requester: UserResponse | None = None
     target_groups: list[GroupResponse] = Field(default_factory=list)
@@ -147,7 +145,6 @@ class DefaultObservationPlanPost(BaseModel):
     filters: dict[str, Any] | None = None
     target_group_ids: list[int] | None = None
     requester_id: int | None = None
-    campaign_plan_id: int | None = None
 
 
 MAX_OBSERVATION_PLAN_REQUESTS = 1000
@@ -397,10 +394,6 @@ class DefaultObservationPlanPostBody(BaseModel):
     )
     requester_id: int | None = Field(
         None, description="ID of the user making the request."
-    )
-    campaign_plan_id: int | None = Field(
-        None,
-        description="Optional CampaignPlan ID that triggers this default observation plan instead of standalone GCN filters.",
     )
 
 

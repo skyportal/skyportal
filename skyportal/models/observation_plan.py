@@ -92,18 +92,6 @@ class DefaultObservationPlanRequest(Base):
         doc="Automatically send to telescope queue?",
     )
 
-    campaign_plan_id = sa.Column(
-        sa.ForeignKey("campaignplans.id", ondelete="SET NULL"),
-        nullable=True,
-        index=True,
-        doc="Optional CampaignPlan that triggers this default observation plan instead of standalone GCN filters.",
-    )
-    campaign_plan = relationship(
-        "CampaignPlan",
-        foreign_keys=[campaign_plan_id],
-        doc="Optional CampaignPlan associated with this default observation plan.",
-    )
-
     default_survey_efficiencies = relationship(
         "DefaultSurveyEfficiencyRequest",
         back_populates="default_observationplan_request",

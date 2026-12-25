@@ -96,8 +96,6 @@ class DefaultFollowupRequestResponse(BaseModel):
     purpose: str | None = None
     implements_update: bool | None = None
     active: bool | None = None
-    campaign_plan_id: int | None = None
-    campaign_plan: dict[str, Any] | None = None
     allocation: AllocationResponse | None = None
     requester: UserResponse | None = None
     target_groups: list[GroupResponse] = Field(default_factory=list)
@@ -155,8 +153,7 @@ class DefaultFollowupRequestPost(BaseModel):
     allocation_id: int
     payload: dict[str, Any]
     default_followup_name: str
-    source_filter: dict[str, Any] | None = None
-    campaign_plan_id: int | None = None
+    source_filter: dict[str, Any]
     target_group_ids: list[int] | None = None
     purpose: AssignmentPurpose | None = None
     comment: str | None = None
@@ -642,11 +639,9 @@ class DefaultFollowupRequestPostBody(BaseModel):
     default_followup_name: str = Field(
         description="Unique name of the default follow-up request."
     )
-    source_filter: dict[str, Any] | str | None = Field(
-        default=None,
+    source_filter: dict[str, Any] | str = Field(
         description="Source filter used to decide which saved sources this default "
-        "follow-up request applies to (keys: name, group_id, origin, classification). "
-        "Optional when campaign_plan_id is set.",
+        "follow-up request applies to (keys: name, group_id, origin, classification).",
     )
     not_if_duplicates: bool | None = Field(
         default=None,
@@ -718,10 +713,6 @@ class DefaultFollowupRequestPostBody(BaseModel):
         default=True,
         description="Whether this default follow-up request is triggered.",
     )
-    campaign_plan_id: int | None = Field(
-        default=None,
-        description="Optional CampaignPlan ID that triggers this default follow-up request instead of standalone source filters.",
-    )
 
 
 class DefaultFollowupRequestPatchBody(BaseModel):
@@ -773,10 +764,6 @@ class DefaultFollowupRequestPatchBody(BaseModel):
     implements_update: bool | None = Field(default=None)
     active: bool | None = Field(
         default=None, description="Whether this default follow-up request is triggered."
-    )
-    campaign_plan_id: int | None = Field(
-        default=None,
-        description="Optional CampaignPlan ID that triggers this default follow-up request instead of standalone source filters.",
     )
 
 

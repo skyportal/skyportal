@@ -3551,13 +3551,7 @@ def add_observation_plans(localization_id, user_id, parent_session=None):
             return
 
         default_observation_plans = (
-            session.scalars(
-                DefaultObservationPlanRequest.select(user).where(
-                    DefaultObservationPlanRequest.campaign_plan_id.is_(None)
-                )
-            )
-            .unique()
-            .all()
+            session.scalars(DefaultObservationPlanRequest.select(user)).unique().all()
         )
         gcn_observation_plans = []
         for plan in default_observation_plans:

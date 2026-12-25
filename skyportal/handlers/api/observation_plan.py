@@ -89,7 +89,6 @@ from skyportal.utils.observation_plan import (
 from ...models import (
     Allocation,
     Campaign,
-    CampaignPlan,
     CampaignStep,
     DefaultObservationPlanRequest,
     EventObservationPlan,
@@ -3744,19 +3743,6 @@ class DefaultObservationPlanRequestHandler(BaseHandler):
                         f"A default plan called {data['default_plan_name']} already exists. That name must be unique."
                     )
 
-            campaign_plan_id = data.get("campaign_plan_id")
-            if campaign_plan_id is not None:
-                campaign_plan = await session.scalar(
-                    CampaignPlan.select(session.user_or_token).where(
-                        CampaignPlan.id == campaign_plan_id
-                    )
-                )
-                if campaign_plan is None:
-                    return self.error(
-                        f"Cannot access campaign plan with ID: {campaign_plan_id}",
-                        status=403,
-                    )
-
             target_group_ids = data.pop("target_group_ids", [])
             stmt = Group.select(self.current_user).where(Group.id.in_(target_group_ids))
             target_groups_result = await session.scalars(stmt)
@@ -3818,10 +3804,7 @@ class DefaultObservationPlanRequestHandler(BaseHandler):
 
             filters = default_observation_plan_request.filters
             if not isinstance(filters, dict) or len(filters) == 0:
-                if (
-                    default_observation_plan_request.auto_send
-                    and default_observation_plan_request.campaign_plan_id is None
-                ):
+                if default_observation_plan_request.auto_send:
                     return self.error("Filters must be set if auto_send is True")
             elif not any(
                 f in filters
@@ -3887,19 +3870,6 @@ class DefaultObservationPlanRequestHandler(BaseHandler):
                   schema: Error
         """
 
-        def _campaign_plan_summary(plan):
-            if plan is None:
-                return None
-            return {
-                "id": plan.id,
-                "group_id": plan.group_id,
-                "trigger_type": plan.trigger_type,
-                "mode": plan.mode,
-                "plan_key": plan.plan_key,
-                "version": plan.version,
-                "enabled": plan.enabled,
-            }
-
         async with self.AsyncSession() as session:
             if default_observation_plan_id is not None:
                 try:
@@ -3921,21 +3891,7 @@ class DefaultObservationPlanRequestHandler(BaseHandler):
                     return self.error(
                         f"Cannot find DefaultObservationPlanRequest with ID {default_observation_plan_id}"
                     )
-                accessible_plan = None
-                if default_observation_plan_request.campaign_plan_id is not None:
-                    accessible_plan = await session.scalar(
-                        CampaignPlan.select(session.user_or_token).where(
-                            CampaignPlan.id
-                            == default_observation_plan_request.campaign_plan_id
-                        )
-                    )
-                return self.success(
-                    data={
-                        **default_observation_plan_request.to_dict(),
-                        "allocation": default_observation_plan_request.allocation.to_dict(),
-                        "campaign_plan": _campaign_plan_summary(accessible_plan),
-                    }
-                )
+                return self.success(data=default_observation_plan_request)
 
             result = await session.scalars(
                 DefaultObservationPlanRequest.select(
@@ -3945,29 +3901,12 @@ class DefaultObservationPlanRequestHandler(BaseHandler):
             )
             default_observation_plan_requests = result.unique().all()
 
-            linked_plan_ids = {
-                req.campaign_plan_id
-                for req in default_observation_plan_requests
-                if req.campaign_plan_id is not None
-            }
-            accessible_plans = {}
-            if linked_plan_ids:
-                plan_rows = await session.scalars(
-                    CampaignPlan.select(session.user_or_token).where(
-                        CampaignPlan.id.in_(linked_plan_ids)
-                    )
-                )
-                accessible_plans = {plan.id: plan for plan in plan_rows.unique().all()}
-
             default_observation_plan_data = []
             for request in default_observation_plan_requests:
                 default_observation_plan_data.append(
                     {
                         **request.to_dict(),
                         "allocation": request.allocation.to_dict(),
-                        "campaign_plan": _campaign_plan_summary(
-                            accessible_plans.get(request.campaign_plan_id)
-                        ),
                     }
                 )
 
