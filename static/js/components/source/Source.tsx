@@ -141,6 +141,8 @@ import {
   useGetBrokersQuery,
 } from "../../ducks/brokers";
 import SourceHost from "./SourceHost";
+import TrackCandidateSummary from "../moving_object/TrackCandidateSummary";
+import { surveyOf } from "../candidate/candidateSurvey";
 import { astrometryFromAnnotations } from "./epochAstrometry";
 import { readXrayDataset } from "./xrayPhotometry";
 import FieldLabel from "./FieldLabel";
@@ -460,6 +462,14 @@ const SourceContent = ({ source }: SourceContentProps) => {
   );
 
   const awaiting = awaitingItems(source, instrumentList, instrumentFormParams);
+  const trackId = source.annotations?.find(
+    (annotation: any) => annotation.data?.track_id != null,
+  )?.data.track_id;
+  const trackBrokerId = source.candidates?.find(
+    (candidate: any) => candidate.filter?.broker_id != null,
+  )?.filter.broker_id;
+  const movingObject = source.is_roid || trackId != null;
+  const designation = source.mpc_name ?? trackId;
 
   const microlensingAnnotations = MICROLENSING_ORIGINS.flatMap((origin) =>
     (source.annotations ?? []).filter(
@@ -547,7 +557,7 @@ const SourceContent = ({ source }: SourceContentProps) => {
             )}
             spectrumAnnotations={spectrumAnnotations}
           />
-          {!isReadOnly && (
+          {!isReadOnly && !movingObject && (
             <div style={{ padding: "0.25rem 1rem 1rem" }}>
               <SourceAnnotationButtons source={source} />
             </div>
@@ -638,103 +648,107 @@ const SourceContent = ({ source }: SourceContentProps) => {
           </DialogContent>
         </Dialog>
       </Grid>
-      <Grid
-        size={{ xs: 12, lg: 6 }}
-        sx={{
-          order: { xs: 8, lg: 12 },
-        }}
-      >
-        <Accordion
-          defaultExpanded
-          disableGutters
-          className={`${classes.flexColumn} ${classes.emptyBand}`}
-        >
-          <AccordionSummary
-            expandIcon={<ExpandMoreIcon />}
-            aria-controls="centroidplot-content"
-            id="centroidplot-header"
+      {!movingObject && (
+        <>
+          <Grid
+            size={{ xs: 12, lg: 6 }}
+            sx={{
+              order: { xs: 8, lg: 12 },
+            }}
           >
-            <Typography className={classes.accordionHeading}>
-              Centroid Plot
-            </Typography>
-          </AccordionSummary>
-          <AccordionDetails>
-            <Suspense fallback={<CircularProgress color="secondary" />}>
-              <CentroidPlot
-                sourceId={source.id}
-                plotStyle={{ height: "50vh" }}
-              />
-              <SourceCatalogMatches
-                ra={source.ra ?? null}
-                dec={source.dec ?? null}
-                enabled={Boolean(currentUser?.id)}
-              />
-            </Suspense>
-          </AccordionDetails>
-        </Accordion>
-      </Grid>
-      {hasSimilarityBroker && (
-        <Grid
-          size={{ xs: 12, lg: 6 }}
-          sx={{
-            order: { xs: 14, lg: 12 },
-          }}
-        >
-          <Accordion
-            defaultExpanded
-            disableGutters
-            className={`${classes.flexColumn} ${classes.emptyBand}`}
-          >
-            <AccordionSummary
-              expandIcon={<ExpandMoreIcon />}
-              aria-controls="similar-objects-content"
-              id="similar-objects-header"
+            <Accordion
+              defaultExpanded
+              disableGutters
+              className={`${classes.flexColumn} ${classes.emptyBand}`}
             >
-              <Typography className={classes.accordionHeading}>
-                Similar Objects
-              </Typography>
-            </AccordionSummary>
-            <AccordionDetails>
-              <SimilarObjects objId={source.id} />
-            </AccordionDetails>
-          </Accordion>
-        </Grid>
-      )}
-      <Grid
-        size={{ xs: 12, lg: 6 }}
-        sx={{
-          order: { xs: 9, lg: 13 },
-        }}
-      >
-        <Accordion
-          defaultExpanded
-          disableGutters
-          className={`${classes.flexColumn} ${classes.emptyBand}`}
-        >
-          <AccordionSummary
-            expandIcon={<ExpandMoreIcon />}
-            aria-controls="hr-diagram-content"
-            id="hr-diagram-header"
+              <AccordionSummary
+                expandIcon={<ExpandMoreIcon />}
+                aria-controls="centroidplot-content"
+                id="centroidplot-header"
+              >
+                <Typography className={classes.accordionHeading}>
+                  Centroid Plot
+                </Typography>
+              </AccordionSummary>
+              <AccordionDetails>
+                <Suspense fallback={<CircularProgress color="secondary" />}>
+                  <CentroidPlot
+                    sourceId={source.id}
+                    plotStyle={{ height: "50vh" }}
+                  />
+                  <SourceCatalogMatches
+                    ra={source.ra ?? null}
+                    dec={source.dec ?? null}
+                    enabled={Boolean(currentUser?.id)}
+                  />
+                </Suspense>
+              </AccordionDetails>
+            </Accordion>
+          </Grid>
+          {hasSimilarityBroker && (
+            <Grid
+              size={{ xs: 12, lg: 6 }}
+              sx={{
+                order: { xs: 14, lg: 12 },
+              }}
+            >
+              <Accordion
+                defaultExpanded
+                disableGutters
+                className={`${classes.flexColumn} ${classes.emptyBand}`}
+              >
+                <AccordionSummary
+                  expandIcon={<ExpandMoreIcon />}
+                  aria-controls="similar-objects-content"
+                  id="similar-objects-header"
+                >
+                  <Typography className={classes.accordionHeading}>
+                    Similar Objects
+                  </Typography>
+                </AccordionSummary>
+                <AccordionDetails>
+                  <SimilarObjects objId={source.id} />
+                </AccordionDetails>
+              </Accordion>
+            </Grid>
+          )}
+          <Grid
+            size={{ xs: 12, lg: 6 }}
+            sx={{
+              order: { xs: 9, lg: 13 },
+            }}
           >
-            <Typography className={classes.accordionHeading}>
-              HR Diagram
-            </Typography>
-          </AccordionSummary>
-          <AccordionDetails data-testid={`hr_diagram_${source.id}`}>
-            {source.color_magnitude?.length ? (
-              <Suspense fallback={<CircularProgress color="secondary" />}>
-                <VegaHR
-                  data={source.color_magnitude}
-                  width={300}
-                  height={300}
-                />
-              </Suspense>
-            ) : (
-              <EmptyText section>No color-magnitude data yet.</EmptyText>
-            )}
-          </AccordionDetails>
-        </Accordion>
-      </Grid>
+            <Accordion
+              defaultExpanded
+              disableGutters
+              className={`${classes.flexColumn} ${classes.emptyBand}`}
+            >
+              <AccordionSummary
+                expandIcon={<ExpandMoreIcon />}
+                aria-controls="hr-diagram-content"
+                id="hr-diagram-header"
+              >
+                <Typography className={classes.accordionHeading}>
+                  HR Diagram
+                </Typography>
+              </AccordionSummary>
+              <AccordionDetails data-testid={`hr_diagram_${source.id}`}>
+                {source.color_magnitude?.length ? (
+                  <Suspense fallback={<CircularProgress color="secondary" />}>
+                    <VegaHR
+                      data={source.color_magnitude}
+                      width={300}
+                      height={300}
+                    />
+                  </Suspense>
+                ) : (
+                  <EmptyText section>No color-magnitude data yet.</EmptyText>
+                )}
+              </AccordionDetails>
+            </Accordion>
+          </Grid>
+        </>
+      )}
       {!isReadOnly && (
         <Grid
           size={{ xs: 12, lg: 6 }}
@@ -864,7 +878,7 @@ const SourceContent = ({ source }: SourceContentProps) => {
             >
               {/* Meaningless for a solar-system object. DM and luminosity
                   distance derive from it, so they drop out on their own. */}
-              {!source.is_roid && (
+              {!movingObject && (
                 <div>
                   <FieldLabel>Redshift</FieldLabel>
                   <SourceRedshift source={source} readOnly={isReadOnly} />
@@ -886,14 +900,16 @@ const SourceContent = ({ source }: SourceContentProps) => {
                     {source.luminosity_distance.toFixed(2)} Mpc
                   </div>
                 )}
-                <div>
-                  <FieldLabel>T0</FieldLabel>
-                  <UpdateSourceT0
-                    source={source}
-                    annotatedT0={annotatedT0}
-                    readOnly={isReadOnly}
-                  />
-                </div>
+                {!movingObject && (
+                  <div>
+                    <FieldLabel>T0</FieldLabel>
+                    <UpdateSourceT0
+                      source={source}
+                      annotatedT0={annotatedT0}
+                      readOnly={isReadOnly}
+                    />
+                  </div>
+                )}
               </div>
               {einsteinTime != null && (
                 <div>
@@ -914,20 +930,22 @@ const SourceContent = ({ source }: SourceContentProps) => {
                 columnGap: 2,
               }}
             >
-              <Box
-                className={classes.rowInfo}
-                data-testid="tour-source-tns"
-                sx={{ position: "relative" }}
-              >
-                <FieldLabel>TNS</FieldLabel>
-                <SourceTNSAssociation
-                  sourceId={source.id}
-                  name={source.tns_name}
-                  info={source.tns_info}
-                  tnsRequest={source.tns_request}
-                  readOnly={isReadOnly}
-                />
-              </Box>
+              {!movingObject && (
+                <Box
+                  className={classes.rowInfo}
+                  data-testid="tour-source-tns"
+                  sx={{ position: "relative" }}
+                >
+                  <FieldLabel>TNS</FieldLabel>
+                  <SourceTNSAssociation
+                    sourceId={source.id}
+                    name={source.tns_name}
+                    info={source.tns_info}
+                    tnsRequest={source.tns_request}
+                    readOnly={isReadOnly}
+                  />
+                </Box>
+              )}
               <Box className={classes.rowInfo} sx={{ position: "relative" }}>
                 <FieldLabel>MPC</FieldLabel>
                 <SourceMPCAssociation
@@ -937,38 +955,51 @@ const SourceContent = ({ source }: SourceContentProps) => {
                   readOnly={isReadOnly}
                 />
               </Box>
-              <Box className={classes.rowInfo} sx={{ position: "relative" }}>
-                <Tooltip title="Events this object was matched to by the GCN crossmatch or by hand">
-                  <FieldLabel>GCN matches</FieldLabel>
-                </Tooltip>
-                {source.gcn_crossmatch?.length > 0 ? (
-                  <SourceGCNCrossmatchList
-                    gcn_crossmatches={gcn_crossmatches}
-                    source={source}
-                    matchedLocalizations={Object.fromEntries(
-                      (source.gcn_crossmatch || []).map((gcn: any) => [
-                        gcn.dateobs.replace(" ", "T"),
-                        gcn.matched_localization_name,
-                      ]),
-                    )}
+              {trackId != null && trackBrokerId != null && (
+                <Box className={classes.rowInfo}>
+                  <FieldLabel>Track</FieldLabel>
+                  <TrackCandidateSummary
+                    trackId={String(trackId)}
+                    brokerId={trackBrokerId}
+                    objId={source.id}
+                    survey={surveyOf(source)}
                   />
-                ) : (
-                  <Chip
-                    size="small"
-                    variant="outlined"
-                    label="None"
-                    sx={emptyChipSx}
-                  />
-                )}
-                {!isReadOnly && (
-                  <HoverAction>
-                    <UpdateSourceGCNCrossmatch source={source} />
-                  </HoverAction>
-                )}
-              </Box>
+                </Box>
+              )}
+              {!movingObject && (
+                <Box className={classes.rowInfo} sx={{ position: "relative" }}>
+                  <Tooltip title="Events this object was matched to by the GCN crossmatch or by hand">
+                    <FieldLabel>GCN matches</FieldLabel>
+                  </Tooltip>
+                  {source.gcn_crossmatch?.length > 0 ? (
+                    <SourceGCNCrossmatchList
+                      gcn_crossmatches={gcn_crossmatches}
+                      source={source}
+                      matchedLocalizations={Object.fromEntries(
+                        (source.gcn_crossmatch || []).map((gcn: any) => [
+                          gcn.dateobs.replace(" ", "T"),
+                          gcn.matched_localization_name,
+                        ]),
+                      )}
+                    />
+                  ) : (
+                    <Chip
+                      size="small"
+                      variant="outlined"
+                      label="None"
+                      sx={emptyChipSx}
+                    />
+                  )}
+                  {!isReadOnly && (
+                    <HoverAction>
+                      <UpdateSourceGCNCrossmatch source={source} />
+                    </HoverAction>
+                  )}
+                </Box>
+              )}
             </Box>
             <SourceOrigin source={source} readOnly={isReadOnly} />
-            {source.groups?.length > 0 && (
+            {!movingObject && source.groups?.length > 0 && (
               <AllocationTriggers
                 key={source.id}
                 sourceId={source.id}
@@ -981,12 +1012,14 @@ const SourceContent = ({ source }: SourceContentProps) => {
                 showTitle
               />
             )}
-            <SourceHost
-              source={source}
-              brokerHosts={brokerHosts}
-              brokerName={hostBroker?.name}
-              isReadOnly={isReadOnly}
-            />
+            {!movingObject && (
+              <SourceHost
+                source={source}
+                brokerHosts={brokerHosts}
+                brokerName={hostBroker?.name}
+                isReadOnly={isReadOnly}
+              />
+            )}
             {sourceDuplicatesWithoutAssociatedObjs.length > 0 && (
               <LinkedObjsRow label="Possible duplicate of">
                 {sourceDuplicatesWithoutAssociatedObjs.map((duplicate: any) => (
@@ -1082,83 +1115,87 @@ const SourceContent = ({ source }: SourceContentProps) => {
                 };
               }}
             >
-              <Button
-                secondary
-                color="primary"
-                size="small"
-                component={Link}
-                to={`/source/${source.id}/finder`}
-                target="_blank"
-                data-testid="finding-chart-button"
-              >
-                Finding chart
-              </Button>
-              <Button
-                secondary
-                color="primary"
-                size="small"
-                component={Link}
-                to={`/observability/${source.id}`}
-                target="_blank"
-                data-testid="observability-button"
-              >
-                Observability
-              </Button>
-              <Button
-                secondary
-                color="primary"
-                size="small"
-                endIcon={<ExpandMoreIcon />}
-                data-testid="observing-button"
-                aria-haspopup="true"
-                aria-expanded={Boolean(anchorElObserving)}
-                onClick={(e: any) => setAnchorElObserving(e.currentTarget)}
-              >
-                Observing
-              </Button>
-              <Menu
-                transitionDuration={50}
-                anchorEl={anchorElObserving}
-                open={Boolean(anchorElObserving)}
-                onClose={() => setAnchorElObserving(null)}
-                slotProps={{ list: { dense: true } }}
-              >
-                <MenuItem
-                  component="a"
-                  href={`/api/sources/${source.id}/finder`}
-                  download="finder-chart"
-                  onClick={() => setAnchorElObserving(null)}
-                >
-                  <ListItemIcon>
-                    <PictureAsPdfOutlinedIcon fontSize="small" />
-                  </ListItemIcon>
-                  Finding chart PDF
-                </MenuItem>
-                <MenuItem
-                  component="a"
-                  href={`/api/sources/${source.id}/observability`}
-                  download={`observabilityChartRequest-${source.id}`}
-                  data-testid={`observabilityChartRequest_${source.id}`}
-                  onClick={() => setAnchorElObserving(null)}
-                >
-                  <ListItemIcon>
-                    <PictureAsPdfOutlinedIcon fontSize="small" />
-                  </ListItemIcon>
-                  Observability PDF
-                </MenuItem>
-                <Divider />
-                <MenuItem
-                  onClick={() => {
-                    setShowStarList(!showStarList);
-                    setAnchorElObserving(null);
-                  }}
-                >
-                  <ListItemIcon>
-                    <FormatListBulletedOutlinedIcon fontSize="small" />
-                  </ListItemIcon>
-                  {showStarList ? "Hide starlist" : "Show starlist"}
-                </MenuItem>
-              </Menu>
+              {!movingObject && (
+                <>
+                  <Button
+                    secondary
+                    color="primary"
+                    size="small"
+                    component={Link}
+                    to={`/source/${source.id}/finder`}
+                    target="_blank"
+                    data-testid="finding-chart-button"
+                  >
+                    Finding chart
+                  </Button>
+                  <Button
+                    secondary
+                    color="primary"
+                    size="small"
+                    component={Link}
+                    to={`/observability/${source.id}`}
+                    target="_blank"
+                    data-testid="observability-button"
+                  >
+                    Observability
+                  </Button>
+                  <Button
+                    secondary
+                    color="primary"
+                    size="small"
+                    endIcon={<ExpandMoreIcon />}
+                    data-testid="observing-button"
+                    aria-haspopup="true"
+                    aria-expanded={Boolean(anchorElObserving)}
+                    onClick={(e: any) => setAnchorElObserving(e.currentTarget)}
+                  >
+                    Observing
+                  </Button>
+                  <Menu
+                    transitionDuration={50}
+                    anchorEl={anchorElObserving}
+                    open={Boolean(anchorElObserving)}
+                    onClose={() => setAnchorElObserving(null)}
+                    slotProps={{ list: { dense: true } }}
+                  >
+                    <MenuItem
+                      component="a"
+                      href={`/api/sources/${source.id}/finder`}
+                      download="finder-chart"
+                      onClick={() => setAnchorElObserving(null)}
+                    >
+                      <ListItemIcon>
+                        <PictureAsPdfOutlinedIcon fontSize="small" />
+                      </ListItemIcon>
+                      Finding chart PDF
+                    </MenuItem>
+                    <MenuItem
+                      component="a"
+                      href={`/api/sources/${source.id}/observability`}
+                      download={`observabilityChartRequest-${source.id}`}
+                      data-testid={`observabilityChartRequest_${source.id}`}
+                      onClick={() => setAnchorElObserving(null)}
+                    >
+                      <ListItemIcon>
+                        <PictureAsPdfOutlinedIcon fontSize="small" />
+                      </ListItemIcon>
+                      Observability PDF
+                    </MenuItem>
+                    <Divider />
+                    <MenuItem
+                      onClick={() => {
+                        setShowStarList(!showStarList);
+                        setAnchorElObserving(null);
+                      }}
+                    >
+                      <ListItemIcon>
+                        <FormatListBulletedOutlinedIcon fontSize="small" />
+                      </ListItemIcon>
+                      {showStarList ? "Hide starlist" : "Show starlist"}
+                    </MenuItem>
+                  </Menu>
+                </>
+              )}
               {!isReadOnly && (
                 <>
                   <Button
@@ -1200,16 +1237,20 @@ const SourceContent = ({ source }: SourceContentProps) => {
                   title={`Alerts for this object in ${alertBroker.name}`}
                 >
                   <Link
-                    to={`/brokers/${alertBroker.id}?${new URLSearchParams({
-                      objectId: source.id,
-                      ...(source.ra != null && source.dec != null
-                        ? {
-                            ra: String(source.ra),
-                            dec: String(source.dec),
-                            radius: "3",
-                          }
-                        : {}),
-                    })}`}
+                    to={`/brokers/${alertBroker.id}?${new URLSearchParams(
+                      movingObject && designation
+                        ? { designation: String(designation) }
+                        : {
+                            objectId: source.id,
+                            ...(source.ra != null && source.dec != null
+                              ? {
+                                  ra: String(source.ra),
+                                  dec: String(source.dec),
+                                  radius: "3",
+                                }
+                              : {}),
+                          },
+                    )}`}
                     target="_blank"
                   >
                     <Button
@@ -1251,7 +1292,9 @@ const SourceContent = ({ source }: SourceContentProps) => {
                 />
               )}
               {!isReadOnly && <RequestDataAccess sourceID={source.id} />}
-              <WithholdFromTNS source={source} readOnly={isReadOnly} />
+              {!movingObject && (
+                <WithholdFromTNS source={source} readOnly={isReadOnly} />
+              )}
             </Box>
             {showStarList && <StarList sourceId={source.id} />}
             {showSummary &&
@@ -1352,8 +1395,9 @@ const SourceContent = ({ source }: SourceContentProps) => {
               ra={source.ra}
               dec={source.dec}
               thumbnails={source.thumbnails}
-              show2Mass={!source.is_roid && teamFeatures.includes("2mass")}
-              objID={source.id}
+              show2Mass={!movingObject && teamFeatures.includes("2mass")}
+              displayTypes={movingObject ? ["new", "ref", "sub"] : undefined}
+              objID={movingObject ? undefined : source.id}
               size="100%"
               minSize={rightPanelVisible || downLg ? "6rem" : "10rem"}
               titleSize={downSm ? "0.55rem" : undefined}
@@ -1369,17 +1413,23 @@ const SourceContent = ({ source }: SourceContentProps) => {
             order: 2,
           }}
         >
-          <Paper>
-            <Typography
-              className={classes.accordionHeading}
-              sx={{ px: 2, pt: 1.5 }}
-            >
-              Surveys
-            </Typography>
-            <div style={{ padding: "0.5rem 1rem 1rem" }}>
-              <SurveyLinkList id={source.id} ra={source.ra} dec={source.dec} />
-            </div>
-          </Paper>
+          {!movingObject && (
+            <Paper>
+              <Typography
+                className={classes.accordionHeading}
+                sx={{ px: 2, pt: 1.5 }}
+              >
+                Surveys
+              </Typography>
+              <div style={{ padding: "0.5rem 1rem 1rem" }}>
+                <SurveyLinkList
+                  id={source.id}
+                  ra={source.ra}
+                  dec={source.dec}
+                />
+              </div>
+            </Paper>
+          )}
           {!isReadOnly && teamFeatures.includes("observation_log") && (
             <ObservationLogPanel
               key={`log-${source.id}`}
@@ -1536,7 +1586,7 @@ const SourceContent = ({ source }: SourceContentProps) => {
             </AccordionDetails>
           </Accordion>
         </Grid>
-        {(canUploadXray || xrayDatasets.length > 0) && (
+        {((canUploadXray && !movingObject) || xrayDatasets.length > 0) && (
           <Grid size={12} sx={{ order: { xs: 4, md: 6 } }}>
             <XrayPhotometryPanel
               key={source.id}
@@ -1555,245 +1605,251 @@ const SourceContent = ({ source }: SourceContentProps) => {
             </Suspense>
           </Grid>
         )}
-        <Grid
-          size={12}
-          sx={{
-            order: { xs: 5, md: 7 },
-          }}
-        >
-          <Accordion
-            defaultExpanded
-            disableGutters
-            className={classes.flexColumn}
+        {(!movingObject || source.spectrum_exists) && (
+          <Grid
+            size={12}
+            sx={{
+              order: { xs: 5, md: 7 },
+            }}
           >
-            <AccordionSummary
-              expandIcon={<ExpandMoreIcon />}
-              aria-controls="spectroscopy-content"
-              id="spectroscopy-header"
+            <Accordion
+              defaultExpanded
+              disableGutters
+              className={classes.flexColumn}
             >
-              <Typography className={classes.accordionHeading}>
-                Spectroscopy
-              </Typography>
-            </AccordionSummary>
-            <AccordionDetails className={classes.accordionPlot}>
-              <Grid container id="spectroscopy-container">
-                <div className={classes.plotContainer}>
-                  {spectra
-                    ?.filter((spectrum: any) => spectrum.pointing_offset)
-                    .map((spectrum: any) => (
-                      <Alert
-                        key={spectrum.id}
-                        severity="warning"
-                        sx={{ mb: 1 }}
+              <AccordionSummary
+                expandIcon={<ExpandMoreIcon />}
+                aria-controls="spectroscopy-content"
+                id="spectroscopy-header"
+              >
+                <Typography className={classes.accordionHeading}>
+                  Spectroscopy
+                </Typography>
+              </AccordionSummary>
+              <AccordionDetails className={classes.accordionPlot}>
+                <Grid container id="spectroscopy-container">
+                  <div className={classes.plotContainer}>
+                    {spectra
+                      ?.filter((spectrum: any) => spectrum.pointing_offset)
+                      .map((spectrum: any) => (
+                        <Alert
+                          key={spectrum.id}
+                          severity="warning"
+                          sx={{ mb: 1 }}
+                        >
+                          The {spectrum.instrument_name} spectrum of{" "}
+                          {spectrum.observed_at.slice(0, 10)} was taken{" "}
+                          {spectrum.pointing_offset.toFixed(1)}° away from this
+                          source. It may show another object.
+                        </Alert>
+                      ))}
+                    {plottedSpectra.length === 0 &&
+                      waitingForSpectra &&
+                      (source.spectrum_exists ? (
+                        <SpectraPlotSkeleton
+                          height={rightPanelVisible ? "55vh" : "70vh"}
+                        />
+                      ) : (
+                        <CircularProgress color="secondary" />
+                      ))}
+                    {plottedSpectra.length === 0 &&
+                      !waitingForSpectra &&
+                      unsharedSpectraCount === 0 && (
+                        <EmptyText>
+                          {failedSpectra || associatedSpectra.isError
+                            ? "Could not load spectra."
+                            : "No spectrum yet."}
+                        </EmptyText>
+                      )}
+                    {plottedSpectra.length > 0 && (
+                      <Suspense
+                        fallback={
+                          <div>
+                            <CircularProgress color="secondary" />
+                          </div>
+                        }
                       >
-                        The {spectrum.instrument_name} spectrum of{" "}
-                        {spectrum.observed_at.slice(0, 10)} was taken{" "}
-                        {spectrum.pointing_offset.toFixed(1)}° away from this
-                        source. It may show another object.
-                      </Alert>
-                    ))}
-                  {plottedSpectra.length === 0 &&
-                    waitingForSpectra &&
-                    (source.spectrum_exists ? (
-                      <SpectraPlotSkeleton
-                        height={rightPanelVisible ? "55vh" : "70vh"}
-                      />
-                    ) : (
-                      <CircularProgress color="secondary" />
-                    ))}
-                  {plottedSpectra.length === 0 &&
-                    !waitingForSpectra &&
-                    unsharedSpectraCount === 0 && (
-                      <EmptyText>
-                        {failedSpectra || associatedSpectra.isError
-                          ? "Could not load spectra."
-                          : "No spectrum yet."}
-                      </EmptyText>
+                        <SpectraPlot
+                          spectra={plottedSpectra}
+                          sourceId={source.id}
+                          redshift={source.redshift || 0}
+                          plotStyle={{
+                            height: rightPanelVisible ? "55vh" : "70vh",
+                          }}
+                          mode={downMd ? "mobile" : "desktop"}
+                        />
+                      </Suspense>
                     )}
-                  {plottedSpectra.length > 0 && (
-                    <Suspense
-                      fallback={
-                        <div>
-                          <CircularProgress color="secondary" />
-                        </div>
-                      }
-                    >
-                      <SpectraPlot
-                        spectra={plottedSpectra}
-                        sourceId={source.id}
-                        redshift={source.redshift || 0}
-                        plotStyle={{
-                          height: rightPanelVisible ? "55vh" : "70vh",
-                        }}
-                        mode={downMd ? "mobile" : "desktop"}
+                    {!isReadOnly && <UnsharedSpectra sourceID={source.id} />}
+                  </div>
+                  <Box className={classes.buttonContainer} sx={softButtonsSx}>
+                    {!isReadOnly && (
+                      <Link to={`/share_data/${source.id}`} role="link">
+                        <Button secondary>Share data</Button>
+                      </Link>
+                    )}
+                    {!isReadOnly && (
+                      <Link to={`/upload_spectrum/${source.id}`} role="link">
+                        <Button secondary>Upload spectroscopy</Button>
+                      </Link>
+                    )}
+                  </Box>
+                </Grid>
+              </AccordionDetails>
+            </Accordion>
+          </Grid>
+        )}
+        {!movingObject && (
+          <>
+            <Grid
+              size={12}
+              sx={{
+                order: { xs: 10, md: 11, lg: 9 },
+              }}
+            >
+              <Accordion
+                expanded={followupExpanded}
+                onChange={(_event, expanded) => setFollowupExpanded(expanded)}
+                disableGutters
+                className={`${classes.flexColumn} ${classes.emptyBand}`}
+                data-testid="tour-source-followup"
+              >
+                <AccordionSummary
+                  expandIcon={<ExpandMoreIcon />}
+                  aria-controls="followup-content"
+                  id="followup-header"
+                >
+                  <Typography className={classes.accordionHeading}>
+                    Follow-up
+                  </Typography>
+                </AccordionSummary>
+                <AccordionDetails>
+                  <Box
+                    sx={{
+                      display: "flex",
+                      flexDirection: "column",
+                      gap: 2,
+                      overflow: "hidden",
+                    }}
+                  >
+                    {!isReadOnly && (
+                      <FollowupRequestForm
+                        obj_id={source.id}
+                        instrumentList={instrumentList}
+                        instrumentFormParams={instrumentFormParams}
+                        vlaRubinAlert={source.vla_rubin_alert}
+                        associatedRequests={source.associated_followup_requests}
+                        awaiting={awaiting}
+                        {...({ action: "createNew" } as any)}
                       />
-                    </Suspense>
-                  )}
-                  {!isReadOnly && <UnsharedSpectra sourceID={source.id} />}
-                </div>
-                <Box className={classes.buttonContainer} sx={softButtonsSx}>
-                  {!isReadOnly && (
-                    <Link to={`/share_data/${source.id}`} role="link">
-                      <Button secondary>Share data</Button>
-                    </Link>
-                  )}
-                  {!isReadOnly && (
-                    <Link to={`/upload_spectrum/${source.id}`} role="link">
-                      <Button secondary>Upload spectroscopy</Button>
-                    </Link>
-                  )}
-                </Box>
-              </Grid>
-            </AccordionDetails>
-          </Accordion>
-        </Grid>
-        <Grid
-          size={12}
-          sx={{
-            order: { xs: 10, md: 11, lg: 9 },
-          }}
-        >
-          <Accordion
-            expanded={followupExpanded}
-            onChange={(_event, expanded) => setFollowupExpanded(expanded)}
-            disableGutters
-            className={`${classes.flexColumn} ${classes.emptyBand}`}
-            data-testid="tour-source-followup"
-          >
-            <AccordionSummary
-              expandIcon={<ExpandMoreIcon />}
-              aria-controls="followup-content"
-              id="followup-header"
+                    )}
+                    <FollowupRequestLists
+                      followupRequests={source.followup_requests}
+                      associatedRequests={source.associated_followup_requests}
+                      instrumentList={instrumentList}
+                      instrumentFormParams={instrumentFormParams}
+                      showEmptyMessage={isReadOnly}
+                    />
+                  </Box>
+                </AccordionDetails>
+              </Accordion>
+            </Grid>
+            <Grid
+              size={12}
+              sx={{
+                order: { xs: 11, md: 12, lg: 10 },
+              }}
             >
-              <Typography className={classes.accordionHeading}>
-                Follow-up
-              </Typography>
-            </AccordionSummary>
-            <AccordionDetails>
-              <Box
-                sx={{
-                  display: "flex",
-                  flexDirection: "column",
-                  gap: 2,
-                  overflow: "hidden",
-                }}
+              <Accordion
+                disableGutters
+                className={`${classes.flexColumn} ${classes.emptyBand}`}
               >
-                {!isReadOnly && (
-                  <FollowupRequestForm
-                    obj_id={source.id}
-                    instrumentList={instrumentList}
-                    instrumentFormParams={instrumentFormParams}
-                    vlaRubinAlert={source.vla_rubin_alert}
-                    associatedRequests={source.associated_followup_requests}
-                    awaiting={awaiting}
-                    {...({ action: "createNew" } as any)}
-                  />
-                )}
-                <FollowupRequestLists
-                  followupRequests={source.followup_requests}
-                  associatedRequests={source.associated_followup_requests}
-                  instrumentList={instrumentList}
-                  instrumentFormParams={instrumentFormParams}
-                  showEmptyMessage={isReadOnly}
-                />
-              </Box>
-            </AccordionDetails>
-          </Accordion>
-        </Grid>
-        <Grid
-          size={12}
-          sx={{
-            order: { xs: 11, md: 12, lg: 10 },
-          }}
-        >
-          <Accordion
-            disableGutters
-            className={`${classes.flexColumn} ${classes.emptyBand}`}
-          >
-            <AccordionSummary
-              expandIcon={<ExpandMoreIcon />}
-              aria-controls="followup-content"
-              id="forced-photometry-header"
+                <AccordionSummary
+                  expandIcon={<ExpandMoreIcon />}
+                  aria-controls="followup-content"
+                  id="forced-photometry-header"
+                >
+                  <Typography className={classes.accordionHeading}>
+                    Forced Photometry
+                  </Typography>
+                </AccordionSummary>
+                <AccordionDetails>
+                  <Box
+                    sx={{
+                      display: "flex",
+                      flexDirection: "column",
+                      gap: 2,
+                      overflow: "hidden",
+                    }}
+                  >
+                    {!isReadOnly && (
+                      <FollowupRequestForm
+                        obj_id={source.id}
+                        instrumentList={instrumentList}
+                        instrumentFormParams={instrumentFormParams}
+                        requestType="forced_photometry"
+                        {...({ action: "createNew" } as any)}
+                      />
+                    )}
+                    <FollowupRequestLists
+                      followupRequests={source.followup_requests}
+                      instrumentList={instrumentList}
+                      instrumentFormParams={instrumentFormParams}
+                      requestType="forced_photometry"
+                      showEmptyMessage={isReadOnly}
+                    />
+                  </Box>
+                </AccordionDetails>
+              </Accordion>
+            </Grid>
+            <Grid
+              size={12}
+              sx={{
+                order: { xs: 12, md: 13, lg: 11 },
+              }}
             >
-              <Typography className={classes.accordionHeading}>
-                Forced Photometry
-              </Typography>
-            </AccordionSummary>
-            <AccordionDetails>
-              <Box
-                sx={{
-                  display: "flex",
-                  flexDirection: "column",
-                  gap: 2,
-                  overflow: "hidden",
-                }}
+              <Accordion
+                defaultExpanded
+                disableGutters
+                className={`${classes.flexColumn} ${classes.emptyBand}`}
               >
-                {!isReadOnly && (
-                  <FollowupRequestForm
-                    obj_id={source.id}
-                    instrumentList={instrumentList}
-                    instrumentFormParams={instrumentFormParams}
-                    requestType="forced_photometry"
-                    {...({ action: "createNew" } as any)}
-                  />
-                )}
-                <FollowupRequestLists
-                  followupRequests={source.followup_requests}
-                  instrumentList={instrumentList}
-                  instrumentFormParams={instrumentFormParams}
-                  requestType="forced_photometry"
-                  showEmptyMessage={isReadOnly}
-                />
-              </Box>
-            </AccordionDetails>
-          </Accordion>
-        </Grid>
-        <Grid
-          size={12}
-          sx={{
-            order: { xs: 12, md: 13, lg: 11 },
-          }}
-        >
-          <Accordion
-            defaultExpanded
-            disableGutters
-            className={`${classes.flexColumn} ${classes.emptyBand}`}
-          >
-            <AccordionSummary
-              expandIcon={<ExpandMoreIcon />}
-              aria-controls="followup-content"
-              id="observing-run-header"
-            >
-              <Typography className={classes.accordionHeading}>
-                Assign Target to Observing Run
-              </Typography>
-            </AccordionSummary>
-            <AccordionDetails>
-              <Box
-                sx={{
-                  display: "flex",
-                  flexDirection: "column",
-                  gap: 2,
-                  overflow: "hidden",
-                }}
-              >
-                {!isReadOnly && (
-                  <AssignmentForm
-                    obj_id={source.id}
-                    observingRunList={observingRunList}
-                    associatedAssignments={source.associated_assignments}
-                    awaiting={awaiting}
-                  />
-                )}
-                <AssignmentList
-                  assignments={source.assignments}
-                  associatedAssignments={source.associated_assignments}
-                  showEmptyMessage={isReadOnly}
-                />
-              </Box>
-            </AccordionDetails>
-          </Accordion>
-        </Grid>
+                <AccordionSummary
+                  expandIcon={<ExpandMoreIcon />}
+                  aria-controls="followup-content"
+                  id="observing-run-header"
+                >
+                  <Typography className={classes.accordionHeading}>
+                    Assign Target to Observing Run
+                  </Typography>
+                </AccordionSummary>
+                <AccordionDetails>
+                  <Box
+                    sx={{
+                      display: "flex",
+                      flexDirection: "column",
+                      gap: 2,
+                      overflow: "hidden",
+                    }}
+                  >
+                    {!isReadOnly && (
+                      <AssignmentForm
+                        obj_id={source.id}
+                        observingRunList={observingRunList}
+                        associatedAssignments={source.associated_assignments}
+                        awaiting={awaiting}
+                      />
+                    )}
+                    <AssignmentList
+                      assignments={source.assignments}
+                      associatedAssignments={source.associated_assignments}
+                      showEmptyMessage={isReadOnly}
+                    />
+                  </Box>
+                </AccordionDetails>
+              </Accordion>
+            </Grid>
+          </>
+        )}
         <Grid
           size={12}
           sx={{

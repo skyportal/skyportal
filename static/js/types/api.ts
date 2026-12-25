@@ -21864,6 +21864,8 @@ export interface paths {
                     isRoid?: boolean;
                     /** @description If true, exclude moving objects */
                     isNotRoid?: boolean;
+                    /** @description If true, return only moving objects: known solar system bodies and linked tracks. */
+                    movingObjects?: boolean;
                     /** @description If true, return only those objects which have been labelled */
                     hasBeenLabelled?: boolean;
                     /** @description If true, return only those objects which have not been labelled */

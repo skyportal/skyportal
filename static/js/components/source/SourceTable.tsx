@@ -11,6 +11,7 @@ import React, {
   useCallback,
   useRef,
 } from "react";
+import type { ReactNode } from "react";
 import { Link, useNavigate } from "react-router-dom";
 
 import IconButton from "@mui/material/IconButton";
@@ -102,6 +103,7 @@ import {
 import ConfirmSourceInGCN from "./ConfirmSourceInGCN";
 import AnomalyReviewCell, { ANOMALY_METRIC_ORIGIN } from "./AnomalyReviewCell";
 import ConfirmDeletionDialog from "../ConfirmDeletionDialog";
+import { sbdbUrl } from "../moving_object/KnownObjectChip";
 
 const SourceDetailPanel = React.lazy(() => import("./SourceDetailPanel"));
 const SourceTableFilterForm = React.lazy(
@@ -268,6 +270,7 @@ RenderShowLabelling.displayName = "RenderShowLabelling";
 // Module scope: defined inside the table it remounts the search input and drops focus.
 const SourceTableToolbar = ({
   title,
+  leading,
   searchBy,
   searchText,
   onSearchByChange,
@@ -286,7 +289,12 @@ const SourceTableToolbar = ({
   const [columnAnchor, setColumnAnchor] = useState<HTMLElement | null>(null);
 
   return (
-    <DataGridToolbar title={title} showExport={false} showQuickFilter={false}>
+    <DataGridToolbar
+      title={title}
+      leading={leading}
+      showExport={false}
+      showQuickFilter={false}
+    >
       {priorityMetrics?.length > 0 && (
         <Box sx={{ display: "flex", alignItems: "center", gap: 0.75, mr: 0.5 }}>
           <Select
@@ -486,6 +494,8 @@ interface SourceTableProps {
   isLoading?: boolean;
   initialPriorityMetricId?: number | null;
   onPriorityMetricChange?: (metricId: number | null) => void;
+  movingObjects?: boolean;
+  toolbarLeading?: ReactNode;
 }
 
 const SourceTable = ({
@@ -506,6 +516,8 @@ const SourceTable = ({
   isLoading = false,
   initialPriorityMetricId = null,
   onPriorityMetricChange,
+  movingObjects = false,
+  toolbarLeading,
 }: SourceTableProps) => {
   const [acceptSaveRequest] = useAcceptSaveRequestMutation();
   const [declineSaveRequest] = useDeclineSaveRequestMutation();
@@ -598,8 +610,7 @@ const SourceTable = ({
       "labelling",
       "saved_by",
       "peak_mag",
-      "latest_mag",
-      "mpc_name",
+      ...(movingObjects ? [] : ["latest_mag", "mpc_name"]),
     ];
     if (!includeGcnStatus) {
       hidden.push("host", "host_offset");
@@ -1207,8 +1218,20 @@ const SourceTable = ({
       {
         field: "mpc_name",
         headerName: "MPC Name",
-        minWidth: 100,
+        minWidth: 120,
         sortable: false,
+        renderCell: ({ value }: any) =>
+          value && (
+            <Box
+              component="a"
+              href={sbdbUrl(value)}
+              target="_blank"
+              rel="noopener noreferrer"
+              sx={{ whiteSpace: "nowrap" }}
+            >
+              {value}
+            </Box>
+          ),
       },
       {
         field: "actions",
@@ -1219,11 +1242,13 @@ const SourceTable = ({
           <Box sx={{ display: "flex", alignItems: "center", gap: 0.5 }}>
             <DisplayPhotStats photstats={row.photstats?.[0]} />
             <FavoritesButton sourceID={row.id} />
-            <Tooltip title="Finding chart">
-              <IconButton size="small" href={`/api/sources/${row.id}/finder`}>
-                <PictureAsPdfIcon />
-              </IconButton>
-            </Tooltip>
+            {!movingObjects && (
+              <Tooltip title="Finding chart">
+                <IconButton size="small" href={`/api/sources/${row.id}/finder`}>
+                  <PictureAsPdfIcon />
+                </IconButton>
+              </Tooltip>
+            )}
           </Box>
         ),
       },
@@ -1325,7 +1350,68 @@ const SourceTable = ({
       });
     });
 
-    return cols.map((col) => (col.width ? col : { flex: 1, ...col }));
+    let shown = cols;
+    if (movingObjects) {
+      const track = (row: any) =>
+        row.annotations?.find((a: any) => a.data?.track_id != null)?.data;
+      const lead = ["mpc_name", "latest_mag"].map((field) =>
+        cols.find((c) => c.field === field),
+      );
+      shown = [
+        ...cols.slice(0, 2),
+        lead[0],
+        {
+          field: "track",
+          headerName: "Track",
+          minWidth: 110,
+          sortable: false,
+          valueGetter: (_value: any, row: any) => track(row)?.track_id,
+        },
+        {
+          field: "n_nights",
+          headerName: "Nights",
+          minWidth: 70,
+          sortable: false,
+          valueGetter: (_value: any, row: any) => track(row)?.n_nights,
+        },
+        {
+          field: "arc_days",
+          headerName: "Arc (days)",
+          minWidth: 90,
+          sortable: false,
+          valueGetter: (_value: any, row: any) => track(row)?.arc_days,
+          valueFormatter: (value: number) => value?.toFixed(1),
+        },
+        {
+          field: "last_detected",
+          headerName: "Last detected",
+          minWidth: 150,
+          sortable: false,
+          valueGetter: (_value: any, row: any) =>
+            row.photstats?.[0]?.last_detected_mjd,
+          valueFormatter: (value: number) =>
+            value && mjd_to_utc(value).slice(0, 16).replace("T", " "),
+        },
+        lead[1],
+        ...cols
+          .slice(2)
+          .filter(
+            (c) =>
+              ![
+                "tns",
+                "redshift",
+                "classification",
+                "host",
+                "host_offset",
+                "labelling",
+                "peak_mag",
+                "latest_mag",
+                "mpc_name",
+              ].includes(c.field),
+          ),
+      ];
+    }
+    return shown.map((col) => (col.width ? col : { flex: 1, ...col }));
   }, [
     annotationColumnMeta,
     altdataColumnMeta,
@@ -1346,6 +1432,7 @@ const SourceTable = ({
     selectedPriorityMetric,
     isReadOnly,
     currentUser,
+    movingObjects,
   ]);
 
   const displayRows = useMemo(() => {
@@ -1495,6 +1582,7 @@ const SourceTable = ({
   const toolbarSlotProps = {
     toolbar: {
       title,
+      leading: toolbarLeading,
       searchBy,
       searchText,
       onSearchByChange: setSearchBy,

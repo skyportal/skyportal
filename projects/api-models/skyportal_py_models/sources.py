@@ -1506,6 +1506,13 @@ class SourceGetQuery(BaseModel):
         default=False,
         description="If true, exclude moving objects",
     )
+    movingObjects: bool = Field(
+        default=False,
+        description=(
+            "If true, return only moving objects: known solar system bodies and "
+            "linked tracks."
+        ),
+    )
     hasBeenLabelled: bool = Field(
         default=False,
         description="If true, return only those objects which have been labelled",

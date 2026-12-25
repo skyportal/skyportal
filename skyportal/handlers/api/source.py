@@ -1918,6 +1918,7 @@ class SourceHandler(BaseHandler):
                     has_no_tns_name=query.hasNoTNSname,
                     is_roid=query.isRoid,
                     is_not_roid=query.isNotRoid,
+                    moving_objects=query.movingObjects,
                     has_been_labelled=query.hasBeenLabelled,
                     has_not_been_labelled=query.hasNotBeenLabelled,
                     current_user_labeller=query.currentUserLabeller,

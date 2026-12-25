@@ -897,6 +897,7 @@ async def get_sources(
     has_no_tns_name=False,
     is_roid=False,
     is_not_roid=False,
+    moving_objects=False,
     has_spectrum=False,
     has_no_spectrum=False,
     has_followup_request=False,
@@ -1277,6 +1278,16 @@ async def get_sources(
             statements.append(
                 """
                 objs.is_roid IS NOT TRUE
+                """
+            )
+        if moving_objects:
+            statements.append(
+                """
+                (objs.is_roid IS TRUE OR EXISTS (
+                    SELECT 1 FROM annotations
+                    WHERE annotations.obj_id = objs.id
+                      AND annotations.data ->> 'track_id' IS NOT NULL
+                ))
                 """
             )
         if has_tns_name:
