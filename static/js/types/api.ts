@@ -53664,7 +53664,7 @@ export interface components {
              * Action
              * @enum {string}
              */
-            action: "approve" | "stop" | "confirm_execution" | "simulate_execution" | "approve_step" | "reject_step" | "send_step" | "adopt_request" | "record_quality" | "publish" | "unpublish";
+            action: "approve" | "stop" | "confirm_execution" | "simulate_execution" | "approve_step" | "reject_step" | "send_step" | "adopt_request" | "detach_request" | "record_quality" | "publish" | "unpublish";
             /**
              * Step
              * @default null

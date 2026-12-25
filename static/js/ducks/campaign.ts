@@ -50,6 +50,18 @@ export interface AdoptableObservationPlan {
   instrument_name: string | null;
   status: string;
   queue_name: string | null;
+  requester_username?: string | null;
+  created_at: string | null;
+}
+
+export interface AdoptableFollowupRequest {
+  id: number;
+  obj_id: string;
+  allocation_id: number;
+  instrument_id: number;
+  instrument_name: string | null;
+  status: string;
+  requester_username?: string | null;
   created_at: string | null;
 }
 
@@ -67,6 +79,7 @@ export interface Campaign {
   my_notification_subscription?: NotificationOutcome | null;
   data_products: CampaignDataProduct[];
   adoptable_observation_plans?: AdoptableObservationPlan[];
+  adoptable_followup_requests?: AdoptableFollowupRequest[];
   state: string;
   stopped_at: string | null;
   stop_reason: string | null;
@@ -119,6 +132,7 @@ export type CampaignDecisionAction =
   | "reject_step"
   | "send_step"
   | "adopt_request"
+  | "detach_request"
   | "record_quality"
   | "publish"
   | "unpublish";
@@ -178,6 +192,7 @@ export const {
           ...(quality_status ? { quality_status } : {}),
         },
       }),
+      invalidatesTags: ["CampaignPlanSubscription"],
     }),
     createCampaignPlanFromDefault: build.mutation<
       { id: number; plan_key: string; version: number; mode: string },

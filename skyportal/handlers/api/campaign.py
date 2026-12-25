@@ -451,6 +451,7 @@ class CampaignHandler(BaseHandler):
                     if alloc.instrument_id is not None
                 }
             adoptable_by_instrument: dict[int, list[dict]] = {}
+            adoptable_followups_by_instrument: dict[int, list[dict]] = {}
             if campaigns and admin_groups:
                 already_linked = sa.select(CampaignStep.request_id).where(
                     CampaignStep.request_id.isnot(None)
@@ -466,7 +467,8 @@ class CampaignHandler(BaseHandler):
                             .options(
                                 selectinload(
                                     ObservationPlanRequest.allocation
-                                ).selectinload(Allocation.instrument)
+                                ).selectinload(Allocation.instrument),
+                                selectinload(ObservationPlanRequest.requester),
                             )
                             .order_by(ObservationPlanRequest.created_at.desc())
                         )
@@ -489,11 +491,90 @@ class CampaignHandler(BaseHandler):
                             "instrument_name": inst.name if inst else None,
                             "status": req.status,
                             "queue_name": (req.payload or {}).get("queue_name"),
+                            "requester_username": (
+                                req.requester.username if req.requester else None
+                            ),
                             "created_at": (
                                 req.created_at.isoformat() if req.created_at else None
                             ),
                         }
                     )
+
+                followup_inst_ids = {
+                    instrument_ids.get(s.get("allocation_id"))
+                    for campaign in campaigns
+                    if campaign.group_id in admin_groups
+                    for s in (campaign.plan.definition or {}).get("steps", [])
+                    if s.get("request_kind") == "followup"
+                } - {None}
+                event_dateobs = (
+                    campaigns[0].event.dateobs if campaigns[0].event else None
+                )
+                if followup_inst_ids and event_dateobs is not None:
+                    already_linked_fup = sa.select(
+                        CampaignStep.followup_request_id
+                    ).where(CampaignStep.followup_request_id.isnot(None))
+                    event_obj_ids = sa.select(GcnEventObj.obj_id).where(
+                        GcnEventObj.dateobs == event_dateobs
+                    )
+                    event_followups = (
+                        (
+                            await session.scalars(
+                                FollowupRequest.select(actor)
+                                .join(
+                                    Allocation,
+                                    Allocation.id == FollowupRequest.allocation_id,
+                                )
+                                .where(
+                                    Allocation.instrument_id.in_(followup_inst_ids),
+                                    FollowupRequest.obj_id.in_(event_obj_ids),
+                                    FollowupRequest.id.notin_(already_linked_fup),
+                                )
+                                .options(
+                                    selectinload(
+                                        FollowupRequest.allocation
+                                    ).selectinload(Allocation.instrument),
+                                    selectinload(FollowupRequest.requester),
+                                )
+                                .order_by(FollowupRequest.created_at.desc())
+                                .limit(50)
+                            )
+                        )
+                        .unique()
+                        .all()
+                    )
+                    for fup in event_followups:
+                        if classify_followup_status(fup.status) in {
+                            "canceled",
+                            "failed",
+                        }:
+                            continue
+                        inst = fup.allocation.instrument if fup.allocation else None
+                        inst_id = (
+                            fup.allocation.instrument_id if fup.allocation else None
+                        )
+                        if inst_id is None:
+                            continue
+                        adoptable_followups_by_instrument.setdefault(
+                            inst_id, []
+                        ).append(
+                            {
+                                "id": fup.id,
+                                "obj_id": fup.obj_id,
+                                "allocation_id": fup.allocation_id,
+                                "instrument_id": inst_id,
+                                "instrument_name": inst.name if inst else None,
+                                "status": fup.status,
+                                "requester_username": (
+                                    fup.requester.username if fup.requester else None
+                                ),
+                                "created_at": (
+                                    fup.created_at.isoformat()
+                                    if fup.created_at
+                                    else None
+                                ),
+                            }
+                        )
             plan_ids = {campaign.plan_id for campaign in campaigns}
             user_id = UserAccessControl.user_id_from_user_or_token(actor)
             my_subscriptions = {}
@@ -547,6 +628,24 @@ class CampaignHandler(BaseHandler):
                                 }
                                 if inst_id is not None
                                 for item in adoptable_by_instrument.get(inst_id, [])
+                            ]
+                            if campaign.group_id in admin_groups
+                            else []
+                        ),
+                        "adoptable_followup_requests": (
+                            [
+                                item
+                                for inst_id in {
+                                    instrument_ids.get(s.get("allocation_id"))
+                                    for s in (campaign.plan.definition or {}).get(
+                                        "steps", []
+                                    )
+                                    if s.get("request_kind") == "followup"
+                                }
+                                if inst_id is not None
+                                for item in adoptable_followups_by_instrument.get(
+                                    inst_id, []
+                                )
                             ]
                             if campaign.group_id in admin_groups
                             else []
@@ -757,10 +856,10 @@ class CampaignDecisionHandler(BaseHandler):
                 if (
                     step.request_id is not None
                     or step.followup_request_id is not None
-                    or step.state not in {"waiting", "awaiting_approval"}
+                    or step.state not in {"waiting", "awaiting_approval", "expired"}
                 ):
                     return self.error(
-                        "Only an unattached waiting or awaiting-approval step can adopt an existing request",
+                        "Only an unattached waiting, awaiting-approval, or expired step can adopt an existing request",
                         status=409,
                     )
                 step_def = step_defs[step.key]
@@ -910,6 +1009,36 @@ class CampaignDecisionHandler(BaseHandler):
                         },
                     }
                     step.message = f"Adopted existing follow-up request #{fup_req.id} ({fup_req.status})"
+            elif body.action == "detach_request":
+                if campaign.state not in {"pending", "active"} or campaign.stopped_at:
+                    return self.error(
+                        "Campaign must be pending or active to detach an adopted request",
+                        status=409,
+                    )
+                step = await session.scalar(
+                    sa.select(CampaignStep).where(
+                        CampaignStep.campaign_id == campaign.id,
+                        CampaignStep.key == body.step,
+                    )
+                )
+                if step is None or step.key not in step_defs:
+                    return self.error("Campaign step not found", status=404)
+                if not (step.context or {}).get("adopted_request"):
+                    return self.error(
+                        "Only manually adopted requests can be detached from a step",
+                        status=409,
+                    )
+                step.request_id = None
+                step.followup_request_id = None
+                step.state = "waiting"
+                step.evidence = None
+                step.quality_state = None
+                step.quality_report = None
+                next_context = dict(step.context or {})
+                next_context.pop("adopted_request", None)
+                next_context.pop("counterpart", None)
+                step.context = next_context or None
+                step.message = "Detached adopted request"
             elif body.action == "record_quality":
                 if body.quality_status is None:
                     return self.error("quality_status is required")

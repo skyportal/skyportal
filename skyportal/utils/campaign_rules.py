@@ -431,6 +431,7 @@ class CampaignDecision(CampaignInput):
         "reject_step",
         "send_step",
         "adopt_request",
+        "detach_request",
         "record_quality",
         "publish",
         "unpublish",

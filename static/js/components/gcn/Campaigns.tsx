@@ -2,6 +2,10 @@ import { useState } from "react";
 
 import Alert from "@mui/material/Alert";
 import Chip from "@mui/material/Chip";
+import Dialog from "@mui/material/Dialog";
+import DialogActions from "@mui/material/DialogActions";
+import DialogContent from "@mui/material/DialogContent";
+import DialogTitle from "@mui/material/DialogTitle";
 import Link from "@mui/material/Link";
 import MenuItem from "@mui/material/MenuItem";
 import Stack from "@mui/material/Stack";
@@ -9,6 +13,7 @@ import TextField from "@mui/material/TextField";
 import Typography from "@mui/material/Typography";
 
 import {
+  type Campaign,
   type CampaignDecisionAction,
   NOTIFY_ON_OPTIONS,
   type NotifyOn,
@@ -42,9 +47,39 @@ const Campaigns = ({ eventId }: { eventId: number }) => {
   const [updateSubscription] = useUpdateCampaignPlanSubscriptionMutation();
   const [deleteSubscription] = useDeleteCampaignPlanSubscriptionMutation();
   const [selectedStep, setSelectedStep] = useState<Record<number, string>>({});
-  const [selectedAdoptRequest, setSelectedAdoptRequest] = useState<
-    Record<string, number>
-  >({});
+  const [adoptTarget, setAdoptTarget] = useState<{
+    campaign: Campaign;
+    step: Campaign["steps"][number];
+  } | null>(null);
+  const [adoptSelectedId, setAdoptSelectedId] = useState<string>("");
+  const [adoptManualId, setAdoptManualId] = useState<string>("");
+
+  const openAdoptDialog = (
+    campaign: Campaign,
+    step: Campaign["steps"][number],
+  ) => {
+    const candidates =
+      step.request_kind === "followup"
+        ? (campaign.adoptable_followup_requests ?? []).filter(
+            (req) =>
+              step.instrument_id == null ||
+              req.instrument_id === step.instrument_id,
+          )
+        : (campaign.adoptable_observation_plans ?? []).filter(
+            (req) =>
+              step.instrument_id == null ||
+              req.instrument_id === step.instrument_id,
+          );
+    setAdoptTarget({ campaign, step });
+    setAdoptSelectedId(candidates[0] ? String(candidates[0].id) : "");
+    setAdoptManualId("");
+  };
+
+  const closeAdoptDialog = () => {
+    setAdoptTarget(null);
+    setAdoptSelectedId("");
+    setAdoptManualId("");
+  };
 
   const updateNotifyPreference = async (
     planId: number,
@@ -275,66 +310,41 @@ const Campaigns = ({ eventId }: { eventId: number }) => {
                 {campaign.can_manage &&
                   !campaign.stopped_at &&
                   ["pending", "active"].includes(campaign.state) &&
-                  step.request_kind === "observation_plan" &&
                   !step.request_id &&
-                  ["waiting", "awaiting_approval"].includes(step.state) &&
-                  (() => {
-                    const adoptable = (
-                      campaign.adoptable_observation_plans ?? []
-                    ).filter(
-                      (req) =>
-                        step.instrument_id == null ||
-                        req.instrument_id === step.instrument_id,
-                    );
-                    if (!adoptable.length) return null;
-                    const selectKey = `${campaign.id}:${step.key}`;
-                    const chosenId =
-                      selectedAdoptRequest[selectKey] ?? adoptable[0]?.id;
-                    return (
-                      <Stack
-                        direction="row"
-                        spacing={1}
-                        sx={{ alignItems: "center", flexWrap: "wrap", pt: 0.5 }}
+                  !step.followup_request_id &&
+                  ["waiting", "awaiting_approval", "expired"].includes(
+                    step.state,
+                  ) && (
+                    <Stack direction="row" spacing={1} sx={{ pt: 0.25 }}>
+                      <Button
+                        size="small"
+                        disabled={isLoading}
+                        onClick={() => openAdoptDialog(campaign, step)}
                       >
-                        <TextField
-                          select
-                          size="small"
-                          label="Adopt existing observation plan"
-                          value={chosenId ?? ""}
-                          onChange={(e) =>
-                            setSelectedAdoptRequest((prev) => ({
-                              ...prev,
-                              [selectKey]: Number(e.target.value),
-                            }))
-                          }
-                          sx={{ minWidth: 260 }}
-                        >
-                          {adoptable.map((req) => (
-                            <MenuItem key={req.id} value={req.id}>
-                              #{req.id} · {req.instrument_name || "Plan"}
-                              {req.queue_name
-                                ? ` (${req.queue_name})`
-                                : ""} · {req.status}
-                            </MenuItem>
-                          ))}
-                        </TextField>
-                        <Button
-                          size="small"
-                          disabled={isLoading || chosenId == null}
-                          onClick={() => {
-                            if (chosenId != null) {
-                              submitDecision(campaign.id, "adopt_request", {
-                                step: step.key,
-                                requestId: chosenId,
-                              });
-                            }
-                          }}
-                        >
-                          Adopt plan
-                        </Button>
-                      </Stack>
-                    );
-                  })()}
+                        {step.request_kind === "followup"
+                          ? "Link existing follow-up"
+                          : "Link existing plan"}
+                      </Button>
+                    </Stack>
+                  )}
+                {campaign.can_manage &&
+                  !campaign.stopped_at &&
+                  ["pending", "active"].includes(campaign.state) &&
+                  Boolean(step.context?.adopted_request) && (
+                    <Stack direction="row" spacing={1} sx={{ pt: 0.25 }}>
+                      <Button
+                        size="small"
+                        disabled={isLoading}
+                        onClick={() =>
+                          submitDecision(campaign.id, "detach_request", {
+                            step: step.key,
+                          })
+                        }
+                      >
+                        Detach adopted request
+                      </Button>
+                    </Stack>
+                  )}
                 {campaign.can_manage &&
                   campaign.state === "active" &&
                   !campaign.stopped_at &&
@@ -537,6 +547,146 @@ const Campaigns = ({ eventId }: { eventId: number }) => {
           </Stack>
         ))}
       </Stack>
+      <Dialog
+        open={Boolean(adoptTarget)}
+        onClose={closeAdoptDialog}
+        maxWidth="sm"
+        fullWidth
+      >
+        <DialogTitle>
+          {adoptTarget?.step.request_kind === "followup"
+            ? `Link Existing Follow-Up Request to "${adoptTarget.step.key}"`
+            : `Link Existing Observation Plan to "${adoptTarget?.step.key ?? ""}"`}
+        </DialogTitle>
+        <DialogContent dividers>
+          {adoptTarget &&
+            (() => {
+              const isFollowup = adoptTarget.step.request_kind === "followup";
+              const obsCandidates = !isFollowup
+                ? (
+                    adoptTarget.campaign.adoptable_observation_plans ?? []
+                  ).filter(
+                    (req) =>
+                      adoptTarget.step.instrument_id == null ||
+                      req.instrument_id === adoptTarget.step.instrument_id,
+                  )
+                : [];
+              const fupCandidates = isFollowup
+                ? (
+                    adoptTarget.campaign.adoptable_followup_requests ?? []
+                  ).filter(
+                    (req) =>
+                      adoptTarget.step.instrument_id == null ||
+                      req.instrument_id === adoptTarget.step.instrument_id,
+                  )
+                : [];
+              const hasSuggestions = isFollowup
+                ? fupCandidates.length > 0
+                : obsCandidates.length > 0;
+              return (
+                <Stack spacing={2} sx={{ pt: 0.5 }}>
+                  <Alert severity="info" variant="outlined">
+                    Links an already-submitted or planned request to this step
+                    without re-submitting it to the telescope queue. The
+                    campaign will track its execution and unlock downstream
+                    steps.
+                  </Alert>
+                  {hasSuggestions ? (
+                    <TextField
+                      select
+                      size="small"
+                      label={
+                        isFollowup
+                          ? "Matching follow-up requests on event sources"
+                          : "Matching observation plans on this event"
+                      }
+                      value={adoptSelectedId}
+                      onChange={(e) => {
+                        setAdoptSelectedId(e.target.value);
+                        setAdoptManualId("");
+                      }}
+                      fullWidth
+                    >
+                      {isFollowup
+                        ? fupCandidates.map((req) => (
+                            <MenuItem key={req.id} value={String(req.id)}>
+                              #{req.id} · {req.obj_id} ·{" "}
+                              {req.instrument_name || "Follow-up"} ·{" "}
+                              {req.status}
+                              {req.requester_username
+                                ? ` (${req.requester_username})`
+                                : ""}
+                            </MenuItem>
+                          ))
+                        : obsCandidates.map((req) => (
+                            <MenuItem key={req.id} value={String(req.id)}>
+                              #{req.id} · {req.instrument_name || "Plan"}
+                              {req.queue_name
+                                ? ` (${req.queue_name})`
+                                : ""} · {req.status}
+                              {req.requester_username
+                                ? ` · ${req.requester_username}`
+                                : ""}
+                            </MenuItem>
+                          ))}
+                    </TextField>
+                  ) : (
+                    <Typography variant="body2" color="text.secondary">
+                      No unattached{" "}
+                      {adoptTarget.step.instrument_name || "instrument"}{" "}
+                      {isFollowup
+                        ? "follow-up requests on cross-matched event sources"
+                        : "observation plans on this event"}{" "}
+                      were found automatically. You can still link a request by
+                      ID below.
+                    </Typography>
+                  )}
+                  <TextField
+                    size="small"
+                    type="number"
+                    label={
+                      isFollowup
+                        ? "Or enter Follow-Up Request ID"
+                        : "Or enter Observation Plan Request ID"
+                    }
+                    value={adoptManualId}
+                    onChange={(e) => setAdoptManualId(e.target.value)}
+                    helperText="Must use the same instrument as this step and not already belong to another campaign step"
+                    fullWidth
+                  />
+                </Stack>
+              );
+            })()}
+        </DialogContent>
+        <DialogActions>
+          <Button secondary onClick={closeAdoptDialog}>
+            Cancel
+          </Button>
+          <Button
+            primary
+            disabled={
+              isLoading ||
+              !adoptTarget ||
+              !(Number(adoptManualId || adoptSelectedId) > 0)
+            }
+            onClick={async () => {
+              if (!adoptTarget) return;
+              const chosenId = Number(adoptManualId || adoptSelectedId);
+              if (!(chosenId > 0)) return;
+              const isFollowup = adoptTarget.step.request_kind === "followup";
+              await submitDecision(adoptTarget.campaign.id, "adopt_request", {
+                step: adoptTarget.step.key,
+                ...(isFollowup
+                  ? { followupRequestId: chosenId }
+                  : { requestId: chosenId }),
+              });
+              closeAdoptDialog();
+            }}
+          >
+            Link to step
+          </Button>
+        </DialogActions>
+      </Dialog>
     </Paper>
   );
 };

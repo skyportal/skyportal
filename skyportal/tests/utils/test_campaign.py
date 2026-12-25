@@ -1422,6 +1422,8 @@ def test_default_observation_plan_copy_and_adopt_request_rules():
         action="adopt_request", step="soar_spec", followup_request_id=101
     )
     assert adopt_fup.followup_request_id == 101
+    detach = CampaignDecision(action="detach_request", step="soar_spec")
+    assert detach.action == "detach_request"
 
     # Naive ISO parsing handles trailing Z and offsets cleanly for adopted plans
     assert _parse_naive_iso("2026-07-08T17:17:42Z") == datetime(2026, 7, 8, 17, 17, 42)
