@@ -47,6 +47,7 @@ from ...models import (
 from ...utils.fits_display import get_fits_preview
 from ...utils.notifications import wants_in_app
 from ...utils.parse import get_page_and_n_per_page, mentioned_usernames
+from ...utils.reasoning_ledger_db import get_provenance_map_async
 from ...utils.sizeof import SIZE_WARNING_THRESHOLD, sizeof
 from ...utils.sync_enqueue import enqueue_sync
 from ...utils.sync_marker import (
@@ -318,6 +319,15 @@ class CommentHandler(BaseHandler):
                 result = await session.scalars(stmt)
                 comments = result.unique().all()
 
+                artifact_type = (
+                    "comment_on_gcn"
+                    if associated_resource_type.lower() == "gcn_event"
+                    else "comment"
+                )
+                provenance_map = await get_provenance_map_async(
+                    session, artifact_type, [c.id for c in comments]
+                )
+
                 if associated_resource_type in [
                     "sources",
                     "spectra",
@@ -329,6 +339,7 @@ class CommentHandler(BaseHandler):
                             **c.to_dict(),
                             "resourceType": associated_resource_type.lower(),
                             "author": c.construct_author_info_dict(),
+                            "provenance": provenance_map.get(str(c.id)),
                         }
                         for c in comments
                     ]
@@ -339,6 +350,7 @@ class CommentHandler(BaseHandler):
                             "resourceType": "gcn_event",
                             "dateobs": c.gcn.dateobs,
                             "author": c.construct_author_info_dict(),
+                            "provenance": provenance_map.get(str(c.id)),
                         }
                         for c in comments
                     ]

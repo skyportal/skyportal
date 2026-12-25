@@ -4,6 +4,8 @@ __all__ = [
     "AssistantQuerySubscription",
     "AssistantUsage",
     "MCPAPIReadAudit",
+    "ReasoningDependency",
+    "ReasoningStep",
 ]
 
 import sqlalchemy as sa
@@ -108,6 +110,70 @@ class MCPAPIReadAudit(Base):
     outcome = sa.Column(sa.String, nullable=False)
     http_status = sa.Column(sa.Integer, nullable=True)
     duration_ms = sa.Column(sa.Integer, nullable=True)
+
+
+class ReasoningStep(Base):
+    """One hash-chained agent tool call with propagated access rules."""
+
+    __tablename__ = "reasoning_steps"
+    __openapi_exclude__ = True
+
+    create = read = update = delete = restricted
+
+    trace_id = sa.Column(sa.String, nullable=False, index=True)
+    seq_no = sa.Column(sa.Integer, nullable=False)
+    prev_hash = sa.Column(sa.String(64), nullable=False)
+    record_hash = sa.Column(sa.String(64), nullable=False, index=True)
+    # Plain integer so attribution survives deletion of ephemeral service tokens.
+    user_id = sa.Column(sa.Integer, nullable=False, index=True)
+    tool_name = sa.Column(sa.String, nullable=False, index=True)
+    is_write = sa.Column(sa.Boolean, nullable=False, server_default="false")
+    ok = sa.Column(sa.Boolean, nullable=False, server_default="true")
+    arguments_hash = sa.Column(sa.String(64), nullable=False)
+    input_policy = sa.Column(JSONB, nullable=False)
+    effective_policy = sa.Column(JSONB, nullable=False)
+    artifact_type = sa.Column(sa.String, nullable=True, index=True)
+    artifact_id = sa.Column(sa.String, nullable=True, index=True)
+    status = sa.Column(sa.String, nullable=False, server_default="valid", index=True)
+    stale_reason = sa.Column(sa.String, nullable=True)
+    stale_at = sa.Column(sa.DateTime, nullable=True)
+
+    dependencies = relationship(
+        "ReasoningDependency",
+        back_populates="step",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+    )
+
+    __table_args__ = (
+        sa.UniqueConstraint(
+            "trace_id", "seq_no", name="reasoning_steps_trace_seq_uniq"
+        ),
+    )
+
+
+class ReasoningDependency(Base):
+    """Link from a recorded step to an upstream SkyPortal data record."""
+
+    __tablename__ = "reasoning_dependencies"
+    __openapi_exclude__ = True
+
+    create = read = update = delete = restricted
+
+    step_id = sa.Column(
+        sa.ForeignKey("reasoning_steps.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    step = relationship("ReasoningStep", back_populates="dependencies")
+    trace_id = sa.Column(sa.String, nullable=False, index=True)
+    source_type = sa.Column(sa.String, nullable=False, index=True)
+    source_id = sa.Column(sa.String, nullable=False, index=True)
+    source_version = sa.Column(sa.String, nullable=True)
+
+    __table_args__ = (
+        sa.Index("ix_reasoning_dependencies_source", "source_type", "source_id"),
+    )
 
 
 class AssistantUsage(Base):

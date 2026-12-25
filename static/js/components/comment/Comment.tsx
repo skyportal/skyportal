@@ -13,6 +13,8 @@ import Menu from "@mui/material/Menu";
 import MenuItem from "@mui/material/MenuItem";
 import MoreHorizIcon from "@mui/icons-material/MoreHoriz";
 import GroupIcon from "@mui/icons-material/Group";
+import WarningAmberOutlinedIcon from "@mui/icons-material/WarningAmberOutlined";
+import { alpha } from "@mui/material/styles";
 
 import dayjs from "dayjs";
 import utc from "dayjs/plugin/utc";
@@ -93,6 +95,11 @@ interface CommentProps {
   compact?: boolean;
   versionSwitch?: ReactNode;
   sync_marker?: string | null;
+  provenance?: {
+    trace_id?: string;
+    status?: string;
+    stale_reason?: string | null;
+  } | null;
 }
 
 // Marker format: "<sender_url>|<author>|<kind>|<local_id>"
@@ -126,6 +133,7 @@ const Comment = ({
   compact = false,
   versionSwitch = null,
   sync_marker = null,
+  provenance = null,
 }: CommentProps) => {
   const syncOrigin = parseSyncMarker(sync_marker);
   const [editing, setEditing] = useState(false);
@@ -363,6 +371,37 @@ const Comment = ({
               ))}
             >
               <GroupIcon sx={{ fontSize: "1rem", color: "text.secondary" }} />
+            </Tooltip>
+          )}
+          {provenance?.status === "stale" && (
+            <Tooltip
+              title={
+                provenance.stale_reason ||
+                "Upstream data changed after this comment was generated."
+              }
+            >
+              <Box
+                component="span"
+                sx={(theme) => ({
+                  display: "inline-flex",
+                  alignItems: "center",
+                  gap: "0.2rem",
+                  px: 0.65,
+                  py: 0.1,
+                  borderRadius: "999px",
+                  fontSize: "0.7rem",
+                  fontWeight: 600,
+                  whiteSpace: "nowrap",
+                  bgcolor: alpha(theme.palette.warning.main, 0.14),
+                  color:
+                    theme.palette.mode === "dark"
+                      ? theme.palette.warning.light
+                      : theme.palette.warning.dark,
+                })}
+              >
+                <WarningAmberOutlinedIcon sx={{ fontSize: "0.8rem" }} />
+                Stale
+              </Box>
             </Tooltip>
           )}
           {versionSwitch}

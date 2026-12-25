@@ -287,6 +287,7 @@ from .priority_score import (
 from .public_group import PublicGroupHandler
 from .public_pages.public_release import PublicReleaseHandler
 from .public_pages.public_source_page import PublicSourcePageHandler
+from .reasoning_ledger import ReasoningLedgerHandler
 from .recurring_api import RecurringAPIHandler
 from .reminder import ReminderHandler
 from .roles import RoleHandler, UserRoleHandler

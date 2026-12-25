@@ -165,6 +165,10 @@ from ...utils.notifications import (
 )
 from ...utils.parse import get_page_and_n_per_page
 from ...utils.publication_review import PUBLICATION_DRAFT_PREFIX
+from ...utils.reasoning_ledger_db import (
+    get_provenance_map_async,
+    invalidate_dependents_async,
+)
 from ...utils.summarize import summarize, summarizer_configured, user_summarizer
 from ..base import BaseHandler
 from .candidate.candidate import update_summary_history_if_relevant
@@ -793,6 +797,15 @@ async def post_gcnevent_from_xml(
     session.add(gcn_notice)
     await session.commit()
     notice_id = gcn_notice.id
+    try:
+        await invalidate_dependents_async(
+            session,
+            "gcn_event",
+            dateobs,
+            f"GCN notice {notice_id} ({notice_type.name}) received",
+        )
+    except Exception as exc:
+        log(f"Failed to invalidate reasoning ledger dependents for {dateobs}: {exc}")
 
     properties_dict, tags_list = get_properties(root)
     properties = GcnProperty(dateobs=dateobs, sent_by_id=user_id, data=properties_dict)
@@ -1163,6 +1176,17 @@ async def post_gcnevent_from_json(
     session.add(gcn_notice)
     await session.commit()
     notice_id = gcn_notice.id
+    try:
+        await invalidate_dependents_async(
+            session,
+            "gcn_event",
+            event.dateobs,
+            f"GCN notice {notice_id} ({notice_type.name}) received",
+        )
+    except Exception as exc:
+        log(
+            f"Failed to invalidate reasoning ledger dependents for {event.dateobs}: {exc}"
+        )
 
     found_skymap = False
     if post_skymap:
@@ -1345,6 +1369,17 @@ async def post_gcnevent_from_dictionary(payload, user_id, session, asynchronous=
         session.add(localization)
         await session.commit()
         localization_id = localization.id
+        try:
+            await invalidate_dependents_async(
+                session,
+                "gcn_event",
+                dateobs,
+                f"GCN localization {skymap['localization_name']} updated",
+            )
+        except Exception as exc:
+            log(
+                f"Failed to invalidate reasoning ledger dependents for {dateobs}: {exc}"
+            )
 
         log(f"Generating tiles/properties/contours for localization {localization_id}")
         try:
@@ -2721,6 +2756,9 @@ class GcnEventHandler(BaseHandler):
                         .where(CommentOnGCN.gcn_id == event.id)
                     )
                 ).all()
+                comment_provenance = await get_provenance_map_async(
+                    session, "comment_on_gcn", [c.id for c in comments]
+                )
                 summaries = (
                     await session.scalars(
                         GcnSummary.select(session.user_or_token)
@@ -2796,6 +2834,7 @@ class GcnEventHandler(BaseHandler):
                                     "gravatar_url": c.author.gravatar_url,
                                 },
                                 "resourceType": "gcn_event",
+                                "provenance": comment_provenance.get(str(c.id)),
                             }
                             for c in comments
                         ),

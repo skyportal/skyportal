@@ -214,6 +214,44 @@ def mcp_api_read_audit(user):
 
 
 @pytest.fixture
+def reasoning_step(user):
+    step = models.ReasoningStep(
+        trace_id="test-trace-perm",
+        seq_no=1,
+        prev_hash="0" * 64,
+        record_hash="a" * 64,
+        user_id=user.id,
+        tool_name="get_sources",
+        is_write=False,
+        ok=True,
+        arguments_hash="b" * 64,
+        input_policy={"group_ids": None, "stream_ids": [], "embargo_until": None},
+        effective_policy={"group_ids": None, "stream_ids": [], "embargo_until": None},
+    )
+    models.DBSession.add(step)
+    models.DBSession.commit()
+    yield step
+    models.DBSession.delete(step)
+    models.DBSession.commit()
+
+
+@pytest.fixture
+def reasoning_dependency(reasoning_step):
+    dep = models.ReasoningDependency(
+        step_id=reasoning_step.id,
+        trace_id=reasoning_step.trace_id,
+        source_type="gcn_event",
+        source_id="2026-06-04T20:20:37",
+        source_version="notice:1",
+    )
+    models.DBSession.add(dep)
+    models.DBSession.commit()
+    yield dep
+    models.DBSession.delete(dep)
+    models.DBSession.commit()
+
+
+@pytest.fixture
 def source_allocation_trigger(public_source, public_group2_sedm_allocation):
     trigger = models.SourceAllocationTrigger(
         obj_id=public_source.id,
@@ -426,6 +464,8 @@ FIXTURE_MODEL = {
     "public_assistant_query_subscription": "AssistantQuerySubscription",
     "assistant_usage": "AssistantUsage",
     "mcp_api_read_audit": "MCPAPIReadAudit",
+    "reasoning_step": "ReasoningStep",
+    "reasoning_dependency": "ReasoningDependency",
     "public_terms_of_service_acceptance": "TermsOfServiceAcceptance",
     "public_candidate_object": "Candidate",
     "public_classification": "Classification",
@@ -2357,6 +2397,40 @@ CASES = [
     ("super_admin_user", "mcp_api_read_audit", "read", True),
     ("super_admin_user", "mcp_api_read_audit", "update", True),
     ("super_admin_user", "mcp_api_read_audit", "delete", True),
+    # --- ReasoningStep  (reasoning_step) ---
+    ("user", "reasoning_step", "create", False),
+    ("user", "reasoning_step", "read", False),
+    ("user", "reasoning_step", "update", False),
+    ("user", "reasoning_step", "delete", False),
+    ("user_group2", "reasoning_step", "create", False),
+    ("user_group2", "reasoning_step", "read", False),
+    ("user_group2", "reasoning_step", "update", False),
+    ("user_group2", "reasoning_step", "delete", False),
+    ("group_admin_user", "reasoning_step", "create", False),
+    ("group_admin_user", "reasoning_step", "read", False),
+    ("group_admin_user", "reasoning_step", "update", False),
+    ("group_admin_user", "reasoning_step", "delete", False),
+    ("super_admin_user", "reasoning_step", "create", True),
+    ("super_admin_user", "reasoning_step", "read", True),
+    ("super_admin_user", "reasoning_step", "update", True),
+    ("super_admin_user", "reasoning_step", "delete", True),
+    # --- ReasoningDependency  (reasoning_dependency) ---
+    ("user", "reasoning_dependency", "create", False),
+    ("user", "reasoning_dependency", "read", False),
+    ("user", "reasoning_dependency", "update", False),
+    ("user", "reasoning_dependency", "delete", False),
+    ("user_group2", "reasoning_dependency", "create", False),
+    ("user_group2", "reasoning_dependency", "read", False),
+    ("user_group2", "reasoning_dependency", "update", False),
+    ("user_group2", "reasoning_dependency", "delete", False),
+    ("group_admin_user", "reasoning_dependency", "create", False),
+    ("group_admin_user", "reasoning_dependency", "read", False),
+    ("group_admin_user", "reasoning_dependency", "update", False),
+    ("group_admin_user", "reasoning_dependency", "delete", False),
+    ("super_admin_user", "reasoning_dependency", "create", True),
+    ("super_admin_user", "reasoning_dependency", "read", True),
+    ("super_admin_user", "reasoning_dependency", "update", True),
+    ("super_admin_user", "reasoning_dependency", "delete", True),
     # --- AssistantQuery  (public_assistant_query) ---
     # Read/create for members of the tied group; update/delete for the owner only.
     ("user", "public_assistant_query", "create", True),

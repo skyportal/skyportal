@@ -1,10 +1,13 @@
 import { useState } from "react";
 
 import ExpandMoreIcon from "@mui/icons-material/ExpandMore";
+import WarningAmberOutlinedIcon from "@mui/icons-material/WarningAmberOutlined";
 import Box from "@mui/material/Box";
 import Collapse from "@mui/material/Collapse";
+import Tooltip from "@mui/material/Tooltip";
+import { alpha } from "@mui/material/styles";
 
-import { AssistantToolCall } from "../../ducks/assistant";
+import { ArtifactProvenance, AssistantToolCall } from "../../ducks/assistant";
 import AssistantPipeline from "./AssistantPipeline";
 import { chevronSx, linkButtonSx } from "./chatStyles";
 
@@ -31,32 +34,78 @@ const describe = (call: AssistantToolCall) => {
 
 interface AssistantToolTraceProps {
   calls: AssistantToolCall[];
+  provenance?: ArtifactProvenance | null;
 }
 
-const AssistantToolTrace = ({ calls }: AssistantToolTraceProps) => {
+const AssistantToolTrace = ({
+  calls,
+  provenance = null,
+}: AssistantToolTraceProps) => {
   const [open, setOpen] = useState(false);
-  if (!calls?.length) return null;
+  const isStale = provenance?.status === "stale";
+  if (!calls?.length && !isStale) return null;
 
   const failed = calls.filter((call) => !call.ok).length;
 
   return (
     <Box sx={{ marginBottom: "0.5rem" }}>
       <Box
-        component="button"
-        type="button"
-        aria-expanded={open}
-        onClick={() => setOpen(!open)}
-        sx={linkButtonSx}
+        sx={{
+          display: "flex",
+          alignItems: "center",
+          flexWrap: "wrap",
+          gap: "0.4rem",
+        }}
       >
-        <span>
-          {calls.length} {calls.length === 1 ? "step" : "steps"}
-          {failed > 0 && (
-            <Box component="span" sx={{ color: "error.main" }}>
-              , {failed} failed
+        {calls.length > 0 && (
+          <Box
+            component="button"
+            type="button"
+            aria-expanded={open}
+            onClick={() => setOpen(!open)}
+            sx={linkButtonSx}
+          >
+            <span>
+              {calls.length} {calls.length === 1 ? "step" : "steps"}
+              {failed > 0 && (
+                <Box component="span" sx={{ color: "error.main" }}>
+                  , {failed} failed
+                </Box>
+              )}
+            </span>
+            <ExpandMoreIcon sx={chevronSx(open)} />
+          </Box>
+        )}
+        {isStale && (
+          <Tooltip
+            title={
+              provenance?.stale_reason ||
+              "Upstream data changed after this answer was generated."
+            }
+          >
+            <Box
+              component="span"
+              sx={(theme) => ({
+                display: "inline-flex",
+                alignItems: "center",
+                gap: "0.25rem",
+                px: 0.75,
+                py: 0.15,
+                borderRadius: "999px",
+                fontSize: "0.7rem",
+                fontWeight: 600,
+                bgcolor: alpha(theme.palette.warning.main, 0.14),
+                color:
+                  theme.palette.mode === "dark"
+                    ? theme.palette.warning.light
+                    : theme.palette.warning.dark,
+              })}
+            >
+              <WarningAmberOutlinedIcon sx={{ fontSize: "0.85rem" }} />
+              Upstream data revised
             </Box>
-          )}
-        </span>
-        <ExpandMoreIcon sx={chevronSx(open)} />
+          </Tooltip>
+        )}
       </Box>
       <Collapse in={open} unmountOnExit>
         <Box

@@ -118,6 +118,7 @@ from ...utils.offset import (
     source_image_parameters,
 )
 from ...utils.parse import get_page_and_n_per_page
+from ...utils.reasoning_ledger_db import get_provenance_map_async
 from ...utils.scout_ephemeris import (
     position_at as scout_position_at,
 )
@@ -635,8 +636,14 @@ async def get_source(
             .where(Comment.channel.is_(None))
         )
         comments = comments_result.unique().all()
+        provenance_map = await get_provenance_map_async(
+            session, "comment", [c.id for c in comments]
+        )
         source_info["comments"] = sorted(
-            map(serialize_comment, comments),
+            (
+                {**serialize_comment(c), "provenance": provenance_map.get(str(c.id))}
+                for c in comments
+            ),
             key=lambda x: x["created_at"],
             reverse=True,
         )
