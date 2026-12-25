@@ -10,7 +10,6 @@ import DialogTitle from "@mui/material/DialogTitle";
 import FormControl from "@mui/material/FormControl";
 import FormControlLabel from "@mui/material/FormControlLabel";
 import InputLabel from "@mui/material/InputLabel";
-import Link from "@mui/material/Link";
 import MenuItem from "@mui/material/MenuItem";
 import Select from "@mui/material/Select";
 import Stack from "@mui/material/Stack";
@@ -23,7 +22,8 @@ import DownloadIcon from "@mui/icons-material/Download";
 import OpenInNewIcon from "@mui/icons-material/OpenInNew";
 
 import Button from "../Button";
-import PublicationReviewPanel from "../sharing_service/PublicationReviewPanel";
+import PublicationReviewPanel from "./PublicationReviewPanel";
+import ValencyPublishSection from "../valency/ValencyPublishSection";
 import {
   useGetGcnValencyStatusQuery,
   useGetGroupValencyStatusQuery,
@@ -37,7 +37,7 @@ import {
   type ValencyReportResponse,
 } from "../../ducks/valency";
 
-interface ValencyReportDialogProps {
+interface ReportDialogProps {
   scope: "gcn" | "group";
   resourceId: string;
   label?: string;
@@ -83,11 +83,7 @@ function downloadBase64Zip(base64Data: string, filename: string) {
   URL.revokeObjectURL(url);
 }
 
-const ValencyReportDialog = ({
-  scope,
-  resourceId,
-  label,
-}: ValencyReportDialogProps) => {
+const ReportDialog = ({ scope, resourceId, label }: ReportDialogProps) => {
   const [open, setOpen] = useState(false);
   const [tab, setTab] = useState(0);
 
@@ -252,7 +248,7 @@ const ValencyReportDialog = ({
       <Button
         secondary
         size="small"
-        data-testid={`valency-${scope}-report-button`}
+        data-testid={`${scope}-report-button`}
         onClick={() => setOpen(true)}
       >
         {buttonLabel}
@@ -637,16 +633,7 @@ const ValencyReportDialog = ({
           )}
 
           {tab === 2 && result && (
-            <Stack spacing={2}>
-              <TextField
-                size="small"
-                type="password"
-                label="Valency Hub CLI Token (optional — never stored)"
-                value={hubToken}
-                onChange={(e) => setHubToken(e.target.value)}
-                fullWidth
-              />
-
+            <Stack spacing={2.5}>
               <Box sx={{ display: "flex", gap: 1, flexWrap: "wrap" }}>
                 <Button
                   secondary
@@ -656,34 +643,18 @@ const ValencyReportDialog = ({
                 >
                   Download Report Bundle (.zip)
                 </Button>
-                <Button
-                  secondary
-                  disabled={isRunning || !directPublishEnabled}
-                  onClick={() => runAction("dry_run", true)}
-                >
-                  Validate with Valency Hub (Dry Run)
-                </Button>
-                <Button
-                  primary
-                  disabled={isRunning || !directPublishEnabled}
-                  onClick={() => runAction("publish", true)}
-                >
-                  Submit Draft to Valency Hub
-                </Button>
               </Box>
 
-              {result.publish_result?.review_url && (
-                <Alert severity="success">
-                  Draft ready on Valency Hub:{" "}
-                  <Link
-                    href={result.publish_result.review_url}
-                    target="_blank"
-                    rel="noreferrer"
-                  >
-                    Open review page <OpenInNewIcon fontSize="inherit" />
-                  </Link>
-                </Alert>
-              )}
+              <ValencyPublishSection
+                hubToken={hubToken}
+                onHubTokenChange={setHubToken}
+                directPublishEnabled={directPublishEnabled}
+                isRunning={isRunning}
+                onDryRun={() => runAction("dry_run", true)}
+                onPublish={() => runAction("publish", true)}
+                reviewUrl={result.publish_result?.review_url}
+                cliCommand={result.cli_command}
+              />
 
               {scope === "gcn" && (
                 <Stack spacing={1}>
@@ -736,10 +707,6 @@ const ValencyReportDialog = ({
                   </Stack>
                 </Stack>
               )}
-
-              <Typography variant="caption" color="text.secondary">
-                CLI command: <code>{result.cli_command}</code>
-              </Typography>
             </Stack>
           )}
         </DialogContent>
@@ -748,4 +715,4 @@ const ValencyReportDialog = ({
   );
 };
 
-export default ValencyReportDialog;
+export default ReportDialog;
