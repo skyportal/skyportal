@@ -417,11 +417,11 @@ const ObservationPlanRequestLists = ({
               <>
                 <Tooltip title="Link this observation plan to a coordinated campaign step">
                   <span>
-                    <Button
-                      secondary
+                    <IconButton
                       size="small"
+                      color="primary"
+                      aria-label="Link to campaign step"
                       disabled={isLinkingCampaign}
-                      startIcon={<AltRouteIcon fontSize="small" />}
                       onClick={(e: React.MouseEvent<HTMLElement>) =>
                         setCampaignMenu({
                           anchor: e.currentTarget,
@@ -429,8 +429,8 @@ const ObservationPlanRequestLists = ({
                         })
                       }
                     >
-                      Campaign
-                    </Button>
+                      <AltRouteIcon fontSize="small" />
+                    </IconButton>
                   </span>
                 </Tooltip>
                 <Menu

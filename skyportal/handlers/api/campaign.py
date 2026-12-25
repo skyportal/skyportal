@@ -517,16 +517,17 @@ class CampaignHandler(BaseHandler):
                     event_obj_ids = sa.select(GcnEventObj.obj_id).where(
                         GcnEventObj.dateobs == event_dateobs
                     )
+                    matching_fup_alloc_ids = sa.select(Allocation.id).where(
+                        Allocation.instrument_id.in_(followup_inst_ids)
+                    )
                     event_followups = (
                         (
                             await session.scalars(
                                 FollowupRequest.select(actor)
-                                .join(
-                                    Allocation,
-                                    Allocation.id == FollowupRequest.allocation_id,
-                                )
                                 .where(
-                                    Allocation.instrument_id.in_(followup_inst_ids),
+                                    FollowupRequest.allocation_id.in_(
+                                        matching_fup_alloc_ids
+                                    ),
                                     FollowupRequest.obj_id.in_(event_obj_ids),
                                     FollowupRequest.id.notin_(already_linked_fup),
                                 )
