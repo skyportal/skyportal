@@ -232,6 +232,10 @@ export const useSourceStyles = makeStyles()((theme) => ({
     "& .MuiDataGrid-root .MuiTypography-h6": { fontSize: "1rem" },
   },
   tableSection: {
+    "& .MuiDataGrid-root": { border: 0 },
+    "& .MuiDataGrid-root .MuiDataGrid-toolbar": {
+      paddingInline: theme.spacing(1),
+    },
     "& .MuiDataGrid-root .MuiTypography-h6": {
       fontWeight: theme.typography.fontWeightRegular,
     },
@@ -606,39 +610,27 @@ const SourceContent = ({ source }: SourceContentProps) => {
   > = {
     annotations: {
       node: (
-        <Accordion
+        <Paper
           key={`annotations-${viewKey}`}
-          defaultExpanded={!view.collapsed.has("annotations")}
-          disableGutters
+          id="annotations-content"
           className={`${classes.flexColumn} ${classes.tableSection}`}
         >
-          <AccordionSummary
-            expandIcon={<ExpandMoreIcon />}
-            aria-controls="annotations-content"
-            id="annotations-header"
+          <AnnotationsTable
+            title="Auto-annotations"
+            defaultOpen={!view.collapsed.has("annotations")}
+            annotations={source.annotations?.filter(
+              (annotation: any) =>
+                !annotation.origin?.startsWith(OBSERVATION_LOG_ORIGIN),
+            )}
+            spectrumAnnotations={spectrumAnnotations}
           >
-            <Typography className={classes.accordionHeading}>
-              Auto-annotations
-            </Typography>
-          </AccordionSummary>
-          <AccordionDetails sx={{ p: 0 }}>
-            <div id="annotations-content" className={classes.flexColumn}>
-              <AnnotationsTable
-                title=""
-                annotations={source.annotations?.filter(
-                  (annotation: any) =>
-                    !annotation.origin?.startsWith(OBSERVATION_LOG_ORIGIN),
-                )}
-                spectrumAnnotations={spectrumAnnotations}
-              />
-              {!isReadOnly && isExpert && !isSolarSystem && (
-                <div style={{ padding: "0.25rem 1rem 1rem" }}>
-                  <SourceAnnotationButtons source={source} />
-                </div>
-              )}
-            </div>
-          </AccordionDetails>
-        </Accordion>
+            {!isReadOnly && isExpert && !isSolarSystem && (
+              <div style={{ padding: "0.25rem 1rem 1rem" }}>
+                <SourceAnnotationButtons source={source} />
+              </div>
+            )}
+          </AnnotationsTable>
+        </Paper>
       ),
     },
     gcn_notes:
@@ -647,9 +639,14 @@ const SourceContent = ({ source }: SourceContentProps) => {
             fullWidth: true,
             node: (
               <Paper
+                key={`gcn_notes-${viewKey}`}
                 className={`${classes.flexColumn} ${classes.tableSection}`}
               >
-                <GcnNotesTable title="GCN Notes" gcnNotes={source.gcn_notes} />
+                <GcnNotesTable
+                  title="GCN Notes"
+                  defaultOpen={!view.collapsed.has("gcn_notes")}
+                  gcnNotes={source.gcn_notes}
+                />
               </Paper>
             ),
           }
