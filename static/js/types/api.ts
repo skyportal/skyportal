@@ -866,10 +866,10 @@ export interface paths {
                     status?: string | null;
                     /** @description Keep analyses whose summarized status message is this reason, or starts with it followed by ": ". */
                     statusReason?: string | null;
-                    /** @description Return the number of matching analyses for each status and summarized status message, instead of the analyses. */
+                    /** @description Return the number of matching analyses for each status and summarized status message, with their longest duration in seconds, instead of the analyses. */
                     statusCounts?: boolean;
                     /** @description Field to sort paginated results by. Defaults to created_at. */
-                    sortBy?: "created_at" | "status" | "obj_id";
+                    sortBy?: "created_at" | "status" | "obj_id" | "duration";
                     /** @description Sort order of paginated results. Defaults to desc. */
                     sortOrder?: "asc" | "desc";
                     /** @description Page number for paginated query results. Defaults to 1. */
@@ -1141,10 +1141,10 @@ export interface paths {
                     status?: string | null;
                     /** @description Keep analyses whose summarized status message is this reason, or starts with it followed by ": ". */
                     statusReason?: string | null;
-                    /** @description Return the number of matching analyses for each status and summarized status message, instead of the analyses. */
+                    /** @description Return the number of matching analyses for each status and summarized status message, with their longest duration in seconds, instead of the analyses. */
                     statusCounts?: boolean;
                     /** @description Field to sort paginated results by. Defaults to created_at. */
-                    sortBy?: "created_at" | "status" | "obj_id";
+                    sortBy?: "created_at" | "status" | "obj_id" | "duration";
                     /** @description Sort order of paginated results. Defaults to desc. */
                     sortOrder?: "asc" | "desc";
                     /** @description Page number for paginated query results. Defaults to 1. */
@@ -6147,14 +6147,14 @@ export interface paths {
                     status?: string | null;
                     /** @description Purpose of the follow-up request to filter on (classification or follow-up). */
                     purpose?: "classification" | "follow-up" | null;
-                    /** @description Keep requests whose status is this reason, or starts with it followed by ": " (e.g. "rejected" matches "rejected: invalid token"). */
+                    /** @description Keep requests whose status is this reason, or starts with it followed by ": " (e.g. "rejected" matches "rejected: invalid token"), ignoring a leading "failed: ". */
                     statusReason?: string | null;
-                    /** @description Return the number of matching requests for each status, with the status's category, instead of the requests. */
+                    /** @description Return the number of matching requests for each status, with the status's category and longest duration in seconds, instead of the requests. */
                     statusCounts?: boolean;
                     /** @description Boolean indicating whether to include associated thumbnails. Defaults to True. */
                     includeObjThumbnails?: boolean;
                     /** @description Field to sort by. Defaults to created_at. */
-                    sortBy?: "created_at" | "modified" | "status" | "obj";
+                    sortBy?: "created_at" | "modified" | "status" | "obj" | "duration";
                     /** @description Sort order. Defaults to asc. */
                     sortOrder?: "asc" | "desc";
                     /** @description Page number for paginated query results. Defaults to 1. */
@@ -15514,8 +15514,16 @@ export interface paths {
                     startDate?: string | null;
                     /** @description Arrow-parseable date string (e.g. 2020-01-01). If provided, filter by created_at <= endDate */
                     endDate?: string | null;
-                    /** @description String to match status of request against */
+                    /** @description Status category to filter by (complete, submitted, pending, failed, deleted or other), or any other string to match the status against. */
                     status?: string | null;
+                    /** @description Keep requests whose status is this reason, or starts with it followed by ": ", ignoring a leading "failed: ". */
+                    statusReason?: string | null;
+                    /** @description Return the number of matching requests for each status, with the status's category and longest duration in seconds, instead of the requests. */
+                    statusCounts?: boolean;
+                    /** @description Field to sort by. Defaults to created_at. */
+                    sortBy?: "created_at" | "status" | "duration";
+                    /** @description Sort order. Defaults to desc. */
+                    sortOrder?: "asc" | "desc";
                     /** @description Number of observation plan requests to return per paginated request. Defaults to 100. Can be no larger than 1000. */
                     numPerPage?: number;
                     /** @description Page number for paginated query results. Defaults to 1 */
