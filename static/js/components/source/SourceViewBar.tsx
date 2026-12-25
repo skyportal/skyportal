@@ -1,12 +1,11 @@
 import { useState } from "react";
 
+import Box from "@mui/material/Box";
 import Divider from "@mui/material/Divider";
 import Menu from "@mui/material/Menu";
 import MenuItem from "@mui/material/MenuItem";
-import Paper from "@mui/material/Paper";
 import Tab from "@mui/material/Tab";
 import Tabs from "@mui/material/Tabs";
-import { alpha } from "@mui/material/styles";
 import ExpandMoreIcon from "@mui/icons-material/ExpandMore";
 import { showNotification } from "baselayer/components/Notifications";
 
@@ -45,13 +44,14 @@ const SourceViewBar = ({
   };
 
   return (
-    <Paper
+    <Box
       sx={(theme) => ({
         ...softButtonsSx(theme),
         display: "flex",
         alignItems: "center",
         gap: 1,
-        pr: 1,
+        borderBottom: 1,
+        borderColor: "divider",
       })}
     >
       <Tabs
@@ -60,23 +60,7 @@ const SourceViewBar = ({
         variant="scrollable"
         scrollButtons={false}
         aria-label="Source page view"
-        sx={(theme) => ({
-          flex: 1,
-          minWidth: 0,
-          "& .MuiTabs-indicator": { height: 3 },
-          minHeight: 40,
-          "& .MuiTab-root": {
-            minWidth: 0,
-            minHeight: 40,
-            px: 2,
-            fontSize: "0.9rem",
-            fontWeight: 500,
-            textTransform: "none",
-          },
-          "& .Mui-selected": {
-            bgcolor: alpha(theme.palette.primary.main, 0.1),
-          },
-        })}
+        sx={{ flex: 1, minWidth: 0 }}
       >
         {SCIENCE_PRESET_OPTIONS.map(({ value, label }) => (
           <Tab key={value} value={value} label={label} />
@@ -114,7 +98,7 @@ const SourceViewBar = ({
         <Divider />
         <MenuItem onClick={copyLink}>Copy link to this view</MenuItem>
       </Menu>
-    </Paper>
+    </Box>
   );
 };
 
