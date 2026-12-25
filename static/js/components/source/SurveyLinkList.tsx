@@ -1,3 +1,4 @@
+import { Children } from "react";
 import dayjs from "dayjs";
 import utc from "dayjs/plugin/utc";
 import { makeStyles } from "tss-react/mui";
@@ -5,6 +6,7 @@ import { alpha } from "@mui/material/styles";
 
 import { useFetchSourcePhotometryQuery } from "../../ducks/photometry";
 import { dec_to_dms, ra_to_hours } from "../../units";
+import { sbdbUrl } from "../moving_object/KnownObjectChip";
 
 dayjs.extend(utc);
 
@@ -97,13 +99,24 @@ const SurveyLinkForm = ({
 export const nedConeSearchUrl = (ra: number, dec: number) =>
   `https://ned.ipac.caltech.edu/conesearch?search_type=Near%20Position%20Search&in_csys=Equatorial&in_equinox=J2000&ra=${ra}d&dec=${dec}d&radius=1.0&Z_CONSTRAINT=Unconstrained`;
 
+// Position searches in static-sky catalogs say nothing about a moving object.
+const SOLAR_SYSTEM_LINKS = ["Aladin", "Legacy", "MPChecker", "ZTF"];
+
 interface SurveyLinkListProps {
   ra: number;
   dec: number;
   id: string;
+  solarSystem?: boolean;
+  mpcName?: string | null;
 }
 
-const SurveyLinkList = ({ ra, dec, id }: SurveyLinkListProps) => {
+const SurveyLinkList = ({
+  ra,
+  dec,
+  id,
+  solarSystem = false,
+  mpcName,
+}: SurveyLinkListProps) => {
   const { classes: styles } = useStyles();
   const ra_hrs = ra_to_hours(ra, ":");
   const dec_hrs = dec_to_dms(dec, ":");
@@ -132,8 +145,8 @@ const SurveyLinkList = ({ ra, dec, id }: SurveyLinkListProps) => {
   const acrossBegin = dayjs.utc().format("YYYY-MM-DDTHH:mm:ss");
   const acrossEnd = dayjs.utc().add(7, "day").format("YYYY-MM-DDTHH:mm:ss");
 
-  return (
-    <div className={styles.SurveyLinkList}>
+  const links = (
+    <>
       <SurveyLink
         name="ACROSS"
         url={`https://science.data.nasa.gov/across/app/visibility-calculator?ra=${ra}&dec=${dec}&date_range_begin=${encodeURIComponent(
@@ -264,6 +277,22 @@ const SurveyLinkList = ({ ra, dec, id }: SurveyLinkListProps) => {
         name="ZTF"
         url={`https://irsa.ipac.caltech.edu/ibe/search/ztf/products/sci?POS=${ra},${dec}&ct=html&columns=obsdate,filtercode,field,ccdid,qid,maglimit`}
       />
+    </>
+  );
+
+  return (
+    <div className={styles.SurveyLinkList}>
+      {solarSystem && mpcName && (
+        <SurveyLink
+          name="JPL"
+          url={sbdbUrl(mpcName.match(/^\((\w+)\)/)?.[1] ?? mpcName)}
+        />
+      )}
+      {solarSystem
+        ? Children.toArray(links.props.children).filter((link: any) =>
+            SOLAR_SYSTEM_LINKS.includes(link.props.name),
+          )
+        : links}
     </div>
   );
 };

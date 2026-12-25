@@ -69,19 +69,49 @@ const columns: any[] = [
   { field: "notes", headerName: "Notes", flex: 1, minWidth: 160 },
 ];
 
+interface GcnNotesToolbarProps {
+  title: string;
+  open: boolean;
+  onToggle: () => void;
+  onExpand?: () => void;
+}
+
+const GcnNotesToolbar = ({
+  title,
+  open,
+  onToggle,
+  onExpand,
+}: GcnNotesToolbarProps) => (
+  <DataGridToolbar
+    title={title}
+    open={open}
+    onToggle={onToggle}
+    showQuickFilter={false}
+  >
+    {onExpand && (
+      <IconButton name="expand_annotations" onClick={onExpand}>
+        <OpenInFullIcon />
+      </IconButton>
+    )}
+  </DataGridToolbar>
+);
+
 interface GcnNotesTableProps {
   gcnNotes: any[];
   canExpand?: boolean;
   title?: string;
+  defaultOpen?: boolean;
 }
 
 const GcnNotesTable = ({
   gcnNotes,
   canExpand = true,
   title = "",
+  defaultOpen = true,
 }: GcnNotesTableProps) => {
   const { classes } = useStyles();
 
+  const [open, setOpen] = useState(defaultOpen);
   const [openGCNNotes, setOpenGCNNotes] = useState(false);
 
   const handleClose = () => {
@@ -92,19 +122,6 @@ const GcnNotesTable = ({
     const { dateobs, status, explanation, notes } = gcnNote;
     return { id: index, dateobs, status, explanation, notes };
   });
-
-  const CustomToolbar = () => (
-    <DataGridToolbar title={title} showQuickFilter={false}>
-      {canExpand && (
-        <IconButton
-          name="expand_annotations"
-          onClick={() => setOpenGCNNotes(true)}
-        >
-          <OpenInFullIcon />
-        </IconButton>
-      )}
-    </DataGridToolbar>
-  );
 
   return (
     <div className={classes.container}>
@@ -117,8 +134,17 @@ const GcnNotesTable = ({
           }}
           pageSizeOptions={[5, 25, 50, 100]}
           hideFooter={tableData.length <= (canExpand ? 5 : 25)}
-          slots={{ toolbar: CustomToolbar }}
+          slots={{ toolbar: GcnNotesToolbar }}
+          slotProps={{
+            toolbar: {
+              title,
+              open,
+              onToggle: () => setOpen(!open),
+              onExpand: canExpand ? () => setOpenGCNNotes(true) : undefined,
+            },
+          }}
           showToolbar
+          collapsed={!open}
         />
       </Box>
       <div>

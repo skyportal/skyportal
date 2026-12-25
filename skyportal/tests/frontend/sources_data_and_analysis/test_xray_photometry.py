@@ -3,10 +3,10 @@ from playwright.sync_api import expect
 from skyportal.tests import api
 
 
-def test_xray_panel_shares_log_axes_with_photometry_plot(
+def test_xray_photometry_is_stacked_in_the_photometry_plot(
     page, public_source, public_group, super_admin_user, super_admin_token
 ):
-    """The X-ray panel and the photometry plot share their log and T0 switches."""
+    """X-ray photometry has its own panel on the photometry plot's time axis."""
     status, data = api(
         "GET", f"sources/{public_source.id}/photometry", token=super_admin_token
     )
@@ -48,24 +48,14 @@ def test_xray_panel_shares_log_axes_with_photometry_plot(
 
     page.goto(f"/become_user/{super_admin_user.id}")
     page.goto(f"/source/{public_source.id}")
-    xray = page.locator(
-        ".MuiAccordion-root", has=page.locator("#xray-photometry-header")
-    )
     photometry = page.locator("#photometry-container")
-    expect(xray.locator(".xtitle")).to_have_text("MJD")
+    expect(photometry.locator(".xtitle")).to_have_text("MJD")
+    expect(photometry.locator(".y4title")).to_contain_text("Energy flux")
 
     photometry.get_by_text("Time since T0").click()
-    expect(xray.get_by_role("switch", name="Log time since T0")).to_be_checked()
-    expect(xray.locator(".xtitle")).to_have_text("T - T0 (s)")
+    expect(photometry.locator(".xtitle")).to_have_text("T - T0 (s)")
 
-    xray.get_by_text("Log flux").click()
     photometry.get_by_role("tab", name="Flux").click()
-    expect(
-        photometry.get_by_role("switch", name="Log flux", exact=True)
-    ).to_be_checked()
-
-    xray.get_by_text("Log time since T0").click()
-    expect(
-        photometry.get_by_role("switch", name="Time since T0", exact=True)
-    ).not_to_be_checked()
-    expect(xray.locator(".xtitle")).to_have_text("MJD")
+    photometry.get_by_text("Log flux").click()
+    expect(photometry.locator(".y4title")).to_contain_text("Energy flux")
+    expect(page.get_by_test_id("upload-xray-photometry-button")).to_be_visible()
