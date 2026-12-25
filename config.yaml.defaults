@@ -1069,6 +1069,7 @@ services:
     # - spectral_cube_analysis_service
     # - telegram
     # - thumbnail_queue
+    # - tns_astronotes
     # - tns_retrieval_queue
 
 zygote:
@@ -1964,6 +1965,16 @@ einstein_probe:
   # Candidates older than this many days are ignored on startup, so that a
   # fresh deployment does not backfill the entire archive.
   max_event_age: 31.0
+
+tns_astronotes:
+  # Polite periodic poller for public TNS AstroNotes
+  # (https://www.wis-tns.org/astronotes). Performs a single GET request to the
+  # public index per poll_interval (no per-note scraping) and upserts notes into
+  # tns_astronotes for display and Obj.tns_name cross-linking in the News feed.
+  enabled: True
+  base_url: https://www.wis-tns.org
+  # Seconds between index polls (minimum enforced in service: 300).
+  poll_interval: 1200
 
 health_monitor:
   seconds_between_checks: 30.5

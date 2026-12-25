@@ -40,6 +40,9 @@ class NewsFeedItemResponse(BaseModel):
         "classification",
         "spectrum",
         "photometry",
+        "gcn_event",
+        "gcn_extraction",
+        "tns_astronote",
     ]
     time: datetime | None = None
     message: str | None = None
@@ -71,6 +74,10 @@ class NewsFeedGetQuery(BaseModel):
         default=None,
         description="Scope the feed to the groups of this team, intersected with "
         "the user's accessible groups.",
+    )
+    mode: Literal["latest", "for_you"] | None = Field(
+        default=None,
+        description="Feed ordering — latest (chronological) or for_you (ranked by relevance).",
     )
 
 

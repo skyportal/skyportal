@@ -14315,6 +14315,8 @@ export interface paths {
                     numItems?: number | null;
                     /** @description Scope the feed to the groups of this team, intersected with the user's accessible groups. */
                     teamID?: number | null;
+                    /** @description Feed ordering — latest (chronological) or for_you (ranked by relevance). */
+                    mode?: "latest" | "for_you" | null;
                 };
                 header?: never;
                 path?: never;
@@ -14376,12 +14378,26 @@ export interface paths {
                     mode?: "latest" | "for_you";
                     /** @description Only list this kind of activity. */
                     kind?: string;
+                    /** @description Comma-separated activity kinds to include. */
+                    kinds?: string;
                     /** @description Scope to groups belonging to this team. */
                     teamID?: number;
                     /** @description Comma-separated group IDs to filter by. */
                     groupIDs?: string;
                     /** @description Include bot, ML, and automated activity (default false). */
                     includeBots?: boolean;
+                    /** @description Include bot comments posted via API tokens or bot accounts. */
+                    includeCommentsFromBots?: boolean;
+                    /** @description Include sources saved by TNS, filter auto-save or bots. */
+                    includeAutomaticSaves?: boolean;
+                    /** @description Include spectra uploaded by TNS or bots. */
+                    includeAutomaticUploads?: boolean;
+                    /** @description Only include activity on sources highlighted within the last 30 days. */
+                    highlightedOnly?: boolean;
+                    /** @description Only include activity on sources where ML classifiers disagree on incompatible taxonomy branches. */
+                    disagreementOnly?: boolean;
+                    /** @description Comma-separated annotation origins to hide. */
+                    mutedOrigins?: string;
                 };
                 header?: never;
                 path?: never;
@@ -19626,6 +19642,325 @@ export interface paths {
         put?: never;
         post?: never;
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sources/{obj_id}/highlight": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Retrieve highlight status for a source
+         * @description Retrieve highlight count, users who highlighted a source, and caller's remaining weekly budget.
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    obj_id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Success"];
+                    };
+                };
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        /**
+         * Highlight a source
+         * @description Spend one of the caller's weekly highlight slots to boost a source in the news feed. Limited to 5 highlights per rolling 7-day window.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    obj_id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Success"];
+                    };
+                };
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        /**
+         * Remove your highlight from a source
+         * @description Remove the caller's highlight on a source, freeing the weekly slot if within 7 days.
+         */
+        delete: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    obj_id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Success"];
+                    };
+                };
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sources/{obj_id}/prediction": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Retrieve Chocolate Bet predictions for a source
+         * @description Retrieve pre-classification prediction counts (revealed once the caller bets or the source is classified) and resolution status.
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    obj_id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Success"];
+                    };
+                };
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        /**
+         * Place or update a pre-classification Chocolate Bet on a source
+         * @description Record the caller's high-level predicted class before a human classification lands.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    obj_id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: {
+                content: {
+                    "application/json": {
+                        prediction: string;
+                    };
+                };
+            };
+            responses: {
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Success"];
+                    };
+                };
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        /**
+         * Withdraw an open Chocolate Bet from a source
+         * @description Remove the caller's prediction while the source is still unclassified.
+         */
+        delete: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    obj_id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Success"];
+                    };
+                };
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sources/{obj_id}/reactions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Add an astronomer reaction to a source
+         * @description Add a quick reaction (telescope, eyes, rocket, bogus) to a source.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    obj_id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: {
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        reaction: "telescope" | "eyes" | "rocket" | "bogus";
+                    };
+                };
+            };
+            responses: {
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Success"];
+                    };
+                };
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        /**
+         * Remove an astronomer reaction from a source
+         * @description Remove the caller's reaction from a source.
+         */
+        delete: {
+            parameters: {
+                query: {
+                    reaction: "telescope" | "eyes" | "rocket" | "bogus";
+                };
+                header?: never;
+                path: {
+                    obj_id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Success"];
+                    };
+                };
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
         options?: never;
         head?: never;
         patch?: never;
@@ -46993,6 +47328,52 @@ export interface components {
             message?: string;
             data?: components["schemas"]["SourceAllocationTriggerNoID"][];
         };
+        SourceHighlight: {
+            /** @description The Obj the record relates to. */
+            readonly obj?: components["schemas"]["Obj"];
+            /** @description The User the record belongs to. */
+            readonly user?: components["schemas"]["User"];
+            /** @description ID of the Obj the record relates to. */
+            obj_id: string;
+            /** @description ID of the User the record belongs to. */
+            user_id: number;
+            /** @description Unique object identifier. */
+            id?: number;
+        };
+        SingleSourceHighlight: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["SourceHighlight"];
+        };
+        ArrayOfSourceHighlights: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["SourceHighlight"][];
+        };
+        SourceHighlightNoID: {
+            /** @description The Obj the record relates to. */
+            readonly obj?: components["schemas"]["Obj"];
+            /** @description The User the record belongs to. */
+            readonly user?: components["schemas"]["User"];
+            /** @description ID of the Obj the record relates to. */
+            obj_id: string;
+            /** @description ID of the User the record belongs to. */
+            user_id: number;
+        };
+        SingleSourceHighlightNoID: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["SourceHighlightNoID"];
+        };
+        ArrayOfSourceHighlightNoIDs: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["SourceHighlightNoID"][];
+        };
         SourceInterest: {
             /** @description The Obj the record relates to. */
             readonly obj?: components["schemas"]["Obj"];
@@ -47152,6 +47533,106 @@ export interface components {
             status: "success";
             message?: string;
             data?: components["schemas"]["SourceNotificationNoID"][];
+        };
+        SourcePrediction: {
+            /** @description The Obj the record relates to. */
+            readonly obj?: components["schemas"]["Obj"];
+            /** @description The User the record belongs to. */
+            readonly user?: components["schemas"]["User"];
+            /** @description High-level predicted transient class (e.g. SN Ia, TDE, AGN, CV, Kilonova). */
+            prediction: string;
+            /** @description ID of the Obj the record relates to. */
+            obj_id: string;
+            /** @description ID of the User the record belongs to. */
+            user_id: number;
+            /** @description Unique object identifier. */
+            id?: number;
+        };
+        SingleSourcePrediction: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["SourcePrediction"];
+        };
+        ArrayOfSourcePredictions: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["SourcePrediction"][];
+        };
+        SourcePredictionNoID: {
+            /** @description The Obj the record relates to. */
+            readonly obj?: components["schemas"]["Obj"];
+            /** @description The User the record belongs to. */
+            readonly user?: components["schemas"]["User"];
+            /** @description High-level predicted transient class (e.g. SN Ia, TDE, AGN, CV, Kilonova). */
+            prediction: string;
+            /** @description ID of the Obj the record relates to. */
+            obj_id: string;
+            /** @description ID of the User the record belongs to. */
+            user_id: number;
+        };
+        SingleSourcePredictionNoID: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["SourcePredictionNoID"];
+        };
+        ArrayOfSourcePredictionNoIDs: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["SourcePredictionNoID"][];
+        };
+        SourceReaction: {
+            /** @description The Obj the record relates to. */
+            readonly obj?: components["schemas"]["Obj"];
+            /** @description The User the record belongs to. */
+            readonly user?: components["schemas"]["User"];
+            /** @description Reaction kind (telescope, eyes, rocket, bogus). */
+            reaction: string;
+            /** @description ID of the Obj the record relates to. */
+            obj_id: string;
+            /** @description ID of the User the record belongs to. */
+            user_id: number;
+            /** @description Unique object identifier. */
+            id?: number;
+        };
+        SingleSourceReaction: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["SourceReaction"];
+        };
+        ArrayOfSourceReactions: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["SourceReaction"][];
+        };
+        SourceReactionNoID: {
+            /** @description The Obj the record relates to. */
+            readonly obj?: components["schemas"]["Obj"];
+            /** @description The User the record belongs to. */
+            readonly user?: components["schemas"]["User"];
+            /** @description Reaction kind (telescope, eyes, rocket, bogus). */
+            reaction: string;
+            /** @description ID of the Obj the record relates to. */
+            obj_id: string;
+            /** @description ID of the User the record belongs to. */
+            user_id: number;
+        };
+        SingleSourceReactionNoID: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["SourceReactionNoID"];
+        };
+        ArrayOfSourceReactionNoIDs: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["SourceReactionNoID"][];
         };
         SourceView: {
             /** @description Object ID for which the view was registered. */
@@ -48624,6 +49105,78 @@ export interface components {
             status: "success";
             message?: string;
             data?: components["schemas"]["SyncQueueNoID"][];
+        };
+        TNSAstroNote: {
+            /** @description TNS AstroNote identifier, e.g. '2026-396'. */
+            astronote_id: string;
+            /** @description Canonical URL of the AstroNote on wis-tns.org. */
+            url: string;
+            /** @description Title of the TNS AstroNote. */
+            title: string;
+            /** @description TNS AstroNote category, e.g. 'Object/s-Discovery/Classification'. */
+            note_type?: string | null;
+            /** @description Author and co-author listing from TNS. */
+            authors?: string | null;
+            /** @description Abstract or summary snippet of the AstroNote. */
+            abstract?: string | null;
+            /** @description TNS AstroNote keywords. */
+            keywords?: string[];
+            /** @description TNS transient names referenced by this AstroNote (e.g. '2026aoeh'). */
+            related_tns_names?: string[];
+            /**
+             * Format: date-time
+             * @description UTC timestamp when the AstroNote was published or last modified on TNS.
+             */
+            released_at?: string | null;
+            /** @description Unique object identifier. */
+            id?: number;
+        };
+        SingleTNSAstroNote: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["TNSAstroNote"];
+        };
+        ArrayOfTNSAstroNotes: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["TNSAstroNote"][];
+        };
+        TNSAstroNoteNoID: {
+            /** @description TNS AstroNote identifier, e.g. '2026-396'. */
+            astronote_id: string;
+            /** @description Canonical URL of the AstroNote on wis-tns.org. */
+            url: string;
+            /** @description Title of the TNS AstroNote. */
+            title: string;
+            /** @description TNS AstroNote category, e.g. 'Object/s-Discovery/Classification'. */
+            note_type?: string | null;
+            /** @description Author and co-author listing from TNS. */
+            authors?: string | null;
+            /** @description Abstract or summary snippet of the AstroNote. */
+            abstract?: string | null;
+            /** @description TNS AstroNote keywords. */
+            keywords?: string[];
+            /** @description TNS transient names referenced by this AstroNote (e.g. '2026aoeh'). */
+            related_tns_names?: string[];
+            /**
+             * Format: date-time
+             * @description UTC timestamp when the AstroNote was published or last modified on TNS.
+             */
+            released_at?: string | null;
+        };
+        SingleTNSAstroNoteNoID: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["TNSAstroNoteNoID"];
+        };
+        ArrayOfTNSAstroNoteNoIDs: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["TNSAstroNoteNoID"][];
         };
         TNSRetrievalRequest: {
             /** @description The Obj to look for on TNS. */

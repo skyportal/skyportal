@@ -45,10 +45,13 @@ def _set_num_items(page, value):
 def test_news_feed_refreshes_on_logo_click(
     page, user, public_group, upload_data_token, comment_token
 ):
-    # Load the dashboard first so the news feed is fetched and cached.
+    # Load the dashboard first and wait past Main's 1500ms post-render hydrate()
+    # timer so the initial news feed is fully fetched and cached before seeding.
     page.goto(f"/become_user/{user.id}")
     page.goto("/")
     expect(page.locator('//h6[.="News feed"]').first).to_be_visible()
+    page.wait_for_timeout(1700)
+    page.wait_for_load_state("networkidle")
 
     # Create activity *after* the feed has loaded. With nothing forcing a
     # refetch, the cached feed shouldn't show it yet.
@@ -151,6 +154,11 @@ def test_news_feed_page_from_widget(
     page.goto(f"/become_user/{user.id}")
     page.goto("/")
 
+    # Front-page widget exposes the For you / Latest toggle before clicking through.
+    expect(
+        page.locator('//*[@data-testid="widgetNewsFeedMode_for_you"]')
+    ).to_be_visible()
+
     # Clicking the News feed widget header opens the full all-users feed.
     page.locator('//h6//a[@href="/newsfeed"]').first.click()
     page.wait_for_url("**/newsfeed")
@@ -161,20 +169,52 @@ def test_news_feed_page_from_widget(
         ).first
     ).to_be_visible()
 
-    # Filtering to comments hides saves; bot comments show once bots are included.
-    page.locator('//*[@data-testid="activityKind_comments"]').click()
+    # Open the Filters popover: unchecking Sources saved hides saves, and
+    # checking Comments from bots shows bot comments.
+    page.locator('//*[@data-testid="newsFeedFiltersButton"]').click()
+    page.locator('//*[@data-testid="activityKind_sources_saved"]').click()
     expect(
         page.locator(
             f'//div[@data-testid="activityPost"][.//a[@href="/source/{obj_id_base}_0"]]'
         ).first
     ).to_be_hidden()
 
-    page.locator('//*[@data-testid="includeBotsCheckbox"]').click()
+    page.locator('//*[@data-testid="activityAuto_includeCommentsFromBots"]').click()
+    page.keyboard.press("Escape")
     expect(
         page.locator(
             f'//div[@data-testid="activityPost"][.//p[contains(text(),"comment_text_0")]]'
         ).first
     ).to_be_visible()
+
+    # Highlighting a source updates the weekly budget and filters via the Highlighted chip.
+    page.locator(f'//*[@data-testid="highlightButton_{obj_id_base}_0"]').first.click()
+    expect(page.locator('//*[@data-testid="highlightBudgetLabel"]')).to_contain_text(
+        "4 of 5 weekly highlights left"
+    )
+    # 1-click astronomer reaction toggles count inline on the card.
+    reaction_btn = page.locator(
+        f'//*[@data-testid="reaction_telescope_{obj_id_base}_0"]'
+    ).first
+    reaction_btn.click()
+    expect(reaction_btn).to_contain_text("1")
+    reaction_btn.click()
+    page.locator('//*[@data-testid="highlightedQuickChip"]').click()
+    expect(
+        page.locator(
+            f'//div[@data-testid="activityPost"][.//p[contains(text(),"comment_text_0")]]'
+        ).first
+    ).to_be_visible()
+    expect(
+        page.locator(
+            f'//div[@data-testid="activityPost"][.//p[contains(text(),"comment_text_1")]]'
+        ).first
+    ).to_be_hidden()
+
+    # Toggling Focus (Reels) view switches to the snap-scroll container and back.
+    page.locator('//*[@data-testid="reelsToggleButton"]').click()
+    expect(page.locator('//*[@data-testid="reelsFeedContainer"]')).to_be_visible()
+    page.locator('//*[@data-testid="reelsToggleButton"]').click()
 
     # Switching to For you updates the URL and keeps posts visible.
     page.get_by_role("button", name="For you").click()
@@ -184,3 +224,9 @@ def test_news_feed_page_from_widget(
             f'//div[@data-testid="activityPost"][.//p[contains(text(),"comment_text_0")]]'
         ).first
     ).to_be_visible()
+
+    # Remove highlight to leave the shared test user's weekly budget clean.
+    page.locator(f'//*[@data-testid="highlightButton_{obj_id_base}_0"]').first.click()
+    expect(page.locator('//*[@data-testid="highlightBudgetLabel"]')).to_contain_text(
+        "5 of 5 weekly highlights left"
+    )

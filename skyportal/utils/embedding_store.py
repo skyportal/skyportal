@@ -7,13 +7,16 @@ the access rule stays in `Source.select` rather than being copied here.
 
 __all__ = [
     "vector_literal",
+    "parse_vector",
     "upsert_embedding",
     "delete_embedding",
     "search_embeddings",
     "search_embeddings_by_obj",
+    "centroid_similarity",
 ]
 
 import math
+from collections import defaultdict
 
 import sqlalchemy as sa
 from sqlalchemy.dialects.postgresql import insert
@@ -32,6 +35,16 @@ def vector_literal(vector) -> str:
     if not all(math.isfinite(v) for v in components):
         raise ValueError("A vector cannot hold NaN or infinity")
     return "[" + ",".join(repr(v) for v in components) + "]"
+
+
+def parse_vector(raw):
+    """Parse a pgvector text literal or sequence into a list of floats."""
+    if raw is None:
+        return None
+    if isinstance(raw, str):
+        text = raw.strip().strip("[]")
+        return [float(x) for x in text.split(",")] if text else None
+    return [float(x) for x in raw]
 
 
 def upsert_embedding(obj_id, vector, model):
@@ -221,3 +234,50 @@ async def search_embeddings_by_obj(
         min_score,
     )
     return [r for r in results if r["id"] != obj_id][:k]
+
+
+async def centroid_similarity(session, seed_obj_ids, candidate_obj_ids, max_seeds=25):
+    """Cosine similarity between ``candidate_obj_ids`` and the centroid of ``seed_obj_ids``."""
+    if not seed_obj_ids or not candidate_obj_ids:
+        return {}
+    try:
+        async with session.begin_nested():
+            rows = (
+                await session.execute(
+                    sa.select(_embeddings.model, _embeddings.embedding)
+                    .where(_embeddings.obj_id.in_(list(seed_obj_ids)[:max_seeds]))
+                    .limit(max_seeds)
+                )
+            ).all()
+            if not rows:
+                return {}
+            by_model = defaultdict(list)
+            for model_name, raw_vec in rows:
+                vec = parse_vector(raw_vec)
+                if vec:
+                    by_model[model_name].append(vec)
+            if not by_model:
+                return {}
+            best_model, vecs = max(by_model.items(), key=lambda pair: len(pair[1]))
+            dim = len(vecs[0])
+            vecs = [v for v in vecs if len(v) == dim]
+            if not vecs:
+                return {}
+            centroid = [sum(col) / len(vecs) for col in zip(*vecs)]
+            target = sa.cast(vector_literal(centroid), Vector())
+            distance = _embeddings.embedding.op("<=>", return_type=sa.Float)(target)
+            sim_rows = (
+                await session.execute(
+                    sa.select(_embeddings.obj_id, (1 - distance).label("sim")).where(
+                        _embeddings.model == best_model,
+                        _embeddings.obj_id.in_(candidate_obj_ids),
+                    )
+                )
+            ).all()
+            return {
+                obj_id: float(sim)
+                for obj_id, sim in sim_rows
+                if sim is not None and math.isfinite(sim)
+            }
+    except Exception:
+        return {}

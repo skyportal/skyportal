@@ -149,8 +149,11 @@ from skyportal.models import (
     Shift,
     ShiftUser,
     Source,
+    SourceHighlight,
     SourceInterest,
     SourceLabel,
+    SourcePrediction,
+    SourceReaction,
     SourceView,
     SpatialCatalog,
     Spectrum,
@@ -168,6 +171,7 @@ from skyportal.models import (
     Telescope,
     TermsOfServiceAcceptance,
     Thumbnail,
+    TNSAstroNote,
     TNSRetrievalRequest,
     Topic,
     TopicSource,
@@ -7430,6 +7434,85 @@ def public_source_label(public_source, public_group, user):
         .scalars()
         .first()
     )
+    if obj is not None:
+        DBSession().delete(obj)
+        DBSession().commit()
+
+
+@pytest.fixture()
+def public_source_highlight(public_source, user_no_groups):
+    highlight = SourceHighlight(
+        obj_id=public_source.id,
+        user_id=user_no_groups.id,
+    )
+    DBSession.add(highlight)
+    DBSession.commit()
+    highlight_id = highlight.id
+    yield highlight
+    obj = DBSession().scalar(
+        sa.select(SourceHighlight).where(SourceHighlight.id == highlight_id)
+    )
+    if obj is not None:
+        DBSession().delete(obj)
+        DBSession().commit()
+
+
+@pytest.fixture()
+def public_source_reaction(public_source, user_no_groups):
+    reaction = SourceReaction(
+        obj_id=public_source.id,
+        user_id=user_no_groups.id,
+        reaction="telescope",
+    )
+    DBSession.add(reaction)
+    DBSession.commit()
+    reaction_id = reaction.id
+    yield reaction
+    obj = DBSession().scalar(
+        sa.select(SourceReaction).where(SourceReaction.id == reaction_id)
+    )
+    if obj is not None:
+        DBSession().delete(obj)
+        DBSession().commit()
+
+
+@pytest.fixture()
+def public_source_prediction(public_source, user_no_groups):
+    pred = SourcePrediction(
+        obj_id=public_source.id,
+        user_id=user_no_groups.id,
+        prediction="SN Ia",
+    )
+    DBSession.add(pred)
+    DBSession.commit()
+    pred_id = pred.id
+    yield pred
+    obj = DBSession().scalar(
+        sa.select(SourcePrediction).where(SourcePrediction.id == pred_id)
+    )
+    if obj is not None:
+        DBSession().delete(obj)
+        DBSession().commit()
+
+
+@pytest.fixture()
+def public_tns_astronote():
+    an_id = f"2026-{uuid.uuid4().int % 90000 + 1000}"
+    note = TNSAstroNote(
+        astronote_id=an_id,
+        url=f"https://www.wis-tns.org/astronotes/astronote/{an_id}",
+        title=f"Test AstroNote {an_id}",
+        note_type="Object/s-Discovery/Classification",
+        authors="A. Astronomer",
+        abstract="Discovery of a rapid transient.",
+        keywords=["Transient"],
+        related_tns_names=["2026test"],
+    )
+    DBSession.add(note)
+    DBSession.commit()
+    note_id = note.id
+    yield note
+    obj = DBSession().scalar(sa.select(TNSAstroNote).where(TNSAstroNote.id == note_id))
     if obj is not None:
         DBSession().delete(obj)
         DBSession().commit()
