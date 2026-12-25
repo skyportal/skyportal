@@ -6,6 +6,34 @@ METRIC_ORIGIN = "skyportal-anomaly-review"
 REVIEW_LABELS = frozenset({"interesting", "routine", "skip"})
 
 
+def metric_name(queue_id):
+    return f"queue-{queue_id}"
+
+
+def review_origin(queue_id):
+    """The origin of the annotations holding a queue's verdicts."""
+    return f"{METRIC_ORIGIN}:{metric_name(queue_id)}"
+
+
+def publish_metric(queue):
+    """Give a queue the priority metric that lists it in the Source List."""
+    from skyportal.models import PriorityMetric
+
+    if queue.metric is None:
+        queue.metric = PriorityMetric(
+            origin=METRIC_ORIGIN,
+            name=metric_name(queue.id),
+            description="Light-curve outliers ranked using group review decisions.",
+            higher_is_better=True,
+            author_id=queue.author_id,
+            groups=[queue.group],
+        )
+    queue.metric.display_name = (
+        f"Anomaly review ({queue.group.name}, {queue.instrument.name} "
+        f"{'+'.join(queue.bands)})"
+    )
+
+
 def _detections(points, min_snr):
     detections = {}
     for mjd, flux, error in points:

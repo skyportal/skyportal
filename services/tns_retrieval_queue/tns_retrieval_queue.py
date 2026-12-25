@@ -296,7 +296,7 @@ def add_tns_spectra(tns_name, tns_source, tns_source_data, public_group_id, sess
         # bridge to the async impl on a fresh async session (sync poller)
         async def _post_spectrum(d=data):
             async with models.async_plain_session_factory() as s:
-                await post_spectrum(d, USER_ID, s)
+                await post_spectrum(d, USER_ID, s, sync=False)
 
         try:
             asyncio.run(_post_spectrum())

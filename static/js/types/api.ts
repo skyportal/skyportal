@@ -866,10 +866,10 @@ export interface paths {
                     status?: string | null;
                     /** @description Keep analyses whose summarized status message is this reason, or starts with it followed by ": ". */
                     statusReason?: string | null;
-                    /** @description Return the number of matching analyses for each status and summarized status message, instead of the analyses. */
+                    /** @description Return the number of matching analyses for each status and summarized status message, with their longest duration in seconds, instead of the analyses. */
                     statusCounts?: boolean;
                     /** @description Field to sort paginated results by. Defaults to created_at. */
-                    sortBy?: "created_at" | "status" | "obj_id";
+                    sortBy?: "created_at" | "status" | "obj_id" | "duration";
                     /** @description Sort order of paginated results. Defaults to desc. */
                     sortOrder?: "asc" | "desc";
                     /** @description Page number for paginated query results. Defaults to 1. */
@@ -1141,10 +1141,10 @@ export interface paths {
                     status?: string | null;
                     /** @description Keep analyses whose summarized status message is this reason, or starts with it followed by ": ". */
                     statusReason?: string | null;
-                    /** @description Return the number of matching analyses for each status and summarized status message, instead of the analyses. */
+                    /** @description Return the number of matching analyses for each status and summarized status message, with their longest duration in seconds, instead of the analyses. */
                     statusCounts?: boolean;
                     /** @description Field to sort paginated results by. Defaults to created_at. */
-                    sortBy?: "created_at" | "status" | "obj_id";
+                    sortBy?: "created_at" | "status" | "obj_id" | "duration";
                     /** @description Sort order of paginated results. Defaults to desc. */
                     sortOrder?: "asc" | "desc";
                     /** @description Page number for paginated query results. Defaults to 1. */
@@ -6147,14 +6147,14 @@ export interface paths {
                     status?: string | null;
                     /** @description Purpose of the follow-up request to filter on (classification or follow-up). */
                     purpose?: "classification" | "follow-up" | null;
-                    /** @description Keep requests whose status is this reason, or starts with it followed by ": " (e.g. "rejected" matches "rejected: invalid token"). */
+                    /** @description Keep requests whose status is this reason, or starts with it followed by ": " (e.g. "rejected" matches "rejected: invalid token"), ignoring a leading "failed: ". */
                     statusReason?: string | null;
-                    /** @description Return the number of matching requests for each status, with the status's category, instead of the requests. */
+                    /** @description Return the number of matching requests for each status, with the status's category and longest duration in seconds, instead of the requests. */
                     statusCounts?: boolean;
                     /** @description Boolean indicating whether to include associated thumbnails. Defaults to True. */
                     includeObjThumbnails?: boolean;
                     /** @description Field to sort by. Defaults to created_at. */
-                    sortBy?: "created_at" | "modified" | "status" | "obj";
+                    sortBy?: "created_at" | "modified" | "status" | "obj" | "duration";
                     /** @description Sort order. Defaults to asc. */
                     sortOrder?: "asc" | "desc";
                     /** @description Page number for paginated query results. Defaults to 1. */
@@ -8292,6 +8292,40 @@ export interface paths {
         };
         trace?: never;
     };
+    "/api/campaign_plans/subscriptions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List latest accessible campaign plans and the user's pass/fail notification subscriptions */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Accessible campaign plans with current subscription state */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/campaign_plans/{group_id}": {
         parameters: {
             query?: never;
@@ -8350,6 +8384,86 @@ export interface paths {
             };
         };
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/campaign_plans/{plan_id}/subscriptions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get the current user's pass/fail notification subscription for a campaign plan */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    plan_id: number;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Subscription state and subscriber counts by outcome mode */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        /** Subscribe to pass, fail, or both trigger notifications for a campaign plan */
+        put: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    plan_id: number;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["CampaignPlanSubscriptionInput"];
+                };
+            };
+            responses: {
+                /** @description Updated subscription preference */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        post?: never;
+        /** Unsubscribe from trigger notifications for a campaign plan */
+        delete: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    plan_id: number;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Unsubscribed */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
         options?: never;
         head?: never;
         patch?: never;
@@ -12262,6 +12376,204 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/groups/{group_id}/anomaly_queues": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List a group's anomaly review queues
+         * @description List a group's anomaly review queues, on or off
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    group_id: number;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: never;
+        };
+        put?: never;
+        /**
+         * Create an anomaly review queue
+         * @description Rank the sources recently saved to a group by how unusual their light
+         *     curves are. Group admins only. The queue starts turned on.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    group_id: number;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["AnomalyQueuePostBody"];
+                };
+            };
+            responses: {
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Success"] & {
+                            data?: components["schemas"]["AnomalyQueueResponse"];
+                        };
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/groups/{group_id}/anomaly_queues/{queue_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Delete an anomaly review queue
+         * @description Group admins only. The group's verdicts stay on the sources as annotations.
+         */
+        delete: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    group_id: number;
+                    queue_id: number;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Success"];
+                    };
+                };
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        options?: never;
+        head?: never;
+        /**
+         * Edit an anomaly review queue, or turn it on or off
+         * @description Group admins only. Turning a queue off withdraws its scores and keeps
+         *     the group's verdicts for when it is turned back on.
+         */
+        patch: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    group_id: number;
+                    queue_id: number;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["AnomalyQueuePatchBody"];
+                };
+            };
+            responses: {
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Success"] & {
+                            data?: components["schemas"]["AnomalyQueueResponse"];
+                        };
+                    };
+                };
+            };
+        };
+        trace?: never;
+    };
+    "/api/groups/{group_id}/anomaly_queues/{queue_id}/reviews/{obj_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Record a group's verdict on a source in an anomaly queue
+         * @description <b>Permission(s) required:</b> <em>Annotate (or System admin)</em><br><br>Any group member who can annotate may set or change the verdict. The
+         *     source leaves the ranking at once, and the rest is reranked shortly after.
+         */
+        put: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    group_id: number;
+                    queue_id: number;
+                    obj_id: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["AnomalyReviewPutBody"];
+                };
+            };
+            responses: {
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Success"];
+                    };
+                };
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/groups/{group_id}": {
         parameters: {
             query?: never;
@@ -15159,8 +15471,16 @@ export interface paths {
                     startDate?: string | null;
                     /** @description Arrow-parseable date string (e.g. 2020-01-01). If provided, filter by created_at <= endDate */
                     endDate?: string | null;
-                    /** @description String to match status of request against */
+                    /** @description Status category to filter by (complete, submitted, pending, failed, deleted or other), or any other string to match the status against. */
                     status?: string | null;
+                    /** @description Keep requests whose status is this reason, or starts with it followed by ": ", ignoring a leading "failed: ". */
+                    statusReason?: string | null;
+                    /** @description Return the number of matching requests for each status, with the status's category and longest duration in seconds, instead of the requests. */
+                    statusCounts?: boolean;
+                    /** @description Field to sort by. Defaults to created_at. */
+                    sortBy?: "created_at" | "status" | "duration";
+                    /** @description Sort order. Defaults to desc. */
+                    sortOrder?: "asc" | "desc";
                     /** @description Number of observation plan requests to return per paginated request. Defaults to 100. Can be no larger than 1000. */
                     numPerPage?: number;
                     /** @description Page number for paginated query results. Defaults to 1 */
@@ -29784,6 +30104,98 @@ export interface components {
             message?: string;
             data?: components["schemas"]["AnnotationOnSpectrumNoID"][];
         };
+        AnomalyQueue: {
+            /** @description The group whose saved sources are ranked. */
+            readonly group?: components["schemas"]["Group"];
+            /** @description The instrument whose photometry is scored. */
+            readonly instrument?: components["schemas"]["Instrument"];
+            /** @description The User who created the queue. */
+            readonly author?: components["schemas"]["User"];
+            /** @description The PriorityMetric publishing the ranking. */
+            readonly metric?: components["schemas"]["PriorityMetric"];
+            /** @description ID of the group whose saved sources are ranked. */
+            group_id: number;
+            /** @description ID of the instrument whose photometry is scored. */
+            instrument_id: number;
+            /** @description ID of the User who created the queue. */
+            author_id: number;
+            /** @description ID of the PriorityMetric publishing the ranking, while the queue is on. */
+            metric_id?: number | null;
+            /** @description Filters whose detections are pooled. */
+            bands: string[];
+            /** @description How many days back to look for saved sources and photometry. */
+            days: number;
+            /** @description Whether the queue is on. */
+            active?: boolean;
+            /**
+             * Format: date-time
+             * @description UTC time of the last scoring run. Empty when a run is due.
+             */
+            last_run?: string | null;
+            /** @description Why the last scoring run failed, if it did. */
+            last_error?: string | null;
+            /** @description Sources ranked by the last successful run. */
+            num_scored?: number | null;
+            /** @description Unique object identifier. */
+            id?: number;
+        };
+        SingleAnomalyQueue: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["AnomalyQueue"];
+        };
+        ArrayOfAnomalyQueues: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["AnomalyQueue"][];
+        };
+        AnomalyQueueNoID: {
+            /** @description The group whose saved sources are ranked. */
+            readonly group?: components["schemas"]["Group"];
+            /** @description The instrument whose photometry is scored. */
+            readonly instrument?: components["schemas"]["Instrument"];
+            /** @description The User who created the queue. */
+            readonly author?: components["schemas"]["User"];
+            /** @description The PriorityMetric publishing the ranking. */
+            readonly metric?: components["schemas"]["PriorityMetric"];
+            /** @description ID of the group whose saved sources are ranked. */
+            group_id: number;
+            /** @description ID of the instrument whose photometry is scored. */
+            instrument_id: number;
+            /** @description ID of the User who created the queue. */
+            author_id: number;
+            /** @description ID of the PriorityMetric publishing the ranking, while the queue is on. */
+            metric_id?: number | null;
+            /** @description Filters whose detections are pooled. */
+            bands: string[];
+            /** @description How many days back to look for saved sources and photometry. */
+            days: number;
+            /** @description Whether the queue is on. */
+            active?: boolean;
+            /**
+             * Format: date-time
+             * @description UTC time of the last scoring run. Empty when a run is due.
+             */
+            last_run?: string | null;
+            /** @description Why the last scoring run failed, if it did. */
+            last_error?: string | null;
+            /** @description Sources ranked by the last successful run. */
+            num_scored?: number | null;
+        };
+        SingleAnomalyQueueNoID: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["AnomalyQueueNoID"];
+        };
+        ArrayOfAnomalyQueueNoIDs: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["AnomalyQueueNoID"][];
+        };
         AssignmentSchema: {
             run_id: number;
             /** @description The ID of the object to observe. */
@@ -30297,6 +30709,7 @@ export interface components {
             localization_id?: number | null;
             trigger_type: string;
             mode?: string;
+            plan_key?: string;
             activation: {
                 [key: string]: unknown;
             };
@@ -30394,6 +30807,60 @@ export interface components {
             message?: string;
             data?: components["schemas"]["CampaignDataProductNoID"][];
         };
+        CampaignEvaluation: {
+            readonly plan?: components["schemas"]["CampaignPlan"];
+            readonly event?: components["schemas"]["GcnEvent"];
+            plan_id: number;
+            event_id: number;
+            notice_id?: number | null;
+            outcome: string;
+            failed_gates?: {
+                [key: string]: unknown;
+            };
+            details?: {
+                [key: string]: unknown;
+            } | null;
+            /** @description Unique object identifier. */
+            id?: number;
+        };
+        SingleCampaignEvaluation: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["CampaignEvaluation"];
+        };
+        ArrayOfCampaignEvaluations: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["CampaignEvaluation"][];
+        };
+        CampaignEvaluationNoID: {
+            readonly plan?: components["schemas"]["CampaignPlan"];
+            readonly event?: components["schemas"]["GcnEvent"];
+            plan_id: number;
+            event_id: number;
+            notice_id?: number | null;
+            outcome: string;
+            failed_gates?: {
+                [key: string]: unknown;
+            };
+            details?: {
+                [key: string]: unknown;
+            } | null;
+        };
+        SingleCampaignEvaluationNoID: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["CampaignEvaluationNoID"];
+        };
+        ArrayOfCampaignEvaluationNoIDs: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["CampaignEvaluationNoID"][];
+        };
         CampaignNoID: {
             readonly plan?: components["schemas"]["CampaignPlan"];
             readonly group?: components["schemas"]["Group"];
@@ -30406,6 +30873,7 @@ export interface components {
             localization_id?: number | null;
             trigger_type: string;
             mode?: string;
+            plan_key?: string;
             activation: {
                 [key: string]: unknown;
             };
@@ -30436,6 +30904,7 @@ export interface components {
             group_id: number;
             trigger_type: string;
             mode?: string;
+            plan_key?: string;
             version: number;
             enabled: boolean;
             definition: {
@@ -30461,6 +30930,7 @@ export interface components {
             group_id: number;
             trigger_type: string;
             mode?: string;
+            plan_key?: string;
             version: number;
             enabled: boolean;
             definition: {
@@ -30478,6 +30948,46 @@ export interface components {
             status: "success";
             message?: string;
             data?: components["schemas"]["CampaignPlanNoID"][];
+        };
+        CampaignPlanSubscription: {
+            readonly plan?: components["schemas"]["CampaignPlan"];
+            readonly user?: components["schemas"]["User"];
+            plan_id: number;
+            user_id: number;
+            notify_on?: string;
+            /** @description Unique object identifier. */
+            id?: number;
+        };
+        SingleCampaignPlanSubscription: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["CampaignPlanSubscription"];
+        };
+        ArrayOfCampaignPlanSubscriptions: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["CampaignPlanSubscription"][];
+        };
+        CampaignPlanSubscriptionNoID: {
+            readonly plan?: components["schemas"]["CampaignPlan"];
+            readonly user?: components["schemas"]["User"];
+            plan_id: number;
+            user_id: number;
+            notify_on?: string;
+        };
+        SingleCampaignPlanSubscriptionNoID: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["CampaignPlanSubscriptionNoID"];
+        };
+        ArrayOfCampaignPlanSubscriptionNoIDs: {
+            /** @enum {string} */
+            status: "success";
+            message?: string;
+            data?: components["schemas"]["CampaignPlanSubscriptionNoID"][];
         };
         CampaignStep: {
             readonly campaign?: components["schemas"]["Campaign"];
@@ -46882,6 +47392,8 @@ export interface components {
             owner_id: number;
             /** @description Unique object identifier. */
             id?: number;
+            /** @description Origin marker '<sender_url>|<author>|<kind>|<local_id>'. NULL on locally-authored records. */
+            sync_marker?: string | null;
         };
         SingleSpectrum: {
             /** @enum {string} */
@@ -47378,6 +47890,8 @@ export interface components {
             original_file_string?: string | null;
             /** @description Original file name that was passed to upload the spectrum. */
             original_file_filename?: string | null;
+            /** @description Origin marker '<sender_url>|<author>|<kind>|<local_id>'. NULL on locally-authored records. */
+            sync_marker?: string | null;
         };
         SingleSpectrumNoID: {
             /** @enum {string} */
@@ -52864,8 +53378,31 @@ export interface components {
              */
             fallback_for: string | null;
         };
+        /** ChirpMassRange */
+        ChirpMassRange: {
+            /**
+             * Min
+             * @default null
+             */
+            min: number | null;
+            /**
+             * Max
+             * @default null
+             */
+            max: number | null;
+            /**
+             * Min Probability
+             * @default 0.9
+             */
+            min_probability: number;
+        };
         /** GwTriggerCriteria */
         GwTriggerCriteria: {
+            /**
+             * Min Area Deg2
+             * @default null
+             */
+            min_area_deg2: number | null;
             /**
              * Max Area Deg2
              * @default 300
@@ -52880,7 +53417,34 @@ export interface components {
              * Min Has Ns
              * @default 0.5
              */
-            min_has_ns: number;
+            min_has_ns: number | null;
+            /**
+             * Max Has Ns
+             * @default null
+             */
+            max_has_ns: number | null;
+            /**
+             * Max Far Hz
+             * @default null
+             */
+            max_far_hz: number | null;
+            /**
+             * Min Bns Nsbh Prob
+             * @default null
+             */
+            min_bns_nsbh_prob: number | null;
+            /**
+             * Min Has Remnant
+             * @default null
+             */
+            min_has_remnant: number | null;
+            /**
+             * Min Galactic Latitude Deg
+             * @default null
+             */
+            min_galactic_latitude_deg: number | null;
+            /** @default null */
+            chirp_mass_solar: components["schemas"]["ChirpMassRange"];
             /**
              * Require Grb
              * @default false
@@ -52892,10 +53456,66 @@ export interface components {
              */
             require_broker_match: boolean;
         };
+        /** NeutrinoTriggerCriteria */
+        NeutrinoTriggerCriteria: {
+            /**
+             * Min P Astro
+             * @default 0.4
+             */
+            min_p_astro: number;
+            /**
+             * P Astro Metric
+             * @default p_astro
+             * @enum {string}
+             */
+            p_astro_metric: "p_astro" | "signalness";
+            /**
+             * Min Energy Tev
+             * @default null
+             */
+            min_energy_tev: number | null;
+            /**
+             * Min Observable Probability
+             * @default 0.9
+             */
+            min_observable_probability: number;
+            /**
+             * Min Galactic Latitude Deg
+             * @default 10
+             */
+            min_galactic_latitude_deg: number;
+            /**
+             * Max Airmass
+             * @default 2
+             */
+            max_airmass: number;
+            /**
+             * Min Observable Duration Minutes
+             * @default 20
+             */
+            min_observable_duration_minutes: number | null;
+            /** Alert Streams */
+            alert_streams?: string[];
+            /**
+             * Exclude Data Quality Issues
+             * @default true
+             */
+            exclude_data_quality_issues: boolean;
+            /**
+             * Require Not Retracted
+             * @default true
+             */
+            require_not_retracted: boolean;
+        };
         /** CampaignPlanInput */
         CampaignPlanInput: {
             /** Group Id */
             group_id: number;
+            /**
+             * Plan Key
+             * @default default
+             */
+            plan_key: string;
             /**
              * Enabled
              * @default true
@@ -52904,9 +53524,9 @@ export interface components {
             /**
              * Trigger Type
              * @default gw
-             * @constant
+             * @enum {string}
              */
-            trigger_type: "gw";
+            trigger_type: "gw" | "neutrino";
             /**
              * Mode
              * @default production
@@ -52923,11 +53543,21 @@ export interface components {
              * @default false
              */
             auto_publish: boolean;
-            criteria?: components["schemas"]["GwTriggerCriteria"];
+            /** Criteria */
+            criteria?: components["schemas"]["GwTriggerCriteria"] | components["schemas"]["NeutrinoTriggerCriteria"];
             /** Broker Filter Ids */
             broker_filter_ids?: number[];
             /** Steps */
             steps?: components["schemas"]["CampaignStepInput"][];
+        };
+        /** CampaignPlanSubscriptionInput */
+        CampaignPlanSubscriptionInput: {
+            /**
+             * Notify On
+             * @default pass
+             * @enum {string}
+             */
+            notify_on: "pass" | "fail" | "both";
         };
         /** CampaignDecision */
         CampaignDecision: {
@@ -53889,6 +54519,111 @@ export interface components {
              * @default null
              */
             fromGroupIDs: number[] | null;
+        };
+        /**
+         * AnomalyQueuePostBody
+         * @description Request body for creating an anomaly review queue.
+         */
+        AnomalyQueuePostBody: {
+            /**
+             * Instrument Id
+             * @description Instrument whose photometry is scored.
+             */
+            instrument_id: number;
+            /**
+             * Bands
+             * @description Filters whose detections are pooled.
+             */
+            bands: string[];
+            /**
+             * Days
+             * @description How many days back to look for saved sources and photometry.
+             * @default 90
+             */
+            days: number;
+        };
+        /**
+         * AnomalyQueueResponse
+         * @description A group's anomaly review queue.
+         */
+        AnomalyQueueResponse: {
+            /** Id */
+            id: number;
+            /** Group Id */
+            group_id: number;
+            /** Instrument Id */
+            instrument_id: number;
+            /** Instrument Name */
+            instrument_name: string;
+            /** Bands */
+            bands: string[];
+            /** Days */
+            days: number;
+            /** Active */
+            active: boolean;
+            /**
+             * Metric Id
+             * @default null
+             */
+            metric_id: number | null;
+            /**
+             * Last Run
+             * Format: date-time
+             * @default null
+             */
+            last_run: string | null;
+            /**
+             * Last Error
+             * @default null
+             */
+            last_error: string | null;
+            /**
+             * Num Scored
+             * @default null
+             */
+            num_scored: number | null;
+        };
+        /**
+         * AnomalyQueuePatchBody
+         * @description Request body for editing a queue, or turning it on or off.
+         */
+        AnomalyQueuePatchBody: {
+            /**
+             * Instrument Id
+             * @description Instrument whose photometry is scored.
+             * @default null
+             */
+            instrument_id: number | null;
+            /**
+             * Bands
+             * @description Filters whose detections are pooled.
+             * @default null
+             */
+            bands: string[] | null;
+            /**
+             * Days
+             * @description How many days back to look for saved sources and photometry.
+             * @default null
+             */
+            days: number | null;
+            /**
+             * Active
+             * @description Whether the queue is on.
+             * @default null
+             */
+            active: boolean | null;
+        };
+        /**
+         * AnomalyReviewPutBody
+         * @description Request body for recording a group's verdict on a source.
+         */
+        AnomalyReviewPutBody: {
+            /**
+             * Verdict
+             * @description Interesting raises similar sources, routine lowers them, and skip only removes this one.
+             * @enum {string}
+             */
+            verdict: "interesting" | "routine" | "skip";
         };
         /**
          * GroupPostBody
@@ -58604,6 +59339,12 @@ export interface components {
             altdata: {
                 [key: string]: unknown;
             } | null;
+            /**
+             * Sync Marker
+             * @description Origin marker '<sender_url>|<author>|spectrum|<local_id>' when this spectrum is a copy pushed by a group sync bot. Only sync bots may post with a sync_marker.
+             * @default null
+             */
+            sync_marker: string | null;
         };
         /**
          * SpectrumPostResponse

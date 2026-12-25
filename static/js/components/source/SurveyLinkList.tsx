@@ -15,7 +15,6 @@ const useStyles = makeStyles()((theme) => ({
     display: "grid",
     gridTemplateColumns: "repeat(auto-fill, minmax(80px, 1fr))",
     gap: "6px",
-    "& > a": { textDecoration: "none" },
   },
   SurveyLink: {
     display: "block",

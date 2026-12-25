@@ -26,6 +26,7 @@ import { matchingTableSx } from "../source/AssociatedObjs";
 import {
   actionsColumn,
   allocationColumn,
+  durationColumn,
   groupColumn,
   objectColumn,
   purposeColumn,
@@ -157,10 +158,7 @@ const FollowupRequestTableToolbar = ({
       <Tooltip
         title={Object.entries(objectClashLabels).map(([objId, labels]) => (
           <div key={objId}>
-            <Link to={`/source/${objId}`} style={{ color: "inherit" }}>
-              {objId}
-            </Link>
-            : {labels.join("; ")}
+            <Link to={`/source/${objId}`}>{objId}</Link>: {labels.join("; ")}
           </div>
         ))}
       >
@@ -295,6 +293,7 @@ const FollowupRequestTable = ({
     statusColumn,
     purposeColumn,
     requestedColumn,
+    durationColumn,
     { ...requesterColumn, sortable: false },
     { ...groupColumn, sortable: false },
     { ...allocationColumn, sortable: false },

@@ -133,6 +133,24 @@ def catalog_permission_identifier(catalog_permission_point):
 
 
 @pytest.fixture
+def public_anomaly_queue(public_group, ztf_camera, user_no_groups):
+    queue = models.AnomalyQueue(
+        group=public_group,
+        instrument=ztf_camera,
+        author_id=user_no_groups.id,
+        bands=["ztfr"],
+        days=90,
+    )
+    models.DBSession.add(queue)
+    models.DBSession.commit()
+    yield queue
+    models.DBSession.execute(
+        sa.delete(models.AnomalyQueue).where(models.AnomalyQueue.id == queue.id)
+    )
+    models.DBSession.commit()
+
+
+@pytest.fixture
 def public_priority_metric(public_group, user_no_groups):
     metric = models.PriorityMetric(
         origin=f"al_{uuid.uuid4().hex[:8]}",
@@ -262,6 +280,35 @@ def public_campaign_data_product(public_campaign):
     models.DBSession.commit()
 
 
+@pytest.fixture
+def public_campaign_plan_subscription(public_campaign_plan, user):
+    sub = models.CampaignPlanSubscription(
+        plan=public_campaign_plan,
+        user=user,
+        notify_on="both",
+    )
+    models.DBSession.add(sub)
+    models.DBSession.commit()
+    yield sub
+    models.DBSession.delete(sub)
+    models.DBSession.commit()
+
+
+@pytest.fixture
+def public_campaign_evaluation(public_campaign_plan, public_gcnevent):
+    evaluation = models.CampaignEvaluation(
+        plan=public_campaign_plan,
+        event=public_gcnevent,
+        outcome="fail",
+        failed_gates=["max_area_deg2: area=500 > 300"],
+    )
+    models.DBSession.add(evaluation)
+    models.DBSession.commit()
+    yield evaluation
+    models.DBSession.delete(evaluation)
+    models.DBSession.commit()
+
+
 # Object fixture -> the model class it instantiates, verified at runtime rather
 # than guessed (e.g. ``public_source_object`` is a GroupObj and
 # ``public_candidate_object`` is a Candidate). Drives the coverage ratchet.
@@ -348,6 +395,8 @@ FIXTURE_MODEL = {
     "public_campaign": "Campaign",
     "public_campaign_step": "CampaignStep",
     "public_campaign_data_product": "CampaignDataProduct",
+    "public_campaign_plan_subscription": "CampaignPlanSubscription",
+    "public_campaign_evaluation": "CampaignEvaluation",
     "site_announcement": "SiteAnnouncement",
     "site_announcement_email": "SiteAnnouncementEmail",
     "track_known_object_check": "TrackKnownObjectCheck",
@@ -471,6 +520,7 @@ FIXTURE_MODEL = {
     "public_observation_plan_request_target_group": "ObservationPlanRequestTargetGroup",
     "public_photometric_series": "PhotometricSeries",
     "public_photometry_validation": "PhotometryValidation",
+    "public_anomaly_queue": "AnomalyQueue",
     "public_priority_metric": "PriorityMetric",
     "public_obj_priority_score": "ObjPriorityScore",
     "public_reminder_on_earthquake": "ReminderOnEarthquake",
@@ -3769,6 +3819,23 @@ CASES = [
     ("super_admin_user", "public_event_observation_plan", "read", True),
     ("super_admin_user", "public_event_observation_plan", "update", True),
     ("super_admin_user", "public_event_observation_plan", "delete", True),
+    # --- AnomalyQueue  (public_anomaly_queue) ---
+    ("user", "public_anomaly_queue", "create", False),
+    ("user", "public_anomaly_queue", "read", True),
+    ("user", "public_anomaly_queue", "update", False),
+    ("user", "public_anomaly_queue", "delete", False),
+    ("user_group2", "public_anomaly_queue", "create", False),
+    ("user_group2", "public_anomaly_queue", "read", False),
+    ("user_group2", "public_anomaly_queue", "update", False),
+    ("user_group2", "public_anomaly_queue", "delete", False),
+    ("group_admin_user", "public_anomaly_queue", "create", True),
+    ("group_admin_user", "public_anomaly_queue", "read", True),
+    ("group_admin_user", "public_anomaly_queue", "update", True),
+    ("group_admin_user", "public_anomaly_queue", "delete", True),
+    ("super_admin_user", "public_anomaly_queue", "create", True),
+    ("super_admin_user", "public_anomaly_queue", "read", True),
+    ("super_admin_user", "public_anomaly_queue", "update", True),
+    ("super_admin_user", "public_anomaly_queue", "delete", True),
     # --- PriorityMetric  (public_priority_metric) ---
     ("user", "public_priority_metric", "create", True),
     ("user", "public_priority_metric", "read", True),
@@ -3905,6 +3972,40 @@ CASES = [
     ("super_admin_user", "public_campaign_data_product", "read", True),
     ("super_admin_user", "public_campaign_data_product", "update", True),
     ("super_admin_user", "public_campaign_data_product", "delete", True),
+    # --- CampaignPlanSubscription  (public_campaign_plan_subscription) ---
+    ("user", "public_campaign_plan_subscription", "create", True),
+    ("user", "public_campaign_plan_subscription", "read", True),
+    ("user", "public_campaign_plan_subscription", "update", True),
+    ("user", "public_campaign_plan_subscription", "delete", True),
+    ("user_group2", "public_campaign_plan_subscription", "create", False),
+    ("user_group2", "public_campaign_plan_subscription", "read", False),
+    ("user_group2", "public_campaign_plan_subscription", "update", False),
+    ("user_group2", "public_campaign_plan_subscription", "delete", False),
+    ("group_admin_user", "public_campaign_plan_subscription", "create", False),
+    ("group_admin_user", "public_campaign_plan_subscription", "read", True),
+    ("group_admin_user", "public_campaign_plan_subscription", "update", False),
+    ("group_admin_user", "public_campaign_plan_subscription", "delete", False),
+    ("super_admin_user", "public_campaign_plan_subscription", "create", True),
+    ("super_admin_user", "public_campaign_plan_subscription", "read", True),
+    ("super_admin_user", "public_campaign_plan_subscription", "update", True),
+    ("super_admin_user", "public_campaign_plan_subscription", "delete", True),
+    # --- CampaignEvaluation  (public_campaign_evaluation) ---
+    ("user", "public_campaign_evaluation", "create", False),
+    ("user", "public_campaign_evaluation", "read", True),
+    ("user", "public_campaign_evaluation", "update", False),
+    ("user", "public_campaign_evaluation", "delete", False),
+    ("user_group2", "public_campaign_evaluation", "create", False),
+    ("user_group2", "public_campaign_evaluation", "read", False),
+    ("user_group2", "public_campaign_evaluation", "update", False),
+    ("user_group2", "public_campaign_evaluation", "delete", False),
+    ("group_admin_user", "public_campaign_evaluation", "create", False),
+    ("group_admin_user", "public_campaign_evaluation", "read", True),
+    ("group_admin_user", "public_campaign_evaluation", "update", False),
+    ("group_admin_user", "public_campaign_evaluation", "delete", False),
+    ("super_admin_user", "public_campaign_evaluation", "create", True),
+    ("super_admin_user", "public_campaign_evaluation", "read", True),
+    ("super_admin_user", "public_campaign_evaluation", "update", True),
+    ("super_admin_user", "public_campaign_evaluation", "delete", True),
 ]
 
 

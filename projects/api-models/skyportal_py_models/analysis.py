@@ -93,8 +93,8 @@ class ObjAnalysisResponse(BaseModel):
     # ``n_detections`` and the three ``model_spectrum*`` keys are injected by
     # the handler rather than being columns.
     # The listing endpoint without ``objID`` returns only ``id``, ``obj_id``,
-    # ``status``, ``status_message``, ``created_at``, ``last_activity`` and
-    # ``analysis_service_id`` (plus the two service-name keys).
+    # ``status``, ``status_message``, ``created_at``, ``last_activity``,
+    # ``duration`` and ``analysis_service_id`` (plus the two service-name keys).
 
     model_config = ConfigDict(extra="forbid")
 
@@ -581,10 +581,11 @@ class AnalysisGetQuery(BaseModel):
         default=False,
         description=(
             "Return the number of matching analyses for each status and "
-            "summarized status message, instead of the analyses."
+            "summarized status message, with their longest duration in seconds, "
+            "instead of the analyses."
         ),
     )
-    sortBy: Literal["created_at", "status", "obj_id"] = Field(
+    sortBy: Literal["created_at", "status", "obj_id", "duration"] = Field(
         default="created_at",
         description="Field to sort paginated results by. Defaults to created_at.",
     )

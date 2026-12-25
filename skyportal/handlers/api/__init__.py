@@ -21,6 +21,11 @@ from .annotation_services import (
     SpherexQueryHandler,
     VizierQueryHandler,
 )
+from .anomaly_queue import (
+    AnomalyQueueHandler,
+    AnomalyQueuesHandler,
+    AnomalyReviewHandler,
+)
 from .assistant import (
     AssistantConversationHandler,
     AssistantMessageHandler,
@@ -57,6 +62,8 @@ from .campaign import (
     CampaignDecisionHandler,
     CampaignHandler,
     CampaignPlanHandler,
+    CampaignPlanSubscriptionHandler,
+    CampaignPlanSubscriptionListHandler,
 )
 from .candidate.candidate import BulkDeleteCandidatesHandler, CandidateHandler
 from .candidate.candidate_filter import CandidateFilterHandler

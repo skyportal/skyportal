@@ -54,12 +54,6 @@ const useStyles = makeStyles()((theme) => ({
       duration: theme.transitions.duration.enteringScreen,
     }),
     marginTop: "2.5em", // top bar height
-    "& a:not(.MuiLink-root):not(.MuiButtonBase-root)": {
-      textDecoration: "none",
-      color:
-        theme.palette.mode === "dark" ? theme.palette.text.secondary : "gray",
-      fontWeight: "bold",
-    },
     [theme.breakpoints.down("sm")]: {
       "&::after": { content: '""', display: "block", height: "7rem" },
     },

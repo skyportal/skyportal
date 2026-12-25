@@ -2,6 +2,7 @@ import { useState } from "react";
 import { Link } from "react-router-dom";
 import { Controller, useForm } from "react-hook-form";
 import { useTheme } from "@mui/material/styles";
+import MuiLink from "@mui/material/Link";
 import Typography from "@mui/material/Typography";
 import SearchableSelect from "../SearchableSelect";
 import IconButton from "@mui/material/IconButton";
@@ -398,8 +399,12 @@ const ShareDataForm = ({ route }: ShareDataFormProps) => {
       flex: 1,
       minWidth: 130,
       filterable: false,
-      renderCell: ({ row }: any) =>
-        row.owner && <UserContactLink user={row.owner} />,
+      renderCell: ({ row }: any) => {
+        const [senderUrl, author] = row.sync_marker?.split("|") ?? [];
+        return author
+          ? `${author} @ ${senderUrl}`
+          : row.owner && <UserContactLink user={row.owner} />;
+      },
     },
     {
       field: "pis",
@@ -499,17 +504,19 @@ const ShareDataForm = ({ route }: ShareDataFormProps) => {
   return (
     <Box sx={{ display: "flex", flexDirection: "column", gap: "1rem" }}>
       <Box>
-        <Link
+        <MuiLink
+          component={Link}
           to={`/source/${route.id}`}
-          style={{
+          color="text.secondary"
+          sx={{
             display: "inline-flex",
             alignItems: "center",
             gap: "4px",
-            marginBottom: "0.5rem",
+            mb: "0.5rem",
           }}
         >
           <ArrowBackIcon fontSize="small" /> Back to source
-        </Link>
+        </MuiLink>
         <Typography variant="h5">
           Share Source Data -&nbsp;
           <Link to={`/source/${route.id}`} role="link">

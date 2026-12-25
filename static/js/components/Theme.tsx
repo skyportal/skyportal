@@ -89,6 +89,7 @@ const Theme = ({ disableTransitions = false, children }: ThemeProps) => {
 
   const primaryColor = "#457b9d";
   const secondaryColor = "#b1dae9";
+  const linkColor = dark ? lighten(primaryColor, 0.5) : primaryColor;
 
   const baseTheme = createTheme({
     palette: {
@@ -142,7 +143,7 @@ const Theme = ({ disableTransitions = false, children }: ThemeProps) => {
       },
       MuiLink: {
         defaultProps: {
-          color: dark ? lighten(primaryColor, 0.5) : undefined,
+          color: linkColor,
           underline: "none",
         },
         styleOverrides: {
@@ -199,6 +200,20 @@ const Theme = ({ disableTransitions = false, children }: ThemeProps) => {
               },
             },
           },
+          ":where(a:not(.MuiButtonBase-root))": {
+            color: linkColor,
+            fontWeight: "bold",
+            textDecoration: "none",
+          },
+          ":where(.MuiDataGrid-cell) a": {
+            color: "inherit",
+            fontWeight: "inherit",
+            transition: baseTheme.transitions.create("color", {
+              duration: baseTheme.transitions.duration.short,
+            }),
+            "&:where(:hover)": { color: dark ? secondaryColor : primaryColor },
+          },
+          ":where(.MuiTooltip-tooltip) a": { color: secondaryColor },
           ".rbc-current-time-indicator": {
             backgroundColor: "#87ea12 !important",
             height: "2px !important",

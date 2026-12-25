@@ -14,7 +14,7 @@ from skyportal.utils.campaign_rules import (
     matches_trigger,
     normalize_doi,
 )
-from skyportal.utils.gw_campaign_trigger import (
+from skyportal.utils.campaign_trigger import (
     gw_notice_properties,
     production_notice_properties,
 )
@@ -739,3 +739,596 @@ def test_campaign_data_product_validation_and_doi_normalization():
         attachment_base64="iVBORw0KGgo=",
     )
     assert ql.attachment_name == "spec.png"
+
+
+def test_render_campaign_flow_svg_edges_states_escaping_and_privacy():
+    from skyportal.utils.campaign_flow_svg import render_campaign_flow_svg
+
+    assert render_campaign_flow_svg([]) == ""
+
+    svg = render_campaign_flow_svg(
+        [
+            {
+                "key": "ztf-search",
+                "phase": "search",
+                "request_kind": "observation_plan",
+                "allocation_id": 101,
+                "instrument": "ZTF <Main>",
+                "start_minute": 60,
+                "end_minute": 360,
+                "state": "observed",
+                "quality_state": "pass",
+                "require_quality_check": True,
+                "n_executed_observations": 4,
+                "message": "PRIVATE_FACILITY_ERROR",
+                "counterpart": "ZTF27secret",
+            },
+            {
+                "key": "winter-backup",
+                "phase": "search",
+                "request_kind": "observation_plan",
+                "allocation_id": 102,
+                "instrument": "WINTER",
+                "start_minute": 60,
+                "end_minute": 720,
+                "state": "skipped",
+                "quality_state": None,
+                "fallback_for": "ztf-search",
+            },
+            {
+                "key": "sedm-class",
+                "phase": "characterization",
+                "request_kind": "followup",
+                "allocation_id": 103,
+                "instrument": "SEDM",
+                "start_minute": 1440,
+                "end_minute": 4320,
+                "state": "awaiting_approval",
+                "quality_state": None,
+                "start_after": "ztf-search",
+            },
+            {
+                "key": "lco-redundant",
+                "phase": "characterization",
+                "request_kind": "followup",
+                "allocation_id": 104,
+                "instrument": "SINISTRO",
+                "start_minute": 1440,
+                "end_minute": 4320,
+                "state": "canceled",
+                "quality_state": None,
+                "cancel_if_observed": "sedm-class",
+            },
+        ],
+        svg_id="camp-7",
+    )
+    assert svg.startswith("<svg ") and svg.endswith("</svg>")
+    assert "ZTF &lt;Main&gt;" in svg
+    assert "ZTF <Main>" not in svg
+    assert "PRIVATE_FACILITY_ERROR" not in svg
+    assert "ZTF27secret" not in svg
+    assert "camp_7_arr_after" in svg
+    assert "camp_7_arr_fallback" in svg
+    assert "camp_7_arr_cancel" in svg
+    assert 'stroke="#16a34a"' in svg  # observed/pass green
+    assert 'stroke="#7c3aed"' in svg  # awaiting_approval purple
+
+
+def test_replay_real_icecube_events_fail_and_pass():
+    from skyportal.utils.campaign_rules import (
+        NeutrinoTriggerCriteria,
+        evaluate_neutrino_trigger,
+    )
+
+    standard = NeutrinoTriggerCriteria(
+        min_p_astro=0.4,
+        p_astro_metric="p_astro",
+        min_observable_probability=0.9,
+        min_galactic_latitude_deg=10.0,
+        max_airmass=2.0,
+        min_observable_duration_minutes=20.0,
+        alert_streams=["ICECUBE_Astrotrack_GOLD"],
+    )
+    ehe = NeutrinoTriggerCriteria(
+        min_p_astro=0.5,
+        p_astro_metric="p_astro",
+        min_energy_tev=1000.0,
+        min_observable_probability=0.9,
+        min_galactic_latitude_deg=10.0,
+        max_airmass=2.0,
+        min_observable_duration_minutes=20.0,
+        alert_streams=["ICECUBE_Astrotrack_GOLD"],
+    )
+
+    # Real Nov 13-14, 2026 event IC-143479_9218586 (IceCube-261113A):
+    # 8 PeV downgoing, signalness=0.4018 vs p_astro=0.38 -> MUST FAIL both EHE and standard
+    ic_143479 = {
+        "retracted": False,
+        "has_data_quality_issues": False,
+        "alert_stream": "ICECUBE_Astrotrack_GOLD",
+        "p_astro": 0.38,
+        "signalness": 0.4018,
+        "energy_tev": 7906.7863,
+        "observable_probability": 1.0,
+        "galactic_latitude_deg": 40.2,
+        "min_airmass": 1.59,
+        "observable_duration_minutes": 45.0,
+    }
+    ok_ehe, fail_ehe = evaluate_neutrino_trigger(ehe, ic_143479)
+    assert not ok_ehe
+    assert any(
+        "min_p_astro[p_astro]" in r and "signalness=0.4018 ignored" in r
+        for r in fail_ehe
+    )
+    ok_std, fail_std = evaluate_neutrino_trigger(standard, ic_143479)
+    assert not ok_std
+    assert any(
+        "min_p_astro[p_astro]" in r
+        and "0.38 < 0.4" in r
+        and "signalness=0.4018 ignored" in r
+        for r in fail_std
+    )
+
+    # Real Dec 23, 2026 event IC-143692_14408804:
+    # Gold southern alert, never below airmass 2.4 -> MUST FAIL max_airmass & duration
+    ic_143692 = {
+        "retracted": False,
+        "has_data_quality_issues": False,
+        "alert_stream": "ICECUBE_Astrotrack_GOLD",
+        "p_astro": 0.4394,
+        "signalness": 0.4395,
+        "energy_tev": 33044.562,
+        "observable_probability": 0.0,
+        "galactic_latitude_deg": 30.6,
+        "min_airmass": 2.49,
+        "observable_duration_minutes": 0.0,
+    }
+    ok_am, fail_am = evaluate_neutrino_trigger(standard, ic_143692)
+    assert not ok_am
+    assert any("max_airmass" in r and "2.49 >= 2" in r for r in fail_am)
+    assert any("min_observable_duration_minutes" in r for r in fail_am)
+
+    # Real Jul 8, 2026 positive control IceCube-260708A (GCN 45120/45134) -> PASSES standard
+    ic_260708a = {
+        "retracted": False,
+        "has_data_quality_issues": False,
+        "alert_stream": "ICECUBE_Astrotrack_GOLD",
+        "signalness": 0.8251,
+        "energy_tev": 2292.9786,
+        "observable_probability": 1.0,
+        "galactic_latitude_deg": -15.5,
+        "min_airmass": 1.04,
+        "observable_duration_minutes": 505.0,
+    }
+    ok_pos, fail_pos = evaluate_neutrino_trigger(standard, ic_260708a)
+    assert ok_pos and fail_pos == []
+
+
+def test_evaluate_gw_trigger_and_pass_fail_both_notifications():
+    from types import SimpleNamespace
+
+    from skyportal.utils.campaign_rules import (
+        CampaignPlanSubscriptionInput,
+        GwTriggerCriteria,
+        evaluate_gw_trigger,
+    )
+    from skyportal.utils.campaign_trigger import (
+        record_and_notify_campaign_evaluation,
+    )
+    from skyportal.utils.notifications import (
+        campaign_evaluation_notification_content,
+        campaign_evaluation_notification_text,
+        escape_markdown,
+        escape_slack,
+    )
+
+    assert CampaignPlanSubscriptionInput(notify_on="both").notify_on == "both"
+    with pytest.raises(ValidationError):
+        CampaignPlanSubscriptionInput(notify_on="invalid")
+
+    criteria = GwTriggerCriteria(
+        max_area_deg2=300, max_distance_mpc=250, min_has_ns=0.5
+    )
+    passed, reasons = evaluate_gw_trigger(criteria, 850.0, 420.0, 0.2, False)
+    assert not passed
+    assert len(reasons) == 3
+
+    class FakeSession:
+        def __init__(self):
+            self.evals = []
+
+        def scalar(self, query):
+            text = str(query)
+            if "campaignevaluations" in text:
+                return getattr(self, "_seen_outcome", None)
+            return None
+
+        def add(self, obj):
+            self.evals.append(obj)
+            self._seen_outcome = obj.outcome
+
+    plan = SimpleNamespace(
+        id=7,
+        group_id=5,
+        group=SimpleNamespace(name="ZTF-GW"),
+        plan_key="rubin-gw-bns-ir1-gold",
+        trigger_type="gw",
+        mode="production",
+        version=1,
+    )
+    event = SimpleNamespace(
+        id=99,
+        aliases=["IGWN#S270115a"],
+        dateobs=datetime(2027, 1, 15, 4, 12, 0),
+    )
+
+    # Failure records a CampaignEvaluation row (after-insert dispatches to notification_queue)
+    sess = FakeSession()
+    ev_fail = record_and_notify_campaign_evaluation(
+        sess,
+        plan,
+        event,
+        passed=False,
+        failed_reasons=["max_area_deg2: area=850.0 > 300.0"],
+        notice_id=12,
+    )
+    assert ev_fail is not None
+    assert ev_fail.outcome == "fail"
+    assert ev_fail.failed_gates == ["max_area_deg2: area=850.0 > 300.0"]
+
+    ev_fail.plan = plan
+    ev_fail.event = event
+    fail_content = campaign_evaluation_notification_content(ev_fail)
+    fail_md = campaign_evaluation_notification_text(fail_content, escape_markdown)
+    fail_slack = campaign_evaluation_notification_text(fail_content, escape_slack)
+    assert "FAILED" in fail_md and "ZTF\\-GW" in fail_md
+    assert "rubin-gw-bns-ir1-gold" in fail_slack
+    assert "area=850.0 &gt; 300.0" in fail_slack
+
+    # Second identical evaluation is deduplicated (returns None)
+    dup = record_and_notify_campaign_evaluation(
+        sess,
+        plan,
+        event,
+        passed=False,
+        failed_reasons=["max_area_deg2: area=850.0 > 300.0"],
+        notice_id=12,
+    )
+    assert dup is None
+
+    # Pass records a pass evaluation with clean text formatting
+    sess_pass = FakeSession()
+    ev_pass = record_and_notify_campaign_evaluation(
+        sess_pass,
+        plan,
+        event,
+        passed=True,
+        notice_id=13,
+    )
+    assert ev_pass is not None and ev_pass.outcome == "pass"
+    ev_pass.plan = plan
+    ev_pass.event = event
+    pass_text = campaign_evaluation_notification_text(
+        campaign_evaluation_notification_content(ev_pass), str, bold=""
+    )
+    assert "PASSED" in pass_text and "IGWN#S270115a" in pass_text
+
+
+def test_bbh_max_has_ns_and_non_overlapping_gold_silver_bronze_tiers():
+    from skyportal.utils.campaign_rules import (
+        CampaignPlanInput,
+        ChirpMassRange,
+        GwTriggerCriteria,
+        evaluate_gw_trigger,
+    )
+
+    # 1. BBH plan with max_has_ns=0.1 and min_has_ns=None triggers on BBH (HasNS=0) and rejects BNS (HasNS=1)
+    bbh_criteria = GwTriggerCriteria(
+        max_area_deg2=150,
+        max_distance_mpc=1500,
+        min_has_ns=None,
+        max_has_ns=0.1,
+    )
+    ok_bbh, fail_bbh = evaluate_gw_trigger(bbh_criteria, 60.0, 500.0, 0.0, False)
+    assert ok_bbh and fail_bbh == []
+    ok_bns, fail_bns = evaluate_gw_trigger(bbh_criteria, 60.0, 200.0, 0.99, False)
+    assert not ok_bns
+    assert any("max_has_ns" in r for r in fail_bns)
+
+    # 2. Gold (<=100), Silver (100..500], Bronze (500..1500] tiers are strictly mutually exclusive
+    gold = GwTriggerCriteria(
+        max_area_deg2=100,
+        max_distance_mpc=None,
+        min_has_ns=0.5,
+        max_far_hz=1.6e-8,
+        min_bns_nsbh_prob=0.9,
+        min_has_remnant=0.1,
+        min_galactic_latitude_deg=10.0,
+        chirp_mass_solar=ChirpMassRange(max=2.3, min_probability=0.9),
+    )
+    silver = gold.model_copy(update={"min_area_deg2": 100, "max_area_deg2": 500})
+    bronze = gold.model_copy(update={"min_area_deg2": 500, "max_area_deg2": 1500})
+
+    kw = {
+        "far_hz": 1e-9,
+        "bns_nsbh_prob": 0.98,
+        "has_remnant": 0.85,
+        "galactic_latitude_deg": -32.0,
+        "chirp_mass_prob": 0.95,
+    }
+    # 45 deg^2 event triggers ONLY gold
+    assert evaluate_gw_trigger(gold, 45.0, 180.0, 0.99, False, **kw)[0] is True
+    assert evaluate_gw_trigger(silver, 45.0, 180.0, 0.99, False, **kw)[0] is False
+    assert evaluate_gw_trigger(bronze, 45.0, 180.0, 0.99, False, **kw)[0] is False
+    # 250 deg^2 event triggers ONLY silver
+    assert evaluate_gw_trigger(gold, 250.0, 180.0, 0.99, False, **kw)[0] is False
+    assert evaluate_gw_trigger(silver, 250.0, 180.0, 0.99, False, **kw)[0] is True
+    assert evaluate_gw_trigger(bronze, 250.0, 180.0, 0.99, False, **kw)[0] is False
+    # 900 deg^2 event triggers ONLY bronze
+    assert evaluate_gw_trigger(gold, 900.0, 180.0, 0.99, False, **kw)[0] is False
+    assert evaluate_gw_trigger(silver, 900.0, 180.0, 0.99, False, **kw)[0] is False
+    assert evaluate_gw_trigger(bronze, 900.0, 180.0, 0.99, False, **kw)[0] is True
+
+    # 3. Rubin FAR / BNS+NSBH / HasRemnant / Galactic latitude / chirp mass cuts are all enforced
+    ok_bad, reasons_bad = evaluate_gw_trigger(
+        gold,
+        45.0,
+        180.0,
+        0.99,
+        False,
+        far_hz=1e-6,
+        bns_nsbh_prob=0.4,
+        has_remnant=0.02,
+        galactic_latitude_deg=3.5,
+        chirp_mass_prob=0.5,
+    )
+    assert not ok_bad
+    joined = " | ".join(reasons_bad)
+    for key in (
+        "max_far_hz",
+        "min_bns_nsbh_prob",
+        "min_has_remnant",
+        "min_galactic_latitude_deg",
+        "chirp_mass_solar",
+    ):
+        assert key in joined
+
+    # 4. Multiple distinct plan_key values are accepted in CampaignPlanInput for the same group
+    for key in ("rubin-gw-bns-ir1-gold", "rubin-gw-bns-ir1-silver", "gw-bbh-agn-flare"):
+        parsed = CampaignPlanInput(
+            group_id=5,
+            plan_key=key,
+            enabled=False,
+            criteria=gold if "rubin" in key else bbh_criteria,
+        )
+        assert parsed.plan_key == key
+
+
+def test_stage1_astroplan_ephemeris_replay_on_real_icecube_events():
+    from skyportal.utils.campaign_rules import (
+        NeutrinoTriggerCriteria,
+        evaluate_neutrino_trigger,
+    )
+    from skyportal.utils.target_visibility import assess_skymap_observability
+
+    cerro_pachon = {"lat": -30.2446, "lon": -70.7494, "elevation": 2647.0}
+    standard = NeutrinoTriggerCriteria(
+        min_p_astro=0.4,
+        p_astro_metric="p_astro",
+        min_observable_probability=0.9,
+        min_galactic_latitude_deg=10.0,
+        max_airmass=2.0,
+        min_observable_duration_minutes=20.0,
+        alert_streams=["ICECUBE_Astrotrack_GOLD"],
+    )
+
+    # 1. Real Dec 23, 2026 event IC-143692_14408804 (RA=225.02, Dec=-23.52) — NO hardcoded airmass!
+    ok_143692, fail_143692 = evaluate_neutrino_trigger(
+        standard,
+        {
+            "ra_deg": 225.02,
+            "dec_deg": -23.52,
+            "event_time_utc": "2026-12-23T06:45:32Z",
+            "alert_stream": "ICECUBE_Astrotrack_GOLD",
+            "p_astro": 0.4394,
+            "signalness": 0.4395,
+        },
+        site=cerro_pachon,
+        twilight="nautical",
+    )
+    assert not ok_143692
+    assert any("max_airmass" in r for r in fail_143692)
+    assert any("min_observable_duration_minutes" in r for r in fail_143692)
+
+    # 2. Real Nov 13, 2026 event IC-143479_9218586 / IceCube-261113A (RA=165.45, Dec=-14.94)
+    # Passes Stage 1 astroplan observability from Cerro Pachon; fails ONLY on p_astro=0.38 < 0.40
+    ok_143479, fail_143479 = evaluate_neutrino_trigger(
+        standard,
+        {
+            "ra_deg": 165.45,
+            "dec_deg": -14.94,
+            "event_time_utc": "2026-11-13T16:48:28.48Z",
+            "alert_stream": "ICECUBE_Astrotrack_GOLD",
+            "p_astro": 0.38,
+            "signalness": 0.4018,
+        },
+        site=cerro_pachon,
+        twilight="nautical",
+    )
+    assert not ok_143479
+    assert len(fail_143479) == 1
+    assert "min_p_astro[p_astro]" in fail_143479[0]
+    assert "signalness=0.4018 ignored" in fail_143479[0]
+
+    # 3. Real Jul 8, 2026 positive control IceCube-260708A (RA=292.81, Dec=-15.17) -> PASSES
+    ok_260708a, fail_260708a = evaluate_neutrino_trigger(
+        standard,
+        {
+            "ra_deg": 292.81,
+            "dec_deg": -15.17,
+            "event_time_utc": "2026-07-08T17:17:42.55Z",
+            "alert_stream": "ICECUBE_Astrotrack_GOLD",
+            "signalness": 0.8251,
+        },
+        site=cerro_pachon,
+        twilight="nautical",
+    )
+    assert ok_260708a and fail_260708a == []
+
+    # 4. Stage 1 vectorized skymap observability (Omega_obs / P_obs) separates observable vs unobservable lobes
+    skymap_vis = assess_skymap_observability(
+        cerro_pachon,
+        ra_deg=[292.81, 225.02],
+        dec_deg=[-15.17, -23.52],
+        prob=[0.7, 0.3],
+        pixel_area_deg2=[10.0, 10.0],
+        start="2026-07-08T17:17:42.55Z",
+        max_airmass=2.0,
+        min_galactic_latitude_deg=10.0,
+    )
+    assert skymap_vis["observable_probability"] >= 0.7
+    assert skymap_vis["observable_area_90_deg2"] >= 10.0
+
+
+def test_neutrino_plan_input_and_icecube_notice_parsing():
+    import json
+
+    from skyportal.utils.campaign_rules import (
+        CampaignPlanInput,
+        NeutrinoTriggerCriteria,
+        evaluate_neutrino_trigger,
+    )
+    from skyportal.utils.campaign_trigger import neutrino_notice_properties
+
+    # 1. CampaignPlanInput accepts trigger_type="neutrino" with NeutrinoTriggerCriteria & multi-day windows
+    plan = CampaignPlanInput.model_validate(
+        {
+            "group_id": 5,
+            "plan_key": "rubin-neutrino-standard",
+            "trigger_type": "neutrino",
+            "mode": "production",
+            "enabled": True,
+            "criteria": {
+                "min_p_astro": 0.4,
+                "p_astro_metric": "p_astro",
+                "max_airmass": 2.0,
+                "min_observable_duration_minutes": 20.0,
+                "alert_streams": ["ICECUBE_Astrotrack_GOLD"],
+            },
+            "steps": [
+                {
+                    "key": "rubin_day1",
+                    "phase": "prompt",
+                    "allocation_id": 1,
+                    "start_minute": 0,
+                    "end_minute": 1440,
+                    "payload": {"filters": "g,r,i"},
+                },
+                {
+                    "key": "rubin_day10",
+                    "phase": "characterization",
+                    "allocation_id": 1,
+                    "start_minute": 14400,
+                    "end_minute": 20160,
+                    "payload": {"filters": "g,r,i"},
+                    "start_after": "rubin_day1",
+                },
+            ],
+        }
+    )
+    assert plan.trigger_type == "neutrino"
+    assert isinstance(plan.criteria, NeutrinoTriggerCriteria)
+
+    # 2. Classic GCN VOEvent parsing (ICECUBE_ASTROTRACK_GOLD) for production vs test role
+    voevent_260708a = b"""<?xml version="1.0" encoding="UTF-8"?>
+<voe:VOEvent xmlns:voe="http://www.ivoa.net/xml/VOEvent/v2.0" role="observation">
+  <What>
+    <Param name="Stream" value="24" />
+    <Param name="Rev" value="1" />
+    <Param name="signalness" value="0.8251" />
+    <Param name="energy" value="2292.9786" unit="TeV" />
+    <Group name="Trigger_ID">
+      <Param name="Retraction" value="false" />
+    </Group>
+  </What>
+  <WhereWhen>
+    <ObsDataLocation>
+      <ObservationLocation>
+        <AstroCoords>
+          <Position2D>
+            <Value2><C1>292.8100</C1><C2>-15.1699</C2></Value2>
+            <Error2Radius>0.4699</Error2Radius>
+          </Position2D>
+        </AstroCoords>
+      </ObservationLocation>
+    </ObsDataLocation>
+  </WhereWhen>
+</voe:VOEvent>"""
+
+    props = neutrino_notice_properties(
+        "ICECUBE_ASTROTRACK_GOLD", "voevent", voevent_260708a, mode="production"
+    )
+    assert props is not None
+    assert props["alert_stream"] == "ICECUBE_Astrotrack_GOLD"
+    assert props["ra_deg"] == pytest.approx(292.81)
+    assert props["dec_deg"] == pytest.approx(-15.1699)
+    assert props["signalness"] == pytest.approx(0.8251)
+    assert "p_astro" not in props
+    assert props["energy_tev"] == pytest.approx(2292.9786)
+    assert props["retracted"] is False
+    retraction = voevent_260708a.replace(
+        b'"Retraction" value="false"', b'"Retraction" value="true"'
+    )
+    assert neutrino_notice_properties("ICECUBE_ASTROTRACK_GOLD", "voevent", retraction)[
+        "retracted"
+    ]
+    # Test mode skips observation VOEvent
+    assert (
+        neutrino_notice_properties(
+            "ICECUBE_ASTROTRACK_GOLD", "voevent", voevent_260708a, mode="rehearsal"
+        )
+        is None
+    )
+
+    # End-to-end VOEvent -> evaluate_neutrino_trigger with Cerro Pachon site (no hardcoded P_obs/airmass)
+    cerro_pachon = {"lat": -30.2446, "lon": -70.7494, "elevation": 2647.0}
+    props["event_time_utc"] = "2026-07-08T17:17:42.55Z"
+    ok, failed = evaluate_neutrino_trigger(
+        plan.criteria, props, site=cerro_pachon, twilight="nautical"
+    )
+    assert ok and failed == []
+
+    # 3. JSON IceCube notice of IceCube-261223A
+    notice_261223a = {
+        "mission": "IceCube",
+        "pipeline": "Gold Track Alert",
+        "record_number": 0,
+        "alert_type": "initial",
+        "alert_tense": "current",
+        "ra": 225.02,
+        "dec": -23.53,
+        "ra_dec_error": 0.71,
+        "containment_probability": 0.9,
+        "trigger_time": "2026-12-23T06:45:32.2Z",
+        "nu_energy": 33051.36,
+        "p_astro": 0.4394,
+        "far": 4.6684e-09,
+    }
+    jprops = neutrino_notice_properties(
+        "ICECUBE_ASTROTRACK_GOLD", "json", json.dumps(notice_261223a)
+    )
+    assert jprops["p_astro"] == pytest.approx(0.4394)
+    assert jprops["energy_tev"] == pytest.approx(33051.36)
+    assert jprops["retracted"] is False
+    jprops["event_time_utc"] = notice_261223a["trigger_time"]
+    ok_j, failed_j = evaluate_neutrino_trigger(
+        plan.criteria, jprops, site=cerro_pachon, twilight="nautical"
+    )
+    assert not ok_j
+    assert not any("p_astro" in reason for reason in failed_j)
+    assert any("max_airmass" in reason for reason in failed_j)
+    assert neutrino_notice_properties(
+        "ICECUBE_ASTROTRACK_GOLD",
+        "json",
+        json.dumps({**notice_261223a, "alert_type": "retraction"}),
+    )["retracted"]
