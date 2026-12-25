@@ -11,6 +11,11 @@ const SPACE_BYTES = new TextEncoder().encode(" ");
 const SPACE_BYTE = SPACE_BYTES[0];
 const BRIGHT_STAR_RATIO = 5;
 
+// Side, in pixels, of a survey's full stamp. One taken near a chip edge comes
+// clipped, which leaves the detection off-centre. Matches STAMP_SIZE on the
+// server.
+const STAMP_SIZE = { ztf: 63, roman: 129 };
+
 function bone(n) {
   const points = [
     { index: 0, rgb: [0, 0, 0] },
@@ -150,7 +155,18 @@ function fitsHeaderLength(bytes) {
   return FITS_BLOCK_LEN;
 }
 
-export function bytes2imgdata(bytes) {
+// A cutout payload (base64 or binary) as bytes, or null if it is neither.
+function toByteArray(payload) {
+  if (typeof payload === "string") {
+    return Uint8Array.from(atob(payload), (char) => char.charCodeAt(0));
+  }
+  if (payload instanceof Uint8Array) return payload;
+  if (payload instanceof ArrayBuffer) return new Uint8Array(payload);
+  return null;
+}
+
+// The image as stored in the FITS payload, unpadded.
+function readImage(bytes) {
   let decompressedCutout;
   try {
     const compressedCutoutArray =
@@ -291,31 +307,67 @@ export function bytes2imgdata(bytes) {
     data = bytesToFloats(data);
   }
 
-  const NAXIS_STANDARD = Math.max(naxis1, naxis2);
-  const NB_PIXELS = NAXIS_STANDARD * NAXIS_STANDARD;
+  return { data, naxis1, naxis2, rotpa, cd: readCDMatrix(subset) };
+}
 
-  const offset1 = Math.ceil((NAXIS_STANDARD - naxis1) / 2.0);
-  const offset2 = Math.ceil((NAXIS_STANDARD - naxis2) / 2.0);
+// Decode a cutout into a square image, placed by `padding` (see edgePadding)
+// or centred. Added pixels are NaN, so they do not affect the stretch.
+export function bytes2imgdata(bytes, padding) {
+  const image = readImage(bytes);
+  const { naxis1, naxis2 } = image;
+  // An image clipped differently from the difference image is centred instead.
+  const placed =
+    padding &&
+    padding.left + naxis1 <= padding.size &&
+    padding.bottom + naxis2 <= padding.size;
+  const size = placed ? padding.size : Math.max(naxis1, naxis2);
+  if (naxis1 === size && naxis2 === size) return image;
 
-  if (offset1 !== 0 || offset2 !== 0) {
-    const new_image_data = new Float32Array(NB_PIXELS);
-    for (let i = 0; i < naxis2; i++) {
-      for (let j = 0; j < naxis1; j++) {
-        const k = i * naxis1 + j;
-        const k_new = (i + offset2) * NAXIS_STANDARD + (j + offset1);
-        new_image_data[k_new] = data[k];
+  const left = placed ? padding.left : Math.ceil((size - naxis1) / 2);
+  const bottom = placed ? padding.bottom : Math.ceil((size - naxis2) / 2);
+  const data = new Float32Array(size * size).fill(NaN);
+  for (let y = 0; y < naxis2; y++) {
+    data.set(
+      image.data.subarray(y * naxis1, (y + 1) * naxis1),
+      (y + bottom) * size + left,
+    );
+  }
+  return { ...image, data, naxis1: size, naxis2: size };
+}
+
+// Where a stamp clipped at a chip edge goes in the full one for the detection
+// to be back at the centre, or null if the stamp is whole. Nothing says which
+// edge was clipped, so the difference image picks the side that puts signal at
+// the centre. Matches edge_padding on the server.
+export function edgePadding(difference, survey) {
+  const size = STAMP_SIZE[(survey || "").toLowerCase()];
+  const bytes = toByteArray(difference);
+  if (!size || !bytes) return null;
+  const { data, naxis1, naxis2 } = readImage(bytes);
+  if (!naxis1 || !naxis2 || naxis1 > size || naxis2 > size) return null;
+  if (naxis1 === size && naxis2 === size) return null;
+
+  const sorted = data.filter((value) => isFinite(value)).sort();
+  const median = sorted[Math.floor(sorted.length / 2)] ?? 0;
+  const half = Math.floor(size / 2);
+  const flux = ({ left, bottom }) => {
+    let sum = 0;
+    for (let y = half - bottom - 1; y <= half - bottom + 1; y++) {
+      for (let x = half - left - 1; x <= half - left + 1; x++) {
+        if (x < 0 || y < 0 || x >= naxis1 || y >= naxis2) continue;
+        const value = data[y * naxis1 + x];
+        if (isFinite(value)) sum += Math.abs(value - median);
       }
     }
-    data = new_image_data;
-  }
-
-  return {
-    data,
-    naxis1: NAXIS_STANDARD,
-    naxis2: NAXIS_STANDARD,
-    rotpa,
-    cd: readCDMatrix(subset),
+    return sum;
   };
+
+  const options = [0, size - naxis2].flatMap((bottom) =>
+    [0, size - naxis1].map((left) => ({ size, left, bottom })),
+  );
+  return options.reduce((best, option) =>
+    flux(option) > flux(best) ? option : best,
+  );
 }
 
 function cleanupImage(image) {
@@ -432,43 +484,14 @@ export function bytes2image(
   type = "science",
   colorMap = "gray",
   rotated = true,
+  padding,
 ) {
-  let naxis1;
-  let naxis2;
-  let rotpa;
-  let cd;
-  let data;
-
-  if (typeof bytes === "string") {
-    const binaryString = atob(bytes);
-    const len = binaryString.length;
-    const byteArray = new Uint8Array(len);
-    for (let i = 0; i < len; i++) {
-      byteArray[i] = binaryString.charCodeAt(i);
-    }
-    const result = bytes2imgdata(byteArray);
-    data = Array.from(result.data);
-    naxis1 = result.naxis1;
-    naxis2 = result.naxis2;
-    rotpa = result.rotpa;
-    cd = result.cd;
-  } else {
-    if (!bytes) return null;
-    let buf;
-    if (bytes instanceof Uint8Array) {
-      buf = bytes;
-    } else if (bytes instanceof ArrayBuffer) {
-      buf = new Uint8Array(bytes);
-    } else {
-      return null;
-    }
-    const result = bytes2imgdata(buf);
-    data = Array.from(result.data);
-    naxis1 = result.naxis1;
-    naxis2 = result.naxis2;
-    rotpa = result.rotpa;
-    cd = result.cd;
-  }
+  const byteArray = toByteArray(bytes);
+  if (!byteArray) return null;
+  const decoded = bytes2imgdata(byteArray, padding);
+  let { naxis1, naxis2 } = decoded;
+  const { rotpa, cd } = decoded;
+  let data = Array.from(decoded.data);
 
   const northUp = survey.toLowerCase() === "roman" && rotated && cd;
   if (northUp) {
