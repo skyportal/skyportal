@@ -4724,7 +4724,8 @@ class MCPHandler(BaseHandler):
         tool_name = spec["name"]
         is_write = not spec["annotations"].get("readOnlyHint", True)
         call_args = dict(arguments)
-        public_group_name = self.cfg.get("misc.public_group_name")
+        cfg_obj = getattr(self, "cfg", None)
+        public_group_name = cfg_obj.get("misc.public_group_name") if cfg_obj else None
 
         if tool_name in ("post_comment", "post_gcn_event_comment"):
             try:
@@ -4756,7 +4757,7 @@ class MCPHandler(BaseHandler):
             content = f"Error: {e}"
 
         step_hash = None
-        user_id = getattr(self.associated_user_object, "id", None)
+        user_id = getattr(getattr(self, "associated_user_object", None), "id", None)
         if user_id is not None:
             artifact_type = None
             artifact_id = None
