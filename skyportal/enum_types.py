@@ -112,6 +112,10 @@ FOLLOWUP_STATUS_CATEGORIES = {
     "submitted": ("submitted",),
     "pending": ("pending",),
 }
+OBSERVATION_PLAN_STATUS_CATEGORIES = {
+    **FOLLOWUP_STATUS_CATEGORIES,
+    "pending": ("pending", "running"),
+}
 ASSIGNMENT_PURPOSES = ("classification", "follow-up")
 
 ANALYSIS_TYPES = (
