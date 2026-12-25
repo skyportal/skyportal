@@ -1,3 +1,4 @@
+import re
 import uuid
 
 import pytest
@@ -377,3 +378,27 @@ def test_group_share_data_dialog(
     )
     assert status == 200, phot_data
     assert to_group_id in {g["id"] for g in phot_data["data"]["groups"]}
+
+
+def test_group_candidates_tab(page, user, public_group, public_candidate):
+    page.goto(f"/become_user/{user.id}")
+    page.goto(f"/group/{public_group.id}")
+    expect(page.get_by_role("heading", name=public_group.name).first).to_be_visible()
+
+    candidates_tab = page.get_by_test_id("groupCandidatesTab")
+    expect(candidates_tab).to_be_visible()
+    candidates_tab.click()
+
+    expect(page).to_have_url(re.compile(rf"/group/{public_group.id}\?tab=candidates$"))
+    expect(
+        page.locator(f'//a[@data-testid="{public_candidate.id}"]').first
+    ).to_be_visible()
+
+    full_page_button = page.get_by_test_id("scanGroupCandidatesButton")
+    expect(full_page_button).to_be_visible()
+    full_page_button.click()
+
+    expect(page).to_have_url(re.compile(rf"/candidates\?groupIDs={public_group.id}$"))
+    expect(
+        page.locator(f'//a[@data-testid="{public_candidate.id}"]').first
+    ).to_be_visible()
