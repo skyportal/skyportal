@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { Fragment, useState } from "react";
 import Alert from "@mui/material/Alert";
 import Autocomplete from "@mui/material/Autocomplete";
 import Box from "@mui/material/Box";
@@ -11,7 +11,8 @@ import { v4 as uuid } from "uuid";
 import { useGetGroupsQuery } from "../../ducks/groups";
 import { useAddAnnotationMutation } from "../../ducks/source";
 import Button from "../Button";
-import softButtonsSx from "../softButtons";
+import GroupShareSelect from "../group/GroupShareSelect";
+import EditDialog from "./EditDialog";
 import {
   isXrayInstrument,
   parseXrayCsv,
@@ -24,17 +25,18 @@ import {
 
 const quantities = Object.keys(XRAY_QUANTITIES) as XrayQuantity[];
 
-interface XrayUploadFormProps {
+const COLUMN_HELP = [
+  { label: "Required", columns: "mjd, energy_min, energy_max" },
+  { label: "One of", columns: "value, upper_limit" },
+  { label: "Optional", columns: "error_minus, error_plus, obsid" },
+];
+
+interface XrayUploadDialogProps {
   sourceId: string;
-  onUploaded: () => void;
-  onCancel: () => void;
+  onClose: () => void;
 }
 
-const XrayUploadForm = ({
-  sourceId,
-  onUploaded,
-  onCancel,
-}: XrayUploadFormProps) => {
+const XrayUploadDialog = ({ sourceId, onClose }: XrayUploadDialogProps) => {
   const { data: groupData } = useGetGroupsQuery();
   const groups = groupData?.userAccessible ?? [];
   const [upload, { isLoading }] = useAddAnnotationMutation();
@@ -46,11 +48,11 @@ const XrayUploadForm = ({
 
   const instrumentLabel = instrument.trim();
   const instrumentValid = isXrayInstrument(instrumentLabel);
-  const selectedGroups = groups.filter(({ id }) => groupIds.includes(id));
+  const canSubmit =
+    file !== null && groupIds.length > 0 && instrumentValid && !isLoading;
 
   const submit = async () => {
-    if (!file || !selectedGroups.length || !instrumentValid || isLoading)
-      return;
+    if (!canSubmit) return;
     setUploadError("");
     try {
       const epochs = parseXrayCsv(await file.text());
@@ -65,11 +67,10 @@ const XrayUploadForm = ({
         formData: {
           origin: `${XRAY_ORIGIN}${uuid()}`,
           data,
-          group_ids: selectedGroups.map(({ id }) => id),
+          group_ids: groupIds,
         },
       }).unwrap();
-      setFile(null);
-      onUploaded();
+      onClose();
     } catch (error) {
       setUploadError(
         error instanceof Error
@@ -80,22 +81,17 @@ const XrayUploadForm = ({
   };
 
   return (
-    <Stack
-      component="form"
-      spacing={2}
-      sx={softButtonsSx}
-      onSubmit={(event) => {
-        event.preventDefault();
-        void submit();
-      }}
+    <EditDialog
+      open
+      onClose={onClose}
+      title="Upload X-ray photometry"
+      maxWidth="sm"
+      actions={
+        <Button primary onClick={submit} disabled={!canSubmit}>
+          {isLoading ? "Uploading…" : "Upload"}
+        </Button>
+      }
     >
-      <Typography variant="body2" color="text.secondary">
-        Upload one quantity per file. Include mjd, energy_min and energy_max in
-        keV, and either value or upper_limit for each measurement. Optional
-        columns are error_minus, error_plus, and obsid. The plot groups
-        measurements by energy band and shows the facility label (for example,
-        Chandra+NuSTAR for a joint fit) in the hover text.
-      </Typography>
       <Stack direction={{ xs: "column", sm: "row" }} spacing={2}>
         <Autocomplete
           freeSolo
@@ -121,7 +117,7 @@ const XrayUploadForm = ({
           select
           fullWidth
           size="small"
-          label="Uploaded quantity"
+          label="Quantity"
           value={quantity}
           onChange={(event) => setQuantity(event.target.value as XrayQuantity)}
         >
@@ -132,22 +128,14 @@ const XrayUploadForm = ({
           ))}
         </TextField>
       </Stack>
-      <Autocomplete
-        multiple
-        options={groups}
-        value={selectedGroups}
-        getOptionLabel={(group) => group.name}
-        isOptionEqualToValue={(group, selected) => group.id === selected.id}
-        onChange={(_event, selected) =>
-          setGroupIds(selected.map(({ id }) => id))
-        }
-        renderInput={(params) => (
-          <TextField {...params} size="small" label="Share with groups" />
-        )}
+      <GroupShareSelect
+        groupList={groups}
+        groupIDs={groupIds}
+        setGroupIDs={setGroupIds}
       />
       <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
         <Button secondary component="label">
-          Choose CSV
+          Choose file
           <input
             hidden
             type="file"
@@ -160,23 +148,41 @@ const XrayUploadForm = ({
           {file?.name ?? "No file chosen"}
         </Typography>
       </Box>
-      {uploadError && <Alert severity="error">{uploadError}</Alert>}
-      <Box sx={{ display: "flex", gap: 1 }}>
-        <Button
-          primary
-          type="submit"
-          disabled={
-            !file || !selectedGroups.length || !instrumentValid || isLoading
-          }
+      <Box
+        sx={{
+          display: "grid",
+          gridTemplateColumns: "auto minmax(0, 1fr)",
+          columnGap: 2,
+          rowGap: 1,
+          p: 2,
+          borderRadius: 1,
+          bgcolor: "action.hover",
+        }}
+      >
+        <Typography variant="subtitle2" sx={{ gridColumn: "1 / -1" }}>
+          Columns
+        </Typography>
+        {COLUMN_HELP.map(({ label, columns }) => (
+          <Fragment key={label}>
+            <Typography variant="body2" color="text.secondary">
+              {label}
+            </Typography>
+            <Typography variant="body2" sx={{ fontFamily: "monospace" }}>
+              {columns}
+            </Typography>
+          </Fragment>
+        ))}
+        <Typography
+          variant="body2"
+          color="text.secondary"
+          sx={{ gridColumn: "1 / -1" }}
         >
-          {isLoading ? "Uploading…" : "Upload"}
-        </Button>
-        <Button secondary onClick={onCancel}>
-          Cancel
-        </Button>
+          Energies in keV. One quantity per file.
+        </Typography>
       </Box>
-    </Stack>
+      {uploadError && <Alert severity="error">{uploadError}</Alert>}
+    </EditDialog>
   );
 };
 
-export default XrayUploadForm;
+export default XrayUploadDialog;

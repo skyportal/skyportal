@@ -96,7 +96,7 @@ import UnsharedSpectra from "./UnsharedSpectra";
 import { useGetDataAvailabilityQuery } from "../../ducks/dataAccessRequests";
 import ShowSummaryHistory from "../summary/ShowSummaryHistory";
 import AnnotationsTable from "./AnnotationsTable";
-import XrayUploadForm from "./XrayUploadForm";
+import XrayUploadDialog from "./XrayUploadDialog";
 import AllocationTriggers from "../followup_request/AllocationTriggers";
 import GcnNotesTable from "../gcn/GcnNotesTable";
 import AnalysisList from "../analysis/AnalysisList";
@@ -1102,24 +1102,11 @@ const SourceContent = ({ source }: SourceContentProps) => {
               open={showNotebook}
               onClose={() => setShowNotebook(false)}
             />
-            {showXrayUpload && (
-              <Dialog
-                open={xrayUploadOpen}
+            {showXrayUpload && xrayUploadOpen && (
+              <XrayUploadDialog
+                sourceId={source.id}
                 onClose={() => setXrayUploadOpen(false)}
-                maxWidth="sm"
-                fullWidth
-              >
-                <DialogTitle>Upload X-ray photometry</DialogTitle>
-                <DialogContent>
-                  <div style={{ paddingTop: 8 }}>
-                    <XrayUploadForm
-                      sourceId={source.id}
-                      onUploaded={() => setXrayUploadOpen(false)}
-                      onCancel={() => setXrayUploadOpen(false)}
-                    />
-                  </div>
-                </DialogContent>
-              </Dialog>
+              />
             )}
           </Grid>
         </AccordionDetails>
