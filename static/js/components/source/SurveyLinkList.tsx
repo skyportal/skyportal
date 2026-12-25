@@ -245,6 +245,10 @@ const SurveyLinkList = ({ ra, dec, id }: SurveyLinkListProps) => {
         url={`https://simbad.cds.unistra.fr/simbad/sim-coo?protocol=html&NbIdent=us=30&Radius.unit=arcsec&CooFrame=FK5&CooEpoch=2000&CooEqui=2000&Coord=${ra}d+${dec}d`}
       />
       <SurveyLink
+        name="SNAD"
+        url={`https://ztf.snad.space/search/${ra}%20${dec}/2`}
+      />
+      <SurveyLink
         name="SPHEREx"
         url={`https://irsa.ipac.caltech.edu/SIA?COLLECTION=spherex_dr1&COLLECTION=spherex_dr1_deep&COLLECTION=spherex_qr3&COLLECTION=spherex_qr3_deep&POS=circle+${ra}+${dec}+0.0003&RESPONSEFORMAT=HTML`}
       />

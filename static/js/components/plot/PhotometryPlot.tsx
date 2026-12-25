@@ -155,6 +155,83 @@ const keepDeclaredRanges = (next: any, current: any): any => {
   return merged;
 };
 
+const isPointTrace = (trace: any): boolean =>
+  ["detections", "upperLimits"].includes(trace.dataType);
+
+const isTraceShown = (trace: any): boolean =>
+  trace.visible === true || trace.visible === undefined;
+
+const extent = (values: number[]): [number, number] | null => {
+  let lo = Infinity;
+  let hi = -Infinity;
+  values.forEach((value) => {
+    if (Number.isFinite(value)) {
+      lo = Math.min(lo, value);
+      hi = Math.max(hi, value);
+    }
+  });
+  return lo <= hi ? [lo, hi] : null;
+};
+
+// The photometry stats with their ranges narrowed to the points of `traces`.
+// Trace x is an MJD, or seconds since T0 when `logX`; a phase curve keeps its
+// own x range.
+const statsForTraces = (
+  stats: any,
+  traces: any[],
+  { logX, isPhase }: { logX: boolean; isPhase: boolean },
+): any => {
+  const out = { ...stats };
+  const x = extent(
+    traces.flatMap((trace) =>
+      logX ? trace.x.filter((value: number) => value > 0) : trace.x,
+    ),
+  );
+  if (x && !isPhase) {
+    const [lo, hi] = x;
+    if (logX) {
+      out.sec_since_t0 = { ...stats.sec_since_t0, range: [lo / 1.2, hi * 1.2] };
+    } else {
+      const pad = (hi - lo) * 0.05 || 1;
+      const range = [lo - pad, hi + pad];
+      // The secondary axis is a fixed offset from the MJD axis.
+      const [mjd0] = stats.mjd.range;
+      out.mjd = { ...stats.mjd, range };
+      if (stats.days_ago) {
+        const now = stats.days_ago.range[0] + mjd0;
+        out.days_ago = {
+          ...stats.days_ago,
+          range: range.map((mjd) => now - mjd),
+        };
+      } else {
+        const t0 = mjd0 - stats.sec_since_t0.range[0];
+        out.sec_since_t0 = {
+          ...stats.sec_since_t0,
+          range: range.map((mjd) => mjd - t0),
+        };
+      }
+    }
+  }
+  // Radio points on their own panel are autoranged by Plotly.
+  const y = extent(
+    traces
+      .filter((trace) => trace.yaxis !== "y3")
+      .flatMap((trace) =>
+        trace.y.flatMap((value: number, index: number) => {
+          const error = trace.error_y?.array[index] || 0;
+          return [value - error, value + error];
+        }),
+      ),
+  );
+  if (y) {
+    const [min, max] = y;
+    const pad = (max - min) * 0.05 || 0.1;
+    out.mag = { ...stats.mag, min, max, range: [max + pad, min - pad] };
+    out.flux = { ...stats.flux, min, max, range: [min - pad, max + pad] };
+  }
+  return out;
+};
+
 // True when an analysis ran on extinction-corrected (dereddened) photometry, so
 // its model overlay is dereddened-native. analysis_parameters may store the flag
 // as a bool or a string.
@@ -2213,25 +2290,40 @@ const PhotometryPlot = ({
 
   useEffect(() => {
     if (initialized && filter2color && layoutReset) {
+      const plotType = tabToPlotType(tabIndex);
+      const points = (plotData || []).filter(
+        (trace: any) => isPointTrace(trace) && trace.x.length > 0,
+      );
+      const shown = points.filter(isTraceShown);
+      // With some points hidden, fit the ones left on screen.
+      const fitShown = shown.length > 0 && !points.every(isTraceShown);
       const newLayouts = createLayouts(
-        tabToPlotType(tabIndex),
-        photStats,
+        plotType,
+        fitShown
+          ? statsForTraces(photStats, shown, {
+              logX: Boolean(t0 && displayXAxisInlog),
+              isPhase: plotType === "period",
+            })
+          : photStats,
         dm,
         showExtinctionCorrection,
-        plotData || [],
+        fitShown ? shown : plotData || [],
       );
       setLayouts(newLayouts);
       setLayoutRevision((revision) => revision + 1);
-      // Bring back the entries hidden from the legend or the band chips;
-      // those hidden by a display setting (visible: false) stay hidden.
-      setPlotData((traces: any) =>
-        (traces || []).map((trace: any) =>
-          ["detections", "upperLimits"].includes(trace.dataType) &&
-          trace.visible === "legendonly"
-            ? { ...trace, visible: true }
-            : trace,
-        ),
-      );
+      // Redraws (new points, a pinned cutout) must not widen a fitted view.
+      userZoomed.current = fitShown;
+      if (shown.length === 0) {
+        // Nothing left to fit: bring back the entries hidden from the legend
+        // or the band chips; those hidden by a display setting stay hidden.
+        setPlotData((traces: any) =>
+          (traces || []).map((trace: any) =>
+            isPointTrace(trace) && trace.visible === "legendonly"
+              ? { ...trace, visible: true }
+              : trace,
+          ),
+        );
+      }
       setLayoutReset(false);
     }
   }, [layoutReset]);
@@ -2469,8 +2561,6 @@ const PhotometryPlot = ({
   });
   const showBands =
     isLightCurveTab && (Object.keys(bandGroups).length > 1 || cutoutCount > 0);
-  const isTraceShown = (trace: any) =>
-    trace.visible === true || trace.visible === undefined;
   const toggleBandGroup = (traces: any[]) => {
     const visible = traces.some(isTraceShown) ? "legendonly" : true;
     setPlotData(
