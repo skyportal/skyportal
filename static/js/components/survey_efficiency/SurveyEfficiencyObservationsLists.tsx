@@ -1,38 +1,19 @@
 import { useState } from "react";
-import Accordion from "@mui/material/Accordion";
-import AccordionSummary from "@mui/material/AccordionSummary";
-import AccordionDetails from "@mui/material/AccordionDetails";
+import Stack from "@mui/material/Stack";
 import CircularProgress from "@mui/material/CircularProgress";
-import Typography from "@mui/material/Typography";
 import IconButton from "@mui/material/IconButton";
 import Tooltip from "@mui/material/Tooltip";
-import ExpandMoreIcon from "@mui/icons-material/ExpandMore";
 import DownloadIcon from "@mui/icons-material/Download";
-import { makeStyles } from "tss-react/mui";
 
 import { showNotification } from "baselayer/components/Notifications";
 import { useAppDispatch } from "../../types/hooks";
 import Button from "../Button";
-import StyledDataGrid, { DataGridToolbar } from "../StyledDataGrid";
+import CollapsibleDataGrid from "../CollapsibleDataGrid";
 
 import { TableProgressText } from "../ProgressIndicators";
 import { useDeleteSurveyEfficiencyObservationsMutation } from "../../ducks/survey_efficiency_observations";
 import { useGetInstrumentsQuery } from "../../ducks/instruments";
 import { download } from "../../utils/download";
-
-const useStyles = makeStyles()(() => ({
-  observationplanRequestTable: {
-    borderSpacing: "0.7em",
-  },
-  actionButtons: {
-    display: "flex",
-    flexFlow: "row wrap",
-    gap: "0.2rem",
-  },
-  accordion: {
-    width: "99%",
-  },
-}));
 
 interface SurveyEfficiencyObservationsListsProps {
   survey_efficiency_analyses: any[];
@@ -41,7 +22,6 @@ interface SurveyEfficiencyObservationsListsProps {
 const SurveyEfficiencyObservationsLists = ({
   survey_efficiency_analyses,
 }: SurveyEfficiencyObservationsListsProps) => {
-  const { classes } = useStyles();
   const dispatch = useAppDispatch();
 
   const { data: instrumentList = [] } = useGetInstrumentsQuery();
@@ -274,59 +254,38 @@ const SurveyEfficiencyObservationsLists = ({
     (a: any) => a.status === "running",
   ).length;
 
-  const CustomToolbar = () => (
-    <DataGridToolbar
-      showExport={false}
-      showColumns={false}
-      showQuickFilter={false}
-    >
-      <TableProgressText nbItems={runningCount} />
-      <Tooltip title="Download CSV">
-        <IconButton
-          size="small"
-          aria-label="Download CSV"
-          data-testid="download-survey-efficiency-button"
-          onClick={handleDownload}
-        >
-          <DownloadIcon />
-        </IconButton>
-      </Tooltip>
-    </DataGridToolbar>
-  );
-
   return (
-    <div>
+    <Stack spacing={1}>
       {Object.keys(analysesGroupedByInstId).map((instrument_id) => (
-        <Accordion
-          className={classes.accordion}
-          key={`instrument_${instrument_id}_table_div`}
-          defaultExpanded
-        >
-          <AccordionSummary
-            expandIcon={<ExpandMoreIcon />}
-            aria-controls={`${instLookUp[instrument_id].name}-requests`}
-            data-testid={`${instLookUp[instrument_id].name}-requests-header`}
-          >
-            <Typography variant="subtitle1">
-              {instLookUp[instrument_id].name} Requests
-            </Typography>
-          </AccordionSummary>
-          <AccordionDetails
-            data-testid={`${instLookUp[instrument_id].name}_observationplanRequestsTable`}
-            style={{ padding: 0 }}
-          >
-            <StyledDataGrid
-              autoHeight
-              rows={analysesGroupedByInstId[instrument_id]}
-              columns={columns}
-              getRowId={(row: any) => row.id}
-              slots={{ toolbar: CustomToolbar }}
-              showToolbar
-            />
-          </AccordionDetails>
-        </Accordion>
+        <CollapsibleDataGrid
+          key={instrument_id}
+          title={`${instLookUp[instrument_id].name} Requests`}
+          defaultOpen
+          toolbar={{
+            showExport: false,
+            showColumns: false,
+            showQuickFilter: false,
+            children: (
+              <>
+                <TableProgressText nbItems={runningCount} />
+                <Tooltip title="Download CSV">
+                  <IconButton
+                    size="small"
+                    aria-label="Download CSV"
+                    data-testid="download-survey-efficiency-button"
+                    onClick={handleDownload}
+                  >
+                    <DownloadIcon />
+                  </IconButton>
+                </Tooltip>
+              </>
+            ),
+          }}
+          rows={analysesGroupedByInstId[instrument_id]}
+          columns={columns}
+        />
       ))}
-    </div>
+    </Stack>
   );
 };
 

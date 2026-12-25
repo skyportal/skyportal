@@ -1,35 +1,13 @@
 import { useState } from "react";
-import Accordion from "@mui/material/Accordion";
-import AccordionSummary from "@mui/material/AccordionSummary";
-import AccordionDetails from "@mui/material/AccordionDetails";
+import Box from "@mui/material/Box";
 import CircularProgress from "@mui/material/CircularProgress";
-import Typography from "@mui/material/Typography";
-import ExpandMoreIcon from "@mui/icons-material/ExpandMore";
-import { makeStyles } from "tss-react/mui";
 
 import { showNotification } from "baselayer/components/Notifications";
 import { useAppDispatch } from "../../types/hooks";
 import Button from "../Button";
-import StyledDataGrid from "../StyledDataGrid";
+import CollapsibleDataGrid from "../CollapsibleDataGrid";
 
 import { useDeleteSurveyEfficiencyObservationPlanMutation } from "../../ducks/survey_efficiency_observation_plans";
-
-const useStyles = makeStyles()(() => ({
-  observationplanRequestTable: {
-    borderSpacing: "0.7em",
-  },
-  actionButtons: {
-    display: "flex",
-    flexFlow: "row wrap",
-    gap: "0.2rem",
-  },
-  accordion: {
-    width: "99%",
-  },
-  container: {
-    margin: "1rem 0",
-  },
-}));
 
 interface SurveyEfficiencyObservationPlanListsProps {
   survey_efficiency_analyses: any[];
@@ -38,7 +16,6 @@ interface SurveyEfficiencyObservationPlanListsProps {
 const SurveyEfficiencyObservationPlanLists = ({
   survey_efficiency_analyses,
 }: SurveyEfficiencyObservationPlanListsProps) => {
-  const { classes } = useStyles();
   const dispatch = useAppDispatch();
   const [deleteSurveyEfficiencyObservationPlan] =
     useDeleteSurveyEfficiencyObservationPlanMutation();
@@ -190,26 +167,13 @@ const SurveyEfficiencyObservationPlanLists = ({
   ];
 
   return (
-    <div className={classes.container}>
-      <Accordion className={classes.accordion} key="instrument_table_div">
-        <AccordionSummary
-          expandIcon={<ExpandMoreIcon />}
-          aria-controls="survey-efficiency-requests"
-          data-testid="survey-requests-header"
-        >
-          <Typography variant="subtitle1">Survey Analysis Requests</Typography>
-        </AccordionSummary>
-        <AccordionDetails data-testid="survey-requests_observationplanRequestsTable">
-          <StyledDataGrid
-            autoHeight
-            rows={survey_efficiency_analyses}
-            columns={columns}
-            getRowId={(row: any) => row.id}
-            showToolbar
-          />
-        </AccordionDetails>
-      </Accordion>
-    </div>
+    <Box sx={{ my: 2 }}>
+      <CollapsibleDataGrid
+        title="Survey Analysis Requests"
+        rows={survey_efficiency_analyses}
+        columns={columns}
+      />
+    </Box>
   );
 };
 
