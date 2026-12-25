@@ -23,7 +23,7 @@ import SearchIcon from "@mui/icons-material/Search";
 import CloseIcon from "@mui/icons-material/Close";
 import UnfoldMoreIcon from "@mui/icons-material/UnfoldMore";
 import UnfoldLessIcon from "@mui/icons-material/UnfoldLess";
-import { useContext } from "react";
+import { type ReactNode, useContext } from "react";
 
 import CollapseToggle from "./analysis/CollapseToggle";
 import { ExpandAllContext, ExpandAllProvider } from "./ExpandableCell";
@@ -157,7 +157,7 @@ export const DataGridToolbar = ({
   closeTestId,
 }: {
   children?: any;
-  title?: string;
+  title?: ReactNode;
   open?: boolean;
   onToggle?: () => void;
   showColumns?: boolean;
