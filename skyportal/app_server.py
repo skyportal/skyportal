@@ -59,6 +59,7 @@ from skyportal.handlers.api import (
     CampaignDataProductHandler,
     CampaignDecisionHandler,
     CampaignHandler,
+    CampaignPlanFromDefaultHandler,
     CampaignPlanHandler,
     CampaignPlanSubscriptionHandler,
     CampaignPlanSubscriptionListHandler,
@@ -580,6 +581,10 @@ skyportal_handlers = [
         CampaignPlanSubscriptionListHandler,
     ),
     (r"/api/campaign_plans/([0-9]+)", CampaignPlanHandler),
+    (
+        r"/api/campaign_plans/([0-9]+)/from_default",
+        CampaignPlanFromDefaultHandler,
+    ),
     (
         r"/api/campaign_plans/([0-9]+)/subscriptions",
         CampaignPlanSubscriptionHandler,

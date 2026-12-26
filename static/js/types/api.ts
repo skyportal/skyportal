@@ -8389,6 +8389,49 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/campaign_plans/{group_id}/from_default": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Create a coordinated campaign plan by copying an existing default observation plan
+         * @description <b>Permission(s) required:</b> <em>Manage observation plans (or System admin)</em><br><br>
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    group_id: number;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["CampaignPlanFromDefaultInput"];
+                };
+            };
+            responses: {
+                /** @description Saved campaign plan version copied from the default observation plan */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/campaign_plans/{plan_id}/subscriptions": {
         parameters: {
             query?: never;
@@ -53550,6 +53593,70 @@ export interface components {
             /** Steps */
             steps?: components["schemas"]["CampaignStepInput"][];
         };
+        /** CampaignPlanFromDefaultInput */
+        CampaignPlanFromDefaultInput: {
+            /** Default Observation Plan Id */
+            default_observation_plan_id: number;
+            /**
+             * Plan Key
+             * @default null
+             */
+            plan_key: string | null;
+            /**
+             * Trigger Type
+             * @default null
+             * @enum {string|null}
+             */
+            trigger_type: "gw" | "neutrino" | null;
+            /**
+             * Mode
+             * @default rehearsal
+             * @enum {string}
+             */
+            mode: "production" | "rehearsal";
+            /**
+             * Dry Run
+             * @default null
+             */
+            dry_run: boolean | null;
+            /**
+             * Enabled
+             * @default true
+             */
+            enabled: boolean;
+            /**
+             * Phase
+             * @default search
+             */
+            phase: string;
+            /**
+             * Start Minute
+             * @default null
+             */
+            start_minute: number | null;
+            /**
+             * End Minute
+             * @default null
+             */
+            end_minute: number | null;
+            /**
+             * Step Key
+             * @default null
+             */
+            step_key: string | null;
+            /**
+             * Auto Send
+             * @default null
+             */
+            auto_send: boolean | null;
+            /**
+             * Criteria
+             * @default null
+             */
+            criteria: {
+                [key: string]: unknown;
+            } | null;
+        };
         /** CampaignPlanSubscriptionInput */
         CampaignPlanSubscriptionInput: {
             /**
@@ -53565,12 +53672,22 @@ export interface components {
              * Action
              * @enum {string}
              */
-            action: "approve" | "stop" | "confirm_execution" | "simulate_execution" | "approve_step" | "reject_step" | "send_step" | "record_quality" | "publish" | "unpublish";
+            action: "approve" | "stop" | "confirm_execution" | "simulate_execution" | "approve_step" | "reject_step" | "send_step" | "adopt_request" | "detach_request" | "record_quality" | "publish" | "unpublish";
             /**
              * Step
              * @default null
              */
             step: string | null;
+            /**
+             * Request Id
+             * @default null
+             */
+            request_id: number | null;
+            /**
+             * Followup Request Id
+             * @default null
+             */
+            followup_request_id: number | null;
             /** Observation Ids */
             observation_ids?: number[];
             /**

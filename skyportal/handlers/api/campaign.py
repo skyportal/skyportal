@@ -20,15 +20,23 @@ from ...models import (
     CampaignPlan,
     CampaignPlanSubscription,
     CampaignStep,
+    DefaultObservationPlanRequest,
+    EventObservationPlan,
     Filter,
+    FollowupRequest,
     GcnEvent,
+    GcnEventObj,
     Group,
     Instrument,
+    ObservationPlanRequest,
     User,
 )
 from ...utils.campaign import (
     MANAGE,
+    REMOVED,
     SUBMITTED,
+    _sync_step_execution,
+    classify_followup_status,
     followup_payload,
     is_dry_run,
     observation_evidence,
@@ -40,15 +48,189 @@ from ...utils.campaign_rules import (
     TERMINAL_STEPS,
     CampaignDataProductInput,
     CampaignDecision,
+    CampaignPlanFromDefaultInput,
     CampaignPlanInput,
     CampaignPlanSubscriptionInput,
     CampaignStepInput,
+    default_observation_plan_to_campaign_plan_payload,
 )
 from ...utils.naive_datetime import utcnow_naive
 from ...utils.target_visibility import observability_inputs
 from ..base import BaseHandler
 
 _, cfg = load_env()
+
+
+async def _validate_and_create_campaign_plan(
+    handler, session, actor, group, body: CampaignPlanInput
+):
+    if body.broker_filter_ids:
+        configured_ids = set(
+            await session.scalars(
+                Filter.select(actor, columns=[Filter.id])
+                .join(Broker, Broker.id == Filter.broker_id)
+                .where(
+                    Filter.group_id == group.id,
+                    Filter.id.in_(body.broker_filter_ids),
+                    Broker.active.is_(True),
+                )
+            )
+        )
+        if configured_ids != set(body.broker_filter_ids):
+            return (
+                None,
+                "Filters must belong to an active broker and be accessible in the campaign group",
+            )
+
+    is_rehearsal_dry_run = body.mode == "rehearsal" and body.dry_run
+    for step in body.steps:
+        allocation = await session.scalar(
+            Allocation.select(actor)
+            .where(
+                Allocation.id == step.allocation_id,
+                Allocation.group_id == group.id,
+            )
+            .options(
+                selectinload(Allocation.instrument).selectinload(Instrument.telescope)
+            )
+        )
+        if allocation is None:
+            return None, f"{step.key} needs an allocation in the campaign group"
+        instrument = allocation.instrument
+        if step.check_observability and observability_inputs(instrument) is None:
+            return (
+                None,
+                f"{step.key} needs an ACROSS mapping or a fixed ground site",
+            )
+        now = utcnow_naive()
+        if step.request_kind == "followup":
+            api = instrument.api_class if instrument.api_classname else None
+            if api is None or not api.implements().get("submit"):
+                return (
+                    None,
+                    f"{step.key} needs a facility that supports follow-up requests",
+                )
+            if (
+                step.auto_send
+                and not is_rehearsal_dry_run
+                and not api.implements().get("delete")
+            ):
+                return (
+                    None,
+                    f"{step.key} needs a facility that supports canceling follow-up requests",
+                )
+            try:
+                schema = await session.run_sync(
+                    lambda _, api=api, instrument=instrument: api.custom_json_schema(
+                        instrument, handler.associated_user_object
+                    )
+                )
+            except AttributeError:
+                schema = api.form_json_schema
+            try:
+                jsonschema.validate(
+                    followup_payload(step, now, now + timedelta(hours=1), api, schema),
+                    schema,
+                )
+            except (
+                jsonschema.ValidationError,
+                ValueError,
+                KeyError,
+                TypeError,
+            ) as exc:
+                detail = getattr(exc, "message", str(exc))
+                return None, f"{step.key}: {detail}"
+        else:
+            if (
+                step.counterpart
+                and not cfg["app.observation_plan.use_skyportal_fields"]
+            ):
+                return None, f"{step.key} needs SkyPortal instrument fields"
+            api = (
+                instrument.api_class_obsplan
+                if instrument.api_classname_obsplan
+                else None
+            )
+            if api is None or not api.implements().get("submit"):
+                return (
+                    None,
+                    f"{step.key} needs a facility that generates observation plans",
+                )
+            if (
+                step.auto_send
+                and not is_rehearsal_dry_run
+                and not (
+                    api.implements().get("send") and api.implements().get("remove")
+                )
+            ):
+                return (
+                    None,
+                    f"{step.key} needs a facility that supports sending and removing plans",
+                )
+            try:
+                schema = await session.run_sync(
+                    lambda _, api=api, instrument=instrument: api.custom_json_schema(
+                        instrument, handler.associated_user_object
+                    )
+                )
+            except AttributeError:
+                schema = api.form_json_schema
+            try:
+                jsonschema.validate(
+                    plan_payload(
+                        step,
+                        now,
+                        now + timedelta(hours=1),
+                        f"campaign-1-{step.key}",
+                    ),
+                    schema,
+                )
+            except jsonschema.ValidationError as exc:
+                return None, f"{step.key}: {exc.message}"
+
+    await session.scalar(
+        sa.select(Group.id).where(Group.id == group.id).with_for_update()
+    )
+    prev_plan = await session.scalar(
+        sa.select(CampaignPlan)
+        .where(
+            CampaignPlan.group_id == group.id,
+            CampaignPlan.trigger_type == body.trigger_type,
+            CampaignPlan.mode == body.mode,
+            CampaignPlan.plan_key == body.plan_key,
+        )
+        .order_by(CampaignPlan.version.desc())
+        .limit(1)
+    )
+    plan = CampaignPlan(
+        group_id=group.id,
+        enabled=body.enabled,
+        trigger_type=body.trigger_type,
+        mode=body.mode,
+        plan_key=body.plan_key,
+        version=(prev_plan.version if prev_plan is not None else 0) + 1,
+        definition=body.model_dump(mode="json"),
+    )
+    session.add(plan)
+    if prev_plan is not None:
+        await session.flush()
+        prev_subs = (
+            await session.scalars(
+                sa.select(CampaignPlanSubscription).where(
+                    CampaignPlanSubscription.plan_id == prev_plan.id
+                )
+            )
+        ).all()
+        for prev_sub in prev_subs:
+            session.add(
+                CampaignPlanSubscription(
+                    plan_id=plan.id,
+                    user_id=prev_sub.user_id,
+                    notify_on=prev_sub.notify_on,
+                )
+            )
+    await session.commit()
+    return plan, None
 
 
 class CampaignPlanHandler(BaseHandler):
@@ -96,183 +278,79 @@ class CampaignPlanHandler(BaseHandler):
             )
             if group is None:
                 return self.error("Group admin access required", status=403)
-
-            if body.broker_filter_ids:
-                configured_ids = set(
-                    await session.scalars(
-                        Filter.select(actor, columns=[Filter.id])
-                        .join(Broker, Broker.id == Filter.broker_id)
-                        .where(
-                            Filter.group_id == group.id,
-                            Filter.id.in_(body.broker_filter_ids),
-                            Broker.active.is_(True),
-                        )
-                    )
-                )
-                if configured_ids != set(body.broker_filter_ids):
-                    return self.error(
-                        "Filters must belong to an active broker and be accessible in the campaign group"
-                    )
-
-            is_rehearsal_dry_run = body.mode == "rehearsal" and body.dry_run
-            for step in body.steps:
-                allocation = await session.scalar(
-                    Allocation.select(actor)
-                    .where(
-                        Allocation.id == step.allocation_id,
-                        Allocation.group_id == group.id,
-                    )
-                    .options(
-                        selectinload(Allocation.instrument).selectinload(
-                            Instrument.telescope
-                        )
-                    )
-                )
-                if allocation is None:
-                    return self.error(
-                        f"{step.key} needs an allocation in the campaign group"
-                    )
-                instrument = allocation.instrument
-                if (
-                    step.check_observability
-                    and observability_inputs(instrument) is None
-                ):
-                    return self.error(
-                        f"{step.key} needs an ACROSS mapping or a fixed ground site"
-                    )
-                now = utcnow_naive()
-                if step.request_kind == "followup":
-                    api = instrument.api_class if instrument.api_classname else None
-                    if api is None or not api.implements().get("submit"):
-                        return self.error(
-                            f"{step.key} needs a facility that supports follow-up requests"
-                        )
-                    if (
-                        step.auto_send
-                        and not is_rehearsal_dry_run
-                        and not api.implements().get("delete")
-                    ):
-                        return self.error(
-                            f"{step.key} needs a facility that supports canceling follow-up requests"
-                        )
-                    try:
-                        schema = await session.run_sync(
-                            lambda _, api=api, instrument=instrument: (
-                                api.custom_json_schema(
-                                    instrument, self.associated_user_object
-                                )
-                            )
-                        )
-                    except AttributeError:
-                        schema = api.form_json_schema
-                    try:
-                        jsonschema.validate(
-                            followup_payload(
-                                step, now, now + timedelta(hours=1), api, schema
-                            ),
-                            schema,
-                        )
-                    except (
-                        jsonschema.ValidationError,
-                        ValueError,
-                        KeyError,
-                        TypeError,
-                    ) as exc:
-                        detail = getattr(exc, "message", str(exc))
-                        return self.error(f"{step.key}: {detail}")
-                else:
-                    if (
-                        step.counterpart
-                        and not cfg["app.observation_plan.use_skyportal_fields"]
-                    ):
-                        return self.error(
-                            f"{step.key} needs SkyPortal instrument fields"
-                        )
-                    api = (
-                        instrument.api_class_obsplan
-                        if instrument.api_classname_obsplan
-                        else None
-                    )
-                    if api is None or not api.implements().get("submit"):
-                        return self.error(
-                            f"{step.key} needs a facility that generates observation plans"
-                        )
-                    if (
-                        step.auto_send
-                        and not is_rehearsal_dry_run
-                        and not (
-                            api.implements().get("send")
-                            and api.implements().get("remove")
-                        )
-                    ):
-                        return self.error(
-                            f"{step.key} needs a facility that supports sending and removing plans"
-                        )
-                    try:
-                        schema = await session.run_sync(
-                            lambda _, api=api, instrument=instrument: (
-                                api.custom_json_schema(
-                                    instrument, self.associated_user_object
-                                )
-                            )
-                        )
-                    except AttributeError:
-                        schema = api.form_json_schema
-                    try:
-                        jsonschema.validate(
-                            plan_payload(
-                                step,
-                                now,
-                                now + timedelta(hours=1),
-                                f"campaign-1-{step.key}",
-                            ),
-                            schema,
-                        )
-                    except jsonschema.ValidationError as exc:
-                        return self.error(f"{step.key}: {exc.message}")
-
-            await session.scalar(
-                sa.select(Group.id).where(Group.id == group.id).with_for_update()
+            plan, err = await _validate_and_create_campaign_plan(
+                self, session, actor, group, body
             )
-            prev_plan = await session.scalar(
-                sa.select(CampaignPlan)
+            if err is not None:
+                return self.error(err)
+            return self.success(data=plan)
+
+
+class CampaignPlanFromDefaultHandler(BaseHandler):
+    @permissions([MANAGE])
+    async def post(self, group_id: int, *, body: CampaignPlanFromDefaultInput = None):
+        """
+        ---
+        summary: Create a coordinated campaign plan by copying an existing default observation plan
+        tags:
+          - gcn events
+        responses:
+          200:
+            description: Saved campaign plan version copied from the default observation plan
+        """
+        body = self.parse_body(CampaignPlanFromDefaultInput)
+        group_id_int = int(group_id)
+        async with self.AsyncSession() as session:
+            actor = session.user_or_token
+            group = await session.scalar(
+                Group.select(actor, mode="update").where(Group.id == group_id_int)
+            )
+            if group is None:
+                return self.error("Group admin access required", status=403)
+
+            default_plan = await session.scalar(
+                DefaultObservationPlanRequest.select(actor)
                 .where(
-                    CampaignPlan.group_id == group.id,
-                    CampaignPlan.trigger_type == body.trigger_type,
-                    CampaignPlan.mode == body.mode,
-                    CampaignPlan.plan_key == body.plan_key,
+                    DefaultObservationPlanRequest.id == body.default_observation_plan_id
                 )
-                .order_by(CampaignPlan.version.desc())
-                .limit(1)
+                .options(selectinload(DefaultObservationPlanRequest.allocation))
             )
-            plan = CampaignPlan(
+            if default_plan is None:
+                return self.error("Default observation plan not found", status=404)
+            if (
+                default_plan.allocation is None
+                or default_plan.allocation.group_id != group.id
+            ):
+                return self.error(
+                    "Default observation plan allocation must belong to the campaign group",
+                    status=400,
+                )
+
+            raw_plan = default_observation_plan_to_campaign_plan_payload(
+                default_plan,
                 group_id=group.id,
-                enabled=body.enabled,
+                plan_key=body.plan_key,
                 trigger_type=body.trigger_type,
                 mode=body.mode,
-                plan_key=body.plan_key,
-                version=(prev_plan.version if prev_plan is not None else 0) + 1,
-                definition=body.model_dump(mode="json"),
+                dry_run=body.dry_run,
+                enabled=body.enabled,
+                phase=body.phase,
+                start_minute=body.start_minute,
+                end_minute=body.end_minute,
+                step_key=body.step_key,
+                auto_send=body.auto_send,
+                criteria_overrides=body.criteria,
             )
-            session.add(plan)
-            if prev_plan is not None:
-                await session.flush()
-                prev_subs = (
-                    await session.scalars(
-                        sa.select(CampaignPlanSubscription).where(
-                            CampaignPlanSubscription.plan_id == prev_plan.id
-                        )
-                    )
-                ).all()
-                for prev_sub in prev_subs:
-                    session.add(
-                        CampaignPlanSubscription(
-                            plan_id=plan.id,
-                            user_id=prev_sub.user_id,
-                            notify_on=prev_sub.notify_on,
-                        )
-                    )
-            await session.commit()
+            try:
+                plan_input = CampaignPlanInput.model_validate(raw_plan)
+            except Exception as exc:
+                return self.error(str(exc), status=400)
+
+            plan, err = await _validate_and_create_campaign_plan(
+                self, session, actor, group, plan_input
+            )
+            if err is not None:
+                return self.error(err)
             return self.success(data=plan)
 
 
@@ -353,6 +431,7 @@ class CampaignHandler(BaseHandler):
                 if "allocation_id" in item
             }
             instrument_names = {}
+            instrument_ids = {}
             if alloc_ids:
                 alloc_rows = (
                     await session.scalars(
@@ -366,6 +445,137 @@ class CampaignHandler(BaseHandler):
                     for alloc in alloc_rows
                     if alloc.instrument is not None
                 }
+                instrument_ids = {
+                    alloc.id: alloc.instrument_id
+                    for alloc in alloc_rows
+                    if alloc.instrument_id is not None
+                }
+            adoptable_by_instrument: dict[int, list[dict]] = {}
+            adoptable_followups_by_instrument: dict[int, list[dict]] = {}
+            if campaigns and admin_groups:
+                already_linked = sa.select(CampaignStep.request_id).where(
+                    CampaignStep.request_id.isnot(None)
+                )
+                event_obsplans = (
+                    (
+                        await session.scalars(
+                            ObservationPlanRequest.select(actor)
+                            .where(
+                                ObservationPlanRequest.gcnevent_id == int(event_id),
+                                ObservationPlanRequest.id.notin_(already_linked),
+                            )
+                            .options(
+                                selectinload(
+                                    ObservationPlanRequest.allocation
+                                ).selectinload(Allocation.instrument),
+                                selectinload(ObservationPlanRequest.requester),
+                            )
+                            .order_by(ObservationPlanRequest.created_at.desc())
+                        )
+                    )
+                    .unique()
+                    .all()
+                )
+                for req in event_obsplans:
+                    if req.status in REMOVED or req.status == "failed to process":
+                        continue
+                    inst = req.allocation.instrument if req.allocation else None
+                    inst_id = req.allocation.instrument_id if req.allocation else None
+                    if inst_id is None:
+                        continue
+                    adoptable_by_instrument.setdefault(inst_id, []).append(
+                        {
+                            "id": req.id,
+                            "allocation_id": req.allocation_id,
+                            "instrument_id": inst_id,
+                            "instrument_name": inst.name if inst else None,
+                            "status": req.status,
+                            "queue_name": (req.payload or {}).get("queue_name"),
+                            "requester_username": (
+                                req.requester.username if req.requester else None
+                            ),
+                            "created_at": (
+                                req.created_at.isoformat() if req.created_at else None
+                            ),
+                        }
+                    )
+
+                followup_inst_ids = {
+                    instrument_ids.get(s.get("allocation_id"))
+                    for campaign in campaigns
+                    if campaign.group_id in admin_groups
+                    for s in (campaign.plan.definition or {}).get("steps", [])
+                    if s.get("request_kind") == "followup"
+                } - {None}
+                event_dateobs = (
+                    campaigns[0].event.dateobs if campaigns[0].event else None
+                )
+                if followup_inst_ids and event_dateobs is not None:
+                    already_linked_fup = sa.select(
+                        CampaignStep.followup_request_id
+                    ).where(CampaignStep.followup_request_id.isnot(None))
+                    event_obj_ids = sa.select(GcnEventObj.obj_id).where(
+                        GcnEventObj.dateobs == event_dateobs
+                    )
+                    matching_fup_alloc_ids = sa.select(Allocation.id).where(
+                        Allocation.instrument_id.in_(followup_inst_ids)
+                    )
+                    event_followups = (
+                        (
+                            await session.scalars(
+                                FollowupRequest.select(actor)
+                                .where(
+                                    FollowupRequest.allocation_id.in_(
+                                        matching_fup_alloc_ids
+                                    ),
+                                    FollowupRequest.obj_id.in_(event_obj_ids),
+                                    FollowupRequest.id.notin_(already_linked_fup),
+                                )
+                                .options(
+                                    selectinload(
+                                        FollowupRequest.allocation
+                                    ).selectinload(Allocation.instrument),
+                                    selectinload(FollowupRequest.requester),
+                                )
+                                .order_by(FollowupRequest.created_at.desc())
+                                .limit(50)
+                            )
+                        )
+                        .unique()
+                        .all()
+                    )
+                    for fup in event_followups:
+                        if classify_followup_status(fup.status) in {
+                            "canceled",
+                            "failed",
+                        }:
+                            continue
+                        inst = fup.allocation.instrument if fup.allocation else None
+                        inst_id = (
+                            fup.allocation.instrument_id if fup.allocation else None
+                        )
+                        if inst_id is None:
+                            continue
+                        adoptable_followups_by_instrument.setdefault(
+                            inst_id, []
+                        ).append(
+                            {
+                                "id": fup.id,
+                                "obj_id": fup.obj_id,
+                                "allocation_id": fup.allocation_id,
+                                "instrument_id": inst_id,
+                                "instrument_name": inst.name if inst else None,
+                                "status": fup.status,
+                                "requester_username": (
+                                    fup.requester.username if fup.requester else None
+                                ),
+                                "created_at": (
+                                    fup.created_at.isoformat()
+                                    if fup.created_at
+                                    else None
+                                ),
+                            }
+                        )
             plan_ids = {campaign.plan_id for campaign in campaigns}
             user_id = UserAccessControl.user_id_from_user_or_token(actor)
             my_subscriptions = {}
@@ -406,6 +616,41 @@ class CampaignHandler(BaseHandler):
                             )
                             for product in campaign.data_products
                         ],
+                        "adoptable_observation_plans": (
+                            [
+                                item
+                                for inst_id in {
+                                    instrument_ids.get(s.get("allocation_id"))
+                                    for s in (campaign.plan.definition or {}).get(
+                                        "steps", []
+                                    )
+                                    if s.get("request_kind", "observation_plan")
+                                    == "observation_plan"
+                                }
+                                if inst_id is not None
+                                for item in adoptable_by_instrument.get(inst_id, [])
+                            ]
+                            if campaign.group_id in admin_groups
+                            else []
+                        ),
+                        "adoptable_followup_requests": (
+                            [
+                                item
+                                for inst_id in {
+                                    instrument_ids.get(s.get("allocation_id"))
+                                    for s in (campaign.plan.definition or {}).get(
+                                        "steps", []
+                                    )
+                                    if s.get("request_kind") == "followup"
+                                }
+                                if inst_id is not None
+                                for item in adoptable_followups_by_instrument.get(
+                                    inst_id, []
+                                )
+                            ]
+                            if campaign.group_id in admin_groups
+                            else []
+                        ),
                         "steps": [
                             {
                                 **step.to_dict(),
@@ -430,6 +675,9 @@ class CampaignHandler(BaseHandler):
                                         "accepted_quality",
                                     )
                                 },
+                                "instrument_id": instrument_ids.get(
+                                    settings.get("allocation_id")
+                                ),
                                 "instrument_name": instrument_names.get(
                                     settings.get("allocation_id")
                                 ),
@@ -587,6 +835,211 @@ class CampaignDecisionHandler(BaseHandler):
                         )
                     step.state = "canceled"
                     step.message = "Rejected by trigger advocate"
+            elif body.action == "adopt_request":
+                if campaign.state not in {"pending", "active"} or campaign.stopped_at:
+                    return self.error(
+                        "Campaign must be pending or active to adopt an existing request",
+                        status=409,
+                    )
+                step = await session.scalar(
+                    sa.select(CampaignStep)
+                    .where(
+                        CampaignStep.campaign_id == campaign.id,
+                        CampaignStep.key == body.step,
+                    )
+                    .options(
+                        selectinload(CampaignStep.request),
+                        selectinload(CampaignStep.followup_request),
+                    )
+                )
+                if step is None or step.key not in step_defs:
+                    return self.error("Campaign step not found", status=404)
+                if (
+                    step.request_id is not None
+                    or step.followup_request_id is not None
+                    or step.state not in {"waiting", "awaiting_approval", "expired"}
+                ):
+                    return self.error(
+                        "Only an unattached waiting, awaiting-approval, or expired step can adopt an existing request",
+                        status=409,
+                    )
+                step_def = step_defs[step.key]
+                step_alloc = await session.scalar(
+                    sa.select(Allocation).where(Allocation.id == step_def.allocation_id)
+                )
+                if step_alloc is None:
+                    return self.error("Step allocation not found", status=404)
+
+                if step_def.request_kind == "observation_plan":
+                    if body.request_id is None:
+                        return self.error(
+                            "request_id is required to adopt an observation plan",
+                            status=400,
+                        )
+                    obs_req = await session.scalar(
+                        ObservationPlanRequest.select(actor)
+                        .where(ObservationPlanRequest.id == body.request_id)
+                        .options(
+                            selectinload(ObservationPlanRequest.allocation),
+                            selectinload(
+                                ObservationPlanRequest.observation_plans
+                            ).selectinload(EventObservationPlan.planned_observations),
+                        )
+                    )
+                    if obs_req is None:
+                        return self.error(
+                            "Observation plan request not found", status=404
+                        )
+                    if obs_req.gcnevent_id != campaign.event_id:
+                        return self.error(
+                            "Observation plan request must belong to the same GCN event",
+                            status=400,
+                        )
+                    if (
+                        obs_req.allocation is None
+                        or obs_req.allocation.instrument_id != step_alloc.instrument_id
+                    ):
+                        return self.error(
+                            "Observation plan request must use the same instrument as the campaign step",
+                            status=400,
+                        )
+                    existing_step_id = await session.scalar(
+                        sa.select(CampaignStep.id).where(
+                            CampaignStep.request_id == obs_req.id
+                        )
+                    )
+                    if existing_step_id is not None:
+                        return self.error(
+                            "Observation plan request is already attached to a campaign step",
+                            status=409,
+                        )
+                    if (
+                        obs_req.status in REMOVED
+                        or obs_req.status == "failed to process"
+                    ):
+                        return self.error(
+                            "Canceled or failed observation plans cannot be adopted",
+                            status=409,
+                        )
+                    step.request_id = obs_req.id
+                    step.request = obs_req
+                    if obs_req.status in SUBMITTED:
+                        step.state = "queued"
+                    elif obs_req.status == "complete":
+                        step.state = "planned"
+                    else:
+                        step.state = "planning"
+                    step.context = {
+                        **(step.context or {}),
+                        "adopted_request": {
+                            "request_id": obs_req.id,
+                            "by_id": user_id,
+                            "at": now.isoformat(),
+                        },
+                    }
+                    step.message = f"Adopted existing observation plan #{obs_req.id} ({obs_req.status})"
+                    await session.run_sync(
+                        lambda sync: _sync_step_execution(sync, step_def, step)
+                    )
+                else:
+                    if body.followup_request_id is None:
+                        return self.error(
+                            "followup_request_id is required to adopt a follow-up request",
+                            status=400,
+                        )
+                    fup_req = await session.scalar(
+                        FollowupRequest.select(actor)
+                        .where(FollowupRequest.id == body.followup_request_id)
+                        .options(selectinload(FollowupRequest.allocation))
+                    )
+                    if fup_req is None:
+                        return self.error("Follow-up request not found", status=404)
+                    if (
+                        fup_req.allocation is None
+                        or fup_req.allocation.instrument_id != step_alloc.instrument_id
+                    ):
+                        return self.error(
+                            "Follow-up request must use the same instrument as the campaign step",
+                            status=400,
+                        )
+                    existing_step_id = await session.scalar(
+                        sa.select(CampaignStep.id).where(
+                            CampaignStep.followup_request_id == fup_req.id
+                        )
+                    )
+                    if existing_step_id is not None:
+                        return self.error(
+                            "Follow-up request is already attached to a campaign step",
+                            status=409,
+                        )
+                    kind = classify_followup_status(fup_req.status)
+                    if kind in {"canceled", "failed"}:
+                        return self.error(
+                            "Canceled or failed follow-up requests cannot be adopted",
+                            status=409,
+                        )
+                    step.followup_request_id = fup_req.id
+                    step.followup_request = fup_req
+                    if kind == "observed":
+                        step.state = "observed"
+                        step.evidence = {
+                            "followup_request_id": fup_req.id,
+                            "status": fup_req.status,
+                            "source": "facility",
+                        }
+                    elif kind == "queued":
+                        step.state = "queued"
+                    else:
+                        step.state = "planned"
+                    assoc = await session.scalar(
+                        sa.select(GcnEventObj).where(
+                            GcnEventObj.dateobs == campaign.event.dateobs,
+                            GcnEventObj.obj_id == fup_req.obj_id,
+                        )
+                    )
+                    counterpart_ctx = {"obj_id": fup_req.obj_id}
+                    if assoc is not None:
+                        counterpart_ctx["association_id"] = assoc.id
+                    step.context = {
+                        **(step.context or {}),
+                        "counterpart": counterpart_ctx,
+                        "adopted_request": {
+                            "followup_request_id": fup_req.id,
+                            "by_id": user_id,
+                            "at": now.isoformat(),
+                        },
+                    }
+                    step.message = f"Adopted existing follow-up request #{fup_req.id} ({fup_req.status})"
+            elif body.action == "detach_request":
+                if campaign.state not in {"pending", "active"} or campaign.stopped_at:
+                    return self.error(
+                        "Campaign must be pending or active to detach an adopted request",
+                        status=409,
+                    )
+                step = await session.scalar(
+                    sa.select(CampaignStep).where(
+                        CampaignStep.campaign_id == campaign.id,
+                        CampaignStep.key == body.step,
+                    )
+                )
+                if step is None or step.key not in step_defs:
+                    return self.error("Campaign step not found", status=404)
+                if not (step.context or {}).get("adopted_request"):
+                    return self.error(
+                        "Only manually adopted requests can be detached from a step",
+                        status=409,
+                    )
+                step.request_id = None
+                step.followup_request_id = None
+                step.state = "waiting"
+                step.evidence = None
+                step.quality_state = None
+                step.quality_report = None
+                next_context = dict(step.context or {})
+                next_context.pop("adopted_request", None)
+                next_context.pop("counterpart", None)
+                step.context = next_context or None
+                step.message = "Detached adopted request"
             elif body.action == "record_quality":
                 if body.quality_status is None:
                     return self.error("quality_status is required")

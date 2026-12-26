@@ -154,11 +154,21 @@ def aggregate_quality_status(statuses):
     return "pass"
 
 
+def _parse_naive_iso(value):
+    if not value:
+        return None
+    dt = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+    return dt.replace(tzinfo=None) if dt.tzinfo is not None else dt
+
+
 def observation_evidence(
     session, request, observation_ids=None, min_observed_fraction=None
 ):
-    start = datetime.fromisoformat(request.payload["start_date"])
-    end = datetime.fromisoformat(request.payload["end_date"])
+    payload = request.payload or {}
+    start = _parse_naive_iso(payload.get("start_date"))
+    end = _parse_naive_iso(payload.get("end_date"))
+    if start is None or end is None:
+        return []
     planned = {
         (exposure.field_id, exposure.filt)
         for plan in request.observation_plans
@@ -177,11 +187,13 @@ def observation_evidence(
     if observation_ids is not None:
         query = query.where(ExecutedObservation.observation_id.in_(observation_ids))
     else:
-        queue = request.payload["queue_name"]
-        named = query.where(
-            ExecutedObservation.target_name.in_([queue, f"ToO_{queue}"])
+        queue = payload.get("queue_name")
+        named = (
+            query.where(ExecutedObservation.target_name.in_([queue, f"ToO_{queue}"]))
+            if queue
+            else None
         )
-        if session.scalar(named.limit(1)) is not None:
+        if named is not None and session.scalar(named.limit(1)) is not None:
             query = named
             if min_observed_fraction is not None:
                 covered = session.execute(
@@ -659,7 +671,7 @@ def advance_campaign(session, campaign, now):
             else None
         )
         withdrawn = False
-        if counterpart:
+        if counterpart and counterpart.get("association_id") is not None:
             match = session.get(GcnEventObj, counterpart["association_id"])
             allowed = (
                 {"confirmed"}

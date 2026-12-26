@@ -43,6 +43,28 @@ export interface CampaignDataProduct {
   meta: Record<string, unknown> | null;
 }
 
+export interface AdoptableObservationPlan {
+  id: number;
+  allocation_id: number;
+  instrument_id: number;
+  instrument_name: string | null;
+  status: string;
+  queue_name: string | null;
+  requester_username?: string | null;
+  created_at: string | null;
+}
+
+export interface AdoptableFollowupRequest {
+  id: number;
+  obj_id: string;
+  allocation_id: number;
+  instrument_id: number;
+  instrument_name: string | null;
+  status: string;
+  requester_username?: string | null;
+  created_at: string | null;
+}
+
 export interface Campaign {
   id: number;
   plan_id: number;
@@ -56,6 +78,8 @@ export interface Campaign {
   public_event_url: string | null;
   my_notification_subscription?: NotificationOutcome | null;
   data_products: CampaignDataProduct[];
+  adoptable_observation_plans?: AdoptableObservationPlan[];
+  adoptable_followup_requests?: AdoptableFollowupRequest[];
   state: string;
   stopped_at: string | null;
   stop_reason: string | null;
@@ -65,6 +89,7 @@ export interface Campaign {
     phase: string;
     request_kind: "observation_plan" | "followup";
     allocation_id: number;
+    instrument_id?: number | null;
     instrument_name?: string | null;
     start_minute: number;
     end_minute: number;
@@ -79,6 +104,12 @@ export interface Campaign {
     context: {
       counterpart?: { obj_id: string };
       send_requested?: { by_id: number; at: string };
+      adopted_request?: {
+        request_id?: number;
+        followup_request_id?: number;
+        by_id: number;
+        at: string;
+      };
     } | null;
     start_after: string | null;
     fallback_for: string | null;
@@ -100,6 +131,8 @@ export type CampaignDecisionAction =
   | "approve_step"
   | "reject_step"
   | "send_step"
+  | "adopt_request"
+  | "detach_request"
   | "record_quality"
   | "publish"
   | "unpublish";
@@ -107,6 +140,7 @@ export type CampaignDecisionAction =
 export const {
   useGetCampaignsQuery,
   useDecideCampaignMutation,
+  useCreateCampaignPlanFromDefaultMutation,
   useGetCampaignPlanSubscriptionsQuery,
   useUpdateCampaignPlanSubscriptionMutation,
   useDeleteCampaignPlanSubscriptionMutation,
@@ -132,20 +166,55 @@ export const {
         campaignId: number;
         action: CampaignDecisionAction;
         step?: string;
+        request_id?: number;
+        followup_request_id?: number;
         outcome?: "observed" | "failed";
         quality_status?: QualityStatus;
       }
     >({
-      query: ({ campaignId, action, step, outcome, quality_status }) => ({
+      query: ({
+        campaignId,
+        action,
+        step,
+        request_id,
+        followup_request_id,
+        outcome,
+        quality_status,
+      }) => ({
         url: `api/campaigns/${campaignId}/decision`,
         method: "POST",
         body: {
           action,
           ...(step ? { step } : {}),
+          ...(request_id != null ? { request_id } : {}),
+          ...(followup_request_id != null ? { followup_request_id } : {}),
           ...(outcome ? { outcome } : {}),
           ...(quality_status ? { quality_status } : {}),
         },
       }),
+      invalidatesTags: ["CampaignPlanSubscription"],
+    }),
+    createCampaignPlanFromDefault: build.mutation<
+      { id: number; plan_key: string; version: number; mode: string },
+      {
+        groupId: number;
+        default_observation_plan_id: number;
+        plan_key?: string;
+        trigger_type?: "gw" | "neutrino";
+        mode?: "production" | "rehearsal";
+        dry_run?: boolean;
+        phase?: string;
+        start_minute?: number;
+        end_minute?: number;
+        auto_send?: boolean;
+      }
+    >({
+      query: ({ groupId, ...body }) => ({
+        url: `api/campaign_plans/${groupId}/from_default`,
+        method: "POST",
+        body,
+      }),
+      invalidatesTags: ["CampaignPlanSubscription"],
     }),
     updateCampaignPlanSubscription: build.mutation<
       { plan_id: number; notify_on: NotificationOutcome },
