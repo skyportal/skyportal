@@ -17,6 +17,7 @@ import StyledDataGridBase, {
   DataGridToolbar,
   FULL_PAGE_HEIGHT_WITH_TABS,
 } from "../StyledDataGrid";
+import CancelTNSReport from "./CancelTNSReport";
 import SharingServicesDialog from "./SharingServicesForm";
 import { emptyCell, renderStatus } from "./SharingServiceSubmissionsPage";
 import { useGetTNSClassificationsQuery } from "../../ducks/sharingServices";
@@ -227,7 +228,13 @@ const TNSClassificationsPage = () => {
           >
             Report
           </Button>
-        ) : null,
+        ) : (
+          <CancelTNSReport
+            submissionId={row.submission_id}
+            objId={row.obj_id}
+            sendAfter={row.tns_send_after}
+          />
+        ),
     },
   ];
 

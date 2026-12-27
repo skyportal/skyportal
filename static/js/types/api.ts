@@ -26906,7 +26906,39 @@ export interface paths {
         };
         put?: never;
         post?: never;
-        delete?: never;
+        /**
+         * Cancel an automatic TNS report
+         * @description Cancel an automatic TNS report that is still waiting for its group's delay.
+         */
+        delete: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    sharing_service_submission_id: number;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Success"];
+                    };
+                };
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
         options?: never;
         head?: never;
         patch?: never;
@@ -61360,6 +61392,11 @@ export interface components {
              * @default null
              */
             tns_send_after: string | null;
+            /**
+             * Submission Id
+             * @default null
+             */
+            submission_id: number | null;
         };
         /**
          * TNSClassificationReportResponse
