@@ -141,6 +141,68 @@ def test_event_graceid_extraction():
     )
 
 
+def test_query_broker_skymap_normalizes_percentage_and_forwards_graceid(monkeypatch):
+    import skyportal.handlers.api.broker as broker_handler
+
+    captured = []
+
+    class _FakeBrokerCls:
+        @staticmethod
+        def query_skymap(broker, session, localization, **kwargs):
+            captured.append((localization, kwargs))
+            return [{"objectId": "ZTF26abc"}]
+
+    dateobs = datetime(2026, 12, 26, 12, 0, 0)
+    event = SimpleNamespace(
+        dateobs=dateobs, aliases=["IGWN#S261226a"], trigger_id="S261226a"
+    )
+    loc = SimpleNamespace(dateobs=dateobs, localization_name="bayestar.fits")
+    broker = SimpleNamespace(id=5, name="Fink", broker_class=_FakeBrokerCls)
+
+    class _Session:
+        def __init__(self):
+            self._calls = 0
+
+        def scalar(self, stmt):
+            self._calls += 1
+            return event if self._calls == 1 else loc
+
+    monkeypatch.setattr(broker_handler, "alert_permissions", lambda a, s: {"LSST": [1]})
+    monkeypatch.setattr(broker_handler, "own_upstream_token", lambda s, b, u: {})
+
+    class _FakeSelect:
+        def where(self, *args, **kwargs):
+            return self
+
+        def order_by(self, *args, **kwargs):
+            return self
+
+    monkeypatch.setattr(
+        broker_handler.GcnEvent, "select", classmethod(lambda cls, a: _FakeSelect())
+    )
+    monkeypatch.setattr(
+        broker_handler.Localization,
+        "select",
+        classmethod(lambda cls, a, options=None: _FakeSelect()),
+    )
+
+    rows = broker_handler.query_broker_skymap(
+        broker,
+        _Session(),
+        SimpleNamespace(),
+        1,
+        {"dateobs": "2026-12-26T12:00:00", "credible_level": 90, "survey": "LSST"},
+    )
+    assert rows == [{"objectId": "ZTF26abc"}]
+    called_loc, kwargs = captured[0]
+    assert called_loc is loc
+    assert kwargs["credible_level"] == 0.9
+    assert kwargs["graceid"] == "S261226a"
+    assert kwargs["survey"] == "LSST"
+    assert kwargs["permissions"] == {"LSST": [1]}
+    assert kwargs["event_jd"] == float(Time(dateobs).jd)
+
+
 def test_wide_localization_still_respects_skip_radius_for_query_skymap(monkeypatch):
     """A configured skip_radius_deg skips wide maps even for query_skymap brokers."""
     called = False

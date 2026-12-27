@@ -1191,6 +1191,60 @@ class BOOMBROKER(BrokerAPI):
         )
 
     @staticmethod
+    def query_skymap(broker, session, localization, **kwargs):
+        """Search BOOM alerts inside a localization's credible-region MOC."""
+        from astropy.time import Time
+
+        from ..utils.crossmatch import localization_moc, moc_ascii
+
+        credible_level = float(kwargs.get("credible_level", 0.9))
+        if not (0.0 < credible_level <= 1.0):
+            raise ValueError("credible_level must be in (0, 1].")
+
+        moc = localization_moc(localization, credible_level=credible_level * 100.0)
+        if moc is None:
+            return []
+
+        jd_start = kwargs.get("jd_start")
+        jd_end = kwargs.get("jd_end")
+        if jd_start is None or jd_end is None:
+            event_jd = kwargs.get("event_jd")
+            if event_jd is None:
+                dateobs = getattr(localization, "dateobs", None)
+                if dateobs is None:
+                    raise ValueError(
+                        "Provide jd_start and jd_end, or a localization with dateobs."
+                    )
+                event_jd = float(Time(dateobs).jd)
+            jd_start = (
+                float(jd_start)
+                if jd_start is not None
+                else float(event_jd) - float(kwargs.get("n_day_before", 1.0))
+            )
+            jd_end = (
+                float(jd_end)
+                if jd_end is not None
+                else float(event_jd) + float(kwargs.get("n_day_after", 6.0))
+            )
+        if float(jd_end) <= float(jd_start):
+            return []
+
+        result = BOOMBROKER.test_filter(
+            broker,
+            session,
+            pipeline=[],
+            moc_ascii=moc_ascii(moc),
+            survey=kwargs.get("survey"),
+            permissions=kwargs.get("permissions"),
+            start_jd=float(jd_start),
+            end_jd=float(jd_end),
+            sort_by="candidate.jd",
+            sort_order="Descending",
+            limit=int(kwargs.get("limit") or 100),
+        )
+        return result.get("results", []) if isinstance(result, dict) else (result or [])
+
+    @staticmethod
     def get_alert(broker, alert_id, session, **kwargs):
         # Full object: brightest alert joined with its aux history.
         survey = _survey(kwargs, alert_id)

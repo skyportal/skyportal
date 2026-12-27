@@ -2610,11 +2610,11 @@ def test_fink_implements_query_skymap():
     from skyportal.broker_apis.babamul import BABAMULBROKER
     from skyportal.broker_apis.interface import BrokerAPI
 
+    assert BOOMBROKER.implements()["query_skymap"] is True
     assert FINKBROKER.implements()["query_skymap"] is True
     assert BABAMULBROKER.implements()["query_skymap"] is True
     assert ANTARESBROKER.implements()["query_skymap"] is True
     assert BrokerAPI.implements()["query_skymap"] is False
-    assert BOOMBROKER.implements()["query_skymap"] is False
 
 
 def test_fink_query_skymap_ztf_and_lsst(monkeypatch):
@@ -3051,3 +3051,54 @@ def test_antares_query_alerts_converts_radius_units(monkeypatch):
     assert (
         seen[0]["query"]["bool"]["filter"]["sky_distance"]["distance"] == "0.5 degree"
     )
+
+
+def test_boom_query_skymap_calls_test_filter_with_moc(monkeypatch):
+    import skyportal.broker_apis.boom as boom_mod
+
+    captured = []
+
+    def fake_test_filter(broker, session, **kwargs):
+        captured.append(kwargs)
+        return {
+            "results": [
+                {
+                    "objectId": "ZTF26ddddddd",
+                    "candid": 777001,
+                    "candidate": {"ra": 10.0, "dec": -5.0, "jd": 2461401.5},
+                }
+            ]
+        }
+
+    monkeypatch.setattr(
+        boom_mod.BOOMBROKER, "test_filter", staticmethod(fake_test_filter)
+    )
+    loc = type(
+        "_Loc",
+        (),
+        {
+            "uniq": [16, 17, 18, 19],
+            "probdensity": [0.7, 0.2, 0.05, 0.05],
+            "dateobs": "2026-12-26T12:00:00",
+        },
+    )()
+
+    alerts = BOOMBROKER.query_skymap(
+        _MockBroker({"survey": "ZTF"}),
+        None,
+        loc,
+        credible_level=0.9,
+        jd_start=2461400.5,
+        jd_end=2461405.5,
+        survey="LSST",
+        permissions={"LSST": [1]},
+    )
+    assert len(alerts) == 1
+    assert alerts[0]["objectId"] == "ZTF26ddddddd"
+    assert len(captured) == 1
+    assert captured[0]["pipeline"] == []
+    assert captured[0]["moc_ascii"]
+    assert captured[0]["survey"] == "LSST"
+    assert captured[0]["permissions"] == {"LSST": [1]}
+    assert captured[0]["start_jd"] == 2461400.5
+    assert captured[0]["end_jd"] == 2461405.5

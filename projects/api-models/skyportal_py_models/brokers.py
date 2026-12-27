@@ -599,6 +599,29 @@ class BrokerAlertsGetQuery(BaseModel):
     jd_start: float | None = Field(default=None, description="Earliest alert JD.")
     jd_end: float | None = Field(default=None, description="Latest alert JD.")
     survey: str | None = Field(default=None, description="Survey to query.")
+    dateobs: str | None = Field(
+        default=None,
+        description=(
+            "GCN event dateobs whose localization skymap bounds the search "
+            "(for brokers supporting query_skymap)."
+        ),
+    )
+    localization_name: str | None = Field(
+        default=None,
+        description=(
+            "Specific localization name for `dateobs`; defaults to the newest "
+            "localization."
+        ),
+    )
+    credible_level: float | None = Field(
+        default=None,
+        gt=0,
+        le=100,
+        description=(
+            "Credible region for skymap search: fraction in (0, 1] or "
+            "percentage in (1, 100] (default 0.9)."
+        ),
+    )
 
     @model_validator(mode="after")
     def _check_radius(self):
