@@ -2582,3 +2582,222 @@ def test_transient_photometry_keeps_the_point_origin():
     }
     phots = asyncio.run(transient_photometry({"ZTF1": group}, _Session()))
     assert [p.origin for p in phots] == ["None", "fp"]
+
+
+def _decode_bayestar_b64(encoded):
+    import base64
+    import gzip
+    import io
+
+    from astropy.io import fits
+
+    raw = gzip.decompress(base64.b64decode(encoded))
+    with fits.open(io.BytesIO(raw), mode="readonly") as hdul:
+        return hdul[1].data["PROB"].copy(), dict(hdul[1].header)
+
+
+def _mock_localization(nside=512, dateobs="2026-12-26T12:00:00"):
+    import healpy as hp
+    import numpy as np
+
+    npix = hp.nside2npix(nside)
+    prob = np.zeros(npix, dtype=np.float64)
+    prob[:10] = 0.1
+    return type("_Loc", (), {"flat_2d": prob, "dateobs": dateobs})()
+
+
+def test_fink_implements_query_skymap():
+    from skyportal.broker_apis.interface import BrokerAPI
+
+    assert FINKBROKER.implements()["query_skymap"] is True
+    assert BrokerAPI.implements()["query_skymap"] is False
+    assert BOOMBROKER.implements()["query_skymap"] is False
+
+
+def test_fink_query_skymap_ztf_and_lsst(monkeypatch):
+    import healpy as hp
+
+    import skyportal.broker_apis.fink as fink_mod
+
+    calls = []
+
+    def fake_post(broker, path, payload, kwargs=None):
+        calls.append((_fink_survey(broker, kwargs), path, payload))
+        if _fink_survey(broker, kwargs) == "LSST":
+            return [
+                {
+                    "r:diaObjectId": 171396288913342552,
+                    "r:diaSourceId": 999001,
+                    "r:ra": 61.7,
+                    "r:dec": -48.4,
+                    "r:band": "i",
+                    "r:midpointMjdTai": 61401.1,
+                    "r:psfFlux": 1285.3,
+                    "r:psfFluxErr": 217.5,
+                },
+                {
+                    "r:diaObjectId": 171396288913342553,
+                    "r:diaSourceId": 999002,
+                    "r:ra": 61.8,
+                    "r:dec": -48.5,
+                    "r:band": "r",
+                    "r:midpointMjdTai": 61420.0,  # outside [jd_start, jd_end]
+                    "r:psfFlux": 500.0,
+                    "r:psfFluxErr": 50.0,
+                },
+            ]
+        return [
+            {
+                "i:objectId": "ZTF26aaaaaaa",
+                "i:candid": 123456789,
+                "i:ra": 189.8,
+                "i:dec": 54.6,
+                "i:fid": 2,
+                "i:jd": 2461401.6,
+                "i:magpsf": 19.5,
+                "i:sigmapsf": 0.12,
+            }
+        ]
+
+    monkeypatch.setattr(fink_mod, "_fink_post", fake_post)
+    loc = _mock_localization(nside=512)
+
+    # ZTF: downgraded to nside=128 and keeps candid
+    ztf_broker = _MockBroker({"survey": "ZTF"})
+    ztf_alerts = FINKBROKER.query_skymap(
+        ztf_broker,
+        None,
+        loc,
+        credible_level=0.9,
+        jd_start=2461400.5,
+        jd_end=2461403.5,
+        event_jd=2461401.0,
+    )
+    assert len(ztf_alerts) == 1
+    assert ztf_alerts[0]["objectId"] == "ZTF26aaaaaaa"
+    assert ztf_alerts[0]["candidate"]["candid"] == 123456789
+    assert ztf_alerts[0]["candidate"]["band"] == "r"
+
+    # LSST: keeps nside=512 and trims alerts outside jd_start/jd_end
+    lsst_broker = _MockBroker({"survey": "LSST"})
+    lsst_alerts = FINKBROKER.query_skymap(
+        lsst_broker,
+        None,
+        loc,
+        credible_level=0.9,
+        jd_start=2461400.5,
+        jd_end=2461403.5,
+        event_jd=2461401.0,
+    )
+    assert len(lsst_alerts) == 1
+    assert lsst_alerts[0]["objectId"] == "171396288913342552"
+    assert lsst_alerts[0]["candidate"]["candid"] == 999001
+    assert lsst_alerts[0]["candidate"]["band"] == "i"
+
+    assert [c[0] for c in calls] == ["ZTF", "LSST"]
+    assert all(c[1] == "api/v1/skymap" for c in calls)
+
+    ztf_prob, ztf_hdr = _decode_bayestar_b64(calls[0][2]["bayestar"])
+    lsst_prob, lsst_hdr = _decode_bayestar_b64(calls[1][2]["bayestar"])
+    assert hp.npix2nside(len(ztf_prob)) == 128
+    assert hp.npix2nside(len(lsst_prob)) == 512
+    assert ztf_hdr["ORDERING"] == "RING"
+    assert lsst_hdr["ORDERING"] == "RING"
+    assert ztf_prob.sum() == pytest.approx(1.0, abs=1e-5)
+    assert lsst_prob.sum() == pytest.approx(1.0, abs=1e-5)
+    assert calls[0][2]["credible_level"] == 0.9
+    assert calls[0][2]["output-format"] == "json"
+
+
+def test_fink_query_skymap_chunks_wide_windows_and_deduplicates(monkeypatch):
+    import skyportal.broker_apis.fink as fink_mod
+
+    payloads = []
+
+    def fake_post(broker, path, payload, kwargs=None):
+        payloads.append(payload)
+        return [
+            {
+                "r:diaObjectId": 42,
+                "r:diaSourceId": 1001,
+                "r:ra": 10.0,
+                "r:dec": -20.0,
+                "r:band": "g",
+                "r:midpointMjdTai": 61405.0,
+                "r:psfFlux": 1000.0,
+                "r:psfFluxErr": 100.0,
+            }
+        ]
+
+    monkeypatch.setattr(fink_mod, "_fink_post", fake_post)
+    loc = _mock_localization(nside=64)
+    broker = _MockBroker({"survey": "LSST"})
+
+    alerts = FINKBROKER.query_skymap(
+        broker,
+        None,
+        loc,
+        credible_level=0.5,
+        jd_start=2461400.5,
+        jd_end=2461430.5,  # 30 days -> 3 chunks (14 + 14 + 2)
+    )
+    assert len(payloads) == 3
+    assert [p["n_day_after"] for p in payloads] == [14.0, 14.0, 2.0]
+    assert all(p["n_day_before"] == 0.0 for p in payloads)
+    assert len(alerts) == 1
+    assert len(alerts[0]["prv_candidates"]) == 1
+
+
+def test_fink_query_skymap_validation_and_empty_map(monkeypatch):
+    import numpy as np
+
+    import skyportal.broker_apis.fink as fink_mod
+
+    called = False
+
+    def fail_post(*args, **kwargs):
+        nonlocal called
+        called = True
+        return []
+
+    monkeypatch.setattr(fink_mod, "_fink_post", fail_post)
+    broker = _MockBroker({"survey": "LSST"})
+    loc = _mock_localization(nside=64)
+
+    with pytest.raises(ValueError, match="credible_level"):
+        FINKBROKER.query_skymap(broker, None, loc, credible_level=0.0)
+    with pytest.raises(ValueError, match="credible_level"):
+        FINKBROKER.query_skymap(broker, None, loc, credible_level=1.5)
+
+    empty_loc = type("_Loc", (), {"flat_2d": np.zeros(12), "dateobs": "2026-12-26"})()
+    assert FINKBROKER.query_skymap(broker, None, empty_loc, credible_level=0.9) == []
+    assert (
+        FINKBROKER.query_skymap(
+            broker, None, loc, credible_level=0.9, jd_start=100.0, jd_end=100.0
+        )
+        == []
+    )
+    assert not called
+
+
+def test_fink_query_alerts_converts_radius_units(monkeypatch):
+    import skyportal.broker_apis.fink as fink_mod
+
+    payloads = []
+
+    def fake_post(broker, path, payload, kwargs=None):
+        payloads.append((path, payload))
+        return []
+
+    monkeypatch.setattr(fink_mod, "_fink_post", fake_post)
+    broker = _MockBroker({"survey": "LSST"})
+
+    FINKBROKER.query_alerts(
+        broker, None, ra=10.0, dec=-5.0, radius=0.5, radius_units="deg"
+    )
+    FINKBROKER.query_alerts(
+        broker, None, ra=10.0, dec=-5.0, radius=2.0, radius_units="arcmin"
+    )
+    FINKBROKER.query_alerts(broker, None, ra=10.0, dec=-5.0, radius=15)
+
+    assert [p[1]["radius"] for p in payloads] == ["1800.0", "120.0", "15.0"]

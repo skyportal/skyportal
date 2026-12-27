@@ -19,6 +19,7 @@ class _Base:
     _methods = (
         "query_alerts",
         "query_alerts_batch",
+        "query_skymap",
         "get_alert",
         "get_hosts",
         "get_cutouts",

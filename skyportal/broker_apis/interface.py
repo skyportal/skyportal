@@ -159,6 +159,32 @@ class BrokerAPI(_Base):
         raise NotImplementedError
 
     @staticmethod
+    def query_skymap(broker, session, localization, **kwargs):
+        """Search alerts inside a GCN localization skymap.
+
+        Parameters
+        ----------
+        broker: skyportal.models.Broker
+            The configured broker instance.
+        session: sqlalchemy.orm.Session
+            A database session.
+        localization: skyportal.models.Localization
+            The loaded localization whose probability map defines the search
+            region.
+        kwargs: dict
+            ``credible_level`` (float in ``(0, 1]``, default ``0.9``),
+            ``jd_start`` / ``jd_end``, ``event_jd``, ``survey``, and
+            ``permissions``, as for ``query_alerts``.
+
+        Returns
+        -------
+        list
+            A list of alert records in the standard ``{objectId, candidate,
+            prv_candidates}`` shape.
+        """
+        raise NotImplementedError
+
+    @staticmethod
     def get_alert(broker, alert_id, session, **kwargs):
         """Return one object (``alert_id`` = objectId), with its detection
         history if available."""
