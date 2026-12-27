@@ -236,6 +236,13 @@ export const sharingServicesApi = skyportalApi.injectEndpoints({
       }),
       invalidatesTags: ["SharingServiceSubmission"],
     }),
+    cancelSharingServiceSubmission: build.mutation<unknown, number>({
+      query: (id) => ({
+        url: `api/sharing_service/submission/${id}`,
+        method: "DELETE",
+      }),
+      invalidatesTags: ["SharingServiceSubmission"],
+    }),
   }),
 });
 
@@ -267,4 +274,5 @@ export const {
   useDeleteSharingServiceCoauthorMutation,
   useReorderSharingServiceCoauthorsMutation,
   useAddSharingServiceSubmissionMutation,
+  useCancelSharingServiceSubmissionMutation,
 } = sharingServicesApi;
