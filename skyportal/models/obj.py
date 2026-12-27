@@ -19,6 +19,7 @@ from astropy.io.votable import parse as votable_parse
 from astropy.table import unique as table_unique
 from astroquery.mast import Observations
 from dustmaps.config import config
+from PIL import Image, UnidentifiedImageError
 from sqlalchemy import event
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import relationship
@@ -549,7 +550,14 @@ class Obj(Base, conesearch_alchemy.Point):
         # HST and Chandra are pointed (not all-sky); only add a thumbnail when
         # the position actually has coverage (url is not None).
         for t, url in zip(types, urls):
-            if t == "ps1" or url is not None:
+            if t == "ps1":
+                # CDS colors can be muted enough to pass for grayscale.
+                session.add(
+                    Thumbnail(
+                        obj_id=self.id, public_url=url, type=t, is_grayscale=False
+                    )
+                )
+            elif url is not None:
                 session.add(Thumbnail(obj_id=self.id, public_url=url, type=t))
         await session.commit()
 
@@ -586,19 +594,14 @@ class Obj(Base, conesearch_alchemy.Point):
 
     @property
     def panstarrs_url(self):
-        """Construct URL for public PanSTARRS-1 (PS1) cutout.
+        """URL of a public PanSTARRS-1 (PS1) color cutout.
 
-        The cutout service doesn't allow directly querying for an image; the
-        best we can do is request a page that contains a link to the image we
-        want (in this case a combination of the g/r/i filters).
-
-        If this page does not return without PS1_CUTOUT_TIMEOUT seconds then
-        we assume that the image is not available and return None.
+        CDS serves the image from the position alone. When it does not answer or
+        has no image there, the STScI cutout page is searched for a link to one.
 
         Test environments can set `app.ps1_cutout_url` to an empty string,
-        which skips the external HTTP call and falls straight back to the
-        placeholder image — the live STScI cutout service is slow enough from
-        some CI runners to hang the thumbnail queue past test timeouts.
+        which skips the external HTTP calls and falls straight back to the
+        placeholder image.
         """
         cutout_url = "/static/images/currently_unavailable.png"
         ps1_cutout_base = cfg.get(
@@ -606,7 +609,25 @@ class Obj(Base, conesearch_alchemy.Point):
         )
         if not ps1_cutout_base:
             return cutout_url
+        if self.dec < -32:
+            return "/static/images/outside_survey.png"
         # 0.25 arcsec/pixel * 240 pixels = 60 arcsec FOV.
+        cds_url = (
+            "https://alasky.cds.unistra.fr/hips-image-services/hips2fits"
+            "?hips=CDS%2FP%2FPanSTARRS%2FDR1%2Fcolor-z-zg-g"
+            f"&ra={self.ra}&dec={self.dec}&fov={60 / 3600:.6f}"
+            "&width=240&height=240&projection=TAN&format=jpg"
+        )
+        try:
+            response = requests.get(cds_url, timeout=10)
+            response.raise_for_status()
+            image = Image.open(io.BytesIO(response.content)).convert("L")
+            darkest, brightest = image.getextrema()
+            if darkest != brightest:
+                return cds_url
+        except (requests.exceptions.RequestException, UnidentifiedImageError) as e:
+            log(f"Error getting CDS PS1 thumbnail for {self.id}: {e}")
+
         ps_query_url = (
             f"{ps1_cutout_base}"
             f"?pos={self.ra}+{self.dec}&filter=color&filter=g"
