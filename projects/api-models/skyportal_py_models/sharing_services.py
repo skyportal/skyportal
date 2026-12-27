@@ -616,6 +616,7 @@ class TNSClassificationNotReportedResponse(BaseModel):
     ]
     reason: str
     tns_send_after: datetime | None = None
+    submission_id: int | None = None
 
 
 class TNSClassificationsResponse(BaseModel):

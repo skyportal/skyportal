@@ -464,3 +464,57 @@ class SharingServiceSubmissionHandler(BaseHandler):
                         "totalMatches": total_matches,
                     }
                 )
+
+    @auth_or_token
+    async def delete(self, sharing_service_submission_id: int):
+        """
+        ---
+        summary: Cancel an automatic TNS report
+        description: Cancel an automatic TNS report that is still waiting for its group's delay.
+        tags:
+          - sharing service submission
+        responses:
+          200:
+            content:
+              application/json:
+                schema: Success
+          400:
+            content:
+              application/json:
+                schema: Error
+        """
+        async with self.AsyncSession() as session:
+            submission = await session.scalar(
+                SharingServiceSubmission.select(
+                    session.user_or_token, mode="delete"
+                ).where(
+                    SharingServiceSubmission.id == int(sharing_service_submission_id)
+                )
+            )
+            if submission is None:
+                return self.error(
+                    f"No submission with ID {sharing_service_submission_id}, or you are not authorized to cancel it"
+                )
+            sharing_service_id = submission.sharing_service_id
+            canceled = await session.execute(
+                sa.update(SharingServiceSubmission)
+                .where(
+                    SharingServiceSubmission.id == submission.id,
+                    SharingServiceSubmission.tns_status == "pending",
+                    SharingServiceSubmission.tns_send_after > utcnow_naive(),
+                )
+                .values(
+                    tns_status=f"Error: canceled by {self.associated_user_object.username}"
+                )
+            )
+            if not canceled.rowcount:
+                return self.error(
+                    "Only a TNS report still waiting to be sent can be canceled"
+                )
+            await session.commit()
+
+            self.push_all(
+                action="skyportal/REFRESH_SHARING_SERVICE_SUBMISSIONS",
+                payload={"sharing_service_id": sharing_service_id},
+            )
+            return self.success()
