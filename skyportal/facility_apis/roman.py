@@ -209,11 +209,6 @@ class ROMANAPI(FollowUpAPI):
 
     form_json_schema_forced_photometry = {
         "type": "object",
-        "description": (
-            "Subtracts earlier Roman images of this position from later ones and "
-            "measures the flux that is left. A filter needs an image before the start "
-            "date, taken without light from the transient."
-        ),
         "properties": {
             "start_date": {
                 "type": "string",
