@@ -25,6 +25,7 @@ from ....utils.data_access import (
     process_stream_ids_async,
     validate_photometry_options,
 )
+from ....utils.naive_datetime import utcnow_naive
 from ....utils.parse import get_page_and_n_per_page, is_null
 from ....utils.tns import tns_classification_id
 from ...base import BaseHandler
@@ -216,6 +217,20 @@ class SharingServiceSubmissionHandler(BaseHandler):
             )
 
             if publish_to_tns:
+                # "Error" keeps the replaced report from counting as sent.
+                await session.execute(
+                    sa.update(SharingServiceSubmission)
+                    .where(
+                        SharingServiceSubmission.obj_id == obj.id,
+                        SharingServiceSubmission.sharing_service_id
+                        == sharing_service_id,
+                        SharingServiceSubmission.tns_report_type == tns_report_type,
+                        SharingServiceSubmission.auto_submission.is_(True),
+                        SharingServiceSubmission.tns_status == "pending",
+                        SharingServiceSubmission.tns_send_after > utcnow_naive(),
+                    )
+                    .values(tns_status="Error: replaced by a manual submission")
+                )
                 existing_submission_request = (
                     await is_existing_submission_request_async(
                         session,
