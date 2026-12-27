@@ -609,8 +609,8 @@ def validate_submission_requests():
         time.sleep(5)
         try:
             with DBSession() as session:
-                # Reprocess TNS submissions with status 504. Reset to pending if older than 5 min
-                # Confirm if reported. Label them appropriately if a newer one succeeded (same object/service)
+                # Retry submissions TNS did not answer, every 5 min for a day
+                # Confirm if reported. Label them appropriately if there is a newer one (same object/service)
                 try:
                     # Guardrail so a stuck query can't wedge a backend.
                     session.execute(
@@ -618,19 +618,32 @@ def validate_submission_requests():
                     )
                     failed_submission_requests = session.scalars(
                         sa.select(SharingServiceSubmission).where(
-                            SharingServiceSubmission.tns_status.ilike(
-                                "%504 - Gateway Time-out%"
+                            sa.or_(
+                                SharingServiceSubmission.tns_status.ilike(
+                                    "%504 - Gateway Time-out%"
+                                ),
+                                # raised before the report is sent, so a retry cannot duplicate it
+                                SharingServiceSubmission.tns_status.ilike(
+                                    "%Request failed%504 Gateway Time-out%"
+                                ),
+                                SharingServiceSubmission.tns_status.ilike(
+                                    "%Read timed out%"
+                                ),
                             ),
                             SharingServiceSubmission.modified
                             < utcnow_naive() - timedelta(minutes=5),
+                            sa.func.coalesce(
+                                SharingServiceSubmission.tns_send_after,
+                                SharingServiceSubmission.created_at,
+                            )
+                            > utcnow_naive() - timedelta(days=1),
                         )
                     ).all()
                     log(
                         f"Found {len(failed_submission_requests)} failed TNS submission requests to re-set..."
                     )
                     for submission_request in failed_submission_requests:
-                        # If a newer submission for the same object/service is submitted or confirmed
-                        # don't re-set this one but label it appropriately
+                        # Only re-set the newest one, or the same report would be sent twice
                         recent_submission_request = session.scalar(
                             sa.select(SharingServiceSubmission).where(
                                 SharingServiceSubmission.obj_id
@@ -641,18 +654,11 @@ def validate_submission_requests():
                                 > submission_request.created_at,
                                 SharingServiceSubmission.tns_report_type
                                 == submission_request.tns_report_type,
-                                sa.or_(
-                                    SharingServiceSubmission.tns_status.ilike(
-                                        "%submitted%"
-                                    ),
-                                    SharingServiceSubmission.tns_status.ilike(
-                                        "%confirmed%"
-                                    ),
-                                ),
+                                SharingServiceSubmission.publish_to_tns.is_(True),
                             )
                         )
                         if recent_submission_request is not None:
-                            submission_request.tns_status = "Error: TNS was unresponsive at some point during processing, but a more recent submission request (from the same sharing service) reported the object since."
+                            submission_request.tns_status = "Error: TNS was unresponsive at some point during processing, but a more recent submission request (from the same sharing service) replaced it."
                             continue
 
                         # let's check if the object is already on TNS and submitted by this sharing service, in which case we can mark the submission request as confirmed
