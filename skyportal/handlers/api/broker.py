@@ -573,6 +573,8 @@ def query_broker_skymap(broker, session, accessor, user_id, params):
             credible_level /= 100.0
 
     event_jd = float(Time(event.dateobs).jd)
+    params.setdefault("jd_start", min(event_jd, params.get("jd_end", event_jd)) - 1.0)
+    params.setdefault("jd_end", max(event_jd, params["jd_start"]) + 6.0)
     return broker.broker_class.query_skymap(
         broker,
         session,
@@ -610,15 +612,18 @@ class BrokerAlertsHandler(BaseHandler):
         """
         query = self.parse_query(BrokerAlertsGetQuery)
         params: dict[str, Any] = query.model_dump(exclude_none=True)
+        is_skymap = "dateobs" in params
 
         with self.Session() as session:
+            if is_skymap:
+                # A skymap search can outlast pgbouncer's idle_transaction_timeout.
+                session.connection(execution_options={"isolation_level": "AUTOCOMMIT"})
             broker = _get_broker(self, session, broker_id)
             if broker is None:
                 return self.error(f"No broker with id {broker_id}")
             if not broker.active:
                 return self.error(f"Broker {broker.name} is not active")
 
-            is_skymap = "dateobs" in params
             required_cap = "query_skymap" if is_skymap else "query_alerts"
             if not broker.broker_class.implements().get(required_cap):
                 return self.error(
@@ -633,9 +638,9 @@ class BrokerAlertsHandler(BaseHandler):
                     None,
                     lambda: runner(broker, session, accessor, user_id, params),
                 )
-            except NotImplementedError:
+            except NotImplementedError as e:
                 return self.error(
-                    f"Broker {broker.name} does not support '{required_cap}'."
+                    str(e) or f"Broker {broker.name} does not support '{required_cap}'."
                 )
             except Exception as e:
                 return self.error(f"Error querying broker {broker.name}: {e}")

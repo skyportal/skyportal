@@ -1201,6 +1201,11 @@ class BOOMBROKER(BrokerAPI):
         if not (0.0 < credible_level <= 1.0):
             raise ValueError("credible_level must be in (0, 1].")
 
+        survey = _survey(kwargs)
+        # BOOM checks the permissions of a filter test on ZTF alone.
+        if _programids(kwargs, survey) == []:
+            return []
+
         moc = localization_moc(localization, credible_level=credible_level * 100.0)
         if moc is None:
             return []
@@ -1234,7 +1239,7 @@ class BOOMBROKER(BrokerAPI):
             session,
             pipeline=[],
             moc_ascii=moc_ascii(moc),
-            survey=kwargs.get("survey"),
+            survey=survey,
             permissions=kwargs.get("permissions"),
             start_jd=float(jd_start),
             end_jd=float(jd_end),
@@ -1242,7 +1247,8 @@ class BOOMBROKER(BrokerAPI):
             sort_order="Descending",
             limit=int(kwargs.get("limit") or 100),
         )
-        return result.get("results", []) if isinstance(result, dict) else (result or [])
+        results = result.get("results", []) if isinstance(result, dict) else result
+        return [_to_standard(survey, record) for record in results or []]
 
     @staticmethod
     def get_alert(broker, alert_id, session, **kwargs):

@@ -603,7 +603,9 @@ class BrokerAlertsGetQuery(BaseModel):
         default=None,
         description=(
             "GCN event dateobs whose localization skymap bounds the search "
-            "(for brokers supporting query_skymap)."
+            "(for brokers supporting query_skymap), instead of an object or a "
+            "position. Without jd_start and jd_end it covers 1 day before to 6 "
+            "days after the event."
         ),
     )
     localization_name: str | None = Field(
@@ -633,6 +635,15 @@ class BrokerAlertsGetQuery(BaseModel):
             raise ValueError(
                 f"radius must be at most {MAX_ALERT_SEARCH_RADIUS_ARCSEC:g} arcsec."
             )
+        return self
+
+    @model_validator(mode="after")
+    def _check_skymap(self):
+        if self.dateobs is not None and any(
+            value is not None
+            for value in (self.objectId, self.candid, self.designation, self.ra)
+        ):
+            raise ValueError("Give dateobs or an object or position, not both.")
         return self
 
 

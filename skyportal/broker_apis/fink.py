@@ -21,6 +21,8 @@ FINK_REST_URL = {
 FINK_TIMEOUT = 60  # seconds
 FINK_SKYMAP_MAX_SPAN_DAYS = 14.0
 FINK_SKYMAP_NSIDE = {"ZTF": 128, "LSST": 512}
+# Fink scans its map pixel by pixel: a larger region outlasts FINK_TIMEOUT.
+FINK_SKYMAP_MAX_AREA = {"ZTF": 525.0, "LSST": 30.0}  # deg2
 BACKFILL_LIMIT = 1000
 ROUTING_RESCAN_INTERVAL = 60  # seconds
 
@@ -474,16 +476,13 @@ class FINKBROKER(BrokerAPI):
                 radius *= 3600.0
             elif radius_units in ("arcmin", "arcminutes"):
                 radius *= 60.0
-            rows = _fink_post(
-                broker,
-                "api/v1/conesearch",
-                {
-                    "ra": str(ra),
-                    "dec": str(dec),
-                    "radius": str(radius),
-                },
-                kwargs,
-            )
+            payload = {"ra": str(ra), "dec": str(dec), "radius": str(radius)}
+            # Undated, Fink ZTF reads each pixel's oldest alerts up to its limit.
+            if survey == "ZTF" and kwargs.get("jd_start") is not None:
+                payload["startdate"] = str(kwargs["jd_start"])
+                if kwargs.get("jd_end") is not None:
+                    payload["stopdate"] = str(kwargs["jd_end"])
+            rows = _fink_post(broker, "api/v1/conesearch", payload, kwargs)
             alerts = _normalize_fink_rows(rows, survey)
             return _in_jd_window(alerts, kwargs)
         raise ValueError("Provide objectId, or ra+dec.")
@@ -497,6 +496,8 @@ class FINKBROKER(BrokerAPI):
         are queried in contiguous 14-day slices and trimmed locally to the exact
         JD window.
         """
+        import healpy as hp
+        import numpy as np
         from astropy.time import Time
 
         credible_level = float(kwargs.get("credible_level", 0.9))
@@ -507,6 +508,15 @@ class FINKBROKER(BrokerAPI):
         prob = _localization_prob_map(localization, survey)
         if prob is None:
             return []
+        ranked = np.cumsum(np.sort(prob)[::-1], dtype=np.float64)
+        area = np.count_nonzero(ranked <= credible_level) * hp.nside2pixarea(
+            hp.npix2nside(prob.size), degrees=True
+        )
+        if area > FINK_SKYMAP_MAX_AREA[survey]:
+            raise NotImplementedError(
+                f"Fink cannot search {area:.0f} deg2 of {survey}, at most "
+                f"{FINK_SKYMAP_MAX_AREA[survey]:.0f} deg2."
+            )
 
         jd_start = kwargs.get("jd_start")
         jd_end = kwargs.get("jd_end")
@@ -567,6 +577,8 @@ class FINKBROKER(BrokerAPI):
             if chunk_rows:
                 rows.extend(chunk_rows)
 
+        if kwargs.get("is_rock") is False:
+            rows = [r for r in rows if r.get("d:classification") != "Solar System MPC"]
         alerts = _normalize_fink_rows(rows, survey)
         return _in_jd_window(alerts, kwargs)
 

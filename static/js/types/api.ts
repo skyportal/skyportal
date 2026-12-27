@@ -2968,7 +2968,7 @@ export interface paths {
                     jd_end?: number | null;
                     /** @description Survey to query. */
                     survey?: string | null;
-                    /** @description GCN event dateobs whose localization skymap bounds the search (for brokers supporting query_skymap). */
+                    /** @description GCN event dateobs whose localization skymap bounds the search (for brokers supporting query_skymap), instead of an object or a position. Without jd_start and jd_end it covers 1 day before to 6 days after the event. */
                     dateobs?: string | null;
                     /** @description Specific localization name for `dateobs`; defaults to the newest localization. */
                     localization_name?: string | null;

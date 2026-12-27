@@ -888,7 +888,11 @@ async def process_event_filter(
         state.status = "skipped"
         state.last_queried = utcnow_naive()
         return 0
-    if cone is not None and cone[2] > float(conf(config, "max_radius_deg")):
+    max_radius = min(
+        float(conf(config, "max_radius_deg")),
+        filter_.broker.broker_class.max_cone_radius_deg,
+    )
+    if cone is not None and cone[2] > max_radius:
         cone = None
     # A localization no single cone bounds usefully is searched as its own
     # region instead: Mongo brokers (BOOM) take a MOC stage in their pipeline,
@@ -1076,21 +1080,39 @@ async def process_event_filter(
             f"{event.dateobs} using {cuts_source}"
         )
     elif use_skymap:
-        alerts = (
-            broker.broker_class.query_skymap(
-                broker,
-                session,
-                localization,
-                credible_level=min(level / 100.0, 1.0),
-                jd_start=jd_start,
-                jd_end=jd_end,
-                event_jd=event_jd,
-                graceid=_event_graceid(event),
-                survey=survey,
-                permissions=permissions,
+        try:
+            alerts = (
+                broker.broker_class.query_skymap(
+                    broker,
+                    session,
+                    localization,
+                    credible_level=min(level / 100.0, 1.0),
+                    jd_start=jd_start,
+                    jd_end=min(jd_end, float(Time.now().jd)),
+                    event_jd=event_jd,
+                    graceid=_event_graceid(event),
+                    survey=survey,
+                    permissions=permissions,
+                    is_rock=False,
+                )
+                or []
             )
-            or []
-        )
+        except NotImplementedError as e:
+            log(f"{filter_.name} via {broker.name}: skipping {event.dateobs}: {e}")
+            state.status = "skipped"
+            state.last_queried = utcnow_naive()
+            return 0
+        max_alerts = int(conf(config, "max_alerts"))
+        if len(alerts) > max_alerts:
+            log(
+                f"{filter_.name} via {broker.name}: keeping {max_alerts} of "
+                f"{len(alerts)} alerts for {event.dateobs}"
+            )
+            alerts = sorted(
+                alerts,
+                key=lambda alert: alert_jd(alert) or 0.0,
+                reverse=str(conf(config, "sort_order")) != "Ascending",
+            )[:max_alerts]
     else:
         # Fallback for providers with no filter support: an unfiltered positional
         # query. Correct, but noisier -- nothing rejects artifacts or asteroids.

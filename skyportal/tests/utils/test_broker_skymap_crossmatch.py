@@ -75,6 +75,8 @@ def test_wide_localization_dispatches_to_query_skymap(monkeypatch):
     calls = []
 
     class _SkymapBroker:
+        max_cone_radius_deg = float("inf")
+
         @classmethod
         def implements(cls):
             return {"query_alerts": True, "query_skymap": True}
@@ -208,6 +210,8 @@ def test_wide_localization_still_respects_skip_radius_for_query_skymap(monkeypat
     called = False
 
     class _SkymapBroker:
+        max_cone_radius_deg = float("inf")
+
         @classmethod
         def implements(cls):
             return {"query_alerts": True, "query_skymap": True}
@@ -246,6 +250,8 @@ def test_wide_localization_skips_broker_without_moc_or_query_skymap(monkeypatch)
     """Providers without Mongo pipelines or query_skymap are still skipped."""
 
     class _ConeOnlyBroker:
+        max_cone_radius_deg = float("inf")
+
         @classmethod
         def implements(cls):
             return {"query_alerts": True}

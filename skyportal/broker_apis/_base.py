@@ -38,6 +38,8 @@ class _Base:
         "test_connection",
     )
 
+    max_cone_radius_deg = float("inf")
+
     # None hides the credentials tab: the provider has no per-user account.
     user_credential_schema = None
     user_credential_ui_schema = None

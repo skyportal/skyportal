@@ -1,4 +1,5 @@
 import requests
+from pydantic import TypeAdapter
 
 from baselayer.log import make_log
 
@@ -9,19 +10,21 @@ log = make_log("broker/babamul")
 DEFAULT_BASE_URL = "https://babamul.caltech.edu/api/babamul"
 DEFAULT_SURVEY = "ZTF"
 DEFAULT_TIMEOUT = 30  # seconds
+MAX_CONE_RADIUS_ARCSEC = 600.0
 SKYMAP_TIMEOUT = 60  # seconds
 BABAMUL_SKYMAP_MAX_SPAN_DAYS = 7.0
-_SKYMAP_FILTER_KEYS = (
-    "min_magpsf",
-    "max_magpsf",
-    "min_drb",
-    "max_drb",
-    "is_rock",
-    "is_star",
-    "is_near_brightstar",
-    "is_stationary",
-    "limit",
-)
+BABAMUL_SKYMAP_MAX_ALERTS = 10000
+_SKYMAP_FILTER_TYPES = {
+    "min_magpsf": float,
+    "max_magpsf": float,
+    "min_drb": float,
+    "max_drb": float,
+    "is_rock": bool,
+    "is_star": bool,
+    "is_near_brightstar": bool,
+    "is_stationary": bool,
+    "limit": int,
+}
 
 
 def _request(broker, path, params=None):
@@ -69,6 +72,19 @@ def _post(broker, path, payload, timeout=SKYMAP_TIMEOUT):
 
 def _survey(broker, kwargs):
     return kwargs.get("survey") or (broker.altdata or {}).get("survey", DEFAULT_SURVEY)
+
+
+def _in_scope(alerts, survey, kwargs):
+    """Drop the ZTF alerts only the broker's shared token may see."""
+    permissions = kwargs.get("permissions", {})
+    if permissions is None or survey.upper() != "ZTF":
+        return alerts or []
+    programids = {1, *permissions.get("ZTF", [])}
+    return [
+        alert
+        for alert in alerts or []
+        if (alert.get("candidate") or alert).get("programid", 1) in programids
+    ]
 
 
 def _localization_to_skymap_b64(localization):
@@ -158,6 +174,7 @@ class BABAMULBROKER(BrokerAPI):
     """
 
     surveys = ["ZTF", "LSST"]
+    max_cone_radius_deg = MAX_CONE_RADIUS_ARCSEC / 3600.0
 
     form_json_schema_config = {
         "type": "object",
@@ -211,7 +228,12 @@ class BABAMULBROKER(BrokerAPI):
             params["ra"] = kwargs["ra"]
             params["dec"] = kwargs["dec"]
             params["radius_arcsec"] = radius
-        return _request(broker, f"surveys/{survey}/alerts", params=params)
+        if kwargs.get("jd_start") is not None:
+            params["start_jd"] = kwargs["jd_start"]
+        if kwargs.get("jd_end") is not None:
+            params["end_jd"] = kwargs["jd_end"]
+        alerts = _request(broker, f"surveys/{survey}/alerts", params=params)
+        return _in_scope(alerts, survey, kwargs)
 
     @staticmethod
     def query_skymap(broker, session, localization, **kwargs):
@@ -250,7 +272,11 @@ class BABAMULBROKER(BrokerAPI):
             return []
 
         survey = _survey(broker, kwargs).lower()
-        extra = {k: kwargs[k] for k in _SKYMAP_FILTER_KEYS if kwargs.get(k) is not None}
+        extra = {
+            key: TypeAdapter(type_).validate_python(kwargs[key])
+            for key, type_ in _SKYMAP_FILTER_TYPES.items()
+            if kwargs.get(key) is not None
+        }
 
         results = []
         seen = set()
@@ -265,9 +291,12 @@ class BABAMULBROKER(BrokerAPI):
                 **extra,
             }
             chunk = _post(broker, f"surveys/{survey}/alerts/skymap-search", payload)
-            for alert in chunk or []:
-                if not isinstance(alert, dict):
-                    continue
+            if "limit" not in extra and len(chunk or []) >= BABAMUL_SKYMAP_MAX_ALERTS:
+                log(
+                    f"Babamul returned its maximum of {len(chunk)} alerts for JD "
+                    f"{cursor:.3f} to {chunk_end:.3f}; the others are missing"
+                )
+            for alert in _in_scope(chunk, survey, kwargs):
                 oid = alert.get("objectId")
                 candid = alert.get("candid") or (alert.get("candidate") or {}).get(
                     "candid"
@@ -282,12 +311,20 @@ class BABAMULBROKER(BrokerAPI):
                 seen.add(key)
                 results.append(alert)
             cursor = chunk_end
-        return results
+        return results[: extra.get("limit")]
 
     @staticmethod
     def get_alert(broker, alert_id, session, **kwargs):
         survey = _survey(broker, kwargs)
-        return _request(broker, f"surveys/{survey}/objects/{alert_id}")
+        data = _request(broker, f"surveys/{survey}/objects/{alert_id}")
+        for key in ("prv_candidates", "prv_nondetections", "fp_hists"):
+            if data.get(key):
+                data[key] = _in_scope(data[key], survey, kwargs)
+        if not _in_scope([data], survey, kwargs):
+            if not data.get("prv_candidates"):
+                raise ValueError(f"No accessible Babamul alert for {alert_id}")
+            data["candidate"] = max(data["prv_candidates"], key=lambda p: p["jd"])
+        return data
 
     @staticmethod
     def get_cutouts(broker, alert_id, session, **kwargs):

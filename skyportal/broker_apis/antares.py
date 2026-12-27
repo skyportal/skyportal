@@ -1,5 +1,6 @@
 import base64
 import json
+from concurrent.futures import ThreadPoolExecutor
 
 import requests
 
@@ -13,6 +14,7 @@ log = make_log("broker/antares")
 _FID_TO_BAND = {1: "g", 2: "r", 3: "i"}
 DEFAULT_LIMIT = 20
 DEFAULT_SKYMAP_LIMIT = 200
+ALERT_PAGE_LIMIT = 100000
 # ANTARES' public (no-auth) JSON:API REST endpoint (the antares-client wraps this;
 # we hit it directly to avoid the dependency).
 DEFAULT_API_URL = "https://api.antares.noirlab.edu/v1/"
@@ -69,7 +71,8 @@ class _Locus:
 def _fetch_alerts(broker, locus_id):
     """All alerts for a locus (JSON:API, following pagination)."""
     alerts = []
-    result = _get(broker, f"loci/{locus_id}/alerts")
+    # Every page of this endpoint repeats the whole list, so ask for one page.
+    result = _get(broker, f"loci/{locus_id}/alerts", {"page[limit]": ALERT_PAGE_LIMIT})
     while result:
         for item in result.get("data", []):
             attrs = item.get("attributes", {}) or {}
@@ -100,18 +103,18 @@ def _search_loci(broker, es_query, limit):
         "sort": "-properties.newest_alert_observation_time",
         "elasticsearch_query[locus_listing]": json.dumps(es_query),
     }
-    result = _get(broker, "loci", params)
-    out = []
-    while result:
-        for item in result.get("data", []):
-            out.append(_locus_from_item(broker, item))
-            if len(out) >= limit:
-                return out
+    result = _get(broker, "loci", params) or {}
+    items = result.get("data", [])
+    while len(items) < limit:
         nxt = (result.get("links") or {}).get("next")
         if not nxt:
             break
         result = _get_url(nxt)
-    return out
+        items = items + result.get("data", [])
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        return list(
+            pool.map(lambda item: _locus_from_item(broker, item), items[:limit])
+        )
 
 
 def _cone_query(ra, dec, radius_arcsec):
@@ -372,12 +375,12 @@ class ANTARESBROKER(BrokerAPI):
         """Search ANTARES ZTF or LSST loci matched to an LVK GW event.
 
         ANTARES cross-matches LVK notices internally and indexes matching loci
-        under ``grav_wave_events`` by GraceDB superevent ID (``graceid``). Non-LVK
-        localizations without a ``graceid`` return an empty list.
+        under ``grav_wave_events`` by GraceDB superevent ID (``graceid``), so any
+        other localization cannot be searched.
         """
         graceid = kwargs.get("graceid")
         if not graceid:
-            return []
+            raise NotImplementedError("ANTARES only matches LVK events.")
         survey = _survey(broker, kwargs)
         limit = int(
             kwargs.get("limit")

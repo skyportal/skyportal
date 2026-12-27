@@ -2483,8 +2483,10 @@ async def list_brokers(handler, args):
     "alert trimmed to its photometry and vetting fields; pass full=true for "
     "whole packets, which are large. Bound a positional or skymap search in "
     "time with jd_start and jd_end, otherwise a positional search returns "
-    "every alert ever recorded at that position. Use convert_time to turn a "
-    "date into a JD.",
+    "every alert ever recorded at that position and a skymap search covers 1 "
+    "day before to 6 days after the event. A skymap search applies no quality "
+    "cut and can be incomplete: BOOM returns only the 100 newest alerts. Use "
+    "convert_time to turn a date into a JD.",
     {
         "broker_id": _prop("integer", "Broker ID, from list_brokers."),
         "object_id": _prop(

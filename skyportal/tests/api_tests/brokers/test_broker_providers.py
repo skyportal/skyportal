@@ -2987,8 +2987,8 @@ def test_antares_query_skymap_ztf_and_lsst(monkeypatch):
 
     monkeypatch.setattr(antares_mod, "_search_loci", fake_search)
 
-    # Without graceid -> empty list, no network search
-    assert (
+    # Without graceid -> refused, no network search
+    with pytest.raises(NotImplementedError, match="LVK"):
         ANTARESBROKER.query_skymap(
             _MockBroker({"survey": "ZTF"}),
             None,
@@ -2996,8 +2996,6 @@ def test_antares_query_skymap_ztf_and_lsst(monkeypatch):
             jd_start=2461400.5,
             jd_end=2461405.5,
         )
-        == []
-    )
     assert queries == []
 
     ztf_alerts = ANTARESBROKER.query_skymap(
