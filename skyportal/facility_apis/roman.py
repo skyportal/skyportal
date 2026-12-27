@@ -1,7 +1,8 @@
 import asyncio
-from datetime import date, timedelta
+from datetime import timedelta
 
 import sqlalchemy as sa
+from astropy.time import Time
 from sqlalchemy.orm import selectinload
 
 from ..utils.naive_datetime import utcnow_naive
@@ -20,18 +21,16 @@ RESULTS_DELAY = timedelta(minutes=5)
 def analysis_parameters(payload):
     """The parameters of the roman_forced_phot analysis service for a request."""
     start_date, end_date = payload.get("start_date"), payload.get("end_date")
-    if not start_date:
-        raise ValueError("start_date is a required parameter")
-    if end_date and date.fromisoformat(end_date) < date.fromisoformat(start_date):
+    if not start_date or not end_date:
+        raise ValueError("start_date and end_date are required parameters")
+    if Time(end_date) < Time(start_date):
         raise ValueError("start_date must come before end_date")
-    parameters = {
+    return {
         "start_date": start_date,
+        "end_date": end_date,
         "filters": ",".join(f.upper() for f in payload.get("filters") or []),
         "max_visits": payload.get("max_visits") or DEFAULT_MAX_VISITS,
     }
-    if end_date:
-        parameters["end_date"] = end_date
-    return parameters
 
 
 def photometry_data(points, request):
@@ -209,16 +208,21 @@ class ROMANAPI(FollowUpAPI):
 
     form_json_schema_forced_photometry = {
         "type": "object",
+        "description": (
+            "The dates choose which images are measured and saved. Whatever the dates, "
+            "the earliest usable Roman images of the position are subtracted first. If "
+            "the transient is already in those, its fluxes come out too low."
+        ),
         "properties": {
             "start_date": {
                 "type": "string",
-                "format": "date",
-                "title": "Start Date (UT), before the transient appeared",
+                "default": str(utcnow_naive() - timedelta(days=30)).replace("T", ""),
+                "title": "Start Date (UT)",
             },
             "end_date": {
                 "type": "string",
-                "format": "date",
-                "title": "End Date (UT, optional)",
+                "title": "End Date (UT)",
+                "default": str(utcnow_naive()).replace("T", ""),
             },
             "filters": {
                 "type": "array",
@@ -234,7 +238,7 @@ class ROMANAPI(FollowUpAPI):
                 "maximum": 20,
             },
         },
-        "required": ["start_date"],
+        "required": ["start_date", "end_date"],
     }
 
     ui_json_schema = {"filters": {"ui:widget": "checkboxes"}}

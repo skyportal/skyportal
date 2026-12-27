@@ -16,6 +16,8 @@ from skyportal.tests import api
 from skyportal.tests.fixtures import AllocationFactory, InstrumentFactory
 from skyportal.utils.naive_datetime import utcnow_naive
 
+# The form sends times; the API also takes dates alone.
+DATES = {"start_date": "2026-11-10", "end_date": "2026-12-10 00:00:00"}
 POINTS = [
     {
         "mjd": mjd,
@@ -34,18 +36,18 @@ POINTS = [
 
 def test_dates_and_filters_reach_the_service():
     parameters = analysis_parameters(
-        {"start_date": "2026-11-10", "filters": ["f129", "f158"], "max_visits": 3}
+        {**DATES, "filters": ["f129", "f158"], "max_visits": 3}
     )
     assert parameters == {
-        "start_date": "2026-11-10",
+        **DATES,
         "filters": "F129,F158",
         "max_visits": 3,
     }
-    assert analysis_parameters({"start_date": "2026-11-10"})["filters"] == ""
-    with pytest.raises(ValueError, match="start_date is a required"):
-        analysis_parameters({})
+    assert analysis_parameters(DATES)["filters"] == ""
+    with pytest.raises(ValueError, match="are required"):
+        analysis_parameters({"start_date": "2026-11-10"})
     with pytest.raises(ValueError, match="must come before"):
-        analysis_parameters({"start_date": "2026-11-10", "end_date": "2026-11-09"})
+        analysis_parameters({**DATES, "end_date": "2026-11-09"})
 
 
 @pytest.fixture()
@@ -87,7 +89,7 @@ def submit(allocation, source, token):
             "obj_id": source.id,
             "payload": {
                 "request_type": "forced_photometry",
-                "start_date": "2026-11-10",
+                **DATES,
                 "filters": ["f146"],
             },
         },
