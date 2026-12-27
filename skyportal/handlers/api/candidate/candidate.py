@@ -139,17 +139,7 @@ def update_withhold_from_tns_if_relevant(request_data, obj, user):
         )
 
 
-def update_healpix_if_relevant(request_data, obj):
-    # first check if the ra and dec is being updated
-    ra = request_data.get("ra")
-    dec = request_data.get("dec")
-
-    if ra is not None and dec is not None:
-        # This adds a healpix index for a new object being created
-        obj.healpix = ha.constants.HPX.lonlat_to_healpix(ra * u.deg, dec * u.deg)
-        return
-
-    # otherwise make sure healpix is correct
+def update_healpix(obj):
     if obj.ra is not None and obj.dec is not None:
         obj.healpix = ha.constants.HPX.lonlat_to_healpix(
             obj.ra * u.deg, obj.dec * u.deg
@@ -1824,7 +1814,7 @@ class CandidateHandler(BaseHandler):
                 update_withhold_from_tns_if_relevant(
                     data, obj, self.associated_user_object
                 )
-                update_healpix_if_relevant(data, obj)
+                update_healpix(obj)
                 try:
                     # Concurrent posts of the same new obj race here: the loser
                     # rolls back to the savepoint and reuses the committed row.
@@ -1857,7 +1847,7 @@ class CandidateHandler(BaseHandler):
                 update_withhold_from_tns_if_relevant(
                     data, obj, self.associated_user_object
                 )
-                update_healpix_if_relevant(data, obj)
+                update_healpix(obj)
 
             # Capture obj.id BEFORE the commit attempt so that we can still
             # build an error message after a rollback (which detaches obj).

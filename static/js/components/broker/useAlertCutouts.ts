@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 
-import { bytes2image } from "../../utils/imageProcessing";
+import { bytes2image, edgePadding } from "../../utils/imageProcessing";
 
 export interface AlertCutouts {
   new?: string | null;
@@ -41,10 +41,15 @@ const useAlertCutouts = (
         const d = json.data;
         // Most brokers return gzipped FITS (decoded here); some (e.g. Fink)
         // return a ready-to-display image as a data: URL, used as-is.
+        const isImage = (c: unknown): c is string =>
+          typeof c === "string" && c.startsWith("data:");
+        const padding = isImage(d.cutoutDifference)
+          ? null
+          : edgePadding(d.cutoutDifference, survey);
         const toImg = (c: unknown, kind: string) =>
-          typeof c === "string" && c.startsWith("data:")
+          isImage(c)
             ? c
-            : (bytes2image(c, survey, kind, "bone") ?? null);
+            : (bytes2image(c, survey, kind, "bone", true, padding) ?? null);
         const images = {
           new: toImg(d.cutoutScience, "science"),
           ref: toImg(d.cutoutTemplate, "template"),
