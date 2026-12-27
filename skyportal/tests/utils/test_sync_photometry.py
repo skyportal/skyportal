@@ -154,6 +154,7 @@ def test_build_photometry_payload_parses_json_string_altdata():
 
 def test_deliver_photometry_happy_path_and_guards(monkeypatch):
     gs = _load_group_sync_module()
+    monkeypatch.setattr(gs, "_partner_instrument_ids", {})
     assert "photometry" in gs.DELIVERERS
 
     phot = _fake_photometry()
@@ -250,6 +251,7 @@ def test_deliver_photometry_raises_when_partner_missing_instrument(monkeypatch):
     peer = SimpleNamespace(id=3, url="https://partner.example")
     source_row = SimpleNamespace(id=99, obj_id=phot.obj_id)
 
+    monkeypatch.setattr(gs, "_partner_instrument_ids", {})
     monkeypatch.setattr(gs, "peer_get", lambda *a, **kw: [])
     session = MagicMock()
     session.scalar.side_effect = [phot, None, link, peer, source_row]

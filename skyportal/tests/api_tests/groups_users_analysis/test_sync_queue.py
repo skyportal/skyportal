@@ -1016,8 +1016,7 @@ def test_photometry_is_queued_and_sent_with_the_partner_instrument(
 
         source_posts = [body for path, body in posts if path == "/api/sources"]
         phot_posts = [body for path, body in posts if path == "/api/photometry"]
-        assert len(source_posts) == 2
-        assert all(p["group_ids"] == [public_group2.id] for p in source_posts)
+        assert [p["group_ids"] for p in source_posts] == [[public_group2.id]]
         assert len(phot_posts) == 2
 
         by_mjd = {p["mjd"]: p for p in phot_posts}

@@ -1554,13 +1554,14 @@ async def insert_new_photometry_data(
         for packet in params
         for gid in group_ids
     ]
-    if group_photometry_params:
-        # A single multi-row INSERT rather than executemany: pg_insert with
-        # ON CONFLICT disables SQLAlchemy's insertmanyvalues batching, so
-        # executemany would emit one INSERT per row (an N+1).
+    # Multi-row INSERTs rather than executemany: pg_insert with
+    # ON CONFLICT disables SQLAlchemy's insertmanyvalues batching, so
+    # executemany would emit one INSERT per row (an N+1). PostgreSQL takes
+    # at most 65535 parameters per statement.
+    for start in range(0, len(group_photometry_params), 10000):
         await session.execute(
             pg_insert(GroupPhotometry)
-            .values(group_photometry_params)
+            .values(group_photometry_params[start : start + 10000])
             .on_conflict_do_nothing(index_elements=["group_id", "photometr_id"])
         )
 
@@ -1574,10 +1575,10 @@ async def insert_new_photometry_data(
         for packet in params
         for sid in stream_ids
     ]
-    if stream_photometry_params:
+    for start in range(0, len(stream_photometry_params), 10000):
         await session.execute(
             pg_insert(StreamPhotometry)
-            .values(stream_photometry_params)
+            .values(stream_photometry_params[start : start + 10000])
             .on_conflict_do_nothing(index_elements=["stream_id", "photometr_id"])
         )
 

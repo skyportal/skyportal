@@ -53,6 +53,9 @@ POLL_INTERVAL_SECONDS = 1.0
 # Capped back-off; first retry is quick, last is long enough to tolerate a dead peer.
 BACKOFF_SECONDS = (5, 15, 60, 300, 900)
 
+# Peers allow a few requests per second: points of one light curve share these lookups.
+_partner_instrument_ids = {}
+
 
 def _backoff_for(attempts):
     return BACKOFF_SECONDS[min(attempts, len(BACKOFF_SECONDS) - 1)]
@@ -69,7 +72,11 @@ def _claim_due_row(session):
                 SyncQueue.next_attempt_at <= utcnow_naive(),
             ),
         )
-        .order_by(SyncQueue.id.asc())
+        .order_by(
+            SyncQueue.kind == "photometry",
+            SyncQueue.next_attempt_at.asc().nulls_first(),
+            SyncQueue.id.asc(),
+        )
         .with_for_update(skip_locked=True)
         .limit(1)
     )
@@ -448,24 +455,31 @@ def _deliver_photometry(session, row):
         return
 
     instrument_name = photometry.instrument.name
-    instruments = peer_get(
-        peer, "/api/instrument", {"name": instrument_name}, token=link.bot_token
-    )
-    if not instruments:
-        raise RuntimeError(f"{peer.url} has no instrument named {instrument_name!r}.")
+    light_curve = (link.id, photometry.obj_id, instrument_name)
+    partner_instrument_id = _partner_instrument_ids.pop(light_curve, None)
+    if partner_instrument_id is None:
+        instruments = peer_get(
+            peer, "/api/instrument", {"name": instrument_name}, token=link.bot_token
+        )
+        if not instruments:
+            raise RuntimeError(
+                f"{peer.url} has no instrument named {instrument_name!r}."
+            )
+        partner_instrument_id = instruments[0]["id"]
 
-    if not _save_source_on_partner(
-        session, row, link, peer, source_row, photometry.owner
-    ):
-        return
+        if not _save_source_on_partner(
+            session, row, link, peer, source_row, photometry.owner
+        ):
+            return
 
     body = _build_photometry_payload(
         photometry,
-        partner_instrument_id=instruments[0]["id"],
+        partner_instrument_id=partner_instrument_id,
         partner_group_id=link.partner_group_id,
         sender_url=_this_instance_url(),
     )
     peer_post(peer, "/api/photometry", body, token=link.bot_token)
+    _partner_instrument_ids[light_curve] = partner_instrument_id
     _delete_row(session, row.id)
 
 
@@ -486,6 +500,7 @@ def process_sync_queue():
                 )
                 row = _claim_due_row(session)
                 if row is None:
+                    _partner_instrument_ids.clear()
                     time.sleep(POLL_INTERVAL_SECONDS)
                     continue
 

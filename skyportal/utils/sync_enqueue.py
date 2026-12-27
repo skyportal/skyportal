@@ -77,16 +77,19 @@ async def enqueue_sync_many(
         for link_id in link_ids
         for local_id in local_ids
     ]
-    stmt = (
-        pg_insert(SyncQueue.__table__)
-        .values(rows)
-        .on_conflict_do_nothing(
-            index_elements=["link_id", "kind", "local_id", "action"],
-            index_where=sa.text("state = 'pending'"),
+    queued = 0
+    # PostgreSQL takes at most 65535 parameters per statement.
+    for start in range(0, len(rows), 5000):
+        result = await session.execute(
+            pg_insert(SyncQueue.__table__)
+            .values(rows[start : start + 5000])
+            .on_conflict_do_nothing(
+                index_elements=["link_id", "kind", "local_id", "action"],
+                index_where=sa.text("state = 'pending'"),
+            )
         )
-    )
-    result = await session.execute(stmt)
-    return result.rowcount or 0
+        queued += result.rowcount or 0
+    return queued
 
 
 async def enqueue_sync(
