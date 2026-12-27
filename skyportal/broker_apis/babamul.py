@@ -9,6 +9,19 @@ log = make_log("broker/babamul")
 DEFAULT_BASE_URL = "https://babamul.caltech.edu/api/babamul"
 DEFAULT_SURVEY = "ZTF"
 DEFAULT_TIMEOUT = 30  # seconds
+SKYMAP_TIMEOUT = 60  # seconds
+BABAMUL_SKYMAP_MAX_SPAN_DAYS = 7.0
+_SKYMAP_FILTER_KEYS = (
+    "min_magpsf",
+    "max_magpsf",
+    "min_drb",
+    "max_drb",
+    "is_rock",
+    "is_star",
+    "is_near_brightstar",
+    "is_stationary",
+    "limit",
+)
 
 
 def _request(broker, path, params=None):
@@ -33,8 +46,107 @@ def _request(broker, path, params=None):
     return payload
 
 
+def _post(broker, path, payload, timeout=SKYMAP_TIMEOUT):
+    """POST against the babamul REST API and return the parsed ``data`` payload."""
+    altdata = broker.altdata or {}
+    token = altdata.get("token")
+    if not token:
+        raise ValueError("Broker altdata is missing 'token'.")
+    base_url = altdata.get("base_url", DEFAULT_BASE_URL)
+    url = f"{base_url.rstrip('/')}/{path.lstrip('/')}"
+    response = requests.post(
+        url,
+        json=payload,
+        headers={"Authorization": f"Bearer {token}"},
+        timeout=timeout,
+    )
+    response.raise_for_status()
+    data = response.json()
+    if isinstance(data, dict) and "data" in data:
+        return data["data"]
+    return data
+
+
 def _survey(broker, kwargs):
     return kwargs.get("survey") or (broker.altdata or {}).get("survey", DEFAULT_SURVEY)
+
+
+def _localization_to_skymap_b64(localization):
+    """Encode a SkyPortal Localization as uncompressed FITS base64 for Babamul.
+
+    Uses the native multi-order ``UNIQ``/``PROBDENSITY`` table (including 3D
+    ``DISTMU``/``DISTSIGMA``/``DISTNORM`` columns when present so Babamul runs
+    3D host-redshift matching), falling back to a flat ``NESTED`` ``PROB`` map.
+    """
+    import base64
+    import io
+
+    import healpy as hp
+    import numpy as np
+    from astropy.io import fits
+    from astropy.table import Table
+
+    uniq = getattr(localization, "uniq", None)
+    probdensity = getattr(localization, "probdensity", None)
+    if uniq is not None and probdensity is not None and len(uniq) > 0:
+        uniq_arr = np.asarray(uniq, dtype=np.int64)
+        prob_arr = np.asarray(probdensity, dtype=np.float64)
+        if uniq_arr.size == 0 or uniq_arr.size != prob_arr.size:
+            return None
+        if not np.any(np.isfinite(prob_arr) & (prob_arr > 0)):
+            return None
+        cols = [uniq_arr, prob_arr]
+        names = ["UNIQ", "PROBDENSITY"]
+        distmu = getattr(localization, "distmu", None)
+        distsigma = getattr(localization, "distsigma", None)
+        distnorm = getattr(localization, "distnorm", None)
+        if (
+            distmu is not None
+            and distsigma is not None
+            and distnorm is not None
+            and len(distmu) == uniq_arr.size
+            and len(distsigma) == uniq_arr.size
+            and len(distnorm) == uniq_arr.size
+        ):
+            cols.extend(
+                [
+                    np.asarray(distmu, dtype=np.float64),
+                    np.asarray(distsigma, dtype=np.float64),
+                    np.asarray(distnorm, dtype=np.float64),
+                ]
+            )
+            names.extend(["DISTMU", "DISTSIGMA", "DISTNORM"])
+        table = Table(cols, names=names)
+        hdu = fits.BinTableHDU(table)
+        max_order = int(np.floor(np.log2(float(uniq_arr.max()) / 4.0) / 2.0))
+        hdu.header["PIXTYPE"] = "HEALPIX"
+        hdu.header["ORDERING"] = "NUNIQ"
+        hdu.header["COORDSYS"] = "C"
+        hdu.header["INDXSCHM"] = "EXPLICIT"
+        hdu.header["MOCORDER"] = max_order
+    else:
+        flat = getattr(localization, "flat_2d", None)
+        if flat is None:
+            return None
+        prob = np.asarray(flat, dtype=np.float64)
+        total = float(np.nansum(prob))
+        if prob.size == 0 or not np.isfinite(total) or total <= 0:
+            return None
+        prob = np.where(np.isfinite(prob) & (prob > 0), prob, 0.0) / total
+        nested = hp.reorder(prob, r2n=True).astype(np.float64)
+        nside = hp.npix2nside(nested.size)
+        hdu = fits.BinTableHDU.from_columns(
+            [fits.Column(name="PROB", format="D", array=nested)]
+        )
+        hdu.header["PIXTYPE"] = "HEALPIX"
+        hdu.header["ORDERING"] = "NESTED"
+        hdu.header["NSIDE"] = nside
+        hdu.header["COORDSYS"] = "C"
+        hdu.header["INDXSCHM"] = "IMPLICIT"
+
+    buf = io.BytesIO()
+    fits.HDUList([fits.PrimaryHDU(), hdu]).writeto(buf)
+    return base64.b64encode(buf.getvalue()).decode("ascii")
 
 
 class BABAMULBROKER(BrokerAPI):
@@ -90,10 +202,87 @@ class BABAMULBROKER(BrokerAPI):
         if kwargs.get("objectId"):
             params["object_id"] = kwargs["objectId"]
         if kwargs.get("ra") is not None and kwargs.get("dec") is not None:
+            radius = float(kwargs.get("radius", 5))
+            radius_units = str(kwargs.get("radius_units") or "arcsec").lower()
+            if radius_units in ("deg", "degree", "degrees"):
+                radius *= 3600.0
+            elif radius_units in ("arcmin", "arcminutes"):
+                radius *= 60.0
             params["ra"] = kwargs["ra"]
             params["dec"] = kwargs["dec"]
-            params["radius_arcsec"] = kwargs.get("radius", 5)
+            params["radius_arcsec"] = radius
         return _request(broker, f"surveys/{survey}/alerts", params=params)
+
+    @staticmethod
+    def query_skymap(broker, session, localization, **kwargs):
+        """Search Babamul ZTF or LSST alerts inside a localization via
+        ``POST /surveys/{survey}/alerts/skymap-search``.
+
+        Babamul enforces a 7-day maximum window per request, so wider
+        ``[jd_start, jd_end]`` ranges are queried in contiguous 7-day slices.
+        """
+        from astropy.time import Time
+
+        credible_level = float(kwargs.get("credible_level", 0.9))
+        if not (0.0 < credible_level <= 1.0):
+            raise ValueError("credible_level must be in (0, 1].")
+
+        skymap_b64 = _localization_to_skymap_b64(localization)
+        if skymap_b64 is None:
+            return []
+
+        jd_start = kwargs.get("jd_start")
+        jd_end = kwargs.get("jd_end")
+        if jd_start is not None and jd_end is not None:
+            start = float(jd_start)
+            end = float(jd_end)
+        else:
+            dateobs = getattr(localization, "dateobs", None)
+            if dateobs is None:
+                raise ValueError(
+                    "Provide jd_start and jd_end, or a localization with dateobs."
+                )
+            event_jd = float(Time(dateobs).jd)
+            start = event_jd - float(kwargs.get("n_day_before", 1.0))
+            end = event_jd + float(kwargs.get("n_day_after", 6.0))
+
+        if end <= start:
+            return []
+
+        survey = _survey(broker, kwargs).lower()
+        extra = {k: kwargs[k] for k in _SKYMAP_FILTER_KEYS if kwargs.get(k) is not None}
+
+        results = []
+        seen = set()
+        cursor = start
+        while cursor < end:
+            chunk_end = min(cursor + BABAMUL_SKYMAP_MAX_SPAN_DAYS, end)
+            payload = {
+                "skymap_fits_base64": skymap_b64,
+                "credible_level": credible_level,
+                "start_jd": cursor,
+                "end_jd": chunk_end,
+                **extra,
+            }
+            chunk = _post(broker, f"surveys/{survey}/alerts/skymap-search", payload)
+            for alert in chunk or []:
+                if not isinstance(alert, dict):
+                    continue
+                oid = alert.get("objectId")
+                candid = alert.get("candid") or (alert.get("candidate") or {}).get(
+                    "candid"
+                )
+                key = (
+                    (oid, candid)
+                    if candid is not None
+                    else (oid, (alert.get("candidate") or {}).get("jd"))
+                )
+                if key in seen:
+                    continue
+                seen.add(key)
+                results.append(alert)
+            cursor = chunk_end
+        return results
 
     @staticmethod
     def get_alert(broker, alert_id, session, **kwargs):

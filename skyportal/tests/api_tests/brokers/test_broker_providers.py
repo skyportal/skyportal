@@ -2607,9 +2607,12 @@ def _mock_localization(nside=512, dateobs="2026-12-26T12:00:00"):
 
 
 def test_fink_implements_query_skymap():
+    from skyportal.broker_apis.babamul import BABAMULBROKER
     from skyportal.broker_apis.interface import BrokerAPI
 
     assert FINKBROKER.implements()["query_skymap"] is True
+    assert BABAMULBROKER.implements()["query_skymap"] is True
+    assert ANTARESBROKER.implements()["query_skymap"] is True
     assert BrokerAPI.implements()["query_skymap"] is False
     assert BOOMBROKER.implements()["query_skymap"] is False
 
@@ -2801,3 +2804,250 @@ def test_fink_query_alerts_converts_radius_units(monkeypatch):
     FINKBROKER.query_alerts(broker, None, ra=10.0, dec=-5.0, radius=15)
 
     assert [p[1]["radius"] for p in payloads] == ["1800.0", "120.0", "15.0"]
+
+
+def _decode_raw_fits_b64(encoded):
+    import base64
+    import io
+
+    from astropy.io import fits
+
+    raw = base64.b64decode(encoded)
+    with fits.open(io.BytesIO(raw), mode="readonly") as hdul:
+        return hdul[1].data.copy(), dict(hdul[1].header)
+
+
+def test_babamul_query_skymap_3d_2d_and_chunking(monkeypatch):
+    import skyportal.broker_apis.babamul as babamul_mod
+
+    calls = []
+
+    def fake_post(broker, path, payload, timeout=babamul_mod.SKYMAP_TIMEOUT):
+        calls.append((path, payload))
+        return [
+            {
+                "objectId": "ZTF26bbbbbba",
+                "candid": 555001,
+                "candidate": {"ra": 12.3, "dec": -4.5, "jd": 2461402.0},
+                "host_searched_prob_vol": 0.12,
+            }
+        ]
+
+    monkeypatch.setattr(babamul_mod, "_post", fake_post)
+
+    loc_3d = type(
+        "_Loc3D",
+        (),
+        {
+            "uniq": [16, 17, 18, 19],
+            "probdensity": [0.25, 0.25, 0.25, 0.25],
+            "distmu": [100.0, 100.0, 100.0, 100.0],
+            "distsigma": [20.0, 20.0, 20.0, 20.0],
+            "distnorm": [1.0, 1.0, 1.0, 1.0],
+            "dateobs": "2026-12-26T12:00:00",
+        },
+    )()
+
+    broker = _MockBroker({"token": "tok", "survey": "LSST"})
+    alerts = babamul_mod.BABAMULBROKER.query_skymap(
+        broker,
+        None,
+        loc_3d,
+        credible_level=0.9,
+        jd_start=2461400.5,
+        jd_end=2461416.5,  # 16 days -> 3 chunks (7 + 7 + 2)
+        min_drb=0.8,
+        is_rock=False,
+    )
+    assert len(calls) == 3
+    assert all(path == "surveys/lsst/alerts/skymap-search" for path, _ in calls)
+    assert [round(p["end_jd"] - p["start_jd"], 6) for _, p in calls] == [7.0, 7.0, 2.0]
+    assert calls[0][1]["min_drb"] == 0.8
+    assert calls[0][1]["is_rock"] is False
+    assert len(alerts) == 1  # deduplicated across chunks
+
+    data, hdr = _decode_raw_fits_b64(calls[0][1]["skymap_fits_base64"])
+    assert hdr["PIXTYPE"] == "HEALPIX"
+    assert hdr["ORDERING"] == "NUNIQ"
+    assert set(data.names) == {"UNIQ", "PROBDENSITY", "DISTMU", "DISTSIGMA", "DISTNORM"}
+
+    # Flat-only localization falls back to NESTED PROB FITS
+    calls.clear()
+    flat_loc = _mock_localization(nside=64)
+    babamul_mod.BABAMULBROKER.query_skymap(
+        _MockBroker({"token": "tok", "survey": "ZTF"}),
+        None,
+        flat_loc,
+        credible_level=0.5,
+        jd_start=2461400.5,
+        jd_end=2461402.5,
+    )
+    assert len(calls) == 1
+    assert calls[0][0] == "surveys/ztf/alerts/skymap-search"
+    flat_data, flat_hdr = _decode_raw_fits_b64(calls[0][1]["skymap_fits_base64"])
+    assert flat_hdr["ORDERING"] == "NESTED"
+    assert flat_hdr["NSIDE"] == 64
+    assert flat_data["PROB"].sum() == pytest.approx(1.0, abs=1e-6)
+
+
+def test_babamul_query_skymap_validation_and_radius_units(monkeypatch):
+    import numpy as np
+
+    import skyportal.broker_apis.babamul as babamul_mod
+
+    get_calls = []
+    monkeypatch.setattr(
+        babamul_mod,
+        "_request",
+        lambda broker, path, params=None: get_calls.append((path, params)) or [],
+    )
+    broker = _MockBroker({"token": "tok", "survey": "ZTF"})
+    babamul_mod.BABAMULBROKER.query_alerts(
+        broker, None, ra=10.0, dec=-5.0, radius=0.25, radius_units="deg"
+    )
+    assert get_calls[0][1]["radius_arcsec"] == 900.0
+
+    with pytest.raises(ValueError, match="credible_level"):
+        babamul_mod.BABAMULBROKER.query_skymap(
+            broker, None, _mock_localization(nside=16), credible_level=0.0
+        )
+    empty_loc = type("_Empty", (), {"flat_2d": np.zeros(12), "dateobs": "2026-12-26"})()
+    assert (
+        babamul_mod.BABAMULBROKER.query_skymap(
+            broker, None, empty_loc, credible_level=0.9
+        )
+        == []
+    )
+
+
+def test_antares_query_skymap_ztf_and_lsst(monkeypatch):
+    import skyportal.broker_apis.antares as antares_mod
+
+    queries = []
+
+    def fake_search(broker, es_query, limit):
+        queries.append((es_query, limit))
+        if antares_mod._survey(broker) == "LSST":
+            return [
+                antares_mod._Locus(
+                    "ANT2026lsst1",
+                    61.7,
+                    -48.4,
+                    {"survey": {"lsst": {"dia_object_id": ["171396288913342552"]}}},
+                    [
+                        antares_mod._Alert(
+                            "a1",
+                            61401.2,
+                            {
+                                "lsst_diaSource_psfFlux": 1200.0,
+                                "lsst_diaSource_psfFluxErr": 150.0,
+                                "lsst_diaSource_midpointMjdTai": 61401.2,
+                                "lsst_diaSource_band": "i",
+                                "lsst_diaSource_ra": 61.7,
+                                "lsst_diaSource_dec": -48.4,
+                            },
+                        ),
+                        antares_mod._Alert(
+                            "a2",
+                            61450.0,  # outside [jd_start, jd_end]
+                            {
+                                "lsst_diaSource_psfFlux": 900.0,
+                                "lsst_diaSource_psfFluxErr": 100.0,
+                                "lsst_diaSource_midpointMjdTai": 61450.0,
+                                "lsst_diaSource_band": "r",
+                                "lsst_diaSource_ra": 61.7,
+                                "lsst_diaSource_dec": -48.4,
+                            },
+                        ),
+                    ],
+                )
+            ]
+        return [
+            antares_mod._Locus(
+                "ANT2026ztf1",
+                189.8,
+                54.6,
+                {"ztf_object_id": "ZTF26ccccccc"},
+                [
+                    antares_mod._Alert(
+                        "z1",
+                        61401.1,
+                        {
+                            "ant_mjd": 61401.1,
+                            "ant_mag": 19.2,
+                            "ant_magerr": 0.1,
+                            "ztf_fid": 1,
+                            "ant_ra": 189.8,
+                            "ant_dec": 54.6,
+                        },
+                    )
+                ],
+            )
+        ]
+
+    monkeypatch.setattr(antares_mod, "_search_loci", fake_search)
+
+    # Without graceid -> empty list, no network search
+    assert (
+        ANTARESBROKER.query_skymap(
+            _MockBroker({"survey": "ZTF"}),
+            None,
+            _mock_localization(nside=16),
+            jd_start=2461400.5,
+            jd_end=2461405.5,
+        )
+        == []
+    )
+    assert queries == []
+
+    ztf_alerts = ANTARESBROKER.query_skymap(
+        _MockBroker({"survey": "ZTF"}),
+        None,
+        _mock_localization(nside=16),
+        graceid="S261226a",
+        jd_start=2461400.5,
+        jd_end=2461405.5,
+    )
+    assert len(ztf_alerts) == 1
+    assert ztf_alerts[0]["objectId"] == "ZTF26ccccccc"
+    assert ztf_alerts[0]["candidate"]["band"] == "g"
+
+    lsst_alerts = ANTARESBROKER.query_skymap(
+        _MockBroker({"survey": "LSST"}),
+        None,
+        _mock_localization(nside=16),
+        graceid="S261226a",
+        jd_start=2461400.5,
+        jd_end=2461405.5,
+    )
+    assert len(lsst_alerts) == 1
+    assert lsst_alerts[0]["objectId"] == "171396288913342552"
+    assert len(lsst_alerts[0]["prv_candidates"]) == 1  # out-of-window alert trimmed
+
+    ztf_filters = queries[0][0]["query"]["bool"]["filter"]
+    lsst_filters = queries[1][0]["query"]["bool"]["filter"]
+    assert {"term": {"grav_wave_events.keyword": "S261226a"}} in ztf_filters
+    assert {"exists": {"field": "properties.ztf_object_id"}} in ztf_filters
+    assert {"exists": {"field": "properties.survey.lsst.dia_object_id"}} in lsst_filters
+
+
+def test_antares_query_alerts_converts_radius_units(monkeypatch):
+    import skyportal.broker_apis.antares as antares_mod
+
+    seen = []
+    monkeypatch.setattr(
+        antares_mod,
+        "_search_loci",
+        lambda broker, es_query, limit: seen.append(es_query) or [],
+    )
+    ANTARESBROKER.query_alerts(
+        _MockBroker({"survey": "ZTF"}),
+        None,
+        ra=10.0,
+        dec=-5.0,
+        radius=0.5,
+        radius_units="deg",
+    )
+    assert (
+        seen[0]["query"]["bool"]["filter"]["sky_distance"]["distance"] == "0.5 degree"
+    )

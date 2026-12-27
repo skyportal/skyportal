@@ -322,6 +322,24 @@ def event_matches(filter_, event, localization):
     return True
 
 
+_GRACEID_RE = re.compile(r"^(?:M?S)\d{6}[a-z]+$")
+
+
+def _event_graceid(event):
+    """Extract an LVK GraceDB ID from ``event.aliases`` or ``event.trigger_id``
+    without triggering a lazy load of ``event.gcn_notices``."""
+    for alias in getattr(event, "aliases", None) or ():
+        if not isinstance(alias, str) or "#" not in alias:
+            continue
+        prefix, value = alias.split("#", 1)
+        if prefix.upper() in ("IGWN", "LVC", "LVK", "GRACEDB") and value:
+            return value
+    trigger_id = getattr(event, "trigger_id", None)
+    if isinstance(trigger_id, str) and _GRACEID_RE.match(trigger_id):
+        return trigger_id
+    return None
+
+
 def filter_survey(filter_):
     """Survey a filter covers, from its stream's collection (ZTF_alerts -> ZTF)."""
     collection = ((filter_.stream.altdata or {}) if filter_.stream else {}).get(
@@ -1067,6 +1085,7 @@ async def process_event_filter(
                 jd_start=jd_start,
                 jd_end=jd_end,
                 event_jd=event_jd,
+                graceid=_event_graceid(event),
                 survey=survey,
                 permissions=permissions,
             )

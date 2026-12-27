@@ -47,6 +47,7 @@ def _make_objects(broker_cls, survey="LSST", dateobs=None):
         id=11,
         dateobs=dateobs,
         trigger_id="S261226a",
+        aliases=["IGWN#S261226a"],
         groups=[SimpleNamespace(id=3)],
     )
     localization = SimpleNamespace(
@@ -118,8 +119,26 @@ def test_wide_localization_dispatches_to_query_skymap(monkeypatch):
     assert called_loc is loc
     assert kwargs["credible_level"] == 0.9
     assert kwargs["survey"] == "LSST"
+    assert kwargs["graceid"] == "S261226a"
     assert kwargs["event_jd"] == float(Time(event.dateobs).jd)
     assert kwargs["jd_start"] < kwargs["jd_end"]
+
+
+def test_event_graceid_extraction():
+    assert (
+        xm._event_graceid(SimpleNamespace(aliases=["IGWN#S261226a"], trigger_id="999"))
+        == "S261226a"
+    )
+    assert (
+        xm._event_graceid(SimpleNamespace(aliases=[], trigger_id="MS261226a"))
+        == "MS261226a"
+    )
+    assert (
+        xm._event_graceid(
+            SimpleNamespace(aliases=["FERMI#bn261219613"], trigger_id="bn261219613")
+        )
+        is None
+    )
 
 
 def test_wide_localization_still_respects_skip_radius_for_query_skymap(monkeypatch):

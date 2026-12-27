@@ -173,8 +173,8 @@ class BrokerAPI(_Base):
             region.
         kwargs: dict
             ``credible_level`` (float in ``(0, 1]``, default ``0.9``),
-            ``jd_start`` / ``jd_end``, ``event_jd``, ``survey``, and
-            ``permissions``, as for ``query_alerts``.
+            ``jd_start`` / ``jd_end``, ``event_jd``, ``graceid``, ``survey``,
+            and ``permissions``, as for ``query_alerts``.
 
         Returns
         -------
