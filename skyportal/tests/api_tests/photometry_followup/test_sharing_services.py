@@ -1038,7 +1038,6 @@ def test_a_manual_tns_report_replaces_one_waiting_for_its_delay(
     assert replaced["id"] == automatic["id"]
     assert replaced["tns_status"] == "Error: replaced by a manual submission"
 
-    # a manual report is not replaced by another one
     status, data = api(
         "POST", "sharing_service/submission", data=request_data, token=super_admin_token
     )
