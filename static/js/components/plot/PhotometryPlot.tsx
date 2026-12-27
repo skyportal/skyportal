@@ -18,8 +18,6 @@ import MenuItem from "@mui/material/MenuItem";
 import Menu from "@mui/material/Menu";
 import ChevronLeftIcon from "@mui/icons-material/ChevronLeft";
 import ChevronRightIcon from "@mui/icons-material/ChevronRight";
-import ExpandLessIcon from "@mui/icons-material/ExpandLess";
-import ExpandMoreIcon from "@mui/icons-material/ExpandMore";
 import TextField from "@mui/material/TextField";
 import Tooltip from "@mui/material/Tooltip";
 import Typography from "@mui/material/Typography";
@@ -46,6 +44,7 @@ import { shallowEqual } from "react-redux";
 import { showNotification } from "baselayer/components/Notifications";
 import { useAppSelector, useAppDispatch } from "../../types/hooks";
 import Button from "../Button";
+import CollapseToggle from "../analysis/CollapseToggle";
 import softButtonsSx from "../softButtons";
 
 import { useGetGroupsQuery } from "../../ducks/groups";
@@ -2757,10 +2756,9 @@ const PhotometryPlot = ({
     : [];
 
   const hasAnyTimeSeries = hasOpticalPhotometry || xrayDatasets.length > 0;
+  const showControls = !guided || showGuidedControls;
   const showModelFits =
-    tabIndex === 0 &&
-    (!guided || showGuidedControls) &&
-    (effectiveModelFits.length > 0 || !isReadOnly);
+    tabIndex === 0 && !guided && (effectiveModelFits.length > 0 || !isReadOnly);
   const needsOpticalForTab =
     !hasOpticalPhotometry && (tabIndex === 2 || isSedTab || isSolarSystemTab);
   const opticalReady = Boolean(
@@ -2770,7 +2768,7 @@ const PhotometryPlot = ({
     return (
       <PhotometryPlotSkeleton
         height={plotStyle?.height || "70vh"}
-        showRunFit={!isReadOnly}
+        showRunFit={!isReadOnly && !guided}
         showDuplicates={duplicateOptions?.length > 0}
       />
     );
@@ -3135,53 +3133,6 @@ const PhotometryPlot = ({
           style={{ width: "100%", height: "100%" }}
         />
       </div>
-      {!needsOpticalForTab && isLightCurveTab && guided && (
-        <Box
-          sx={(theme) => ({
-            ...softButtonsSx(theme),
-            display: "flex",
-            flexWrap: "wrap",
-            alignItems: "center",
-            gap: 1.5,
-            px: 2,
-            pt: 1,
-          })}
-        >
-          {tabIndex === 2 && !showGuidedControls && (
-            <Box
-              className={classes.controlRow}
-              sx={{ flex: "1 1 16rem", flexWrap: "wrap" }}
-            >
-              <Typography className={classes.controlLabel}>Period</Typography>
-              <Slider
-                size="small"
-                aria-label="Period"
-                value={Number(period)}
-                onChange={(_e, newValue) => setPeriod(newValue)}
-                valueLabelDisplay="auto"
-                step={0.1}
-                min={0.1}
-                max={365}
-                sx={{ flex: "1 1 10rem", mx: 1 }}
-              />
-              <Typography variant="body2" color="text.secondary">
-                {period} {periodUnit}
-              </Typography>
-            </Box>
-          )}
-          <Button
-            secondary
-            size="small"
-            endIcon={
-              showGuidedControls ? <ExpandLessIcon /> : <ExpandMoreIcon />
-            }
-            aria-expanded={showGuidedControls}
-            onClick={() => setShowGuidedControls(!showGuidedControls)}
-          >
-            Plot options
-          </Button>
-        </Box>
-      )}
       {showModelFits && (
         <Box
           className={classes.controlRow}
@@ -3469,71 +3420,159 @@ const PhotometryPlot = ({
             ))}
           </Box>
         )}
-      {!needsOpticalForTab &&
-        isLightCurveTab &&
-        (!guided || showGuidedControls) && (
-          <ControlsPanel>
-            {tabIndex === 2 && (
-              <Box className={classes.controlRow} sx={{ flexWrap: "wrap" }}>
-                <Typography className={classes.controlLabel}>Period</Typography>
-                <Slider
-                  size="small"
-                  aria-label="Period"
-                  value={Number(period)}
-                  onChange={(_e, newValue) => setPeriod(newValue)}
-                  valueLabelDisplay="auto"
-                  step={0.1}
-                  min={0.1}
-                  max={365}
-                  sx={{ flex: "1 1 12rem", mx: 1 }}
+      {!needsOpticalForTab && isLightCurveTab && (
+        <ControlsPanel>
+          {guided && (
+            <Box
+              onClick={() => setShowGuidedControls(!showGuidedControls)}
+              sx={{
+                mx: -2,
+                my: -1.5,
+                px: 2,
+                py: 0.5,
+                cursor: "pointer",
+                userSelect: "none",
+              }}
+            >
+              <Typography variant="subtitle2">
+                Plot options
+                <CollapseToggle
+                  open={showGuidedControls}
+                  onToggle={() => setShowGuidedControls(!showGuidedControls)}
+                  label="plot options"
                 />
-                <TextField
-                  value={period}
-                  onChange={(e) => setPeriod(e.target.value)}
-                  type="number"
-                  size="small"
-                  slotProps={{
-                    htmlInput: {
-                      step: 0.1,
-                      min: 0.1,
-                      max: 365,
-                      "aria-label": "Period",
-                    },
+              </Typography>
+            </Box>
+          )}
+          {tabIndex === 2 && (
+            <Box className={classes.controlRow} sx={{ flexWrap: "wrap" }}>
+              <Typography className={classes.controlLabel}>Period</Typography>
+              <Slider
+                size="small"
+                aria-label="Period"
+                value={Number(period)}
+                onChange={(_e, newValue) => setPeriod(newValue)}
+                valueLabelDisplay="auto"
+                step={0.1}
+                min={0.1}
+                max={365}
+                sx={{ flex: "1 1 12rem", mx: 1 }}
+              />
+              {showControls ? (
+                <>
+                  <TextField
+                    value={period}
+                    onChange={(e) => setPeriod(e.target.value)}
+                    type="number"
+                    size="small"
+                    slotProps={{
+                      htmlInput: {
+                        step: 0.1,
+                        min: 0.1,
+                        max: 365,
+                        "aria-label": "Period",
+                      },
+                    }}
+                    sx={{ width: "7rem", bgcolor: "background.paper" }}
+                  />
+                  <Select
+                    value={periodUnit}
+                    onChange={(e) => setPeriodUnit(e.target.value)}
+                    size="small"
+                    sx={{ bgcolor: "background.paper" }}
+                  >
+                    <MenuItem value="minutes">minutes</MenuItem>
+                    <MenuItem value="hours">hours</MenuItem>
+                    <MenuItem value="days">days</MenuItem>
+                  </Select>
+                  <Button
+                    size="small"
+                    variant="outlined"
+                    onClick={() => setPeriod(period * 2)}
+                  >
+                    ×2
+                  </Button>
+                  <Button
+                    size="small"
+                    variant="outlined"
+                    onClick={() => setPeriod(period / 2)}
+                  >
+                    ÷2
+                  </Button>
+                  <PeriodAnnotationDialog
+                    obj_id={obj_id}
+                    period={period}
+                    periodUnit={periodUnit}
+                  />
+                </>
+              ) : (
+                <Typography variant="body2" color="text.secondary">
+                  {period} {periodUnit}
+                </Typography>
+              )}
+            </Box>
+          )}
+          {showControls && (
+            <>
+              {tabIndex === 2 && (
+                <Box
+                  sx={{
+                    display: "flex",
+                    flexWrap: "wrap",
+                    alignItems: "center",
+                    columnGap: 4,
+                    rowGap: 1.5,
                   }}
-                  sx={{ width: "7rem", bgcolor: "background.paper" }}
-                />
-                <Select
-                  value={periodUnit}
-                  onChange={(e) => setPeriodUnit(e.target.value)}
-                  size="small"
-                  sx={{ bgcolor: "background.paper" }}
                 >
-                  <MenuItem value="minutes">minutes</MenuItem>
-                  <MenuItem value="hours">hours</MenuItem>
-                  <MenuItem value="days">days</MenuItem>
-                </Select>
-                <Button
-                  size="small"
-                  variant="outlined"
-                  onClick={() => setPeriod(period * 2)}
-                >
-                  ×2
-                </Button>
-                <Button
-                  size="small"
-                  variant="outlined"
-                  onClick={() => setPeriod(period / 2)}
-                >
-                  ÷2
-                </Button>
-                <PeriodAnnotationDialog
-                  obj_id={obj_id}
-                  period={period}
-                  periodUnit={periodUnit}
-                />
-              </Box>
-            )}
-            {tabIndex === 2 && (
+                  <Box
+                    className={classes.controlRow}
+                    sx={{ flex: "1 1 16rem", maxWidth: "28rem" }}
+                  >
+                    <Typography className={classes.controlLabel}>
+                      Smoothing
+                    </Typography>
+                    <Slider
+                      size="small"
+                      aria-label="Smoothing"
+                      value={Number(smoothing)}
+                      onChange={(_e, newValue) => setSmoothing(newValue)}
+                      valueLabelDisplay="auto"
+                      step={1}
+                      min={0}
+                      max={100}
+                      sx={{ flex: 1, mx: 1 }}
+                    />
+                    <TextField
+                      value={smoothing}
+                      onChange={(e) => setSmoothing(e.target.value)}
+                      type="number"
+                      size="small"
+                      slotProps={{
+                        htmlInput: {
+                          step: 1,
+                          min: 0,
+                          max: 100,
+                          "aria-label": "Smoothing",
+                        },
+                      }}
+                      sx={{ width: "5.5rem", bgcolor: "background.paper" }}
+                    />
+                  </Box>
+                  <Box className={classes.controlRow}>
+                    <Typography className={classes.controlLabel}>
+                      Phases
+                    </Typography>
+                    <Typography variant="body2">1</Typography>
+                    <Switch
+                      size="small"
+                      checked={phase === 2}
+                      onChange={() => setPhase(phase === 2 ? 1 : 2)}
+                      slotProps={{ input: { "aria-label": "Two phases" } }}
+                    />
+                    <Typography variant="body2">2</Typography>
+                  </Box>
+                </Box>
+              )}
               <Box
                 sx={{
                   display: "flex",
@@ -3543,369 +3582,322 @@ const PhotometryPlot = ({
                   rowGap: 1.5,
                 }}
               >
-                <Box
-                  className={classes.controlRow}
-                  sx={{ flex: "1 1 16rem", maxWidth: "28rem" }}
-                >
-                  <Typography className={classes.controlLabel}>
-                    Smoothing
-                  </Typography>
-                  <Slider
-                    size="small"
-                    aria-label="Smoothing"
-                    value={Number(smoothing)}
-                    onChange={(_e, newValue) => setSmoothing(newValue)}
-                    valueLabelDisplay="auto"
-                    step={1}
-                    min={0}
-                    max={100}
-                    sx={{ flex: 1, mx: 1 }}
+                {(tabIndex === 0 || tabIndex === 1) && (
+                  <PhotometryTimeBinControl
+                    widthMinutes={timeBinMinutes}
+                    onWidthChange={setTimeBinMinutes}
+                    rowClassName={classes.controlRow}
+                    labelClassName={classes.controlLabel}
                   />
-                  <TextField
-                    value={smoothing}
-                    onChange={(e) => setSmoothing(e.target.value)}
-                    type="number"
-                    size="small"
-                    slotProps={{
-                      htmlInput: {
-                        step: 1,
-                        min: 0,
-                        max: 100,
-                        "aria-label": "Smoothing",
-                      },
-                    }}
-                    sx={{ width: "5.5rem", bgcolor: "background.paper" }}
-                  />
-                </Box>
-                <Box className={classes.controlRow}>
-                  <Typography className={classes.controlLabel}>
-                    Phases
-                  </Typography>
-                  <Typography variant="body2">1</Typography>
-                  <Switch
-                    size="small"
-                    checked={phase === 2}
-                    onChange={() => setPhase(phase === 2 ? 1 : 2)}
-                    slotProps={{ input: { "aria-label": "Two phases" } }}
-                  />
-                  <Typography variant="body2">2</Typography>
-                </Box>
-              </Box>
-            )}
-            <Box
-              sx={{
-                display: "flex",
-                flexWrap: "wrap",
-                alignItems: "center",
-                columnGap: 4,
-                rowGap: 1.5,
-              }}
-            >
-              {(tabIndex === 0 || tabIndex === 1) && (
-                <PhotometryTimeBinControl
-                  widthMinutes={timeBinMinutes}
-                  onWidthChange={setTimeBinMinutes}
+                )}
+                <MarkerSizeControl
+                  markerSize={markerSize}
+                  onMarkerSizeChange={setMarkerSize}
                   rowClassName={classes.controlRow}
                   labelClassName={classes.controlLabel}
                 />
-              )}
-              <MarkerSizeControl
-                markerSize={markerSize}
-                onMarkerSizeChange={setMarkerSize}
-                rowClassName={classes.controlRow}
-                labelClassName={classes.controlLabel}
-              />
-              {(tabToPlotType(tabIndex) === "flux" ||
-                (tabToPlotType(tabIndex) === "mag" &&
-                  (photStats?.hasRadio || photStats?.hasXray))) && (
-                <Box className={classes.controlRow}>
-                  <Typography className={classes.controlLabel}>
-                    Flux unit
-                  </Typography>
-                  <Select
-                    value={fluxUnit}
-                    onChange={(e) => setFluxUnit(e.target.value)}
-                    size="small"
-                    sx={{ bgcolor: "background.paper" }}
-                  >
-                    {Object.keys(FLUX_UNIT_FACTORS).map((unit) => (
-                      <MenuItem key={unit} value={unit}>
-                        {unit}
-                      </MenuItem>
-                    ))}
-                  </Select>
-                </Box>
-              )}
-              {availableXrayQuantities.length > 1 &&
-                (tabIndex === 0 || tabIndex === 1) && (
+                {(tabToPlotType(tabIndex) === "flux" ||
+                  (tabToPlotType(tabIndex) === "mag" &&
+                    (photStats?.hasRadio || photStats?.hasXray))) && (
                   <Box className={classes.controlRow}>
                     <Typography className={classes.controlLabel}>
-                      X-ray quantity
+                      Flux unit
                     </Typography>
                     <Select
-                      value={displayedXrayQuantity ?? ""}
-                      onChange={(e) =>
-                        setSelectedXrayQuantity(e.target.value as XrayQuantity)
-                      }
+                      value={fluxUnit}
+                      onChange={(e) => setFluxUnit(e.target.value)}
                       size="small"
                       sx={{ bgcolor: "background.paper" }}
                     >
-                      {availableXrayQuantities.map((key) => (
-                        <MenuItem key={key} value={key}>
-                          {XRAY_QUANTITIES[key].label}
+                      {Object.keys(FLUX_UNIT_FACTORS).map((unit) => (
+                        <MenuItem key={unit} value={unit}>
+                          {unit}
                         </MenuItem>
                       ))}
                     </Select>
                   </Box>
                 )}
-              {cadences.length > 1 && (
+                {availableXrayQuantities.length > 1 &&
+                  (tabIndex === 0 || tabIndex === 1) && (
+                    <Box className={classes.controlRow}>
+                      <Typography className={classes.controlLabel}>
+                        X-ray quantity
+                      </Typography>
+                      <Select
+                        value={displayedXrayQuantity ?? ""}
+                        onChange={(e) =>
+                          setSelectedXrayQuantity(
+                            e.target.value as XrayQuantity,
+                          )
+                        }
+                        size="small"
+                        sx={{ bgcolor: "background.paper" }}
+                      >
+                        {availableXrayQuantities.map((key) => (
+                          <MenuItem key={key} value={key}>
+                            {XRAY_QUANTITIES[key].label}
+                          </MenuItem>
+                        ))}
+                      </Select>
+                    </Box>
+                  )}
+                {cadences.length > 1 && (
+                  <Box className={classes.controlRow}>
+                    <Typography className={classes.controlLabel}>
+                      Cadence
+                    </Typography>
+                    <Select
+                      value={selectedCadence}
+                      onChange={(e) => setSelectedCadence(e.target.value)}
+                      size="small"
+                      sx={{ bgcolor: "background.paper" }}
+                    >
+                      <MenuItem value="all">All</MenuItem>
+                      {cadences.map((cadence) => (
+                        <MenuItem key={cadence} value={cadence}>
+                          {cadence}
+                        </MenuItem>
+                      ))}
+                    </Select>
+                  </Box>
+                )}
+              </Box>
+              <Box
+                sx={{
+                  display: "flex",
+                  flexWrap: "wrap",
+                  alignItems: "center",
+                  columnGap: 3,
+                  rowGap: 0.5,
+                }}
+              >
+                <Tooltip
+                  title={
+                    showExtinctionCorrection
+                      ? "Non-detections are hidden when extinction correction is enabled"
+                      : ""
+                  }
+                >
+                  <FormControlLabel
+                    control={
+                      <Switch
+                        size="small"
+                        checked={showNonDetections && !showExtinctionCorrection}
+                        onChange={() =>
+                          setShowNonDetections(!showNonDetections)
+                        }
+                        disabled={showExtinctionCorrection}
+                      />
+                    }
+                    label="Non-detections"
+                  />
+                </Tooltip>
+                <FormControlLabel
+                  control={
+                    <Switch
+                      size="small"
+                      checked={showForcedPhotometry}
+                      onChange={() =>
+                        setshowForcedPhotometry(!showForcedPhotometry)
+                      }
+                    />
+                  }
+                  label="Forced photometry"
+                />
+                <Tooltip
+                  title={`Measurements below ${LOW_SIGNIFICANCE_SNR}σ are drawn at their limiting magnitude. Turn this on to plot the measured value instead.`}
+                >
+                  <FormControlLabel
+                    control={
+                      <Switch
+                        size="small"
+                        checked={showLowSignificance}
+                        onChange={() =>
+                          setShowLowSignificance(!showLowSignificance)
+                        }
+                      />
+                    }
+                    label={`Points <${LOW_SIGNIFICANCE_SNR}σ`}
+                  />
+                </Tooltip>
+                {tabToPlotType(tabIndex) === "flux" && (
+                  <Tooltip title="Plots the measured flux with its uncertainty, so a source fainter than the reference keeps its negative value instead of becoming an upper limit. A log flux axis cannot show it.">
+                    <FormControlLabel
+                      control={
+                        <Switch
+                          size="small"
+                          checked={showNegativeFlux}
+                          onChange={() =>
+                            setShowNegativeFlux(!showNegativeFlux)
+                          }
+                        />
+                      }
+                      label="Negative flux"
+                    />
+                  </Tooltip>
+                )}
+                {(tabToPlotType(tabIndex) === "flux" ||
+                  (tabToPlotType(tabIndex) === "mag" &&
+                    (photStats?.hasRadio || photStats?.hasXray))) && (
+                  <FormControlLabel
+                    control={
+                      <Switch
+                        size="small"
+                        checked={displayFluxAxisInLog}
+                        onChange={() =>
+                          setPlotAxes((current) => ({
+                            ...current,
+                            logFlux: !current.logFlux,
+                          }))
+                        }
+                      />
+                    }
+                    label="Log flux"
+                  />
+                )}
+                {t0 && (
+                  <Tooltip title={t0InRange ? "" : "T0 is out of range"}>
+                    <FormControlLabel
+                      control={
+                        <Switch
+                          size="small"
+                          disabled={!t0InRange}
+                          checked={displayXAxisSinceT0}
+                          onChange={() =>
+                            setPlotAxes((current) =>
+                              withLogTimeSinceT0(current, !current.sinceT0),
+                            )
+                          }
+                        />
+                      }
+                      label="Time since T0"
+                    />
+                  </Tooltip>
+                )}
+                {t0 && displayXAxisSinceT0 && (
+                  <FormControlLabel
+                    control={
+                      <Switch
+                        size="small"
+                        checked={displayXAxisInlog}
+                        onChange={() =>
+                          setPlotAxes((current) => ({
+                            ...current,
+                            logTime: !current.logTime,
+                          }))
+                        }
+                      />
+                    }
+                    label="Log time"
+                  />
+                )}
+                {config?.usePhotometryValidation && (
+                  <Tooltip title="Show only photometry points that have been validated">
+                    <FormControlLabel
+                      control={
+                        <Switch
+                          size="small"
+                          checked={showOnlyValidated}
+                          onChange={() =>
+                            setShowOnlyValidated(!showOnlyValidated)
+                          }
+                        />
+                      }
+                      label="Validated only"
+                    />
+                  </Tooltip>
+                )}
+              </Box>
+              {duplicateOptions?.length > 0 && (
                 <Box className={classes.controlRow}>
                   <Typography className={classes.controlLabel}>
-                    Cadence
+                    Possible duplicates
                   </Typography>
                   <Select
-                    value={selectedCadence}
-                    onChange={(e) => setSelectedCadence(e.target.value)}
+                    value={selectedDuplicates as any}
+                    onChange={(e: any) => {
+                      if (e.target.value.includes("Select all")) {
+                        if (
+                          e.target.value?.length !==
+                          duplicateOptions.length + 1
+                        ) {
+                          setSelectedDuplicates(
+                            duplicateOptions.map((d) => d.obj_id),
+                          );
+                        } else {
+                          setSelectedDuplicates([]);
+                        }
+                      } else {
+                        setSelectedDuplicates(e.target.value);
+                      }
+                    }}
                     size="small"
-                    sx={{ bgcolor: "background.paper" }}
+                    multiple
+                    displayEmpty
+                    sx={{
+                      flex: 1,
+                      maxWidth: "40rem",
+                      bgcolor: "background.paper",
+                    }}
+                    renderValue={(selected: any) => {
+                      const duplicatesValue = duplicateOptions.filter((d) =>
+                        selected.includes(d.obj_id),
+                      );
+                      if (duplicatesValue.length === 0) {
+                        return (
+                          <Typography variant="body2" color="text.secondary">
+                            None
+                          </Typography>
+                        );
+                      }
+                      return (
+                        <Box
+                          sx={{ display: "flex", flexWrap: "wrap", gap: 0.5 }}
+                        >
+                          {duplicatesValue.map((d) => (
+                            <RemovableChip
+                              key={d.obj_id}
+                              label={`${d.obj_id} (${d.separation.toFixed(2)}")`}
+                              size="small"
+                              onDelete={() =>
+                                setSelectedDuplicates(
+                                  selected.filter((id: any) => id !== d.obj_id),
+                                )
+                              }
+                            />
+                          ))}
+                        </Box>
+                      );
+                    }}
                   >
-                    <MenuItem value="all">All</MenuItem>
-                    {cadences.map((cadence) => (
-                      <MenuItem key={cadence} value={cadence}>
-                        {cadence}
+                    {duplicateOptions.length > 1 && (
+                      <MenuItem value="Select all" key="Select all">
+                        <Checkbox
+                          size="small"
+                          checked={
+                            selectedDuplicates.length ===
+                            duplicateOptions.length
+                          }
+                        />
+                        Select all
+                      </MenuItem>
+                    )}
+                    {duplicateOptions.map((d) => (
+                      <MenuItem key={d.obj_id} value={d.obj_id}>
+                        <Checkbox
+                          checked={selectedDuplicates.includes(d.obj_id)}
+                          size="small"
+                        />
+                        {d.obj_id} ({d.separation.toFixed(2)} arcsec)
                       </MenuItem>
                     ))}
                   </Select>
                 </Box>
               )}
-            </Box>
-            <Box
-              sx={{
-                display: "flex",
-                flexWrap: "wrap",
-                alignItems: "center",
-                columnGap: 3,
-                rowGap: 0.5,
-              }}
-            >
-              <Tooltip
-                title={
-                  showExtinctionCorrection
-                    ? "Non-detections are hidden when extinction correction is enabled"
-                    : ""
-                }
-              >
-                <FormControlLabel
-                  control={
-                    <Switch
-                      size="small"
-                      checked={showNonDetections && !showExtinctionCorrection}
-                      onChange={() => setShowNonDetections(!showNonDetections)}
-                      disabled={showExtinctionCorrection}
-                    />
-                  }
-                  label="Non-detections"
-                />
-              </Tooltip>
-              <FormControlLabel
-                control={
-                  <Switch
-                    size="small"
-                    checked={showForcedPhotometry}
-                    onChange={() =>
-                      setshowForcedPhotometry(!showForcedPhotometry)
-                    }
-                  />
-                }
-                label="Forced photometry"
-              />
-              <Tooltip
-                title={`Measurements below ${LOW_SIGNIFICANCE_SNR}σ are drawn at their limiting magnitude. Turn this on to plot the measured value instead.`}
-              >
-                <FormControlLabel
-                  control={
-                    <Switch
-                      size="small"
-                      checked={showLowSignificance}
-                      onChange={() =>
-                        setShowLowSignificance(!showLowSignificance)
-                      }
-                    />
-                  }
-                  label={`Points <${LOW_SIGNIFICANCE_SNR}σ`}
-                />
-              </Tooltip>
-              {tabToPlotType(tabIndex) === "flux" && (
-                <Tooltip title="Plots the measured flux with its uncertainty, so a source fainter than the reference keeps its negative value instead of becoming an upper limit. A log flux axis cannot show it.">
-                  <FormControlLabel
-                    control={
-                      <Switch
-                        size="small"
-                        checked={showNegativeFlux}
-                        onChange={() => setShowNegativeFlux(!showNegativeFlux)}
-                      />
-                    }
-                    label="Negative flux"
-                  />
-                </Tooltip>
-              )}
-              {(tabToPlotType(tabIndex) === "flux" ||
-                (tabToPlotType(tabIndex) === "mag" &&
-                  (photStats?.hasRadio || photStats?.hasXray))) && (
-                <FormControlLabel
-                  control={
-                    <Switch
-                      size="small"
-                      checked={displayFluxAxisInLog}
-                      onChange={() =>
-                        setPlotAxes((current) => ({
-                          ...current,
-                          logFlux: !current.logFlux,
-                        }))
-                      }
-                    />
-                  }
-                  label="Log flux"
-                />
-              )}
-              {t0 && (
-                <Tooltip title={t0InRange ? "" : "T0 is out of range"}>
-                  <FormControlLabel
-                    control={
-                      <Switch
-                        size="small"
-                        disabled={!t0InRange}
-                        checked={displayXAxisSinceT0}
-                        onChange={() =>
-                          setPlotAxes((current) =>
-                            withLogTimeSinceT0(current, !current.sinceT0),
-                          )
-                        }
-                      />
-                    }
-                    label="Time since T0"
-                  />
-                </Tooltip>
-              )}
-              {t0 && displayXAxisSinceT0 && (
-                <FormControlLabel
-                  control={
-                    <Switch
-                      size="small"
-                      checked={displayXAxisInlog}
-                      onChange={() =>
-                        setPlotAxes((current) => ({
-                          ...current,
-                          logTime: !current.logTime,
-                        }))
-                      }
-                    />
-                  }
-                  label="Log time"
-                />
-              )}
-              {config?.usePhotometryValidation && (
-                <Tooltip title="Show only photometry points that have been validated">
-                  <FormControlLabel
-                    control={
-                      <Switch
-                        size="small"
-                        checked={showOnlyValidated}
-                        onChange={() =>
-                          setShowOnlyValidated(!showOnlyValidated)
-                        }
-                      />
-                    }
-                    label="Validated only"
-                  />
-                </Tooltip>
-              )}
-            </Box>
-            {duplicateOptions?.length > 0 && (
-              <Box className={classes.controlRow}>
-                <Typography className={classes.controlLabel}>
-                  Possible duplicates
-                </Typography>
-                <Select
-                  value={selectedDuplicates as any}
-                  onChange={(e: any) => {
-                    if (e.target.value.includes("Select all")) {
-                      if (
-                        e.target.value?.length !==
-                        duplicateOptions.length + 1
-                      ) {
-                        setSelectedDuplicates(
-                          duplicateOptions.map((d) => d.obj_id),
-                        );
-                      } else {
-                        setSelectedDuplicates([]);
-                      }
-                    } else {
-                      setSelectedDuplicates(e.target.value);
-                    }
-                  }}
-                  size="small"
-                  multiple
-                  displayEmpty
-                  sx={{
-                    flex: 1,
-                    maxWidth: "40rem",
-                    bgcolor: "background.paper",
-                  }}
-                  renderValue={(selected: any) => {
-                    const duplicatesValue = duplicateOptions.filter((d) =>
-                      selected.includes(d.obj_id),
-                    );
-                    if (duplicatesValue.length === 0) {
-                      return (
-                        <Typography variant="body2" color="text.secondary">
-                          None
-                        </Typography>
-                      );
-                    }
-                    return (
-                      <Box sx={{ display: "flex", flexWrap: "wrap", gap: 0.5 }}>
-                        {duplicatesValue.map((d) => (
-                          <RemovableChip
-                            key={d.obj_id}
-                            label={`${d.obj_id} (${d.separation.toFixed(2)}")`}
-                            size="small"
-                            onDelete={() =>
-                              setSelectedDuplicates(
-                                selected.filter((id: any) => id !== d.obj_id),
-                              )
-                            }
-                          />
-                        ))}
-                      </Box>
-                    );
-                  }}
-                >
-                  {duplicateOptions.length > 1 && (
-                    <MenuItem value="Select all" key="Select all">
-                      <Checkbox
-                        size="small"
-                        checked={
-                          selectedDuplicates.length === duplicateOptions.length
-                        }
-                      />
-                      Select all
-                    </MenuItem>
-                  )}
-                  {duplicateOptions.map((d) => (
-                    <MenuItem key={d.obj_id} value={d.obj_id}>
-                      <Checkbox
-                        checked={selectedDuplicates.includes(d.obj_id)}
-                        size="small"
-                      />
-                      {d.obj_id} ({d.separation.toFixed(2)} arcsec)
-                    </MenuItem>
-                  ))}
-                </Select>
-              </Box>
-            )}
-          </ControlsPanel>
-        )}
+            </>
+          )}
+        </ControlsPanel>
+      )}
     </div>
   );
 };
