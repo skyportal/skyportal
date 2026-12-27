@@ -129,10 +129,9 @@ def restrict_skymap(
 ):
     """Zero probability outside the requested region before scheduling.
 
-    Cuts are applied in physical order so an area cap (such as Rubin ToO
-    2026's 1500 deg² limit) keeps the highest-probability pixels within the
-    observable portion of the localization: declination and Galactic-plane
-    cuts first, then credible level, then top-probability area cap.
+    The area cap comes last, so it keeps the most probable pixels that the
+    declination, Galactic-plane and credible-level cuts leave. It does not
+    know what the telescope can observe: a remote worker applies it instead.
     """
     credible_cut = integrated_probability is not None and integrated_probability < 100
     dec_cut = max_dec is not None
@@ -231,6 +230,7 @@ def run_m4opt(
     maximum_airmass=None,
     allowed_field_ids=None,
     missing_quadrants=None,
+    fields=None,
     workdir=None,
 ):
     """Run `m4opt schedule` and return the schedule table it wrote.
@@ -250,6 +250,7 @@ def run_m4opt(
     }
     if ztf_only_settings and not supports_ztf_settings(mission):
         raise M4OPTError("ZTF field settings require a remote ZTF worker.")
+    worker_settings = supports_mission_settings(mission)
     mission_settings = {
         **ztf_only_settings,
         **{
@@ -257,13 +258,22 @@ def run_m4opt(
             for key, value in {
                 "maximum_airmass": maximum_airmass,
                 "max_dec_deg": float(max_dec)
-                if max_dec is not None and supports_mission_settings(mission)
+                if max_dec is not None and worker_settings
+                else None,
+                "max_area_deg2": float(max_area)
+                if max_area is not None and worker_settings
+                else None,
+                "fields": [
+                    [field.field_id, float(field.ra), float(field.dec)]
+                    for field in fields
+                ]
+                if fields and worker_settings and mission != "ztf"
                 else None,
             }.items()
             if value is not None
         },
     }
-    if mission_settings and not supports_mission_settings(mission):
+    if mission_settings and not worker_settings:
         raise M4OPTError(
             "Mission airmass and field settings require a remote ZTF or Rubin worker."
         )
@@ -279,7 +289,7 @@ def run_m4opt(
         integrated_probability,
         galactic_latitude,
         max_dec=max_dec,
-        max_area=max_area,
+        max_area=None if worker_settings else max_area,
     )
 
     with tempfile.TemporaryDirectory(dir=workdir) as tmp:
@@ -423,6 +433,13 @@ def run_m4opt(
                 "likely outside the field of regard for the whole window, "
                 f"{start_time.iso} to {end_time.iso}."
             )
+        # Otherwise these are rows of M4OPT's own grid, not our field IDs.
+        if (
+            mission != "ztf"
+            and "fields" not in mission_settings
+            and "field_id" in table.colnames
+        ):
+            table.remove_column("field_id")
         return table
 
 
@@ -446,10 +463,10 @@ def read_schedule(path):
 def schedule_rows(table, fields, *, separation=None):
     """Pair each observation in an M4OPT schedule with the field it points at.
 
-    Yields `(field, obstime, exposure_time, bandpass)`. Missions with their own
-    sky grid identifiers report one per observation, which is the same number
-    SkyPortal stores and so joins exactly. Missions that generate their grid
-    geometrically report none, and those fall back to matching on position.
+    Yields `(field, obstime, exposure_time, bandpass)`. A schedule made on the
+    instrument's own fields reports the number SkyPortal stores and so joins
+    exactly. One made on a grid that M4OPT generates reports none, and falls
+    back to matching on position.
     """
     observations = table[table["action"] == "observe"]
     if len(observations) == 0:
@@ -617,6 +634,7 @@ def generate_m4opt_plan(session, plans, requests):
                 maximum_airmass=payload.get("maximum_airmass"),
                 allowed_field_ids=allowed_field_ids,
                 missing_quadrants=job["missing_quadrants"] if ztf_settings else None,
+                fields=job["fields"],
             )
 
         for job in jobs:

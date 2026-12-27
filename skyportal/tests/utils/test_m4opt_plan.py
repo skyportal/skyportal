@@ -372,7 +372,12 @@ def test_remote_worker_applies_rubin_night1_settings(monkeypatch, applied):
     table.write(stream, format="ascii.ecsv")
     response_data = {"schedule": base64.b64encode(stream.getvalue().encode()).decode()}
     if applied:
-        response_data["applied_settings"] = ["max_dec_deg", "maximum_airmass"]
+        response_data["applied_settings"] = [
+            "fields",
+            "max_area_deg2",
+            "max_dec_deg",
+            "maximum_airmass",
+        ]
     response = Mock()
     response.json.return_value = response_data
     post = Mock(return_value=response)
@@ -390,6 +395,7 @@ def test_remote_worker_applies_rubin_night1_settings(monkeypatch, applied):
         "maximum_airmass": 2.0,
         "max_dec": 30.0,
         "max_area": 1500.0,
+        "fields": [field(1, 10.0, -20.0, field_id=12)],
     }
     if applied:
         result = m4opt_plan.run_m4opt(object(), "rubin", **kwargs)
@@ -403,6 +409,8 @@ def test_remote_worker_applies_rubin_night1_settings(monkeypatch, applied):
     assert sent["maximum_airmass"] == 2.0
     assert sent["max_dec_deg"] == 30.0
     assert sent["cadence_seconds"] == 1800.0
+    assert sent["max_area_deg2"] == 1500.0
+    assert sent["fields"] == [[12, 10.0, -20.0]]
 
 
 def test_rubin_rejects_ztf_only_field_settings(monkeypatch):
