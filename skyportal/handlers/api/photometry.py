@@ -71,6 +71,7 @@ from ...utils.data_access import default_extra_share_group_ids
 from ...utils.extinction import calculate_extinction, deredden_flux
 from ...utils.naive_datetime import utcnow_naive
 from ...utils.parse import str_to_bool
+from ...utils.sync_enqueue import enqueue_sync_many
 from ...utils.sync_marker import (
     SyncMarkerRefused,
     assert_marker_scoped_to_link,
@@ -1448,6 +1449,7 @@ async def insert_new_photometry_data(
     refresh=False,
     duplicates=None,
     sync_marker=None,
+    sync=False,
 ):
     # validate=True ⇒ ON CONFLICT DO NOTHING + raise if any row conflicted
     # (preserves the user-visible "duplicates already exist" error path).
@@ -1674,12 +1676,18 @@ async def insert_new_photometry_data(
         for p in all_phot:
             session.expunge(p)
     # Same transaction as the point; ON CONFLICT makes retries idempotent.
-    if sync_marker is not None and ids:
+    # Only mark rows freshly inserted by this call so a sync delivery that
+    # collides with an existing local point shares it without hijacking it.
+    if sync_marker is not None and ids and params[0].get("_inserted"):
         await session.execute(
             pg_insert(PhotometrySyncCopy.__table__)
             .values(photometry_id=ids[0], sync_marker=sync_marker)
             .on_conflict_do_nothing(index_elements=["photometry_id"])
         )
+    if sync and sync_marker is None and not stream_ids:
+        inserted_ids = [packet["id"] for packet in params if packet.get("_inserted")]
+        if inserted_ids:
+            await enqueue_sync_many(session, "photometry", inserted_ids, group_ids)
     await session.commit()
 
     if refresh:
@@ -2048,6 +2056,7 @@ class PhotometryHandler(BaseHandler):
         marker = body.sync_marker
 
         async with self.AsyncSession() as session:
+            bot_link = None
             if marker is not None:
                 bot_link = await resolve_sync_bot_link(session, self.current_user)
                 try:
@@ -2057,23 +2066,32 @@ class PhotometryHandler(BaseHandler):
                     assert_marker_scoped_to_link(marker, bot_link)
                 except SyncMarkerRefused as exc:
                     return self.error(str(exc))
-
-            try:
-                group_ids = await get_group_ids(
-                    body.model_dump(exclude_unset=True),
-                    self.associated_user_object,
-                    session,
-                )
-            except ValidationError as e:
-                return self.error(e.args[0])
-            try:
-                stream_ids = await get_stream_ids(
-                    body.model_dump(exclude_unset=True),
-                    self.associated_user_object,
-                    session,
-                )
-            except ValidationError as e:
-                return self.error(e.args[0])
+                if body.group_ids != [bot_link.group_id]:
+                    return self.error(
+                        f"sync_marker requires group_ids=[{bot_link.group_id}] "
+                        "(the bot's link group)."
+                    )
+                if body.stream_ids:
+                    return self.error("sync_marker cannot be combined with stream_ids.")
+                group_ids = [bot_link.group_id]
+                stream_ids = []
+            else:
+                try:
+                    group_ids = await get_group_ids(
+                        body.model_dump(exclude_unset=True),
+                        self.associated_user_object,
+                        session,
+                    )
+                except ValidationError as e:
+                    return self.error(e.args[0])
+                try:
+                    stream_ids = await get_stream_ids(
+                        body.model_dump(exclude_unset=True),
+                        self.associated_user_object,
+                        session,
+                    )
+                except ValidationError as e:
+                    return self.error(e.args[0])
 
             try:
                 body_dict = body.model_dump(exclude_unset=True)
@@ -2099,14 +2117,45 @@ class PhotometryHandler(BaseHandler):
                 )
 
             if marker is not None:
-                # Lookup by marker: if the side table already has a row, the
-                # linked Photometry is the copy to update in place.
+                # Lookup by marker: if the side table already has a row, attach
+                # this link's group and return the existing copy id.
                 existing_copy = await session.scalar(
                     sa.select(PhotometrySyncCopy).where(
                         PhotometrySyncCopy.sync_marker == marker
                     )
                 )
                 if existing_copy is not None:
+                    existing_phot = await session.get(
+                        Photometry, existing_copy.photometry_id
+                    )
+                    posted_obj_id = df["obj_id"].iloc[0]
+                    if (
+                        existing_phot is not None
+                        and existing_phot.obj_id != posted_obj_id
+                    ):
+                        return self.error(
+                            f"sync_marker matches a photometry point of "
+                            f"{existing_phot.obj_id}, not {posted_obj_id}."
+                        )
+                    now = utcnow_naive()
+                    await session.execute(
+                        pg_insert(GroupPhotometry)
+                        .values(
+                            [
+                                {
+                                    "photometr_id": existing_copy.photometry_id,
+                                    "group_id": gid,
+                                    "created_at": now,
+                                    "modified": now,
+                                }
+                                for gid in group_ids
+                            ]
+                        )
+                        .on_conflict_do_nothing(
+                            index_elements=["group_id", "photometr_id"]
+                        )
+                    )
+                    await session.commit()
                     return self.success(
                         data={
                             "ids": [existing_copy.photometry_id],
@@ -2128,8 +2177,10 @@ class PhotometryHandler(BaseHandler):
                     stream_ids,
                     self.associated_user_object,
                     session,
+                    validate=(marker is None),
                     refresh=refresh,
                     sync_marker=marker,
+                    sync=(marker is None),
                 )
             except Exception as e:
                 await session.rollback()
@@ -2412,6 +2463,7 @@ class PhotometryHandler(BaseHandler):
                         session,
                         validate=False,
                         refresh=refresh,
+                        sync=True,
                     )
 
                     for (df_index, _), id in zip(new_photometry.iterrows(), ids):
