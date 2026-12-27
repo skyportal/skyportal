@@ -112,7 +112,7 @@ import SourceSkeleton from "./SourceSkeleton";
 import Button from "../Button";
 
 import ObjectTags from "../ObjectTags";
-import { useFetchSourceSpectraQuery } from "../../ducks/spectra";
+import { type Spectrum, useFetchSourceSpectraQuery } from "../../ducks/spectra";
 import { useFetchSourcePhotometryQuery } from "../../ducks/photometry";
 import useAssociatedSpectra from "./useAssociatedSpectra";
 import {
@@ -445,10 +445,18 @@ const SourceContent = ({ source }: SourceContentProps) => {
     source.id,
     source.associated_objs,
   );
-  const plottedSpectra = useMemo(
-    () => [...(spectra ?? []), ...associatedSpectra.spectra],
-    [spectra, associatedSpectra.spectra],
-  );
+  const plottedSpectra = useMemo(() => {
+    const dataKey = ({ wavelengths, fluxes }: Spectrum) =>
+      JSON.stringify([wavelengths, fluxes]);
+    const associated = new Map(
+      associatedSpectra.spectra.map((spectrum) => [
+        dataKey(spectrum),
+        spectrum,
+      ]),
+    );
+    spectra?.forEach((spectrum) => associated.delete(dataKey(spectrum)));
+    return [...(spectra ?? []), ...associated.values()];
+  }, [spectra, associatedSpectra.spectra]);
   const waitingForSpectra =
     (fetchingSpectra && spectra === undefined) || associatedSpectra.isLoading;
   // Spectra exist that the viewer cannot open: "no spectrum exists" would be
