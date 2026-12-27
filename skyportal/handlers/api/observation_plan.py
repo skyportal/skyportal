@@ -78,7 +78,10 @@ from baselayer.app.custom_exceptions import AccessError
 from baselayer.app.env import load_env
 from baselayer.app.flow import Flow
 from baselayer.log import make_log
-from skyportal.enum_types import ALLOWED_BANDPASSES
+from skyportal.enum_types import (
+    ALLOWED_BANDPASSES,
+    OBSERVATION_PLAN_STATUS_CATEGORIES,
+)
 from skyportal.handlers.api.observingrun import post_observing_run
 from skyportal.utils.calculations import get_rise_set_time, get_target
 from skyportal.utils.observation_plan import (
@@ -112,6 +115,13 @@ from ...models.schema import ObservationPlanPost
 from ...utils.earthquake import COUNTRIES_FILE
 from ...utils.naive_datetime import utcnow_naive
 from ...utils.parse import get_page_and_n_per_page
+from ...utils.request_status import (
+    seconds_between,
+    status_category,
+    status_category_clause,
+    status_clause,
+    status_reason_clause,
+)
 from ...utils.simsurvey import get_simsurvey_parameters, random_parameters_notheta
 from ..base import BaseHandler
 
@@ -1280,75 +1290,158 @@ class ObservationPlanRequestHandler(BaseHandler):
 
                 return self.success(data=data_out)
 
-            observation_plan_requests = ObservationPlanRequest.select(
-                session.user_or_token, options=options
+            # Access control joins through each request's event and allocation, so
+            # select by id to keep counts and pages to one row per request.
+            stmt = sa.select(ObservationPlanRequest).where(
+                ObservationPlanRequest.id.in_(
+                    ObservationPlanRequest.select(
+                        session.user_or_token, columns=[ObservationPlanRequest.id]
+                    )
+                )
             )
 
             if start_date:
-                start_date = arrow.get(start_date.strip()).naive
-                observation_plan_requests = observation_plan_requests.where(
-                    ObservationPlanRequest.created_at >= start_date
+                stmt = stmt.where(
+                    ObservationPlanRequest.created_at
+                    >= arrow.get(start_date.strip()).naive
                 )
             if end_date:
-                end_date = arrow.get(end_date.strip()).naive
-                observation_plan_requests = observation_plan_requests.where(
-                    ObservationPlanRequest.created_at <= end_date
+                stmt = stmt.where(
+                    ObservationPlanRequest.created_at
+                    <= arrow.get(end_date.strip()).naive
                 )
             if dateobs:
-                parsed_dateobs = arrow.get(dateobs).naive
-                gcn_event_query = GcnEvent.select(self.current_user).where(
-                    GcnEvent.dateobs == parsed_dateobs
-                )
-                gcn_event_subquery = gcn_event_query.subquery()
-                observation_plan_requests = observation_plan_requests.join(
-                    gcn_event_subquery,
-                    ObservationPlanRequest.gcnevent_id == gcn_event_subquery.c.id,
+                stmt = stmt.where(
+                    ObservationPlanRequest.gcnevent_id.in_(
+                        GcnEvent.select(
+                            session.user_or_token, columns=[GcnEvent.id]
+                        ).where(GcnEvent.dateobs == arrow.get(dateobs).naive)
+                    )
                 )
             if query.instrumentID is not None:
-                # allocation query required as only way to reach
-                # instrument_id is through allocation (as requests
-                # are associated to allocations, not instruments)
-                allocation_query = Allocation.select(self.current_user).where(
-                    Allocation.instrument_id == query.instrumentID
-                )
-                allocation_subquery = allocation_query.subquery()
-                observation_plan_requests = observation_plan_requests.join(
-                    allocation_subquery,
-                    ObservationPlanRequest.allocation_id == allocation_subquery.c.id,
+                stmt = stmt.where(
+                    ObservationPlanRequest.allocation_id.in_(
+                        Allocation.select(
+                            session.user_or_token, columns=[Allocation.id]
+                        ).where(Allocation.instrument_id == query.instrumentID)
+                    )
                 )
             if status:
-                observation_plan_requests = observation_plan_requests.where(
-                    ObservationPlanRequest.status.contains(status.strip())
+                stmt = stmt.where(
+                    status_clause(
+                        ObservationPlanRequest.status,
+                        status.strip(),
+                        OBSERVATION_PLAN_STATUS_CATEGORIES,
+                    )
+                )
+            if query.statusReason:
+                stmt = stmt.where(
+                    status_reason_clause(
+                        ObservationPlanRequest.status, query.statusReason
+                    )
                 )
 
-            count_stmt = sa.select(func.count()).select_from(observation_plan_requests)
-            total_matches = await session.scalar(count_stmt)
+            # Sending a finished plan to the telescope modifies its request, so
+            # time the plans themselves.
+            finished = (
+                sa.select(
+                    EventObservationPlan.observation_plan_request_id,
+                    func.max(EventObservationPlan.modified).label("at"),
+                )
+                .group_by(EventObservationPlan.observation_plan_request_id)
+                .subquery()
+            )
+            duration = sa.case(
+                (
+                    status_category_clause(
+                        ObservationPlanRequest.status,
+                        "pending",
+                        OBSERVATION_PLAN_STATUS_CATEGORIES,
+                    ),
+                    None,
+                ),
+                else_=seconds_between(
+                    ObservationPlanRequest.created_at,
+                    func.coalesce(finished.c.at, ObservationPlanRequest.modified),
+                ),
+            ).label("duration")
+            timed_stmt = stmt.outerjoin(
+                finished,
+                finished.c.observation_plan_request_id == ObservationPlanRequest.id,
+            ).add_columns(duration)
+
+            if query.statusCounts:
+                matched = timed_stmt.subquery()
+                rows = await session.execute(
+                    sa.select(
+                        matched.c.status, func.count(), func.max(matched.c.duration)
+                    ).group_by(matched.c.status)
+                )
+                return self.success(
+                    data={
+                        "statusCounts": [
+                            {
+                                "status": request_status,
+                                "category": status_category(
+                                    request_status, OBSERVATION_PLAN_STATUS_CATEGORIES
+                                ),
+                                "count": count,
+                                "slowest": slowest,
+                            }
+                            for request_status, count, slowest in rows
+                        ]
+                    }
+                )
+
+            total_matches = await session.scalar(
+                sa.select(func.count()).select_from(stmt.subquery())
+            )
+            sort_column = {
+                "created_at": ObservationPlanRequest.created_at,
+                "status": ObservationPlanRequest.status,
+                "duration": duration,
+            }[query.sortBy]
+            page = (
+                timed_stmt.join(
+                    Localization,
+                    Localization.id == ObservationPlanRequest.localization_id,
+                )
+                .add_columns(Localization.localization_name)
+                .options(*options)
+                .order_by(
+                    (
+                        sort_column.asc()
+                        if query.sortOrder == "asc"
+                        else sort_column.desc()
+                    ).nulls_last(),
+                    ObservationPlanRequest.id.desc(),
+                )
+            )
             if n_per_page is not None:
-                observation_plan_requests = (
-                    observation_plan_requests.distinct()
-                    .limit(n_per_page)
-                    .offset((page_number - 1) * n_per_page)
-                )
-            result = await session.scalars(observation_plan_requests)
-            observation_plan_requests = result.unique().all()
+                page = page.limit(n_per_page).offset((page_number - 1) * n_per_page)
+            result = await session.execute(page)
 
-            info = {}
             # The status page lists requests across every event, so it needs the
             # event and instrument named on each row rather than as ids to chase.
-            info["requests"] = [
-                {
-                    **req.to_dict(),
-                    "dateobs": req.gcnevent.dateobs if req.gcnevent else None,
-                    "instrument_name": (
-                        req.allocation.instrument.name
-                        if req.allocation and req.allocation.instrument
-                        else None
-                    ),
+            return self.success(
+                data={
+                    "requests": [
+                        {
+                            **req.to_dict(),
+                            "dateobs": req.gcnevent.dateobs if req.gcnevent else None,
+                            "instrument_name": (
+                                req.allocation.instrument.name
+                                if req.allocation and req.allocation.instrument
+                                else None
+                            ),
+                            "localization_name": localization_name,
+                            "duration": seconds,
+                        }
+                        for req, seconds, localization_name in result.unique().all()
+                    ],
+                    "totalMatches": int(total_matches),
                 }
-                for req in observation_plan_requests
-            ]
-            info["totalMatches"] = int(total_matches)
-            return self.success(data=info)
+            )
 
     @permissions(["Manage observation plans"])
     async def delete(self, observation_plan_request_id: int):

@@ -804,6 +804,7 @@ def test_followup_status_categories(
         "status": "rejected: invalid token",
         "category": "failed",
         "count": 1,
+        "slowest": None,
     } in data["data"]["statusCounts"]
 
 

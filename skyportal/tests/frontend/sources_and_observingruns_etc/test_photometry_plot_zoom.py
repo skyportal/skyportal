@@ -1,3 +1,5 @@
+import re
+
 from playwright.sync_api import expect
 
 from skyportal.tests import api
@@ -97,3 +99,61 @@ def test_zoom_survives_new_photometry(
     assert after == zoomed, (
         f"the zoom was reset by new photometry: {zoomed} became {after}"
     )
+
+
+def test_reset_fits_the_visible_points(
+    page, super_admin_user, super_admin_token, public_source, public_group, sedm
+):
+    """Reset zooms to the points on screen and leaves hidden bands hidden."""
+    night = [59801.30, 59801.32, 59801.34]
+
+    def post_point(mjd):
+        status, _ = api(
+            "POST",
+            "photometry",
+            data={
+                "obj_id": public_source.id,
+                "mjd": mjd,
+                "instrument_id": sedm.id,
+                "filter": "sdssu",
+                "group_ids": [public_group.id],
+                "mag": 18.1,
+                "magerr": 0.1,
+                "limiting_mag": 22.0,
+                "magsys": "ab",
+            },
+            params={"refresh": "true"},
+            token=super_admin_token,
+        )
+        assert status == 200
+
+    for mjd in night:
+        post_point(mjd)
+
+    page.goto(f"/become_user/{super_admin_user.id}")
+    page.goto(f"/source/{public_source.id}")
+    page.wait_for_selector(PLOT)
+    page.wait_for_timeout(2000)
+    full = page.evaluate(X_RANGE)
+    assert full[1] - full[0] > 1000
+
+    def reset():
+        page.locator(PLOT).first.hover()
+        page.locator(f"{PLOT} .modebar-btn[data-title='Reset']").click()
+        page.wait_for_timeout(1000)
+        return page.evaluate(X_RANGE)
+
+    assert reset() == full, "with nothing hidden, reset shows everything"
+
+    chip = page.locator(".MuiChip-root", has_text="u").filter(
+        has_text=re.compile(r"^\s*u\s*$")
+    )
+    chip.dblclick()
+    lo, hi = reset()
+    assert night[0] - 0.01 < lo < night[0]
+    assert night[-1] < hi < night[-1] + 0.01
+
+    before_count = page.evaluate(POINT_COUNT)
+    post_point(59900.0)
+    page.wait_for_function(f"({POINT_COUNT})() > {before_count}", timeout=30000)
+    assert page.evaluate(X_RANGE) == [lo, hi], "new photometry widened the view"

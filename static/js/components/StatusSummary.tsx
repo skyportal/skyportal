@@ -11,6 +11,7 @@ import Tooltip from "@mui/material/Tooltip";
 import Typography from "@mui/material/Typography";
 import { alpha } from "@mui/material/styles";
 
+import { formatDuration } from "../utils/format";
 import SegmentedControl from "./SegmentedControl";
 
 const HOUR_MS = 3600 * 1000;
@@ -154,6 +155,8 @@ interface StatusTilesProps {
   onSelect: (value: string) => void;
   // Statuses summed into the "% failed" next to the proportion bar.
   failed: string[];
+  // Longest duration in seconds, shown after the "% failed".
+  slowest?: number | undefined;
   // Case-by-case detail of the selected tile, summarised under the bar.
   breakdown?: BreakdownItem[] | undefined;
   // Reason chip narrowing the selected tile further ("" for none).
@@ -166,9 +169,11 @@ interface StatusTilesProps {
 const StatusBar = ({
   tiles,
   failed,
+  slowest,
 }: {
   tiles: StatusTile[];
   failed: string[];
+  slowest?: number | undefined;
 }) => {
   const segments = tiles.filter(({ value, count }) => value && count);
   const total = segments.reduce((sum, { count }) => sum + count!, 0);
@@ -207,6 +212,15 @@ const StatusBar = ({
       >
         {failedShare}% failed
       </Typography>
+      {!!slowest && (
+        <Typography
+          variant="caption"
+          color="text.secondary"
+          sx={{ whiteSpace: "nowrap" }}
+        >
+          Slowest: {formatDuration(slowest)}
+        </Typography>
+      )}
     </Box>
   );
 };
@@ -344,6 +358,7 @@ export const StatusTiles = ({
   selected,
   onSelect,
   failed,
+  slowest,
   breakdown,
   reason = "",
   onReasonSelect,
@@ -391,7 +406,7 @@ export const StatusTiles = ({
             </ToggleButton>
           ))}
       </ToggleButtonGroup>
-      <StatusBar tiles={tiles} failed={failed} />
+      <StatusBar tiles={tiles} failed={failed} slowest={slowest} />
       {selected && breakdown?.length ? (
         <StatusBreakdown
           key={selected}

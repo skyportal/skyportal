@@ -1,14 +1,13 @@
 import { useGetGroupsQuery } from "../../ducks/groups";
 import React, { Suspense, useEffect, useMemo, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
-import StyledDataGrid from "../StyledDataGrid";
+import CollapsibleDataGrid from "../CollapsibleDataGrid";
 
 import Form from "@rjsf/mui";
 import validator from "@rjsf/validator-ajv8";
 import { dataUriToBuffer } from "data-uri-to-buffer";
 import MuiLink from "@mui/material/Link";
 import Typography from "@mui/material/Typography";
-import Accordion from "@mui/material/Accordion";
 import Grid from "@mui/material/Grid";
 import HelpOutlineIcon from "@mui/icons-material/HelpOutlineOutlined";
 import ArrowBackIcon from "@mui/icons-material/ArrowBack";
@@ -18,10 +17,8 @@ import dayjs from "dayjs";
 import utc from "dayjs/plugin/utc";
 import { showNotification } from "baselayer/components/Notifications";
 
-import AccordionSummary from "@mui/material/AccordionSummary";
-import AccordionDetails from "@mui/material/AccordionDetails";
-import ExpandMoreIcon from "@mui/icons-material/ExpandMore";
 import Box from "@mui/material/Box";
+import Stack from "@mui/material/Stack";
 import Tooltip from "@mui/material/Tooltip";
 import VisibilityIcon from "@mui/icons-material/Visibility";
 import Button from "../Button";
@@ -603,35 +600,18 @@ const UploadSpectrumForm = ({ route }: UploadSpectrumFormProps) => {
             <Suspense fallback={<CircularProgress />}>
               <SpectrumPreview data={data} />
             </Suspense>
-            <Accordion>
-              <AccordionSummary expandIcon={<ExpandMoreIcon />}>
-                <Typography variant="h6">Metadata</Typography>
-              </AccordionSummary>
-              <AccordionDetails>
-                <StyledDataGrid
-                  autoHeight
-                  columns={header_columns}
-                  rows={header.map((row: any, i: number) => ({
-                    ...row,
-                    id: i,
-                  }))}
-                  showToolbar
-                />
-              </AccordionDetails>
-            </Accordion>
-            <Accordion>
-              <AccordionSummary expandIcon={<ExpandMoreIcon />}>
-                <Typography variant="h6">Spectrum Table</Typography>
-              </AccordionSummary>
-              <AccordionDetails>
-                <StyledDataGrid
-                  autoHeight
-                  columns={data_columns}
-                  rows={data.map((row: any, i: number) => ({ ...row, id: i }))}
-                  showToolbar
-                />
-              </AccordionDetails>
-            </Accordion>
+            <Stack spacing={1} sx={{ mt: 1 }}>
+              <CollapsibleDataGrid
+                title="Metadata"
+                columns={header_columns}
+                rows={header.map((row: any, i: number) => ({ ...row, id: i }))}
+              />
+              <CollapsibleDataGrid
+                title="Spectrum Table"
+                columns={data_columns}
+                rows={data.map((row: any, i: number) => ({ ...row, id: i }))}
+              />
+            </Stack>
           </Paper>
         </Grid>
       )}

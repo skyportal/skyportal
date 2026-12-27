@@ -26,6 +26,7 @@ import { matchingTableSx } from "../source/AssociatedObjs";
 import {
   actionsColumn,
   allocationColumn,
+  durationColumn,
   groupColumn,
   objectColumn,
   purposeColumn,
@@ -292,6 +293,7 @@ const FollowupRequestTable = ({
     statusColumn,
     purposeColumn,
     requestedColumn,
+    durationColumn,
     { ...requesterColumn, sortable: false },
     { ...groupColumn, sortable: false },
     { ...allocationColumn, sortable: false },

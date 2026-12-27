@@ -1138,6 +1138,7 @@ async def process_event_filter(
         event_jd - float(conf(config, "delta_t_before")), format="jd"
     ).datetime
     new_obj_ids = []
+    ingested_obj_ids = set()
 
     for index in sorted(levels):
         alert = keep[index]
@@ -1176,15 +1177,16 @@ async def process_event_filter(
                 survey=survey,
                 association_position=association_position,
             )
-            await ingest_match_photometry(
-                session,
-                user,
-                broker,
-                object_id,
-                survey,
-                permissions,
-                group_ids=[filter_group_id],
-            )
+            if object_id not in ingested_obj_ids:
+                await ingest_match_photometry(
+                    session,
+                    user,
+                    broker,
+                    object_id,
+                    survey,
+                    permissions,
+                    group_ids=[filter_group_id],
+                )
             annotated = await annotate_match(
                 session,
                 user,
@@ -1208,6 +1210,7 @@ async def process_event_filter(
                 session, user_id, object_id, event_dateobs, localization.id
             )
             await session.commit()
+            ingested_obj_ids.add(object_id)
             if raised and not archival and (proposed or already_raised is None):
                 new_obj_ids.append(object_id)
             # Ask whether the candidate is a known minor planet. Every survey is

@@ -83,6 +83,8 @@ def _not_reported_reason(
         return "held", "Don't report to TNS is ticked"
     if submissions and _is_failed(submissions[0]):
         error = submissions[0].tns_status.removeprefix("Error:").strip()
+        if error.startswith("canceled by"):
+            return "manual", f"Report {error}"
         return "failed", f"Last report failed: {error}"
     if is_null(obj.tns_name):
         return "no_tns_name", "No TNS name"
@@ -380,6 +382,7 @@ class TNSClassificationsHandler(BaseHandler):
                         "reason_code": reason_code,
                         "reason": reason,
                         "tns_send_after": queued.tns_send_after if queued else None,
+                        "submission_id": queued.id if queued else None,
                     }
                 )
 

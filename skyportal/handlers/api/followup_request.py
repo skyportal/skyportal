@@ -92,6 +92,13 @@ from ...models.schema import AssignmentSchema, FollowupRequestPost
 from ...utils.naive_datetime import utcnow_naive
 from ...utils.offset import get_formatted_standards_list
 from ...utils.parse import get_page_and_n_per_page, str_to_bool
+from ...utils.request_status import (
+    seconds_between,
+    status_category,
+    status_category_clause,
+    status_clause,
+    status_reason_clause,
+)
 from ..base import BaseHandler, format_doc
 
 log = make_log("api/followup_request")
@@ -1161,36 +1168,10 @@ def post_default_followup_requests(obj_id, default_followup_request_ids, user_id
     )
 
 
-def followup_status_category(status):
-    lowered = (status or "").lower()
-    return next(
-        (
-            category
-            for category, words in FOLLOWUP_STATUS_CATEGORIES.items()
-            if any(word in lowered for word in words)
-        ),
-        "other",
-    )
-
-
 def followup_status_category_clause(category):
-    """SQL clause for the statuses followup_status_category puts in category."""
-
-    def contains_any(words):
-        return sa.or_(*[FollowupRequest.status.icontains(word) for word in words])
-
-    earlier = []
-    for name, words in FOLLOWUP_STATUS_CATEGORIES.items():
-        if name == category:
-            return sa.and_(contains_any(words), *earlier)
-        earlier.append(~contains_any(words))
-    return sa.and_(*earlier)
-
-
-def followup_status_reason_clause(reason):
-    """SQL clause for statuses grouped under reason: the text before ": "."""
-    escaped = re.escape(reason.strip())
-    return FollowupRequest.status.regexp_match(rf"^\s*{escaped}(\s*$|:\s)")
+    return status_category_clause(
+        FollowupRequest.status, category, FOLLOWUP_STATUS_CATEGORIES
+    )
 
 
 async def withdraw_classified_requests(classification_ids):
@@ -1510,15 +1491,16 @@ class FollowupRequestHandler(BaseHandler):
                 )
 
             if status:
-                status = status.strip()
                 followup_requests = followup_requests.where(
-                    followup_status_category_clause(status)
-                    if status in FOLLOWUP_STATUS_CATEGORIES or status == "other"
-                    else FollowupRequest.status.icontains(status)
+                    status_clause(
+                        FollowupRequest.status,
+                        status.strip(),
+                        FOLLOWUP_STATUS_CATEGORIES,
+                    )
                 )
             if query.statusReason:
                 followup_requests = followup_requests.where(
-                    followup_status_reason_clause(query.statusReason)
+                    status_reason_clause(FollowupRequest.status, query.statusReason)
                 )
             if query.purpose:
                 followup_requests = followup_requests.where(
@@ -1539,20 +1521,34 @@ class FollowupRequestHandler(BaseHandler):
                     )
                 )
 
+            duration = sa.case(
+                (
+                    followup_status_category_clause("complete"),
+                    seconds_between(
+                        FollowupRequest.created_at, FollowupRequest.modified
+                    ),
+                ),
+            ).label("duration")
+
             if query.statusCounts:
-                matched = followup_requests.subquery()
+                matched = followup_requests.add_columns(duration).subquery()
                 rows = await session.execute(
-                    sa.select(matched.c.status, func.count()).group_by(matched.c.status)
+                    sa.select(
+                        matched.c.status, func.count(), func.max(matched.c.duration)
+                    ).group_by(matched.c.status)
                 )
                 return self.success(
                     data={
                         "statusCounts": [
                             {
                                 "status": request_status,
-                                "category": followup_status_category(request_status),
+                                "category": status_category(
+                                    request_status, FOLLOWUP_STATUS_CATEGORIES
+                                ),
                                 "count": count,
+                                "slowest": slowest,
                             }
-                            for request_status, count in rows
+                            for request_status, count, slowest in rows
                         ]
                     }
                 )
@@ -1608,17 +1604,26 @@ class FollowupRequestHandler(BaseHandler):
                     followup_requests = followup_requests.order_by(
                         FollowupRequest.obj_id.desc()
                     )
+            elif sortBy == "duration":
+                followup_requests = followup_requests.order_by(
+                    (
+                        duration.asc() if sortOrder == "asc" else duration.desc()
+                    ).nulls_last()
+                )
+            followup_requests = followup_requests.add_columns(duration)
             if n_per_page is not None:
                 followup_requests = (
                     followup_requests.distinct()
                     .limit(n_per_page)
                     .offset((page_number - 1) * n_per_page)
                 )
-            result = await session.scalars(followup_requests)
-            followup_requests = result.unique().all()
+            result = await session.execute(followup_requests)
 
             info = {
-                "followup_requests": [req.to_dict() for req in followup_requests],
+                "followup_requests": [
+                    {**req.to_dict(), "duration": seconds}
+                    for req, seconds in result.unique().all()
+                ],
                 "totalMatches": int(total_matches),
                 "pageNumber": page_number,
                 "numPerPage": n_per_page,
