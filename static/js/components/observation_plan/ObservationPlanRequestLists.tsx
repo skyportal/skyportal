@@ -1,10 +1,6 @@
 import { useState, useEffect } from "react";
 import CircularProgress from "@mui/material/CircularProgress";
-import Accordion from "@mui/material/Accordion";
-import AccordionSummary from "@mui/material/AccordionSummary";
-import AccordionDetails from "@mui/material/AccordionDetails";
 import Typography from "@mui/material/Typography";
-import ExpandMoreIcon from "@mui/icons-material/ExpandMore";
 import Dialog from "@mui/material/Dialog";
 import DialogContent from "@mui/material/DialogContent";
 import DialogTitle from "@mui/material/DialogTitle";
@@ -26,7 +22,8 @@ import { showNotification } from "baselayer/components/Notifications";
 import { useAppDispatch } from "../../types/hooks";
 import Button from "../Button";
 import JsonCell from "../JsonCell";
-import StyledDataGrid, { DataGridToolbar } from "../StyledDataGrid";
+import CollapsibleDataGrid from "../CollapsibleDataGrid";
+import StyledDataGrid from "../StyledDataGrid";
 
 import {
   useGetGcnEventQuery,
@@ -68,10 +65,6 @@ const actionsSx = {
   gap: 0.5,
   "& .MuiButton-root": { whiteSpace: "nowrap" },
 };
-
-const RequestsToolbar = () => (
-  <DataGridToolbar showExpandAll showQuickFilter={false} />
-);
 
 interface ObservationPlanRequestListsProps {
   dateobs: string;
@@ -632,41 +625,35 @@ const ObservationPlanRequestLists = ({
         const { name } = instLookUp[instrument_id];
         const requests = requestsGroupedByInstId[instrument_id];
         return (
-          <Accordion
+          <Box
             key={instrument_id}
-            disableGutters
-            variant="outlined"
-            sx={{ "&::before": { display: "none" } }}
+            data-testid={`${name}_observationplanRequestsTable`}
           >
-            <AccordionSummary
-              expandIcon={<ExpandMoreIcon />}
-              data-testid={`${name}-requests-header`}
-            >
-              <Typography variant="subtitle1">{name}</Typography>
-              <Typography
-                variant="body2"
-                sx={{ color: "text.secondary", ml: 1, alignSelf: "center" }}
-              >
-                {requests.length} request{requests.length > 1 ? "s" : ""}
-              </Typography>
-            </AccordionSummary>
-            <AccordionDetails
-              data-testid={`${name}_observationplanRequestsTable`}
-              sx={{ p: 0 }}
-            >
-              <StyledDataGrid
-                autoHeight
-                getRowHeight={() => "auto"}
-                rows={requests}
-                columns={getDataTableColumns(instrument_id)}
-                disableColumnFilter
-                hideFooter={requests.length <= 25}
-                slots={{ toolbar: RequestsToolbar }}
-                showToolbar
-                sx={{ border: 0, "& .MuiDataGrid-cell": { py: 1 } }}
-              />
-            </AccordionDetails>
-          </Accordion>
+            <CollapsibleDataGrid
+              title={
+                <>
+                  {name}
+                  <Typography
+                    component="span"
+                    variant="body2"
+                    sx={{ color: "text.secondary", ml: 1 }}
+                  >
+                    {requests.length} request{requests.length > 1 ? "s" : ""}
+                  </Typography>
+                </>
+              }
+              toolbar={{ showExpandAll: true, showQuickFilter: false }}
+              getRowHeight={() => "auto"}
+              rows={requests}
+              columns={getDataTableColumns(instrument_id)}
+              disableColumnFilter
+              hideFooter={requests.length <= 25}
+              sx={{
+                "& .MuiTypography-h6": { fontSize: "1rem", fontWeight: 400 },
+                "& .MuiDataGrid-cell": { py: 1 },
+              }}
+            />
+          </Box>
         );
       })}
     </Stack>
