@@ -318,7 +318,7 @@ class CampaignHandler(BaseHandler):
             nullable: true
             schema:
               type: string
-            description: Optional campaign state filter (e.g. pending, active, completed, stopped)
+            description: Optional campaign state filter (e.g. pending, active, closed, stopped)
           - in: query
             name: trigger_type
             nullable: true

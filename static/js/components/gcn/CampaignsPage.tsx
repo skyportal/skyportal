@@ -1,6 +1,7 @@
 import { useMemo, useState } from "react";
 import { Link as RouterLink } from "react-router-dom";
 
+import Alert from "@mui/material/Alert";
 import Box from "@mui/material/Box";
 import Chip from "@mui/material/Chip";
 import Dialog from "@mui/material/Dialog";
@@ -41,13 +42,14 @@ import {
   showCampaignState,
 } from "./Campaigns";
 
-type StateFilter = "all" | "active" | "pending" | "completed";
+type StateFilter = "all" | "active" | "pending" | "closed" | "stopped";
 
 const STATE_FILTER_OPTIONS: { value: StateFilter; label: string }[] = [
   { value: "all", label: "All" },
   { value: "active", label: "Active" },
   { value: "pending", label: "Pending" },
-  { value: "completed", label: "Completed" },
+  { value: "closed", label: "Closed" },
+  { value: "stopped", label: "Stopped" },
 ];
 
 const formatTriggerType = (triggerType?: string) => {
@@ -103,10 +105,14 @@ const CampaignsPage = () => {
   const {
     data: campaigns = [],
     isLoading: campaignsLoading,
+    isError: campaignsError,
     refetch: refetchCampaigns,
   } = useGetAllCampaignsQuery(undefined, { pollingInterval: 15_000 });
-  const { data: campaignPlans = [], isLoading: plansLoading } =
-    useGetCampaignPlanSubscriptionsQuery();
+  const {
+    data: campaignPlans = [],
+    isLoading: plansLoading,
+    isError: plansError,
+  } = useGetCampaignPlanSubscriptionsQuery();
   const [updateSubscription] = useUpdateCampaignPlanSubscriptionMutation();
   const [deleteSubscription] = useDeleteCampaignPlanSubscriptionMutation();
 
@@ -126,13 +132,13 @@ const CampaignsPage = () => {
       total: campaigns.length,
       active: 0,
       pending: 0,
-      completed: 0,
+      closed: 0,
       stopped: 0,
     };
     campaigns.forEach((c) => {
       if (c.state === "active") summary.active += 1;
       else if (c.state === "pending") summary.pending += 1;
-      else if (c.state === "completed") summary.completed += 1;
+      else if (c.state === "closed") summary.closed += 1;
       else if (c.state === "stopped") summary.stopped += 1;
     });
     return summary;
@@ -482,6 +488,12 @@ const CampaignsPage = () => {
         <Tab label="Campaign Plans" />
       </Tabs>
 
+      {(tabIndex === 0 ? campaignsError : plansError) && (
+        <Alert severity="error">
+          Could not load {tabIndex === 0 ? "campaigns" : "campaign plans"}.
+        </Alert>
+      )}
+
       {tabIndex === 0 && (
         <>
           <Paper
@@ -534,8 +546,8 @@ const CampaignsPage = () => {
                 color="warning.main"
               />
               <SummaryTile
-                label="Completed"
-                value={counts.completed}
+                label="Closed"
+                value={counts.closed}
                 color="success.main"
               />
               <SummaryTile

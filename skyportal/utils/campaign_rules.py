@@ -273,6 +273,8 @@ class CampaignStepInput(CampaignInput):
             raise ValueError(
                 "max_candidates > 1 requires a candidate or saved-source follow-up step"
             )
+        if self.max_candidates > 1 and self.check_observability:
+            raise ValueError("check_observability requires max_candidates = 1")
         if self.adapt_on_skymap_update and self.request_kind != "observation_plan":
             raise ValueError(
                 "adapt_on_skymap_update applies only to observation_plan steps"
@@ -615,6 +617,35 @@ def matches_trigger(criteria, area, distance, has_ns, has_grb):
     return passed
 
 
+def _coincidence_failures(mm, coinc):
+    if mm is None or not mm.required:
+        return []
+    prefix = "multi_messenger_coincidence:"
+    if not isinstance(coinc, dict):
+        return [f"{prefix} no coincident external trigger present"]
+    failed = []
+    if mm.partner_messengers and coinc.get("messenger") not in mm.partner_messengers:
+        failed.append(
+            f"{prefix} partner={coinc.get('messenger')} not in {mm.partner_messengers}"
+        )
+    dt = finite_number(coinc.get("dt_seconds"))
+    if mm.max_dt_seconds is not None and (dt is None or abs(dt) > mm.max_dt_seconds):
+        failed.append(f"{prefix} dt={dt}s outside {mm.max_dt_seconds:g}s")
+    if mm.require_spatial_overlap and not coinc.get("spatial_overlap_90"):
+        failed.append(f"{prefix} 90% contours do not overlap")
+    sigma = finite_number(coinc.get("overlap_sigma"))
+    if mm.min_overlap_sigma is not None and (
+        sigma is None or sigma < mm.min_overlap_sigma
+    ):
+        failed.append(f"{prefix} overlap_sigma={sigma} < {mm.min_overlap_sigma:g}")
+    far = finite_number(coinc.get("joint_far_hz"))
+    if mm.max_joint_far_hz is not None and (far is None or far > mm.max_joint_far_hz):
+        failed.append(f"{prefix} joint_far_hz={far} > {mm.max_joint_far_hz:g}")
+    if mm.exclude_if_arcmin_localized and coinc.get("arcmin_localized"):
+        failed.append(f"{prefix} counterpart already arcmin-localized")
+    return failed
+
+
 def evaluate_neutrino_trigger(
     criteria: NeutrinoTriggerCriteria,
     alert: dict,
@@ -750,41 +781,11 @@ def evaluate_neutrino_trigger(
                 f"min_observable_duration_minutes: duration={dur} min < {criteria.min_observable_duration_minutes:g} min"
             )
 
-    mm = getattr(criteria, "multi_messenger_coincidence", None)
-    if mm is not None and mm.required:
-        coinc = alert.get("coincident_trigger")
-        if not isinstance(coinc, dict):
-            failed.append(
-                "multi_messenger_coincidence: no coincident external trigger present"
-            )
-        else:
-            if (
-                mm.partner_messengers
-                and coinc.get("messenger") not in mm.partner_messengers
-            ):
-                failed.append(
-                    f"multi_messenger_coincidence: partner={coinc.get('messenger')} not in {mm.partner_messengers}"
-                )
-            dt = finite_number(coinc.get("dt_seconds"))
-            if mm.max_dt_seconds is not None and (
-                dt is None or abs(dt) > mm.max_dt_seconds
-            ):
-                failed.append(
-                    f"multi_messenger_coincidence: |dt|={abs(dt) if dt is not None else None}s > {mm.max_dt_seconds:g}s"
-                )
-            if mm.require_spatial_overlap and not bool(
-                coinc.get("spatial_overlap_90", False)
-            ):
-                failed.append(
-                    "multi_messenger_coincidence: 90% contours do not overlap"
-                )
-            if mm.exclude_if_arcmin_localized and bool(
-                coinc.get("arcmin_localized", False)
-            ):
-                failed.append(
-                    "multi_messenger_coincidence: counterpart already arcmin-localized"
-                )
-
+    failed.extend(
+        _coincidence_failures(
+            criteria.multi_messenger_coincidence, alert.get("coincident_trigger")
+        )
+    )
     return (not failed), failed
 
 
@@ -844,13 +845,19 @@ def evaluate_grb_trigger(
     twilight: str = "nautical",
 ):
     """Evaluate a GRB alert snapshot against GrbTriggerCriteria, returning (passed, failed_reasons)."""
-    alert = _enrich_point_observability(
-        alert,
-        site,
-        criteria.max_airmass or 2.0,
-        twilight=twilight,
-        window_hours=criteria.observable_within_hours or 24.0,
-    )
+    if (
+        criteria.min_observable_probability is not None
+        or criteria.min_galactic_latitude_deg is not None
+        or criteria.max_airmass is not None
+        or criteria.observable_within_hours is not None
+    ):
+        alert = _enrich_point_observability(
+            alert,
+            site,
+            criteria.max_airmass or 2.0,
+            twilight=twilight,
+            window_hours=criteria.observable_within_hours or 24.0,
+        )
     failed = []
     if criteria.require_not_retracted and bool(alert.get("retracted", False)):
         failed.append("not_retracted: alert was retracted")
@@ -885,6 +892,13 @@ def evaluate_grb_trigger(
             failed.append(
                 f"max_airmass: min_airmass={min_am} >= {criteria.max_airmass:g}"
             )
+
+    if criteria.observable_within_hours is not None and not finite_number(
+        alert.get("observable_duration_minutes")
+    ):
+        failed.append(
+            f"observable_within_hours: not observable within {criteria.observable_within_hours:g} h"
+        )
 
     if criteria.max_moon_illumination is not None:
         moon = finite_number(alert.get("moon_illumination"))
@@ -962,26 +976,11 @@ def evaluate_grb_trigger(
                 f"local_overlap: cluster_overlap={c_ov}, galaxy_overlap={g_ov}"
             )
 
-    mm = criteria.multi_messenger_coincidence
-    if mm is not None and mm.required:
-        coinc = alert.get("coincident_trigger")
-        if not isinstance(coinc, dict):
-            failed.append("multi_messenger_coincidence: no coincident trigger present")
-        else:
-            if mm.min_overlap_sigma is not None and (
-                finite_number(coinc.get("overlap_sigma")) is None
-                or finite_number(coinc.get("overlap_sigma")) < mm.min_overlap_sigma
-            ):
-                failed.append(
-                    f"multi_messenger_coincidence: overlap_sigma={coinc.get('overlap_sigma')} < {mm.min_overlap_sigma:g}"
-                )
-            if mm.exclude_if_arcmin_localized and bool(
-                coinc.get("arcmin_localized", False)
-            ):
-                failed.append(
-                    "multi_messenger_coincidence: already arcmin-localized by X-ray mission"
-                )
-
+    failed.extend(
+        _coincidence_failures(
+            criteria.multi_messenger_coincidence, alert.get("coincident_trigger")
+        )
+    )
     return (not failed), failed
 
 

@@ -8,6 +8,7 @@ import Divider from "@mui/material/Divider";
 import Link from "@mui/material/Link";
 import Paper from "@mui/material/Paper";
 import Stack from "@mui/material/Stack";
+import Tooltip from "@mui/material/Tooltip";
 import Typography from "@mui/material/Typography";
 import { alpha } from "@mui/material/styles";
 import OpenInNewIcon from "@mui/icons-material/OpenInNew";
@@ -34,7 +35,7 @@ export const showCampaignState = (state: string) => state.replaceAll("_", " ");
 export const campaignStateColor = (
   state: string,
 ): "success" | "warning" | "error" | "primary" | "default" => {
-  if (state === "completed") return "success";
+  if (state === "closed") return "success";
   if (state === "active") return "primary";
   if (state === "pending") return "warning";
   if (state === "failed") return "error";
@@ -334,12 +335,15 @@ export const CampaignCardContent = ({
                             : "Broker candidate"
                       } required`}
                     {(step.max_candidates ?? 1) > 1 &&
-                      ` · Up to ${step.max_candidates} candidates (${step.followups?.length ?? 0} dispatched)`}
+                      ` · Up to ${step.max_candidates} candidates (${step.followups?.length ?? 0} selected)`}
                     {step.cancel_on_confirmed_counterpart &&
                       " · Auto-halts on confirmed counterpart"}
                     {step.context?.counterpart &&
                       (step.max_candidates ?? 1) <= 1 &&
                       ` · Target ${step.context.counterpart.obj_id}`}
+                    {step.state === "awaiting_approval" &&
+                      step.context?.candidates &&
+                      ` · Targets ${step.context.candidates.join(", ")}`}
                     {step.check_observability && " · Observability check"}
                     {step.require_quality_check && " · Quality gate"}
                     {step.start_after &&
@@ -364,24 +368,17 @@ export const CampaignCardContent = ({
                       sx={{ pt: 0.5, flexWrap: "wrap" }}
                     >
                       {step.followups.map((child) => (
-                        <Chip
-                          key={child.id}
-                          size="small"
-                          variant="outlined"
-                          component={RouterLink}
-                          clickable
-                          to={`/source/${encodeURIComponent(child.obj_id)}`}
-                          label={`${child.obj_id} · ${showCampaignState(child.state)}`}
-                          color={
-                            child.state === "observed"
-                              ? "success"
-                              : child.state === "failed"
-                                ? "error"
-                                : child.state === "canceled"
-                                  ? "default"
-                                  : "primary"
-                          }
-                        />
+                        <Tooltip key={child.id} title={child.message ?? ""}>
+                          <Chip
+                            size="small"
+                            variant="outlined"
+                            component={RouterLink}
+                            clickable
+                            to={`/source/${encodeURIComponent(child.obj_id)}`}
+                            label={`${child.obj_id} · ${showCampaignState(child.state)}`}
+                            color={stepStateColor(child.state)}
+                          />
+                        </Tooltip>
                       ))}
                     </Stack>
                   )}
@@ -477,13 +474,9 @@ export const CampaignCardContent = ({
                     step.state === "observed" &&
                     (step.require_quality_check ||
                       step.quality_state === "pending") && (
-                      <SegmentedControl<QualityStatus>
+                      <SegmentedControl
                         size="small"
-                        value={
-                          step.quality_state && step.quality_state !== "pending"
-                            ? step.quality_state
-                            : ("pass" as QualityStatus)
-                        }
+                        value={step.quality_state}
                         options={[
                           { value: "pass", label: "QA Pass" },
                           { value: "warn", label: "QA Warn" },
@@ -492,7 +485,7 @@ export const CampaignCardContent = ({
                         onChange={(status) =>
                           submitDecision("record_quality", {
                             step: step.key,
-                            qualityStatus: status,
+                            qualityStatus: status as QualityStatus,
                           })
                         }
                       />

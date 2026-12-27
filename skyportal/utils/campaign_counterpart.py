@@ -18,7 +18,7 @@ GCN_CROSSMATCH_ORIGIN = "GCN-crossmatch"
 
 
 def _annotation_credible_level(annotation_data, dateobs):
-    """Extract the skymap credible level (0-100, lower is tighter) for an event from GCN-crossmatch."""
+    """Extract the skymap credible level (0-1, lower is tighter) for an event from GCN-crossmatch."""
     if not isinstance(annotation_data, dict):
         return None
     target_iso = dateobs.isoformat() if hasattr(dateobs, "isoformat") else str(dateobs)
@@ -63,7 +63,7 @@ def _rank_by_credible_level(session, matches, dateobs, limit):
         cl = levels.get(match["obj_id"])
         item = {**match, "credible_level": cl} if cl is not None else match
         enriched.append(
-            (item["status"] != "confirmed", cl is None, cl or 999.0, idx, item)
+            (item["status"] != "confirmed", cl is None, cl or 0.0, idx, item)
         )
     enriched.sort(key=lambda row: (row[0], row[1], row[2], row[3]))
     return [row[4] for row in enriched[: int(limit)]]
@@ -152,11 +152,7 @@ def saved_counterparts(
             Source.id.desc(),
         )
 
-    fetch_cap = (
-        max(int(limit) * 6, 50)
-        if ranking == "skymap_probability"
-        else max(int(limit) * 4, int(limit))
-    )
+    fetch_cap = None if ranking == "skymap_probability" else int(limit) * 4
     rows = session.execute(stmt.limit(fetch_cap)).all()
     seen = set(excluded)
     matches = []
@@ -253,11 +249,7 @@ def broker_counterparts(
             Candidate.id.desc(),
         )
 
-    fetch_cap = (
-        max(int(limit) * 6, 50)
-        if ranking == "skymap_probability"
-        else max(int(limit) * 4, int(limit))
-    )
+    fetch_cap = 1 if int(limit) == 1 and ranking != "skymap_probability" else None
     rows = session.execute(stmt.limit(fetch_cap)).all()
     seen = set(excluded)
     matches = []
@@ -286,7 +278,13 @@ def broker_counterparts(
 
 
 def broker_counterpart(
-    session, filter_ids, group_id, dateobs, localization_id, confirmed=False
+    session,
+    filter_ids,
+    group_id,
+    dateobs,
+    localization_id,
+    confirmed=False,
+    ranking="most_recent",
 ):
     matches = broker_counterparts(
         session,
@@ -296,6 +294,7 @@ def broker_counterpart(
         localization_id,
         confirmed=confirmed,
         limit=1,
+        ranking=ranking,
     )
     return matches[0] if matches else None
 

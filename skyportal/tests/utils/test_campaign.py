@@ -1463,6 +1463,14 @@ def test_multi_candidate_triage_and_confirmed_counterpart_pivot(monkeypatch):
         def flush(self):
             pass
 
+        def execute(self, stmt):
+            confirmed = (confirmed_state["value"] or {}).get("obj_id")
+            rows = [
+                (c["obj_id"], "confirmed" if c["obj_id"] == confirmed else "pending")
+                for c in cand_pool
+            ]
+            return SimpleNamespace(all=lambda: rows)
+
     cand_pool = [
         {"obj_id": f"ZTF27cand{i}", "ra": 150.0 + i, "dec": -10.0, "healpix": i}
         for i in range(1, 6)

@@ -8483,7 +8483,7 @@ export interface paths {
         get: {
             parameters: {
                 query?: {
-                    /** @description Optional campaign state filter (e.g. pending, active, completed, stopped) */
+                    /** @description Optional campaign state filter (e.g. pending, active, closed, stopped) */
                     state?: string;
                     /** @description Optional trigger type filter (e.g. gw, neutrino, grb, galactic_sn) */
                     trigger_type?: string;
@@ -8525,7 +8525,7 @@ export interface paths {
         get: {
             parameters: {
                 query?: {
-                    /** @description Optional campaign state filter (e.g. pending, active, completed, stopped) */
+                    /** @description Optional campaign state filter (e.g. pending, active, closed, stopped) */
                     state?: string;
                     /** @description Optional trigger type filter (e.g. gw, neutrino, grb, galactic_sn) */
                     trigger_type?: string;

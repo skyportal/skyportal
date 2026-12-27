@@ -138,6 +138,7 @@ export interface Campaign {
     accepted_quality: ("pass" | "warn")[];
     context: {
       counterpart?: { obj_id: string };
+      candidates?: string[];
       send_requested?: { by_id: number; at: string };
     } | null;
     start_after: string | null;

@@ -1794,11 +1794,14 @@ async def set_gcn_counterpart_status(handler, args):
         locs = (event or {}).get("localizations") or []
         if not locs:
             raise ValueError(f"No localization found for GCN event {dateobs}")
-        loc_name = locs[-1]["localization_name"]
+        loc_name = locs[0]["localization_name"]
 
     post_body = {
         "source_id": source_id,
         "localization_name": loc_name,
+        "localization_cumprob": 0.95,
+        "start_date": dateobs,
+        "end_date": dateobs,
         "status": status,
     }
     if explanation is not None:

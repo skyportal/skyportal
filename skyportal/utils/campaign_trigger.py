@@ -56,16 +56,15 @@ GRB_NOTICE_TYPES = (
     "FERMI_LAT_POS_INI",
     "FERMI_LAT_POS_UPD",
     "FERMI_LAT_POS_DIAG",
-    "FERMI_LAT_GROUND",
-    "SVOM_ECLAIRS_WAKEUP",
-    "SVOM_ECLAIRS_REFINED",
-    "SVOM_GRM_TRIGGER",
-    "EP_WXT_ALERT",
+    "FERMI_LAT_GND",
+    "svom.voevent.eclairs",
+    "svom.voevent.grm",
+    "einstein_probe.wxt.alert",
     "SWIFT_BAT_GRB_POS_ACK",
     "COSI_GRB",
     "GLINT_LENSED_GRB",
 )
-GALACTIC_SN_NOTICE_TYPES = ("SNEWS", "SNEWS_TEST")
+GALACTIC_SN_NOTICE_TYPES = ("SNEWS", "SNEWS_TEST", "snews2.coincidence")
 NOTICE_TYPES = GW_NOTICE_TYPES
 NOTICE_TYPES_BY_TRIGGER = {
     "gw": GW_NOTICE_TYPES,
@@ -1012,12 +1011,11 @@ def galactic_sn_notice_properties(
     """Extract normalized Galactic supernova (SNEWS) alert fields."""
     if notice_type not in GALACTIC_SN_NOTICE_TYPES:
         return None
-    if mode == "production" and notice_type == "SNEWS_TEST":
-        return None
-    if mode == "rehearsal" and notice_type != "SNEWS_TEST":
-        return None
     if notice_format == "json":
         data = json.loads(content)
+        simulated = data.get("alert_tense") in {"test", "injection"}
+        if (simulated or notice_type == "SNEWS_TEST") != (mode == "rehearsal"):
+            return None
         props = {"notice_type": notice_type, "retracted": is_retraction(data)}
         if (ra := _parse_float(data.get("ra"))) is not None:
             props["ra_deg"] = ra
@@ -1026,6 +1024,9 @@ def galactic_sn_notice_properties(
         return props
     if notice_format == "voevent":
         root = etree.fromstring(content)
+        simulated = (root.get("role") or "").lower() == "test"
+        if (simulated or notice_type == "SNEWS_TEST") != (mode == "rehearsal"):
+            return None
         props = {"notice_type": notice_type, "retracted": is_retraction(root)}
         loc = root.find("./WhereWhen/ObsDataLocation/ObservationLocation")
         if loc is not None:
@@ -1062,8 +1063,8 @@ def discover_grb_campaigns(session, now):
         candidates = session.execute(
             sa.select(GcnEvent, GcnNotice, Localization, LocalizationProperty)
             .join(GcnNotice, GcnNotice.dateobs == GcnEvent.dateobs)
-            .outerjoin(Localization, Localization.notice_id == GcnNotice.id)
-            .outerjoin(
+            .join(Localization, Localization.notice_id == GcnNotice.id)
+            .join(
                 LocalizationProperty,
                 LocalizationProperty.localization_id == Localization.id,
             )
@@ -1079,6 +1080,7 @@ def discover_grb_campaigns(session, now):
                     Campaign.plan_key == plan.plan_key,
                 ).exists(),
                 GcnNotice.notice_type.in_(GRB_NOTICE_TYPES),
+                Localization.contour.isnot(None),
             )
             .distinct(GcnEvent.id)
             .order_by(
@@ -1103,7 +1105,7 @@ def discover_grb_campaigns(session, now):
             alert["event_time_utc"] = event.dateobs.isoformat() + "Z"
             if event.retracted:
                 alert["retracted"] = True
-            if loc_prop is not None and isinstance(loc_prop.data, dict):
+            if isinstance(loc_prop.data, dict):
                 area_key = (
                     "area_50"
                     if definition.criteria.area_metric in {"full_50", "observable_50"}
@@ -1116,11 +1118,7 @@ def discover_grb_campaigns(session, now):
                 )
                 if area is not None:
                     alert["area_deg2"] = area
-            if (
-                "ra_deg" not in alert
-                and localization is not None
-                and localization.contour
-            ):
+            if "ra_deg" not in alert:
                 ra, dec = localization.contour["features"][0]["geometry"]["coordinates"]
                 alert["ra_deg"] = float(ra)
                 alert["dec_deg"] = float(dec)
@@ -1171,7 +1169,7 @@ def discover_grb_campaigns(session, now):
                     is_public=bool(
                         definition.auto_publish and plan.mode == "production"
                     ),
-                    localization_id=localization.id if localization else None,
+                    localization_id=localization.id,
                     activation={
                         "notice_id": notice.id,
                         "notice_type": notice.notice_type,
@@ -1283,7 +1281,11 @@ def discover_galactic_sn_campaigns(session, now):
                 )
                 continue
             pass_outcome = _passed_outcome_for_definition(definition)
-            if definition.decision_mode == "notify_only":
+            if (
+                definition.decision_mode == "notify_only"
+                or localization is None
+                or localization.contour is None
+            ):
                 record_and_notify_campaign_evaluation(
                     session,
                     plan,
@@ -1292,7 +1294,7 @@ def discover_galactic_sn_campaigns(session, now):
                     outcome="notify",
                     notice_id=notice.id,
                     details={
-                        "decision_mode": "notify_only",
+                        "decision_mode": definition.decision_mode,
                         "notice_type": notice.notice_type,
                     },
                 )
@@ -1309,7 +1311,7 @@ def discover_galactic_sn_campaigns(session, now):
                     is_public=bool(
                         definition.auto_publish and plan.mode == "production"
                     ),
-                    localization_id=localization.id if localization else None,
+                    localization_id=localization.id,
                     activation={
                         "notice_id": notice.id,
                         "notice_type": notice.notice_type,
