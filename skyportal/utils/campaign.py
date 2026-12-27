@@ -706,7 +706,12 @@ def advance_campaign(session, campaign, now):
             continue
         if linked_request is not None and row.state == "queued":
             if stop_step:
-                if dry_run:
+                if campaign.state == "pending":
+                    row.state = "canceled"
+                    row.message = (
+                        "Campaign was not approved: the request stays in the queue"
+                    )
+                elif dry_run:
                     record_dry_run_action(row, linked_request, "cancel", now)
                 elif action is None:
                     if step.request_kind == "followup":

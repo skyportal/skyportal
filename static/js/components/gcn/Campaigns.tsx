@@ -116,7 +116,7 @@ const Campaigns = ({ eventId }: { eventId: number }) => {
       outcome?: "observed" | "failed";
       qualityStatus?: QualityStatus;
     },
-  ) => {
+  ): Promise<boolean> => {
     if (
       action === "approve" &&
       !window.confirm(
@@ -125,7 +125,7 @@ const Campaigns = ({ eventId }: { eventId: number }) => {
           : "Approve follow-up for this campaign, including automatic facility submissions shown below?",
       )
     ) {
-      return;
+      return false;
     }
     if (
       action === "publish" &&
@@ -135,7 +135,7 @@ const Campaigns = ({ eventId }: { eventId: number }) => {
           : "Publish this campaign to the unauthenticated public campaign and GCN event pages?",
       )
     ) {
-      return;
+      return false;
     }
     const result = await decide({
       campaignId,
@@ -150,9 +150,9 @@ const Campaigns = ({ eventId }: { eventId: number }) => {
         ? { quality_status: options.qualityStatus }
         : {}),
     });
-    if ("data" in result) {
-      refetch();
-    }
+    if (!("data" in result)) return false;
+    refetch();
+    return true;
   };
 
   return (
@@ -294,7 +294,11 @@ const Campaigns = ({ eventId }: { eventId: number }) => {
                   {step.approval_timeout_minutes &&
                     ` (${step.approval_timeout_minutes}m timeout)`}
                   {step.counterpart &&
-                    ` · ${step.counterpart === "confirmed" ? "Confirmed counterpart" : "Broker candidate"} required`}
+                    ` · ${
+                      step.counterpart === "confirmed"
+                        ? "Confirmed counterpart"
+                        : "Broker candidate"
+                    } required`}
                   {step.context?.counterpart &&
                     ` · Target ${step.context.counterpart.obj_id}`}
                   {step.check_observability && " · Observability check"}
@@ -330,6 +334,7 @@ const Campaigns = ({ eventId }: { eventId: number }) => {
                 {campaign.can_manage &&
                   !campaign.stopped_at &&
                   ["pending", "active"].includes(campaign.state) &&
+                  !["sending", "canceling"].includes(step.state) &&
                   Boolean(step.context?.adopted_request) && (
                     <Stack direction="row" spacing={1} sx={{ pt: 0.25 }}>
                       <Button
@@ -556,7 +561,9 @@ const Campaigns = ({ eventId }: { eventId: number }) => {
         <DialogTitle>
           {adoptTarget?.step.request_kind === "followup"
             ? `Link Existing Follow-Up Request to "${adoptTarget.step.key}"`
-            : `Link Existing Observation Plan to "${adoptTarget?.step.key ?? ""}"`}
+            : `Link Existing Observation Plan to "${
+                adoptTarget?.step.key ?? ""
+              }"`}
         </DialogTitle>
         <DialogContent dividers>
           {adoptTarget &&
@@ -586,10 +593,12 @@ const Campaigns = ({ eventId }: { eventId: number }) => {
               return (
                 <Stack spacing={2} sx={{ pt: 0.5 }}>
                   <Alert severity="info" variant="outlined">
-                    Links an already-submitted or planned request to this step
-                    without re-submitting it to the telescope queue. The
-                    campaign will track its execution and unlock downstream
-                    steps.
+                    The campaign tracks this request and unlocks downstream
+                    steps. Once approved, stopping the campaign or one of its
+                    cancel rules also cancels the request at the facility.
+                    {!isFollowup &&
+                      adoptTarget.step.auto_send &&
+                      " If the plan is not in the queue yet, this step sends it."}
                   </Alert>
                   {hasSuggestions ? (
                     <TextField
@@ -674,13 +683,17 @@ const Campaigns = ({ eventId }: { eventId: number }) => {
               const chosenId = Number(adoptManualId || adoptSelectedId);
               if (!(chosenId > 0)) return;
               const isFollowup = adoptTarget.step.request_kind === "followup";
-              await submitDecision(adoptTarget.campaign.id, "adopt_request", {
-                step: adoptTarget.step.key,
-                ...(isFollowup
-                  ? { followupRequestId: chosenId }
-                  : { requestId: chosenId }),
-              });
-              closeAdoptDialog();
+              const linked = await submitDecision(
+                adoptTarget.campaign.id,
+                "adopt_request",
+                {
+                  step: adoptTarget.step.key,
+                  ...(isFollowup
+                    ? { followupRequestId: chosenId }
+                    : { requestId: chosenId }),
+                },
+              );
+              if (linked) closeAdoptDialog();
             }}
           >
             Link to step

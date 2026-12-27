@@ -331,11 +331,9 @@ def _extract_criteria_from_default_filters(
             criteria["min_has_remnant"] = val
         elif low == "far" and val > 0 and op_low in {"le", "lt"}:
             criteria["max_far_hz"] = val
-        elif low in {"area_90", "area_50"} and val > 0:
+        elif low == "area_90" and val > 0:
             if op_low in {"le", "lt"}:
                 criteria["max_area_deg2"] = val
-                if low == "area_50":
-                    criteria["area_metric"] = "full_50"
             elif op_low in {"ge", "gt"}:
                 criteria["min_area_deg2"] = val
         elif low == "distmean" and val > 0 and op_low in {"le", "lt"}:

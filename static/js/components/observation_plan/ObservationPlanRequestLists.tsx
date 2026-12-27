@@ -107,8 +107,8 @@ const ObservationPlanRequestLists = ({
     number,
     { campaignLabel: string; stepKey: string }
   > = {};
-  const adoptableStepsByInstrumentId: Record<
-    number,
+  const adoptableSteps: Record<
+    string,
     {
       campaignId: number;
       campaignLabel: string;
@@ -135,14 +135,15 @@ const ObservationPlanRequestLists = ({
         ["waiting", "awaiting_approval", "expired"].includes(step.state) &&
         step.instrument_id != null
       ) {
-        const bucket = adoptableStepsByInstrumentId[step.instrument_id] ?? [];
+        const target = `${step.instrument_id}:${campaign.group_id}`;
+        const bucket = adoptableSteps[target] ?? [];
         bucket.push({
           campaignId: campaign.id,
           campaignLabel,
           stepKey: step.key,
           stepState: step.state,
         });
-        adoptableStepsByInstrumentId[step.instrument_id] = bucket;
+        adoptableSteps[target] = bucket;
       }
     });
   });
@@ -410,10 +411,10 @@ const ObservationPlanRequestLists = ({
           />
           {!attachedCampaignByRequestId[observationplanRequest.id] &&
             observationplanRequest.status !== "failed to process" &&
-            !String(observationplanRequest.status || "").startsWith(
-              "deleted",
-            ) &&
-            (adoptableStepsByInstrumentId[instrument_id]?.length ?? 0) > 0 && (
+            !/^(deleted|rejected)/.test(observationplanRequest.status) &&
+            (adoptableSteps[
+              `${instrument_id}:${observationplanRequest.allocation?.group_id}`
+            ]?.length ?? 0) > 0 && (
               <>
                 <Tooltip title="Link this observation plan to a coordinated campaign step">
                   <span>
@@ -438,24 +439,26 @@ const ObservationPlanRequestLists = ({
                   open={campaignMenu?.requestId === observationplanRequest.id}
                   onClose={() => setCampaignMenu(null)}
                 >
-                  {(adoptableStepsByInstrumentId[instrument_id] ?? []).map(
-                    (target) => (
-                      <MenuItem
-                        key={`${target.campaignId}:${target.stepKey}`}
-                        onClick={() =>
-                          handleLinkToCampaign(
-                            target.campaignId,
-                            target.campaignLabel,
-                            target.stepKey,
-                            observationplanRequest.id,
-                          )
-                        }
-                      >
-                        Link to {target.campaignLabel} · {target.stepKey} (
-                        {target.stepState.replaceAll("_", " ")})
-                      </MenuItem>
-                    ),
-                  )}
+                  {(
+                    adoptableSteps[
+                      `${instrument_id}:${observationplanRequest.allocation?.group_id}`
+                    ] ?? []
+                  ).map((target) => (
+                    <MenuItem
+                      key={`${target.campaignId}:${target.stepKey}`}
+                      onClick={() =>
+                        handleLinkToCampaign(
+                          target.campaignId,
+                          target.campaignLabel,
+                          target.stepKey,
+                          observationplanRequest.id,
+                        )
+                      }
+                    >
+                      Link to {target.campaignLabel} · {target.stepKey} (
+                      {target.stepState.replaceAll("_", " ")})
+                    </MenuItem>
+                  ))}
                 </Menu>
               </>
             )}
@@ -660,7 +663,6 @@ const ObservationPlanRequestLists = ({
                     size="small"
                     variant="outlined"
                     color="info"
-                    icon={<AltRouteIcon fontSize="small" />}
                     label={`${linkedCampaign.campaignLabel} · ${linkedCampaign.stepKey}`}
                   />
                 )}

@@ -32,6 +32,7 @@ from ...models import (
     User,
 )
 from ...utils.campaign import (
+    DRY_RUN_SUBMITTED,
     MANAGE,
     REMOVED,
     SUBMITTED,
@@ -341,13 +342,12 @@ class CampaignPlanFromDefaultHandler(BaseHandler):
                 auto_send=body.auto_send,
                 criteria_overrides=body.criteria,
             )
-            try:
-                plan_input = CampaignPlanInput.model_validate(raw_plan)
-            except Exception as exc:
-                return self.error(str(exc), status=400)
-
             plan, err = await _validate_and_create_campaign_plan(
-                self, session, actor, group, plan_input
+                self,
+                session,
+                actor,
+                group,
+                self._validate(CampaignPlanInput, raw_plan),
             )
             if err is not None:
                 return self.error(err)
@@ -462,6 +462,11 @@ class CampaignHandler(BaseHandler):
                             ObservationPlanRequest.select(actor)
                             .where(
                                 ObservationPlanRequest.gcnevent_id == int(event_id),
+                                ObservationPlanRequest.allocation_id.in_(
+                                    sa.select(Allocation.id).where(
+                                        Allocation.group_id.in_(admin_groups)
+                                    )
+                                ),
                                 ObservationPlanRequest.id.notin_(already_linked),
                             )
                             .options(
@@ -477,7 +482,11 @@ class CampaignHandler(BaseHandler):
                     .all()
                 )
                 for req in event_obsplans:
-                    if req.status in REMOVED or req.status == "failed to process":
+                    if (
+                        req.status in REMOVED
+                        or req.status == "failed to process"
+                        or req.status.startswith("rejected")
+                    ):
                         continue
                     inst = req.allocation.instrument if req.allocation else None
                     inst_id = req.allocation.instrument_id if req.allocation else None
@@ -518,7 +527,8 @@ class CampaignHandler(BaseHandler):
                         GcnEventObj.dateobs == event_dateobs
                     )
                     matching_fup_alloc_ids = sa.select(Allocation.id).where(
-                        Allocation.instrument_id.in_(followup_inst_ids)
+                        Allocation.instrument_id.in_(followup_inst_ids),
+                        Allocation.group_id.in_(admin_groups),
                     )
                     event_followups = (
                         (
@@ -653,7 +663,11 @@ class CampaignHandler(BaseHandler):
                         ),
                         "steps": [
                             {
-                                **step.to_dict(),
+                                **{
+                                    key: value
+                                    for key, value in step.to_dict().items()
+                                    if key not in {"request", "followup_request"}
+                                },
                                 **{
                                     key: settings.get(key)
                                     for key in (
@@ -898,9 +912,10 @@ class CampaignDecisionHandler(BaseHandler):
                     if (
                         obs_req.allocation is None
                         or obs_req.allocation.instrument_id != step_alloc.instrument_id
+                        or obs_req.allocation.group_id != campaign.group_id
                     ):
                         return self.error(
-                            "Observation plan request must use the same instrument as the campaign step",
+                            "Observation plan request must use the same instrument and group as the campaign step",
                             status=400,
                         )
                     existing_step_id = await session.scalar(
@@ -916,9 +931,17 @@ class CampaignDecisionHandler(BaseHandler):
                     if (
                         obs_req.status in REMOVED
                         or obs_req.status == "failed to process"
+                        or obs_req.status.startswith("rejected")
                     ):
                         return self.error(
                             "Canceled or failed observation plans cannot be adopted",
+                            status=409,
+                        )
+                    if is_dry_run(campaign) and obs_req.status in SUBMITTED - {
+                        DRY_RUN_SUBMITTED
+                    }:
+                        return self.error(
+                            "A dry-run campaign cannot adopt a request already sent to the facility",
                             status=409,
                         )
                     step.request_id = obs_req.id
@@ -937,7 +960,7 @@ class CampaignDecisionHandler(BaseHandler):
                             "at": now.isoformat(),
                         },
                     }
-                    step.message = f"Adopted existing observation plan #{obs_req.id} ({obs_req.status})"
+                    step.message = f"Adopted existing observation plan #{obs_req.id}"
                     await session.run_sync(
                         lambda sync: _sync_step_execution(sync, step_def, step)
                     )
@@ -957,9 +980,15 @@ class CampaignDecisionHandler(BaseHandler):
                     if (
                         fup_req.allocation is None
                         or fup_req.allocation.instrument_id != step_alloc.instrument_id
+                        or fup_req.allocation.group_id != campaign.group_id
                     ):
                         return self.error(
-                            "Follow-up request must use the same instrument as the campaign step",
+                            "Follow-up request must use the same instrument and group as the campaign step",
+                            status=400,
+                        )
+                    if fup_req.created_at < campaign.event.dateobs:
+                        return self.error(
+                            "Follow-up request was made before this GCN event",
                             status=400,
                         )
                     existing_step_id = await session.scalar(
@@ -978,6 +1007,15 @@ class CampaignDecisionHandler(BaseHandler):
                             "Canceled or failed follow-up requests cannot be adopted",
                             status=409,
                         )
+                    if (
+                        is_dry_run(campaign)
+                        and kind in {"queued", "pending"}
+                        and fup_req.status != DRY_RUN_SUBMITTED
+                    ):
+                        return self.error(
+                            "A dry-run campaign cannot adopt a request already sent to the facility",
+                            status=409,
+                        )
                     step.followup_request_id = fup_req.id
                     step.followup_request = fup_req
                     if kind == "observed":
@@ -987,7 +1025,7 @@ class CampaignDecisionHandler(BaseHandler):
                             "status": fup_req.status,
                             "source": "facility",
                         }
-                    elif kind == "queued":
+                    elif kind in {"queued", "pending"}:
                         step.state = "queued"
                     else:
                         step.state = "planned"
@@ -998,7 +1036,11 @@ class CampaignDecisionHandler(BaseHandler):
                         )
                     )
                     counterpart_ctx = {"obj_id": fup_req.obj_id}
-                    if assoc is not None:
+                    if assoc is not None and assoc.status in (
+                        {"confirmed"}
+                        if step_def.counterpart == "confirmed"
+                        else {"pending", "confirmed"}
+                    ):
                         counterpart_ctx["association_id"] = assoc.id
                     step.context = {
                         **(step.context or {}),
@@ -1009,7 +1051,7 @@ class CampaignDecisionHandler(BaseHandler):
                             "at": now.isoformat(),
                         },
                     }
-                    step.message = f"Adopted existing follow-up request #{fup_req.id} ({fup_req.status})"
+                    step.message = f"Adopted existing follow-up request #{fup_req.id}"
             elif body.action == "detach_request":
                 if campaign.state not in {"pending", "active"} or campaign.stopped_at:
                     return self.error(
@@ -1029,17 +1071,19 @@ class CampaignDecisionHandler(BaseHandler):
                         "Only manually adopted requests can be detached from a step",
                         status=409,
                     )
+                if step.state in {"sending", "canceling"}:
+                    return self.error(
+                        "Wait for the facility to answer before detaching this request",
+                        status=409,
+                    )
                 step.request_id = None
                 step.followup_request_id = None
-                step.state = "waiting"
+                step.state, step.message, step.context = "waiting", None, None
+                step.approval_requested_at = step.approved_at = None
+                step.approved_by_id = None
                 step.evidence = None
                 step.quality_state = None
                 step.quality_report = None
-                next_context = dict(step.context or {})
-                next_context.pop("adopted_request", None)
-                next_context.pop("counterpart", None)
-                step.context = next_context or None
-                step.message = "Detached adopted request"
             elif body.action == "record_quality":
                 if body.quality_status is None:
                     return self.error("quality_status is required")

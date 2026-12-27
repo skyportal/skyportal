@@ -38,6 +38,22 @@ interface DefaultObservationPlanTableProps {
   loading?: boolean;
 }
 
+const PHASE_WINDOWS: Record<
+  "gw" | "neutrino",
+  Record<string, [number, number]>
+> = {
+  gw: {
+    prompt: [0, 60],
+    search: [60, 1440],
+    characterization: [1440, 20160],
+  },
+  neutrino: {
+    prompt: [0, 1440],
+    search: [0, 14400],
+    characterization: [0, 43200],
+  },
+};
+
 const slugifyPlanKey = (name: string) => {
   const cleaned = String(name || "")
     .trim()
@@ -315,16 +331,17 @@ const DefaultObservationPlanTable = ({
               </Typography>
             )}
             <Alert severity="info" variant="outlined">
-              Creates a standalone versioned campaign plan from a snapshot of
-              this default&apos;s allocation, payload, and filters. The default
-              observation plan keeps running independently until you delete it.
+              {copyTriggerType === "gw"
+                ? "Copies the allocation, the payload and the HasNS, HasRemnant, FAR, area_90 and distmean filters. Other filters are not copied. Without its own filter, the campaign uses area_90 ≤ 300 deg², distance ≤ 300 Mpc and HasNS ≥ 0.5."
+                : "Copies the allocation, the payload and the IceCube notice types. Other filters are not copied."}{" "}
+              The default plan keeps running until you delete it.
             </Alert>
             <TextField
               label="Campaign plan key"
               size="small"
               value={copyPlanKey}
               onChange={(e) => setCopyPlanKey(e.target.value)}
-              helperText="Lowercase letters, digits, hyphens, or underscores"
+              helperText="Lowercase letters, digits, hyphens, or underscores. An existing key gets a new version that replaces its plan."
               fullWidth
             />
             <Stack direction="row" spacing={1.5}>
@@ -336,7 +353,9 @@ const DefaultObservationPlanTable = ({
                 onChange={(e) => {
                   const next = e.target.value as "gw" | "neutrino";
                   setCopyTriggerType(next);
+                  setCopyPhase("search");
                   setCopyStartMinute(next === "neutrino" ? 0 : 60);
+                  setCopyEndMinute(1440);
                 }}
                 fullWidth
               >
@@ -363,7 +382,14 @@ const DefaultObservationPlanTable = ({
                 label="Phase"
                 size="small"
                 value={copyPhase}
-                onChange={(e) => setCopyPhase(e.target.value)}
+                onChange={(e) => {
+                  setCopyPhase(e.target.value);
+                  const [start, end] = PHASE_WINDOWS[copyTriggerType][
+                    e.target.value
+                  ] as [number, number];
+                  setCopyStartMinute(start);
+                  setCopyEndMinute(end);
+                }}
                 fullWidth
               >
                 <MenuItem value="prompt">prompt</MenuItem>
