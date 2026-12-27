@@ -217,13 +217,15 @@ class SharingServiceSubmissionHandler(BaseHandler):
             )
 
             if publish_to_tns:
-                # "Error" keeps the replaced report from counting as sent.
                 await session.execute(
                     sa.update(SharingServiceSubmission)
                     .where(
                         SharingServiceSubmission.obj_id == obj.id,
-                        SharingServiceSubmission.sharing_service_id
-                        == sharing_service_id,
+                        SharingServiceSubmission.sharing_service_id.in_(
+                            sa.select(SharingService.id).where(
+                                SharingService.testing.is_(sharing_service.testing)
+                            )
+                        ),
                         SharingServiceSubmission.tns_report_type == tns_report_type,
                         SharingServiceSubmission.auto_submission.is_(True),
                         SharingServiceSubmission.tns_status == "pending",
