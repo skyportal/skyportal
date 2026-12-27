@@ -10,7 +10,9 @@ import Switch from "@mui/material/Switch";
 import TextField from "@mui/material/TextField";
 import Tooltip from "@mui/material/Tooltip";
 import Typography from "@mui/material/Typography";
+import { useTheme } from "@mui/material/styles";
 
+import { plotAxisTheme, plotCanvasTheme } from "../../utils";
 import {
   fitBandColors,
   histogram,
@@ -293,6 +295,7 @@ export const SolarSystemControls = ({
 };
 
 const SolarSystemPlot = ({ ctrl }: { ctrl: SolarSystemPlotState }) => {
+  const theme = useTheme();
   const {
     series,
     colorFit,
@@ -367,12 +370,18 @@ const SolarSystemPlot = ({ ctrl }: { ctrl: SolarSystemPlotState }) => {
   ].filter(Boolean);
 
   const layout = {
+    ...plotCanvasTheme(theme),
     autosize: true,
     height: 420,
     margin: { l: 75, r: 15, t: 10, b: 110 },
     // Plotly 4 takes `title: { text }`; a bare string renders no label at all.
-    xaxis: { title: { text: X_AXES.find((a) => a.key === xKey)!.title } },
+    xaxis: {
+      ...plotAxisTheme(theme),
+      title: { text: X_AXES.find((a) => a.key === xKey)!.title },
+      tickformat: ".6~f",
+    },
     yaxis: {
+      ...plotAxisTheme(theme),
       title: { text: Y_AXES.find((a) => a.key === yKey)!.title },
       autorange: "reversed" as const,
     },
@@ -433,6 +442,7 @@ const SolarSystemPlot = ({ ctrl }: { ctrl: SolarSystemPlotState }) => {
           }
           layout={
             {
+              ...plotCanvasTheme(theme),
               autosize: true,
               height: 200,
               margin: { l: 58, r: 15, t: 10, b: 52 },
@@ -446,7 +456,7 @@ const SolarSystemPlot = ({ ctrl }: { ctrl: SolarSystemPlotState }) => {
                   x1: medianO ?? 0,
                   y0: 0,
                   y1: 1,
-                  line: { color: "#000", width: 2 },
+                  line: { color: theme.palette.text.primary, width: 2 },
                 },
               ],
             } as any

@@ -153,7 +153,6 @@ export const DataGridToolbar = ({
   showExpandAll = false,
   quickFilterTestId,
   leading,
-  trailing,
   onClose,
   closeTestId,
 }: {
@@ -169,8 +168,6 @@ export const DataGridToolbar = ({
   quickFilterTestId?: string;
   // Rendered after the title, before the column/filter/export icons.
   leading?: any;
-  // Rendered after the search box, at the right end of the toolbar.
-  trailing?: any;
   onClose?: () => void;
   closeTestId?: string;
 }) => (
@@ -279,7 +276,6 @@ export const DataGridToolbar = ({
         </QuickFilter>
       </Box>
     )}
-    {trailing}
     {onClose && (
       <Tooltip title="Close">
         <ToolbarButton
