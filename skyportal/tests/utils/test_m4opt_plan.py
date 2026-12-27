@@ -679,3 +679,80 @@ def test_a_window_that_schedules_nothing_blames_the_field_of_regard(monkeypatch)
     _empty_worker(monkeypatch)
     with pytest.raises(m4opt_plan.M4OPTError, match="field of regard"):
         _run(max_fields=4)
+
+
+def test_default_plan_window_steps_across_nights():
+    from datetime import datetime
+
+    from skyportal.handlers.api.gcn import default_plan_window
+
+    sunrises = [
+        Time("2026-09-05 11:00:00", format="iso", scale="utc"),
+        Time("2026-09-06 11:00:00", format="iso", scale="utc"),
+        Time("2026-09-07 11:00:00", format="iso", scale="utc"),
+        Time("2026-09-08 11:00:00", format="iso", scale="utc"),
+    ]
+
+    class FakeTelescope:
+        def __init__(self, twilight_lead_hours=1.0):
+            self.twilight_lead_hours = twilight_lead_hours
+
+        def next_sunrise(self, time=None):
+            t = Time.now() if time is None else time
+            for sr in sunrises:
+                if sr.jd > t.jd:
+                    return sr
+            return None
+
+        def next_twilight_morning_nautical(self, time=None):
+            sr = self.next_sunrise(time=time)
+            return (
+                None
+                if sr is None
+                else Time(sr.jd - self.twilight_lead_hours / 24, format="jd")
+            )
+
+    now = datetime(2026, 9, 5, 2, 0, 0)
+    tel = FakeTelescope()
+
+    start0, end0, ext0 = default_plan_window(tel, now=now, night_offset=0)
+    assert start0 == "2026-09-05 02:00:00"
+    assert end0 == sunrises[0].iso
+    assert not ext0
+
+    start1, end1, ext1 = default_plan_window(tel, now=now, night_offset=1)
+    assert start1 == sunrises[0].iso
+    assert end1 == sunrises[1].iso
+    assert not ext1
+
+    start2, end2, _ = default_plan_window(tel, now=now, night_offset=2)
+    assert start2 == sunrises[1].iso
+    assert end2 == sunrises[2].iso
+
+    # Near morning twilight (< 1 hr left), Night 0 extends to sunrise[1], so Night 1
+    # must step from sunrise[1] to sunrise[2] rather than duplicating Night 0.
+    late_now = datetime(2026, 9, 5, 9, 30, 0)
+    _, late_end0, late_ext0 = default_plan_window(tel, now=late_now, night_offset=0)
+    assert late_ext0
+    assert late_end0 == sunrises[1].iso
+    late_start1, late_end1, late_ext1 = default_plan_window(
+        tel, now=late_now, night_offset=1
+    )
+    assert late_ext1
+    assert late_start1 == sunrises[1].iso
+    assert late_end1 == sunrises[2].iso
+
+    # Space / polar telescope fallback (no sunrise): shift by whole days.
+    space_tel = SimpleNamespace(
+        next_sunrise=lambda time=None: None,
+        next_twilight_morning_nautical=lambda time=None: None,
+    )
+    s_start, s_end, s_ext = default_plan_window(space_tel, now=now, night_offset=3)
+    assert s_start == "2026-09-08 02:00:00"
+    assert s_end == "2026-09-09 02:00:00"
+    assert not s_ext
+
+    with pytest.raises(ValueError, match="non-negative integer"):
+        default_plan_window(tel, now=now, night_offset=-1)
+    with pytest.raises(ValueError, match="non-negative integer"):
+        default_plan_window(tel, now=now, night_offset=True)
