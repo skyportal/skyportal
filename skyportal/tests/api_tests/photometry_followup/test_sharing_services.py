@@ -997,6 +997,55 @@ def test_a_child_class_repoints_the_pending_tns_classification_report(
     assert submission["tns_report_classification_id"] == child_id
 
 
+def test_a_manual_tns_report_replaces_one_waiting_for_its_delay(
+    tns_classification_service,
+    public_source,
+    public_group,
+    public_taxonomy,
+    classification_token,
+    super_admin_token,
+):
+    status, _ = api(
+        "PUT",
+        f"sharing_service/{tns_classification_service}/group/{public_group.id}",
+        data={"auto_share_classifications_delay_hours": 48},
+        token=super_admin_token,
+    )
+    assert status == 200
+    _update_obj(public_source.id, {"tns_name": "2026abc"}, super_admin_token)
+    _classify(
+        public_source.id, public_taxonomy.id, public_group.id, classification_token
+    )
+    (automatic,) = _submissions(tns_classification_service, super_admin_token)
+    assert automatic["tns_status"] == "pending"
+
+    request_data = {
+        "sharing_service_id": tns_classification_service,
+        "obj_id": public_source.id,
+        "publish_to_tns": True,
+        "tns_report_type": "classification_report",
+        "publishers": "test publisher string",
+        "archival": False,
+    }
+    status, data = api(
+        "POST", "sharing_service/submission", data=request_data, token=super_admin_token
+    )
+    assert status == 200, data
+
+    manual, replaced = _submissions(tns_classification_service, super_admin_token)
+    assert manual["auto_submission"] is False
+    assert manual["tns_status"] == "pending"
+    assert replaced["id"] == automatic["id"]
+    assert replaced["tns_status"] == "Error: replaced by a manual submission"
+
+    # a manual report is not replaced by another one
+    status, data = api(
+        "POST", "sharing_service/submission", data=request_data, token=super_admin_token
+    )
+    assert status == 400
+    assert "already exists and is: pending" in data["message"]
+
+
 def test_a_reclassification_after_a_sent_tns_report_files_another(
     tns_classification_service,
     public_source,
