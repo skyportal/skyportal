@@ -322,6 +322,107 @@ def test_the_sky_map_keeps_only_the_requested_region():
     assert away["PROB"].sum() > 0
 
 
+def test_restrict_skymap_applies_max_dec_and_max_area():
+    from pathlib import Path
+
+    import numpy as np
+    from astropy.coordinates import ICRS
+    from astropy_healpix import HEALPix
+    from ligo.skymap.bayestar import rasterize
+    from ligo.skymap.io import read_sky_map
+
+    skymap = read_sky_map(
+        str(Path(__file__).parents[1] / "data" / "bayestar.fits.gz"), moc=True
+    )
+    hpx = HEALPix(64, order="nested", frame=ICRS())
+    coords = hpx.healpix_to_skycoord(np.arange(hpx.npix))
+    pixel_area_deg2 = hpx.pixel_area.to_value(u.deg**2)
+
+    capped = rasterize(
+        m4opt_plan.restrict_skymap(skymap, 64, max_dec=30.0, max_area=100.0),
+        hpx.level,
+    )
+    prob = np.asarray(capped["PROB"])
+    assert prob[coords.dec.deg > 30.0].sum() == 0
+    kept = prob > 0
+    assert kept.sum() * pixel_area_deg2 <= 100.0 + 1e-9
+    assert kept.sum() > 0
+
+    # Verify the kept pixels are the highest-probability ones under Dec <= 30°.
+    unrestricted = np.asarray(rasterize(skymap, hpx.level)["PROB"])
+    dropped_in_dec = (~kept) & (coords.dec.deg <= 30.0) & (unrestricted > 0)
+    if dropped_in_dec.any():
+        assert prob[kept].min() >= unrestricted[dropped_in_dec].max()
+
+
+@pytest.mark.parametrize("applied", [True, False])
+def test_remote_worker_applies_rubin_night1_settings(monkeypatch, applied):
+    import base64
+    from io import StringIO
+    from unittest.mock import Mock
+
+    import requests
+
+    _remote_worker(monkeypatch, 200, "")
+    monkeypatch.setattr(m4opt_plan, "restrict_skymap", lambda skymap, *a, **k: skymap)
+    table = schedule(
+        [("observe", 10.0, -20.0, 30.0)], bandpasses=["lsstg"], field_ids=[12]
+    )
+    stream = StringIO()
+    table.write(stream, format="ascii.ecsv")
+    response_data = {"schedule": base64.b64encode(stream.getvalue().encode()).decode()}
+    if applied:
+        response_data["applied_settings"] = ["max_dec_deg", "maximum_airmass"]
+    response = Mock()
+    response.json.return_value = response_data
+    post = Mock(return_value=response)
+    monkeypatch.setattr(requests, "post", post)
+
+    event = Time("2026-01-01T00:00:00")
+    kwargs = {
+        "start_time": event,
+        "end_time": event + 6 * u.hour,
+        "event_time": event,
+        "bandpasses": ["lsstg", "lsstr", "lssti"],
+        "visits": 3,
+        "exposure_time": 30,
+        "cadence_seconds": 1800,
+        "maximum_airmass": 2.0,
+        "max_dec": 30.0,
+        "max_area": 1500.0,
+    }
+    if applied:
+        result = m4opt_plan.run_m4opt(object(), "rubin", **kwargs)
+        assert list(result["field_id"]) == [12]
+    else:
+        with pytest.raises(m4opt_plan.M4OPTError, match="did not apply"):
+            m4opt_plan.run_m4opt(object(), "rubin", **kwargs)
+
+    sent = post.call_args.kwargs["json"]
+    assert sent["mission"] == "rubin"
+    assert sent["maximum_airmass"] == 2.0
+    assert sent["max_dec_deg"] == 30.0
+    assert sent["cadence_seconds"] == 1800.0
+
+
+def test_rubin_rejects_ztf_only_field_settings(monkeypatch):
+    monkeypatch.setattr(
+        m4opt_plan,
+        "_config",
+        lambda: {"deployment": "remote", "endpoint": "http://worker:8080"},
+    )
+    event = Time("2026-01-01T00:00:00")
+    with pytest.raises(m4opt_plan.M4OPTError, match="remote ZTF worker"):
+        m4opt_plan.run_m4opt(
+            object(),
+            "rubin",
+            start_time=event,
+            end_time=event + 1 * u.hour,
+            event_time=event,
+            allowed_field_ids=[1],
+        )
+
+
 # --- generate_m4opt_plan: the driver that writes the plan --------------------
 
 
@@ -426,6 +527,31 @@ def test_driver_forwards_airmass_and_fields_with_references(planning, monkeypatc
 
     assert runner.call_args.kwargs["maximum_airmass"] == 2.0
     assert runner.call_args.kwargs["allowed_field_ids"] == [selected.field_id]
+
+
+def test_driver_forwards_cadence_max_dec_and_max_area(planning, monkeypatch):
+    from unittest.mock import Mock
+
+    planning.request.payload.update(
+        minimum_time_difference=30.0,
+        max_dec=30.0,
+        max_area=1500.0,
+        maximum_airmass=2.0,
+    )
+    monkeypatch.setattr(m4opt_plan, "mission_for", lambda name: "rubin")
+    monkeypatch.setattr(m4opt_plan, "_config", lambda: {"deployment": "remote"})
+    runner = Mock(return_value=planning.table)
+    monkeypatch.setattr(m4opt_plan, "run_m4opt", runner)
+
+    m4opt_plan.generate_m4opt_plan(
+        planning.session, [planning.plan], [planning.request]
+    )
+
+    assert runner.call_args.kwargs["cadence_seconds"] == 1800.0
+    assert runner.call_args.kwargs["max_dec"] == 30.0
+    assert runner.call_args.kwargs["max_area"] == 1500.0
+    assert runner.call_args.kwargs["maximum_airmass"] == 2.0
+    assert runner.call_args.kwargs["allowed_field_ids"] is None
 
 
 def test_an_unmapped_instrument_fails_the_request(planning, monkeypatch):

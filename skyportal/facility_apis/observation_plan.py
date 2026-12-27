@@ -332,9 +332,17 @@ class MMAAPI(FollowUpAPI):
             }
             if scheduler == "m4opt":
                 required_parameters.add("visits")
-                from ..utils.m4opt_plan import mission_for, supports_ztf_settings
+                from ..utils.m4opt_plan import (
+                    mission_for,
+                    supports_mission_settings,
+                    supports_ztf_settings,
+                )
 
+                mission = mission_for(request.instrument.name)
                 maximum_airmass = request.payload.get("maximum_airmass")
+                max_dec = request.payload.get("max_dec")
+                max_area = request.payload.get("max_area")
+                minimum_time_difference = request.payload.get("minimum_time_difference")
                 primary = request.payload.get("use_primary")
                 secondary = request.payload.get("use_secondary")
                 if maximum_airmass is not None and (
@@ -343,18 +351,37 @@ class MMAAPI(FollowUpAPI):
                     or not 1 <= maximum_airmass <= 3
                 ):
                     raise ValueError("maximum_airmass must be between 1 and 3")
+                if max_dec is not None and (
+                    isinstance(max_dec, bool)
+                    or not isinstance(max_dec, (int, float))
+                    or not -90 <= max_dec <= 90
+                ):
+                    raise ValueError("max_dec must be between -90 and 90")
+                if max_area is not None and (
+                    isinstance(max_area, bool)
+                    or not isinstance(max_area, (int, float))
+                    or max_area <= 0
+                ):
+                    raise ValueError("max_area must be positive")
+                if minimum_time_difference is not None and (
+                    isinstance(minimum_time_difference, bool)
+                    or not isinstance(minimum_time_difference, (int, float))
+                    or minimum_time_difference < 0
+                ):
+                    raise ValueError("minimum_time_difference must be non-negative")
                 if primary and secondary:
                     raise ValueError(
                         "Choose only one ZTF grid or leave both filters off"
                     )
                 if (
-                    maximum_airmass is not None
-                    or primary
-                    or secondary
-                    or request.payload.get("use_references")
-                ) and not supports_ztf_settings(mission_for(request.instrument.name)):
+                    primary or secondary or request.payload.get("use_references")
+                ) and not supports_ztf_settings(mission):
+                    raise ValueError("ZTF field settings require a remote ZTF worker")
+                if maximum_airmass is not None and not supports_mission_settings(
+                    mission
+                ):
                     raise ValueError(
-                        "ZTF airmass and field settings require a remote ZTF worker"
+                        "Mission airmass settings require a remote ZTF or Rubin worker"
                     )
             else:
                 required_parameters |= {
@@ -785,7 +812,12 @@ class MMAAPI(FollowUpAPI):
 
         # Only offered where M4OPT is configured and knows this telescope;
         # elsewhere the choice would be one that cannot succeed.
-        from ..utils.m4opt_plan import m4opt_enabled, mission_for, supports_ztf_settings
+        from ..utils.m4opt_plan import (
+            m4opt_enabled,
+            mission_for,
+            supports_mission_settings,
+            supports_ztf_settings,
+        )
 
         mission = mission_for(instrument.name)
         if m4opt_enabled() and mission:
@@ -819,16 +851,18 @@ class MMAAPI(FollowUpAPI):
                 key for key in form_json_schema["required"] if key in gwemopt_only
             ]
             m4opt_settings = {}
-            if supports_ztf_settings(mission):
+            if supports_mission_settings(mission):
                 m4opt_settings["maximum_airmass"] = {
                     **gwemopt_only["maximum_airmass"],
-                    "description": "ZTF's built-in 2.5 limit still applies.",
+                    "description": (
+                        "Replaces the mission's built-in 2.5 airmass limit."
+                    ),
                 }
-                if has_references:
-                    m4opt_settings["use_references"] = {
-                        **gwemopt_only["use_references"],
-                        "description": "Require a reference image for every scheduled filter.",
-                    }
+            if supports_ztf_settings(mission) and has_references:
+                m4opt_settings["use_references"] = {
+                    **gwemopt_only["use_references"],
+                    "description": "Require a reference image for every scheduled filter.",
+                }
             form_json_schema["required"] = [
                 key for key in form_json_schema["required"] if key not in gwemopt_only
             ]
@@ -856,6 +890,17 @@ class MMAAPI(FollowUpAPI):
                                     "g then r."
                                 ),
                             },
+                            "minimum_time_difference": {
+                                "title": "Minimum time between visits [min]",
+                                "type": "number",
+                                "default": 30.0,
+                                "minimum": 0,
+                                "maximum": 1440,
+                                "description": (
+                                    "Minimum separation between consecutive visits "
+                                    "to the same field."
+                                ),
+                            },
                             "max_fields": {
                                 "title": "Maximum number of fields to consider",
                                 "type": "integer",
@@ -865,6 +910,25 @@ class MMAAPI(FollowUpAPI):
                                     "An upper bound: fewer fields are scheduled "
                                     "when the window cannot hold this many at "
                                     "the exposure time and visits above."
+                                ),
+                            },
+                            "max_dec": {
+                                "title": "Maximum declination [deg]",
+                                "type": "number",
+                                "minimum": -90,
+                                "maximum": 90,
+                                "description": (
+                                    "Optional northern declination limit (e.g. "
+                                    "30 for Rubin ToO 2026)."
+                                ),
+                            },
+                            "max_area": {
+                                "title": "Maximum observable sky area [deg²]",
+                                "type": "number",
+                                "minimum": 1,
+                                "description": (
+                                    "Optional area cap on the highest-probability "
+                                    "observable region (e.g. 1500 for Rubin ToO 2026)."
                                 ),
                             },
                         },
