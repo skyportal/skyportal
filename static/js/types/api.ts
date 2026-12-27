@@ -2943,7 +2943,7 @@ export interface paths {
         };
         /**
          * Query broker alerts
-         * @description Search a broker's alerts by objectId, candid, solar system object designation or ra/dec/radius. Records come back as the broker's provider returns them, and jd_start/jd_end apply only where the provider supports them.
+         * @description Search a broker's alerts by objectId, candid, solar system object designation, ra/dec/radius, or GCN event skymap (dateobs). Records come back as the broker's provider returns them, and jd_start/jd_end apply only where the provider supports them.
          */
         get: {
             parameters: {
@@ -2968,6 +2968,12 @@ export interface paths {
                     jd_end?: number | null;
                     /** @description Survey to query. */
                     survey?: string | null;
+                    /** @description GCN event dateobs whose localization skymap bounds the search (for brokers supporting query_skymap). */
+                    dateobs?: string | null;
+                    /** @description Specific localization name for `dateobs`; defaults to the newest localization. */
+                    localization_name?: string | null;
+                    /** @description Credible region for skymap search: fraction in (0, 1] or percentage in (1, 100] (default 0.9). */
+                    credible_level?: number | null;
                 };
                 header?: never;
                 path: {
