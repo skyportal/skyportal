@@ -19767,8 +19767,8 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Retrieve Chocolate Bet predictions for a source
-         * @description Retrieve pre-classification prediction counts (revealed once the caller bets or the source is classified) and resolution status.
+         * Retrieve class predictions for a source
+         * @description Retrieve pre-classification prediction counts (revealed once the caller predicts or the source is classified) and resolution status.
          */
         get: {
             parameters: {
@@ -19801,7 +19801,7 @@ export interface paths {
         };
         put?: never;
         /**
-         * Place or update a pre-classification Chocolate Bet on a source
+         * Place or update a class prediction on a source
          * @description Record the caller's high-level predicted class before a human classification lands.
          */
         post: {
@@ -19840,7 +19840,7 @@ export interface paths {
             };
         };
         /**
-         * Withdraw an open Chocolate Bet from a source
+         * Withdraw an open class prediction from a source
          * @description Remove the caller's prediction while the source is still unclassified.
          */
         delete: {

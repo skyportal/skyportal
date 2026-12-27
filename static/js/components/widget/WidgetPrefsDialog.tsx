@@ -31,7 +31,7 @@ const LABELS: Record<string, string> = {
   candidatesOnly: "Only if source has candidate(s)",
   categories: "Show",
   gcnEvents: "GCN events",
-  gcnExtractions: "GCN Circex notes",
+  gcnExtractions: "GCN circulars",
   tnsAstroNotes: "TNS AstroNotes",
   includeCommentsFromBots: "Comments from bots",
   includeAutomaticSaves: "Automatic saves",

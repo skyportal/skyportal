@@ -863,7 +863,7 @@ def test_newsfeed_gcn_events_circex_and_widget_for_you(
     public_group,
 ):
     """GCN events & Circex notes surface in both /api/newsfeed and /api/newsfeed/activity,
-    and /api/newsfeed?mode=for_you ranks highlighted sources and enriches them with highlight metadata."""
+    and /api/newsfeed?mode=for_you ranks highlighted sources first."""
     dateobs = datetime.now(UTC).replace(tzinfo=None)
     alias = f"GRB_{uuid.uuid4().hex[:6]}"
     circular_id = int(uuid.uuid4().int % 900_000) + 100_000
@@ -968,12 +968,10 @@ def test_newsfeed_gcn_events_circex_and_widget_for_you(
         }
         assert highlighted_obj in by_obj and newer_obj in by_obj
         assert by_obj[highlighted_obj][0] < by_obj[newer_obj][0]
-        assert by_obj[highlighted_obj][1]["highlight"]["count"] == 1
-        assert by_obj[highlighted_obj][1]["highlight"]["highlighted_by_me"] is True
         assert by_obj[highlighted_obj][1]["redshift"] == 0.042
         assert by_obj[highlighted_obj][1]["reason"] == "Highlighted by 1 person"
 
-        # Reactions CRUD + feed enrichment + stories presence.
+        # Reactions CRUD + feed enrichment.
         status, data = api(
             "POST",
             f"sources/{highlighted_obj}/reactions",
@@ -997,10 +995,6 @@ def test_newsfeed_gcn_events_circex_and_widget_for_you(
             "count": 1,
             "reacted_by_me": True,
         }
-        assert any(
-            story["kind"] == "gcn" and story["title"] == alias
-            for story in data["data"]["stories"]
-        )
 
         status, data = api(
             "DELETE",
@@ -1112,7 +1106,7 @@ def test_newsfeed_tns_astronotes_crosslink(
         )
         assert count == 1
 
-        # Full-page activity feed cross-links to Obj.tns_name and populates Stories.
+        # Full-page activity feed cross-links to Obj.tns_name.
         status, data = api(
             "GET",
             "newsfeed/activity",
@@ -1131,10 +1125,6 @@ def test_newsfeed_tns_astronotes_crosslink(
             {"obj_id": obj_id, "tns_name": f"AT {tns_bare}"}
         ]
         assert obj_id in data["data"]["objs"]
-        assert any(
-            s["kind"] == "astronote" and s["id"] == f"astronote:{an_id}"
-            for s in data["data"]["stories"]
-        )
 
         # Front-page NewsFeed widget includes TNS AstroNotes in both latest and for_you.
         status, data = api(
@@ -1161,8 +1151,8 @@ def test_newsfeed_tns_astronotes_crosslink(
         DBSession().commit()
 
 
-def test_ml_disagreement_and_observability_helpers():
-    from skyportal.utils.calculations import downsample_spectrum, is_observable_tonight
+def test_ml_disagreement_helpers():
+    from skyportal.utils.calculations import downsample_spectrum
     from skyportal.utils.embedding_store import parse_vector
     from skyportal.utils.similarity import normalize_class_key
 
@@ -1170,12 +1160,6 @@ def test_ml_disagreement_and_observability_helpers():
     assert normalize_class_key("Type Ia_91T") == "ia 91t"
     assert normalize_class_key("Ia-02cx like") == "ia 02cx"
     assert normalize_class_key("Nova-like") == "nova like"
-
-    # Around vernal equinox (day 80, March 21), Sun is at RA ~ 0°, midnight is RA ~ 180°.
-    equinox = datetime(2026, 3, 21, 0, 0, 0)
-    assert is_observable_tonight(180.0, 20.0, equinox) is True
-    assert is_observable_tonight(0.0, 20.0, equinox) is False
-    assert is_observable_tonight(180.0, -50.0, equinox) is False
 
     pts = downsample_spectrum([4000, 5000, 6000], [10.0, 20.0, 15.0])
     assert pts == [[4000.0, 0.0], [5000.0, 1.0], [6000.0, 0.5]]
@@ -1298,17 +1282,6 @@ def test_newsfeed_ml_disagreement_and_early_spotter_payoff(
         assert status == 200, data
         clash_item = next(i for i in data["data"]["items"] if i["obj_id"] == clash_obj)
         assert clash_item["reason"] == "ML models disagree: Ia vs TDE"
-
-        # Front-page widget also surfaces ml_disagreement.
-        status, data = api(
-            "GET",
-            "newsfeed",
-            token=view_only_token,
-            params={"numItems": 50},
-        )
-        assert status == 200, data
-        wf_clash = next(i for i in data["data"] if i.get("source_id") == clash_obj)
-        assert wf_clash["ml_disagreement"]["classes"] == ["Ia", "TDE"]
 
         # Closed-loop Early Spotter payoff: highlight clash_obj, then classify it as a human.
         status, data = api(

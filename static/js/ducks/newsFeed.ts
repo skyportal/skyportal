@@ -11,8 +11,6 @@
 import { skyportalApi } from "../api/skyportalApi";
 import { invalidateOnMessage } from "../api/wsInvalidation";
 import type {
-  ActivityAstroNote,
-  ActivityGcn,
   ActivityItem,
   ActivityKind,
   ActivityObj,
@@ -32,33 +30,6 @@ export interface TopHighlightedSource {
   count: number;
   highlighted_by_me: boolean;
   classification: string | null;
-  thumbnail_url: string | null;
-}
-
-export interface StoryItem {
-  id: string;
-  kind: "gcn" | "astronote" | "observing_run" | "group";
-  title: string;
-  subtitle: string;
-  created_at: string;
-  link: string;
-  gcn?: ActivityGcn;
-  astronote?: ActivityAstroNote;
-  run?: {
-    id: number;
-    instrument: string;
-    calendar_date: string;
-    pi: string | null;
-    observers: string | null;
-    n_targets: number;
-    sample_targets: string[];
-  };
-  group?: {
-    id: number;
-    name: string;
-    recent_count: number;
-    sample_objs: string[];
-  };
 }
 
 export interface EarlySpotterHighlight {
@@ -89,9 +60,8 @@ export interface NewsFeedSignals {
   muted_authors?: number[];
   hidden_objs?: string[];
   followed_users?: number[];
-  watched_objs?: string[];
   watched_gcns?: string[];
-  dwell_classes?: Record<string, number>;
+  muted_origins?: string[];
 }
 
 export interface NewsFeedActivity {
@@ -102,7 +72,6 @@ export interface NewsFeedActivity {
   filter_colors: Record<string, string>;
   highlight_budget?: HighlightBudget;
   top_highlighted?: TopHighlightedSource[];
-  stories?: StoryItem[];
   early_spotter?: EarlySpotterHighlight[];
   prediction_payoffs?: UserPredictionPayoffs;
 }
@@ -111,14 +80,10 @@ export type NewsFeedMode = "latest" | "for_you";
 
 export interface NewsFeedActivityQueryArgs {
   mode?: NewsFeedMode;
-  kind?: ActivityKind | null;
   kinds?: ActivityKind[];
   teamID?: number | null;
   groupIDs?: number[];
   includeBots?: boolean;
-  includeCommentsFromBots?: boolean;
-  includeAutomaticSaves?: boolean;
-  includeAutomaticUploads?: boolean;
   highlightedOnly?: boolean;
   disagreementOnly?: boolean;
   mutedOrigins?: string[];
@@ -157,22 +122,13 @@ export const newsFeedApi = skyportalApi.injectEndpoints({
         if (pageParam) params.set("cursor", pageParam);
         if (queryArg.mode && queryArg.mode !== "latest")
           params.set("mode", queryArg.mode);
-        if (queryArg.kinds !== undefined) {
+        if (queryArg.kinds?.length)
           params.set("kinds", queryArg.kinds.join(","));
-        } else if (queryArg.kind) {
-          params.set("kind", queryArg.kind);
-        }
         if (queryArg.teamID != null)
           params.set("teamID", String(queryArg.teamID));
         if (queryArg.groupIDs?.length)
           params.set("groupIDs", queryArg.groupIDs.join(","));
         if (queryArg.includeBots) params.set("includeBots", "true");
-        if (queryArg.includeCommentsFromBots)
-          params.set("includeCommentsFromBots", "true");
-        if (queryArg.includeAutomaticSaves)
-          params.set("includeAutomaticSaves", "true");
-        if (queryArg.includeAutomaticUploads)
-          params.set("includeAutomaticUploads", "true");
         if (queryArg.highlightedOnly) params.set("highlightedOnly", "true");
         if (queryArg.disagreementOnly) params.set("disagreementOnly", "true");
         if (queryArg.mutedOrigins?.length)
@@ -235,17 +191,6 @@ export const newsFeedApi = skyportalApi.injectEndpoints({
       }),
       invalidatesTags: ["NewsFeed"],
     }),
-    quickCommentOnSource: build.mutation<
-      unknown,
-      { objId: string; text: string }
-    >({
-      query: ({ objId, text }) => ({
-        url: `api/sources/${objId}/comments`,
-        method: "POST",
-        body: { text },
-      }),
-      invalidatesTags: ["NewsFeed"],
-    }),
     placeSourcePrediction: build.mutation<
       unknown,
       { objId: string; prediction: string }
@@ -277,7 +222,6 @@ export const {
   useUnhighlightSourceMutation,
   useAddSourceReactionMutation,
   useRemoveSourceReactionMutation,
-  useQuickCommentOnSourceMutation,
   usePlaceSourcePredictionMutation,
   useWithdrawSourcePredictionMutation,
 } = newsFeedApi;

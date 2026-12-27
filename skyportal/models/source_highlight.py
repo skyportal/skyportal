@@ -51,7 +51,7 @@ class SourceReaction(ObjUserMixin, Base):
 
 
 class SourcePrediction(ObjUserMixin, Base):
-    """A user's pre-classification 'chocolate bet' prediction for a source."""
+    """A user's pre-classification prediction for a source."""
 
     __tablename__ = "source_predictions"
     __table_args__ = (

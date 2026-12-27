@@ -2,7 +2,6 @@ import { useState } from "react";
 import { Link as RouterLink } from "react-router-dom";
 
 import Box from "@mui/material/Box";
-import ButtonBase from "@mui/material/ButtonBase";
 import IconButton from "@mui/material/IconButton";
 import InputBase from "@mui/material/InputBase";
 import Link from "@mui/material/Link";
@@ -25,6 +24,7 @@ import WidgetCard, { WidgetEmpty, muted } from "./WidgetCard";
 import WidgetPrefsDialog from "./WidgetPrefsDialog";
 import WidgetLoading from "./WidgetLoading";
 import TimespanSelect from "./TimespanSelect";
+import WidgetSelect from "./WidgetSelect";
 
 const defaultPrefs = {
   maxNumUsers: "100",
@@ -32,6 +32,32 @@ const defaultPrefs = {
   candidatesOnly: true,
   mode: "savers" as TopContributorsMode,
 };
+
+const modes: {
+  value: TopContributorsMode;
+  label: string;
+  unit: string;
+  empty: string;
+}[] = [
+  {
+    value: "savers",
+    label: "Scanners",
+    unit: "saved",
+    empty: "No saves in this period.",
+  },
+  {
+    value: "classifiers",
+    label: "Classifiers",
+    unit: "classified",
+    empty: "No classifications in this period.",
+  },
+  {
+    value: "predictors",
+    label: "Predictions",
+    unit: "right",
+    empty: "No resolved predictions in this period.",
+  },
+];
 
 const medals: Record<number, [string, string, string]> = {
   1: ["#FFE48A", "#D4A017", "#8A6508"],
@@ -195,12 +221,11 @@ const TopContributors = () => {
       legacyPrefs.maxNumSavers ??
       defaultPrefs.maxNumUsers,
   };
-  const mode: TopContributorsMode =
-    prefs.mode === "classifiers"
-      ? "classifiers"
-      : prefs.mode === "predictors"
-        ? "predictors"
-        : "savers";
+  const {
+    value: mode,
+    unit,
+    empty,
+  } = modes.find(({ value }) => value === prefs.mode) ?? modes[0]!;
   const { data: contributors, isLoading } = useGetTopContributorsQuery(
     activeTeam || mode !== "savers"
       ? {
@@ -209,19 +234,6 @@ const TopContributors = () => {
         }
       : undefined,
   );
-  const saversTitle = prefs.candidatesOnly ? "Top scanners" : "Top savers";
-  const title =
-    mode === "classifiers"
-      ? "Top classifiers"
-      : mode === "predictors"
-        ? "Top predictors"
-        : saversTitle;
-  const unitLabel =
-    mode === "classifiers"
-      ? "classified"
-      : mode === "predictors"
-        ? "won"
-        : "saved";
   const [searchOpen, setSearchOpen] = useState(false);
   const [query, setQuery] = useState("");
   const closeSearch = () => {
@@ -231,7 +243,7 @@ const TopContributors = () => {
 
   return (
     <WidgetCard
-      title={title}
+      title="Top contributors"
       heading={
         searchOpen ? (
           <ContributorSearch
@@ -244,45 +256,21 @@ const TopContributors = () => {
       teamScoped={!searchOpen}
       actions={
         <>
-          <Box
-            sx={{
-              display: "inline-flex",
-              p: 0.25,
-              borderRadius: 999,
-              bgcolor: "action.hover",
-            }}
-          >
-            {(
-              [
-                ["savers", prefs.candidatesOnly ? "Scanners" : "Savers"],
-                ["classifiers", "Classifiers"],
-                ["predictors", "Bets"],
-              ] as const
-            ).map(([value, label]) => (
-              <ButtonBase
-                key={value}
-                data-testid={`topContributorsMode_${value}`}
-                onClick={() => {
-                  if (mode !== value) {
-                    updateUserPreferences({
-                      topContributors: { ...prefs, mode: value },
-                    });
-                  }
-                }}
-                sx={{
-                  px: 1,
-                  py: 0.25,
-                  borderRadius: 999,
-                  fontSize: "0.7rem",
-                  fontWeight: mode === value ? 700 : 500,
-                  color: mode === value ? "text.primary" : "text.secondary",
-                  bgcolor: mode === value ? "background.paper" : "transparent",
-                }}
-              >
-                {label}
-              </ButtonBase>
-            ))}
-          </Box>
+          {!searchOpen && (
+            <WidgetSelect
+              value={mode}
+              options={modes.map((option) =>
+                option.value === "savers" && !prefs.candidatesOnly
+                  ? { ...option, label: "Savers" }
+                  : option,
+              )}
+              onChange={(value) =>
+                updateUserPreferences({
+                  topContributors: { ...prefs, mode: value },
+                })
+              }
+            />
+          )}
           {searchOpen || contributors?.length ? (
             <Tooltip title={searchOpen ? "Close search" : "Search users"}>
               <IconButton
@@ -323,7 +311,7 @@ const TopContributors = () => {
                 : { maxNumUsers: prefs.maxNumUsers }
             }
             stateBranchName="topContributors"
-            title={title}
+            title="Top contributors"
             onSubmit={(next: any) =>
               updateUserPreferences({
                 topContributors: { ...prefs, ...(next?.topContributors ?? {}) },
@@ -336,18 +324,12 @@ const TopContributors = () => {
       {isLoading ? (
         <WidgetLoading />
       ) : !contributors?.length ? (
-        <WidgetEmpty>
-          {mode === "classifiers"
-            ? "No classifications in this period."
-            : mode === "predictors"
-              ? "No resolved bets in this period."
-              : "No saves in this period."}
-        </WidgetEmpty>
+        <WidgetEmpty>{empty}</WidgetEmpty>
       ) : (
         <TopContributorsList
           contributors={contributors}
           query={query}
-          unitLabel={unitLabel}
+          unitLabel={unit}
         />
       )}
     </WidgetCard>

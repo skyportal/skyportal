@@ -1,5 +1,4 @@
 import math
-from datetime import UTC, datetime
 
 import astroplan
 import healpix_alchemy as ha
@@ -622,36 +621,6 @@ def radec_to_healpix(row: dict | pd.Series) -> int:
     # the nside and ordering the Point column and the field tiles are built on,
     # so the index cannot disagree with what it is compared against.
     return ha.constants.HPX.lonlat_to_healpix(row["ra"] * u.deg, row["dec"] * u.deg)
-
-
-def is_observable_tonight(
-    ra_deg,
-    dec_deg,
-    now=None,
-    *,
-    min_dec=-30.0,
-    max_hour_angle_deg=90.0,
-):
-    """Fast midnight-transit observability estimate without site-specific ephemerides.
-
-    Returns True when ``(ra_deg, dec_deg)`` transits within ``max_hour_angle_deg``
-    of the anti-solar (local midnight) RA on ``now`` and sits north of ``min_dec``.
-    """
-    if ra_deg is None or dec_deg is None:
-        return False
-    try:
-        ra = float(ra_deg)
-        dec = float(dec_deg)
-    except (TypeError, ValueError):
-        return False
-    if not (math.isfinite(ra) and math.isfinite(dec)) or dec < min_dec:
-        return False
-    ref = now or datetime.now(UTC).replace(tzinfo=None)
-    doy = ref.timetuple().tm_yday
-    sun_ra = ((doy - 80) * 360.0 / 365.2422) % 360.0
-    midnight_ra = (sun_ra + 180.0) % 360.0
-    dra = abs(((ra - midnight_ra + 180.0) % 360.0) - 180.0)
-    return dra <= max_hour_angle_deg
 
 
 def downsample_spectrum(wavelengths, fluxes, max_points=120):

@@ -67,25 +67,12 @@ export interface ActivityAuthor {
   is_bot: boolean;
 }
 
-export interface ActivityGcnExtractionSummary {
-  event_name: string | null;
-  subject: string | null;
-  n_photometry: number;
-  n_detections: number;
-  bandpasses: string[];
-  redshift: number | null;
-  classification: string | null;
-  ra: number | null;
-  dec: number | null;
-  n_references: number;
-}
-
 export interface ActivityGcnNote {
   id: number;
   origin: string;
   circular_id: number | null;
   created_at: string;
-  summary: ActivityGcnExtractionSummary;
+  detail: string;
 }
 
 export interface ActivityGcn {
@@ -96,7 +83,6 @@ export interface ActivityGcn {
   extractions?: ActivityGcnNote[];
   circular_id?: number | null;
   origin?: string | null;
-  extraction?: ActivityGcnExtractionSummary | null;
 }
 
 export interface ActivityAstroNoteMatchedObj {
@@ -183,13 +169,10 @@ export interface ActivityObj {
   highlight?: ActivityHighlight;
   reactions?: Partial<Record<SourceReactionKind, SourceReactionEntry>>;
   prediction?: ActivityPrediction | null;
-  recent_viewers?: number;
   redshift?: number | null;
-  summary?: string | null;
   classification?: ActivityClassification | null;
   spectrum?: ActivitySpectrum | null;
   ml_disagreement?: ActivityMlDisagreement | null;
-  observable_tonight?: boolean;
 }
 
 /** A user's contributions, limited to what the requester may see. */

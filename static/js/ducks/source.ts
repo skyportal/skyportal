@@ -378,8 +378,10 @@ export const sourceApi = skyportalApi.injectEndpoints({
           data: result.data as RouteData<"POST /api/{associated_resource_type}/{resource_id}/comments">,
         };
       },
-      invalidatesTags: (_result, _error, formData) =>
-        sourceTag(formData?.["obj_id"]),
+      invalidatesTags: (_result, _error, formData) => [
+        ...sourceTag(formData?.["obj_id"]),
+        "NewsFeed",
+      ],
     }),
     editComment: build.mutation<
       RouteData<"PUT /api/{associated_resource_type}/{resource_id}/comments/{comment_id}">,

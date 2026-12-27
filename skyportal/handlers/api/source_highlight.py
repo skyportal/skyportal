@@ -19,7 +19,6 @@ from ...models import (
     SourceReaction,
     SourceView,
     Spectrum,
-    Thumbnail,
     basic_user_display_info,
 )
 from ...utils.source_predictions import (
@@ -114,7 +113,7 @@ async def reaction_summary_for_objs(session, viewer, user_id, obj_ids):
 
 
 async def early_spotter_highlights(session, viewer, user_id, limit=3):
-    """Sources the user highlighted or flagged (🔭/🚀) that later paid off with a classification, spectrum, or traction."""
+    """Sources the user highlighted or flagged that later paid off with a classification, spectrum, or traction."""
     since = datetime.now(UTC).replace(tzinfo=None) - timedelta(days=14)
     my_highlights = (
         await session.execute(
@@ -254,9 +253,6 @@ async def early_spotter_highlights(session, viewer, user_id, limit=3):
     return highlights
 
 
-THUMB_PREFERENCE = {"ps1": 0, "ls": 1, "sdss": 2, "new": 3, "ref": 4, "sub": 5}
-
-
 async def top_highlighted_this_week(session, viewer, user_id, limit=5):
     """Top accessible sources highlighted within the rolling weekly highlight window."""
     since = datetime.now(UTC).replace(tzinfo=None) - timedelta(
@@ -321,26 +317,12 @@ async def top_highlighted_this_week(session, viewer, user_id, limit=5):
     for obj_id, cls_name, _prob, _ml in cls_rows:
         cls_by_obj.setdefault(obj_id, cls_name)
 
-    thumbs = (
-        (
-            await session.scalars(
-                Thumbnail.select(viewer).where(Thumbnail.obj_id.in_(obj_ids))
-            )
-        )
-        .unique()
-        .all()
-    )
-    thumb_by_obj = {}
-    for t in sorted(thumbs, key=lambda t: THUMB_PREFERENCE.get(t.type, 99)):
-        thumb_by_obj.setdefault(t.obj_id, t.public_url)
-
     return [
         {
             "obj_id": obj_id,
             "count": int(cnt),
             "highlighted_by_me": obj_id in my_highlighted,
             "classification": cls_by_obj.get(obj_id),
-            "thumbnail_url": thumb_by_obj.get(obj_id),
         }
         for obj_id, cnt, _latest in rows
     ]
@@ -667,8 +649,8 @@ class SourcePredictionHandler(BaseHandler):
     async def get(self, obj_id: str):
         """
         ---
-        summary: Retrieve Chocolate Bet predictions for a source
-        description: Retrieve pre-classification prediction counts (revealed once the caller bets or the source is classified) and resolution status.
+        summary: Retrieve class predictions for a source
+        description: Retrieve pre-classification prediction counts (revealed once the caller predicts or the source is classified) and resolution status.
         tags:
           - sources
         parameters:
@@ -705,7 +687,7 @@ class SourcePredictionHandler(BaseHandler):
     async def post(self, obj_id: str):
         """
         ---
-        summary: Place or update a pre-classification Chocolate Bet on a source
+        summary: Place or update a class prediction on a source
         description: Record the caller's high-level predicted class before a human classification lands.
         tags:
           - sources
@@ -759,9 +741,7 @@ class SourcePredictionHandler(BaseHandler):
                 .limit(1)
             )
             if has_human_cls is not None:
-                return self.error(
-                    "Betting is closed: this source already has a human classification."
-                )
+                return self.error("This source is already classified.")
             me_id = self.associated_user_object.id
             existing = await session.scalar(
                 sa.select(SourcePrediction).where(
@@ -801,7 +781,7 @@ class SourcePredictionHandler(BaseHandler):
     async def delete(self, obj_id: str):
         """
         ---
-        summary: Withdraw an open Chocolate Bet from a source
+        summary: Withdraw an open class prediction from a source
         description: Remove the caller's prediction while the source is still unclassified.
         tags:
           - sources
@@ -839,9 +819,7 @@ class SourcePredictionHandler(BaseHandler):
                 .limit(1)
             )
             if has_human_cls is not None:
-                return self.error(
-                    "Betting is closed: resolved predictions cannot be withdrawn."
-                )
+                return self.error("This source is already classified.")
             me_id = self.associated_user_object.id
             row = await session.scalar(
                 SourcePrediction.select(viewer, mode="delete").where(

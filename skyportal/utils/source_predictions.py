@@ -1,4 +1,4 @@
-"""Pre-classification 'chocolate bet' prediction presets, grading, and summaries.
+"""Pre-classification prediction presets, grading, and summaries.
 
 Reuses SkyPortal's taxonomy lineage helpers (``normalize_class_key``,
 ``normalized_class_lineages``) and Galactic latitude helper
@@ -164,7 +164,7 @@ def infer_prediction_preset(
     is_fast: bool = False,
     is_gcn_linked: bool = False,
 ) -> str:
-    """Choose the most relevant 4–5 option Chocolate Bet preset for an unclassified object."""
+    """Choose the most relevant 4–5 option prediction preset for an unclassified object."""
     norm_ml = [normalize_class_key(c) for c in (ml_classes or ()) if c]
 
     if (
@@ -222,9 +222,9 @@ def prediction_matches_classification(
     actual_classification: str | None,
     norm_lineages: dict[str, set[str]] | None = None,
 ) -> bool | None:
-    """Return whether a Chocolate Bet matches the confirmed classification.
+    """Return whether a prediction matches the confirmed classification.
 
-    None means the class is too broad to settle the bet ("Supernova" for "SN Ia").
+    None means the class is too broad to settle the prediction ("Supernova" for "SN Ia").
     """
     if not prediction or not actual_classification:
         return False
@@ -264,7 +264,7 @@ async def _load_norm_lineages(session, viewer, taxonomy_ids):
 
 
 async def prediction_summary_for_objs(session, viewer, user_id, obj_ids):
-    """Batch-load Chocolate Bet state, blind-until-guessed crowd counts, and verdicts."""
+    """Batch-load prediction state, blind-until-guessed crowd counts, and verdicts."""
     from ..models import Classification, Obj, SourcePrediction
 
     if not obj_ids:
@@ -353,7 +353,7 @@ async def prediction_summary_for_objs(session, viewer, user_id, obj_ids):
         default_preset = infer_prediction_preset(
             ra, dec, ml_classes=ml_classes_by_obj.get(oid)
         )
-        # Keep crowd consensus hidden until the viewer locks in a call or betting closes.
+        # Keep crowd consensus hidden until the viewer predicts or the source is classified.
         reveal_counts = bool(my_pred or closed)
         my_won = (
             prediction_matches_classification(my_pred, actual, norm_lineages)
@@ -373,7 +373,7 @@ async def prediction_summary_for_objs(session, viewer, user_id, obj_ids):
 
 
 async def user_prediction_payoffs(session, viewer, user_id, limit=5, window_days=30):
-    """Return the user's rolling Chocolate Bet record and recently resolved bets."""
+    """Return the user's rolling prediction record and recently resolved predictions."""
     from ..models import Classification, SourcePrediction
 
     since = datetime.now(UTC).replace(tzinfo=None) - timedelta(days=window_days)
@@ -477,7 +477,7 @@ async def top_predictors(
     limit: int = 100,
     team_group_ids=None,
 ):
-    """Rank human users by resolved Chocolate Bet wins within ``since_days_ago``."""
+    """Rank human users by correct predictions within ``since_days_ago``."""
     from ..models import Classification, Source, SourcePrediction, User
 
     cutoff = datetime.now(UTC).replace(tzinfo=None) - timedelta(days=since_days_ago)
