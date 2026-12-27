@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import type { ReactNode } from "react";
 
 import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
@@ -31,6 +32,7 @@ interface TrackCandidateSummaryProps {
   objId?: string;
   survey?: string | undefined;
   showId?: boolean;
+  label?: ReactNode;
 }
 
 /**
@@ -46,6 +48,7 @@ const TrackCandidateSummary = ({
   objId,
   survey = "ZTF",
   showId = true,
+  label,
 }: TrackCandidateSummaryProps) => {
   const { data: track } = useGetMovingObjectTrackQuery({
     trackId,
@@ -137,6 +140,7 @@ const TrackCandidateSummary = ({
         alignItems: "center",
       }}
     >
+      {label}
       {showId && <Chip size="small" label={track.id} />}
       <Chip
         size="small"
