@@ -134,7 +134,7 @@ class ReasoningStep(Base):
     effective_policy = sa.Column(JSONB, nullable=False)
     artifact_type = sa.Column(sa.String, nullable=True, index=True)
     artifact_id = sa.Column(sa.String, nullable=True, index=True)
-    status = sa.Column(sa.String, nullable=False, server_default="valid", index=True)
+    status = sa.Column(sa.String, nullable=False, server_default="valid")
     stale_reason = sa.Column(sa.String, nullable=True)
     stale_at = sa.Column(sa.DateTime, nullable=True)
 
@@ -167,8 +167,8 @@ class ReasoningDependency(Base):
     )
     step = relationship("ReasoningStep", back_populates="dependencies")
     trace_id = sa.Column(sa.String, nullable=False, index=True)
-    source_type = sa.Column(sa.String, nullable=False, index=True)
-    source_id = sa.Column(sa.String, nullable=False, index=True)
+    source_type = sa.Column(sa.String, nullable=False)
+    source_id = sa.Column(sa.String, nullable=False)
     source_version = sa.Column(sa.String, nullable=True)
 
     __table_args__ = (

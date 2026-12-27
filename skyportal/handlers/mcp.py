@@ -4716,11 +4716,12 @@ class MCPHandler(BaseHandler):
             )
 
         meta = params.get("_meta") if isinstance(params.get("_meta"), dict) else {}
-        trace_id = (
+        trace_id = str(
             meta.get("skyportal/traceId")
             or self.request.headers.get("X-Reasoning-Trace-Id")
             or uuid.uuid4().hex
         )
+        user_id = getattr(getattr(self, "associated_user_object", None), "id", None)
         tool_name = spec["name"]
         is_write = not spec["annotations"].get("readOnlyHint", True)
         call_args = dict(arguments)
@@ -4738,6 +4739,7 @@ class MCPHandler(BaseHandler):
                         ledger_session,
                         trace_id,
                         call_args.get("group_ids"),
+                        user_id=user_id,
                         public_group_name=public_group_name,
                     )
                 if not allowed:
@@ -4757,7 +4759,6 @@ class MCPHandler(BaseHandler):
             content = f"Error: {e}"
 
         step_hash = None
-        user_id = getattr(getattr(self, "associated_user_object", None), "id", None)
         if user_id is not None:
             artifact_type = None
             artifact_id = None
@@ -4772,7 +4773,7 @@ class MCPHandler(BaseHandler):
                 async with new_async_session() as ledger_session:
                     step = await record_mcp_step_async(
                         ledger_session,
-                        trace_id=str(trace_id),
+                        trace_id=trace_id,
                         user_id=user_id,
                         tool_name=tool_name,
                         arguments=call_args,
@@ -4796,7 +4797,7 @@ class MCPHandler(BaseHandler):
                 **self._tool_result(json.dumps(content)),
                 "structuredContent": content,
             }
-        result.setdefault("_meta", {})["skyportal/traceId"] = str(trace_id)
+        result.setdefault("_meta", {})["skyportal/traceId"] = trace_id
         if step_hash is not None:
             result["_meta"]["skyportal/stepHash"] = step_hash
         return result

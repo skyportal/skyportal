@@ -60,7 +60,6 @@ def upgrade():
         "tool_name",
         "artifact_type",
         "artifact_id",
-        "status",
     ):
         op.create_index(
             op.f(f"ix_reasoning_steps_{column}"), "reasoning_steps", [column]
@@ -82,7 +81,7 @@ def upgrade():
         sa.Column("source_id", sa.String(), nullable=False),
         sa.Column("source_version", sa.String(), nullable=True),
     )
-    for column in ("created_at", "step_id", "trace_id", "source_type", "source_id"):
+    for column in ("created_at", "step_id", "trace_id"):
         op.create_index(
             op.f(f"ix_reasoning_dependencies_{column}"),
             "reasoning_dependencies",

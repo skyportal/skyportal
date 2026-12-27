@@ -7,6 +7,7 @@ from typing import Any
 
 import sqlalchemy as sa
 
+from baselayer.app.models import new_async_session
 from baselayer.log import make_log
 
 from ..models.assistant import ReasoningDependency, ReasoningStep
@@ -27,6 +28,12 @@ log = make_log("reasoning_ledger")
 
 def _utcnow_naive() -> datetime:
     return datetime.now(UTC).replace(tzinfo=None)
+
+
+def _trace_lock(trace_id: str):
+    return sa.select(
+        sa.func.pg_advisory_xact_lock(sa.func.hashtextextended(trace_id, 0))
+    )
 
 
 def step_to_dict(step: ReasoningStep) -> dict[str, Any]:
@@ -71,6 +78,7 @@ async def check_trace_write_policy_async(
     trace_id: str | None,
     requested_group_ids: list[int] | None,
     *,
+    user_id: int | None,
     public_group_name: str | None = None,
 ) -> tuple[bool, list[int] | None, str | None]:
     """Check whether a write tool call respects policies of prior steps in the trace."""
@@ -86,6 +94,8 @@ async def check_trace_write_policy_async(
     ).all()
     if not steps:
         return True, requested_group_ids, None
+    if steps[0].user_id != user_id:
+        return False, None, "This trace belongs to another user."
 
     public_group_id = await _public_group_id_async(session, public_group_name)
     step_dicts = [step_to_dict(s) for s in steps]
@@ -124,12 +134,15 @@ async def record_mcp_step_async(
         public_group_name=public_group_name,
     )
 
+    await session.execute(_trace_lock(trace_id))
     last_step = await session.scalar(
         sa.select(ReasoningStep)
         .where(ReasoningStep.trace_id == trace_id)
         .order_by(ReasoningStep.seq_no.desc())
         .limit(1)
     )
+    if last_step is not None and last_step.user_id != user_id:
+        raise ValueError(f"trace {trace_id} belongs to another user")
     seq_no = (last_step.seq_no + 1) if last_step is not None else 1
     prev_hash = last_step.record_hash if last_step is not None else GENESIS_HASH
 
@@ -169,7 +182,9 @@ async def record_mcp_step_async(
         effective_policy=effective_policy,
         artifact_type=artifact_type,
         artifact_id=str(artifact_id) if artifact_id is not None else None,
-        status="valid",
+        status=last_step.status if last_step is not None else "valid",
+        stale_reason=last_step.stale_reason if last_step is not None else None,
+        stale_at=last_step.stale_at if last_step is not None else None,
     )
     session.add(step)
     await session.flush()
@@ -190,10 +205,7 @@ async def record_mcp_step_async(
 
 
 async def invalidate_dependents_async(
-    session,
-    source_type: str,
-    source_id: str,
-    reason: str,
+    source_type: str, source_id: str, reason: str
 ) -> int:
     """Flag every trace that depends on (source_type, source_id) as stale."""
     if not source_id:
@@ -203,27 +215,31 @@ async def invalidate_dependents_async(
         if source_type == "gcn_event"
         else str(source_id).strip()
     )
-    trace_ids = (
-        await session.scalars(
-            sa.select(ReasoningDependency.trace_id)
-            .where(
-                ReasoningDependency.source_type == source_type,
-                ReasoningDependency.source_id == normalized_id,
+    # Its own session: an error here must not abort the caller's ingestion.
+    try:
+        async with new_async_session() as session:
+            trace_ids = (
+                await session.scalars(
+                    sa.select(ReasoningDependency.trace_id)
+                    .where(
+                        ReasoningDependency.source_type == source_type,
+                        ReasoningDependency.source_id == normalized_id,
+                    )
+                    .distinct()
+                )
+            ).all()
+            if not trace_ids:
+                return 0
+            result = await session.execute(
+                sa.update(ReasoningStep)
+                .where(ReasoningStep.trace_id.in_(trace_ids))
+                .values(status="stale", stale_reason=reason, stale_at=_utcnow_naive())
             )
-            .distinct()
-        )
-    ).all()
-    if not trace_ids:
+            await session.commit()
+            return result.rowcount or 0
+    except Exception as exc:
+        log(f"Failed to flag dependents of {source_type} {normalized_id}: {exc}")
         return 0
-
-    now = _utcnow_naive()
-    result = await session.execute(
-        sa.update(ReasoningStep)
-        .where(ReasoningStep.trace_id.in_(trace_ids))
-        .values(status="stale", stale_reason=reason, stale_at=now)
-    )
-    await session.commit()
-    return result.rowcount or 0
 
 
 async def get_provenance_map_async(
@@ -240,7 +256,7 @@ async def get_provenance_map_async(
                 ReasoningStep.artifact_type == artifact_type,
                 ReasoningStep.artifact_id.in_(ids),
             )
-            .order_by(ReasoningStep.seq_no.desc())
+            .order_by(ReasoningStep.id.desc())
         )
     ).all()
     summary: dict[str, dict[str, Any]] = {}
@@ -260,9 +276,9 @@ async def get_provenance_map_async(
 async def get_trace_for_artifact_async(
     session, artifact_type: str, artifact_id: str
 ) -> list[ReasoningStep]:
-    """Return all ordered steps for the trace that produced an artifact."""
-    trace_id = await session.scalar(
-        sa.select(ReasoningStep.trace_id)
+    """Return the ordered steps that led to an artifact, its own step last."""
+    artifact_step = await session.scalar(
+        sa.select(ReasoningStep)
         .where(
             ReasoningStep.artifact_type == artifact_type,
             ReasoningStep.artifact_id == str(artifact_id),
@@ -270,12 +286,15 @@ async def get_trace_for_artifact_async(
         .order_by(ReasoningStep.id.desc())
         .limit(1)
     )
-    if not trace_id:
+    if artifact_step is None:
         return []
     return (
         await session.scalars(
             sa.select(ReasoningStep)
-            .where(ReasoningStep.trace_id == trace_id)
+            .where(
+                ReasoningStep.trace_id == artifact_step.trace_id,
+                ReasoningStep.seq_no <= artifact_step.seq_no,
+            )
             .order_by(ReasoningStep.seq_no)
         )
     ).all()
@@ -345,60 +364,63 @@ def record_artifact_link_sync(
     public_group_name: str | None = None,
 ) -> ReasoningStep | None:
     """Append a terminal step linking a saved assistant reply or bot comment to its trace."""
-    steps = (
-        session.scalars(
-            sa.select(ReasoningStep)
-            .where(ReasoningStep.trace_id == trace_id)
-            .order_by(ReasoningStep.seq_no)
-        )
-    ).all()
-    if not steps:
+    try:
+        with session.begin_nested():
+            session.execute(_trace_lock(trace_id))
+            last_step = session.scalar(
+                sa.select(ReasoningStep)
+                .where(ReasoningStep.trace_id == trace_id)
+                .order_by(ReasoningStep.seq_no.desc())
+                .limit(1)
+            )
+            if last_step is None:
+                return None
+            public_group_id = _public_group_id_sync(session, public_group_name)
+            meta = metadata or {}
+            input_policy = {
+                "group_ids": None,
+                "stream_ids": [],
+                "embargo_until": None,
+                "payload_hash": canonical_hash(meta),
+                "sources": [],
+            }
+            effective_policy = merge_policies(
+                [last_step.effective_policy or {}], public_group_id=public_group_id
+            )
+            seq_no = last_step.seq_no + 1
+            prev_hash = last_step.record_hash
+            arguments_hash = canonical_hash(meta)
+            record_body = {
+                "trace_id": trace_id,
+                "seq_no": seq_no,
+                "user_id": user_id,
+                "tool_name": tool_name,
+                "is_write": True,
+                "ok": True,
+                "arguments_hash": arguments_hash,
+                "input_policy": input_policy,
+                "effective_policy": effective_policy,
+            }
+            step = ReasoningStep(
+                trace_id=trace_id,
+                seq_no=seq_no,
+                prev_hash=prev_hash,
+                record_hash=compute_step_hash(prev_hash, record_body),
+                user_id=user_id,
+                tool_name=tool_name,
+                is_write=True,
+                ok=True,
+                arguments_hash=arguments_hash,
+                input_policy=input_policy,
+                effective_policy=effective_policy,
+                artifact_type=artifact_type,
+                artifact_id=str(artifact_id),
+                status=last_step.status,
+                stale_reason=last_step.stale_reason,
+                stale_at=last_step.stale_at,
+            )
+            session.add(step)
+            return step
+    except Exception as exc:
+        log(f"Failed to link {artifact_type} {artifact_id} to its trace: {exc}")
         return None
-
-    last_step = steps[-1]
-    public_group_id = _public_group_id_sync(session, public_group_name)
-    meta = metadata or {}
-    input_policy = {
-        "group_ids": None,
-        "stream_ids": [],
-        "embargo_until": None,
-        "payload_hash": canonical_hash(meta),
-        "sources": [],
-    }
-    effective_policy = merge_policies(
-        [last_step.effective_policy or {}], public_group_id=public_group_id
-    )
-    seq_no = last_step.seq_no + 1
-    prev_hash = last_step.record_hash
-    arguments_hash = canonical_hash(meta)
-    record_body = {
-        "trace_id": trace_id,
-        "seq_no": seq_no,
-        "user_id": user_id,
-        "tool_name": tool_name,
-        "is_write": True,
-        "ok": True,
-        "arguments_hash": arguments_hash,
-        "input_policy": input_policy,
-        "effective_policy": effective_policy,
-    }
-    step = ReasoningStep(
-        trace_id=trace_id,
-        seq_no=seq_no,
-        prev_hash=prev_hash,
-        record_hash=compute_step_hash(prev_hash, record_body),
-        user_id=user_id,
-        tool_name=tool_name,
-        is_write=True,
-        ok=True,
-        arguments_hash=arguments_hash,
-        input_policy=input_policy,
-        effective_policy=effective_policy,
-        artifact_type=artifact_type,
-        artifact_id=str(artifact_id),
-        status=last_step.status,
-        stale_reason=last_step.stale_reason,
-        stale_at=last_step.stale_at,
-    )
-    session.add(step)
-    return step

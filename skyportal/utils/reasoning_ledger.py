@@ -11,6 +11,8 @@ GENESIS_HASH = "0" * 64
 
 _EMBARGO_KEYS = ("embargo_until", "proprietary_until", "release_date")
 
+_GROUP_LISTING_TOOLS = {"get_groups", "get_filter_targets", "prepare_source_group_save"}
+
 
 def canonical_hash(payload: Any) -> str:
     """Return a deterministic SHA-256 hex digest for JSON-serializable data."""
@@ -175,16 +177,6 @@ def _record_sources(
             }
         )
 
-    if isinstance(arguments, dict):
-        if arguments.get("dateobs"):
-            add("gcn_event", arguments["dateobs"])
-        if arguments.get("obj_id"):
-            add("source", arguments["obj_id"])
-        if arguments.get("circular_id") is not None:
-            add("gcn_circular", arguments["circular_id"])
-        if arguments.get("spectrum_id") is not None:
-            add("spectrum", arguments["spectrum_id"])
-
     def walk(node: Any, depth: int = 0) -> None:
         if depth > 4:
             return
@@ -245,6 +237,15 @@ def _record_sources(
                 walk(node[child_key], depth + 1)
 
     walk(payload)
+    if isinstance(arguments, dict):
+        if arguments.get("dateobs"):
+            add("gcn_event", arguments["dateobs"])
+        if arguments.get("obj_id"):
+            add("source", arguments["obj_id"])
+        if arguments.get("circular_id") is not None:
+            add("gcn_circular", arguments["circular_id"])
+        if arguments.get("spectrum_id") is not None:
+            add("spectrum", arguments["spectrum_id"])
     return sources
 
 
@@ -261,13 +262,11 @@ def extract_access_policy(
     stream_ids: set[int] = set()
     latest_embargo: datetime | None = None
 
-    def walk(node: Any, depth: int = 0) -> None:
+    def walk(node: Any) -> None:
         nonlocal latest_embargo
-        if depth > 4:
-            return
         if isinstance(node, list):
-            for item in node[:100]:
-                walk(item, depth + 1)
+            for item in node:
+                walk(item)
             return
         if not isinstance(node, dict):
             return
@@ -284,9 +283,10 @@ def extract_access_policy(
 
         for val in node.values():
             if isinstance(val, (dict, list)):
-                walk(val, depth + 1)
+                walk(val)
 
-    walk(payload)
+    if tool_name not in _GROUP_LISTING_TOOLS:
+        walk(payload)
 
     merged_groups: list[int] | None = None
     if restricted_group_sets:

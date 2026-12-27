@@ -13,8 +13,6 @@ import Menu from "@mui/material/Menu";
 import MenuItem from "@mui/material/MenuItem";
 import MoreHorizIcon from "@mui/icons-material/MoreHoriz";
 import GroupIcon from "@mui/icons-material/Group";
-import WarningAmberOutlinedIcon from "@mui/icons-material/WarningAmberOutlined";
-import { alpha } from "@mui/material/styles";
 
 import dayjs from "dayjs";
 import utc from "dayjs/plugin/utc";
@@ -374,33 +372,16 @@ const Comment = ({
             </Tooltip>
           )}
           {provenance?.status === "stale" && (
-            <Tooltip
-              title={
-                provenance.stale_reason ||
-                "Upstream data changed after this comment was generated."
-              }
-            >
+            <Tooltip title={provenance.stale_reason}>
               <Box
                 component="span"
-                sx={(theme) => ({
-                  display: "inline-flex",
-                  alignItems: "center",
-                  gap: "0.2rem",
-                  px: 0.65,
-                  py: 0.1,
-                  borderRadius: "999px",
-                  fontSize: "0.7rem",
-                  fontWeight: 600,
+                sx={{
+                  fontSize: "0.75rem",
+                  color: "warning.main",
                   whiteSpace: "nowrap",
-                  bgcolor: alpha(theme.palette.warning.main, 0.14),
-                  color:
-                    theme.palette.mode === "dark"
-                      ? theme.palette.warning.light
-                      : theme.palette.warning.dark,
-                })}
+                }}
               >
-                <WarningAmberOutlinedIcon sx={{ fontSize: "0.8rem" }} />
-                Stale
+                GCN event updated since
               </Box>
             </Tooltip>
           )}

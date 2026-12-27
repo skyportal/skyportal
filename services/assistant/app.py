@@ -858,15 +858,6 @@ def post_triage_comment(
         group_ids and context_type in {"source", "gcn_event"} and context_id and text
     ):
         return
-    group_ids = enforce_triage_groups_sync(
-        session,
-        trace_id,
-        group_ids,
-        public_group_name=cfg.get("misc.public_group_name"),
-    )
-    if not group_ids:
-        log(f"triage comment blocked by reasoning ledger policy for trace {trace_id}")
-        return
     author = session.scalar(sa.select(User).where(User.id == author_id))
     groups = [group for group in author.accessible_groups if group.id in group_ids]
     if not groups:
@@ -1068,9 +1059,9 @@ def answer_message(message_id):
             analysis_id = None if task else triggering_analysis(session, message, user)
 
         # Answering takes minutes, so no connection is held while it runs.
-        trace_id = f"assistant-msg-{message_id}"
+        trace_id = uuid.uuid4().hex
         trace, built, model = [], None, None
-        failed = False
+        failed = from_facts = False
         try:
             reply = None
             if analysis_id is not None:
@@ -1082,6 +1073,7 @@ def answer_message(message_id):
                     preferred_model=preferred_model,
                     trace_id=trace_id,
                 )
+                from_facts = reply is not None
             if reply is None:
                 reply = answer(
                     conversation,
@@ -1184,6 +1176,20 @@ def answer_message(message_id):
                     metadata={"message_id": message_id, "model": model},
                     public_group_name=cfg.get("misc.public_group_name"),
                 )
+                comment_groups = (notify or {}).get("comment_groups")
+                # answer_from_facts already leaves out what these groups cannot read.
+                if comment_groups and not failed and not from_facts:
+                    allowed = enforce_triage_groups_sync(
+                        session,
+                        trace_id,
+                        comment_groups,
+                        public_group_name=cfg.get("misc.public_group_name"),
+                    )
+                    notify = {**notify, "comment_groups": allowed} if allowed else None
+                    if not allowed:
+                        log(
+                            f"triage of message {message_id} blocked by its data policy"
+                        )
                 if notify and not failed:
                     # The bot comment is the durable record; a notification only
                     # fires when the triage flagged itself urgent, to avoid spam.

@@ -319,13 +319,16 @@ class CommentHandler(BaseHandler):
                 result = await session.scalars(stmt)
                 comments = result.unique().all()
 
-                artifact_type = (
-                    "comment_on_gcn"
-                    if associated_resource_type.lower() == "gcn_event"
-                    else "comment"
-                )
-                provenance_map = await get_provenance_map_async(
-                    session, artifact_type, [c.id for c in comments]
+                artifact_type = {
+                    "sources": "comment",
+                    "gcn_event": "comment_on_gcn",
+                }.get(associated_resource_type.lower())
+                provenance_map = (
+                    await get_provenance_map_async(
+                        session, artifact_type, [c.id for c in comments]
+                    )
+                    if artifact_type
+                    else {}
                 )
 
                 if associated_resource_type in [

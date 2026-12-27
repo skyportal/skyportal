@@ -797,15 +797,9 @@ async def post_gcnevent_from_xml(
     session.add(gcn_notice)
     await session.commit()
     notice_id = gcn_notice.id
-    try:
-        await invalidate_dependents_async(
-            session,
-            "gcn_event",
-            dateobs,
-            f"GCN notice {notice_id} ({notice_type.name}) received",
-        )
-    except Exception as exc:
-        log(f"Failed to invalidate reasoning ledger dependents for {dateobs}: {exc}")
+    await invalidate_dependents_async(
+        "gcn_event", dateobs, f"GCN notice {notice_type or notice_id} received"
+    )
 
     properties_dict, tags_list = get_properties(root)
     properties = GcnProperty(dateobs=dateobs, sent_by_id=user_id, data=properties_dict)
@@ -944,6 +938,11 @@ async def post_skymap_from_notice(
         session.add(localization)
         await session.commit()
         localization_id = localization.id
+        await invalidate_dependents_async(
+            "gcn_event",
+            dateobs,
+            f"GCN localization {skymap['localization_name']} received",
+        )
 
         log(f"Generating tiles/properties/contours for localization {localization.id}")
         # The tiles/properties helpers run in a sync executor thread with their
@@ -1176,17 +1175,9 @@ async def post_gcnevent_from_json(
     session.add(gcn_notice)
     await session.commit()
     notice_id = gcn_notice.id
-    try:
-        await invalidate_dependents_async(
-            session,
-            "gcn_event",
-            event.dateobs,
-            f"GCN notice {notice_id} ({notice_type.name}) received",
-        )
-    except Exception as exc:
-        log(
-            f"Failed to invalidate reasoning ledger dependents for {event.dateobs}: {exc}"
-        )
+    await invalidate_dependents_async(
+        "gcn_event", dateobs, f"GCN notice {notice_type or notice_id} received"
+    )
 
     found_skymap = False
     if post_skymap:
@@ -1369,17 +1360,11 @@ async def post_gcnevent_from_dictionary(payload, user_id, session, asynchronous=
         session.add(localization)
         await session.commit()
         localization_id = localization.id
-        try:
-            await invalidate_dependents_async(
-                session,
-                "gcn_event",
-                dateobs,
-                f"GCN localization {skymap['localization_name']} updated",
-            )
-        except Exception as exc:
-            log(
-                f"Failed to invalidate reasoning ledger dependents for {dateobs}: {exc}"
-            )
+        await invalidate_dependents_async(
+            "gcn_event",
+            dateobs,
+            f"GCN localization {skymap['localization_name']} received",
+        )
 
         log(f"Generating tiles/properties/contours for localization {localization_id}")
         try:

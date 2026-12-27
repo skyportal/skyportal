@@ -1,11 +1,9 @@
 import { useState } from "react";
 
 import ExpandMoreIcon from "@mui/icons-material/ExpandMore";
-import WarningAmberOutlinedIcon from "@mui/icons-material/WarningAmberOutlined";
 import Box from "@mui/material/Box";
 import Collapse from "@mui/material/Collapse";
 import Tooltip from "@mui/material/Tooltip";
-import { alpha } from "@mui/material/styles";
 
 import { ArtifactProvenance, AssistantToolCall } from "../../ducks/assistant";
 import AssistantPipeline from "./AssistantPipeline";
@@ -77,32 +75,12 @@ const AssistantToolTrace = ({
           </Box>
         )}
         {isStale && (
-          <Tooltip
-            title={
-              provenance?.stale_reason ||
-              "Upstream data changed after this answer was generated."
-            }
-          >
+          <Tooltip title={provenance?.stale_reason}>
             <Box
               component="span"
-              sx={(theme) => ({
-                display: "inline-flex",
-                alignItems: "center",
-                gap: "0.25rem",
-                px: 0.75,
-                py: 0.15,
-                borderRadius: "999px",
-                fontSize: "0.7rem",
-                fontWeight: 600,
-                bgcolor: alpha(theme.palette.warning.main, 0.14),
-                color:
-                  theme.palette.mode === "dark"
-                    ? theme.palette.warning.light
-                    : theme.palette.warning.dark,
-              })}
+              sx={{ fontSize: "0.75rem", color: "warning.main" }}
             >
-              <WarningAmberOutlinedIcon sx={{ fontSize: "0.85rem" }} />
-              Upstream data revised
+              GCN event updated since
             </Box>
           </Tooltip>
         )}
