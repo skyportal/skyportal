@@ -595,8 +595,12 @@ def tns_watcher(queue):
             for name, processed in list(processed_at.items()):
                 if now - processed > timedelta(hours=2):
                     processed_at.pop(name, None)
+            queued = {task.get("tns_source") for task in list(queue)}
             for tns_source in tns_sources:
-                if f"{tns_source['prefix']} {tns_source['id']}" in processed_at:
+                if (
+                    tns_source["id"] in queued
+                    or f"{tns_source['prefix']} {tns_source['id']}" in processed_at
+                ):
                     continue
                 queue.append(
                     {
