@@ -84,7 +84,7 @@ from baselayer.app.flow import Flow
 from baselayer.app.json_util import to_json
 from baselayer.log import make_log
 from skyportal.models.gcn import SOURCE_RADIUS_THRESHOLD
-from skyportal.models.photometry import Photometry
+from skyportal.models.photometry import REDUCED_IMAGE_ORIGIN, Photometry
 
 from ...enum_types import GCN_EVENT_OBJ_STATUSES
 from ...models import (
@@ -4491,7 +4491,8 @@ def add_gcn_summary(
 
                 for source in sources:
                     stmt = Photometry.select(user).where(
-                        Photometry.obj_id == source["id"]
+                        Photometry.obj_id == source["id"],
+                        Photometry.origin.is_distinct_from(REDUCED_IMAGE_ORIGIN),
                     )
                     if photometry_in_window:
                         stmt = stmt.where(
@@ -5327,7 +5328,8 @@ def add_gcn_report(
                         )
 
                         stmt = Photometry.select(user).where(
-                            Photometry.obj_id == source["id"]
+                            Photometry.obj_id == source["id"],
+                            Photometry.origin.is_distinct_from(REDUCED_IMAGE_ORIGIN),
                         )
                         if photometry_in_window:
                             stmt = stmt.where(
@@ -5826,7 +5828,12 @@ class GcnReportHandler(BaseHandler):
                                 stmt = Photometry.select(
                                     session.user_or_token,
                                     options=[joinedload(Photometry.instrument)],
-                                ).where(Photometry.obj_id == source["id"])
+                                ).where(
+                                    Photometry.obj_id == source["id"],
+                                    Photometry.origin.is_distinct_from(
+                                        REDUCED_IMAGE_ORIGIN
+                                    ),
+                                )
                                 phot_result = await session.scalars(stmt)
                                 photometry = phot_result.all()
                                 if len(photometry) > 0:

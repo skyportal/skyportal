@@ -32,6 +32,7 @@ from ..models import (
     Token,
     User,
 )
+from ..models.photometry import REDUCED_IMAGE_ORIGIN
 from ..utils.tns import (
     TNS_OTHER_INSTRUMENT_ID,
     auto_report_blocker,
@@ -409,6 +410,7 @@ def get_photometry_by_instruments_stream_and_options(
                 Photometry.flux / Photometry.fluxerr > 5,
                 Photometry.flux.is_(None),
             ),
+            Photometry.origin.is_distinct_from(REDUCED_IMAGE_ORIGIN),
         )
     ).all()
 

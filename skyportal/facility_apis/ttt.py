@@ -86,11 +86,13 @@ def validate_request_to_ttt(request, proposal_id):
             )
         mag = float(request.payload["expected_sensitivity"])
     else:
+        from ..models.photometry import REDUCED_IMAGE_ORIGIN
+
         photometry = sorted(request.obj.photometry, key=lambda p: p.mjd, reverse=True)
         mag = 19
         if len(photometry) > 0:
             for p in photometry:
-                if p.mag is not None:
+                if p.mag is not None and p.origin != REDUCED_IMAGE_ORIGIN:
                     mag = p.mag
                     break
 

@@ -29,6 +29,10 @@ _, cfg = load_env()
 PHOT_ZP = 23.9
 PHOT_SYS = "ab"
 
+# Origin of forced photometry on unsubtracted images. Its flux is all the light at
+# the position, so it must not be combined with fluxes from difference images.
+REDUCED_IMAGE_ORIGIN = "fp_reduced"
+
 # The minimum signal-to-noise ratio to consider a photometry point as a detection
 PHOT_DETECTION_THRESHOLD = cfg["misc.photometry_detection_threshold_nsigma"]
 

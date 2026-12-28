@@ -326,7 +326,7 @@ async def _reload(request, session):
 async def _latest_photometry(request, session):
     """The latest detection in each filter the requester can see, newest first."""
     from ..models import Photometry
-    from ..models.photometry import PHOT_DETECTION_THRESHOLD
+    from ..models.photometry import PHOT_DETECTION_THRESHOLD, REDUCED_IMAGE_ORIGIN
 
     if request.requester is None:
         return []
@@ -336,6 +336,7 @@ async def _latest_photometry(request, session):
             Photometry.obj_id == request.obj_id,
             Photometry.flux > 0,
             Photometry.snr > PHOT_DETECTION_THRESHOLD,
+            Photometry.origin.is_distinct_from(REDUCED_IMAGE_ORIGIN),
         )
         .distinct(Photometry.filter)
         .order_by(Photometry.filter, Photometry.mjd.desc())

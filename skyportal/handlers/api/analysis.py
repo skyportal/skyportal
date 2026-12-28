@@ -64,6 +64,7 @@ from ...models import (
     Spectrum,
     User,
 )
+from ...models.photometry import REDUCED_IMAGE_ORIGIN
 from ...utils.app import get_app_base_url
 from ...utils.extinction import calculate_extinction
 from ...utils.naive_datetime import utcnow_naive
@@ -444,6 +445,9 @@ def _input_csv(
         ]
         df = pd.DataFrame(input_data)
         df = _add_predicted_mag_column(df)
+        # A fit cannot tell these total fluxes from difference fluxes.
+        if not df.empty:
+            df = df[df["origin"] != REDUCED_IMAGE_ORIGIN]
 
         if input_filters is not None and input_filters.get("photometry") is not None:
             if len(input_filters.get("photometry").get("filters", [])) > 0:

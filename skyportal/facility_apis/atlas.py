@@ -32,6 +32,13 @@ else:
 log = make_log("facility_apis/atlas")
 
 
+def photometry_origin(payload):
+    """The origin to store with the photometry of a request."""
+    from ..models.photometry import REDUCED_IMAGE_ORIGIN
+
+    return REDUCED_IMAGE_ORIGIN if payload.get("use_reduced") else "fp"
+
+
 class ATLASRequest:
     """A dictionary structure for ATLAS forced photometry requests."""
 
@@ -68,6 +75,8 @@ class ATLASRequest:
             "mjd_max": mjd_max,
             "send_email": False,
         }
+        if request.payload.get("use_reduced"):
+            target["use_reduced"] = True
 
         return target
 
@@ -128,7 +137,9 @@ def _parse_forced_photometry(content, request_id):
     # A poor PSF fit (chi/N > 10) says nothing reliable about the flux, whatever
     # its sign. Faint or negative fluxes are real measurements.
     measured = df["flux"].notna() & (df["fluxerr"] > 0) & ~(df["chi"] > 10)
-    df = df[measured | df["limiting_mag"].notna()].copy()
+    # Frames without a zero point come back about 25 mag too bright.
+    calibrated = ~(df["limiting_mag"] <= 0)
+    df = df[calibrated & (measured | df["limiting_mag"].notna())].copy()
     unmeasured = ~measured.reindex(df.index)
     df.loc[unmeasured, "flux"] = np.nan
     df.loc[unmeasured, "fluxerr"] = (
@@ -215,7 +226,7 @@ def commit_photometry(
                 )
             ),
             "magsys": "ab",
-            "origin": "fp",
+            "origin": photometry_origin(request.payload),
             **photometry,
         }
 
@@ -408,6 +419,12 @@ class ATLASAPI(FollowUpAPI):
                 "type": "string",
                 "title": "End Date (UT)",
                 "default": str(utcnow_naive()).replace("T", ""),
+            },
+            "use_reduced": {
+                "type": "boolean",
+                "title": "Measure on the images before subtraction",
+                "description": "Includes the light of the host galaxy and close neighbors.",
+                "default": False,
             },
         },
         "required": [

@@ -30,6 +30,7 @@ from ....models import (
     Spectrum,
 )
 from ....models.phot_stat import PHOT_DETECTION_THRESHOLD
+from ....models.photometry import REDUCED_IMAGE_ORIGIN
 from ....models.scan_report.scan_report_item import ScanReportItem
 from ....utils.gcn_crossmatch import ANNOTATION_ORIGIN as GCN_CROSSMATCH_ORIGIN
 from ....utils.parse import safe_round
@@ -553,6 +554,7 @@ async def create_scan_report_items(
                 .where(
                     sa.tuple_(Photometry.obj_id, Photometry.filter).in_(pairs),
                     Photometry.snr > PHOT_DETECTION_THRESHOLD,
+                    Photometry.origin.is_distinct_from(REDUCED_IMAGE_ORIGIN),
                 )
                 .add_columns(
                     Photometry.mag.label("mag"),
