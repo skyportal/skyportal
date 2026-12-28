@@ -93,6 +93,11 @@ interface CommentProps {
   compact?: boolean;
   versionSwitch?: ReactNode;
   sync_marker?: string | null;
+  provenance?: {
+    trace_id?: string;
+    status?: string;
+    stale_reason?: string | null;
+  } | null;
 }
 
 // Marker format: "<sender_url>|<author>|<kind>|<local_id>"
@@ -126,6 +131,7 @@ const Comment = ({
   compact = false,
   versionSwitch = null,
   sync_marker = null,
+  provenance = null,
 }: CommentProps) => {
   const syncOrigin = parseSyncMarker(sync_marker);
   const [editing, setEditing] = useState(false);
@@ -363,6 +369,20 @@ const Comment = ({
               ))}
             >
               <GroupIcon sx={{ fontSize: "1rem", color: "text.secondary" }} />
+            </Tooltip>
+          )}
+          {provenance?.status === "stale" && (
+            <Tooltip title={provenance.stale_reason}>
+              <Box
+                component="span"
+                sx={{
+                  fontSize: "0.75rem",
+                  color: "warning.main",
+                  whiteSpace: "nowrap",
+                }}
+              >
+                GCN event updated since
+              </Box>
             </Tooltip>
           )}
           {versionSwitch}

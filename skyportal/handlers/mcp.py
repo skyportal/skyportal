@@ -20,6 +20,7 @@ import math
 import re
 import statistics
 import time
+import uuid
 from urllib.parse import quote, urlencode, urlsplit
 
 import arrow
@@ -51,6 +52,10 @@ from ..utils.gcn_circulars import compute_localization_offset
 from ..utils.paper_corner import valency_search_enabled
 from ..utils.photometry import TOO_FEW_DETECTIONS, is_forced_photometry
 from ..utils.publication_review import filter_records_as_of, parse_as_of_cutoff
+from ..utils.reasoning_ledger_db import (
+    check_trace_write_policy_async,
+    record_mcp_step_async,
+)
 from .api.roles import ADMIN_ACL_IDS
 from .base import BaseHandler
 
@@ -560,6 +565,13 @@ async def get_forced_photometry_request(handler, args):
         result["photometry"] = await handler.api(
             "GET", f"{path}/photometry", query={"limit": 50}
         )
+        mjds = {p["mjd"] for p in result["photometry"]["points"]}
+        photometry = await handler.api(
+            "GET",
+            f"/api/sources/{request['obj_id']}/photometry",
+            query={"includeStreamInfo": True},
+        )
+        handler.policy_records = [p for p in photometry if p["mjd"] in mjds]
     return result
 
 
@@ -841,7 +853,11 @@ async def get_photometry(handler, args):
         except Exception as exc:
             raise ToolError(f"Invalid created_before timestamp: {exc}") from exc
 
-    points = await handler.api("GET", f"/api/sources/{obj_id}/photometry", query=args)
+    points = await handler.api(
+        "GET",
+        f"/api/sources/{obj_id}/photometry",
+        query={**args, "includeStreamInfo": True},
+    )
     if start is not None or end is not None:
         points = [
             p
@@ -860,6 +876,7 @@ async def get_photometry(handler, args):
     for p in points or []:
         if isinstance(p, dict):
             p["forced"] = is_forced_photometry(p.get("origin"))
+    handler.policy_records = points
     if columns:
         columns = [*columns, *(["forced"] if "forced" not in columns else [])]
         return {
@@ -1094,7 +1111,7 @@ async def analyze_light_curve(handler, args):
     photometry = await handler.api(
         "GET",
         f"/api/sources/{obj_id}/photometry",
-        query={"format": "mag", "magsys": magsys},
+        query={"format": "mag", "magsys": magsys, "includeStreamInfo": True},
     )
     if group_ids := set(args.get("visible_to_groups") or []):
         public = handler.cfg["misc.public_group_name"]
@@ -1107,8 +1124,10 @@ async def analyze_light_curve(handler, args):
     by_filter = {}
     for p in photometry:
         by_filter.setdefault(p["filter"], []).append(p)
+    names = args.get("filters") or sorted(by_filter)
+    handler.policy_records = [p for name in names for p in by_filter.get(name, [])]
     bands, skipped = {}, []
-    for name in args.get("filters") or sorted(by_filter):
+    for name in names:
         band = _analyze_band(by_filter.get(name, []), threshold)
         if band is None:
             skipped.append(name)
@@ -1203,8 +1222,9 @@ async def analyze_solar_system_photometry(handler, args):
     photometry = await handler.api(
         "GET",
         f"/api/sources/{obj_id}/photometry",
-        query={"format": "mag", "magsys": magsys},
+        query={"format": "mag", "magsys": magsys, "includeStreamInfo": True},
     )
+    handler.policy_records = photometry
     points = _sso_points(photometry)
     if not points:
         raise ToolError(
@@ -2723,7 +2743,7 @@ async def get_broker_alert_photometry(handler, args):
         else f"/api/brokers/photometry/{object_id}"
     )
     try:
-        return await handler.api("GET", path, query=args or None)
+        return await handler.api("GET", path, query={**args, "includeStreamInfo": True})
     except APIError as exc:
         if exc.status != 403:
             raise
@@ -4587,6 +4607,8 @@ class RPCError(Exception):
 
 
 class MCPHandler(BaseHandler):
+    policy_records = None
+
     def prepare(self):
         # DNS-rebinding protection: only our own origin may call this endpoint
         origin = self.request.headers.get("Origin")
@@ -4821,13 +4843,93 @@ class MCPHandler(BaseHandler):
                 "Invalid arguments: " + "; ".join(sorted(problems)), is_error=True
             )
 
+        meta = params.get("_meta") if isinstance(params.get("_meta"), dict) else {}
+        trace_id = str(
+            meta.get("skyportal/traceId")
+            or self.request.headers.get("X-Reasoning-Trace-Id")
+            or uuid.uuid4().hex
+        )
+        user_id = getattr(getattr(self, "associated_user_object", None), "id", None)
+        tool_name = spec["name"]
+        is_write = not spec["annotations"].get("readOnlyHint", True)
+        call_args = dict(arguments)
+        cfg_obj = getattr(self, "cfg", None)
+        public_group_name = cfg_obj.get("misc.public_group_name") if cfg_obj else None
+
+        if tool_name in ("post_comment", "post_gcn_event_comment"):
+            try:
+                async with new_async_session() as ledger_session:
+                    (
+                        allowed,
+                        resolved_groups,
+                        refusal,
+                    ) = await check_trace_write_policy_async(
+                        ledger_session,
+                        trace_id,
+                        call_args.get("group_ids"),
+                        user_id=user_id,
+                        public_group_name=public_group_name,
+                    )
+                if not allowed:
+                    return self._tool_result(
+                        f"Policy blocked: {refusal}", is_error=True
+                    )
+                if resolved_groups is not None:
+                    call_args["group_ids"] = resolved_groups
+            except Exception as exc:
+                log(f"reasoning ledger policy check skipped: {exc}")
+
+        ok = True
         try:
-            content = await spec["fn"](self, dict(arguments))
+            content = await spec["fn"](self, dict(call_args))
         except ToolError as e:
-            return self._tool_result(f"Error: {e}", is_error=True)
-        if isinstance(content, str):
-            return self._tool_result(content)
-        return {**self._tool_result(json.dumps(content)), "structuredContent": content}
+            ok = False
+            content = f"Error: {e}"
+
+        step_hash = None
+        if user_id is not None:
+            artifact_type = None
+            artifact_id = None
+            if ok and isinstance(content, dict) and content.get("comment_id"):
+                if tool_name == "post_comment":
+                    artifact_type = "comment"
+                    artifact_id = content["comment_id"]
+                elif tool_name == "post_gcn_event_comment":
+                    artifact_type = "comment_on_gcn"
+                    artifact_id = content["comment_id"]
+            try:
+                async with new_async_session() as ledger_session:
+                    step = await record_mcp_step_async(
+                        ledger_session,
+                        trace_id=trace_id,
+                        user_id=user_id,
+                        tool_name=tool_name,
+                        arguments=call_args,
+                        payload=content,
+                        records=self.policy_records,
+                        is_write=is_write,
+                        ok=ok,
+                        artifact_type=artifact_type,
+                        artifact_id=artifact_id,
+                        public_group_name=public_group_name,
+                    )
+                    step_hash = step.record_hash
+            except Exception as exc:
+                log(f"reasoning ledger step recording failed: {exc}")
+
+        if not ok:
+            result = self._tool_result(content, is_error=True)
+        elif isinstance(content, str):
+            result = self._tool_result(content)
+        else:
+            result = {
+                **self._tool_result(json.dumps(content)),
+                "structuredContent": content,
+            }
+        result.setdefault("_meta", {})["skyportal/traceId"] = trace_id
+        if step_hash is not None:
+            result["_meta"]["skyportal/stepHash"] = step_hash
+        return result
 
     @staticmethod
     def _tool_result(text, is_error=False):
