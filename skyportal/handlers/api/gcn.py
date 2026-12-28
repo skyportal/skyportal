@@ -36,25 +36,6 @@ from marshmallow import Schema, validate
 from marshmallow.exceptions import ValidationError
 from marshmallow.fields import Integer
 from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy.dialects.postgresql import JSONB
-from sqlalchemy.orm import (
-    joinedload,
-    selectinload,
-    undefer,
-)
-from sqlalchemy.orm.attributes import flag_modified
-from sqlalchemy.orm.exc import ObjectDeletedError
-from sqlalchemy.sql.expression import cast
-from tabulate import tabulate
-from tornado.ioloop import IOLoop
-
-from baselayer.app.access import auth_or_token, permissions
-from baselayer.app.env import load_env
-from baselayer.app.flow import Flow
-from baselayer.app.json_util import to_json
-from baselayer.log import make_log
-from skyportal.models.gcn import SOURCE_RADIUS_THRESHOLD
-from skyportal.models.photometry import REDUCED_IMAGE_ORIGIN, Photometry
 from skyportal_py_models.galaxies import MAX_GALAXIES
 from skyportal_py_models.gcn_events import (
     MAX_GCNEVENTS,
@@ -85,6 +66,25 @@ from skyportal_py_models.gcn_events import (
 )
 from skyportal_py_models.healpix import MAX_SOURCES_PER_PAGE
 from skyportal_py_models.observations import MAX_OBSERVATIONS
+from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.orm import (
+    joinedload,
+    selectinload,
+    undefer,
+)
+from sqlalchemy.orm.attributes import flag_modified
+from sqlalchemy.orm.exc import ObjectDeletedError
+from sqlalchemy.sql.expression import cast
+from tabulate import tabulate
+from tornado.ioloop import IOLoop
+
+from baselayer.app.access import auth_or_token, permissions
+from baselayer.app.env import load_env
+from baselayer.app.flow import Flow
+from baselayer.app.json_util import to_json
+from baselayer.log import make_log
+from skyportal.models.gcn import SOURCE_RADIUS_THRESHOLD
+from skyportal.models.photometry import REDUCED_IMAGE_ORIGIN, Photometry
 
 from ...enum_types import GCN_EVENT_OBJ_STATUSES
 from ...models import (
