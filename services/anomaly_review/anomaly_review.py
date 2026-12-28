@@ -18,6 +18,7 @@ from skyportal.models import (
     Photometry,
     Source,
 )
+from skyportal.models.photometry import REDUCED_IMAGE_ORIGIN
 from skyportal.utils.anomaly_review import (
     REVIEW_LABELS,
     multiband_light_curve_features,
@@ -89,6 +90,7 @@ def rank_queue(session, queue, now):
             Photometry.instrument_id == queue.instrument_id,
             Photometry.filter.in_(queue.bands),
             Photometry.mjd.between(Time(since).mjd, Time(now).mjd),
+            Photometry.origin.is_distinct_from(REDUCED_IMAGE_ORIGIN),
         )
         .order_by(Photometry.obj_id, Photometry.id)
     )

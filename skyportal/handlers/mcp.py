@@ -43,7 +43,7 @@ from baselayer.log import make_log
 from .. import __version__
 from ..enum_types import WEBHOOK_STATUS_TYPES
 from ..models.assistant import MCPAPIReadAudit
-from ..models.photometry import PHOT_DETECTION_THRESHOLD
+from ..models.photometry import PHOT_DETECTION_THRESHOLD, REDUCED_IMAGE_ORIGIN
 from ..openapi import public_reference, search_reference
 from ..utils import source_code, sso
 from ..utils.app import app_worker_urls, get_app_base_url
@@ -1125,7 +1125,8 @@ async def analyze_light_curve(handler, args):
         ]
     by_filter = {}
     for p in photometry:
-        by_filter.setdefault(p["filter"], []).append(p)
+        if p.get("origin") != REDUCED_IMAGE_ORIGIN:
+            by_filter.setdefault(p["filter"], []).append(p)
     names = args.get("filters") or sorted(by_filter)
     handler.policy_records = [p for name in names for p in by_filter.get(name, [])]
     bands, skipped = {}, []

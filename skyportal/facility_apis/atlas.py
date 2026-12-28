@@ -137,7 +137,9 @@ def _parse_forced_photometry(content, request_id):
     # A poor PSF fit (chi/N > 10) says nothing reliable about the flux, whatever
     # its sign. Faint or negative fluxes are real measurements.
     measured = df["flux"].notna() & (df["fluxerr"] > 0) & ~(df["chi"] > 10)
-    df = df[measured | df["limiting_mag"].notna()].copy()
+    # Frames without a zero point come back about 25 mag too bright.
+    calibrated = ~(df["limiting_mag"] <= 0)
+    df = df[calibrated & (measured | df["limiting_mag"].notna())].copy()
     unmeasured = ~measured.reindex(df.index)
     df.loc[unmeasured, "flux"] = np.nan
     df.loc[unmeasured, "fluxerr"] = (
@@ -421,10 +423,7 @@ class ATLASAPI(FollowUpAPI):
             "use_reduced": {
                 "type": "boolean",
                 "title": "Measure on the images before subtraction",
-                "description": (
-                    "Gives all the light at this position, including the host galaxy "
-                    "and close neighbours, instead of the change from the reference image."
-                ),
+                "description": "Includes the light of the host galaxy and close neighbors.",
                 "default": False,
             },
         },
