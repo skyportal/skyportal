@@ -1,4 +1,11 @@
-import { Fragment, useEffect, useMemo, useRef, useState } from "react";
+import {
+  Fragment,
+  ReactNode,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { Link as RouterLink } from "react-router-dom";
 
 import dayjs from "dayjs";
@@ -23,6 +30,13 @@ import UserAvatar, { getUserRealName } from "./UserAvatar";
 import CutoutImage from "../thumbnail/CutoutImage";
 import { isPlaceholder } from "../thumbnail/ThumbnailList";
 import {
+  AstroNoteDetails,
+  CircularLink,
+  GcnDetails,
+  gcnLabel,
+} from "../newsfeed/ExternalDetails";
+import { ClassificationPill } from "../widget/SourceList";
+import {
   useGetProfileQuery,
   useUpdateUserPreferencesMutation,
 } from "../../ducks/profile";
@@ -33,6 +47,7 @@ import type {
   ActivityKind,
   ActivityObj,
   ActivitySavedGroup,
+  ActivitySpectrum,
   PublicProfile,
 } from "../../ducks/users";
 
@@ -48,7 +63,7 @@ export const ACTIVITY_LABELS: [ActivityKind, string][] = [
   ["followup_requests", "Follow-up requests"],
 ];
 
-const ACTIVITY_VERBS: Record<ActivityKind, string> = {
+const ACTIVITY_VERBS: Partial<Record<ActivityKind, string>> = {
   sources_saved: "saved",
   classifications: "classified",
   comments: "commented on",
@@ -94,6 +109,8 @@ const groupByDay = (items: ActivityItem[]) =>
     if (
       group &&
       item.obj_id &&
+      !item.astronote &&
+      !group.newest.astronote &&
       group.newest.obj_id === item.obj_id &&
       authorKey(group.newest) === authorKey(item)
     ) {
@@ -102,6 +119,26 @@ const groupByDay = (items: ActivityItem[]) =>
       current.groups.push({ newest: item, items: [item] });
     }
     return days;
+  }, []);
+
+const burstKey = ({ newest, items }: ActivityGroup) =>
+  items.length === 1 &&
+  newest.author &&
+  newest.obj_id &&
+  ["annotations", "comments"].includes(newest.kind)
+    ? `${newest.author.id}|${newest.kind}|${newest.detail}`
+    : null;
+
+const groupBursts = (groups: ActivityGroup[]) =>
+  groups.reduce<ActivityGroup[][]>((runs, group) => {
+    const run = runs[runs.length - 1];
+    const key = burstKey(group);
+    if (run?.[0] && key && burstKey(run[0]) === key) {
+      run.push(group);
+    } else {
+      runs.push([group]);
+    }
+    return runs;
   }, []);
 
 const dayLabel = (day: string) => {
@@ -243,21 +280,76 @@ const LightCurve = ({ points, colors }: LightCurveProps) => {
   );
 };
 
+const SpectrumTile = ({ spectrum }: { spectrum: ActivitySpectrum }) => {
+  const waves = spectrum.points.map(([wave]) => wave);
+  const [w0, w1] = [Math.min(...waves), Math.max(...waves)];
+  const path = spectrum.points
+    .map(
+      ([wave, flux]) =>
+        `${20 + (74 * (wave - w0)) / (w1 - w0 || 1)},${78 - 70 * flux}`,
+    )
+    .join(" ");
+
+  return (
+    <Box sx={{ ...TILE, color: "text.secondary" }}>
+      <svg
+        viewBox="0 0 100 100"
+        width="100%"
+        height="100%"
+        style={{ display: "block" }}
+      >
+        <path
+          d="M18 4 V82 H97"
+          fill="none"
+          stroke="currentColor"
+          strokeOpacity={0.6}
+          strokeWidth={0.6}
+        />
+        <Box
+          component="polyline"
+          points={path}
+          fill="none"
+          stroke="currentColor"
+          strokeWidth={0.7}
+          sx={{ color: "primary.main" }}
+        />
+        <g fill="currentColor" fontSize={5}>
+          <text x={18} y={88}>
+            {Math.round(w0)}
+          </text>
+          <text x={97} y={88} textAnchor="end">
+            {Math.round(w1)}
+          </text>
+        </g>
+        <g fill="currentColor" fillOpacity={0.7} fontSize={4}>
+          <text x={57} y={96} textAnchor="middle">
+            Å
+          </text>
+          <text x={12} y={43} textAnchor="middle" transform="rotate(-90 12 43)">
+            flux
+          </text>
+        </g>
+      </svg>
+    </Box>
+  );
+};
+
 interface MediaProps {
   objId: string;
   obj: ActivityObj;
   colors: Record<string, string>;
+  spectrum: ActivitySpectrum | null;
 }
 
-const Media = ({ objId, obj, colors }: MediaProps) => {
+const Media = ({ objId, obj, colors, spectrum }: MediaProps) => {
   const [failed, setFailed] = useState<string[]>([]);
   const stamps = obj.thumbnails
     .filter(
       (t) => !isPlaceholder(t.public_url) && !failed.includes(t.public_url),
     )
-    .slice(0, 3);
+    .slice(0, spectrum ? 2 : 3);
   const curve = obj.photometry.length > 1;
-  if (!stamps.length && !curve) return null;
+  if (!stamps.length && !curve && !spectrum) return null;
 
   return (
     <Link
@@ -275,6 +367,7 @@ const Media = ({ objId, obj, colors }: MediaProps) => {
         />
       ))}
       {curve && <LightCurve points={obj.photometry} colors={colors} />}
+      {spectrum && <SpectrumTile spectrum={spectrum} />}
     </Link>
   );
 };
@@ -308,11 +401,41 @@ const Comments = ({ items }: { items: ActivityItem[] }) => (
   </Box>
 );
 
-const Tags = ({ items }: { items: ActivityItem[] }) => {
+interface TagsProps {
+  items: ActivityItem[];
+  obj?: ActivityObj | undefined;
+}
+
+const Tags = ({ items, obj }: TagsProps) => {
   const tags = items.filter((item) => item.detail);
-  if (!tags.length) return null;
+  const last = obj?.photometry[obj.photometry.length - 1];
+  const facts = [
+    obj?.redshift != null && `z = ${Number(obj.redshift.toFixed(4))}`,
+    last && `${last[2]} ${last[1].toFixed(1)}`,
+    obj?.ml_disagreement &&
+      `Classifiers disagree: ${obj.ml_disagreement.scores
+        .map(
+          ({ classification, probability }) =>
+            `${classification} ${Math.round(probability * 100)}%`,
+        )
+        .join(", ")}`,
+  ].filter(Boolean);
+  const classification =
+    !items.some((item) => item.kind === "classifications") &&
+    obj?.classification?.name;
+  if (!tags.length && !facts.length && !classification) return null;
+
   return (
-    <Box sx={{ display: "flex", flexWrap: "wrap", gap: 0.5, mt: 1 }}>
+    <Box
+      sx={{
+        display: "flex",
+        alignItems: "center",
+        flexWrap: "wrap",
+        columnGap: 1,
+        rowGap: 0.5,
+        mt: 1,
+      }}
+    >
       {tags.map((item, index) => (
         <Chip
           key={`${item.kind}-${item.created_at}-${index}`}
@@ -321,9 +444,84 @@ const Tags = ({ items }: { items: ActivityItem[] }) => {
           label={item.detail}
         />
       ))}
+      {classification && (
+        <ClassificationPill>{classification}</ClassificationPill>
+      )}
+      {facts.map((fact) => (
+        <Typography key={String(fact)} variant="caption" color="textSecondary">
+          {fact}
+        </Typography>
+      ))}
     </Box>
   );
 };
+
+const PostSentence = ({ group }: { group: ActivityGroup }) => {
+  const { kind, obj_id: objId, gcn, astronote } = group.newest;
+  const savedTo = [
+    ...new Map(
+      group.items
+        .flatMap((item) => item.groups ?? [])
+        .map((g) => [g.id, g] as const),
+    ).values(),
+  ];
+  const source = objId && (
+    <Link
+      component={RouterLink}
+      to={`/source/${objId}`}
+      sx={{ fontWeight: 600 }}
+    >
+      {objId}
+    </Link>
+  );
+
+  if (gcn) {
+    return (
+      <>
+        {kind === "gcn_extractions" ? (
+          <>
+            <CircularLink id={gcn.circular_id} /> on{" "}
+          </>
+        ) : (
+          "New GCN event "
+        )}
+        <Link
+          component={RouterLink}
+          to={`/gcn_events/${gcn.dateobs}`}
+          sx={{ fontWeight: 600 }}
+        >
+          {gcnLabel(gcn)}
+        </Link>
+      </>
+    );
+  }
+  if (astronote) {
+    return (
+      <>
+        <Link
+          href={astronote.url}
+          target="_blank"
+          rel="noreferrer"
+          sx={{ fontWeight: 600 }}
+        >
+          AstroNote {astronote.astronote_id}
+        </Link>
+        {source && <> on {source}</>}
+      </>
+    );
+  }
+  return (
+    <>
+      {joinVerbs(group.items)} {source}
+      {savedTo.length > 0 && <SavedTo groups={savedTo} />}
+    </>
+  );
+};
+
+type RenderActions = (
+  item: ActivityItem,
+  obj: ActivityObj | undefined,
+) => ReactNode;
 
 interface PostProps {
   author: ActivityAuthor | null;
@@ -332,6 +530,7 @@ interface PostProps {
   obj: ActivityObj | undefined;
   colors: Record<string, string>;
   collapsed: boolean;
+  renderActions?: RenderActions | undefined;
 }
 
 const Post = ({
@@ -341,18 +540,13 @@ const Post = ({
   obj,
   colors,
   collapsed,
+  renderActions,
 }: PostProps) => {
   const { newest } = group;
   const objId = newest.obj_id;
   const time = localTime(newest.created_at);
   const comments = group.items.filter((item) => item.kind === "comments");
-  const savedTo = [
-    ...new Map(
-      group.items
-        .flatMap((item) => item.groups ?? [])
-        .map((g) => [g.id, g] as const),
-    ).values(),
-  ];
+  const external = newest.gcn ? "GCN" : newest.astronote ? "TNS" : null;
   const authorName = author
     ? getUserRealName(author.first_name, author.last_name) || author.username
     : "System";
@@ -360,7 +554,7 @@ const Post = ({
   return (
     <Box data-testid="activityPost">
       <Box sx={{ display: "flex", alignItems: "center", gap: 1.5 }}>
-        {author ? (
+        {author && !external ? (
           <UserAvatar
             size={40}
             userId={linkAuthor ? author.id : null}
@@ -382,12 +576,12 @@ const Post = ({
               fontWeight: 600,
             }}
           >
-            S
+            {external ?? "S"}
           </Avatar>
         )}
         <Box sx={{ minWidth: 0 }}>
           <Typography variant="body2">
-            {author && linkAuthor ? (
+            {external ? null : author && linkAuthor ? (
               <Link
                 component={RouterLink}
                 to={`/user/${author.id}`}
@@ -400,17 +594,7 @@ const Post = ({
                 {authorName}
               </Box>
             )}{" "}
-            {joinVerbs(group.items)}{" "}
-            {objId && (
-              <Link
-                component={RouterLink}
-                to={`/source/${objId}`}
-                sx={{ fontWeight: 600 }}
-              >
-                {objId}
-              </Link>
-            )}
-            {savedTo.length > 0 && <SavedTo groups={savedTo} />}
+            <PostSentence group={group} />
           </Typography>
           <Box
             sx={{
@@ -443,16 +627,98 @@ const Post = ({
           </Box>
         </Box>
       </Box>
-      {!collapsed &&
-        (comments.length ? (
-          <Comments items={comments} />
-        ) : (
-          <>
-            <Tags items={group.items} />
-            {objId && obj && <Media objId={objId} obj={obj} colors={colors} />}
-          </>
-        ))}
+      {!collapsed && (
+        <>
+          {newest.kind === "gcn_events" && newest.gcn && (
+            <GcnDetails gcn={newest.gcn} />
+          )}
+          {newest.kind === "gcn_extractions" && (
+            <Typography variant="body2" sx={{ mt: 1 }}>
+              {newest.detail}
+            </Typography>
+          )}
+          {newest.astronote && (
+            <AstroNoteDetails astronote={newest.astronote} showAbstract />
+          )}
+          <Tags
+            items={comments.length || external ? [] : group.items}
+            obj={renderActions && obj}
+          />
+          {comments.length ? (
+            <Comments items={comments} />
+          ) : (
+            objId &&
+            obj && (
+              <Media
+                objId={objId}
+                obj={obj}
+                colors={colors}
+                spectrum={
+                  group.items.some((item) => item.kind === "spectra")
+                    ? (obj.spectrum ?? null)
+                    : null
+                }
+              />
+            )
+          )}
+          {renderActions?.(newest, obj)}
+        </>
+      )}
     </Box>
+  );
+};
+
+interface BurstProps {
+  run: ActivityGroup[];
+  renderPost: (group: ActivityGroup, index: number) => ReactNode;
+}
+
+const Burst = ({ run, renderPost }: BurstProps) => {
+  const [expanded, setExpanded] = useState(false);
+  const { author, kind, detail, created_at } = run[0]!.newest;
+  const objIds = [...new Set(run.map(({ newest }) => newest.obj_id!))];
+  if (!author) return null;
+
+  return (
+    <>
+      <Paper>
+        <Box sx={{ display: "flex", alignItems: "center", gap: 1.5 }}>
+          <UserAvatar
+            size={40}
+            userId={author.id}
+            firstName={author.first_name}
+            lastName={author.last_name}
+            username={author.username}
+            gravatarUrl={author.gravatar_url}
+            isBot={author.is_bot}
+          />
+          <Box sx={{ minWidth: 0 }}>
+            <Typography variant="body2">
+              <Link
+                component={RouterLink}
+                to={`/user/${author.id}`}
+                sx={{ fontWeight: 600 }}
+              >
+                {getUserRealName(author.first_name, author.last_name) ||
+                  author.username}
+              </Link>{" "}
+              {ACTIVITY_VERBS[kind]} {objIds.length} sources
+            </Typography>
+            <Typography variant="caption" color="textSecondary">
+              {localTime(created_at).fromNow()} · {detail}
+            </Typography>
+          </Box>
+          <Button
+            size="small"
+            sx={{ ml: "auto", textTransform: "none", flexShrink: 0 }}
+            onClick={() => setExpanded(!expanded)}
+          >
+            {expanded ? "Collapse" : "Show all"}
+          </Button>
+        </Box>
+      </Paper>
+      {expanded && run.map(renderPost)}
+    </>
   );
 };
 
@@ -474,6 +740,7 @@ interface ActivityFeedProps {
   onFetchNextPage: () => void;
   autoLoad?: boolean;
   emptyMessage?: string | null;
+  renderActions?: RenderActions;
 }
 
 export const ActivityFeed = ({
@@ -487,6 +754,7 @@ export const ActivityFeed = ({
   onFetchNextPage,
   autoLoad = false,
   emptyMessage = null,
+  renderActions,
 }: ActivityFeedProps) => {
   const flatItems = useMemo(
     () => (pages ?? []).flatMap((page) => page.items),
@@ -553,6 +821,7 @@ export const ActivityFeed = ({
         obj={group.newest.obj_id ? objs[group.newest.obj_id] : undefined}
         colors={colors}
         collapsed={collapsed}
+        renderActions={renderActions}
       />
     </Paper>
   );
@@ -571,7 +840,17 @@ export const ActivityFeed = ({
                 </Typography>
               </Divider>
               <Box sx={{ display: "flex", flexDirection: "column", gap: 1 }}>
-                {groups.map(renderPost)}
+                {groupBursts(groups).map((run, index) =>
+                  run.length > 2 ? (
+                    <Burst
+                      key={`burst-${run[0]!.newest.created_at}-${index}`}
+                      run={run}
+                      renderPost={renderPost}
+                    />
+                  ) : (
+                    run.map((group, i) => renderPost(group, index + i))
+                  ),
+                )}
               </Box>
             </Box>
           ))}

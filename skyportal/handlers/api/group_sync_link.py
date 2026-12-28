@@ -15,12 +15,17 @@ from baselayer.app.access import auth_or_token, permissions
 
 from ...model_util import SYNC_BOT_ROLE_NAME, create_token, delete_token
 from ...models import (
+    Comment,
     DBSession,
     Group,
+    GroupComment,
+    GroupSpectrum,
     GroupSyncLink,
     GroupUser,
+    Obj,
     PeerInstance,
     Role,
+    Spectrum,
     Stream,
     StreamUser,
     Token,
@@ -30,6 +35,7 @@ from ...models import (
 from ...models.group_sync_link import DATA_TYPE_ACLS
 from ...utils.app import get_app_base_url
 from ...utils.peer_client import PeerCallError, peer_post_async
+from ...utils.sync_marker import is_copy_of, resolve_sync_bot_link
 from ..base import BaseHandler
 
 
@@ -607,6 +613,69 @@ class SyncLinkRemovedHandler(BaseHandler):
                 _revoke_sync_bot(bot_user_id)
             await _notify_group_sync_links_changed(session, self.flow, link.group_id)
             return self.success()
+
+
+class SyncCopyHandler(BaseHandler):
+    @auth_or_token
+    async def delete(self, kind: str, local_id: int):
+        """
+        ---
+        summary: Take the copy of a peer's record out of the link's group
+        description: Sync bots only. The copy is deleted once no group has it.
+        tags:
+          - sync links
+        responses:
+          200:
+            content:
+              application/json:
+                schema: Success
+          400:
+            content:
+              application/json:
+                schema: Error
+        """
+        table, copy_id_col = {
+            "comment": (Comment, GroupComment.comment_id),
+            "spectrum": (Spectrum, GroupSpectrum.spectr_id),
+        }[kind]
+        group_table = copy_id_col.class_
+        async with self.AsyncSession() as session:
+            link = await resolve_sync_bot_link(session, self.current_user)
+            if link is None:
+                return self.error("Only a sync bot may remove a sync copy.", status=403)
+            copy = (
+                await session.execute(
+                    sa.select(table.id, Obj.internal_key)
+                    .join(Obj, Obj.id == table.obj_id)
+                    .where(is_copy_of(table, link.peer_instance.url, kind, local_id))
+                )
+            ).first()
+            if copy is None:
+                return self.success()
+            # Core statements: the copy may belong to the bot of another link.
+            await session.execute(
+                sa.delete(group_table).where(
+                    copy_id_col == copy.id, group_table.group_id == link.group_id
+                )
+            )
+            await session.execute(
+                sa.delete(table).where(
+                    table.id == copy.id,
+                    ~sa.exists().where(copy_id_col == copy.id),
+                )
+            )
+            await session.commit()
+
+        self.push_all(
+            action="skyportal/REFRESH_SOURCE",
+            payload={"obj_key": copy.internal_key},
+        )
+        if kind == "spectrum":
+            self.push_all(
+                action="skyportal/REFRESH_SOURCE_SPECTRA",
+                payload={"obj_internal_key": copy.internal_key},
+            )
+        return self.success()
 
 
 class SyncPeerHandshakeHandler(BaseHandler):

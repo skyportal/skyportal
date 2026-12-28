@@ -1,3 +1,5 @@
+import math
+
 import astroplan
 import healpix_alchemy as ha
 import numpy as np
@@ -619,3 +621,29 @@ def radec_to_healpix(row: dict | pd.Series) -> int:
     # the nside and ordering the Point column and the field tiles are built on,
     # so the index cannot disagree with what it is compared against.
     return ha.constants.HPX.lonlat_to_healpix(row["ra"] * u.deg, row["dec"] * u.deg)
+
+
+def downsample_spectrum(wavelengths, fluxes, max_points=120):
+    """Return finite, [0, 1]-normalized ``[wavelength, flux]`` pairs for sparklines."""
+    if wavelengths is None or fluxes is None:
+        return []
+    pairs = []
+    for w, f in zip(wavelengths, fluxes):
+        try:
+            wf, ff = float(w), float(f)
+        except (TypeError, ValueError):
+            continue
+        if math.isfinite(wf) and math.isfinite(ff):
+            pairs.append((wf, ff))
+    if len(pairs) < 2:
+        return []
+    pairs.sort(key=lambda p: p[0])
+    if len(pairs) > max_points:
+        step = len(pairs) / max_points
+        pairs = [pairs[int(i * step)] for i in range(max_points)]
+    f_vals = [p[1] for p in pairs]
+    f_min, f_max = min(f_vals), max(f_vals)
+    span = f_max - f_min
+    if span <= 0:
+        return [[round(w, 1), 0.5] for w, _ in pairs]
+    return [[round(w, 1), round((f - f_min) / span, 4)] for w, f in pairs]
