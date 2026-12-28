@@ -1253,7 +1253,7 @@ async def find_duplicate_photometry(session, df, ignore_flux=False):
 RESENT_FLUX_TOLERANCE = 0.01
 
 
-def _resent_distance(posted, p):
+def _resent_distance(posted, p, tolerance):
     if pd.isna(p.flux) and not pd.isna(posted["flux"]):
         return np.inf
     if pd.isna(posted["flux"]) != pd.isna(p.flux):
@@ -1262,12 +1262,12 @@ def _resent_distance(posted, p):
     distance = abs(posted["fluxerr"] - p.fluxerr)
     if not pd.isna(p.flux):
         distance = max(distance, abs(posted["flux"] - p.flux))
-    if distance > RESENT_FLUX_TOLERANCE * scale:
+    if distance > tolerance * scale:
         return None
     return distance
 
 
-async def update_flux_of_resent_points(session, df):
+async def update_flux_of_resent_points(session, df, tolerance=RESENT_FLUX_TOLERANCE):
     """Overwrite the flux and error of the closest stored copy of each point the
     posted rows send again. Returns the ids of the objects whose photometry changed.
     """
@@ -1291,7 +1291,7 @@ async def update_flux_of_resent_points(session, df):
             (distance, p)
             for p in stored
             if p.id not in taken
-            and (distance := _resent_distance(posted, p)) is not None
+            and (distance := _resent_distance(posted, p, tolerance)) is not None
         ]
         if not close:
             continue
@@ -1811,6 +1811,7 @@ async def add_external_photometry(
     refresh=False,
     apply_default_share=True,
     update_flux=False,
+    flux_tolerance=RESENT_FLUX_TOLERANCE,
 ):
     """Post external photometry to the database (e.g. from a facility API
     or the TNS retrieval worker).
@@ -1833,10 +1834,13 @@ async def add_external_photometry(
     update_flux : bool
         With ``duplicates="update"``, a posted point whose object, instrument,
         origin, mjd and filter match a stored point, with a flux and error within
-        ``RESENT_FLUX_TOLERANCE`` of its error, overwrites them instead of being
+        ``flux_tolerance`` of its error, overwrites them instead of being
         inserted beside it, and a stored upper limit at that epoch takes the
         posted measurement. For brokers that recompute the flux of points they
         already sent.
+    flux_tolerance : float
+        Largest difference, in units of the error, at which ``update_flux`` takes a
+        posted point for a stored one.
     """
     if duplicates not in ["error", "ignore", "update"]:
         raise ValueError(
@@ -1862,7 +1866,9 @@ async def add_external_photometry(
     try:
         if duplicates in ["ignore", "update"]:
             if update_flux and duplicates == "update":
-                changed = await update_flux_of_resent_points(session, df)
+                changed = await update_flux_of_resent_points(
+                    session, df, tolerance=flux_tolerance
+                )
                 await full_update_phot_stats(session, changed)
             duplicated_photometry = await find_duplicate_photometry(session, df)
             duplicated_photometry_pdidx = {g[0] for g in duplicated_photometry}
@@ -1995,7 +2001,13 @@ async def add_external_photometry(
 
 
 async def commit_external_photometry(
-    data, user_id, duplicates="update", refresh=False, *, update_flux=False
+    data,
+    user_id,
+    duplicates="update",
+    refresh=False,
+    *,
+    update_flux=False,
+    flux_tolerance=RESENT_FLUX_TOLERANCE,
 ):
     """Sync-to-async bridge for ``add_external_photometry``.
 
@@ -2017,6 +2029,8 @@ async def commit_external_photometry(
         Forwarded to ``add_external_photometry``.
     refresh, update_flux : bool
         Forwarded to ``add_external_photometry``.
+    flux_tolerance : float
+        Forwarded to ``add_external_photometry``.
 
     Returns
     -------
@@ -2034,6 +2048,7 @@ async def commit_external_photometry(
             duplicates=duplicates,
             refresh=refresh,
             update_flux=update_flux,
+            flux_tolerance=flux_tolerance,
         )
         return ids
 
