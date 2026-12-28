@@ -1,4 +1,5 @@
 import asyncio
+import json
 from datetime import timedelta
 
 import sqlalchemy as sa
@@ -78,7 +79,11 @@ def commit_photometry(analysis_id, request, session):
             return None
         return "error: the analysis timed out"
     if analysis.status != "completed":
-        return f"error: {analysis.status_message}"
+        try:
+            reason = json.loads(analysis.status_message)["reason"]
+        except (TypeError, ValueError, KeyError):
+            reason = analysis.status_message
+        return f"error: {reason}"
 
     points = results_data(analysis.data).get("photometry")
     if not points:

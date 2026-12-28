@@ -173,6 +173,10 @@ def test_an_analysis_that_ends_without_photometry_is_an_error(
         "error: No Roman image covers this"
     )
 
+    analysis.status_message = '{"error": "insufficient_data", "reason": "No image"}'
+    session.commit()
+    assert commit_photometry(analysis_id, request, session) == "error: No image"
+
     # A service too slow to answer the start request can still send its results.
     analysis.status_message = start_request_timeout_message(
         analysis.analysis_service.url
