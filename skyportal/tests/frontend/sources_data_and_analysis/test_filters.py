@@ -32,7 +32,7 @@ def test_rename_filter(page, super_admin_user, public_group, public_filter):
     new_name = str(uuid.uuid4())
     page.locator('//input[@data-testid="filter-name-input"]').first.fill(new_name)
     page.locator('//*[@data-testid="save-filter-name-button"]').first.click()
-    expect(page.locator(f'//span[contains(.,"{new_name}")]')).to_have_count(1)
+    expect(page.locator(f'//a[contains(.,"{new_name}")]')).to_have_count(1)
 
 
 def _fake_boom(page, broker_id, filter_id, stream_name):

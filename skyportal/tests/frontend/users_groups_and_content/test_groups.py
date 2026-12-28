@@ -191,14 +191,14 @@ def test_add_stream_add_delete_filter_group(
 
     # add filter (via the per-stream "add filter" button)
     filter_name = str(uuid.uuid4())
-    page.locator('//button[@aria-label="add filter"]').first.click()
+    page.get_by_role("button", name="Add filter").first.click()
     page.locator('//input[@name="filter_name"]').first.fill(filter_name)
     page.locator('//button[@data-testid="add-filter-dialog-submit"]').first.click()
     expect(page.locator(f'//h6[contains(.,"{filter_name}")]').first).to_be_visible()
 
     page.go_back()
     page.get_by_role("tab", name="Streams and filters").click()
-    expect(page.locator(f'//span[contains(.,"{filter_name}")]')).to_have_count(1)
+    expect(page.locator(f'//a[contains(.,"{filter_name}")]')).to_have_count(1)
 
     # delete filter
     page.locator('//button[@aria-label="delete filter"]').first.click()
