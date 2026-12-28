@@ -406,3 +406,25 @@ class RUBINMMAAPI(MMAAPI):
             },
         },
     }
+
+    def custom_json_schema(instrument, user, **kwargs):
+        form_json_schema = MMAAPI.custom_json_schema(instrument, user, **kwargs)
+        form_json_schema["properties"]["filters"]["default"] = "lsstg,lsstr,lssti"
+        form_json_schema["properties"]["exposure_time"]["default"] = 30
+
+        scheduler = form_json_schema.get("dependencies", {}).get("scheduler")
+        if scheduler is not None:
+            branches = {
+                branch["properties"]["scheduler"]["enum"][0]: branch["properties"]
+                for branch in scheduler["oneOf"]
+            }
+            m4opt_branch = branches.get("m4opt")
+            if m4opt_branch is not None:
+                m4opt_branch["visits"]["default"] = 3
+                m4opt_branch["minimum_time_difference"]["default"] = 30.0
+                m4opt_branch["max_dec"]["default"] = 30.0
+                m4opt_branch["max_area"]["default"] = 1500.0
+                if "maximum_airmass" in m4opt_branch:
+                    m4opt_branch["maximum_airmass"]["default"] = 2.0
+
+        return form_json_schema

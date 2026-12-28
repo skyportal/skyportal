@@ -175,6 +175,15 @@ const NewDefaultObservationPlan = ({
     default: false,
     type: "boolean",
   };
+  formSchemaCopy.properties.night_offset = {
+    title: "Night offset (0 = tonight, 1 = next night, ...)",
+    description:
+      "Number of nights after the alert to schedule this plan (for multi-night ToO cadences).",
+    default: 0,
+    type: "integer",
+    minimum: 0,
+    maximum: 30,
+  };
 
   const keys_to_remove = ["start_date", "end_date", "queue_name"];
   keys_to_remove.forEach((key) => {
