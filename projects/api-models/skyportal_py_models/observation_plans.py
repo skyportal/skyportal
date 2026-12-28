@@ -185,7 +185,33 @@ class ObservationPlanRequestGetQuery(BaseModel):
     )
     status: str | None = Field(
         default=None,
-        description="String to match status of request against",
+        description=(
+            "Status category to filter by (complete, submitted, pending, failed, "
+            "deleted or other), or any other string to match the status against."
+        ),
+    )
+    statusReason: str | None = Field(
+        default=None,
+        description=(
+            "Keep requests whose status is this reason, or starts with it "
+            'followed by ": ", ignoring a leading "failed: ".'
+        ),
+    )
+    statusCounts: bool = Field(
+        default=False,
+        description=(
+            "Return the number of matching requests for each status, with the "
+            "status's category and longest duration in seconds, instead of the "
+            "requests."
+        ),
+    )
+    sortBy: Literal["created_at", "status", "duration"] = Field(
+        default="created_at",
+        description="Field to sort by. Defaults to created_at.",
+    )
+    sortOrder: Literal["asc", "desc"] = Field(
+        default="desc",
+        description="Sort order. Defaults to desc.",
     )
     numPerPage: int = Field(
         default=100,

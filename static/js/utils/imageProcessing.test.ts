@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test";
 
-import { bytes2imgdata, orientNorthUp } from "./imageProcessing";
+import { bytes2imgdata, edgePadding, orientNorthUp } from "./imageProcessing";
 
 const header = (cards: string[]) => {
   const text = [...cards, "END"].map((c) => c.padEnd(80)).join("");
@@ -90,6 +90,48 @@ describe("bytes2imgdata", () => {
       -1.9897029527906e-5, 2.1358675546214e-5, 2.2648631796576e-5,
       1.9108881142275e-5,
     ]);
+  });
+});
+
+describe("edgePadding", () => {
+  // A stamp of `width` x `height` with one bright pixel.
+  const stamp = (width: number, height: number, x: number, y: number) => {
+    const values = new Array(width * height).fill(0);
+    values[y * width + x] = 100;
+    return concat(
+      header([
+        "SIMPLE  =                    T",
+        "BITPIX  =                  -32",
+        "NAXIS   =                    2",
+        `NAXIS1  = ${String(width).padStart(20)}`,
+        `NAXIS2  = ${String(height).padStart(20)}`,
+      ]),
+      imageData(values),
+    );
+  };
+
+  it("puts the detection of a clipped stamp back at the centre", () => {
+    [
+      [48, 63, 31, 31],
+      [48, 63, 16, 31],
+      [63, 46, 31, 14],
+      [50, 46, 31, 14],
+      [50, 46, 18, 31],
+    ].forEach(([width, height, x, y]) => {
+      const fits = stamp(width, height, x, y);
+      const image = bytes2imgdata(fits, edgePadding(fits, "ZTF"));
+      expect([image.naxis1, image.naxis2]).toEqual([63, 63]);
+      expect(image.data[31 * 63 + 31]).toBe(100);
+      expect(image.data.filter((v: number) => !Number.isNaN(v)).length).toBe(
+        width * height,
+      );
+    });
+  });
+
+  it("leaves whole stamps and surveys with no fixed size alone", () => {
+    expect(edgePadding(stamp(63, 63, 31, 31), "ZTF")).toBeNull();
+    expect(edgePadding(stamp(48, 63, 31, 31), "LSST")).toBeNull();
+    expect(edgePadding(undefined, "ZTF")).toBeNull();
   });
 });
 

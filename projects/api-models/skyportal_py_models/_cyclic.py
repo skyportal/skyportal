@@ -782,8 +782,8 @@ class GcnTriggerResponse(BaseModel):
 class ObservationPlanRequestResponse(BaseModel):
     """A request for an observation plan.
 
-    ``dateobs`` and ``instrument_name`` are copied out of the event and
-    allocation by the paginated list handler; they are absent elsewhere.
+    ``dateobs``, ``instrument_name``, ``localization_name`` and ``duration`` (in
+    seconds) are added by the paginated list handler; they are absent elsewhere.
     """
 
     model_config = ConfigDict(extra="forbid")
@@ -802,6 +802,8 @@ class ObservationPlanRequestResponse(BaseModel):
     default_plan: bool | None = None
     dateobs: datetime | None = None
     instrument_name: str | None = None
+    localization_name: str | None = None
+    duration: float | None = None
     observation_plans: list[EventObservationPlanResponse] = Field(default_factory=list)
     allocation: AllocationResponse | None = None
     gcnevent: GcnEventResponse | None = None

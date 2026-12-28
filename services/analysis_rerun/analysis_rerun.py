@@ -70,7 +70,9 @@ def _sweep_default_analysis(session, default_analysis, cutoff):
         Photometry.obj_id == Source.obj_id, Photometry.created_at >= cutoff
     )
     blocking = _default_analysis_rerun_blocked(
-        default_analysis.analysis_service_id, Source.obj_id
+        default_analysis.analysis_service_id,
+        Source.obj_id,
+        default_analysis.default_analysis_parameters,
     )
     # Starting an analysis is refused once its author has this many on the object.
     completed_by_author = (

@@ -7,6 +7,7 @@ import dayjs from "dayjs";
 import relativeTime from "dayjs/plugin/relativeTime";
 import utc from "dayjs/plugin/utc";
 
+import { formatDuration } from "../../utils/format";
 import JsonCell from "../JsonCell";
 import { ASSIGNMENT_PURPOSES } from "../observing_run/AssignmentForm";
 import { statusColor } from "./status";
@@ -111,6 +112,13 @@ export const requestedColumn = {
         <span>{dayjs.utc(`${value}Z`).fromNow()}</span>
       </Tooltip>
     ),
+};
+
+export const durationColumn = {
+  field: "duration",
+  headerName: "Duration",
+  minWidth: 100,
+  valueFormatter: (value: number | null) => formatDuration(value),
 };
 
 export const transactionsColumn = {

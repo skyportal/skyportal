@@ -21,6 +21,7 @@ import numpy as np
 import requests
 import scipy
 from astropy.coordinates import ICRS, Angle, Latitude, Longitude, SkyCoord
+from astropy.io import fits
 from astropy.table import Table
 from astropy.time import Time
 from astropy_healpix import HEALPix, nside_to_level, pixel_resolution_to_nside
@@ -131,6 +132,11 @@ IGWN_ALERT_TYPE_TO_NOTICE_TYPE = {
     "RETRACTION": "LVC_RETRACTION",
 }
 
+ICECUBE_PIPELINE_TO_NOTICE_TYPE = {
+    "Gold Track Alert": "ICECUBE_ASTROTRACK_GOLD",
+    "Bronze Track Alert": "ICECUBE_ASTROTRACK_BRONZE",
+}
+
 
 def get_igwn_gwalert_tags(payload):
     """Tags for an IGWN/LVK gwalert JSON alert, matching the vocabulary the
@@ -192,12 +198,20 @@ def get_json_tags(payload):
     if payload.get("mission") == "SNEWS":
         tags += ["SNEWS", "Supernova"]
 
+    if payload.get("pipeline") in ICECUBE_PIPELINE_TO_NOTICE_TYPE:
+        tags += ["Neutrino", "IceCube", payload["pipeline"].split()[0]]
+        if is_retraction(payload):
+            tags.append("retracted")
+
     return tags
 
 
 def get_json_trigger_id(payload):
     """Instrument trigger id of a GCN JSON notice, when the stream carries one."""
-    if payload.get("instrument") == "WXT":
+    if (
+        payload.get("instrument") == "WXT"
+        or payload.get("pipeline") in ICECUBE_PIPELINE_TO_NOTICE_TYPE
+    ):
         ids = payload.get("id") or []
         if not isinstance(ids, list | tuple):
             ids = [ids]
@@ -211,6 +225,9 @@ def get_json_trigger_id(payload):
 def get_json_aliases(payload):
     """Aliases of a GCN JSON notice, using the INSTRUMENT#ID convention that
     get_notice_aliases applies to VOEvent notices."""
+    if payload.get("pipeline") in ICECUBE_PIPELINE_TO_NOTICE_TYPE:
+        names = payload.get("event_name") or []
+        return [names] if isinstance(names, str) else names
     trigger_id = get_json_trigger_id(payload)
     if not trigger_id:
         return []
@@ -299,6 +316,21 @@ def from_igwn_gwalert(payload):
         out["properties"] = properties
 
     return out
+
+
+def from_icecube_track_alert(payload):
+    """Give a `gcn.notices.icecube.gold_bronze_track_alerts` alert the notice
+    type of its GCN Classic VOEvent."""
+    fields = {"p_astro": "p_astro", "nu_energy": "nu_energy", "far": "FAR"}
+    return {
+        **payload,
+        "notice_type": ICECUBE_PIPELINE_TO_NOTICE_TYPE[payload["pipeline"]],
+        "properties": {
+            name: payload[field]
+            for field, name in fields.items()
+            if payload.get(field) is not None
+        },
+    }
 
 
 def get_tags(root, notice_type):
@@ -578,6 +610,11 @@ def get_skymap_cone(root):
             ra = root.get("ra")
             dec = root.get("dec")
             error = error_radius(root.get("ra_dec_error"))
+            if (
+                error is not None
+                and root.get("pipeline") in ICECUBE_PIPELINE_TO_NOTICE_TYPE
+            ):
+                error /= gaussian_sigmas_for(root.get("containment_probability") or 0.9)
     else:
         mission = urlparse(root.attrib["ivorn"]).path.lstrip("/")
         # Try error cone
@@ -881,10 +918,18 @@ def _read_skymap(path, localization_name):
         else:
             return col.tolist()
 
-    skymap = ligo.skymap.io.read_sky_map(path, moc=True)
+    with fits.open(path, cache=False) as hdus:
+        header = hdus[1].header
+        # ligo.skymap rejects the lower-case "c" of IceCube maps
+        if "COORDSYS" in header:
+            header["COORDSYS"] = header["COORDSYS"].upper()
+        skymap = ligo.skymap.io.read_sky_map(hdus, moc=True)
     properties_dict, tags_list = properties_tags_from_meta(skymap.meta)
 
-    idx = np.where(skymap["PROBDENSITY"] < SKYMAP_MIN)[0]
+    skymap["PROBDENSITY"] = np.ma.filled(skymap["PROBDENSITY"], 0)
+    idx = np.where(
+        ~np.isfinite(skymap["PROBDENSITY"]) | (skymap["PROBDENSITY"] < SKYMAP_MIN)
+    )[0]
     skymap["PROBDENSITY"][idx] = 0
 
     nside = 128

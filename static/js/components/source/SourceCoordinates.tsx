@@ -24,9 +24,13 @@ interface SourceCoordinatesProps {
     };
     ebv?: number;
   };
+  showExtinction?: boolean;
 }
 
-const SourceCoordinates = ({ source }: SourceCoordinatesProps) => {
+const SourceCoordinates = ({
+  source,
+  showExtinction = true,
+}: SourceCoordinatesProps) => {
   const isReadOnly = useIsReadOnly();
   const ra = source?.adjusted_position?.ra || source.ra;
   const dec = source?.adjusted_position?.dec || source.dec;
@@ -81,7 +85,7 @@ const SourceCoordinates = ({ source }: SourceCoordinatesProps) => {
           component="span"
           sx={{ display: "inline-flex", alignItems: "center" }}
         >
-          {ebv != null && (
+          {showExtinction && ebv != null && (
             <>
               <CoordLabel>E(B-V)</CoordLabel>
               {ebv.toFixed(2)}

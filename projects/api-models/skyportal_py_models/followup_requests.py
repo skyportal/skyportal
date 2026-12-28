@@ -45,6 +45,8 @@ class FollowupRequestResponse(BaseModel):
     status: str | None = None
     comment: str | None = None
     purpose: str | None = None
+    # seconds from creation to completion, only on the listing endpoint
+    duration: float | None = None
     # typed as dict to avoid an import cycle with sources
     obj: dict[str, Any] | None = None
     allocation: AllocationResponse | None = None
@@ -296,21 +298,23 @@ class FollowupRequestGetQuery(BaseModel):
         default=None,
         description=(
             "Keep requests whose status is this reason, or starts with it "
-            'followed by ": " (e.g. "rejected" matches "rejected: invalid token").'
+            'followed by ": " (e.g. "rejected" matches "rejected: invalid token"), '
+            'ignoring a leading "failed: ".'
         ),
     )
     statusCounts: bool = Field(
         default=False,
         description=(
             "Return the number of matching requests for each status, with the "
-            "status's category, instead of the requests."
+            "status's category and longest duration in seconds, instead of the "
+            "requests."
         ),
     )
     includeObjThumbnails: bool = Field(
         default=True,
         description="Boolean indicating whether to include associated thumbnails. Defaults to True.",
     )
-    sortBy: Literal["created_at", "modified", "status", "obj"] = Field(
+    sortBy: Literal["created_at", "modified", "status", "obj", "duration"] = Field(
         default="created_at",
         description="Field to sort by. Defaults to created_at.",
     )

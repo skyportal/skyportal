@@ -2569,11 +2569,16 @@ async def list_brokers(handler, args):
 
 @tool(
     "get_broker_alerts",
-    "Alerts from a broker, by object, by position, or one by candid. Returns "
-    "each alert trimmed to its photometry and vetting fields; pass full=true "
-    "for whole packets, which are large. Bound a positional search in time "
-    "with jd_start and jd_end, otherwise it returns every alert ever recorded "
-    "at that position. Use convert_time to turn a date into a JD.",
+    "Alerts from a broker, by object, by position, one by candid, or inside a "
+    "GCN event's skymap via dateobs (for brokers listing query_skymap in "
+    "list_brokers, such as BOOM, Fink, Babamul, and ANTARES). Returns each "
+    "alert trimmed to its photometry and vetting fields; pass full=true for "
+    "whole packets, which are large. Bound a positional or skymap search in "
+    "time with jd_start and jd_end, otherwise a positional search returns "
+    "every alert ever recorded at that position and a skymap search covers 1 "
+    "day before to 6 days after the event. A skymap search applies no quality "
+    "cut and can be incomplete: BOOM returns only the 100 newest alerts. Use "
+    "convert_time to turn a date into a JD.",
     {
         "broker_id": _prop("integer", "Broker ID, from list_brokers."),
         "object_id": _prop(
@@ -2590,9 +2595,23 @@ async def list_brokers(handler, args):
         "radius_units": _prop(
             "string", "Units of radius: deg, arcmin or arcsec (default arcsec)."
         ),
+        "dateobs": _prop(
+            "string",
+            "GCN event dateobs (e.g. 2026-12-26T12:00:00) to search inside its "
+            "localization skymap on a broker supporting query_skymap.",
+        ),
+        "localization_name": _prop(
+            "string",
+            "Specific localization name for dateobs; defaults to the newest.",
+        ),
+        "credible_level": _prop(
+            "number",
+            "Credible region for skymap search: fraction in (0, 1] or "
+            "percentage in (1, 100] (default 0.9).",
+        ),
         "jd_start": _prop("number", "Earliest alert JD."),
         "jd_end": _prop("number", "Latest alert JD."),
-        "survey": _prop("string", "Survey to query, e.g. ZTF."),
+        "survey": _prop("string", "Survey to query, e.g. ZTF or LSST."),
         "full": _prop(
             "boolean",
             "Return whole alert packets instead of the trimmed fields.",
@@ -2611,7 +2630,7 @@ async def get_broker_alerts(handler, args):
         args.setdefault("objectId", object_id)
     if not args:
         raise ToolError(
-            "Give object_id, candid, or ra/dec/radius to search for alerts."
+            "Give object_id, candid, dateobs, or ra/dec/radius to search for alerts."
         )
 
     path = f"/api/brokers/{int(broker_id)}/alerts"

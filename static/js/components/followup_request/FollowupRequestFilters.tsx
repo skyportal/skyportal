@@ -1,4 +1,3 @@
-import { useEffect } from "react";
 import Autocomplete from "@mui/material/Autocomplete";
 import Box from "@mui/material/Box";
 import MenuItem from "@mui/material/MenuItem";
@@ -9,13 +8,11 @@ import { useGetUsersQuery } from "../../ducks/users";
 import Paper from "../Paper";
 import {
   DateTimeField,
-  reasonOf,
   StatusHeader,
-  StatusTiles,
   TimeWindowControl,
 } from "../StatusSummary";
 import { ASSIGNMENT_PURPOSES } from "../observing_run/AssignmentForm";
-import { STATUS_FILTERS } from "./status";
+import RequestStatusTiles, { type StatusCount } from "./RequestStatusTiles";
 import useTriggeredAllocations from "./useTriggeredAllocations";
 
 export interface FollowupRequestFiltersState {
@@ -33,16 +30,6 @@ export interface FollowupRequestFiltersState {
   observationStartDate?: string | undefined;
   observationEndDate?: string | undefined;
 }
-
-interface StatusCount {
-  status: string;
-  category: string;
-  count: number;
-}
-
-// Categories whose statuses are always listed when selected; others only when
-// they hold more than one distinct status.
-const DETAILED_CATEGORIES = ["failed", "other"];
 
 interface FollowupRequestFiltersProps {
   filters: FollowupRequestFiltersState;
@@ -62,28 +49,6 @@ const FollowupRequestFilters = ({
     useGetFollowupRequestsQuery({ ...countParams, statusCounts: true })
       .data as any
   )?.statusCounts;
-  const countOf = (category?: string) =>
-    statusCounts
-      ?.filter((row) => !category || row.category === category)
-      .reduce((sum, row) => sum + row.count, 0);
-  const selectedStatuses = (statusCounts ?? []).filter(
-    ({ category }) => category === filters.status,
-  );
-  const breakdown =
-    filters.status &&
-    (DETAILED_CATEGORIES.includes(filters.status) ||
-      selectedStatuses.length > 1)
-      ? selectedStatuses.map(({ status, count }) => ({ label: status, count }))
-      : undefined;
-
-  // Drop a reason the other filters have left with no requests.
-  const reasonGone =
-    !!filters.statusReason &&
-    !!statusCounts &&
-    !breakdown?.some(({ label }) => reasonOf(label) === filters.statusReason);
-  useEffect(() => {
-    if (reasonGone) onChange({ statusReason: undefined });
-  }, [reasonGone, onChange]);
 
   const instrumentAllocations = allocations.filter(
     ({ instrument_id }) =>
@@ -107,26 +72,12 @@ const FollowupRequestFilters = ({
           }}
         />
       </StatusHeader>
-      <StatusTiles
-        selected={filters.status ?? ""}
-        onSelect={(status) => onChange({ status: status || undefined })}
-        failed={["failed"]}
-        breakdown={breakdown}
-        reason={filters.statusReason ?? ""}
-        onReasonSelect={(statusReason) =>
-          onChange({ statusReason: statusReason || undefined })
-        }
+      <RequestStatusTiles
+        statusCounts={statusCounts}
+        status={filters.status}
+        statusReason={filters.statusReason}
+        onChange={onChange}
         emptyLabel="No follow-up requests match this window and these filters."
-        tiles={[
-          { label: "All", value: "", color: "text.primary", count: countOf() },
-          ...STATUS_FILTERS.map(({ label, status, color }) => ({
-            label,
-            value: status,
-            color,
-            count: countOf(status),
-          })),
-          { label: "Other", value: "other", count: countOf("other") },
-        ]}
       />
       <Box
         sx={{
