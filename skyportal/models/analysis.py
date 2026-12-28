@@ -723,14 +723,21 @@ def _default_analysis_under_limit():
 
 
 def _detection_since_analysis():
-    from .photometry import Photometry
+    from .photometry import REDUCED_IMAGE_ORIGIN, Photometry
 
     return sa.exists().where(
         Photometry.obj_id == ObjAnalysis.obj_id,
         Photometry.created_at > ObjAnalysis.created_at,
         Photometry.snr > cfg["misc.photometry_detection_threshold_nsigma"],
         func.coalesce(Photometry.origin, "").not_in(
-            ["fp", "forced phot", "forced photometry", "forcedphot", "alert_fp"]
+            [
+                "fp",
+                "forced phot",
+                "forced photometry",
+                "forcedphot",
+                "alert_fp",
+                REDUCED_IMAGE_ORIGIN,
+            ]
         ),
     )
 

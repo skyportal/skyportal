@@ -68,8 +68,17 @@ class ATLASRequest:
             "mjd_max": mjd_max,
             "send_email": False,
         }
+        if request.payload.get("use_reduced"):
+            target["use_reduced"] = True
 
         return target
+
+
+def photometry_origin(payload):
+    """The origin to store with the photometry of a request."""
+    from ..models.photometry import REDUCED_IMAGE_ORIGIN
+
+    return REDUCED_IMAGE_ORIGIN if payload.get("use_reduced") else "fp"
 
 
 def commit_photometry(
@@ -212,7 +221,7 @@ def commit_photometry(
             inplace=True,
         )
         df["magsys"] = "ab"
-        df["origin"] = "fp"
+        df["origin"] = photometry_origin(request.payload)
 
         # data is visible to the group attached to the allocation
         # as well as to any of the allocation's default share groups
@@ -417,6 +426,15 @@ class ATLASAPI(FollowUpAPI):
                 "type": "string",
                 "title": "End Date (UT)",
                 "default": str(utcnow_naive()).replace("T", ""),
+            },
+            "use_reduced": {
+                "type": "boolean",
+                "title": "Measure on the images before subtraction",
+                "description": (
+                    "Gives all the light at this position, including the host galaxy "
+                    "and close neighbours, instead of the change from the reference image."
+                ),
+                "default": False,
             },
         },
         "required": [

@@ -308,7 +308,9 @@ class GroupValencyAnalysisHandler(BaseHandler):
                 )
                 phot = []
                 if body.include_sample_grid and n_grid < 6 and n_det >= 2:
-                    phot = get_photometry(obj.id, data_group_ids, [], session)
+                    phot = get_photometry(
+                        obj.id, data_group_ids, [], session, include_reduced=False
+                    )
                     n_grid += 1
                 peak_abs = None
                 if (

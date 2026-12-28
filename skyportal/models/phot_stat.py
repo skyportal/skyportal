@@ -20,7 +20,7 @@ from baselayer.app.models import (
     public,
     restricted,
 )
-from skyportal.models.photometry import PHOT_ZP, Photometry
+from skyportal.models.photometry import PHOT_ZP, REDUCED_IMAGE_ORIGIN, Photometry
 
 from ..utils.naive_datetime import utcnow_naive
 
@@ -450,6 +450,10 @@ class PhotStat(Base):
         else:
             raise TypeError("phot must be a dict or Photometry object")
 
+        # The host's light would pass for the peak or the first detection.
+        if origin == REDUCED_IMAGE_ORIGIN:
+            return
+
         if flux is not None and flux > 0:
             mag = -2.5 * np.log10(flux) + PHOT_ZP
         else:
@@ -670,6 +674,12 @@ class PhotStat(Base):
             List of photometry points associated with this object.
 
         """
+        phot_list = [
+            phot
+            for phot in phot_list
+            if (phot.get("origin") if isinstance(phot, dict) else phot.origin)
+            != REDUCED_IMAGE_ORIGIN
+        ]
         if len(phot_list) == 0:
             # use initialization to set None/{} to all values
             self.__init__(self.obj_id)

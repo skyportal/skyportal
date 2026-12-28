@@ -178,6 +178,8 @@ ingestion time (created_before on get_photometry; as_of on \
 draft_or_review_source_report and draft_or_review_gcn_circular) in addition to \
 observation mjd, because forced photometry (origin="fp") of an earlier epoch can \
 be ingested days later.
+- Photometry with origin="fp_reduced" is all the light at the position, host \
+included: never mix it with other points or quote it as the transient's brightness.
 - Before drafting a single-source AstroNote or Valency report, check \
 get_curated_references and (when enabled) search_literature / find_similar_papers / \
 get_citing_papers (including hub_works_only=true for Valency Hub notes), then pass \

@@ -7,6 +7,7 @@ import { useTheme } from "@mui/material/styles";
 import { useGetSourcePhotometryMinimalQuery } from "../../ducks/photometry_minimal";
 import { useGetConfigQuery } from "../../ducks/config";
 import { useGetEnumTypesQuery } from "../../ducks/enum_types";
+import { isForcedPhotometry } from "../../utils/forcedPhotometry";
 import { asDetectionOrLimit } from "../../utils/photometrySignificance";
 import { findAnnotationPeriod } from "./annotationPeriod";
 import { legibleColor } from "../../utils";
@@ -129,7 +130,7 @@ const VegaPhotometry = (props: VegaPhotometryProps) => {
       return null;
     }
     const shown = photometry.map(asDetectionOrLimit).filter((datum: any) => {
-      if (!showForcedPhotometry && ["fp", "alert_fp"].includes(datum.origin)) {
+      if (!showForcedPhotometry && isForcedPhotometry(datum.origin)) {
         return false;
       }
       if (!showMatches && datum.obj_id !== sourceId) {
@@ -199,9 +200,7 @@ const VegaPhotometry = (props: VegaPhotometryProps) => {
       setFilters(newFilters);
       setWavelengths(newWavelengths);
       setHasForcedPhotometry(
-        photometry.some((datum: any) =>
-          ["fp", "alert_fp"].includes(datum.origin),
-        ),
+        photometry.some((datum: any) => isForcedPhotometry(datum.origin)),
       );
       setHasMatches(photometry.some((datum: any) => datum.obj_id !== sourceId));
     }

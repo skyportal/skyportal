@@ -15,6 +15,7 @@ import {
   useLazyGetBrokerConeSearchQuery,
 } from "../../ducks/brokers";
 import { PHOT_ZP, greatCircleDistance, plotCanvasTheme } from "../../utils";
+import { isForcedPhotometry } from "../../utils/forcedPhotometry";
 
 import CentroidPlotPlugins, {
   getCrossMatches,
@@ -174,7 +175,7 @@ const prepareData = (
       !Number.isNaN(p.magerr) &&
       !Number.isNaN(p.ra) &&
       !Number.isNaN(p.dec) &&
-      !["fp", "alert_fp"].includes(p.origin),
+      !isForcedPhotometry(p.origin),
   );
   if (points.length === 0) {
     return {
