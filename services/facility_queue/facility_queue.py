@@ -10,6 +10,7 @@ from astropy.time import Time, TimeDelta
 from requests.auth import HTTPBasicAuth
 
 from baselayer.app.env import load_env
+from baselayer.app.flow import Flow
 from baselayer.app.models import init_db
 from baselayer.log import make_log
 from skyportal.models import (
@@ -342,6 +343,29 @@ def service():
                         else:
                             status = "submitted"
                         record_status(session, req, followup_request, status)
+                    elif instrument.name == "ROMAN":
+                        from skyportal.facility_apis.roman import commit_photometry
+
+                        try:
+                            status = commit_photometry(
+                                req.data["analysis_id"], followup_request, session
+                            )
+                        except Exception as e:
+                            session.rollback()
+                            status = f"error: {e}"
+                        if status is None:
+                            status = "submitted"
+                        elif status.startswith("complete"):
+                            req.status = "complete"
+                        else:
+                            req.status = status
+                        record_status(session, req, followup_request, status)
+                        if status != "submitted":
+                            Flow().push(
+                                "*",
+                                "skyportal/REFRESH_SOURCE",
+                                payload={"obj_key": followup_request.obj.internal_key},
+                            )
                     else:
                         log(f"Job {req.id}: API for {instrument.name} unknown")
 
