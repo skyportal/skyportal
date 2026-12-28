@@ -11,8 +11,8 @@ from baselayer.app.models import new_async_session
 from baselayer.log import make_log
 
 from ..models.assistant import ReasoningDependency, ReasoningStep
-from ..models.group import Group
-from ..models.group_joins import GroupStream, GroupUser
+from ..models.group import Group, GroupUser
+from ..models.group_joins import GroupStream
 from ..models.stream import Stream
 from .reasoning_ledger import (
     GENESIS_HASH,
