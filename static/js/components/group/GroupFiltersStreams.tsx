@@ -184,14 +184,19 @@ const GroupFiltersStreams = ({
                     {accessLevels.size ? survey : surveyStreams[0].name}
                   </Typography>
                   {accessLevels.size > 0 && (
-                    <Typography
-                      variant="body2"
-                      sx={{ color: "text.secondary" }}
+                    <Tooltip
+                      describeChild
+                      title={`${survey} data this group can access`}
                     >
-                      {[...new Set([...accessLevels.values()].flat())].join(
-                        ", ",
-                      )}
-                    </Typography>
+                      <Typography
+                        variant="body2"
+                        sx={{ color: "text.secondary" }}
+                      >
+                        {[...new Set([...accessLevels.values()].flat())].join(
+                          ", ",
+                        )}
+                      </Typography>
+                    </Tooltip>
                   )}
                 </Box>
                 {canEdit && (
@@ -294,12 +299,20 @@ const GroupFiltersStreams = ({
                       >
                         {filter.name}
                         {accessLevels.has(filter.stream_id) && (
-                          <Typography
-                            variant="body2"
-                            sx={{ color: "text.secondary" }}
+                          <Tooltip
+                            describeChild
+                            title={`${survey} data this filter runs on`}
                           >
-                            {accessLevels.get(filter.stream_id)?.join(", ")}
-                          </Typography>
+                            <Typography
+                              variant="body2"
+                              sx={{
+                                color: "text.secondary",
+                                width: "fit-content",
+                              }}
+                            >
+                              {accessLevels.get(filter.stream_id)?.join(", ")}
+                            </Typography>
+                          </Tooltip>
                         )}
                       </Box>
                       {canEdit && (
