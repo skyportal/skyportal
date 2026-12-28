@@ -38,6 +38,26 @@ PHASES_BY_TRIGGER = {
     "grb": GRB_PHASES,
     "galactic_sn": GALACTIC_SN_PHASES,
 }
+GW_STAGE_BY_NOTICE_TYPE = {
+    "LVC_EARLY_WARNING": "early_warning",
+    "LVC_PRELIMINARY": "preliminary",
+    "LVC_INITIAL": "initial",
+    "LVC_UPDATE": "update",
+}
+NEUTRINO_NOTICE_TYPES = (
+    "ICECUBE_ASTROTRACK_GOLD",
+    "ICECUBE_ASTROTRACK_BRONZE",
+    "ICECUBE_CASCADE",
+)
+GW_CRITERION_BY_PROPERTY = {
+    ("hasns", "g"): "min_has_ns",
+    ("hasns", "l"): "max_has_ns",
+    ("hasremnant", "g"): "min_has_remnant",
+    ("far", "l"): "max_far_hz",
+    ("area_90", "g"): "min_area_deg2",
+    ("area_90", "l"): "max_area_deg2",
+    ("distmean", "l"): "max_distance_mpc",
+}
 DOI_PATTERN = re.compile(r"^10\.\d{4,9}/\S+$")
 MAX_QUICKLOOK_BYTES = 10 * 1024 * 1024
 
@@ -395,6 +415,159 @@ class CampaignPlanInput(CampaignInput):
         return self
 
 
+class CampaignPlanFromDefaultInput(CampaignInput):
+    default_observation_plan_id: int = Field(gt=0)
+    plan_key: str | None = Field(default=None, pattern=r"^[a-z0-9][a-z0-9_-]{0,63}$")
+    trigger_type: Literal["gw", "neutrino"] | None = None
+    mode: Literal["production", "rehearsal"] = "rehearsal"
+    dry_run: bool | None = None
+    enabled: bool = True
+    phase: str = Field(default="search", min_length=1, max_length=40)
+    start_minute: int | None = None
+    end_minute: int | None = None
+    step_key: str | None = Field(default=None, pattern=r"^[a-z0-9][a-z0-9_-]{0,23}$")
+    auto_send: bool | None = None
+    criteria: dict | None = None
+
+
+def slugify_campaign_key(
+    name: str | None, *, max_length: int = 64, fallback: str = "default"
+) -> str:
+    raw = re.sub(r"[^a-z0-9_-]+", "-", str(name or "").strip().lower()).strip("-_")
+    raw = re.sub(r"-{2,}", "-", raw)
+    if not raw or not raw[0].isalnum():
+        return fallback[:max_length]
+    return raw[:max_length]
+
+
+def _extract_criteria_from_default_filters(filters: dict, trigger_type: str) -> dict:
+    """Raises ValueError if the campaign would trigger on events the default plan skips."""
+    if trigger_type == "neutrino":
+        known, event_tags = NEUTRINO_NOTICE_TYPES, {"Neutrino", "IceCube"}
+        criterion_by_property = {}
+    else:
+        known, event_tags = tuple(GW_STAGE_BY_NOTICE_TYPE), {"GW"}
+        criterion_by_property = GW_CRITERION_BY_PROPERTY
+    criteria: dict = {}
+    uncopied: list[str] = []
+
+    wanted = filters.get("notice_types") or known
+    excluded = filters.get("excluded_notice_types") or []
+    notice_types = [nt for nt in known if nt in wanted and nt not in excluded]
+    if not notice_types:
+        uncopied.append("notice types")
+    elif len(notice_types) < len(known):
+        if trigger_type == "neutrino":
+            criteria["alert_streams"] = notice_types
+        else:
+            criteria["notice_stage"] = [
+                GW_STAGE_BY_NOTICE_TYPE[nt] for nt in notice_types
+            ]
+
+    gcn_tags = filters.get("gcn_tags") or []
+    if gcn_tags and event_tags.isdisjoint(gcn_tags):
+        uncopied.append(f"GCN tags {', '.join(gcn_tags)}")
+    if localization_tags := filters.get("localization_tags"):
+        uncopied.append(f"localization tags {', '.join(localization_tags)}")
+
+    for raw_filt in [
+        *(filters.get("gcn_properties") or []),
+        *(filters.get("localization_properties") or []),
+    ]:
+        try:
+            prop, value, op = (part.strip().lower() for part in raw_filt.split(":"))
+            criteria[criterion_by_property[prop, op[:1]]] = float(value)
+        except (KeyError, ValueError):
+            uncopied.append(raw_filt)
+    if "max_has_ns" in criteria:
+        criteria.setdefault("min_has_ns", None)
+
+    if uncopied:
+        raise ValueError(
+            "A campaign cannot apply these filters of the default plan: "
+            + "; ".join(uncopied)
+        )
+    return criteria
+
+
+def default_observation_plan_to_campaign_plan_payload(
+    default_plan,
+    *,
+    group_id: int,
+    plan_key: str | None = None,
+    trigger_type: str | None = None,
+    mode: str = "rehearsal",
+    dry_run: bool | None = None,
+    enabled: bool = True,
+    phase: str = "search",
+    start_minute: int | None = None,
+    end_minute: int | None = None,
+    step_key: str | None = None,
+    auto_send: bool | None = None,
+    criteria_overrides: dict | None = None,
+) -> dict:
+    """Build a standalone CampaignPlanInput dict from a snapshot of a DefaultObservationPlanRequest."""
+    filters = default_plan.filters if isinstance(default_plan.filters, dict) else {}
+    if trigger_type is None:
+        tags = {str(t).lower() for t in (filters.get("gcn_tags") or [])}
+        notice_types = {str(nt).upper() for nt in (filters.get("notice_types") or [])}
+        if "icecube" in tags or any("ICECUBE" in nt for nt in notice_types):
+            trigger_type = "neutrino"
+        else:
+            trigger_type = "gw"
+
+    phases = PHASES_BY_TRIGGER.get(trigger_type, GW_PHASES)
+    default_start, default_end = phases.get(phase, (60, 1440))
+    resolved_start = default_start if start_minute is None else int(start_minute)
+    resolved_end = default_end if end_minute is None else int(end_minute)
+
+    resolved_plan_key = plan_key or slugify_campaign_key(
+        default_plan.default_plan_name, max_length=64, fallback="default"
+    )
+    resolved_step_key = step_key or slugify_campaign_key(
+        default_plan.default_plan_name, max_length=24, fallback=phase[:24]
+    )
+
+    cleaned_payload = {
+        k: v
+        for k, v in (default_plan.payload or {}).items()
+        if k not in {"queue_name", "start_date", "end_date", "default"}
+    }
+
+    criteria = _extract_criteria_from_default_filters(filters, trigger_type)
+    if isinstance(criteria_overrides, dict):
+        criteria.update(criteria_overrides)
+
+    resolved_dry_run = (
+        False if mode == "production" else (True if dry_run is None else bool(dry_run))
+    )
+    resolved_auto_send = (
+        bool(default_plan.auto_send) if auto_send is None else bool(auto_send)
+    )
+
+    return {
+        "group_id": int(group_id),
+        "plan_key": resolved_plan_key,
+        "enabled": bool(enabled),
+        "trigger_type": trigger_type,
+        "mode": mode,
+        "dry_run": resolved_dry_run,
+        "criteria": criteria,
+        "steps": [
+            {
+                "key": resolved_step_key,
+                "phase": phase,
+                "allocation_id": int(default_plan.allocation_id),
+                "request_kind": "observation_plan",
+                "start_minute": resolved_start,
+                "end_minute": resolved_end,
+                "payload": cleaned_payload,
+                "auto_send": resolved_auto_send,
+            }
+        ],
+    }
+
+
 class CampaignDecision(CampaignInput):
     action: Literal[
         "approve",
@@ -404,11 +577,15 @@ class CampaignDecision(CampaignInput):
         "approve_step",
         "reject_step",
         "send_step",
+        "adopt_request",
+        "detach_request",
         "record_quality",
         "publish",
         "unpublish",
     ]
     step: str | None = None
+    request_id: int | None = Field(default=None, gt=0)
+    followup_request_id: int | None = Field(default=None, gt=0)
     observation_ids: list[Annotated[int, Field(gt=0)]] = Field(
         default_factory=list, max_length=100
     )

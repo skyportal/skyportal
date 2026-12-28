@@ -27,6 +27,8 @@ from ..models import (
 )
 from .campaign_counterpart import broker_counterpart, confirmed_counterpart_for_event
 from .campaign_rules import (
+    GW_STAGE_BY_NOTICE_TYPE,
+    NEUTRINO_NOTICE_TYPES,
     CampaignPlanInput,
     chirp_mass_probability,
     evaluate_galactic_sn_trigger,
@@ -38,17 +40,7 @@ from .campaign_rules import (
 from .gcn import is_retraction
 
 _, cfg = load_env()
-GW_NOTICE_TYPES = (
-    "LVC_EARLY_WARNING",
-    "LVC_PRELIMINARY",
-    "LVC_INITIAL",
-    "LVC_UPDATE",
-)
-NEUTRINO_NOTICE_TYPES = (
-    "ICECUBE_ASTROTRACK_GOLD",
-    "ICECUBE_ASTROTRACK_BRONZE",
-    "ICECUBE_CASCADE",
-)
+GW_NOTICE_TYPES = tuple(GW_STAGE_BY_NOTICE_TYPE)
 GRB_NOTICE_TYPES = (
     "FERMI_GBM_FLT_POS",
     "FERMI_GBM_GND_POS",
@@ -71,12 +63,6 @@ NOTICE_TYPES_BY_TRIGGER = {
     "neutrino": NEUTRINO_NOTICE_TYPES,
     "grb": GRB_NOTICE_TYPES,
     "galactic_sn": GALACTIC_SN_NOTICE_TYPES,
-}
-_GW_STAGE_BY_NOTICE_TYPE = {
-    "LVC_EARLY_WARNING": "early_warning",
-    "LVC_PRELIMINARY": "preliminary",
-    "LVC_INITIAL": "initial",
-    "LVC_UPDATE": "update",
 }
 _ICECUBE_STREAM_NAMES = {
     "ICECUBE_ASTROTRACK_GOLD": "ICECUBE_Astrotrack_GOLD",
@@ -493,7 +479,7 @@ def discover_gw_campaigns(session, now):
             nsbh_prob = finite_number(gw_properties.get("NSBH"))
             far_hz = finite_number(gw_properties.get("FAR"))
             bns_nsbh_prob = finite_number(gw_properties.get("BNS_NSBH"))
-            notice_stage = _GW_STAGE_BY_NOTICE_TYPE.get(notice.notice_type)
+            notice_stage = GW_STAGE_BY_NOTICE_TYPE.get(notice.notice_type)
             has_grb = has_confirmed_grb(session, event, allowed_groups)
             waiting_for = {"require_grb"}
             if notice_stage in {"early_warning", "preliminary"} and "initial" in (

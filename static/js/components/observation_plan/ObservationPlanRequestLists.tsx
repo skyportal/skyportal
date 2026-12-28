@@ -11,6 +11,7 @@ import Box from "@mui/material/Box";
 import IconButton from "@mui/material/IconButton";
 import Stack from "@mui/material/Stack";
 import Tooltip from "@mui/material/Tooltip";
+import AltRouteIcon from "@mui/icons-material/AltRoute";
 import DeleteOutlineOutlined from "@mui/icons-material/DeleteOutlineOutlined";
 import dayjs from "dayjs";
 import relativeTime from "dayjs/plugin/relativeTime";
@@ -25,6 +26,10 @@ import JsonCell from "../JsonCell";
 import CollapsibleDataGrid from "../CollapsibleDataGrid";
 import StyledDataGrid from "../StyledDataGrid";
 
+import {
+  useDecideCampaignMutation,
+  useGetCampaignsQuery,
+} from "../../ducks/campaign";
 import {
   useGetGcnEventQuery,
   useGetObservationPlanRequestsQuery,
@@ -81,6 +86,82 @@ const ObservationPlanRequestLists = ({
   const { data: observationPlanRequests } = useGetObservationPlanRequestsQuery(
     gcnEvent?.id ?? skipToken,
   );
+  const { data: eventCampaigns = [] } = useGetCampaignsQuery(
+    gcnEvent?.id ?? skipToken,
+  );
+  const [decideCampaign, { isLoading: isLinkingCampaign }] =
+    useDecideCampaignMutation();
+  const [campaignMenu, setCampaignMenu] = useState<{
+    anchor: HTMLElement;
+    requestId: number;
+  } | null>(null);
+
+  const attachedCampaignByRequestId: Record<
+    number,
+    { campaignLabel: string; stepKey: string }
+  > = {};
+  const adoptableSteps: Record<
+    string,
+    {
+      campaignId: number;
+      campaignLabel: string;
+      stepKey: string;
+      stepState: string;
+    }[]
+  > = {};
+  eventCampaigns.forEach((campaign) => {
+    const campaignLabel =
+      campaign.plan_key && campaign.plan_key !== "default"
+        ? campaign.plan_key
+        : `Campaign #${campaign.id}`;
+    campaign.steps.forEach((step) => {
+      if (step.request_id != null) {
+        attachedCampaignByRequestId[step.request_id] = {
+          campaignLabel,
+          stepKey: step.key,
+        };
+      } else if (
+        campaign.can_manage &&
+        !campaign.stopped_at &&
+        ["pending", "active"].includes(campaign.state) &&
+        step.request_kind === "observation_plan" &&
+        ["waiting", "awaiting_approval", "expired"].includes(step.state) &&
+        step.instrument_id != null
+      ) {
+        const target = `${step.instrument_id}:${campaign.group_id}`;
+        const bucket = adoptableSteps[target] ?? [];
+        bucket.push({
+          campaignId: campaign.id,
+          campaignLabel,
+          stepKey: step.key,
+          stepState: step.state,
+        });
+        adoptableSteps[target] = bucket;
+      }
+    });
+  });
+
+  const handleLinkToCampaign = async (
+    campaignId: number,
+    campaignLabel: string,
+    stepKey: string,
+    requestId: number,
+  ) => {
+    setCampaignMenu(null);
+    const result = await decideCampaign({
+      campaignId,
+      action: "adopt_request",
+      step: stepKey,
+      request_id: requestId,
+    });
+    if ("data" in result) {
+      dispatch(
+        showNotification(
+          `Linked observation plan #${requestId} to ${campaignLabel} (${stepKey})`,
+        ),
+      );
+    }
+  };
   const [fetchObservationPlan, { data: fetchedObservationPlan = null }] =
     useLazyGetObservationPlanQuery();
   const [deleteObservationPlanRequest] =
@@ -321,6 +402,59 @@ const ObservationPlanRequestLists = ({
             gcnevent={gcnEvent}
             observationplanRequest={observationplanRequest}
           />
+          {!attachedCampaignByRequestId[observationplanRequest.id] &&
+            observationplanRequest.status !== "failed to process" &&
+            !/^(deleted|rejected)/.test(observationplanRequest.status) &&
+            (adoptableSteps[
+              `${instrument_id}:${observationplanRequest.allocation?.group_id}`
+            ]?.length ?? 0) > 0 && (
+              <>
+                <Tooltip title="Link this observation plan to a coordinated campaign step">
+                  <span>
+                    <IconButton
+                      size="small"
+                      color="primary"
+                      aria-label="Link to campaign step"
+                      disabled={isLinkingCampaign}
+                      onClick={(e: React.MouseEvent<HTMLElement>) =>
+                        setCampaignMenu({
+                          anchor: e.currentTarget,
+                          requestId: observationplanRequest.id,
+                        })
+                      }
+                    >
+                      <AltRouteIcon fontSize="small" />
+                    </IconButton>
+                  </span>
+                </Tooltip>
+                <Menu
+                  anchorEl={campaignMenu?.anchor}
+                  open={campaignMenu?.requestId === observationplanRequest.id}
+                  onClose={() => setCampaignMenu(null)}
+                >
+                  {(
+                    adoptableSteps[
+                      `${instrument_id}:${observationplanRequest.allocation?.group_id}`
+                    ] ?? []
+                  ).map((target) => (
+                    <MenuItem
+                      key={`${target.campaignId}:${target.stepKey}`}
+                      onClick={() =>
+                        handleLinkToCampaign(
+                          target.campaignId,
+                          target.campaignLabel,
+                          target.stepKey,
+                          observationplanRequest.id,
+                        )
+                      }
+                    >
+                      Link to {target.campaignLabel} · {target.stepKey} (
+                      {target.stepState.replaceAll("_", " ")})
+                    </MenuItem>
+                  ))}
+                </Menu>
+              </>
+            )}
           {implementsDelete && isDeleting === observationplanRequest.id ? (
             <CircularProgress size={20} />
           ) : (
@@ -503,14 +637,29 @@ const ObservationPlanRequestLists = ({
             row.payload?.extended_to_next_night &&
               "Night almost over: plan extended to the next night",
           ].filter(Boolean);
+          const linkedCampaign = attachedCampaignByRequestId[row.id];
           return (
             <Box>
-              <Chip
-                size="small"
-                variant="outlined"
-                label={label}
-                color={statusColor(label)}
-              />
+              <Stack
+                direction="row"
+                spacing={0.5}
+                sx={{ alignItems: "center", flexWrap: "wrap" }}
+              >
+                <Chip
+                  size="small"
+                  variant="outlined"
+                  label={label}
+                  color={statusColor(label)}
+                />
+                {linkedCampaign && (
+                  <Chip
+                    size="small"
+                    variant="outlined"
+                    color="info"
+                    label={`${linkedCampaign.campaignLabel} · ${linkedCampaign.stepKey}`}
+                  />
+                )}
+              </Stack>
               {notes.map((note) => (
                 <Typography
                   key={note}
