@@ -1366,7 +1366,8 @@ def test_default_observation_plan_copy_and_adopt_request_rules():
             "default": 42,
         },
         filters={
-            "gcn_tags": ["BNS"],
+            "gcn_tags": ["GW", "GRB"],
+            "excluded_notice_types": ["FERMI_GBM_FLT_POS", "LVC_EARLY_WARNING"],
             "gcn_properties": ["HasNS:0.5:ge", "HasRemnant:0.1:ge", "FAR:3.858e-7:le"],
             "localization_properties": ["area_90:1000:le", "distmean:400:le"],
         },
@@ -1384,6 +1385,7 @@ def test_default_observation_plan_copy_and_adopt_request_rules():
     assert plan_gw.criteria.max_far_hz == pytest.approx(3.858e-7)
     assert plan_gw.criteria.max_area_deg2 == pytest.approx(1000.0)
     assert plan_gw.criteria.max_distance_mpc == pytest.approx(400.0)
+    assert plan_gw.criteria.notice_stage == ["preliminary", "initial", "update"]
     assert len(plan_gw.steps) == 1
     step = plan_gw.steps[0]
     assert step.allocation_id == 7
@@ -1409,6 +1411,17 @@ def test_default_observation_plan_copy_and_adopt_request_rules():
     assert plan_nu.trigger_type == "neutrino"
     assert plan_nu.criteria.alert_streams == ["ICECUBE_ASTROTRACK_GOLD"]
     assert plan_nu.steps[0].start_minute == 0
+
+    default_gw.filters = {
+        "gcn_tags": ["BNS"],
+        "localization_tags": ["< 1000 sq. deg."],
+        "gcn_properties": ["HasNS:0.5:eq", "FAR:3.858e-7:le"],
+    }
+    with pytest.raises(ValueError) as refused:
+        default_observation_plan_to_campaign_plan_payload(default_gw, group_id=3)
+    assert str(refused.value).endswith(
+        "GCN tags BNS; localization tags < 1000 sq. deg.; HasNS:0.5:eq"
+    )
 
     # Input validation for API payloads
     from_default_in = CampaignPlanFromDefaultInput(

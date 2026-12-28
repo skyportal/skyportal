@@ -38,6 +38,26 @@ PHASES_BY_TRIGGER = {
     "grb": GRB_PHASES,
     "galactic_sn": GALACTIC_SN_PHASES,
 }
+GW_STAGE_BY_NOTICE_TYPE = {
+    "LVC_EARLY_WARNING": "early_warning",
+    "LVC_PRELIMINARY": "preliminary",
+    "LVC_INITIAL": "initial",
+    "LVC_UPDATE": "update",
+}
+NEUTRINO_NOTICE_TYPES = (
+    "ICECUBE_ASTROTRACK_GOLD",
+    "ICECUBE_ASTROTRACK_BRONZE",
+    "ICECUBE_CASCADE",
+)
+GW_CRITERION_BY_PROPERTY = {
+    ("hasns", "g"): "min_has_ns",
+    ("hasns", "l"): "max_has_ns",
+    ("hasremnant", "g"): "min_has_remnant",
+    ("far", "l"): "max_far_hz",
+    ("area_90", "g"): "min_area_deg2",
+    ("area_90", "l"): "max_area_deg2",
+    ("distmean", "l"): "max_distance_mpc",
+}
 DOI_PATTERN = re.compile(r"^10\.\d{4,9}/\S+$")
 MAX_QUICKLOOK_BYTES = 10 * 1024 * 1024
 
@@ -420,56 +440,53 @@ def slugify_campaign_key(
     return raw[:max_length]
 
 
-def _extract_criteria_from_default_filters(
-    filters: dict | None, trigger_type: str
-) -> dict:
-    if not isinstance(filters, dict):
-        return {}
-    criteria: dict = {}
+def _extract_criteria_from_default_filters(filters: dict, trigger_type: str) -> dict:
+    """Raises ValueError if the campaign would trigger on events the default plan skips."""
     if trigger_type == "neutrino":
-        streams = [
-            nt
-            for nt in (filters.get("notice_types") or [])
-            if isinstance(nt, str) and "ICECUBE" in nt.upper()
-        ]
-        if streams:
-            criteria["alert_streams"] = streams
-        return criteria
+        known, event_tags = NEUTRINO_NOTICE_TYPES, {"Neutrino", "IceCube"}
+        criterion_by_property = {}
+    else:
+        known, event_tags = tuple(GW_STAGE_BY_NOTICE_TYPE), {"GW"}
+        criterion_by_property = GW_CRITERION_BY_PROPERTY
+    criteria: dict = {}
+    uncopied: list[str] = []
 
-    for raw_filt in list(filters.get("gcn_properties") or []) + list(
-        filters.get("localization_properties") or []
-    ):
-        if not isinstance(raw_filt, str):
-            continue
-        parts = [p.strip() for p in raw_filt.split(":")]
-        if len(parts) != 3:
-            continue
-        prop, raw_val, op = parts
+    wanted = filters.get("notice_types") or known
+    excluded = filters.get("excluded_notice_types") or []
+    notice_types = [nt for nt in known if nt in wanted and nt not in excluded]
+    if not notice_types:
+        uncopied.append("notice types")
+    elif len(notice_types) < len(known):
+        if trigger_type == "neutrino":
+            criteria["alert_streams"] = notice_types
+        else:
+            criteria["notice_stage"] = [
+                GW_STAGE_BY_NOTICE_TYPE[nt] for nt in notice_types
+            ]
+
+    gcn_tags = filters.get("gcn_tags") or []
+    if gcn_tags and event_tags.isdisjoint(gcn_tags):
+        uncopied.append(f"GCN tags {', '.join(gcn_tags)}")
+    if localization_tags := filters.get("localization_tags"):
+        uncopied.append(f"localization tags {', '.join(localization_tags)}")
+
+    for raw_filt in [
+        *(filters.get("gcn_properties") or []),
+        *(filters.get("localization_properties") or []),
+    ]:
         try:
-            val = float(raw_val)
-        except ValueError:
-            continue
-        if not isfinite(val):
-            continue
-        low = prop.lower()
-        op_low = op.lower()
-        if low == "hasns" and 0 <= val <= 1:
-            if op_low in {"ge", "gt"}:
-                criteria["min_has_ns"] = val
-            elif op_low in {"le", "lt"}:
-                criteria["max_has_ns"] = val
-                criteria.setdefault("min_has_ns", None)
-        elif low == "hasremnant" and 0 <= val <= 1 and op_low in {"ge", "gt"}:
-            criteria["min_has_remnant"] = val
-        elif low == "far" and val > 0 and op_low in {"le", "lt"}:
-            criteria["max_far_hz"] = val
-        elif low == "area_90" and val > 0:
-            if op_low in {"le", "lt"}:
-                criteria["max_area_deg2"] = val
-            elif op_low in {"ge", "gt"}:
-                criteria["min_area_deg2"] = val
-        elif low == "distmean" and val > 0 and op_low in {"le", "lt"}:
-            criteria["max_distance_mpc"] = val
+            prop, value, op = (part.strip().lower() for part in raw_filt.split(":"))
+            criteria[criterion_by_property[prop, op[:1]]] = float(value)
+        except (KeyError, ValueError):
+            uncopied.append(raw_filt)
+    if "max_has_ns" in criteria:
+        criteria.setdefault("min_has_ns", None)
+
+    if uncopied:
+        raise ValueError(
+            "A campaign cannot apply these filters of the default plan: "
+            + "; ".join(uncopied)
+        )
     return criteria
 
 

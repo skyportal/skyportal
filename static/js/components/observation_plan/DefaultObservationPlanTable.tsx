@@ -332,8 +332,9 @@ const DefaultObservationPlanTable = ({
             )}
             <Alert severity="info" variant="outlined">
               {copyTriggerType === "gw"
-                ? "Copies the allocation, the payload and the HasNS, HasRemnant, FAR, area_90 and distmean filters. Other filters are not copied. Without its own filter, the campaign uses area_90 ≤ 300 deg², distance ≤ 300 Mpc and HasNS ≥ 0.5."
-                : "Copies the allocation, the payload and the IceCube notice types. Other filters are not copied."}{" "}
+                ? "Copies the allocation, the payload and the filters. Without its own filter, the campaign uses area_90 ≤ 300 deg², distance ≤ 300 Mpc and HasNS ≥ 0.5."
+                : "Copies the allocation, the payload and the filters."}{" "}
+              The copy is refused if a campaign cannot apply one of the filters.
               The default plan keeps running until you delete it.
             </Alert>
             <TextField

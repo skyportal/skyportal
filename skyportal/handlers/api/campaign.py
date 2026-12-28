@@ -328,21 +328,24 @@ class CampaignPlanFromDefaultHandler(BaseHandler):
                     status=400,
                 )
 
-            raw_plan = default_observation_plan_to_campaign_plan_payload(
-                default_plan,
-                group_id=group.id,
-                plan_key=body.plan_key,
-                trigger_type=body.trigger_type,
-                mode=body.mode,
-                dry_run=body.dry_run,
-                enabled=body.enabled,
-                phase=body.phase,
-                start_minute=body.start_minute,
-                end_minute=body.end_minute,
-                step_key=body.step_key,
-                auto_send=body.auto_send,
-                criteria_overrides=body.criteria,
-            )
+            try:
+                raw_plan = default_observation_plan_to_campaign_plan_payload(
+                    default_plan,
+                    group_id=group.id,
+                    plan_key=body.plan_key,
+                    trigger_type=body.trigger_type,
+                    mode=body.mode,
+                    dry_run=body.dry_run,
+                    enabled=body.enabled,
+                    phase=body.phase,
+                    start_minute=body.start_minute,
+                    end_minute=body.end_minute,
+                    step_key=body.step_key,
+                    auto_send=body.auto_send,
+                    criteria_overrides=body.criteria,
+                )
+            except ValueError as e:
+                return self.error(str(e))
             plan, err = await _validate_and_create_campaign_plan(
                 self,
                 session,
