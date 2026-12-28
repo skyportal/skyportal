@@ -22,6 +22,7 @@ from ..models import (
     Photometry,
     Source,
 )
+from ..models.photometry import REDUCED_IMAGE_ORIGIN
 from .assistant import is_enabled, post_to_assistant
 from .assistant_triage import query_bot_id, task_message
 from .naive_datetime import utcnow_naive
@@ -183,7 +184,11 @@ async def _source_targets(session, query, now, public_group_name):
     ).one()
     photometry = await session.execute(
         sa.select(Photometry.mjd, Photometry.filter, Photometry.mag)
-        .where(Photometry.obj_id == source_id, Photometry.groups.any(scope))
+        .where(
+            Photometry.obj_id == source_id,
+            Photometry.groups.any(scope),
+            Photometry.origin.is_distinct_from(REDUCED_IMAGE_ORIGIN),
+        )
         .order_by(Photometry.mjd.desc(), Photometry.id.desc())
         .limit(25)
     )

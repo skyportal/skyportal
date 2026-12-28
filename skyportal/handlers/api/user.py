@@ -40,6 +40,7 @@ from ...models import (
     UserRole,
     shared_profile_fields,
 )
+from ...models.photometry import REDUCED_IMAGE_ORIGIN
 from ..base import BaseHandler
 from .internal.source_views import t_index
 from .photometry import get_bandpasses_to_colors
@@ -795,6 +796,7 @@ async def activity_objs(session, viewer, obj_ids):
         .where(
             Photometry.id.in_(readable),
             Photometry.snr >= cfg["misc.photometry_detection_threshold_nsigma"],
+            Photometry.origin.is_distinct_from(REDUCED_IMAGE_ORIGIN),
         )
         .order_by(Photometry.mjd)
     )

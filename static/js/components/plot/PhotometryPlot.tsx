@@ -64,6 +64,7 @@ import {
   mjdnow,
   rgba,
 } from "../../utils";
+import { isForcedPhotometry } from "../../utils/forcedPhotometry";
 import { useGetConfigQuery } from "../../ducks/config";
 import { useGetEnumTypesQuery } from "../../ducks/enum_types";
 import { useGetAnalysesQuery } from "../../ducks/source";
@@ -1479,7 +1480,7 @@ const PhotometryPlot = ({
               ]),
             (point) => {
               const unitScale = inMag ? 1 : (FLUX_UNIT_FACTORS[fluxUnit] ?? 1);
-              const forced = ["fp", "alert_fp"].includes(point.origin);
+              const forced = isForcedPhotometry(point.origin);
               if (
                 forced &&
                 Number.isFinite(point.measuredFlux) &&
@@ -1564,12 +1565,11 @@ const PhotometryPlot = ({
           );
 
           const detectionisFP =
-            detections.length > 0 &&
-            ["fp", "alert_fp"].includes(detections[0].origin);
+            detections.length > 0 && isForcedPhotometry(detections[0].origin);
 
           const upperLimitisFP =
             upperLimits?.length > 0 &&
-            ["fp", "alert_fp"].includes(upperLimits[0].origin);
+            isForcedPhotometry(upperLimits[0].origin);
 
           const upperLimitsTrace: any = {
             dataType: "upperLimits",
