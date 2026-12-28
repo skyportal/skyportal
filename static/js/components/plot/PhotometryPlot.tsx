@@ -1365,6 +1365,28 @@ const PhotometryPlot = ({
     () => new Set(cutoutPins.map((pin) => pin.candid)),
     [cutoutPins],
   );
+  // The alert this point came from where it carries one, else the
+  // point's own id to look it up by. A point the broker served but
+  // nobody saved has no id, so the candid is the only handle on it.
+  const cutoutCustomdata = (points: any[]) =>
+    points.map((point) => [
+      point.altdata?.candid ?? null,
+      point.id ?? null,
+      point.mjd ?? null,
+      point.filter ?? null,
+    ]);
+  // A pinned epoch is ringed, so a strip of cutouts can be read
+  // back onto the points they came from.
+  const pinnedOutline = (points: any[], color: string) => ({
+    width: points.map((point) =>
+      pinnedCandids.has(point.altdata?.candid) ? 3 : 1,
+    ),
+    color: points.map((point) =>
+      pinnedCandids.has(point.altdata?.candid)
+        ? muiTheme.palette.warning.main
+        : color,
+    ),
+  });
 
   const createTraces = (
     groupedPhotometry: any,
@@ -1555,6 +1577,7 @@ const PhotometryPlot = ({
             greyed,
             filter: groupedPhotometry[key][0].filter,
             isForcedPhotometry: upperLimitisFP,
+            customdata: cutoutCustomdata(upperLimits),
             x: upperLimits.map((point: any) =>
               t0 && displayXAxisInlog ? point.sec_since_t0 : point.mjd,
             ),
@@ -1568,10 +1591,7 @@ const PhotometryPlot = ({
             ...legendEntry(key),
             traceKey: `${key}upperLimits`,
             marker: {
-              line: {
-                width: 1,
-                color: colorBorder,
-              },
+              line: pinnedOutline(upperLimits, colorBorder),
               color: colorInteriorNonDet,
               opacity: 1,
               size: cadenceMarkerSize(cadence, markerSize),
@@ -1597,15 +1617,7 @@ const PhotometryPlot = ({
             greyed,
             filter: groupedPhotometry[key][0].filter,
             isForcedPhotometry: detectionisFP,
-            // The alert this point came from where it carries one, else the
-            // point's own id to look it up by. A point the broker served but
-            // nobody saved has no id, so the candid is the only handle on it.
-            customdata: detections.map((point: any) => [
-              point.altdata?.candid ?? null,
-              point.id ?? null,
-              point.mjd ?? null,
-              point.filter ?? null,
-            ]),
+            customdata: cutoutCustomdata(detections),
             x: detections.map((point: any) =>
               t0 && displayXAxisInlog ? point.sec_since_t0 : point.mjd,
             ),
@@ -1629,18 +1641,7 @@ const PhotometryPlot = ({
             ...legendEntry(key),
             traceKey: `${key}detections`,
             marker: {
-              line: {
-                // A pinned epoch is ringed, so a strip of cutouts can be read
-                // back onto the points they came from.
-                width: detections.map((point: any) =>
-                  pinnedCandids.has(point.altdata?.candid) ? 3 : 1,
-                ),
-                color: detections.map((point: any) =>
-                  pinnedCandids.has(point.altdata?.candid)
-                    ? muiTheme.palette.warning.main
-                    : colorBorder,
-                ),
-              },
+              line: pinnedOutline(detections, colorBorder),
               color: colorInteriorDet,
               size: cadenceMarkerSize(cadence, markerSize),
             },
@@ -1796,10 +1797,10 @@ const PhotometryPlot = ({
           let detectionsX = [];
           let detectionsY = [];
           let detectionsYerr = [];
-          let detectionsText = [];
+          let detectionsPoints: any[] = [];
           let upperLimitsX = [];
           let upperLimitsY = [];
-          let upperLimitsText = [];
+          let upperLimitsPoints: any[] = [];
 
           const groupForKey = groupedPhotometry[key] ?? [];
           for (let i = 0; i < indices.length; i += 1) {
@@ -1809,11 +1810,11 @@ const PhotometryPlot = ({
               detectionsX.push(x[i]);
               detectionsY.push(y[i]);
               detectionsYerr.push(yerr[i]);
-              detectionsText.push(point.text);
+              detectionsPoints.push(point);
             } else if (point) {
               upperLimitsX.push(x[i]);
               upperLimitsY.push(y[i]);
-              upperLimitsText.push(point.text);
+              upperLimitsPoints.push(point);
             }
           }
 
@@ -1821,10 +1822,10 @@ const PhotometryPlot = ({
             detectionsX = detectionsX.concat(detectionsX.map((p) => p + 1));
             detectionsY = detectionsY.concat(detectionsY);
             detectionsYerr = detectionsYerr.concat(detectionsYerr);
-            detectionsText = detectionsText.concat(detectionsText);
+            detectionsPoints = detectionsPoints.concat(detectionsPoints);
             upperLimitsX = upperLimitsX.concat(upperLimitsX.map((p) => p + 1));
             upperLimitsY = upperLimitsY.concat(upperLimitsY);
-            upperLimitsText = upperLimitsText.concat(upperLimitsText);
+            upperLimitsPoints = upperLimitsPoints.concat(upperLimitsPoints);
           }
 
           const existingDetectionTraceVisibility = existingPlotData
@@ -1846,16 +1847,14 @@ const PhotometryPlot = ({
               width: 1,
               thickness: 2,
             },
-            text: detectionsText,
+            customdata: cutoutCustomdata(detectionsPoints),
+            text: detectionsPoints.map((point) => point.text),
             mode: "markers",
             type: "scatter",
             ...legendEntry(key),
             traceKey: `${key}detections`,
             marker: {
-              line: {
-                width: 1,
-                color: colorBorder,
-              },
+              line: pinnedOutline(detectionsPoints, colorBorder),
               color: colorInteriorDet,
               size: cadenceMarkerSize(cadence, markerSize),
             },
@@ -1879,16 +1878,14 @@ const PhotometryPlot = ({
             filter: groupedPhotometry[key][0].filter,
             x: upperLimitsX,
             y: upperLimitsY,
-            text: upperLimitsText,
+            customdata: cutoutCustomdata(upperLimitsPoints),
+            text: upperLimitsPoints.map((point) => point.text),
             mode: "markers",
             type: "scatter",
             ...legendEntry(key),
             traceKey: `${key}upperLimits`,
             marker: {
-              line: {
-                width: 1,
-                color: colorBorder,
-              },
+              line: pinnedOutline(upperLimitsPoints, colorBorder),
               color: colorInteriorNonDet,
               size: cadenceMarkerSize(cadence, markerSize),
               symbol: "triangle-down",
@@ -3061,16 +3058,14 @@ const PhotometryPlot = ({
               );
               return;
             }
-            // A detection: show the images it came from. Forced photometry has
-            // no alert behind it, and the dialog says so rather than nothing.
             // Armed only on points that carry an alert, matching the tooltip.
-            const detection = points.find(
+            const alertPoint = points.find(
               (p: any) =>
-                p?.data?.dataType === "detections" &&
+                ["detections", "upperLimits"].includes(p?.data?.dataType) &&
                 p?.customdata?.[0] != null,
             );
-            if (detection) {
-              const [candid, photometryId, mjd, filter] = detection.customdata;
+            if (alertPoint) {
+              const [candid, photometryId, mjd, filter] = alertPoint.customdata;
               // Clicking a pinned epoch again removes it, so the same click
               // both adds and takes away.
               setCutoutPins((pins) =>
