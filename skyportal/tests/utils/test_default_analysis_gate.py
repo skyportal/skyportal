@@ -36,15 +36,29 @@ def test_the_whole_sweep_query_builds():
     assert "stats ->>" in sql
 
 
-def _rerun_blocked(analysis):
+def _rerun_blocked(analysis, parameters=None):
     clause = _default_analysis_rerun_blocked(
-        analysis.analysis_service_id, analysis.obj_id
+        analysis.analysis_service_id, analysis.obj_id, parameters
     )
     return DBSession().scalar(sa.select(clause))
 
 
 def test_a_queued_run_blocks_a_rerun(public_obj_analysis):
     assert _rerun_blocked(public_obj_analysis)
+
+
+def test_only_a_run_of_the_same_fit_blocks_a_rerun(public_obj_analysis):
+    public_obj_analysis.analysis_parameters = {"sources": ["BazinModel"]}
+    public_obj_analysis.status = "completed"
+    DBSession().commit()
+
+    assert _rerun_blocked(
+        public_obj_analysis,
+        {"sources": ["BazinModel"], "request_memory": 8192, "min_detections": 2},
+    )
+    assert not _rerun_blocked(
+        public_obj_analysis, {"backend": "redback", "sources": ["arnett"]}
+    )
 
 
 def test_an_insufficient_run_blocks_until_a_new_detection(public_obj_analysis):

@@ -1,5 +1,6 @@
 import base64
 import json
+from concurrent.futures import ThreadPoolExecutor
 
 import requests
 
@@ -12,6 +13,8 @@ log = make_log("broker/antares")
 # ANTARES ZTF alerts use fid (1=g, 2=R); the client exposes ant_passband too.
 _FID_TO_BAND = {1: "g", 2: "r", 3: "i"}
 DEFAULT_LIMIT = 20
+DEFAULT_SKYMAP_LIMIT = 200
+ALERT_PAGE_LIMIT = 100000
 # ANTARES' public (no-auth) JSON:API REST endpoint (the antares-client wraps this;
 # we hit it directly to avoid the dependency).
 DEFAULT_API_URL = "https://api.antares.noirlab.edu/v1/"
@@ -68,7 +71,8 @@ class _Locus:
 def _fetch_alerts(broker, locus_id):
     """All alerts for a locus (JSON:API, following pagination)."""
     alerts = []
-    result = _get(broker, f"loci/{locus_id}/alerts")
+    # Every page of this endpoint repeats the whole list, so ask for one page.
+    result = _get(broker, f"loci/{locus_id}/alerts", {"page[limit]": ALERT_PAGE_LIMIT})
     while result:
         for item in result.get("data", []):
             attrs = item.get("attributes", {}) or {}
@@ -99,18 +103,18 @@ def _search_loci(broker, es_query, limit):
         "sort": "-properties.newest_alert_observation_time",
         "elasticsearch_query[locus_listing]": json.dumps(es_query),
     }
-    result = _get(broker, "loci", params)
-    out = []
-    while result:
-        for item in result.get("data", []):
-            out.append(_locus_from_item(broker, item))
-            if len(out) >= limit:
-                return out
+    result = _get(broker, "loci", params) or {}
+    items = result.get("data", [])
+    while len(items) < limit:
         nxt = (result.get("links") or {}).get("next")
         if not nxt:
             break
         result = _get_url(nxt)
-    return out
+        items = items + result.get("data", [])
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        return list(
+            pool.map(lambda item: _locus_from_item(broker, item), items[:limit])
+        )
 
 
 def _cone_query(ra, dec, radius_arcsec):
@@ -126,6 +130,66 @@ def _cone_query(ra, dec, radius_arcsec):
             }
         }
     }
+
+
+def _grav_wave_query(graceid, survey, jd_start=None, jd_end=None):
+    """Elasticsearch query for ANTARES loci tagged with an LVK GraceDB ID."""
+    filters = [{"term": {"grav_wave_events.keyword": str(graceid)}}]
+    if survey == "LSST":
+        filters.append({"exists": {"field": "properties.survey.lsst.dia_object_id"}})
+    elif survey == "ZTF":
+        filters.append({"exists": {"field": "properties.ztf_object_id"}})
+    if jd_start is not None:
+        filters.append(
+            {
+                "range": {
+                    "properties.newest_alert_observation_time": {
+                        "gte": float(jd_start) - 2400000.5
+                    }
+                }
+            }
+        )
+    if jd_end is not None:
+        filters.append(
+            {
+                "range": {
+                    "properties.oldest_alert_observation_time": {
+                        "lte": float(jd_end) - 2400000.5
+                    }
+                }
+            }
+        )
+    return {"query": {"bool": {"filter": filters}}}
+
+
+def _in_jd_window(alerts, kwargs):
+    """Trim each normalized alert to detections inside jd_start/jd_end."""
+    jd_start, jd_end = kwargs.get("jd_start"), kwargs.get("jd_end")
+    out = []
+    for alert in alerts:
+        prv = alert.get("prv_candidates") or []
+        if jd_start is not None or jd_end is not None:
+            kept = [
+                p
+                for p in prv
+                if p.get("jd") is not None
+                and (jd_start is None or p["jd"] >= float(jd_start))
+                and (jd_end is None or p["jd"] <= float(jd_end))
+            ]
+        else:
+            kept = prv
+        if not kept:
+            continue
+        candidate = {
+            key: (
+                kept[-1].get(key)
+                if kept[-1].get(key) is not None
+                else alert["candidate"].get(key)
+            )
+            for key in alert["candidate"]
+        }
+        out.append({**alert, "candidate": candidate, "prv_candidates": kept})
+    return out
 
 
 def _locus(broker, alert_id, survey="ZTF"):
@@ -296,11 +360,42 @@ class ANTARESBROKER(BrokerAPI):
             return [ANTARESBROKER.get_alert(broker, object_id, session, **kwargs)]
         ra, dec = kwargs.get("ra"), kwargs.get("dec")
         if ra is not None and dec is not None:
-            loci = _search_loci(
-                broker, _cone_query(ra, dec, kwargs.get("radius", 5)), DEFAULT_LIMIT
-            )
+            radius = float(kwargs.get("radius", 5))
+            radius_units = str(kwargs.get("radius_units") or "arcsec").lower()
+            if radius_units in ("deg", "degree", "degrees"):
+                radius *= 3600.0
+            elif radius_units in ("arcmin", "arcminutes"):
+                radius *= 60.0
+            loci = _search_loci(broker, _cone_query(ra, dec, radius), DEFAULT_LIMIT)
             return [_normalize(locus, survey) for locus in loci]
         raise ValueError("Provide objectId, or ra+dec.")
+
+    @staticmethod
+    def query_skymap(broker, session, localization, **kwargs):
+        """Search ANTARES ZTF or LSST loci matched to an LVK GW event.
+
+        ANTARES cross-matches LVK notices internally and indexes matching loci
+        under ``grav_wave_events`` by GraceDB superevent ID (``graceid``), so any
+        other localization cannot be searched.
+        """
+        graceid = kwargs.get("graceid")
+        if not graceid:
+            raise NotImplementedError("ANTARES only matches LVK events.")
+        survey = _survey(broker, kwargs)
+        limit = int(
+            kwargs.get("limit")
+            or (broker.altdata or {}).get("limit")
+            or DEFAULT_SKYMAP_LIMIT
+        )
+        es_query = _grav_wave_query(
+            graceid,
+            survey,
+            jd_start=kwargs.get("jd_start"),
+            jd_end=kwargs.get("jd_end"),
+        )
+        loci = _search_loci(broker, es_query, limit)
+        alerts = [_normalize(locus, survey) for locus in loci]
+        return _in_jd_window(alerts, kwargs)
 
     @staticmethod
     def get_alert(broker, alert_id, session, **kwargs):

@@ -19,6 +19,7 @@ class _Base:
     _methods = (
         "query_alerts",
         "query_alerts_batch",
+        "query_skymap",
         "get_alert",
         "get_hosts",
         "get_cutouts",
@@ -36,6 +37,8 @@ class _Base:
         "validate_config",
         "test_connection",
     )
+
+    max_cone_radius_deg = float("inf")
 
     # None hides the credentials tab: the provider has no per-user account.
     user_credential_schema = None

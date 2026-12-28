@@ -23,8 +23,9 @@ import SearchIcon from "@mui/icons-material/Search";
 import CloseIcon from "@mui/icons-material/Close";
 import UnfoldMoreIcon from "@mui/icons-material/UnfoldMore";
 import UnfoldLessIcon from "@mui/icons-material/UnfoldLess";
-import { useContext } from "react";
+import { type ReactNode, useContext } from "react";
 
+import CollapseToggle from "./analysis/CollapseToggle";
 import { ExpandAllContext, ExpandAllProvider } from "./ExpandableCell";
 
 export const FULL_PAGE_HEIGHT = "calc(100vh - 5.25rem)";
@@ -68,10 +69,16 @@ const baseSx = (theme: any) => ({
   },
 });
 
+const collapsedSx = {
+  "& .MuiDataGrid-toolbar": { borderBottom: 0 },
+  "& .MuiDataGrid-main, & .MuiDataGrid-footerContainer": { display: "none" },
+};
+
 interface StyledDataGridProps {
   sx?: any;
   initialState?: any;
   height?: string;
+  collapsed?: boolean;
   [key: string]: any;
 }
 
@@ -81,6 +88,7 @@ const StyledDataGrid = ({
   sx,
   initialState,
   height,
+  collapsed = false,
   ...props
 }: StyledDataGridProps) => (
   <ExpandAllProvider>
@@ -93,6 +101,7 @@ const StyledDataGrid = ({
         // DataGrid's default flex: 1 overrides height inside flex columns.
         !!height && height !== "auto" && { height, flex: "none" },
         ...(Array.isArray(sx) ? sx : [sx]),
+        collapsed && collapsedSx,
       ]}
       initialState={{
         ...initialState,
@@ -135,6 +144,8 @@ const ExpandAllButton = () => {
 export const DataGridToolbar = ({
   children,
   title,
+  open = true,
+  onToggle,
   showColumns = true,
   showQuickFilter = true,
   showFilter = false,
@@ -142,12 +153,13 @@ export const DataGridToolbar = ({
   showExpandAll = false,
   quickFilterTestId,
   leading,
-  trailing,
   onClose,
   closeTestId,
 }: {
   children?: any;
-  title?: string;
+  title?: ReactNode;
+  open?: boolean;
+  onToggle?: () => void;
   showColumns?: boolean;
   showQuickFilter?: boolean;
   showFilter?: boolean;
@@ -156,23 +168,39 @@ export const DataGridToolbar = ({
   quickFilterTestId?: string;
   // Rendered after the title, before the column/filter/export icons.
   leading?: any;
-  // Rendered after the search box, at the right end of the toolbar.
-  trailing?: any;
   onClose?: () => void;
   closeTestId?: string;
 }) => (
   <WrappingToolbar>
     {title && (
-      <>
+      <Box
+        onClick={onToggle}
+        sx={{
+          flexGrow: 1,
+          alignSelf: "stretch",
+          display: "flex",
+          alignItems: "center",
+          ...(onToggle && {
+            my: -0.75,
+            ml: -1,
+            pl: 1,
+            whiteSpace: "nowrap",
+            cursor: "pointer",
+            userSelect: "none",
+          }),
+        }}
+      >
         <Typography variant="h6" sx={{ ml: 1, mr: 1 }}>
           {title}
+          {onToggle && (
+            <CollapseToggle open={open} onToggle={onToggle} label="table" />
+          )}
         </Typography>
-        <Box sx={{ flexGrow: 1 }} />
-      </>
+      </Box>
     )}
-    {leading}
-    {showExpandAll && <ExpandAllButton />}
-    {showColumns && (
+    {open && leading}
+    {open && showExpandAll && <ExpandAllButton />}
+    {open && showColumns && (
       <Tooltip title="Columns">
         <ColumnsPanelTrigger
           render={
@@ -186,7 +214,7 @@ export const DataGridToolbar = ({
         </ColumnsPanelTrigger>
       </Tooltip>
     )}
-    {showFilter && (
+    {open && showFilter && (
       <Tooltip title="Filters">
         <FilterPanelTrigger
           render={
@@ -200,7 +228,7 @@ export const DataGridToolbar = ({
         </FilterPanelTrigger>
       </Tooltip>
     )}
-    {showExport && (
+    {open && showExport && (
       <Tooltip title="Export CSV">
         <ExportCsv
           render={
@@ -214,10 +242,14 @@ export const DataGridToolbar = ({
         </ExportCsv>
       </Tooltip>
     )}
-    {children}
-    {showQuickFilter && (
+    {open && children}
+    {open && showQuickFilter && (
       <Box
-        sx={{ flexBasis: { xs: "100%", sm: "auto" }, order: { xs: 1, sm: 0 } }}
+        sx={{
+          flexBasis: { xs: "100%", sm: "auto" },
+          order: { xs: 1, sm: 0 },
+          minWidth: 0,
+        }}
       >
         <QuickFilter data-testid={quickFilterTestId}>
           <QuickFilterControl
@@ -244,7 +276,6 @@ export const DataGridToolbar = ({
         </QuickFilter>
       </Box>
     )}
-    {trailing}
     {onClose && (
       <Tooltip title="Close">
         <ToolbarButton

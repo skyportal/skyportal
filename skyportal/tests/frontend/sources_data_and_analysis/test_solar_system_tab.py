@@ -16,7 +16,9 @@ def test_solar_system_tab_does_not_crash_the_page(
     page.goto(f"/source/{public_source.id}")
     expect(page.locator(f'//h6[text()="{public_source.id}"]').first).to_be_visible()
 
-    page.locator('//button[normalize-space(text())="Solar System"]').first.click()
+    page.locator("#photometry-container").get_by_role(
+        "tab", name="Solar System"
+    ).click()
 
     # The tab draws its own plot, so the main plot builds no traces for it; a
     # null trace list used to take the page down through the error boundary.

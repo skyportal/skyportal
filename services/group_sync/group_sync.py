@@ -1,5 +1,6 @@
 """Group sync service: delivers queued records to the paired peer."""
 
+import json
 import sys
 import time
 import traceback
@@ -8,6 +9,7 @@ from datetime import timedelta
 from threading import Thread
 
 import numpy as np
+import sncosmo
 import sqlalchemy as sa
 from skyportal_py_models.peer_instances import normalize_peer_url
 from sqlalchemy.exc import IntegrityError
@@ -16,11 +18,15 @@ from baselayer.app.env import load_env
 from baselayer.app.models import init_db, session_context_id
 from baselayer.log import make_log
 from skyportal.models import (
+    PHOT_SYS,
+    PHOT_ZP,
     Comment,
     DBSession,
     GroupSyncLink,
     Obj,
     PeerInstance,
+    Photometry,
+    PhotometrySyncCopy,
     Source,
     Spectrum,
     SpectrumObserver,
@@ -47,6 +53,9 @@ POLL_INTERVAL_SECONDS = 1.0
 # Capped back-off; first retry is quick, last is long enough to tolerate a dead peer.
 BACKOFF_SECONDS = (5, 15, 60, 300, 900)
 
+# Peers allow a few requests per second: points of one light curve share these lookups.
+_partner_instrument_ids = {}
+
 
 def _backoff_for(attempts):
     return BACKOFF_SECONDS[min(attempts, len(BACKOFF_SECONDS) - 1)]
@@ -63,7 +72,11 @@ def _claim_due_row(session):
                 SyncQueue.next_attempt_at <= utcnow_naive(),
             ),
         )
-        .order_by(SyncQueue.id.asc())
+        .order_by(
+            SyncQueue.kind == "photometry",
+            SyncQueue.next_attempt_at.asc().nulls_first(),
+            SyncQueue.id.asc(),
+        )
         .with_for_update(skip_locked=True)
         .limit(1)
     )
@@ -305,8 +318,174 @@ def _deliver_spectrum(session, row):
     _delete_row(session, row.id)
 
 
+def _build_photometry_payload(
+    photometry,
+    partner_instrument_id,
+    partner_group_id,
+    sender_url,
+):
+    """Build a single-point POST /api/photometry payload in standardized AB flux space."""
+    flux = (
+        None
+        if photometry.flux is None or not np.isfinite(photometry.flux)
+        else float(photometry.flux)
+    )
+    body = {
+        "obj_id": photometry.obj_id,
+        "instrument_id": partner_instrument_id,
+        "mjd": float(photometry.mjd),
+        "filter": photometry.filter,
+        "flux": flux,
+        "fluxerr": float(photometry.fluxerr),
+        "zp": PHOT_ZP,
+        "magsys": PHOT_SYS,
+        "group_ids": [partner_group_id],
+        "sync_marker": build_sync_marker(
+            sender_url,
+            photometry.owner.username,
+            "photometry",
+            int(photometry.id),
+        ),
+    }
+
+    if photometry.origin is not None:
+        body["origin"] = photometry.origin
+
+    for field in ("ra", "dec", "ra_unc", "dec_unc"):
+        val = getattr(photometry, field, None)
+        if val is not None and np.isfinite(val):
+            body[field] = float(val)
+
+    if (
+        photometry.ref_flux is not None
+        and np.isfinite(photometry.ref_flux)
+        and photometry.ref_fluxerr is not None
+        and np.isfinite(photometry.ref_fluxerr)
+    ):
+        body["ref_flux"] = float(photometry.ref_flux)
+        body["ref_fluxerr"] = float(photometry.ref_fluxerr)
+        body["ref_zp"] = PHOT_ZP
+
+    orig = photometry.original_user_data
+    if isinstance(orig, dict) and orig.get("limiting_mag") is not None:
+        try:
+            lim = float(orig["limiting_mag"])
+        except (TypeError, ValueError):
+            lim = None
+        if lim is not None and np.isfinite(lim):
+            orig_magsys = orig.get("magsys") or PHOT_SYS
+            if orig_magsys != PHOT_SYS:
+                try:
+                    ms_out = sncosmo.get_magsystem(PHOT_SYS)
+                    ms_in = sncosmo.get_magsystem(orig_magsys)
+                    lim = lim + 2.5 * float(
+                        np.log10(
+                            ms_out.zpbandflux(photometry.filter)
+                            / ms_in.zpbandflux(photometry.filter)
+                        )
+                    )
+                except Exception:
+                    lim = None
+            if lim is not None and np.isfinite(lim):
+                body["limiting_mag"] = lim
+
+    altdata = photometry.altdata
+    if isinstance(altdata, str):
+        try:
+            altdata = json.loads(altdata)
+        except json.JSONDecodeError:
+            altdata = None
+    if isinstance(altdata, dict) and altdata:
+        # Wrap in a 1-element list so standardize_photometry_data keeps
+        # list-valued altdata keys intact instead of broadcasting them.
+        body["altdata"] = [altdata]
+
+    return body
+
+
+def _deliver_photometry(session, row):
+    photometry = session.scalar(
+        sa.select(Photometry).where(Photometry.id == row.local_id)
+    )
+    if photometry is None:
+        log(f"Photometry {row.local_id} gone; dropping sync_queue row {row.id}")
+        _delete_row(session, row.id)
+        return
+
+    # Defense in depth: copies travel one hop only and stream-restricted points stay local.
+    if (
+        session.scalar(
+            sa.select(PhotometrySyncCopy.id).where(
+                PhotometrySyncCopy.photometry_id == photometry.id
+            )
+        )
+        is not None
+    ):
+        log(
+            f"Photometry {photometry.id} is a sync copy; dropping sync_queue row {row.id}"
+        )
+        _delete_row(session, row.id)
+        return
+    if photometry.streams:
+        log(
+            f"Photometry {photometry.id} is stream-restricted; "
+            f"dropping sync_queue row {row.id}"
+        )
+        _delete_row(session, row.id)
+        return
+
+    target = _active_link(session, row)
+    if target is None:
+        return
+    link, peer = target
+
+    # A group can be given photometry of a source that only other groups saved.
+    source_row = session.scalar(
+        sa.select(Source)
+        .where(Source.obj_id == photometry.obj_id, Source.active.is_(True))
+        .order_by((Source.group_id == link.group_id).desc(), Source.id)
+        .limit(1)
+    )
+    if source_row is None:
+        log(
+            f"Obj {photometry.obj_id} not saved in any group; "
+            f"dropping sync_queue row {row.id}"
+        )
+        _delete_row(session, row.id)
+        return
+
+    instrument_name = photometry.instrument.name
+    light_curve = (link.id, photometry.obj_id, instrument_name)
+    partner_instrument_id = _partner_instrument_ids.pop(light_curve, None)
+    if partner_instrument_id is None:
+        instruments = peer_get(
+            peer, "/api/instrument", {"name": instrument_name}, token=link.bot_token
+        )
+        if not instruments:
+            raise RuntimeError(
+                f"{peer.url} has no instrument named {instrument_name!r}."
+            )
+        partner_instrument_id = instruments[0]["id"]
+
+        if not _save_source_on_partner(
+            session, row, link, peer, source_row, photometry.owner
+        ):
+            return
+
+    body = _build_photometry_payload(
+        photometry,
+        partner_instrument_id=partner_instrument_id,
+        partner_group_id=link.partner_group_id,
+        sender_url=_this_instance_url(),
+    )
+    peer_post(peer, "/api/photometry", body, token=link.bot_token)
+    _partner_instrument_ids[light_curve] = partner_instrument_id
+    _delete_row(session, row.id)
+
+
 DELIVERERS = {
     "comment": _deliver_comment,
+    "photometry": _deliver_photometry,
     "spectrum": _deliver_spectrum,
 }
 
@@ -321,6 +500,7 @@ def process_sync_queue():
                 )
                 row = _claim_due_row(session)
                 if row is None:
+                    _partner_instrument_ids.clear()
                     time.sleep(POLL_INTERVAL_SECONDS)
                     continue
 

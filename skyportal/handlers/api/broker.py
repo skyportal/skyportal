@@ -2,8 +2,10 @@ import copy
 import datetime
 from typing import Annotated, Any
 
+import arrow
 import requests
 import sqlalchemy as sa
+from astropy.time import Time
 from pydantic import Field
 from skyportal_py_models.brokers import (
     _FILTER_MODULE_ELEMENTS,
@@ -27,7 +29,7 @@ from skyportal_py_models.brokers import (
     BrokerPostBody,
     BrokerSaveBody,
 )
-from sqlalchemy.orm import joinedload
+from sqlalchemy.orm import joinedload, undefer
 from sqlalchemy.orm.attributes import flag_modified
 from tornado.ioloop import IOLoop
 
@@ -44,8 +46,10 @@ from ...models import (
     Broker,
     BrokerCredential,
     Filter,
+    GcnEvent,
     GroupUser,
     Instrument,
+    Localization,
     Obj,
     Photometry,
     Stream,
@@ -53,6 +57,7 @@ from ...models import (
 from ...utils.broker_backfill import enqueue_backfill
 from ...utils.calculations import separation_arcsec
 from ...utils.gcn_crossmatch import (
+    _event_graceid,
     crossmatch_enabled,
     requeue_crossmatch_for_filter,
 )
@@ -533,6 +538,56 @@ def query_broker_alerts(broker, session, accessor, user_id, params):
     )
 
 
+def query_broker_skymap(broker, session, accessor, user_id, params):
+    params = dict(params)
+    raw_dateobs = params.pop("dateobs")
+    localization_name = params.pop("localization_name", None)
+    raw_level = params.pop("credible_level", None)
+
+    dateobs = arrow.get(raw_dateobs).naive
+    event = session.scalar(GcnEvent.select(accessor).where(GcnEvent.dateobs == dateobs))
+    if event is None:
+        raise ValueError(f"No GCN event for dateobs {raw_dateobs}.")
+
+    loc_stmt = Localization.select(
+        accessor,
+        options=[
+            undefer(Localization.uniq),
+            undefer(Localization.probdensity),
+            undefer(Localization.distmu),
+            undefer(Localization.distsigma),
+            undefer(Localization.distnorm),
+        ],
+    ).where(Localization.dateobs == dateobs)
+    if localization_name:
+        loc_stmt = loc_stmt.where(Localization.localization_name == localization_name)
+    localization = session.scalar(loc_stmt.order_by(Localization.created_at.desc()))
+    if localization is None:
+        raise ValueError(f"No localization for GCN event {raw_dateobs}.")
+
+    if raw_level is None:
+        credible_level = 0.9
+    else:
+        credible_level = float(raw_level)
+        if credible_level > 1.0:
+            credible_level /= 100.0
+
+    event_jd = float(Time(event.dateobs).jd)
+    params.setdefault("jd_start", min(event_jd, params.get("jd_end", event_jd)) - 1.0)
+    params.setdefault("jd_end", max(event_jd, params["jd_start"]) + 6.0)
+    return broker.broker_class.query_skymap(
+        broker,
+        session,
+        localization,
+        **params,
+        credible_level=credible_level,
+        event_jd=event_jd,
+        graceid=_event_graceid(event),
+        permissions=alert_permissions(accessor, session),
+        **own_upstream_token(session, broker, user_id),
+    )
+
+
 class BrokerAlertsHandler(BaseHandler):
     @auth_or_token
     async def get(self, broker_id: int, *, query: BrokerAlertsGetQuery = None):
@@ -540,9 +595,9 @@ class BrokerAlertsHandler(BaseHandler):
         ---
         summary: Query broker alerts
         description: Search a broker's alerts by objectId, candid, solar system
-          object designation or ra/dec/radius. Records come back as the
-          broker's provider returns them, and jd_start/jd_end apply only where
-          the provider supports them.
+          object designation, ra/dec/radius, or GCN event skymap (dateobs).
+          Records come back as the broker's provider returns them, and
+          jd_start/jd_end apply only where the provider supports them.
         tags:
           - brokers
         responses:
@@ -557,31 +612,35 @@ class BrokerAlertsHandler(BaseHandler):
         """
         query = self.parse_query(BrokerAlertsGetQuery)
         params: dict[str, Any] = query.model_dump(exclude_none=True)
+        is_skymap = "dateobs" in params
 
         with self.Session() as session:
+            if is_skymap:
+                # A skymap search can outlast pgbouncer's idle_transaction_timeout.
+                session.connection(execution_options={"isolation_level": "AUTOCOMMIT"})
             broker = _get_broker(self, session, broker_id)
             if broker is None:
                 return self.error(f"No broker with id {broker_id}")
             if not broker.active:
                 return self.error(f"Broker {broker.name} is not active")
 
-            if not broker.broker_class.implements()["query_alerts"]:
+            required_cap = "query_skymap" if is_skymap else "query_alerts"
+            if not broker.broker_class.implements().get(required_cap):
                 return self.error(
-                    f"Broker {broker.name} does not support 'query_alerts'."
+                    f"Broker {broker.name} does not support '{required_cap}'."
                 )
 
             accessor = self.current_user
             user_id = self.associated_user_object.id
+            runner = query_broker_skymap if is_skymap else query_broker_alerts
             try:
                 data = await IOLoop.current().run_in_executor(
                     None,
-                    lambda: query_broker_alerts(
-                        broker, session, accessor, user_id, params
-                    ),
+                    lambda: runner(broker, session, accessor, user_id, params),
                 )
-            except NotImplementedError:
+            except NotImplementedError as e:
                 return self.error(
-                    f"Broker {broker.name} does not support 'query_alerts'."
+                    str(e) or f"Broker {broker.name} does not support '{required_cap}'."
                 )
             except Exception as e:
                 return self.error(f"Error querying broker {broker.name}: {e}")

@@ -492,15 +492,17 @@ def test_partial_unique_rejects_flip_when_newer_pending_exists(
         _cleanup(peer_id, bot_id)
 
 
-def _two_links_same_peer(super_admin_token, peer_id, s1, s2, p1, p2):
+def _two_links_same_peer(
+    super_admin_token, peer_id, s1, s2, p1, p2, data_types=("comments",)
+):
     # Both links before the rewrite: the propose handler calls the peer's URL
     # over HTTP, so the sentinel (unresolvable) must only land after the second
     # accept. One peer, two links, URL rewrite once.
     out1, _, bot1 = _propose_and_accept(
-        super_admin_token, peer_id, s1, p1, data_types=["comments"]
+        super_admin_token, peer_id, s1, p1, data_types=list(data_types)
     )
     out2, _, bot2 = _propose_and_accept(
-        super_admin_token, peer_id, s2, p2, data_types=["comments"]
+        super_admin_token, peer_id, s2, p2, data_types=list(data_types)
     )
     models.DBSession().execute(
         sa.update(models.PeerInstance)
@@ -921,3 +923,399 @@ def test_received_spectrum_is_stored_once_and_read_only(
         assert data["data"]["sync_marker"] is None
     finally:
         _cleanup(peer_id, bot_id)
+
+
+def test_photometry_is_queued_and_sent_with_the_partner_instrument(
+    super_admin_token,
+    super_admin_user,
+    public_source,
+    public_group,
+    public_group2,
+    ztf_camera,
+    monkeypatch,
+):
+    """New photometry from POST and PUT queues and delivers with partner instrument."""
+    peer_id = _plug_self(super_admin_token)
+    outgoing_id, _, bot_id = _propose_and_accept(
+        super_admin_token,
+        peer_id,
+        public_group.id,
+        public_group2.id,
+        data_types=["photometry"],
+    )
+    from services.group_sync import group_sync
+
+    init_db(**cfg["database"])
+    created_ids = []
+
+    try:
+        # 1. Detection via POST with altdata (including a list-valued key) and limiting_mag
+        status, data = api(
+            "POST",
+            "photometry",
+            data={
+                "obj_id": str(public_source.id),
+                "mjd": 59201.5,
+                "instrument_id": ztf_camera.id,
+                "mag": 19.2,
+                "magerr": 0.08,
+                "limiting_mag": 20.8,
+                "magsys": "ab",
+                "filter": "ztfg",
+                "origin": "sedm_pipe",
+                "altdata": [{"flags": [1, 2], "note": "ok"}],
+                "group_ids": [public_group.id],
+            },
+            token=super_admin_token,
+        )
+        assert status == 200, data
+        det_id = data["data"]["ids"][0]
+        created_ids.append(det_id)
+
+        # 2. Upper limit via PUT (also used by the UI upload form)
+        status, data = api(
+            "PUT",
+            "photometry",
+            data={
+                "obj_id": str(public_source.id),
+                "mjd": 59202.5,
+                "instrument_id": ztf_camera.id,
+                "mag": None,
+                "magerr": None,
+                "limiting_mag": 21.1,
+                "magsys": "ab",
+                "filter": "ztfr",
+                "group_ids": [public_group.id],
+            },
+            token=super_admin_token,
+        )
+        assert status == 200, data
+        ul_id = data["data"]["ids"][0]
+        created_ids.append(ul_id)
+
+        rows = _queue_rows_for_link(outgoing_id)
+        assert sorted((r.kind, r.local_id) for r in rows) == sorted(
+            [("photometry", det_id), ("photometry", ul_id)]
+        )
+
+        posts = []
+        monkeypatch.setattr(
+            group_sync,
+            "peer_get",
+            lambda peer, path, params, token: (
+                [{"id": 404}] if params == {"name": ztf_camera.name} else []
+            ),
+        )
+        monkeypatch.setattr(
+            group_sync,
+            "peer_post",
+            lambda peer, path, body, token: posts.append((path, body)) or {},
+        )
+        for row in rows:
+            group_sync._deliver_photometry(models.DBSession(), row)
+
+        source_posts = [body for path, body in posts if path == "/api/sources"]
+        phot_posts = [body for path, body in posts if path == "/api/photometry"]
+        assert [p["group_ids"] for p in source_posts] == [[public_group2.id]]
+        assert len(phot_posts) == 2
+
+        by_mjd = {p["mjd"]: p for p in phot_posts}
+        det_body = by_mjd[59201.5]
+        assert det_body["instrument_id"] == 404
+        assert det_body["group_ids"] == [public_group2.id]
+        assert det_body["filter"] == "ztfg"
+        assert det_body["zp"] == models.PHOT_ZP
+        assert det_body["magsys"] == models.PHOT_SYS
+        assert det_body["flux"] > 0
+        assert det_body["fluxerr"] > 0
+        assert det_body["limiting_mag"] == 20.8
+        assert det_body["origin"] == "sedm_pipe"
+        assert det_body["altdata"] == [{"flags": [1, 2], "note": "ok"}]
+        assert det_body["sync_marker"].endswith(
+            f"|{super_admin_user.username}|photometry|{det_id}"
+        )
+
+        ul_body = by_mjd[59202.5]
+        assert ul_body["instrument_id"] == 404
+        assert ul_body["filter"] == "ztfr"
+        assert "flux" in ul_body and ul_body["flux"] is None
+        assert ul_body["fluxerr"] > 0
+        assert ul_body["limiting_mag"] == 21.1
+        assert ul_body["sync_marker"].endswith(
+            f"|{super_admin_user.username}|photometry|{ul_id}"
+        )
+
+        assert _queue_rows_for_link(outgoing_id) == []
+    finally:
+        if created_ids:
+            models.DBSession().execute(
+                sa.delete(models.Photometry).where(
+                    models.Photometry.id.in_(created_ids)
+                )
+            )
+            models.DBSession().commit()
+        _cleanup(peer_id, bot_id)
+
+
+def test_photometry_stream_restricted_and_copy_do_not_enqueue(
+    super_admin_token,
+    public_source,
+    public_group,
+    public_group2,
+    public_stream,
+    ztf_camera,
+):
+    """Stream-restricted photometry and received copies never enqueue."""
+    peer_id = _plug_self(super_admin_token)
+    outgoing_first, _, bot_id = _propose_and_accept(
+        super_admin_token,
+        peer_id,
+        public_group.id,
+        public_group2.id,
+        data_types=["photometry"],
+    )
+    second_partner = GroupFactory(streams=[public_stream])
+    outgoing_second, _, bot_id2 = _propose_and_accept(
+        super_admin_token,
+        peer_id,
+        public_group2.id,
+        second_partner.id,
+        data_types=["photometry"],
+    )
+    models.DBSession().execute(
+        sa.update(models.PeerInstance)
+        .where(models.PeerInstance.id == peer_id)
+        .values(url=_SENTINEL_PEER_URL)
+    )
+    models.DBSession().commit()
+    created_ids = []
+
+    try:
+        # Stream-restricted point in public_group must not enqueue on outgoing_first.
+        status, data = api(
+            "POST",
+            "photometry",
+            data={
+                "obj_id": str(public_source.id),
+                "mjd": 59210.5,
+                "instrument_id": ztf_camera.id,
+                "flux": 4.0,
+                "fluxerr": 0.2,
+                "zp": 25.0,
+                "magsys": "ab",
+                "filter": "ztfg",
+                "group_ids": [public_group.id],
+                "stream_ids": [public_stream.id],
+            },
+            token=super_admin_token,
+        )
+        assert status == 200, data
+        created_ids.extend(data["data"]["ids"])
+        assert _queue_rows_for_link(outgoing_first) == []
+
+        # Received sync copy landing in public_group2 must not re-enqueue on outgoing_second.
+        bot_token = _bot_token(bot_id, acls=("Upload data",))
+        marker = _marker_for_bot(bot_id, "photometry", 515151)
+        status, data = api(
+            "POST",
+            "photometry",
+            data={
+                "obj_id": str(public_source.id),
+                "mjd": 59211.5,
+                "instrument_id": ztf_camera.id,
+                "flux": 5.0,
+                "fluxerr": 0.2,
+                "zp": 25.0,
+                "magsys": "ab",
+                "filter": "ztfg",
+                "group_ids": [public_group2.id],
+                "sync_marker": marker,
+            },
+            token=bot_token,
+        )
+        assert status == 200, data
+        created_ids.extend(data["data"]["ids"])
+        assert _queue_rows_for_link(outgoing_second) == []
+    finally:
+        if created_ids:
+            models.DBSession().execute(
+                sa.delete(models.Photometry).where(
+                    models.Photometry.id.in_(created_ids)
+                )
+            )
+            models.DBSession().commit()
+        _cleanup(peer_id, bot_id2)
+        _cleanup(peer_id, bot_id)
+        GroupFactory.teardown(second_partner.id)
+
+
+def test_received_photometry_two_links_same_peer_and_local_collision(
+    super_admin_token,
+    public_source,
+    public_source_group2,
+    public_group,
+    public_group2,
+    public_stream,
+    ztf_camera,
+):
+    """Two links share one copy; bad group_ids/obj_id fail; local duplicates stay local."""
+    peer_id = _plug_self(super_admin_token)
+    partner_a = GroupFactory(streams=[public_stream])
+    partner_b = GroupFactory(streams=[public_stream])
+    _, _, bot1, bot2 = _two_links_same_peer(
+        super_admin_token,
+        peer_id,
+        public_group.id,
+        public_group2.id,
+        partner_a.id,
+        partner_b.id,
+        data_types=("photometry",),
+    )
+    tok1 = _bot_token(bot1, acls=("Upload data",))
+    tok2 = _bot_token(bot2, acls=("Upload data",))
+    marker = _marker_for_bot(bot1, "photometry", 626262)
+    created_ids = []
+
+    try:
+        # A photometry-only link can also bring its source along via /api/sources.
+        source_marker = _marker_for_bot(bot1, "source", 626261)
+        status, data = api(
+            "POST",
+            "sources",
+            data={
+                "id": str(public_source.id),
+                "ra": public_source.ra,
+                "dec": public_source.dec,
+                "group_ids": [partner_a.id],
+                "sync_marker": source_marker,
+            },
+            token=tok1,
+        )
+        assert status == 200, data
+
+        # Wrong group_ids on a marked POST is refused.
+        status, data = api(
+            "POST",
+            "photometry",
+            data={
+                "obj_id": str(public_source.id),
+                "mjd": 59220.5,
+                "instrument_id": ztf_camera.id,
+                "flux": 3.0,
+                "fluxerr": 0.1,
+                "zp": 25.0,
+                "magsys": "ab",
+                "filter": "ztfg",
+                "group_ids": [partner_b.id],
+                "sync_marker": marker,
+            },
+            token=tok1,
+        )
+        assert status == 400
+        assert "bot's link group" in data["message"]
+
+        # First link delivers into partner_a.
+        base_payload = {
+            "obj_id": str(public_source.id),
+            "mjd": 59220.5,
+            "instrument_id": ztf_camera.id,
+            "flux": 3.0,
+            "fluxerr": 0.1,
+            "zp": 25.0,
+            "magsys": "ab",
+            "filter": "ztfg",
+            "group_ids": [partner_a.id],
+            "sync_marker": marker,
+        }
+        status, data = api("POST", "photometry", data=base_payload, token=tok1)
+        assert status == 200, data
+        copy_id = data["data"]["ids"][0]
+        created_ids.append(copy_id)
+
+        # Second link on same peer delivers same marker into partner_b → same copy, both groups.
+        status, data = api(
+            "POST",
+            "photometry",
+            data={**base_payload, "group_ids": [partner_b.id]},
+            token=tok2,
+        )
+        assert status == 200, data
+        assert data["data"]["ids"] == [copy_id]
+
+        models.DBSession().expire_all()
+        phot = models.DBSession().get(models.Photometry, copy_id)
+        assert {g.id for g in phot.groups} == {partner_a.id, partner_b.id}
+
+        # Re-posting the same marker for a different obj_id is refused.
+        status, data = api(
+            "POST",
+            "photometry",
+            data={**base_payload, "obj_id": str(public_source_group2.id)},
+            token=tok1,
+        )
+        assert status == 400
+        assert "sync_marker matches a photometry point of" in data["message"]
+
+        # Pre-existing local photometry colliding on dedup key: delivery shares
+        # it with partner_a without turning the local point into a read-only copy.
+        local_payload = {
+            "obj_id": str(public_source.id),
+            "mjd": 59221.5,
+            "instrument_id": ztf_camera.id,
+            "flux": 6.5,
+            "fluxerr": 0.15,
+            "zp": 23.9,
+            "magsys": "ab",
+            "filter": "ztfg",
+            "group_ids": [public_group.id],
+        }
+        status, data = api(
+            "POST", "photometry", data=local_payload, token=super_admin_token
+        )
+        assert status == 200, data
+        local_id = data["data"]["ids"][0]
+        created_ids.append(local_id)
+
+        collision_marker = _marker_for_bot(bot1, "photometry", 626263)
+        status, data = api(
+            "POST",
+            "photometry",
+            data={
+                **local_payload,
+                "group_ids": [partner_a.id],
+                "sync_marker": collision_marker,
+            },
+            token=tok1,
+        )
+        assert status == 200, data
+        assert data["data"]["ids"] == [local_id]
+
+        models.DBSession().expire_all()
+        local_phot = models.DBSession().get(models.Photometry, local_id)
+        assert partner_a.id in {g.id for g in local_phot.groups}
+        assert (
+            models.DBSession().scalar(
+                sa.select(models.PhotometrySyncCopy).where(
+                    models.PhotometrySyncCopy.photometry_id == local_id
+                )
+            )
+            is None
+        )
+    finally:
+        models.DBSession().execute(
+            sa.delete(models.Source).where(
+                models.Source.obj_id == str(public_source.id),
+                models.Source.group_id.in_([partner_a.id, partner_b.id]),
+            )
+        )
+        if created_ids:
+            models.DBSession().execute(
+                sa.delete(models.Photometry).where(
+                    models.Photometry.id.in_(created_ids)
+                )
+            )
+        models.DBSession().commit()
+        _cleanup(peer_id, bot1)
+        _cleanup(peer_id, bot2)
+        GroupFactory.teardown(partner_a.id)
+        GroupFactory.teardown(partner_b.id)
