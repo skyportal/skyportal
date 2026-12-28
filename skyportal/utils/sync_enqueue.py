@@ -92,6 +92,16 @@ async def enqueue_sync_many(
     return queued
 
 
+async def enqueue_deleted_comments(session, obj_id: str, comment_ids) -> int:
+    # A group that unsaved the source since may still have sent the comment.
+    group_ids = (
+        await session.scalars(sa.select(Source.group_id).where(Source.obj_id == obj_id))
+    ).all()
+    return await enqueue_sync_many(
+        session, "comment", comment_ids, group_ids, action="deleted"
+    )
+
+
 async def enqueue_sync(
     session,
     kind: str,

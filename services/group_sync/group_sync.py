@@ -38,7 +38,7 @@ from skyportal.models import (
 from skyportal.models.sync_copy import build_sync_marker
 from skyportal.utils.app import get_app_base_url
 from skyportal.utils.naive_datetime import utcnow_naive
-from skyportal.utils.peer_client import peer_get, peer_post
+from skyportal.utils.peer_client import peer_delete, peer_get, peer_post
 from skyportal.utils.services import check_loaded
 
 env, cfg = load_env()
@@ -169,17 +169,26 @@ def _save_source_on_partner(session, row, link, peer, source_row, author):
     return True
 
 
-def _deliver_comment(session, row):
-    comment = session.scalar(sa.select(Comment).where(Comment.id == row.local_id))
-    if comment is None:
-        log(f"Comment {row.local_id} gone; dropping sync_queue row {row.id}")
-        _delete_row(session, row.id)
-        return
+def _remove_copy(session, row, link, peer):
+    peer_delete(
+        peer, f"/api/sync_links/copies/{row.kind}/{row.local_id}", token=link.bot_token
+    )
+    _delete_row(session, row.id)
 
+
+def _deliver_comment(session, row):
     target = _active_link(session, row)
     if target is None:
         return
     link, peer = target
+
+    comment = session.scalar(sa.select(Comment).where(Comment.id == row.local_id))
+    if comment is None or not any(
+        group.id == link.group_id or group.name == cfg["misc.public_group_name"]
+        for group in comment.groups
+    ):
+        _remove_copy(session, row, link, peer)
+        return
 
     author = session.scalar(sa.select(User).where(User.id == comment.author_id))
     if author is None:
@@ -229,16 +238,15 @@ def _deliver_comment(session, row):
 
 
 def _deliver_spectrum(session, row):
-    spectrum = session.scalar(sa.select(Spectrum).where(Spectrum.id == row.local_id))
-    if spectrum is None:
-        log(f"Spectrum {row.local_id} gone; dropping sync_queue row {row.id}")
-        _delete_row(session, row.id)
-        return
-
     target = _active_link(session, row)
     if target is None:
         return
     link, peer = target
+
+    spectrum = session.scalar(sa.select(Spectrum).where(Spectrum.id == row.local_id))
+    if spectrum is None or link.group_id not in [g.id for g in spectrum.groups]:
+        _remove_copy(session, row, link, peer)
+        return
 
     # A group can be given a spectrum of a source that only other groups saved.
     source_row = session.scalar(

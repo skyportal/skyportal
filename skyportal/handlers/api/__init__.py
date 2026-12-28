@@ -192,6 +192,7 @@ from .group_sync_link import (
     GroupSyncLinkAcceptHandler,
     GroupSyncLinkHandler,
     GroupSyncLinkRejectHandler,
+    SyncCopyHandler,
     SyncLinkAcceptedHandler,
     SyncLinkProposeHandler,
     SyncLinkRejectedHandler,
@@ -328,6 +329,11 @@ from .source import (
 )
 from .source_exists import SourceExistsHandler
 from .source_groups import SourceGroupsHandler
+from .source_highlight import (
+    SourceHighlightHandler,
+    SourcePredictionHandler,
+    SourceReactionHandler,
+)
 from .source_interest import SourceInterestHandler, SourceInterestListHandler
 from .source_labels import SourceLabelsHandler
 from .source_position_search import SourcePositionSearchHandler

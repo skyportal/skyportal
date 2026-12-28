@@ -110,6 +110,14 @@ def assert_marker_scoped_to_link(marker: str, bot_link: GroupSyncLink) -> None:
         )
 
 
+def is_copy_of(table, sender_url: str, kind: str, local_id: int):
+    """Match on the sender's record alone: its author may have been renamed since."""
+    return sa.and_(
+        table.sync_marker.startswith(f"{sender_url}|", autoescape=True),
+        table.sync_marker.endswith(f"|{kind}|{local_id}", autoescape=True),
+    )
+
+
 def reject_edit_on_copy(
     marker: str | None,
     action: str = "edit",

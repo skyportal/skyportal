@@ -1,0 +1,8 @@
+{% if tns_astronotes.enabled %}
+[program:tns_astronotes]
+command=/usr/bin/env python services/tns_astronotes/tns_astronotes.py %(ENV_FLAGS)s
+environment=PYTHONPATH=".",PYTHONUNBUFFERED="1"
+stdout_logfile=log/tns_astronotes.log
+redirect_stderr=true
+startsecs=0
+{% endif %}
