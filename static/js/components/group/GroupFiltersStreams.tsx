@@ -102,13 +102,12 @@ const GroupFiltersStreams = ({
         flexDirection: "column",
         gap: 1.5,
         p: 1.5,
-        maxWidth: 800,
       }}
     >
-      <Box sx={{ display: "flex", alignItems: "center", minHeight: 40 }}>
-        <Typography variant="h6" sx={{ flex: 1 }}>
-          Streams and filters
-        </Typography>
+      <Box
+        sx={{ display: "flex", alignItems: "center", gap: 2, minHeight: 40 }}
+      >
+        <Typography variant="h6">Streams and filters</Typography>
         {canEdit && (
           <Button
             primary
@@ -127,155 +126,173 @@ const GroupFiltersStreams = ({
           No streams yet.
         </Typography>
       )}
-      {group.streams?.map((stream: any) => {
-        const filters = (group.filters ?? [])
-          .filter((filter: any) => filter.stream_id === stream.id)
-          .sort((a: any, b: any) => a.name.localeCompare(b.name));
-        return (
-          <Paper key={stream.id} variant="outlined">
-            <Box
-              sx={{
-                display: "flex",
-                alignItems: "center",
-                gap: 1.5,
-                minHeight: 48,
-                pl: 2,
-                pr: 1,
-              }}
-            >
+      <Box
+        sx={{
+          display: "grid",
+          gridTemplateColumns:
+            "repeat(auto-fill, minmax(min(100%, 380px), 1fr))",
+          alignItems: "start",
+          gap: 1.5,
+        }}
+      >
+        {group.streams?.map((stream: any) => {
+          const filters = (group.filters ?? [])
+            .filter((filter: any) => filter.stream_id === stream.id)
+            .sort((a: any, b: any) => a.name.localeCompare(b.name));
+          return (
+            <Paper key={stream.id} variant="outlined">
               <Box
-                sx={{
-                  flex: 1,
-                  display: "flex",
-                  flexWrap: "wrap",
-                  alignItems: "baseline",
-                  columnGap: 1.5,
-                  py: 0.5,
-                }}
-              >
-                <Typography sx={{ fontWeight: "bold" }}>
-                  {stream.name}
-                </Typography>
-                {!filters.length && (
-                  <Typography variant="body2" sx={{ color: "text.secondary" }}>
-                    No filters
-                  </Typography>
-                )}
-              </Box>
-              {canEdit && (
-                <Button
-                  size="small"
-                  onClick={() => setFilterStreamId(stream.id)}
-                  sx={{ flexShrink: 0 }}
-                >
-                  Add filter
-                </Button>
-              )}
-            </Box>
-            {filters.map((filter: any) => (
-              <Box
-                key={filter.id}
                 sx={{
                   display: "flex",
                   alignItems: "center",
-                  gap: 0.5,
-                  minHeight: 44,
+                  gap: 1.5,
+                  minHeight: 48,
                   pl: 2,
                   pr: 1,
-                  borderTop: 1,
-                  borderColor: "divider",
-                  "&:hover": { bgcolor: "action.hover" },
                 }}
               >
-                {editingFilterId === filter.id ? (
-                  <>
-                    <TextField
-                      value={editNameInput}
-                      onChange={(e) => setEditNameInput(e.target.value)}
-                      variant="standard"
-                      slotProps={{
-                        htmlInput: { "data-testid": "filter-name-input" },
-                      }}
-                      onKeyDown={(e) => {
-                        if (e.key === "Enter") handleSaveRename();
-                        if (e.key === "Escape") setEditingFilterId(null);
-                      }}
-                      autoFocus
-                      sx={{ flex: 1, mr: 1 }}
-                    />
-                    <Tooltip title="Save">
-                      <IconButton
-                        size="small"
-                        onClick={handleSaveRename}
-                        aria-label="save filter name"
-                        data-testid="save-filter-name-button"
-                      >
-                        <CheckIcon fontSize="small" />
-                      </IconButton>
-                    </Tooltip>
-                    <Tooltip title="Cancel">
-                      <IconButton
-                        size="small"
-                        onClick={() => setEditingFilterId(null)}
-                        aria-label="cancel filter rename"
-                      >
-                        <CloseIcon fontSize="small" />
-                      </IconButton>
-                    </Tooltip>
-                  </>
-                ) : (
-                  <>
-                    <Box
-                      component={Link}
-                      to={`/filter/${filter.id}`}
-                      sx={[
-                        nameLinkSx,
-                        {
-                          flex: 1,
-                          minWidth: 0,
-                          py: 1,
-                          fontSize: "1rem",
-                          fontWeight: 400,
-                          overflowWrap: "anywhere",
-                        },
-                      ]}
-                    >
-                      {filter.name}
-                    </Box>
-                    {canEdit && (
-                      <>
-                        <Tooltip title="Rename">
-                          <IconButton
-                            size="small"
-                            onClick={() => {
-                              setEditingFilterId(filter.id);
-                              setEditNameInput(filter.name);
-                            }}
-                            aria-label="rename filter"
-                            data-testid={`rename-filter-${filter.id}`}
-                          >
-                            <EditIcon fontSize="small" />
-                          </IconButton>
-                        </Tooltip>
-                        <Tooltip title="Delete">
-                          <IconButton
-                            size="small"
-                            color="error"
-                            onClick={() => setFilterToDelete(filter)}
-                            aria-label="delete filter"
-                          >
-                            <DeleteIcon fontSize="small" />
-                          </IconButton>
-                        </Tooltip>
-                      </>
-                    )}
-                  </>
+                <Typography
+                  sx={{
+                    flex: 1,
+                    minWidth: 0,
+                    py: 0.5,
+                    fontWeight: "bold",
+                    overflowWrap: "anywhere",
+                  }}
+                >
+                  {stream.name}
+                </Typography>
+                {canEdit && (
+                  <Button
+                    size="small"
+                    onClick={() => setFilterStreamId(stream.id)}
+                    sx={{ flexShrink: 0 }}
+                  >
+                    Add filter
+                  </Button>
                 )}
               </Box>
-            ))}
-          </Paper>
-        );
-      })}
+              {!filters.length && (
+                <Typography
+                  variant="body2"
+                  sx={{
+                    display: "flex",
+                    alignItems: "center",
+                    minHeight: 44,
+                    px: 2,
+                    borderTop: 1,
+                    borderColor: "divider",
+                    color: "text.secondary",
+                  }}
+                >
+                  No filters
+                </Typography>
+              )}
+              {filters.map((filter: any) => (
+                <Box
+                  key={filter.id}
+                  sx={{
+                    display: "flex",
+                    alignItems: "center",
+                    gap: 0.5,
+                    minHeight: 44,
+                    pl: 2,
+                    pr: 1,
+                    borderTop: 1,
+                    borderColor: "divider",
+                    "&:hover": { bgcolor: "action.hover" },
+                  }}
+                >
+                  {editingFilterId === filter.id ? (
+                    <>
+                      <TextField
+                        value={editNameInput}
+                        onChange={(e) => setEditNameInput(e.target.value)}
+                        variant="standard"
+                        slotProps={{
+                          htmlInput: { "data-testid": "filter-name-input" },
+                        }}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter") handleSaveRename();
+                          if (e.key === "Escape") setEditingFilterId(null);
+                        }}
+                        autoFocus
+                        sx={{ flex: 1, mr: 1 }}
+                      />
+                      <Tooltip title="Save">
+                        <IconButton
+                          size="small"
+                          onClick={handleSaveRename}
+                          aria-label="save filter name"
+                          data-testid="save-filter-name-button"
+                        >
+                          <CheckIcon fontSize="small" />
+                        </IconButton>
+                      </Tooltip>
+                      <Tooltip title="Cancel">
+                        <IconButton
+                          size="small"
+                          onClick={() => setEditingFilterId(null)}
+                          aria-label="cancel filter rename"
+                        >
+                          <CloseIcon fontSize="small" />
+                        </IconButton>
+                      </Tooltip>
+                    </>
+                  ) : (
+                    <>
+                      <Box
+                        component={Link}
+                        to={`/filter/${filter.id}`}
+                        sx={[
+                          nameLinkSx,
+                          {
+                            flex: 1,
+                            minWidth: 0,
+                            py: 1,
+                            fontSize: "1rem",
+                            fontWeight: 400,
+                            overflowWrap: "anywhere",
+                          },
+                        ]}
+                      >
+                        {filter.name}
+                      </Box>
+                      {canEdit && (
+                        <>
+                          <Tooltip title="Rename">
+                            <IconButton
+                              size="small"
+                              onClick={() => {
+                                setEditingFilterId(filter.id);
+                                setEditNameInput(filter.name);
+                              }}
+                              aria-label="rename filter"
+                              data-testid={`rename-filter-${filter.id}`}
+                            >
+                              <EditIcon fontSize="small" />
+                            </IconButton>
+                          </Tooltip>
+                          <Tooltip title="Delete">
+                            <IconButton
+                              size="small"
+                              color="error"
+                              onClick={() => setFilterToDelete(filter)}
+                              aria-label="delete filter"
+                            >
+                              <DeleteIcon fontSize="small" />
+                            </IconButton>
+                          </Tooltip>
+                        </>
+                      )}
+                    </>
+                  )}
+                </Box>
+              ))}
+            </Paper>
+          );
+        })}
+      </Box>
       <Dialog
         open={addStreamOpen}
         onClose={() => setAddStreamOpen(false)}
