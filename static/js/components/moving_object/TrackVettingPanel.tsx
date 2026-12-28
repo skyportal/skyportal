@@ -20,7 +20,7 @@ import {
   TrackLookup,
   TrackMeasurement,
 } from "../../ducks/moving_object_track";
-import KnownObjectChip, { sbdbUrl } from "./KnownObjectChip";
+import KnownObjectChip, { confirmsName, sbdbUrl } from "./KnownObjectChip";
 
 const Plot = createPlotlyComponent(Plotly);
 
@@ -292,7 +292,7 @@ const TrackVettingPanel = ({
   return (
     <Box sx={{ display: "flex", flexDirection: "column", gap: "0.75rem" }}>
       <Box sx={{ display: "flex", gap: "0.4rem", flexWrap: "wrap" }}>
-        {track.designation && (
+        {track.designation && !confirmsName(knownObject, track.designation) && (
           <Chip
             size="small"
             color="error"

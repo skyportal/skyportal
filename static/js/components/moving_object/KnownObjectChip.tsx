@@ -21,6 +21,15 @@ export const sbdbUrl = (name: string) => {
   return `https://ssd.jpl.nasa.gov/tools/sbdb_lookup.html#/?sstr=${encodeURIComponent(key)}`;
 };
 
+export const confirmsName = (
+  verdict: KnownObjectVerdict | null | undefined,
+  name: string,
+) => {
+  if (!verdict?.verified || !verdict.known) return false;
+  const match = verdict.matches[0];
+  return match != null && sbdbUrl(match.name) === sbdbUrl(name);
+};
+
 const TOOLTIP_SLOT_PROPS = { tooltip: { sx: { maxWidth: "36rem" } } };
 
 const sentence = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
@@ -124,7 +133,7 @@ const KnownObjectChip = ({
           target="_blank"
           rel="noopener noreferrer"
           clickable
-          label={`known: ${match.name}`}
+          label={`known: ${match.name.replace(/^\(([^)]*)\)$/, "$1")}`}
         />
       </Tooltip>
     );

@@ -20,7 +20,7 @@ import {
   useMeasureTrackCutoutsMutation,
   useMeasureTrackGeometryMutation,
 } from "../../ducks/moving_object_track";
-import KnownObjectChip, { sbdbUrl } from "./KnownObjectChip";
+import KnownObjectChip, { confirmsName, sbdbUrl } from "./KnownObjectChip";
 import TrackMPCSubmit, { ITFChip, trackDoubts } from "./TrackMPCSubmit";
 import TrackVettingPanel, { turnAngle } from "./TrackVettingPanel";
 
@@ -157,7 +157,7 @@ const TrackCandidateSummary = ({
       {track.arc_days != null && (
         <Chip size="small" label={`${track.arc_days.toFixed(1)} d arc`} />
       )}
-      {track.designation && (
+      {track.designation && !confirmsName(known, track.designation) && (
         <Chip
           size="small"
           color="error"
