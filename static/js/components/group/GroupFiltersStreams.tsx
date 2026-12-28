@@ -1,6 +1,5 @@
-import { Fragment, useState } from "react";
+import { useState } from "react";
 import { Link } from "react-router-dom";
-import AddIcon from "@mui/icons-material/Add";
 import CheckIcon from "@mui/icons-material/Check";
 import CloseIcon from "@mui/icons-material/Close";
 import DeleteIcon from "@mui/icons-material/Delete";
@@ -11,10 +10,6 @@ import DialogActions from "@mui/material/DialogActions";
 import DialogContent from "@mui/material/DialogContent";
 import DialogTitle from "@mui/material/DialogTitle";
 import IconButton from "@mui/material/IconButton";
-import List from "@mui/material/List";
-import ListItem from "@mui/material/ListItem";
-import ListItemButton from "@mui/material/ListItemButton";
-import ListItemText from "@mui/material/ListItemText";
 import Paper from "@mui/material/Paper";
 import TextField from "@mui/material/TextField";
 import Tooltip from "@mui/material/Tooltip";
@@ -25,6 +20,8 @@ import Button from "../Button";
 import SearchableValueSelect from "../SearchableValueSelect";
 import ConfirmFilterDeletionDialog from "../filter/ConfirmFilterDeletionDialog";
 import NewFilterDialog from "../filter/NewFilterDialog";
+import { surveyToken } from "../filter/boom/dialog/ModuleStreams";
+import { nameLinkSx } from "../source/EditDialog";
 
 import { useAppDispatch } from "../../types/hooks";
 import {
@@ -48,7 +45,7 @@ const GroupFiltersStreams = ({
   currentUser,
   isAdmin,
 }: GroupFiltersStreamsProps) => {
-  const [filterStreamId, setFilterStreamId] = useState<number | null>(null);
+  const [filterStreamIds, setFilterStreamIds] = useState<number[] | null>(null);
   const [addStreamOpen, setAddStreamOpen] = useState(false);
   const [newStreamId, setNewStreamId] = useState<number | "">("");
   const [editingFilterId, setEditingFilterId] = useState<number | null>(null);
@@ -62,6 +59,14 @@ const GroupFiltersStreams = ({
 
   const canEdit = isAdmin(currentUser);
   const groupStreamIds = group.streams?.map((stream: any) => stream.id) ?? [];
+  const streamsBySurvey = new Map<string, any[]>();
+  group.streams?.forEach((stream: any) => {
+    const survey = surveyToken(stream.name) as string;
+    streamsBySurvey.set(survey, [
+      ...(streamsBySurvey.get(survey) ?? []),
+      stream,
+    ]);
+  });
   const refreshGroup = () =>
     dispatch(groupApi.util.invalidateTags([{ type: "Group", id: group.id }]));
 
@@ -100,138 +105,251 @@ const GroupFiltersStreams = ({
   if (!streams?.length) return null;
 
   return (
-    <Box sx={{ display: "flex", flexDirection: "column", gap: 1, p: 1.5 }}>
-      <Typography variant="h6">Streams and filters</Typography>
-      <Paper>
-        <List component="nav">
-          {group.streams?.length ? (
-            group.streams.map((stream: any) => (
-              <Fragment key={stream.id}>
-                <ListItem
-                  secondaryAction={
-                    canEdit && (
-                      <Tooltip
-                        title={`Add filter to stream "${stream.name}"`}
-                        placement="left"
+    <Box
+      sx={{
+        display: "flex",
+        flexDirection: "column",
+        gap: 1.5,
+        p: 1.5,
+      }}
+    >
+      <Box
+        sx={{ display: "flex", alignItems: "center", gap: 2, minHeight: 40 }}
+      >
+        <Typography variant="h6">Streams and filters</Typography>
+        {canEdit && (
+          <Button
+            primary
+            onClick={() => {
+              setNewStreamId("");
+              setAddStreamOpen(true);
+            }}
+            disabled={groupStreamIds.length >= streams.length}
+          >
+            Add stream
+          </Button>
+        )}
+      </Box>
+      {!group.streams?.length && (
+        <Typography sx={{ color: "text.secondary" }}>
+          No streams yet.
+        </Typography>
+      )}
+      <Box
+        sx={{
+          columnWidth: "380px",
+          columnGap: 1.5,
+          "& > *": { breakInside: "avoid", mb: 1.5 },
+        }}
+      >
+        {[...streamsBySurvey].map(([survey, surveyStreams]) => {
+          const accessLevels = new Map<number, string[]>(
+            surveyStreams.length > 1
+              ? surveyStreams.map((stream) => [
+                  stream.id,
+                  stream.name.slice(survey.length).trim().split("+"),
+                ])
+              : [],
+          );
+          const filters = (group.filters ?? [])
+            .filter((filter: any) =>
+              surveyStreams.some((stream) => stream.id === filter.stream_id),
+            )
+            .sort((a: any, b: any) => a.name.localeCompare(b.name));
+          return (
+            <Paper key={survey} variant="outlined">
+              <Box
+                sx={{
+                  display: "flex",
+                  alignItems: "center",
+                  gap: 1.5,
+                  minHeight: 48,
+                  pl: 2,
+                  pr: 1,
+                }}
+              >
+                <Box
+                  sx={{
+                    flex: 1,
+                    minWidth: 0,
+                    display: "flex",
+                    flexWrap: "wrap",
+                    alignItems: "baseline",
+                    columnGap: 1.5,
+                    py: 0.5,
+                    overflowWrap: "anywhere",
+                  }}
+                >
+                  <Typography sx={{ fontWeight: "bold" }}>
+                    {accessLevels.size ? survey : surveyStreams[0].name}
+                  </Typography>
+                  {accessLevels.size > 0 && (
+                    <Tooltip
+                      describeChild
+                      title={`${survey} data this group can access`}
+                    >
+                      <Typography
+                        variant="body2"
+                        sx={{ color: "text.secondary" }}
                       >
+                        {[...new Set([...accessLevels.values()].flat())].join(
+                          ", ",
+                        )}
+                      </Typography>
+                    </Tooltip>
+                  )}
+                </Box>
+                {canEdit && (
+                  <Button
+                    size="small"
+                    onClick={() =>
+                      setFilterStreamIds(
+                        surveyStreams.map((stream) => stream.id),
+                      )
+                    }
+                    sx={{ flexShrink: 0 }}
+                  >
+                    Add filter
+                  </Button>
+                )}
+              </Box>
+              {!filters.length && (
+                <Typography
+                  variant="body2"
+                  sx={{
+                    display: "flex",
+                    alignItems: "center",
+                    minHeight: 44,
+                    px: 2,
+                    borderTop: 1,
+                    borderColor: "divider",
+                    color: "text.secondary",
+                  }}
+                >
+                  No filters
+                </Typography>
+              )}
+              {filters.map((filter: any) => (
+                <Box
+                  key={filter.id}
+                  sx={{
+                    display: "flex",
+                    alignItems: "center",
+                    gap: 0.5,
+                    minHeight: accessLevels.size ? 61 : 44,
+                    pl: 2,
+                    pr: 1,
+                    borderTop: 1,
+                    borderColor: "divider",
+                    "&:hover": { bgcolor: "action.hover" },
+                  }}
+                >
+                  {editingFilterId === filter.id ? (
+                    <>
+                      <TextField
+                        value={editNameInput}
+                        onChange={(e) => setEditNameInput(e.target.value)}
+                        variant="standard"
+                        slotProps={{
+                          htmlInput: { "data-testid": "filter-name-input" },
+                        }}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter") handleSaveRename();
+                          if (e.key === "Escape") setEditingFilterId(null);
+                        }}
+                        autoFocus
+                        sx={{ flex: 1, mr: 1 }}
+                      />
+                      <Tooltip title="Save">
                         <IconButton
-                          edge="end"
-                          aria-label="add filter"
-                          onClick={() => setFilterStreamId(stream.id)}
+                          size="small"
+                          onClick={handleSaveRename}
+                          aria-label="save filter name"
+                          data-testid="save-filter-name-button"
                         >
-                          <AddIcon />
+                          <CheckIcon fontSize="small" />
                         </IconButton>
                       </Tooltip>
-                    )
-                  }
-                >
-                  <ListItemText primary={stream.name} />
-                </ListItem>
-                <List disablePadding>
-                  {(group.filters ?? [])
-                    .filter((filter: any) => filter.stream_id === stream.id)
-                    .map((filter: any) =>
-                      editingFilterId === filter.id ? (
-                        <ListItem key={filter.id}>
-                          <TextField
-                            value={editNameInput}
-                            onChange={(e) => setEditNameInput(e.target.value)}
-                            size="small"
-                            slotProps={{
-                              htmlInput: { "data-testid": "filter-name-input" },
-                            }}
-                            onKeyDown={(e) => {
-                              if (e.key === "Enter") handleSaveRename();
-                              if (e.key === "Escape") setEditingFilterId(null);
-                            }}
-                            autoFocus
-                          />
-                          <IconButton
-                            size="small"
-                            color="success"
-                            onClick={handleSaveRename}
-                            aria-label="save filter name"
-                            data-testid="save-filter-name-button"
+                      <Tooltip title="Cancel">
+                        <IconButton
+                          size="small"
+                          onClick={() => setEditingFilterId(null)}
+                          aria-label="cancel filter rename"
+                        >
+                          <CloseIcon fontSize="small" />
+                        </IconButton>
+                      </Tooltip>
+                    </>
+                  ) : (
+                    <>
+                      <Box
+                        component={Link}
+                        to={`/filter/${filter.id}`}
+                        sx={[
+                          nameLinkSx,
+                          {
+                            flex: 1,
+                            minWidth: 0,
+                            py: 1,
+                            fontSize: "1rem",
+                            fontWeight: 400,
+                            overflowWrap: "anywhere",
+                          },
+                        ]}
+                      >
+                        {filter.name}
+                        {accessLevels.has(filter.stream_id) && (
+                          <Tooltip
+                            describeChild
+                            title={`${survey} data this filter runs on`}
                           >
-                            <CheckIcon fontSize="small" />
-                          </IconButton>
-                          <IconButton
-                            size="small"
-                            color="error"
-                            onClick={() => setEditingFilterId(null)}
-                            aria-label="cancel filter rename"
-                          >
-                            <CloseIcon fontSize="small" />
-                          </IconButton>
-                        </ListItem>
-                      ) : (
-                        <ListItem key={filter.id} disablePadding>
-                          <ListItemButton
-                            component={Link}
-                            to={`/filter/${filter.id}`}
-                            sx={{ flexGrow: 0, pr: 1 }}
-                          >
-                            <ListItemText
-                              sx={{ pl: 2 }}
-                              primary={filter.name}
-                            />
-                          </ListItemButton>
-                          {canEdit && (
-                            <>
-                              <Tooltip title={`Rename filter "${filter.name}"`}>
-                                <IconButton
-                                  size="small"
-                                  onClick={() => {
-                                    setEditingFilterId(filter.id);
-                                    setEditNameInput(filter.name);
-                                  }}
-                                  aria-label="rename filter"
-                                  data-testid={`rename-filter-${filter.id}`}
-                                >
-                                  <EditIcon sx={{ fontSize: 16 }} />
-                                </IconButton>
-                              </Tooltip>
-                              <Tooltip
-                                title={`Delete filter "${filter.name}"`}
-                                placement="left"
-                              >
-                                <IconButton
-                                  onClick={() => setFilterToDelete(filter)}
-                                  color="error"
-                                  aria-label="delete filter"
-                                  sx={{ ml: "auto", mr: 2 }}
-                                >
-                                  <DeleteIcon />
-                                </IconButton>
-                              </Tooltip>
-                            </>
-                          )}
-                        </ListItem>
-                      ),
-                    )}
-                </List>
-              </Fragment>
-            ))
-          ) : (
-            <ListItem>
-              <ListItemText secondary="No streams available for this group." />
-            </ListItem>
-          )}
-        </List>
-      </Paper>
-      {canEdit && (
-        <Button
-          primary
-          onClick={() => {
-            setNewStreamId("");
-            setAddStreamOpen(true);
-          }}
-          disabled={groupStreamIds.length >= streams.length}
-          sx={{ alignSelf: "flex-start" }}
-        >
-          Add stream
-        </Button>
-      )}
+                            <Typography
+                              variant="body2"
+                              sx={{
+                                color: "text.secondary",
+                                width: "fit-content",
+                              }}
+                            >
+                              {accessLevels.get(filter.stream_id)?.join(", ")}
+                            </Typography>
+                          </Tooltip>
+                        )}
+                      </Box>
+                      {canEdit && (
+                        <>
+                          <Tooltip title="Rename">
+                            <IconButton
+                              size="small"
+                              onClick={() => {
+                                setEditingFilterId(filter.id);
+                                setEditNameInput(filter.name);
+                              }}
+                              aria-label="rename filter"
+                              data-testid={`rename-filter-${filter.id}`}
+                            >
+                              <EditIcon fontSize="small" />
+                            </IconButton>
+                          </Tooltip>
+                          <Tooltip title="Delete">
+                            <IconButton
+                              size="small"
+                              color="error"
+                              onClick={() => setFilterToDelete(filter)}
+                              aria-label="delete filter"
+                            >
+                              <DeleteIcon fontSize="small" />
+                            </IconButton>
+                          </Tooltip>
+                        </>
+                      )}
+                    </>
+                  )}
+                </Box>
+              ))}
+            </Paper>
+          );
+        })}
+      </Box>
       <Dialog
         open={addStreamOpen}
         onClose={() => setAddStreamOpen(false)}
@@ -264,12 +382,12 @@ const GroupFiltersStreams = ({
           </Button>
         </DialogActions>
       </Dialog>
-      {filterStreamId !== null && (
+      {filterStreamIds && (
         <NewFilterDialog
           open
-          onClose={() => setFilterStreamId(null)}
+          onClose={() => setFilterStreamIds(null)}
           groupId={group.id}
-          streamId={filterStreamId}
+          streamIds={filterStreamIds}
         />
       )}
       <ConfirmFilterDeletionDialog
