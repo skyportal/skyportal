@@ -192,6 +192,7 @@ from .group_sync_link import (
     GroupSyncLinkAcceptHandler,
     GroupSyncLinkHandler,
     GroupSyncLinkRejectHandler,
+    SyncCopyHandler,
     SyncLinkAcceptedHandler,
     SyncLinkProposeHandler,
     SyncLinkRejectedHandler,
