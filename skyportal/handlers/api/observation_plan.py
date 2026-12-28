@@ -254,7 +254,8 @@ async def send_observation_plan(
         )
         deadline = campaign.event.dateobs + timedelta(minutes=settings["end_minute"])
         expected_state = "sending" if campaign_dispatch else "planned"
-        if (
+        adopted = "adopted_request" in (step.context or {})
+        if (campaign_dispatch or not adopted) and (
             campaign.state != "active"
             or campaign.stopped_at
             or campaign.event.retracted
